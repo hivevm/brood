@@ -248,6 +248,9 @@ run "Shell lint" scripts/check-shell.sh
 # and the tests against a real engine, which skip where none answers.
 run "Build check self-test" scripts/test-check-build.sh
 run "Build" scripts/check-build.sh
+# The integration check builds the Brood Server through this script; a developer runs it to place
+# a fresh build with BROOD_SERVER_DIR (OPS-server-binaries-beside-brood).
+# On instruction: scripts/build-server.sh
 run "Integration check self-test" scripts/test-check-integration.sh
 run "Integration" scripts/check-integration.sh
 

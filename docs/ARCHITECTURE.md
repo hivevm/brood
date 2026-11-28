@@ -16,7 +16,19 @@
 What sits outside the system and what crosses its boundary. A diagram earns its place here more
 than anywhere else, and none beats one that has stopped being true.
 
-TODO — fill in once the system has a boundary worth drawing.
+```
+ host                                    │ Workspace (a Dev Container)
+                                         │
+ brood ──► brood-core ──Docker API──► engine ──exec──► /opt/brood/<version>/brood-server
+   │            │  (bollard, upload)     │                 ▲ stdin / stdout
+   └─► brood-client ◄══ gRPC over HTTP/2 on the Exec Tunnel ══╝
+                                         │   no port, no socket, no daemon in reach
+```
+
+`brood` runs on the host and alone holds the engine's API. The Brood Server runs in the Workspace
+and speaks only through the standard streams of the exec that started it
+([API-grpc-over-exec-tunnel](adr/API-grpc-over-exec-tunnel.md)). The trust boundary between them
+is the specification's *Threats*.
 
 ## Building blocks
 
@@ -24,14 +36,50 @@ The parts the system is made of, each with one responsibility, named in the voca
 [`GLOSSARY.md`](GLOSSARY.md). One level deep, deeper only where the size of a part earns it. The
 golden path and the test pattern an agent copies from are named here.
 
-- **<Part>** — what it is responsible for, what it deliberately does not do, and the ADR that
-  put it there.
+The five crates and the edges allowed between them are
+[ARC-crates-depend-toward-proto](adr/ARC-crates-depend-toward-proto.md).
 
-TODO — fill in once there is more than one part.
+- **brood-proto** — the gRPC service `brood.v1.Brood` and `PROTOCOL_VERSION`, compiled by protox
+  without a transport
+  ([OPS-protos-compiled-without-protoc](adr/OPS-protos-compiled-without-protoc.md)). It holds no
+  logic.
+- **brood-server** — the Brood Server: a library whose `serve` runs the service on one HTTP/2
+  connection over any byte stream, and a binary that passes it its standard streams. Built static
+  for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
+  engine.
+- **brood-core** — the `Backend` trait and the Docker Backend
+  ([ARC-backends-behind-one-trait](adr/ARC-backends-behind-one-trait.md)), and `open_tunnel`,
+  which places the Brood Server and starts it
+  ([SEC-brood-places-its-server](adr/SEC-brood-places-its-server.md),
+  [OPS-server-binaries-beside-brood](adr/OPS-server-binaries-beside-brood.md)). It speaks no
+  gRPC.
+- **brood-client** — `Session`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
+  method per call. It knows no engine.
+- **brood-cli** — the `brood` binary, which joins core and client. Its tests hold the structural
+  test of the crate graph and the integration tests against a real engine.
+- **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
+  `BroodService` in `brood-server`, to `Session::ping` in `brood-client`, and `brood ping` in
+  `brood-cli`. A new call takes the same four steps.
+- **The test pattern** — `crates/brood-client/tests/handshake.rs`: the client and the server's
+  service in one process, joined by `tokio::io::duplex` in place of the Exec Tunnel. What
+  crosses a real engine is an `#[ignore]` test in `crates/brood-cli/tests/exec_tunnel.rs`, run by
+  `scripts/check-integration.sh`; the core is tested through a fake `Backend`.
 
 ## How it runs
 
 The few paths worth following end to end, such as a request, a job, or a build, and where state
 lives between them. Only what a newcomer would otherwise reconstruct from code.
 
-TODO — fill in once there is more than one part to connect.
+`brood ping <container>`:
+
+1. `brood-core` inspects the container: its id, its image's architecture, and the `remoteUser` of
+   its `devcontainer.metadata` label.
+2. It reads the Brood Server for that architecture from the server directory, packs it into a tar
+   at `opt/brood/<version>/brood-server`, and uploads it into the container's root.
+3. It starts the binary by an exec with attached streams, as the remote user. Standard output and
+   input form the Exec Tunnel; standard error goes to `brood`'s standard error.
+4. `brood-client` opens HTTP/2 on the tunnel and calls `Hello`. On another protocol version it
+   drops the connection and reports both versions; otherwise `brood` prints what `Hello` reported.
+5. When the client drops the session, the connection closes and the Brood Server exits.
+
+No state lives between two runs but the binary under `/opt/brood/` in the container.

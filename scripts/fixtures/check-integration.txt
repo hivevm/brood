@@ -12,17 +12,14 @@
 # directory whose PATH holds a fake cargo that passes, a fake docker whose 'docker info' fails,
 # and whose scripts/build-server.sh passes:
 #
-#   workspace        — write a Cargo.toml
 #   engine           — the fake 'docker info' passes
 #   require-engine   — run the check with --require-engine
 #   server-fails     — scripts/build-server.sh fails
 #   tests-fail       — the fake cargo fails
 
-pass | integration/workspace:absent | no workspace yet | -
-pass | integration/workspace:absent | no workspace yet, the engine required | require-engine
-pass | integration/engine:skipped | no engine, none required | workspace
-fail | integration/engine:missing | no engine, the engine required | workspace; require-engine
-pass | integration/check:passed | an engine, the tests pass | workspace; engine
-pass | integration/check:passed | an engine required and there, the tests pass | workspace; engine; require-engine
-fail | integration/server:failed @ scripts/build-server.sh | the server does not build | workspace; engine; server-fails
-fail | integration/tests:failed | a test fails | workspace; engine; tests-fail
+pass | integration/engine:skipped | no engine, none required | -
+fail | integration/engine:missing | no engine, the engine required | require-engine
+pass | integration/check:passed | an engine, the tests pass | engine
+pass | integration/check:passed | an engine required and there, the tests pass | engine; require-engine
+fail | integration/server:failed @ scripts/build-server.sh | the server does not build | engine; server-fails
+fail | integration/tests:failed | a test fails | engine; tests-fail

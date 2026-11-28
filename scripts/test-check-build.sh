@@ -6,7 +6,7 @@
 # Each case builds an empty directory under a temporary directory and a PATH whose cargo is a fake
 # that records nothing and fails on the one command the case names. It runs the check against the
 # directory and asserts the exit code and the key of the line that says why. The cases stand in
-# scripts/fixtures/check-build.txt, which says its format: no workspace yet, the four commands
+# scripts/fixtures/check-build.txt, which says its format: the four commands
 # passing, cargo missing, and each of the four commands failing (OPS-rust-workspace-with-cargo §3,
 # §4).
 #
@@ -47,7 +47,6 @@ while IFS= read -r line; do
     for step in "${steps[@]}"; do
       read -r step <<< "$step"
       case "$step" in
-        workspace) printf '[workspace]\n' > "$d/Cargo.toml" ;;
         no-cargo) cargo=0 ;;
         fail\ *) fail_on="${step#fail }" ;;
         *) echo "fixture table: unknown step '$step' in case '$name'" >&2; exit 2 ;;

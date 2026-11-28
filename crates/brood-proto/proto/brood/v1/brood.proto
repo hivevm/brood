@@ -1,0 +1,32 @@
+// The protocol between the client and the Brood Server (API-grpc-over-exec-tunnel). A change that
+// breaks a call an older peer makes raises PROTOCOL_VERSION in this crate (clause 6).
+syntax = "proto3";
+
+package brood.v1;
+
+service Brood {
+  // The Handshake: the first call on every Exec Tunnel (clause 4).
+  rpc Hello(HelloRequest) returns (HelloReply);
+  // A round trip that does nothing, to measure and to keep the tunnel busy.
+  rpc Ping(PingRequest) returns (PingReply);
+}
+
+message HelloRequest {
+  uint32 protocol_version = 1;
+  string client_version = 2;
+}
+
+message HelloReply {
+  uint32 protocol_version = 1;
+  string server_version = 2;
+  string os = 3;
+  string user = 4;
+}
+
+message PingRequest {
+  uint64 sequence = 1;
+}
+
+message PingReply {
+  uint64 sequence = 1;
+}

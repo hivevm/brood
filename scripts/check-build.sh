@@ -11,9 +11,8 @@
 #   cargo test --workspace --locked
 #
 # The tests that need a container engine are marked #[ignore] and run in scripts/check-integration.sh
-# (OPS-rust-workspace-with-cargo §5). A tree without Cargo.toml has no workspace yet: the check
-# passes and says so. Cargo writes only under target/, which no other check reads, so
-# scripts/check-all.sh may run this beside the others.
+# (OPS-rust-workspace-with-cargo §5). Cargo writes only under target/, which no other check
+# reads, so scripts/check-all.sh may run this beside the others.
 #
 # Usage:
 #     scripts/check-build.sh [--root <dir>]
@@ -30,10 +29,6 @@ enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
-if [[ ! -f Cargo.toml ]]; then
-  echo "Build: no Cargo.toml, so no workspace to build yet. [build/workspace:absent]"
-  exit 0
-fi
 if ! command -v cargo >/dev/null 2>&1; then
   echo "Build FAILED: cargo is not on the PATH; install rustup, which reads rust-toolchain.toml. [build/cargo:missing]" >&2
   exit 1

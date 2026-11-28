@@ -82,7 +82,8 @@ Container ([OPS-rust-workspace-with-cargo](docs/adr/OPS-rust-workspace-with-carg
   `cargo test --workspace --locked -- --ignored` through `scripts/check-integration.sh`
 - **Lint:** `cargo fmt --all --check` and
   `cargo clippy --workspace --all-targets --locked -- -D warnings`
-- **Run:** none yet; the first command arrives with the plan's tracer bullet
+- **Run:** `scripts/build-server.sh`, then
+  `BROOD_SERVER_DIR=target/brood-server cargo run -p brood-cli -- ping <container>`
 
 ## Usage
 
@@ -90,8 +91,23 @@ Container ([OPS-rust-workspace-with-cargo](docs/adr/OPS-rust-workspace-with-carg
      API, a minimal example, and the expected output. Keep build/test/run mechanics in the section
      above; this section is about using the result, not producing it. -->
 
-Nothing to use yet. The first command, `brood ping <container>`, arrives with the tracer bullet
-of the plan under [`docs/plan/`](docs/plan/).
+`brood` needs a container engine with a Docker-compatible API on the host, such as Docker or
+Podman, reached through `DOCKER_HOST` or the default socket, and the Brood Server binaries in a
+directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
+
+`brood ping <container>` places the Brood Server into a running container and prints what its
+Handshake reports, for example:
+
+```console
+$ brood ping my-dev-container
+server:   brood-server 0.1.0
+protocol: 1
+os:       Debian GNU/Linux 12 (bookworm) (x86_64)
+user:     vscode
+time:     412 ms
+```
+
+The plan of what follows lies under [`docs/plan/`](docs/plan/).
 
 ## Template
 

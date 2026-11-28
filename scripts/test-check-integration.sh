@@ -6,7 +6,7 @@
 # Each case builds a directory under a temporary directory with a fake scripts/build-server.sh,
 # and a PATH whose cargo and docker are fakes. It runs the check against the directory and asserts
 # the exit code and the key of the line that says why. The cases stand in
-# scripts/fixtures/check-integration.txt, which says its format: no workspace yet; no engine, with
+# scripts/fixtures/check-integration.txt, which says its format: no engine, with
 # and without --require-engine (OPS-devcontainer-rust-without-engine §3, §4); the server failing
 # to build; and the ignored tests passing and failing (OPS-rust-workspace-with-cargo §5).
 #
@@ -42,7 +42,6 @@ while IFS= read -r line; do
     for step in "${steps[@]}"; do
       read -r step <<< "$step"
       case "$step" in
-        workspace) printf '[workspace]\n' > "$d/Cargo.toml" ;;
         engine) engine=0 ;;
         require-engine) args+=(--require-engine) ;;
         server-fails) server=1 ;;

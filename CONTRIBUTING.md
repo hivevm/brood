@@ -57,6 +57,10 @@ docs/adr/             # Architecture Decision Records (+ template): the template
                       # held by its blob list NUC.blobs, and the project's own
 docs/plan/            # open work: feature specs and their tickets, deleted as they land
 rust-toolchain.toml   # the one pinned Rust release, its components, and the server's targets
+Cargo.toml            # the one Cargo workspace, with Cargo.lock beside it
+Cargo.lock
+.cargo/               # the linker of the Brood Server's musl targets
+crates/               # the five crates: brood-proto, -server, -core, -client, -cli
 scripts/check-all.sh  # runs the checks, sensors, and self-tests, as the hooks and CI do
 scripts/check-*.sh    # checks: each fails on what breaks a rule
 scripts/sensor-*.sh   # sensors: report for the reviewer; sensor-repo-settings.sh,

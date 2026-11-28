@@ -3,16 +3,16 @@
 # Integration tests against a real container engine (OPS-rust-workspace-with-cargo §5,
 # OPS-devcontainer-rust-without-engine §4).
 #
-# Builds the Brood Server for both musl targets with scripts/build-server.sh, points the tests at
-# that build through BROOD_SERVER_DIR (OPS-server-binaries-beside-brood §2), and runs the tests
-# marked #[ignore]:
+# Builds the Brood Server for both musl targets with scripts/build-server.sh, and a server of
+# another protocol version with its --protocol-mismatch. It points the tests at the two builds
+# through BROOD_SERVER_DIR (OPS-server-binaries-beside-brood §2) and BROOD_MISMATCH_SERVER_DIR, and
+# runs the tests marked #[ignore]:
 #
 #   cargo test --workspace --locked -- --ignored
 #
 # The Dev Container has no engine (OPS-devcontainer-rust-without-engine §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
-# 'integration' of checks.yml gives it. A tree without Cargo.toml has no workspace yet: the
-# check passes and says so.
+# 'integration' of checks.yml gives it.
 #
 # Usage:
 #     scripts/check-integration.sh [--root <dir>] [--require-engine]
@@ -34,10 +34,6 @@ if [[ "${1-}" == --require-engine ]]; then
 fi
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
-if [[ ! -f Cargo.toml ]]; then
-  echo "Integration: no Cargo.toml, so no workspace to test yet. [integration/workspace:absent]"
-  exit 0
-fi
 if ! docker info >/dev/null 2>&1; then
   if ((require_engine)); then
     echo "Integration FAILED: no container engine answers 'docker info', and --require-engine is set. [integration/engine:missing]" >&2
@@ -47,8 +43,15 @@ if ! docker info >/dev/null 2>&1; then
   exit 0
 fi
 
-bash scripts/build-server.sh || { echo "Integration FAILED: scripts/build-server.sh did not build the Brood Server. [integration/server:failed]" >&2; exit 1; }
+# server_failed [option] — name the build of scripts/build-server.sh that failed, and stop.
+server_failed() {
+  echo "Integration FAILED: scripts/build-server.sh ${1-} did not build the Brood Server. [integration/server:failed]" >&2
+  exit 1
+}
+bash scripts/build-server.sh || server_failed
+bash scripts/build-server.sh --protocol-mismatch || server_failed --protocol-mismatch
 BROOD_SERVER_DIR="$ROOT/target/brood-server"
-export BROOD_SERVER_DIR
+BROOD_MISMATCH_SERVER_DIR="$ROOT/target/brood-server-mismatch"
+export BROOD_SERVER_DIR BROOD_MISMATCH_SERVER_DIR
 cargo test --workspace --locked -- --ignored || { echo "Integration FAILED: cargo test -- --ignored [integration/tests:failed]" >&2; exit 1; }
 echo "Integration: the tests against a real engine passed. [integration/check:passed]"
