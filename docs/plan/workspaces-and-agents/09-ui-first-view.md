@@ -14,8 +14,9 @@ the CLI. Its technology is decided by a proposed ADR before the work starts.
   takes input.
 - [ ] Given the UI, when a Workspace stops outside Brood, then its state in the list changes
   within 5 seconds.
-- [ ] A test drives the UI's model without a window, and an integration test covers the terminal
-  against a real container.
+
+Tested by: a test drives the UI's model without a window, and an integration test covers the
+terminal against a real container.
 
 ## Read first
 

@@ -19,8 +19,9 @@ the Workspaces with name, source, and state. `brood use <name>` makes one curren
   Brood refuses with a message naming the existing Workspace.
 - [ ] Given no `devcontainer` CLI on the `PATH`, when the user runs `brood up`, then Brood fails
   with a message that names the CLI and how to install it.
-- [ ] Unit tests cover the names and the refusal through a fake Backend. An integration test
-  starts a Workspace through the CLI on the runner.
+
+Tested by: unit tests cover the names and the refusal through a fake Backend. An integration test
+starts a Workspace through the CLI on the runner.
 
 ## Read first
 

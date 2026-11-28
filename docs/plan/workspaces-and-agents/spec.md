@@ -46,8 +46,8 @@ its test pattern.
    `dc-projects` and start it, so that I need no local checkout.
 9. As a developer, I want to start Claude Code in a Workspace, interactively or headless with a
    prompt, so that one agent works each ticket.
-10. As a developer, I want to choose an isolated `~/.claude` for a Workspace, so that an untrusted
-    repository does not see my credentials.
+10. As a developer, I want to choose an isolated agent configuration for a Workspace, so that an
+    untrusted repository does not see my credentials.
 11. As a dispatching session, I want to start a Ticket Workspace for a ticket of a NUC project and
     run its `nuc` checks, so that each ticket runs in a container of its own.
 12. As a developer, I want a UI that shows every Workspace and lets me switch between them, so that
@@ -62,9 +62,9 @@ its test pattern.
 - The first call on every tunnel is the Handshake. A protocol version mismatch ends the session
   before any other call.
 - The Docker API, through one Backend, serves Docker, Podman, and Kiri alike.
-- `brood up` runs the `devcontainer` CLI and reads its JSON result. The state of the Workspaces
-  lives on the engine, in labels of their containers, not in a file of Brood's own.
-- The current Workspace of `brood use` is a value in the user's configuration directory.
+- `brood up` runs the `devcontainer` CLI and reads its JSON result.
+- Where the state of the Workspaces and the current Workspace of `brood use` live is a decision of
+  the ticket of `brood up`, recorded as a proposed ADR before its work.
 - The UI is decided by an ADR before its ticket starts.
 
 ## Testing decisions

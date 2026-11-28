@@ -10,7 +10,8 @@ the tunnel drops, the ticket finds why and fixes it, for example with HTTP/2 kee
 
 - [ ] Given an open Exec Tunnel, when it stays idle for ten minutes, then the next `Ping` succeeds
   on the same tunnel without a reconnect.
-- [ ] The test runs on a weekly schedule against the runner's Docker, and by hand.
+- [ ] Given the workflow of the test, when its weekly schedule fires or a human starts it, then it
+  runs against the runner's Docker and reports the result.
 
 ## Read first
 

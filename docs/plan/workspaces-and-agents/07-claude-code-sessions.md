@@ -17,8 +17,9 @@ share the host's.
   file of the host's `~/.claude` is reachable in it.
 - [ ] Given a Workspace started without it, when its mounts are inspected, then they are the ones
   its definition makes.
-- [ ] An integration test checks both mount cases; the headless run is tested with a stub of the
-  `claude` command.
+
+Tested by: an integration test checks both mount cases; the headless run is tested with a stub of
+the `claude` command.
 
 ## Read first
 

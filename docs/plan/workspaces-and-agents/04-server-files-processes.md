@@ -16,8 +16,9 @@ and processes, which starts a command, streams its output, reports its exit stat
   receives its status.
 - [ ] Given a path outside the container's file system root, when a client reads it, then the
   server returns an error, not a file of the host.
-- [ ] Unit tests cover both services in process, and an integration test covers them against a
-  real container.
+
+Tested by: unit tests cover both services in process, and an integration test covers them against a
+real container.
 
 ## Read first
 

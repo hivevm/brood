@@ -15,7 +15,8 @@ for a local folder.
   and starts the Workspace, without a second clone.
 - [ ] Given a URL that does not clone, when the user runs `brood up`, then Brood fails with git's
   reason and leaves no subfolder behind.
-- [ ] An integration test clones a small public repository on the runner.
+
+Tested by: an integration test clones a small public repository on the runner.
 
 ## Read first
 

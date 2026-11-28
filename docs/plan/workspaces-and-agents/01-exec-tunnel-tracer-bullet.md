@@ -28,9 +28,19 @@ the exec's streams, and prints the server version, operating system, and user.
   fails.
 - [ ] Given the Brood Server binary, when it runs in an image built from `scratch`, then it answers
   the Handshake.
-- [ ] An integration test in CI against a real Docker covers the first four criteria.
-- [ ] The structural test of the crate graph passes.
-- [ ] The pull request notes what was checked on macOS, Podman, and Kiri, and what is open.
+- [ ] Given a container started from a plain image without NUC, when `brood ping` runs, then it
+  prints the same three values (G-11).
+- [ ] Given a container Brood pinged, when its mounts and environment are inspected, then it holds
+  no daemon socket and no daemon address (Q-1).
+- [ ] Given a running Brood Server, when the sockets of its process are listed, then it listens on
+  none (Q-5).
+- [ ] Given a dependency edge between the crates outside ARC-crates-depend-toward-proto, when the
+  unit tests run, then the structural test fails.
+- [ ] Given the pull request of this ticket, when the maintainer reads it, then it names what was
+  checked on macOS, Podman, and Kiri, and what is open.
+
+Tested by: an integration test in the job `integration`, against the runner's Docker, for every
+criterion about a container.
 
 ## Read first
 

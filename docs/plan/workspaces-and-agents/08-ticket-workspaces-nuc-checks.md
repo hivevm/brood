@@ -17,7 +17,8 @@ Workspace with `nuc` and reports each check's result.
   each check and exits non-zero when one fails.
 - [ ] Given a Dev Container without NUC, when the user runs `brood check`, then Brood says that
   `nuc` is missing and exits non-zero.
-- [ ] An integration test starts two Ticket Workspaces of a fixture NUC project on the runner.
+
+Tested by: an integration test starts two Ticket Workspaces of a fixture NUC project on the runner.
 
 ## Read first
 

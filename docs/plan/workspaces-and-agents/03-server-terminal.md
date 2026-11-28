@@ -14,7 +14,8 @@ and connects it.
   the new size.
 - [ ] Given an open shell, when the user exits the shell, then `brood shell` ends with the shell's
   exit status.
-- [ ] An integration test drives the terminal service against a real container.
+
+Tested by: an integration test drives the terminal service against a real container.
 
 ## Read first
 
