@@ -206,6 +206,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The check's own tests run first: a check that is wrong passes nothing worth trusting.
+      - name: Self-test the build check
+        run: bash scripts/test-check-build.sh
       - name: Install the toolchain rust-toolchain.toml pins
         run: rustup toolchain install
       - name: Format, lint, build, and test the workspace
@@ -218,6 +221,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Self-test the integration check
+        run: bash scripts/test-check-integration.sh
       - name: Install the toolchain rust-toolchain.toml pins
         run: rustup toolchain install
       - name: Run the tests against the runner's Docker

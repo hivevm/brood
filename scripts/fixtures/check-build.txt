@@ -1,0 +1,24 @@
+# Cases of scripts/check-build.sh, read by scripts/test-check-build.sh.
+#
+# One case per line, four fields separated by ' | ':
+#
+#   <pass or fail> | <what the output holds, or -> | <name> | <tree>
+#
+# A run exits 0 for pass and 1 for fail. The second field is '<key>', then ' @ <subject>' for each
+# datum the line names. A line of the output ends in '[<key>]', the rule and a reason word, and
+# holds each subject; the rest of its wording is free.
+#
+# The tree is a list of steps separated by '; ', or '-' for none, applied in order to an empty
+# directory whose PATH holds a fake cargo that passes every command:
+#
+#   workspace        — write a Cargo.toml
+#   no-cargo         — take the fake cargo off the PATH
+#   fail <command>   — the fake cargo fails on that first argument: fmt, clippy, build, or test
+
+pass | build/workspace:absent | no workspace yet | -
+pass | build/check:passed | a workspace whose four commands pass | workspace
+fail | build/cargo:missing | a workspace without cargo on the PATH | workspace; no-cargo
+fail | build/format:failed @ fmt | the format check fails | workspace; fail fmt
+fail | build/lint:failed @ clippy | clippy fails | workspace; fail clippy
+fail | build/compile:failed @ build | the build fails | workspace; fail build
+fail | build/tests:failed @ test | a test fails | workspace; fail test

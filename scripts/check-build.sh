@@ -31,21 +31,24 @@ set -- "${ARGS[@]}"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 if [[ ! -f Cargo.toml ]]; then
-  echo "Build: no Cargo.toml, so no workspace to build yet."
+  echo "Build: no Cargo.toml, so no workspace to build yet. [build/workspace:absent]"
   exit 0
 fi
 if ! command -v cargo >/dev/null 2>&1; then
-  echo "Build: cargo is not on the PATH; install rustup, which reads rust-toolchain.toml." >&2
+  echo "Build FAILED: cargo is not on the PATH; install rustup, which reads rust-toolchain.toml. [build/cargo:missing]" >&2
   exit 1
 fi
 
+# step <reason> <command...> — run one command; on failure name it and stop.
 step() {
+  local reason="$1"
+  shift
   echo "Build: $*"
-  "$@" || { echo "Build FAILED: $*" >&2; exit 1; }
+  "$@" || { echo "Build FAILED: $* [build/$reason:failed]" >&2; exit 1; }
 }
 
-step cargo fmt --all --check
-step cargo clippy --workspace --all-targets --locked -- -D warnings
-step cargo build --workspace --locked
-step cargo test --workspace --locked
-echo "Build: format, lint, build, and tests passed."
+step format cargo fmt --all --check
+step lint cargo clippy --workspace --all-targets --locked -- -D warnings
+step compile cargo build --workspace --locked
+step tests cargo test --workspace --locked
+echo "Build: format, lint, build, and tests passed. [build/check:passed]"

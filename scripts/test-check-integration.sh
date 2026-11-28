@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+#
+# Self-test of scripts/check-integration.sh.
+# Verifies: OPS-rust-workspace-with-cargo OPS-devcontainer-rust-without-engine
+#
+# Each case builds a directory under a temporary directory with a fake scripts/build-server.sh,
+# and a PATH whose cargo and docker are fakes. It runs the check against the directory and asserts
+# the exit code and the key of the line that says why. The cases stand in
+# scripts/fixtures/check-integration.txt, which says its format: no workspace yet; no engine, with
+# and without --require-engine (OPS-devcontainer-rust-without-engine §3, §4); the server failing
+# to build; and the ignored tests passing and failing (OPS-rust-workspace-with-cargo §5).
+#
+# Inputs: scripts/check-integration.sh scripts/lib/ scripts/fixtures/check-integration.txt
+#
+# Usage:
+#     scripts/test-check-integration.sh
+# Exit code 0 when every case passes, 1 otherwise.
+
+set -uo pipefail
+
+# shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
+CHECK="$ROOT/scripts/check-integration.sh"
+TABLE="$ROOT/scripts/fixtures/check-integration.txt"
+
+# fake <file> <exit code> — an executable that exits with the code.
+fake() { printf '#!/usr/bin/env bash\nexit %s\n' "$2" > "$1" && chmod +x "$1"; }
+
+n=0
+while IFS= read -r line; do
+  table_row "$line" '^(pass|fail) \| ' || continue
+  IFS='|' read -r want field name tree <<< "$line"
+  # A read with the default IFS trims the blanks around each field.
+  read -r want <<< "$want"; read -r field <<< "$field"; read -r name <<< "$name"; read -r tree <<< "$tree"
+  n=$((n + 1))
+  d="$work/case-$n" bin="$work/bin-$n"
+  mkdir -p "$d/scripts" "$bin"
+  for t in bash dirname env; do ln -s "$(command -v "$t")" "$bin/$t"; done
+  engine=1 server=0 tests=0 args=()
+  if [[ "$tree" != - ]]; then
+    IFS=';' read -r -a steps <<< "$tree"
+    for step in "${steps[@]}"; do
+      read -r step <<< "$step"
+      case "$step" in
+        workspace) printf '[workspace]\n' > "$d/Cargo.toml" ;;
+        engine) engine=0 ;;
+        require-engine) args+=(--require-engine) ;;
+        server-fails) server=1 ;;
+        tests-fail) tests=1 ;;
+        *) echo "fixture table: unknown step '$step' in case '$name'" >&2; exit 2 ;;
+      esac
+    done
+  fi
+  fake "$bin/docker" "$engine"
+  fake "$bin/cargo" "$tests"
+  fake "$d/scripts/build-server.sh" "$server"
+  out="$(PATH="$bin" bash "$CHECK" --root "$d" "${args[@]}" 2>&1)"
+  table_case "$name" "$want" "$field" "$?" "$out"
+done < "$TABLE"
+
+# shellcheck disable=SC2016 # $1 expands in the inner bash, not here.
+check "the check refuses an argument it does not read" \
+  bash -c '! bash "$1" --verbose >/dev/null 2>&1' _ "$CHECK"
+
+summary "Integration check self-test"
