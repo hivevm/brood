@@ -89,7 +89,7 @@ The category of an identifier says what its decision is about
 
 The project's own follow here, each in the same form with one line on what it holds:
 
-None yet.
+- **ARC** — the shape of the code: its crates, their dependencies, and the paths of a Workspace.
 
 **Status legend:** 🟢 accepted · 🟡 proposed · 🔴 rejected · ⚪ superseded
 
@@ -98,7 +98,22 @@ None yet.
 The decisions in force: accepted, and proposed ones that bind the work implementing them. This
 is the table a session reads.
 
-None yet.
+| ADR | Title | Applies to | Status |
+|-----|-------|------------|--------|
+| [API-devcontainer-cli-starts-workspaces](API-devcontainer-cli-starts-workspaces.md) | The official devcontainer CLI starts every Workspace | `crates/brood-core/`, every command that creates or starts a Workspace | 🟡 |
+| [API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md) | Client and Brood Server speak gRPC over the Exec Tunnel, opened by a Handshake | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/` | 🟡 |
+| [ARC-backends-behind-one-trait](ARC-backends-behind-one-trait.md) | Container platforms sit behind one Backend trait, the Docker API through bollard first | `crates/brood-core/` | 🟡 |
+| [ARC-crates-depend-toward-proto](ARC-crates-depend-toward-proto.md) | Five crates with a fixed dependency graph, the protocol at its root | `crates/`, `Cargo.toml` | 🟡 |
+| [ARC-workspace-paths-per-checkout](ARC-workspace-paths-per-checkout.md) | Each Workspace lies at /workspaces/<name>, a second checkout of a repository at <repo>--<ticket> | `crates/brood-core/`, every command that creates a Workspace | 🟡 |
+| [OPS-agents-work-tickets-in-parallel](OPS-agents-work-tickets-in-parallel.md) | Claude Code works tickets in parallel under a cap of two | every change, and every session that works a ticket under `docs/plan/` | 🟡 |
+| [OPS-devcontainer-rust-without-engine](OPS-devcontainer-rust-without-engine.md) | The Dev Container adds Rust and no engine; tests that need one run in CI | `.devcontainer/`, `.github/workflows/checks.yml` | 🟡 |
+| [OPS-protos-compiled-without-protoc](OPS-protos-compiled-without-protoc.md) | The protocol is compiled by protox in Rust, without a protoc binary | `crates/brood-proto/` | 🟡 |
+| [OPS-rust-workspace-with-cargo](OPS-rust-workspace-with-cargo.md) | One Cargo workspace on a pinned stable Rust, checked by cargo, clippy, and rustfmt | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/`, `scripts/check-build.sh`, `.github/workflows/checks.yml` | 🟡 |
+| [OPS-server-binaries-beside-brood](OPS-server-binaries-beside-brood.md) | brood finds the Brood Server binaries in a directory beside itself | `crates/brood-core/`, `crates/brood-cli/` | 🟡 |
+| [OPS-server-linked-static-musl](OPS-server-linked-static-musl.md) | The Brood Server is linked static for musl by rust-lld, without a C toolchain | `crates/brood-server/`, `.cargo/config.toml`, `scripts/build-server.sh` | 🟡 |
+| [SEC-actions-by-major-tag](SEC-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | `.github/workflows/`, `.github/dependabot.yml` | 🟡 |
+| [SEC-brood-places-its-server](SEC-brood-places-its-server.md) | Brood places the Brood Server into a Workspace itself, never through a Feature | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | 🟡 |
+| [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Workspaces share the host's ~/.claude by default, isolated on request | `crates/brood-core/`, every command that creates a Workspace or starts Claude Code | 🟡 |
 
 ### Superseded and rejected
 

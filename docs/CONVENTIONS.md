@@ -1,4 +1,4 @@
-# Conventions — <Project Name>
+# Conventions — Brood
 
 > How this project writes code and tests **where no check decides it**: the judgement calls. What
 > a module may know, what a test asserts and never does, the shape of an error, how a thing is
@@ -23,4 +23,7 @@ skimmed. The design revision drops what prevented nothing
   checks is held to the same cases. A case expects a key, a rule identifier and a reason word that
   the message ends in, such as `[docs/adr-index:twice]`, and the data of the finding, never its
   wording, so that rewording a message breaks no port.
-- **<Convention>** — what is done, and why.
+- **A test of a binary keeps its features** — a test that starts the Brood Server binary uses
+  std::process and `tokio::fs`, never `tokio::process`. Cargo unifies a package's dev-dependency
+  features into the binary its tests build, and `tokio::process` brings the signal driver, whose
+  socket pair would make the binary under test differ from the one shipped.

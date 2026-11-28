@@ -218,7 +218,8 @@ run "Plan frontier sensor" scripts/sensor-plan-frontier.sh
 run "Backlog sensor self-test" scripts/test-sensor-backlog.sh
 run "Backlog sensor" scripts/sensor-backlog.sh
 run "Action references sensor self-test" scripts/test-sensor-action-refs.sh
-run "Action references sensor" scripts/sensor-action-refs.sh
+# Verifies: SEC-actions-by-major-tag — the sensor fails on an action not referenced by its major tag.
+run "Action references check" scripts/sensor-action-refs.sh --require major-tag
 run "Review binding sensor self-test" scripts/test-sensor-review-binding.sh
 run "Review binding sensor" scripts/sensor-review-binding.sh
 # The repository settings sensor reads GitHub and runs on a human's instruction
@@ -243,6 +244,15 @@ run "Hooks pin self-test" scripts/test-check-hooks.sh
 run "Hooks pin" scripts/check-hooks.sh
 run "Shell lint self-test" scripts/test-check-shell.sh
 run "Shell lint" scripts/check-shell.sh
+# The toolchain of OPS-rust-workspace-with-cargo: format, lint, build, and test of the workspace,
+# and the tests against a real engine, which skip where none answers.
+run "Build check self-test" scripts/test-check-build.sh
+run "Build" scripts/check-build.sh
+# The integration check builds the Brood Server through this script; a developer runs it to place
+# a fresh build with BROOD_SERVER_DIR (OPS-server-binaries-beside-brood).
+# On instruction: scripts/build-server.sh
+run "Integration check self-test" scripts/test-check-integration.sh
+run "Integration" scripts/check-integration.sh
 
 wait
 

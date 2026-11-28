@@ -17,10 +17,10 @@ name: Checks
 # review-binding.yml, the repository settings sensor on a human's instruction
 # (NUC-checks-are-bash §7); this workflow runs the self-test of each.
 #
-# A build, test, and lint job is absent until the project has a toolchain. The catalogue entry
-# Toolchain of the propose-adr skill says how the job is added; it is the one job of this workflow
-# that installs a toolchain, with a timeout that fits the real build and 'submodules: recursive' on
-# the checkout where the project uses submodules.
+# The jobs build and integration install the toolchain of OPS-rust-workspace-with-cargo: rustup,
+# preinstalled on the runner, installs the release rust-toolchain.toml pins. integration runs the
+# tests that need a container engine, on the runner's Docker (OPS-devcontainer-rust-without-engine
+# §4).
 #
 # Every job is bounded by a timeout — a hung step would otherwise occupy a runner until the
 # platform's own six-hour limit — and every checkout runs with 'persist-credentials: false': the
@@ -156,8 +156,9 @@ jobs:
         run: bash scripts/sensor-backlog.sh
       - name: Self-test the action references sensor
         run: bash scripts/test-sensor-action-refs.sh
-      - name: Report the forms of the action references the workflows use
-        run: bash scripts/sensor-action-refs.sh
+      # Verifies: SEC-actions-by-major-tag — fails on an action not referenced by its major tag.
+      - name: Check that every action is referenced by its major version tag
+        run: bash scripts/sensor-action-refs.sh --require major-tag
       - name: Self-test the review binding sensor
         run: bash scripts/test-sensor-review-binding.sh
       # The repository settings sensor itself runs on a human's instruction
@@ -197,3 +198,32 @@ jobs:
         run: bash scripts/test-check-shell.sh
       - name: Lint shell scripts with ShellCheck
         run: bash scripts/check-shell.sh
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The check's own tests run first: a check that is wrong passes nothing worth trusting.
+      - name: Self-test the build check
+        run: bash scripts/test-check-build.sh
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Format, lint, build, and test the workspace
+        run: bash scripts/check-build.sh
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Self-test the integration check
+        run: bash scripts/test-check-integration.sh
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Run the tests against the runner's Docker
+        run: bash scripts/check-integration.sh --require-engine

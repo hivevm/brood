@@ -1,4 +1,4 @@
-# Specification — <Project Name>
+# Specification — Brood
 
 > The **specification** of this project: the problem it solves, where it is going, and what has to
 > be true for it to have succeeded, written in the vocabulary of [`GLOSSARY.md`](GLOSSARY.md). It
@@ -8,20 +8,45 @@
 
 ## Problem
 
-What is painful or missing today, for whom, and what evidence says it is worth solving now: the
-discovery everything below rests on.
+Teams that build software with coding agents work in Dev Containers, one per repository, as
+[NUC](https://github.com/hivevm/nuc) prescribes. To work several tickets at once, one agent per
+ticket and each in isolation, a team member opens one VS Code window per container, clones a
+repository or creates a worktree by hand, and attaches to each container to start a terminal, a
+Claude Code session, or the `nuc` checks. Nothing starts, lists, switches between, and drives these
+containers from one place:
+
+- the `devcontainer` CLI starts a container and stops there;
+- VS Code drives one container per window;
+- neither runs a headless agent in a container on behalf of a dispatching session.
+
+NUC's harness for parallel tickets, the `work-tickets` skill, needs exactly this: a container per
+ticket, driven without a human at each one, that still keeps the host's container daemon out of
+the container
+([NUC-container-hides-host-daemon §2](adr/NUC-container-hides-host-daemon.md)). Teams pay that
+cost by hand today, and the template's parallel harness has no tool that starts the containers it
+assumes. How much the cost weighs for teams other than the maintainers' own is an assumption
+below, not yet evidence.
 
 ## Mission
 
-The core purpose of this project, in one sentence.
+Let a team run many Dev Containers side by side and drive each one, and the coding agents inside
+it, from one CLI and UI.
 
 ## Vision
 
-The desired future state, in a paragraph or two.
+A team member, or a dispatching agent, opens Brood, sees the container of every ticket, and moves
+between them as easily as between tabs: a terminal, the files, the running agent, and the state of
+its `nuc` checks. Starting work on a ticket is one command.
+
+The same model runs on a laptop with Docker or Podman, on a remote host, and later on Kubernetes,
+without changing how a team works.
 
 ## Strategy
 
-The high-level approach to get there.
+Brood builds on the official `devcontainer` CLI and the Docker API instead of reimplementing them.
+It places a small Brood Server into each Workspace and drives it over gRPC through an Exec Tunnel.
+The tunnel is proven first. Terminal, files, processes, agents, and the UI then grow on it, one
+tracer-bullet slice at a time.
 
 ## Goals / Success Criteria
 
@@ -32,8 +57,31 @@ that test exists the criterion is pending work, and the traceability check lists
 Only a normalization renumbers them
 ([NUC-decisions-cite-tests §1](adr/NUC-decisions-cite-tests.md)).
 
-1. **G-1** — …
-2. **G-2** — …
+1. **G-1** — When a user runs `brood ping <container>` against a running Dev Container, the system
+   shall place a Brood Server in it, complete the Handshake, and print the server version, the
+   operating system, and the user the server runs as.
+2. **G-2** — When the Brood Server speaks another protocol version than the client, the client
+   shall abort before any other call with a message that names both versions.
+3. **G-3** — When a user runs `brood up <source>` with a local folder, the system shall start its
+   Dev Container through the `devcontainer` CLI as a Workspace and report its name.
+4. **G-4** — When a user runs `brood up <source>` with a Git URL, the system shall clone the
+   repository into a subfolder of the volume `dc-projects` and start it as a Workspace.
+5. **G-5** — When several Workspaces are up, `brood ls` shall list each with its name, source, and
+   state, and `brood use <name>` shall make one the current Workspace for later commands.
+6. **G-6** — When a user runs `brood shell`, the system shall open an interactive terminal in the
+   current Workspace through its Brood Server.
+7. **G-7** — When a client asks a Brood Server to read, write, or list a file, or to start, watch,
+   or stop a process, the server shall do so in its Workspace and report the result.
+8. **G-8** — When a user starts Claude Code in a Workspace, the system shall run it interactively
+   in a terminal or headless with a prompt, and report the headless result.
+9. **G-9** — When a user names a ticket of a NUC project, the system shall start a Ticket
+   Workspace for it at `/workspaces/<repo>--<ticket>` on the ticket's branch.
+10. **G-10** — When a user asks for the checks of a Ticket Workspace, the system shall run `nuc`
+    there and report the result of each check.
+11. **G-11** — When the source is a Dev Container without NUC, the system shall provide G-1 to G-8
+    all the same.
+12. **G-12** — When a user opens the UI, it shall show every Workspace and let the user switch
+    between them and drive each as the CLI does.
 
 ## Quality Goals
 
@@ -42,15 +90,31 @@ against them. Each has a measure concrete enough to settle a disagreement and st
 `Q-n`, cited like a goal. Security goals, what the system must never do, belong here, derived
 from the threats below.
 
-- **Q-1** — <Quality, e.g. Performance>: why it matters, and how it is measured (e.g. "p95 response
-  under 200 ms at 100 requests per second").
-- **Q-2** — <Quality, e.g. Security, Availability, Portability, Accessibility>: …
+- **Q-1** — Isolation: a Workspace never reaches the host's container daemon. Measured by a test
+  that inspects every container Brood starts: it mounts no daemon socket and carries no daemon
+  address in its environment.
+- **Q-2** — Responsiveness: `brood ping` against a running container prints its result in under
+  2 seconds, the first upload of the Brood Server included. Measured by the integration test in
+  CI on Linux.
+- **Q-3** — Robustness of the Exec Tunnel: one tunnel carries 1,000 sequential calls and a
+  10-minute idle period without an error or a reconnect. Measured by an integration test.
+- **Q-4** — Portability: the same `brood` works with Docker and Podman on Linux and macOS hosts,
+  against Linux containers on x86_64 and aarch64. Measured by the CI matrix and, where CI cannot
+  reach, a checklist in the pull request.
+- **Q-5** — Simplicity of the container side: the Brood Server is one static binary with no
+  runtime dependency in the container and no network port. Measured by a test that runs it in a
+  `scratch`-based image and finds no listening socket.
 
 ## Non-Goals
 
 What this project explicitly does not try to do.
 
-- …
+- An editor of its own: Brood opens terminals, files, and agents, and leaves editing to the
+  editors a team already uses.
+- Kubernetes, for now: the backend is kept open for it, and nothing is built for it yet.
+- An implementation of the Dev Container specification of its own: the official `devcontainer`
+  CLI is the base for `up`, Features, and Compose.
+- A container runtime or orchestrator: Brood drives the engine a host already runs.
 
 ## Constraints
 
@@ -58,7 +122,14 @@ What the solution has to live with regardless of the better choice: platforms, s
 systems to interoperate with, limits of time, budget, and team. A constraint not written here is
 rediscovered as a rejected alternative in an ADR.
 
-- …
+- Language: Rust, with one pinned toolchain and one lockfile for the whole workspace.
+- Hosts: Linux and macOS. Containers: Linux on x86_64 and aarch64.
+- Container engines: those with a Docker-compatible API: Docker, Podman, and Kiri first.
+- The `devcontainer` CLI of the Dev Containers project, which needs Node.js on the host.
+- NUC's Dev Container rules bind the Workspaces Brood starts: no host daemon in the container
+  ([NUC-container-hides-host-daemon §2](adr/NUC-container-hides-host-daemon.md)) and one path per
+  project ([NUC-container-hides-host-daemon §5](adr/NUC-container-hides-host-daemon.md)).
+- Team: one maintainer with coding agents. GitHub hosts the code and CI.
 
 ## Threats & Forbidden Actions
 
@@ -66,9 +137,25 @@ The assets, the actors who threaten them, and the trust boundaries between the p
 the system must never do, regardless of what a task asks. A prohibition not written here does not
 exist for an agent. One a test can decide is restated as a `Q-n`, so that it is verified.
 
-- **Assets:** …
-- **Actors and trust boundaries:** …
-- The system shall never …
+- **Assets:**
+  - the host's container daemon, which is root-equivalent on the host;
+  - the credentials of the agents and of git, such as `~/.claude` and the `gh` token;
+  - the source code and the branches of each Workspace.
+- **Actors and trust boundaries:**
+  - The boundary runs between the host and each Workspace. `brood` on the host holds the
+    Docker API. The Brood Server in the Workspace holds nothing of the host but what the
+    Workspace mounts.
+  - A coding agent in a Workspace, or a repository cloned from a Git URL with its
+    `devcontainer.json`, is not trusted with anything beyond its own Workspace.
+  - One Workspace is not trusted with another's files or credentials beyond what the user
+    configured to share.
+- The system shall never mount the host's container daemon socket into a Workspace (Q-1).
+- The system shall never open a network port for the Brood Server; it speaks only through the
+  Exec Tunnel (Q-5).
+- The system shall never place a Brood Server binary in a Workspace that does not match the
+  version of the client that placed it.
+- The system shall never push a branch or act on GitHub for a Workspace without the user's
+  instruction.
 
 ## Assumptions
 
@@ -76,4 +163,13 @@ What is believed true today and would invalidate the decisions above if it turne
 expected scale, the shape of the data, who operates the result, which dependency stays
 maintained.
 
-- …
+- Teams beyond the maintainers' own pay the cost of the problem above; no evidence exists yet.
+- A team runs up to about ten Workspaces at once on one host.
+- Every Workspace is a Linux container whose architecture is x86_64 or aarch64, and `docker exec`
+  into it works for its remote user.
+- The `devcontainer` CLI stays maintained, and its `up` reports the container it started in a form
+  Brood can read.
+- The Docker-compatible APIs of Podman and Kiri cover the calls Brood needs: upload into a
+  container, exec with attached standard streams, and container listing.
+- gRPC over the standard streams of `docker exec` carries a long-lived session reliably; the first
+  ticket exists to prove it.

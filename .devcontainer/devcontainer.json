@@ -1,5 +1,5 @@
 {
-  "name": "NUC DevContainer",
+  "name": "Brood DevContainer",
 
   "image": "mcr.microsoft.com/devcontainers/base:debian",
   // No workspaceFolder or workspaceMount: the default, /workspaces/<directory name>, keeps each
@@ -41,7 +41,9 @@
   // Debian archive, so the pre-push hook runs the shell lint CI runs; without it the lint skips
   // itself locally.
   "postCreateCommand": {
-    "shellcheck": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck"
+    "shellcheck": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck",
+    // The release rust-toolchain.toml pins, installed once instead of on the first cargo call.
+    "rust": "rustup toolchain install"
   },
 
   // DevContainer Features layered on top of the base image. The container intentionally has NO
@@ -56,7 +58,10 @@
     // nuc — the binary the git hooks under .githooks/ hand their work to; a hook without it
     // refuses (NUC-hooks-run-nuc §4, §5). The Feature verifies the binary against the checksums
     // of its release.
-    "ghcr.io/hivevm/features/nuc:0": {}
+    "ghcr.io/hivevm/features/nuc:0": {},
+    // Rust through rustup; the release, components, and targets come from rust-toolchain.toml
+    // (OPS-devcontainer-rust-without-engine §2). No engine and no socket come with it (§3).
+    "ghcr.io/devcontainers/features/rust:1": {}
   },
 
   "customizations": {

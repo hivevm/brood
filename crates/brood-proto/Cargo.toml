@@ -1,0 +1,17 @@
+[package]
+name = "brood-proto"
+description = "The gRPC protocol between brood and the Brood Server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+prost = "0.14.6"
+tonic = { version = "0.14.9", default-features = false, features = ["codegen", "server"] }
+tonic-prost = "0.14.9"
+
+[build-dependencies]
+protox = "0.10.0"
+tonic-prost-build = "0.14.9"

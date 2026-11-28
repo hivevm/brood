@@ -1,0 +1,15 @@
+# The one Cargo workspace of Brood (OPS-rust-workspace-with-cargo §2). Its crates and the edges
+# allowed between them are ARC-crates-depend-toward-proto.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/hivevm/brood"
+publish = false
+
+[profile.release]
+strip = true

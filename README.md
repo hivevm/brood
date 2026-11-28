@@ -1,11 +1,16 @@
-# NUC — an Agentic, Specification-Oriented Starter Template
+# Brood — Agentic Environment for NUC
 
-[![Checks](https://github.com/hivevm/nuc/actions/workflows/checks.yml/badge.svg)](https://github.com/hivevm/nuc/actions/workflows/checks.yml)
-[![Release](https://img.shields.io/github/v/release/hivevm/nuc)](https://github.com/hivevm/nuc/releases/latest)
-[![License](https://img.shields.io/github/license/hivevm/nuc)](LICENSE)
+[![Checks](https://github.com/hivevm/brood/actions/workflows/checks.yml/badge.svg)](https://github.com/hivevm/brood/actions/workflows/checks.yml)
+[![Release](https://img.shields.io/github/v/release/hivevm/brood?include_prereleases&sort=semver)](https://github.com/hivevm/brood/releases)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-**NUC** is named after the small *nucleus colony* a full hive grows from in beekeeping. It is a
-starting point for building software **with coding agents** inside a ready-to-use Dev Container.
+**Brood** is named after the brood of a bee colony: the combs in which the next generation grows,
+many cells side by side, each tended on its own. Brood does the same for Dev Containers: it runs
+many of them side by side, one per piece of work, and drives each one, and the coding agents
+inside it, from one CLI and UI. It is the agentic environment for
+[NUC](https://github.com/hivevm/nuc), and works with Dev Containers without NUC too. The name
+follows the beekeeping vocabulary of the HiveVM family.
+
 The work is driven by a written **specification**
 ([`docs/SPECIFICATION.md`](docs/SPECIFICATION.md)) and **Architecture Decision Records**
 ([`docs/adr/`](docs/adr/)), so intent and the reasoning behind every structural choice stay
@@ -20,41 +25,18 @@ explicit and reviewable.
 > `setup-project` skill to be walked through them, one question at a time. Once you are through
 > them, `scripts/test-template-setup.sh --close` removes that file and this note.
 
-## Why NUC
-
-NUC is a paved road for agentic coding: a repository template, not a tool to install, for how
-humans and agents decide, review, and enforce. It ships no toolchain. A project starts from it
-with what a codebase built by several humans and agents over years needs on day one:
-
-- **One rule file for every agent.** [`AGENTS.md`](AGENTS.md) and the Agent Skills under
-  [`.agents/skills/`](.agents/skills/) are read by Claude Code, Codex, Gemini CLI, Cursor, and
-  others alike. No vendor's CLI or IDE is required.
-- **Intent and decisions on record.** The specification is the constitution. Every structural
-  choice is an ADR that a human accepts, and a normalization keeps the record readable as it
-  grows.
-- **Rules with teeth.** Git hooks and CI refuse what breaks the record: an accepted ADR no test
-  cites, a broken link, a placeholder left behind, a commit or push on `main`.
-- **Proportionate.** A small project takes a short path through the setup. A complex one grows
-  to tickets worked by agents in parallel, each in a worktree of its own.
-
-How it compares with other spec-driven approaches, as of October 2026:
-
-| | NUC | [Spec Kit](https://github.com/github/spec-kit) | [Kiro](https://kiro.dev) | [OpenSpec](https://github.com/Fission-AI/OpenSpec) | [BMAD Method](https://github.com/bmad-code-org/BMAD-METHOD) |
-|---|---|---|---|---|---|
-| Form | repository template | CLI and templates | IDE | CLI | agent personas |
-| Agents | any that reads `AGENTS.md` | many, by slash commands | its own | several | several |
-| Unit of work | specification, ADRs, tickets | spec, plan, tasks per feature | requirements, design, tasks per feature | change proposal with spec deltas | PRD, architecture, stories |
-| Decisions kept as | ADRs with a lifecycle | constitution and plans | design documents | specs, updated by each change | architecture document |
-| Enforced by | git hooks and CI checks | the agent's commands | IDE hooks | a validate command | the agent's workflow |
-
-Where another fits better: OpenSpec is lighter for small changes to existing code. Spec Kit and
-Kiro generate the spec, plan, and tasks of a feature by command. NUC asks for more setup in
-exchange for checks that hold for every agent and every human, and it assumes GitHub.
-
 ## Overview
 
-Describe what this project does, who it is for, and its main goals. The full problem statement and
-goals live in [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), the vocabulary in
+Brood starts and drives many Dev Containers side by side, one per piece of work, from local
+folders or Git URLs. It is a Rust tool: the CLI `brood`, and later a UI. Into each container it
+places a small **Brood Server** and talks to it over gRPC through the standard streams of
+`docker exec`, so the container needs no open port and no access to the host's engine. Terminals,
+files, processes, Claude Code sessions, and the `nuc` checks run over that tunnel. Brood works with
+any Dev Container and builds on the official `devcontainer` CLI.
+
+It is for teams that build software with coding agents, above all NUC projects that work one
+ticket per container. The full problem statement and goals live in
+[`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), the vocabulary in
 [`docs/GLOSSARY.md`](docs/GLOSSARY.md).
 
 ## Prerequisites
@@ -91,10 +73,17 @@ goals live in [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), the vocabulary i
      build/test/lint/run commands; both humans and agents rely on it, and the rule file names
      it. -->
 
-- **Build:** TODO <!-- e.g. `make build` -->
-- **Test:** TODO <!-- e.g. `make test` -->
-- **Lint:** TODO <!-- e.g. `make lint` -->
-- **Run:** TODO <!-- e.g. `make run` -->
+All of them run through `scripts/check-build.sh`, and the tests against a real container engine
+through `scripts/check-integration.sh`, which skips where no engine answers, as in the Dev
+Container ([OPS-rust-workspace-with-cargo](docs/adr/OPS-rust-workspace-with-cargo.md)).
+
+- **Build:** `cargo build --workspace --locked`
+- **Test:** `cargo test --workspace --locked`; with an engine,
+  `cargo test --workspace --locked -- --ignored` through `scripts/check-integration.sh`
+- **Lint:** `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- **Run:** `scripts/build-server.sh`, then
+  `BROOD_SERVER_DIR=target/brood-server cargo run -p brood-cli -- ping <container>`
 
 ## Usage
 
@@ -102,7 +91,23 @@ goals live in [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), the vocabulary i
      API, a minimal example, and the expected output. Keep build/test/run mechanics in the section
      above; this section is about using the result, not producing it. -->
 
-TODO — show a minimal example of using the project.
+`brood` needs a container engine with a Docker-compatible API on the host, such as Docker or
+Podman, reached through `DOCKER_HOST` or the default socket, and the Brood Server binaries in a
+directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
+
+`brood ping <container>` places the Brood Server into a running container and prints what its
+Handshake reports, for example:
+
+```console
+$ brood ping my-dev-container
+server:   brood-server 0.1.0
+protocol: 1
+os:       Debian GNU/Linux 12 (bookworm) (x86_64)
+user:     vscode
+time:     412 ms
+```
+
+The plan of what follows lies under [`docs/plan/`](docs/plan/).
 
 ## Template
 
@@ -120,4 +125,7 @@ for the community standards we expect of everyone taking part. Security issues: 
 
 ## License
 
-Released under the MIT License. See [`LICENSE`](LICENSE).
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
+[MIT License](LICENSE-MIT), at your option. Unless you explicitly state otherwise, any contribution
+intentionally submitted for inclusion in Brood, as defined in the Apache-2.0 license, is dual
+licensed as above, without any additional terms or conditions.

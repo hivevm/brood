@@ -27,7 +27,9 @@ spaces.
 Instances of abusive, harassing, or otherwise unacceptable behavior may be reported privately to the
 project maintainers, who are obligated to respect the privacy and security of the reporter.
 
-- Reporting contact: <!-- TODO: add a contact address (email or private channel) -->
+- Reporting contact: a private report through the
+  [private vulnerability reporting](https://github.com/hivevm/brood/security/advisories/new) of
+  hivevm/brood, which only the maintainers read. Mark the report as a Code of Conduct matter.
 
 Maintainers will review and investigate every report and respond following the *Addressing and
 Repairing Harm* guidelines of the Contributor Covenant 3.0.

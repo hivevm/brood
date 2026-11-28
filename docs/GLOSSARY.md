@@ -1,4 +1,4 @@
-# Glossary — <Project Name>
+# Glossary — Brood
 
 > The **vocabulary** of this project: the terms everyone, humans and agents alike, uses in code,
 > comments, documentation, and ADRs. It defines words and decides nothing. Whoever resolves a term
@@ -12,5 +12,22 @@ to invent.
 List each synonym under _Avoid:_ as one to three words, without prose around them. A synonym
 inside a longer term of this glossary, such as "shape" in **Node shape**, is no synonym there.
 
-- **<Term>** — what it is, in one or two sentences.
-  _Avoid:_ <the synonyms not used here>.
+- **Backend** — the part of Brood that talks to one kind of container platform: it lists
+  containers, copies files into them, and runs commands in them. The first backend speaks the
+  Docker API; a later one speaks Kubernetes.
+  _Avoid:_ driver, provider.
+- **Brood Server** — the static binary Brood places into a Workspace and starts there. It answers
+  the client's calls for terminals, files, processes, and agents, and speaks only through the Exec
+  Tunnel.
+  _Avoid:_ agent binary.
+- **Exec Tunnel** — the byte stream between `brood` on the host and the Brood Server in a
+  Workspace, made of the standard input and output of one exec in the container. The gRPC
+  connection runs over it.
+- **Handshake** — the first call on a new Exec Tunnel. The client and the Brood Server exchange
+  their protocol version in the `Hello` call, and the client goes on only when they match.
+  _Avoid:_ negotiation.
+- **Ticket Workspace** — a Workspace that holds the checkout of one ticket of a NUC project, at
+  `/workspaces/<repo>--<ticket>` on the ticket's branch.
+- **Workspace** — one Dev Container that Brood started or found, with its source, a local folder
+  or a Git URL, and its name. Each Workspace has a path of its own, `/workspaces/<name>`.
+  _Avoid:_ instance, box.

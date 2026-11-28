@@ -1,0 +1,7 @@
+# The Brood Server links static for musl with the rust-lld of the pinned toolchain, without a C
+# toolchain (OPS-server-linked-static-musl §1).
+[target.x86_64-unknown-linux-musl]
+linker = "rust-lld"
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
