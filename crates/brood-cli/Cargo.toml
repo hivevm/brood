@@ -19,9 +19,8 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 
 [dev-dependencies]
 bollard = "0.21.1"
-brood-core = { path = "../brood-core" }
 futures-util = "0.3.34"
 serde_json = "1.0.154"
 tar = "0.4.46"
-tokio = { version = "1.54.1", features = ["rt", "macros", "io-util"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "io-util", "sync"] }
 tokio-util = { version = "0.7.20", features = ["io"] }

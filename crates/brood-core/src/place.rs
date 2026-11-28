@@ -50,7 +50,7 @@ pub fn server_dir() -> Result<PathBuf, CoreError> {
 }
 
 /// The binary for `target` in a server directory.
-pub fn server_binary(server_dir: &Path, target: &str) -> PathBuf {
+pub(crate) fn server_binary(server_dir: &Path, target: &str) -> PathBuf {
     server_dir.join(target).join("brood-server")
 }
 

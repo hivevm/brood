@@ -6,7 +6,6 @@ use bollard::container::LogOutput;
 use bollard::exec::StartExecResults;
 use bollard::models::ExecConfig;
 use bollard::query_parameters::UploadToContainerOptionsBuilder;
-use bytes::Bytes;
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
@@ -60,11 +59,7 @@ impl Backend for DockerBackend {
     async fn upload(&self, container: &str, archive: Vec<u8>) -> Result<(), CoreError> {
         let options = UploadToContainerOptionsBuilder::new().path("/").build();
         self.docker
-            .upload_to_container(
-                container,
-                Some(options),
-                bollard::body_full(Bytes::from(archive)),
-            )
+            .upload_to_container(container, Some(options), bollard::body_full(archive.into()))
             .await
             .map_err(engine)
     }

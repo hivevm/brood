@@ -14,10 +14,10 @@ use bollard::exec::StartExecResults;
 use bollard::models::{ContainerCreateBody, ExecConfig};
 use bollard::query_parameters::{
     AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
-    RemoveContainerOptionsBuilder,
+    RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder,
 };
 use brood_client::Session;
-use brood_core::{DockerBackend, open_tunnel};
+use brood_core::{DockerBackend, open_tunnel, target_for};
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
@@ -26,6 +26,10 @@ use tokio_util::io::StreamReader;
 const DEV_CONTAINER_IMAGE: &str = "mcr.microsoft.com/devcontainers/base:debian";
 /// A plain image without NUC or Dev Container metadata.
 const PLAIN_IMAGE: &str = "debian:bookworm-slim";
+
+/// The tests run one at a time: each pulls images and starts containers, and the 2 s budget of
+/// `brood ping` holds only without that load beside it.
+static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn docker() -> Docker {
     Docker::connect_with_defaults().expect("a container engine")
@@ -124,6 +128,28 @@ impl Drop for Container {
     }
 }
 
+/// An image the test removes when it ends, after the containers of it.
+struct Image {
+    docker: Docker,
+    name: String,
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        let (docker, name) = (self.docker.clone(), self.name.clone());
+        let _ = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            if let Ok(runtime) = runtime {
+                let options = RemoveImageOptionsBuilder::new().force(true).build();
+                let _ = runtime.block_on(docker.remove_image(&name, Some(options), None));
+            }
+        })
+        .join();
+    }
+}
+
 /// Runs `brood ping <container>` with the server directory given, and returns its exit status,
 /// standard output, standard error, and the time it took.
 fn brood_ping(container: &str, server_dir: &str) -> (bool, String, String, Duration) {
@@ -144,6 +170,7 @@ fn brood_ping(container: &str, server_dir: &str) -> (bool, String, String, Durat
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn ping_a_dev_container_prints_version_and_user_in_under_two_seconds() {
+    let _serial = SERIAL.lock().await;
     let container = Container::sleeping(DEV_CONTAINER_IMAGE, "devcontainer").await;
     let (ok, stdout, stderr, took) = brood_ping(&container.id, &env_dir("BROOD_SERVER_DIR"));
     assert!(ok, "brood ping failed: {stderr}");
@@ -161,33 +188,20 @@ async fn ping_a_dev_container_prints_version_and_user_in_under_two_seconds() {
         .run(&["sh", "-c", &format!("test -x {placed} && echo placed")])
         .await;
     assert_eq!(found.trim(), "placed");
-
-    // No daemon socket and no daemon address in the container (Q-1).
-    let inspect = container
-        .docker
-        .inspect_container(&container.id, None)
-        .await
-        .expect("inspect");
-    for mount in inspect.mounts.unwrap_or_default() {
-        let paths = format!("{:?} {:?}", mount.source, mount.destination);
-        assert!(
-            !paths.contains("docker.sock") && !paths.contains("podman.sock"),
-            "{paths}"
-        );
-    }
-    let env = inspect.config.and_then(|c| c.env).unwrap_or_default();
-    assert!(
-        !env.iter().any(|e| e.starts_with("DOCKER_HOST=")),
-        "{env:?}"
-    );
 }
 
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn ping_a_plain_container_without_nuc() {
+    let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "plain").await;
     let (ok, stdout, stderr, _) = brood_ping(&container.id, &env_dir("BROOD_SERVER_DIR"));
     assert!(ok, "brood ping failed: {stderr}");
+    let version = env!("CARGO_PKG_VERSION");
+    assert!(
+        stdout.contains(&format!("server:   brood-server {version}")),
+        "{stdout}"
+    );
     assert!(stdout.contains("user:     root"), "{stdout}");
     assert!(
         stdout.contains("os:       Debian GNU/Linux 12 (bookworm)"),
@@ -198,6 +212,7 @@ async fn ping_a_plain_container_without_nuc() {
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn a_server_of_another_protocol_version_is_refused_with_both_versions() {
+    let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "mismatch").await;
     let (ok, _, stderr, _) = brood_ping(&container.id, &env_dir("BROOD_MISMATCH_SERVER_DIR"));
     assert!(
@@ -215,6 +230,7 @@ async fn a_server_of_another_protocol_version_is_refused_with_both_versions() {
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_nothing() {
+    let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "thousand").await;
     let backend = DockerBackend::connect().expect("engine");
     let server_dir = std::path::PathBuf::from(env_dir("BROOD_SERVER_DIR"));
@@ -243,6 +259,33 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_nothing()
         })
         .collect();
     assert!(listening.is_empty(), "listening sockets: {listening:?}");
+
+    // No daemon socket among the container's mounts, and no daemon address in the environment
+    // of the running Brood Server, which is all Brood gives it (Q-1).
+    let inspect = container
+        .docker
+        .inspect_container(&container.id, None)
+        .await
+        .expect("inspect");
+    for mount in inspect.mounts.unwrap_or_default() {
+        let paths = format!("{:?} {:?}", mount.source, mount.destination);
+        assert!(!paths.contains(".sock"), "a socket mount: {paths}");
+    }
+    let environ = container
+        .run(&[
+            "sh",
+            "-c",
+            "for p in /proc/[0-9]*; do case $(readlink $p/exe 2>/dev/null) in \
+             */brood-server) echo found; tr '\\0' '\\n' < $p/environ;; esac; done",
+        ])
+        .await;
+    assert!(
+        environ.starts_with("found"),
+        "no Brood Server process: {environ}"
+    );
+    for variable in ["DOCKER_HOST=", "CONTAINER_HOST="] {
+        assert!(!environ.contains(variable), "{variable} in: {environ}");
+    }
     assert_eq!(
         session.ping(1_000).await.expect("ping after the check"),
         1_000
@@ -252,10 +295,13 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_nothing()
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
+    let _serial = SERIAL.lock().await;
     let docker = docker();
+    let target = target_for(std::env::consts::ARCH).expect("a target for this machine");
     let binary = std::path::Path::new(&env_dir("BROOD_SERVER_DIR"))
-        .join("x86_64-unknown-linux-musl/brood-server");
-    let bytes = std::fs::read(&binary).expect("the x86_64 server binary");
+        .join(target)
+        .join("brood-server");
+    let bytes = std::fs::read(&binary).expect("the server binary of this machine");
     let mut header = tar::Header::new_gnu();
     header.set_size(bytes.len() as u64);
     header.set_mode(0o755);
@@ -280,6 +326,10 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
     while let Some(step) = import.next().await {
         step.expect("import the scratch image");
     }
+    let _image = Image {
+        docker: docker.clone(),
+        name: format!("brood-test-scratch:{tag}"),
+    };
 
     let body = ContainerCreateBody {
         image: Some(format!("brood-test-scratch:{tag}")),
@@ -325,5 +375,8 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
     });
     let io = tokio::io::join(StreamReader::new(Box::pin(stdout)), attached.input);
     let session = Session::connect(io).await.expect("handshake in scratch");
-    assert_eq!(session.hello().os, "Linux (x86_64)");
+    assert_eq!(
+        session.hello().os,
+        format!("Linux ({})", std::env::consts::ARCH)
+    );
 }

@@ -36,7 +36,7 @@ while IFS= read -r line; do
   d="$work/case-$n" bin="$work/bin-$n"
   mkdir -p "$d/scripts" "$bin"
   for t in bash dirname env; do ln -s "$(command -v "$t")" "$bin/$t"; done
-  engine=1 server=0 tests=0 args=()
+  engine=1 server=0 mismatch=0 tests=0 args=()
   if [[ "$tree" != - ]]; then
     IFS=';' read -r -a steps <<< "$tree"
     for step in "${steps[@]}"; do
@@ -45,6 +45,7 @@ while IFS= read -r line; do
         engine) engine=0 ;;
         require-engine) args+=(--require-engine) ;;
         server-fails) server=1 ;;
+        mismatch-fails) mismatch=1 ;;
         tests-fail) tests=1 ;;
         *) echo "fixture table: unknown step '$step' in case '$name'" >&2; exit 2 ;;
       esac
@@ -52,7 +53,9 @@ while IFS= read -r line; do
   fi
   fake "$bin/docker" "$engine"
   fake "$bin/cargo" "$tests"
-  fake "$d/scripts/build-server.sh" "$server"
+  # shellcheck disable=SC2016 # $1 is the fake script's own argument.
+  printf '#!/usr/bin/env bash\n[[ "$1" == --protocol-mismatch ]] && exit %s\nexit %s\n' \
+    "$mismatch" "$server" > "$d/scripts/build-server.sh"
   out="$(PATH="$bin" bash "$CHECK" --root "$d" "${args[@]}" 2>&1)"
   table_case "$name" "$want" "$field" "$?" "$out"
 done < "$TABLE"

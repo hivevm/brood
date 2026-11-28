@@ -5,7 +5,7 @@ mod docker;
 mod place;
 
 pub use docker::DockerBackend;
-pub use place::{BROOD_VERSION, open_tunnel, server_binary, server_dir, target_for};
+pub use place::{BROOD_VERSION, open_tunnel, server_dir, target_for};
 
 use std::fmt;
 use std::future::Future;

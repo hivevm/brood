@@ -14,7 +14,8 @@
 #
 #   engine           — the fake 'docker info' passes
 #   require-engine   — run the check with --require-engine
-#   server-fails     — scripts/build-server.sh fails
+#   server-fails     — scripts/build-server.sh fails without an option
+#   mismatch-fails   — scripts/build-server.sh fails with --protocol-mismatch
 #   tests-fail       — the fake cargo fails
 
 pass | integration/engine:skipped | no engine, none required | -
@@ -22,4 +23,5 @@ fail | integration/engine:missing | no engine, the engine required | require-eng
 pass | integration/check:passed | an engine, the tests pass | engine
 pass | integration/check:passed | an engine required and there, the tests pass | engine; require-engine
 fail | integration/server:failed @ scripts/build-server.sh | the server does not build | engine; server-fails
+fail | integration/server:failed @ scripts/build-server.sh @ --protocol-mismatch | the mismatch server does not build | engine; mismatch-fails
 fail | integration/tests:failed | a test fails | engine; tests-fail

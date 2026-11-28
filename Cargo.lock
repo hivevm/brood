@@ -173,7 +173,6 @@ name = "brood-core"
 version = "0.1.0"
 dependencies = [
  "bollard",
- "bytes",
  "futures-util",
  "serde_json",
  "tar",
