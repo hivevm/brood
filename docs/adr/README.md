@@ -99,7 +99,7 @@ The decisions in force: accepted, and proposed ones that bind the work implement
 is the table a session reads.
 
 | ADR | Title | Applies to | Status |
-|---|---|---|---|
+|-----|-------|------------|--------|
 | [API-devcontainer-cli-starts-workspaces](API-devcontainer-cli-starts-workspaces.md) | The official devcontainer CLI starts every Workspace | `crates/brood-core/`, every command that creates or starts a Workspace | 🟡 |
 | [API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md) | Client and Brood Server speak gRPC over the Exec Tunnel, opened by a Handshake | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/` | 🟡 |
 | [ARC-backends-behind-one-trait](ARC-backends-behind-one-trait.md) | Container platforms sit behind one Backend trait, the Docker API through bollard first | `crates/brood-core/` | 🟡 |

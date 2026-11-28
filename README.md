@@ -27,8 +27,16 @@ explicit and reviewable.
 
 ## Overview
 
-Describe what this project does, who it is for, and its main goals. The full problem statement and
-goals live in [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), the vocabulary in
+Brood starts and drives many Dev Containers side by side, one per piece of work, from local
+folders or Git URLs. It is a Rust tool: the CLI `brood`, and later a UI. Into each container it
+places a small **Brood Server** and talks to it over gRPC through the standard streams of
+`docker exec`, so the container needs no open port and no access to the host's engine. Terminals,
+files, processes, Claude Code sessions, and the `nuc` checks run over that tunnel. Brood works with
+any Dev Container and builds on the official `devcontainer` CLI.
+
+It is for teams that build software with coding agents, above all NUC projects that work one
+ticket per container. The full problem statement and goals live in
+[`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), the vocabulary in
 [`docs/GLOSSARY.md`](docs/GLOSSARY.md).
 
 ## Prerequisites
@@ -65,10 +73,16 @@ goals live in [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), the vocabulary i
      build/test/lint/run commands; both humans and agents rely on it, and the rule file names
      it. -->
 
-- **Build:** TODO <!-- e.g. `make build` -->
-- **Test:** TODO <!-- e.g. `make test` -->
-- **Lint:** TODO <!-- e.g. `make lint` -->
-- **Run:** TODO <!-- e.g. `make run` -->
+All of them run through `scripts/check-build.sh`, and the tests against a real container engine
+through `scripts/check-integration.sh`, which skips where no engine answers, as in the Dev
+Container ([OPS-rust-workspace-with-cargo](docs/adr/OPS-rust-workspace-with-cargo.md)).
+
+- **Build:** `cargo build --workspace --locked`
+- **Test:** `cargo test --workspace --locked`; with an engine,
+  `cargo test --workspace --locked -- --ignored` through `scripts/check-integration.sh`
+- **Lint:** `cargo fmt --all --check` and
+  `cargo clippy --workspace --all-targets --locked -- -D warnings`
+- **Run:** none yet; the first command arrives with the plan's tracer bullet
 
 ## Usage
 
@@ -76,7 +90,8 @@ goals live in [`docs/SPECIFICATION.md`](docs/SPECIFICATION.md), the vocabulary i
      API, a minimal example, and the expected output. Keep build/test/run mechanics in the section
      above; this section is about using the result, not producing it. -->
 
-TODO — show a minimal example of using the project.
+Nothing to use yet. The first command, `brood ping <container>`, arrives with the tracer bullet
+of the plan under [`docs/plan/`](docs/plan/).
 
 ## Template
 
