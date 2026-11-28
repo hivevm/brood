@@ -1,0 +1,92 @@
+# Spec: Many Workspaces, each with its agents, driven from one CLI and UI
+
+## Problem
+
+A team member who works several tickets at once with coding agents opens one VS Code window per
+Dev Container, clones by hand, and attaches to each container to start a terminal, Claude Code, or
+the `nuc` checks. Nothing starts, lists, switches between, and drives these containers from one
+place, and a dispatching agent cannot drive them at all.
+
+## Solution
+
+The user runs `brood up` on a local folder or a Git URL and gets a Workspace. `brood ls` lists the
+Workspaces, and `brood use` picks one. `brood shell` opens a terminal in it. Brood starts Claude
+Code in a Workspace, interactively or headless, and runs the `nuc` checks there. For a ticket of a
+NUC project it starts a Ticket Workspace of its own. A UI shows every Workspace and drives each as
+the CLI does. Underneath, every Workspace carries a Brood Server that `brood` reaches through an
+Exec Tunnel.
+
+## Existing behaviour
+
+Greenfield, nothing exists yet. The first ticket lays the Cargo workspace, the golden path, and
+its test pattern.
+
+## Goals served
+
+- G-1 to G-12.
+- Q-1 to Q-5.
+
+## User stories
+
+1. As a developer, I want `brood ping <container>` to show the server version and user of a
+   running Dev Container, so that I know Brood can drive it.
+2. As a developer, I want a clear error when client and server speak different protocol versions,
+   so that I know to update instead of debugging a broken call.
+3. As a developer, I want the Exec Tunnel to survive many calls and long idle periods, so that a
+   terminal or an agent session does not drop.
+4. As a developer, I want `brood shell` to open an interactive terminal in a Workspace, so that I
+   work there without VS Code.
+5. As an agent, I want to read, write, and list files and to start, watch, and stop processes in a
+   Workspace, so that I can work there headless.
+6. As a developer, I want `brood up <folder>` to start the folder's Dev Container as a Workspace,
+   so that I do not use the `devcontainer` CLI by hand.
+7. As a developer, I want `brood ls` and `brood use` to list Workspaces and pick one, so that
+   later commands know where to act.
+8. As a developer, I want `brood up <git-url>` to clone the repository into the volume
+   `dc-projects` and start it, so that I need no local checkout.
+9. As a developer, I want to start Claude Code in a Workspace, interactively or headless with a
+   prompt, so that one agent works each ticket.
+10. As a developer, I want to choose an isolated `~/.claude` for a Workspace, so that an untrusted
+    repository does not see my credentials.
+11. As a dispatching session, I want to start a Ticket Workspace for a ticket of a NUC project and
+    run its `nuc` checks, so that each ticket runs in a container of its own.
+12. As a developer, I want a UI that shows every Workspace and lets me switch between them, so that
+    I see all the work at a glance.
+
+## Implementation decisions
+
+- Five crates with a fixed dependency graph: the protocol, the Brood Server, the core with the
+  Backends, the client, and the CLI.
+- The Brood Server speaks gRPC on its standard streams. The core uploads it into the container
+  under a path of its version and starts it by an exec, whose streams are the Exec Tunnel.
+- The first call on every tunnel is the Handshake. A protocol version mismatch ends the session
+  before any other call.
+- The Docker API, through one Backend, serves Docker, Podman, and Kiri alike.
+- `brood up` runs the `devcontainer` CLI and reads its JSON result. The state of the Workspaces
+  lives on the engine, in labels of their containers, not in a file of Brood's own.
+- The current Workspace of `brood use` is a value in the user's configuration directory.
+- The UI is decided by an ADR before its ticket starts.
+
+## Testing decisions
+
+- The golden path's test pattern: a gRPC client and the Brood Server's service in one process,
+  joined by an in-memory duplex stream. It covers the Handshake and each service without an
+  engine.
+- The core is tested through a fake Backend.
+- Each ticket adds an integration test marked `#[ignore]`, run by the job `integration` against
+  the runner's Docker, for what crosses a real engine.
+- The structural test of the crate graph runs with the unit tests.
+
+## Out of scope
+
+- An editor of Brood's own.
+- Kubernetes.
+- Stopping, removing, and rebuilding Workspaces beyond what the tickets name.
+- Release archives and installers.
+
+## ADR impact
+
+Binding: every ADR in the index of `docs/adr/`, and the `NUC-` base, above all
+NUC-container-hides-host-daemon, NUC-decisions-cite-tests, and NUC-large-work-is-planned. The UI
+needs a new proposed ADR before its ticket starts. The agents' ticket settles how an isolated
+configuration directory is provided, within SEC-claude-config-shared-by-default.
