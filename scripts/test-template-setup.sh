@@ -367,7 +367,11 @@ if ((listed == ${#unwritten[@]})); then pass
 else fail "--open lists $listed sections of the specification, and ${#unwritten[@]} still read '…'"; fi
 # Steps 6 and 7: open on the scaffold, closed by a job of the project's own, by commands that
 # are all "none", and by a golden path named under Building blocks.
+# A project partway through the setup may have taken step 6 before the close, as the complex
+# profile does; the two lines are expected only of a tree where the step is still open.
 for l in "step 6: .github/workflows/checks.yml has no job" "step 7: docs/ARCHITECTURE.md names no golden path"; do
+  [[ "$l" == "step 6"* && -z "$(open_toolchain "$ROOT")" ]] && continue
+  [[ "$l" == "step 7"* && -z "$(open_golden_path "$ROOT")" ]] && continue
   if [[ "$open" == *"$l"* ]]; then pass; else fail "--open on the scaffold does not list: $l"; fi
 done
 d="$(copy steps-6-7)"
