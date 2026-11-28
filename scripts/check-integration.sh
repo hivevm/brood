@@ -45,7 +45,7 @@ fi
 
 # server_failed [option] — name the build of scripts/build-server.sh that failed, and stop.
 server_failed() {
-  echo "Integration FAILED: scripts/build-server.sh ${1-} did not build the Brood Server. [integration/server:failed]" >&2
+  echo "Integration FAILED: scripts/build-server.sh${1:+ $1} did not build the Brood Server. [integration/server:failed]" >&2
   exit 1
 }
 bash scripts/build-server.sh || server_failed

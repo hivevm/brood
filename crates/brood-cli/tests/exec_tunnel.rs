@@ -283,6 +283,10 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_nothing()
         environ.starts_with("found"),
         "no Brood Server process: {environ}"
     );
+    assert!(
+        environ.contains("PATH="),
+        "the environment was not read: {environ}"
+    );
     for variable in ["DOCKER_HOST=", "CONTAINER_HOST="] {
         assert!(!environ.contains(variable), "{variable} in: {environ}");
     }
