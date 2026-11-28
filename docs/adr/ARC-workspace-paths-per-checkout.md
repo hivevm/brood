@@ -22,7 +22,8 @@ The subfolder's name is the name of the Workspace.
 We will give each Workspace the path `/workspaces/<name>`, where the name is unique on the host
 and a second checkout of a repository is named `<repo>--<ticket>`.
 
-1. **Path.** The Workspace must mount its source at `/workspaces/<name>`.
+1. **Path.** The Workspace must mount its source at `/workspaces/<name>`. A definition that sets a
+   `workspaceFolder` of its own keeps it, and Brood must not change it.
 2. **Name.** The name of a Workspace from a local folder is the folder's name. The name of a
    Workspace from a Git URL is the repository's name.
 3. **Ticket checkouts.** A Ticket Workspace must be named `<repo>--<ticket>`. `<ticket>` is the

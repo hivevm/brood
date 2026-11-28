@@ -31,7 +31,7 @@ We will let Claude Code work tickets in parallel worktrees, at most two open at 
 a fresh session, with one maintainer deciding.
 
 1. **Decider.** The maintainer team `@hivevm/maintainers` decides every ADR and every change to the
-   specification. The `Deciders` line of each ADR names who decided.
+   specification. The `Deciders` line of each ADR names them as Brood maintainers.
 2. **Implementer.** Claude Code with the model `claude-opus-5-5` must implement a ticket. The
    command that starts it without a human is `claude -p "<prompt>" --model claude-opus-5-5`. The
    command that continues a session is `claude --continue`.

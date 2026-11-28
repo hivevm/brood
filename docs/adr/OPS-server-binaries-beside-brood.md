@@ -23,8 +23,8 @@ We will look up each Brood Server binary in a server directory, by default
 
 1. **Default.** `brood-core` must look for the binary at
    `<directory of the brood binary>/brood-server/<target>/brood-server`.
-2. **Override.** The environment variable `BROOD_SERVER_DIR` must replace the default directory
-   when it is set.
+2. **Override.** When the environment variable `BROOD_SERVER_DIR` is set, `brood-core` must look
+   for the binary at `$BROOD_SERVER_DIR/<target>/brood-server` instead.
 3. **Missing binary.** When the binary for the container's target is missing, `brood` must fail
    with a message that names the path it tried.
 

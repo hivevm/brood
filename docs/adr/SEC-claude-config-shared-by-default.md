@@ -23,8 +23,9 @@ directory does not mix memory between Workspaces.
 We will leave the agent configuration as the Workspace's definition mounts it, and give each
 Workspace an isolated `~/.claude` when the user asks for it.
 
-1. **Default.** Brood must not add, remove, or change a mount of `~/.claude` that the Workspace's
-   definition makes.
+1. **Default.** Without a request for isolation, Brood must not add, remove, or change a mount of
+   `~/.claude` that the Workspace's definition makes. A NUC project then shares the host's
+   configuration. A definition without that mount shares none.
 2. **Isolation.** When the user asks for isolation at `brood up`, `brood-core` must give the
    Workspace a configuration directory of its own. It must hold no file of the host's
    `~/.claude`.
