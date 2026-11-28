@@ -47,13 +47,13 @@ The steps still open follow.
      point at the template's repository, `hivevm/nuc`. Repoint them to this project's
      `owner/name` (`git remote get-url origin` says it where a remote exists), or delete a badge
      line. The release badge shows a release once the project cuts its first.
-   - **Maintainer.** The copyright holder in [`LICENSE`](LICENSE), the code owner in
+   - **Maintainer.** The copyright holder in [`LICENSE-MIT`](LICENSE-MIT), the code owner in
      [`.github/CODEOWNERS`](.github/CODEOWNERS) (a GitHub handle or team with write access; then
      uncomment its two rules and remove the TODO above them), the security contact in
      [`SECURITY.md`](SECURITY.md), and the reporting contact in
      [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
-   - **License.** MIT ships in [`LICENSE`](LICENSE) and in the **License** section of the README.
-     For another license, replace the text of both.
+   - **License.** MIT ships in [`LICENSE-MIT`](LICENSE-MIT) and in the **License** section of the
+     README. For another license, replace the text of both.
    The rule `docs/template-identity` of [`scripts/check-docs.sh`](scripts/check-docs.sh) fails
    on any of these placeholders still present once this file is gone.
 
