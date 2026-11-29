@@ -1,6 +1,6 @@
 # SEC-action-refs-sha-for-release: Workflows reference actions by major tag, the release workflow by commit SHA
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/`, `.github/dependabot.yml`, `scripts/check-action-refs.sh`

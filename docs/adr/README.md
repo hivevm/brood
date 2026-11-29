@@ -113,10 +113,9 @@ is the table a session reads.
 | [OPS-protos-compiled-without-protoc](OPS-protos-compiled-without-protoc.md) | The protocol is compiled by protox in Rust, without a protoc binary | `crates/brood-proto/` | 🟢 |
 | [OPS-rust-workspace-with-cargo](OPS-rust-workspace-with-cargo.md) | One Cargo workspace on a pinned stable Rust, checked by cargo, clippy, and rustfmt | `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/`, `scripts/check-build.sh`, `.github/workflows/checks.yml` | 🟢 |
 | [OPS-server-binaries-beside-brood](OPS-server-binaries-beside-brood.md) | brood finds the Brood Server binaries in a directory beside itself | `crates/brood-core/`, `crates/brood-cli/` | 🟢 |
-| [OPS-releases-by-manual-workflow](OPS-releases-by-manual-workflow.md) | A release is cut by hand in a workflow, as a static Linux archive with checksums and provenance | `.github/workflows/release.yml`, `scripts/build-release.sh`, the tags `v*` and the GitHub Releases of this repository | 🟡 |
+| [OPS-releases-by-manual-workflow](OPS-releases-by-manual-workflow.md) | A release is cut by hand in a workflow, as a static Linux archive with checksums and provenance | `.github/workflows/release.yml`, `scripts/build-release.sh`, the tags `v*` and the GitHub Releases of this repository | 🟢 |
 | [OPS-server-linked-static-musl](OPS-server-linked-static-musl.md) | The Brood Server is linked static for musl by rust-lld, without a C toolchain | `crates/brood-server/`, `.cargo/config.toml`, `scripts/build-server.sh` | 🟢 |
-| [SEC-actions-by-major-tag](SEC-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | `.github/workflows/`, `.github/dependabot.yml` | 🟢 |
-| [SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md) | Workflows reference actions by major tag, the release workflow by commit SHA | `.github/workflows/`, `.github/dependabot.yml`, `scripts/check-action-refs.sh` | 🟡 |
+| [SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md) | Workflows reference actions by major tag, the release workflow by commit SHA | `.github/workflows/`, `.github/dependabot.yml`, `scripts/check-action-refs.sh` | 🟢 |
 | [SEC-brood-places-its-server](SEC-brood-places-its-server.md) | Brood places the Brood Server into a Workspace itself, never through a Feature | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | 🟢 |
 | [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Every Workspace shares the host's Claude Code and gh logins, never isolated | `crates/brood-core/`, `crates/brood-cli/`, every command that creates a Workspace or starts Claude Code | 🟢 |
 
@@ -131,5 +130,6 @@ flips its status.
 | [API-devcontainer-cli-starts-workspaces](API-devcontainer-cli-starts-workspaces.md) | The official devcontainer CLI starts every Workspace | `crates/brood-core/`, every command that creates or starts a Workspace | 🔴 |
 | [ARC-workspace-paths-per-checkout](ARC-workspace-paths-per-checkout.md) | Each Workspace lies at /workspaces/<name>, a second checkout of a repository at <repo>--<ticket> | `crates/brood-core/`, every command that creates a Workspace | ⚪ |
 | [ARC-crates-with-devcontainer-model](ARC-crates-with-devcontainer-model.md) | Six crates with a fixed dependency graph, the definition model a leaf without engine | `crates/`, `Cargo.toml` | ⚪ |
+| [SEC-actions-by-major-tag](SEC-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | `.github/workflows/`, `.github/dependabot.yml` | ⚪ |
 | [ARC-crates-depend-toward-proto](ARC-crates-depend-toward-proto.md) | Five crates with a fixed dependency graph, the protocol at its root | `crates/`, `Cargo.toml` | ⚪ |
 | [ARC-backends-behind-one-trait](ARC-backends-behind-one-trait.md) | Container platforms sit behind one Backend trait, the Docker API through bollard first | `crates/brood-core/` | ⚪ |

@@ -1,6 +1,6 @@
 # OPS-releases-by-manual-workflow: A release is cut by hand in a workflow, as a static Linux archive with checksums and provenance
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/release.yml`, `scripts/build-release.sh`, the tags `v*` and the GitHub Releases of this repository

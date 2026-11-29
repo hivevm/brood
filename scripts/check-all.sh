@@ -220,7 +220,7 @@ run "Action references sensor self-test" scripts/test-sensor-action-refs.sh
 # The sensor runs through scripts/check-action-refs.sh, once per form.
 # On instruction: scripts/sensor-action-refs.sh
 run "Action references check self-test" scripts/test-check-action-refs.sh
-# Verifies: SEC-actions-by-major-tag SEC-action-refs-sha-for-release — fails on an action outside
+# Verifies: SEC-action-refs-sha-for-release — fails on an action outside
 # release.yml not referenced by its major tag, and on one in release.yml not pinned by commit SHA.
 run "Action references check" scripts/check-action-refs.sh
 run "Review binding sensor self-test" scripts/test-sensor-review-binding.sh
