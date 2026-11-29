@@ -1,0 +1,11 @@
+[package]
+name = "brood-devcontainer"
+description = "Finds, parses, and resolves a devcontainer.json into the model Brood starts a Workspace from"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1.0.154"

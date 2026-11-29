@@ -1,23 +1,29 @@
 //! The structural test of the crate graph: the dependencies between the workspace crates run only
-//! along the allowed edges, and the Brood Server links no container engine client.
-//! Verifies: ARC-crates-depend-toward-proto OPS-rust-workspace-with-cargo
+//! along the allowed edges, the Brood Server links no container engine client, and the
+//! Definition model links neither an engine client nor an async runtime.
+//! Verifies: ARC-crates-with-devcontainer-model ARC-crates-depend-toward-proto
+//! Verifies: OPS-rust-workspace-with-cargo
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 
 use serde_json::Value;
 
-/// The allowed edges between workspace crates (ARC-crates-depend-toward-proto §2).
+/// The allowed edges between workspace crates (ARC-crates-with-devcontainer-model §2).
 const ALLOWED: &[(&str, &[&str])] = &[
     ("brood-proto", &[]),
     ("brood-server", &["brood-proto"]),
+    ("brood-devcontainer", &[]),
     ("brood-client", &["brood-proto"]),
-    ("brood-core", &[]),
+    ("brood-core", &["brood-devcontainer"]),
     ("brood-cli", &["brood-core", "brood-client"]),
 ];
 
-/// Crates the Brood Server must not reach, directly or through others (§3).
-const FORBIDDEN_IN_SERVER: &[&str] = &["bollard", "kube"];
+/// Crates a workspace crate must not reach, directly or through others (§3, §4).
+const FORBIDDEN: &[(&str, &[&str])] = &[
+    ("brood-server", &["bollard", "kube"]),
+    ("brood-devcontainer", &["bollard", "kube", "tokio"]),
+];
 
 /// Each crate's normal dependencies, by name, from the resolve graph of `cargo metadata`.
 type Graph = BTreeMap<String, BTreeSet<String>>;
@@ -46,16 +52,16 @@ fn violations(graph: &Graph, members: &BTreeSet<String>) -> Vec<String> {
             }
         }
     }
-    let mut seen = BTreeSet::new();
-    let mut todo = vec!["brood-server".to_string()];
-    while let Some(name) = todo.pop() {
-        if seen.insert(name.clone()) {
-            todo.extend(graph.get(&name).into_iter().flatten().cloned());
+    for (crate_name, forbidden) in FORBIDDEN {
+        let mut seen = BTreeSet::new();
+        let mut todo = vec![crate_name.to_string()];
+        while let Some(name) = todo.pop() {
+            if seen.insert(name.clone()) {
+                todo.extend(graph.get(&name).into_iter().flatten().cloned());
+            }
         }
-    }
-    for forbidden in FORBIDDEN_IN_SERVER {
-        if seen.contains(*forbidden) {
-            found.push(format!("brood-server reaches {forbidden}"));
+        for dep in forbidden.iter().filter(|f| seen.contains(**f)) {
+            found.push(format!("{crate_name} reaches {dep}"));
         }
     }
     found
@@ -130,6 +136,10 @@ fn an_edge_outside_the_rule_and_a_docker_client_in_the_server_fail() {
         .get_mut("brood-core")
         .unwrap()
         .insert("bollard".into());
+    graph
+        .get_mut("brood-devcontainer")
+        .unwrap()
+        .insert("tokio".into());
     let found = violations(&graph, &members);
     assert!(
         found
@@ -141,6 +151,12 @@ fn an_edge_outside_the_rule_and_a_docker_client_in_the_server_fail() {
         found
             .iter()
             .any(|f| f.contains("brood-server reaches bollard")),
+        "{found:?}"
+    );
+    assert!(
+        found
+            .iter()
+            .any(|f| f.contains("brood-devcontainer reaches tokio")),
         "{found:?}"
     );
 }

@@ -36,8 +36,8 @@ The parts the system is made of, each with one responsibility, named in the voca
 [`GLOSSARY.md`](GLOSSARY.md). One level deep, deeper only where the size of a part earns it. The
 golden path and the test pattern an agent copies from are named here.
 
-The five crates and the edges allowed between them are
-[ARC-crates-depend-toward-proto](adr/ARC-crates-depend-toward-proto.md).
+The six crates and the edges allowed between them are
+[ARC-crates-with-devcontainer-model](adr/ARC-crates-with-devcontainer-model.md).
 
 - **brood-proto** — the gRPC service `brood.v1.Brood` and `PROTOCOL_VERSION`, compiled by protox
   without a transport
@@ -48,6 +48,11 @@ The five crates and the edges allowed between them are
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads. Built static
   for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
   engine.
+- **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
+  comments, substitutes its variables, and resolves the subset Brood interprets into a model. It
+  refuses every other property by name
+  ([API-brood-interprets-devcontainer-json](adr/API-brood-interprets-devcontainer-json.md)), and
+  knows no engine and no async runtime.
 - **brood-core** — the `Backend` trait and the Docker Backend
   ([ARC-backends-behind-one-trait](adr/ARC-backends-behind-one-trait.md)), and `open_tunnel`,
   which places the Brood Server and starts it
