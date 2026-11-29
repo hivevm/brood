@@ -51,15 +51,18 @@ We will fetch a Feature into a volume with an ORAS helper, and commit the contai
 5. **Tag.** The derived image's tag is `brood-features:<hash>`. The hash is a SHA-256 over the
    base image's id and the digest and options of each Feature, in the order installed. Where the
    engine holds that tag, Brood must start from it and install nothing.
-6. **Install.** Otherwise Brood must create a container of the base image as root, with the
-   Feature's subfolder mounted read-only. It copies the Feature to a folder of its own, runs
-   `install.sh` there with the defaults of its options and with `_REMOTE_USER`,
-   `_CONTAINER_USER`, `_REMOTE_USER_HOME`, and `_CONTAINER_USER_HOME`, and removes the copy. The
-   container gets no socket of the engine (Q-1).
+6. **Install.** Otherwise Brood must create a container of the base image with the
+   Feature's subfolder mounted read-only. It keeps the image's user, so that the commit keeps
+   it too. Brood runs
+   `install.sh` in it as root, from a copy of its own, with the defaults of its options and
+   with `_REMOTE_USER`, `_CONTAINER_USER`, `_REMOTE_USER_HOME`, and `_CONTAINER_USER_HOME`. It
+   then removes the copy. The container gets no socket of the engine (Q-1).
 7. **Commit.** Brood must commit that container to the tag of clause 5 and then remove it. The
    image keeps the base image's user, entrypoint, command, working directory, and labels. Its
-   environment is the base image's with the Feature's `containerEnv` added. It carries the label
-   `brood.features` with the digest reference of each Feature.
+   environment is the base image's with the Feature's `containerEnv` added. As a Dockerfile's
+   `ENV` does, `${NAME}` and `$NAME` in a value take the base image's value. A form with a
+   modifier, such as `${NAME:-x}`, must be refused by the Feature and the variable. The image
+   carries the label `brood.features` with the digest reference of each Feature.
 8. **Failure.** An `install.sh` that fails ends `brood up` with its output and exit status. The
    container is removed, and no tag is written.
 
