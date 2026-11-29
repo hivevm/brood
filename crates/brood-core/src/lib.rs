@@ -1,12 +1,17 @@
-//! The core of `brood`: the Backends that reach a container platform, the placement of the Brood
-//! Server, and the Exec Tunnel to it.
+//! The core of `brood`: the Backends that reach a container platform, the start of a Workspace
+//! from its Definition, the placement of the Brood Server, and the Exec Tunnel to it.
 
 mod docker;
+#[cfg(test)]
+mod fake;
 mod place;
+pub mod workspace;
 
+pub use brood_devcontainer::{Mount, MountKind};
 pub use docker::DockerBackend;
 pub use place::{BROOD_VERSION, open_tunnel, server_dir, target_for};
 
+use std::collections::HashMap;
 use std::fmt;
 use std::future::Future;
 use std::path::PathBuf;
@@ -14,8 +19,24 @@ use std::pin::Pin;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
-/// One container platform behind the operations Brood needs (ARC-backends-behind-one-trait §1).
+/// One container platform behind the operations Brood needs (ARC-backends-start-containers §1).
 pub trait Backend: Send + Sync {
+    /// The containers, running or not, that carry the label `label`.
+    fn list(
+        &self,
+        label: &str,
+    ) -> impl Future<Output = Result<Vec<ContainerSummary>, CoreError>> + Send;
+
+    /// Pulls `image` unless the engine already holds it.
+    fn pull(&self, image: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Creates a container and returns its id.
+    fn create(&self, spec: ContainerSpec)
+    -> impl Future<Output = Result<String, CoreError>> + Send;
+
+    /// Starts a created or stopped container.
+    fn start(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
     /// What Brood needs to know of a running container.
     fn inspect(
         &self,
@@ -30,24 +51,53 @@ pub trait Backend: Send + Sync {
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     /// Runs a command in the container with its standard streams attached, and returns them as
-    /// one byte stream: the Exec Tunnel. Standard error does not enter it.
+    /// one byte stream: the Exec Tunnel. Standard error does not enter it. `env` holds
+    /// `NAME=value` pairs.
     fn exec(
         &self,
         container: &str,
         command: Vec<String>,
         user: Option<String>,
+        env: Vec<String>,
     ) -> impl Future<Output = Result<Tunnel, CoreError>> + Send;
 }
 
 /// What Brood knows of a running container.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContainerInfo {
     pub id: String,
     /// The architecture of its image, as the engine names it: `amd64`, `arm64`.
     pub architecture: String,
     /// The `remoteUser` of its `devcontainer.metadata` label, where it has one
-    /// (API-devcontainer-cli-starts-workspaces §3).
+    /// (API-brood-interprets-devcontainer-json §7).
     pub remote_user: Option<String>,
+    /// The `remoteEnv` of that label: the environment of the processes Brood starts, `None` to
+    /// unset a variable.
+    pub remote_env: Vec<(String, Option<String>)>,
+}
+
+/// A container as a listing shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContainerSummary {
+    pub id: String,
+    pub labels: HashMap<String, String>,
+    /// The state the engine reports: `running`, `exited`, and so on.
+    pub state: String,
+}
+
+/// What a container is created from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ContainerSpec {
+    pub image: String,
+    pub labels: HashMap<String, String>,
+    /// `NAME=value` pairs.
+    pub env: Vec<String>,
+    /// The user the container runs as; the image's where `None`.
+    pub user: Option<String>,
+    /// The directory the container and its execs start in.
+    pub working_dir: String,
+    pub entrypoint: Vec<String>,
+    pub mounts: Vec<Mount>,
 }
 
 /// The byte stream of an Exec Tunnel: the exec's standard input and output.
@@ -68,6 +118,8 @@ pub enum CoreError {
     UnknownArchitecture(String),
     /// Reading a local file failed.
     Io(std::io::Error),
+    /// A Workspace could not be named, started, or found; the text says why and what to do.
+    Workspace(String),
 }
 
 impl fmt::Display for CoreError {
@@ -87,6 +139,7 @@ impl fmt::Display for CoreError {
                 )
             }
             Self::Io(e) => write!(f, "{e}"),
+            Self::Workspace(message) => write!(f, "{message}"),
         }
     }
 }

@@ -1,6 +1,6 @@
 # API-brood-interprets-devcontainer-json: Brood interprets devcontainer.json itself, a named subset that grows, and refuses the rest
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace

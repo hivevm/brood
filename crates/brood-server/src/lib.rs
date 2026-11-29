@@ -14,6 +14,16 @@ mod terminal;
 /// (SEC-brood-places-its-server §2).
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// The variable that names, comma-separated, the variables the server removes from its
+/// environment before it starts anything: a `remoteEnv` entry of `null`. An engine's exec cannot
+/// unset a variable on every engine, so `brood-core` passes the names here.
+pub const UNSET_VARIABLE: &str = "BROOD_UNSET";
+
+/// The names in a value of `UNSET_VARIABLE`.
+pub fn names_to_unset(value: &str) -> impl Iterator<Item = &str> {
+    value.split(',').filter(|name| !name.is_empty())
+}
+
 /// The service behind the Brood Server's gRPC connection.
 pub struct BroodService {
     protocol_version: u32,
@@ -123,5 +133,11 @@ mod tests {
     #[test]
     fn os_name_without_release_file_is_linux() {
         assert_eq!(os_name("", "aarch64"), "Linux (aarch64)");
+    }
+
+    #[test]
+    fn the_names_to_unset_are_comma_separated() {
+        let names: Vec<&str> = super::names_to_unset("A,,B_2,").collect();
+        assert_eq!(names, ["A", "B_2"]);
     }
 }

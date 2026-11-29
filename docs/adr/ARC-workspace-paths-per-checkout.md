@@ -1,7 +1,7 @@
 # ARC-workspace-paths-per-checkout: Each Workspace lies at /workspaces/<name>, a second checkout of a repository at <repo>--<ticket>
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-28
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, every command that creates a Workspace
 - **Extends:** NUC-container-hides-host-daemon §5
@@ -29,12 +29,15 @@ and a second checkout of a repository is named `<repo>--<ticket>`.
 3. **Ticket checkouts.** A Ticket Workspace must be named `<repo>--<ticket>`. `<ticket>` is the
    file name of the ticket without its extension.
 4. **Uniqueness.** `brood-core` must refuse to create a Workspace whose name another Workspace on
-   the same host already has.
+   the same host already has. A Workspace started again from its own source is the same one.
 5. **Volume.** A source from a Git URL must be cloned into the subfolder `<name>` of the volume
    `dc-projects`.
 
-**Out of scope:** the characters a name may hold, which the ticket of `brood up` settles; names
-across hosts.
+6. **Characters.** A name must start with a letter or a digit, hold only letters, digits, `.`,
+   `_`, and `-`, and be at most 63 characters long. Brood must refuse a source whose name breaks
+   this rule, and never rewrite the name.
+
+**Out of scope:** names across hosts.
 
 ## Latitude
 
@@ -47,6 +50,9 @@ None.
   which [NUC-container-hides-host-daemon §5](NUC-container-hides-host-daemon.md) exists to prevent.
 - **Nested paths, `/workspaces/<repo>/<ticket>`** — a NUC project mounts at one level, so its
   tools would see a path they do not expect.
+- **Names rewritten to fit, such as spaces turned into `-`** — the name would differ from the
+  folder a Definition mounts at `/workspaces/<folder>` by default, and a reader could not tell
+  which folder a Workspace holds.
 
 ## Sources / Prior art
 
@@ -58,9 +64,8 @@ None.
 
 - Positive: agent memory stays per Workspace, and `brood ls` shows the ticket in the name.
 - Negative / trade-offs: a repository name with `--` in it reads ambiguously.
-- Follow-ups: the characters allowed in a name.
 
 ## Enforcement
 
 A unit test of `brood-core` derives the names of clauses 2 and 3 and refuses a duplicate. It cites
-this ADR with a `Verifies:` marker. Until the ticket of `brood up` lands, this ADR stays proposed.
+this ADR with a `Verifies:` marker.

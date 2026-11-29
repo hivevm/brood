@@ -1,7 +1,7 @@
 # ARC-backends-behind-one-trait: Container platforms sit behind one Backend trait, the Docker API through bollard first
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-11-28
+- **Status:** ⚪ superseded by [ARC-backends-start-containers](ARC-backends-start-containers.md)
+- **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`
 

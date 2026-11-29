@@ -1,15 +1,21 @@
 //! The Backend of the Docker Engine API through bollard, which serves Podman's and Kiri's
-//! compatible APIs too (ARC-backends-behind-one-trait §3).
+//! compatible APIs too (ARC-backends-start-containers §3).
 
 use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::exec::StartExecResults;
-use bollard::models::ExecConfig;
-use bollard::query_parameters::UploadToContainerOptionsBuilder;
+use bollard::models::{
+    ContainerCreateBody, ExecConfig, HostConfig, Mount as EngineMount, MountType,
+};
+use bollard::query_parameters::{
+    CreateImageOptionsBuilder, ListContainersOptionsBuilder, UploadToContainerOptionsBuilder,
+};
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
-use crate::{Backend, ContainerInfo, CoreError, Tunnel};
+use crate::{
+    Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, Mount, MountKind, Tunnel,
+};
 
 /// The Docker Backend, connected to the socket `DOCKER_HOST` or the platform's default names.
 pub struct DockerBackend {
@@ -30,6 +36,73 @@ fn engine(error: bollard::errors::Error) -> CoreError {
 }
 
 impl Backend for DockerBackend {
+    async fn list(&self, label: &str) -> Result<Vec<ContainerSummary>, CoreError> {
+        let filters = std::collections::HashMap::from([("label", vec![label])]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let containers = self
+            .docker
+            .list_containers(Some(options))
+            .await
+            .map_err(engine)?;
+        Ok(containers
+            .into_iter()
+            .map(|c| ContainerSummary {
+                id: c.id.unwrap_or_default(),
+                labels: c.labels.unwrap_or_default(),
+                state: c.state.map(|s| s.to_string()).unwrap_or_default(),
+            })
+            .collect())
+    }
+
+    async fn pull(&self, image: &str) -> Result<(), CoreError> {
+        if self.docker.inspect_image(image).await.is_ok() {
+            return Ok(());
+        }
+        let (name, tag) = pull_reference(image);
+        let mut options = CreateImageOptionsBuilder::new().from_image(name);
+        if let Some(tag) = tag {
+            options = options.tag(tag);
+        }
+        let mut progress = self.docker.create_image(Some(options.build()), None, None);
+        while let Some(step) = progress.next().await {
+            step.map_err(|e| CoreError::Engine(format!("pulling {image}: {e}")))?;
+        }
+        Ok(())
+    }
+
+    async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
+        let body = ContainerCreateBody {
+            image: Some(spec.image),
+            labels: Some(spec.labels),
+            env: Some(spec.env),
+            user: spec.user,
+            working_dir: Some(spec.working_dir),
+            entrypoint: Some(spec.entrypoint),
+            cmd: Some(Vec::new()),
+            host_config: Some(HostConfig {
+                mounts: Some(spec.mounts.iter().map(engine_mount).collect()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        Ok(self
+            .docker
+            .create_container(None, body)
+            .await
+            .map_err(engine)?
+            .id)
+    }
+
+    async fn start(&self, container: &str) -> Result<(), CoreError> {
+        self.docker
+            .start_container(container, None)
+            .await
+            .map_err(engine)
+    }
+
     async fn inspect(&self, container: &str) -> Result<ContainerInfo, CoreError> {
         let inspect = self
             .docker
@@ -46,13 +119,12 @@ impl Backend for DockerBackend {
             .architecture
             .unwrap_or_default();
         let labels = inspect.config.and_then(|c| c.labels).unwrap_or_default();
-        let remote_user = labels
-            .get("devcontainer.metadata")
-            .and_then(|m| remote_user(m));
+        let (remote_user, remote_env) = remote_settings(&labels);
         Ok(ContainerInfo {
             id,
             architecture,
             remote_user,
+            remote_env,
         })
     }
 
@@ -69,6 +141,7 @@ impl Backend for DockerBackend {
         container: &str,
         command: Vec<String>,
         user: Option<String>,
+        env: Vec<String>,
     ) -> Result<Tunnel, CoreError> {
         let config = ExecConfig {
             attach_stdin: Some(true),
@@ -77,6 +150,7 @@ impl Backend for DockerBackend {
             tty: Some(false),
             cmd: Some(command),
             user,
+            env: Some(env),
             ..Default::default()
         };
         let exec = self
@@ -118,24 +192,97 @@ impl Backend for DockerBackend {
     }
 }
 
-/// The last `remoteUser` of a `devcontainer.metadata` label, a JSON array of objects in which a
-/// later entry overrides an earlier one.
-fn remote_user(metadata: &str) -> Option<String> {
-    let entries: serde_json::Value = serde_json::from_str(metadata).ok()?;
+/// The image and tag to pull for `image`. A reference without a tag or digest pulls `latest`, as
+/// `docker pull` does; the engine would otherwise pull every tag.
+fn pull_reference(image: &str) -> (&str, Option<&str>) {
+    if image.contains('@') {
+        return (image, None);
+    }
+    let last = image.rsplit('/').next().unwrap_or(image);
+    match last.rfind(':') {
+        Some(colon) => {
+            let split = image.len() - last.len() + colon;
+            (&image[..split], Some(&image[split + 1..]))
+        }
+        None => (image, Some("latest")),
+    }
+}
+
+fn engine_mount(mount: &Mount) -> EngineMount {
+    EngineMount {
+        typ: Some(match mount.kind {
+            MountKind::Bind => MountType::BIND,
+            MountKind::Volume => MountType::VOLUME,
+            MountKind::Tmpfs => MountType::TMPFS,
+        }),
+        source: mount.source.clone(),
+        target: Some(mount.target.clone()),
+        read_only: Some(mount.read_only),
+        ..Default::default()
+    }
+}
+
+/// The remote user and environment of a container, from the labels of its metadata. The
+/// environment counts only on a container Brood created: another tool may leave variables such as
+/// `${containerEnv:PATH}` in it as written, to resolve when it starts a process.
+fn remote_settings(
+    labels: &std::collections::HashMap<String, String>,
+) -> (Option<String>, Vec<(String, Option<String>)>) {
+    let Some(label) = labels.get(crate::workspace::METADATA_LABEL) else {
+        return Default::default();
+    };
+    let (user, env) = metadata(label);
+    if labels.contains_key(crate::workspace::NAME_LABEL) {
+        (user, env)
+    } else {
+        (user, Vec::new())
+    }
+}
+
+/// The `remoteUser` and `remoteEnv` of a `devcontainer.metadata` label, a JSON array of objects
+/// in which a later entry overrides an earlier one.
+fn metadata(label: &str) -> (Option<String>, Vec<(String, Option<String>)>) {
+    let Ok(entries) = serde_json::from_str::<serde_json::Value>(label) else {
+        return Default::default();
+    };
     let entries = match entries {
         serde_json::Value::Array(a) => a,
         single => vec![single],
     };
-    entries.iter().rev().find_map(|e| {
+    let user = entries.iter().rev().find_map(|e| {
         e.get("remoteUser")
             .and_then(|u| u.as_str())
             .map(String::from)
-    })
+    });
+    let mut env = std::collections::BTreeMap::new();
+    for entry in &entries {
+        if let Some(serde_json::Value::Object(vars)) = entry.get("remoteEnv") {
+            for (name, value) in vars {
+                env.insert(name.clone(), value.as_str().map(String::from));
+            }
+        }
+    }
+    (user, env.into_iter().collect())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::remote_user;
+    use super::{metadata, pull_reference, remote_settings};
+    use std::collections::HashMap;
+
+    #[test]
+    fn remote_env_is_read_only_from_a_container_brood_created() {
+        let label = r#"[{"remoteUser":"dev","remoteEnv":{"PATH":"${containerEnv:PATH}:/x"}}]"#;
+        let foreign = HashMap::from([("devcontainer.metadata".to_string(), label.to_string())]);
+        assert_eq!(remote_settings(&foreign), (Some("dev".into()), Vec::new()));
+        let mut ours = foreign.clone();
+        ours.insert("brood.workspace".into(), "alpha".into());
+        assert_eq!(remote_settings(&ours).1.len(), 1);
+    }
+
+    fn remote_user(label: &str) -> Option<String> {
+        metadata(label).0
+    }
 
     #[test]
     fn remote_user_takes_the_last_entry_that_names_one() {
@@ -147,5 +294,39 @@ mod tests {
     fn remote_user_is_none_without_an_entry_or_with_bad_json() {
         assert_eq!(remote_user(r#"[{"id":"x"}]"#), None);
         assert_eq!(remote_user("not json"), None);
+    }
+
+    #[test]
+    fn remote_env_merges_the_entries_and_keeps_an_unset() {
+        let label = r#"[{"remoteEnv":{"A":"1","B":"x"}},{"remoteEnv":{"B":"2","C":null}}]"#;
+        assert_eq!(
+            metadata(label).1,
+            [
+                ("A".to_string(), Some("1".to_string())),
+                ("B".into(), Some("2".into())),
+                ("C".into(), None)
+            ]
+        );
+    }
+
+    #[test]
+    fn an_image_without_a_tag_pulls_latest() {
+        assert_eq!(pull_reference("debian"), ("debian", Some("latest")));
+        assert_eq!(
+            pull_reference("debian:bookworm-slim"),
+            ("debian", Some("bookworm-slim"))
+        );
+        assert_eq!(
+            pull_reference("localhost:5000/team/app"),
+            ("localhost:5000/team/app", Some("latest"))
+        );
+        assert_eq!(
+            pull_reference("localhost:5000/app:1"),
+            ("localhost:5000/app", Some("1"))
+        );
+        assert_eq!(
+            pull_reference("debian@sha256:ab"),
+            ("debian@sha256:ab", None)
+        );
     }
 }

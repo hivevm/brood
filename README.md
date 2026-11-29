@@ -81,6 +81,30 @@ Container ([OPS-rust-workspace-with-cargo](docs/adr/OPS-rust-workspace-with-carg
 Podman, reached through `DOCKER_HOST` or the default socket, and the Brood Server binaries in a
 directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
 
+`brood up <folder>` reads the folder's `devcontainer.json` itself, without Node.js, and starts it
+as a Workspace with the Brood Server placed. It understands `name`, `image`, `workspaceFolder`,
+`workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, and `mounts`, and
+refuses a definition with any other property, such as `features`, by name. The Workspace is named
+after the folder and lies at `/workspaces/<name>`. `brood ls` lists the Workspaces, and
+`brood use <name>` makes one current:
+
+```console
+$ brood up ~/src/brood
+workspace: brood
+source:    /home/me/src/brood
+container: 3f2a9c81d0e4 (created)
+folder:    /workspaces/brood
+user:      vscode
+server:    brood-server 0.1.0
+$ brood ls
+  NAME   STATE       SOURCE
+  brood  running     /home/me/src/brood
+$ brood use brood
+current workspace: brood (running)
+```
+
+Given no container, `brood ping` and `brood shell` act on the current Workspace.
+
 `brood ping <container>` places the Brood Server into a running container and prints what its
 Handshake reports, for example:
 

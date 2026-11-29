@@ -1,7 +1,7 @@
 //! The structural test of the crate graph: the dependencies between the workspace crates run only
 //! along the allowed edges, the Brood Server links no container engine client, and the
 //! Definition model links neither an engine client nor an async runtime.
-//! Verifies: ARC-crates-with-devcontainer-model ARC-crates-depend-toward-proto
+//! Verifies: ARC-crates-with-devcontainer-model
 //! Verifies: OPS-rust-workspace-with-cargo
 
 use std::collections::{BTreeMap, BTreeSet};

@@ -1,0 +1,249 @@
+//! `brood up`, `brood ls`, and `brood use` against a real engine. Run by
+//! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR. The
+//! tests of refusals need no engine, since Brood refuses before it calls one.
+//! Verifies: G-3 G-5 G-11 G-13 API-brood-interprets-devcontainer-json
+//! Verifies: ARC-workspace-paths-per-checkout ARC-workspaces-recorded-as-container-labels
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+use bollard::Docker;
+use bollard::query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
+
+/// A folder of its own for one test, removed at the end with every Workspace started from it.
+struct Scratch {
+    root: PathBuf,
+}
+
+impl Scratch {
+    fn new(case: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("brood-it-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        Self { root }
+    }
+
+    /// A folder `<root>/<parent>/<name>` whose Dev Container runs `image`.
+    fn definition(&self, parent: &str, name: &str, image: &str) -> PathBuf {
+        self.definition_of(parent, name, &format!("{{ \"image\": \"{image}\" }}\n"))
+    }
+
+    /// A folder `<root>/<parent>/<name>` with `text` as its `devcontainer.json`.
+    fn definition_of(&self, parent: &str, name: &str, text: &str) -> PathBuf {
+        let folder = self.root.join(parent).join(name);
+        std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+        std::fs::write(folder.join(".devcontainer").join("devcontainer.json"), text).unwrap();
+        folder
+    }
+
+    /// Runs `brood <args>` with this test's state directory.
+    fn brood(&self, args: &[&str]) -> (bool, String, String) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_brood"));
+        command
+            .args(args)
+            .env("XDG_STATE_HOME", self.root.join("state"));
+        let Output {
+            status,
+            stdout,
+            stderr,
+        } = command.output().expect("run brood");
+        (
+            status.success(),
+            String::from_utf8_lossy(&stdout).into_owned(),
+            String::from_utf8_lossy(&stderr).into_owned(),
+        )
+    }
+
+    fn up(&self, folder: &Path) -> (bool, String, String) {
+        self.brood(&["up", folder.to_str().unwrap()])
+    }
+
+    /// Runs `brood shell` on the current Workspace with `input` piped in, and returns what it
+    /// printed.
+    fn shell(&self, input: &str) -> String {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_brood"))
+            .arg("shell")
+            .env("XDG_STATE_HOME", self.root.join("state"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("run brood shell");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().expect("brood shell ends");
+        format!(
+            "{}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let root = self.root.display().to_string();
+        let _ = std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async {
+                let Ok(docker) = Docker::connect_with_defaults() else {
+                    return;
+                };
+                let filters = std::collections::HashMap::from([("label", vec!["brood.workspace"])]);
+                let options = ListContainersOptionsBuilder::new()
+                    .all(true)
+                    .filters(&filters)
+                    .build();
+                for container in docker
+                    .list_containers(Some(options))
+                    .await
+                    .unwrap_or_default()
+                {
+                    let source = container
+                        .labels
+                        .as_ref()
+                        .and_then(|l| l.get("brood.source"))
+                        .cloned()
+                        .unwrap_or_default();
+                    if let (true, Some(id)) = (source.starts_with(&root), container.id) {
+                        let options = RemoveContainerOptionsBuilder::new().force(true).build();
+                        let _ = docker.remove_container(&id, Some(options)).await;
+                    }
+                }
+            });
+            let _ = std::fs::remove_dir_all(&root);
+        })
+        .join();
+    }
+}
+
+#[test]
+fn up_refuses_a_definition_with_features_naming_them() {
+    let scratch = Scratch::new("features");
+    let folder = scratch.definition_of(
+        "a",
+        "alpha",
+        r#"{ "image": "debian", "features": { "ghcr.io/devcontainers/features/node:1": {} } }"#,
+    );
+    // No engine is reached: DOCKER_HOST points nowhere, and the refusal comes first.
+    let output = Command::new(env!("CARGO_BIN_EXE_brood"))
+        .args(["up", folder.to_str().unwrap()])
+        .env("DOCKER_HOST", "unix:///nonexistent/brood.sock")
+        .output()
+        .expect("run brood");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "brood up accepted features");
+    assert!(stderr.contains("features"), "{stderr}");
+    assert!(!stderr.contains("container engine"), "{stderr}");
+}
+
+#[test]
+fn up_refuses_a_folder_name_outside_the_rule() {
+    let scratch = Scratch::new("badname");
+    let folder = scratch.definition("a", "my app", "debian:bookworm-slim");
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(!ok, "brood up accepted 'my app'");
+    assert!(stderr.contains("'my app' is no Workspace name"), "{stderr}");
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
+    let scratch = Scratch::new("up");
+    let pid = std::process::id();
+    let alpha_name = format!("brood-it-alpha-{pid}");
+    let beta_name = format!("brood-it-beta-{pid}");
+    let alpha = scratch.definition_of(
+        "a",
+        &alpha_name,
+        r#"{
+            // The image of the template, its user named as VS Code reads it from the image.
+            "image": "mcr.microsoft.com/devcontainers/base:debian",
+            "remoteUser": "vscode",
+            "containerEnv": { "BROOD_A": "a", "BROOD_C": "c" },
+            "remoteEnv": { "BROOD_B": "${containerWorkspaceFolder}", "BROOD_C": null },
+        }"#,
+    );
+    std::fs::write(alpha.join("marker"), "here\n").unwrap();
+    let beta = scratch.definition("a", &beta_name, "debian:bookworm-slim");
+
+    // brood up: a Workspace named after the folder, at /workspaces/<name>, reached by its server.
+    let (ok, stdout, stderr) = scratch.up(&alpha);
+    assert!(ok, "brood up alpha failed: {stderr}");
+    assert!(
+        stdout.contains(&format!("workspace: {alpha_name}")),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!("folder:    /workspaces/{alpha_name}")),
+        "{stdout}"
+    );
+    assert!(stdout.contains("user:      vscode"), "{stdout}");
+    assert!(stdout.contains("server:    brood-server"), "{stdout}");
+    let (ok, stdout, stderr) = scratch.up(&beta);
+    assert!(ok, "brood up beta failed: {stderr}");
+    assert!(stdout.contains("user:      root"), "{stdout}");
+
+    // The same source again, spelled with a trailing slash, is the same Workspace.
+    let (ok, stdout, stderr) = scratch.brood(&["up", &format!("{}/", alpha.display())]);
+    assert!(ok, "brood up alpha/ again failed: {stderr}");
+    assert!(stdout.contains("(running already)"), "{stdout}");
+
+    // brood ls: both, with name, source, and state.
+    let (ok, stdout, stderr) = scratch.brood(&["ls"]);
+    assert!(ok, "brood ls failed: {stderr}");
+    for (name, source) in [(&alpha_name, &alpha), (&beta_name, &beta)] {
+        let line = stdout
+            .lines()
+            .find(|l| l.contains(name.as_str()))
+            .unwrap_or_else(|| panic!("{name} missing from brood ls: {stdout}"));
+        assert!(line.contains("running"), "{line}");
+        assert!(line.contains(&source.display().to_string()), "{line}");
+    }
+
+    // brood use, then brood ping without a container: the Workspace chosen answers.
+    for (name, user) in [(&beta_name, "root"), (&alpha_name, "vscode")] {
+        let (ok, _, stderr) = scratch.brood(&["use", name]);
+        assert!(ok, "brood use {name} failed: {stderr}");
+        let (ok, stdout, stderr) = scratch.brood(&["ping"]);
+        assert!(ok, "brood ping after use {name} failed: {stderr}");
+        assert!(
+            stdout.contains(&format!("user:     {user}")),
+            "{name}: {stdout}"
+        );
+    }
+
+    // The folder lies at /workspaces/<name>, with the environment of the definition.
+    let shown = scratch.shell(&format!(
+        "echo \"[$(cat /workspaces/{alpha_name}/marker) $BROOD_A $BROOD_B ${{BROOD_C-unset}}]\"; exit\n"
+    ));
+    assert!(
+        shown.contains(&format!("[here a /workspaces/{alpha_name} unset]")),
+        "{shown}"
+    );
+
+    // Another folder of the same name is refused, naming the Workspace that has it.
+    let twin = scratch.definition("b", &alpha_name, "debian:bookworm-slim");
+    let (ok, _, stderr) = scratch.up(&twin);
+    assert!(
+        !ok,
+        "brood up started a second Workspace named {alpha_name}"
+    );
+    assert!(
+        stderr.contains(&format!(
+            "a Workspace named '{alpha_name}' already exists, from {}",
+            alpha.display()
+        )),
+        "{stderr}"
+    );
+}
