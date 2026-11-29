@@ -1,8 +1,9 @@
 //! The tracer bullet against a real container engine: `brood ping`, the Handshake and its
 //! mismatch, 1,000 calls on one tunnel, no listening socket, no daemon in reach, and the Brood
 //! Server in an image built from `scratch`; `brood shell`, the terminal service, in a Dev
-//! Container; and the files and processes services with `brood exec`. Run by scripts/check-integration.sh, which builds the
-//! server binaries and sets BROOD_SERVER_DIR and BROOD_MISMATCH_SERVER_DIR.
+//! Container; and the files and processes services with `brood exec`. Run by
+//! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
+//! BROOD_MISMATCH_SERVER_DIR.
 //! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-grpc-over-exec-tunnel SEC-brood-places-its-server
 //! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 

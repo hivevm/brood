@@ -200,8 +200,18 @@ async fn exec(given: Option<&str>, command: &[String]) -> Result<i32, Box<dyn st
     loop {
         match process.next().await? {
             Some(ProcessEvent::Stdout(data)) => {
-                stdout.write_all(&data).await?;
-                stdout.flush().await?;
+                let written = match stdout.write_all(&data).await {
+                    Ok(()) => stdout.flush().await,
+                    Err(e) => Err(e),
+                };
+                // A reader that went away, as `head` does: end as a shell's pipeline does, and
+                // the dropped call hangs the command up.
+                if let Err(e) = written {
+                    if e.kind() == std::io::ErrorKind::BrokenPipe {
+                        return Ok(128 + 13);
+                    }
+                    return Err(e.into());
+                }
             }
             Some(ProcessEvent::Stderr(data)) => {
                 stderr.write_all(&data).await?;

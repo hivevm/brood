@@ -97,7 +97,8 @@ message WriteFileInput {
 
 message WriteFileOpen {
   string path = 1;
-  // The permission bits of a new file; 0 means 0644. An existing file keeps its own.
+  // The permission bits of a new file, less the server's umask; 0 means 0644. An existing file
+  // keeps its own.
   uint32 mode = 2;
   // Creates the missing directories above the file.
   bool create_parents = 3;

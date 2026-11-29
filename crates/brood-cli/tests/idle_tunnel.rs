@@ -1,7 +1,7 @@
 //! An Exec Tunnel that stays idle for ten minutes still carries a call. Too slow for the
 //! integration job, it runs in .github/workflows/idle-tunnel.yml, through
 //! `scripts/check-integration.sh --idle`, which builds the server binaries and sets
-//! BROOD_SERVER_DIR. BROOD_IDLE_SECONDS shortens the wait for a trial run.
+//! BROOD_SERVER_DIR.
 //! Verifies: Q-3 API-grpc-over-exec-tunnel
 
 use std::time::Duration;
@@ -69,10 +69,7 @@ impl Drop for Container {
 #[tokio::test]
 #[ignore = "idles ten minutes; scripts/check-integration.sh --idle runs it"]
 async fn idle_tunnel_carries_a_ping_after_ten_minutes() {
-    let idle = std::env::var("BROOD_IDLE_SECONDS")
-        .ok()
-        .map(|s| Duration::from_secs(s.parse().expect("BROOD_IDLE_SECONDS is a number")))
-        .unwrap_or(IDLE);
+    let idle = IDLE;
     let server_dir = std::env::var("BROOD_SERVER_DIR")
         .expect("BROOD_SERVER_DIR is unset; run scripts/check-integration.sh --idle");
     let container = Container::sleeping().await;

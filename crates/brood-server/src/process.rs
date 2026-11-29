@@ -8,6 +8,8 @@
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as sync;
 use std::time::Duration;
 
@@ -26,9 +28,13 @@ const DRAIN: Duration = Duration::from_millis(250);
 pub type RunStream = tokio_stream::wrappers::ReceiverStream<Result<ProcessOutput, Status>>;
 
 /// What a reader of one pipe tells the thread that reports the exit.
+#[derive(Debug)]
 enum Pipe {
-    /// It forwarded a chunk: more may follow.
-    Read,
+    /// It waits to hand a chunk on: the client reads slower than the command wrote, and the
+    /// drain must not end while the chunk waits.
+    Sending,
+    /// It handed the chunk on.
+    Sent,
     /// The pipe closed.
     Closed,
 }
@@ -60,7 +66,11 @@ pub(crate) async fn run(mut input: Streaming<ProcessInput>) -> Result<RunStream,
     }
     drop(pipes);
     let sender = output.clone();
-    std::thread::spawn(move || report_exit(child, piped, sender));
+    // Once the command is reaped its pid may name another process group, which no signal may
+    // reach.
+    let exited = Arc::new(AtomicBool::new(false));
+    let reaped = exited.clone();
+    std::thread::spawn(move || report_exit(child, piped, sender, reaped));
 
     let (typed, keys) = sync::channel::<Vec<u8>>();
     std::thread::spawn(move || feed(stdin, keys));
@@ -78,7 +88,9 @@ pub(crate) async fn run(mut input: Streaming<ProcessInput>) -> Result<RunStream,
                         typed = None;
                     }
                     Ok(Some(ProcessInput { input: Some(Input::Signal(number)) })) => {
-                        if let Some(signal) = Signal::from_named_raw(number) {
+                        if let Some(signal) = Signal::from_named_raw(number)
+                            && !exited.load(Ordering::SeqCst)
+                        {
                             let _ = kill_process_group(group, signal);
                         }
                     }
@@ -95,9 +107,11 @@ pub(crate) async fn run(mut input: Streaming<ProcessInput>) -> Result<RunStream,
                 () = output.closed() => break,
             }
         }
-        // The command leads its own process group, whose id is its pid. After its exit the
-        // group may be gone, and the signal reaches nobody.
-        let _ = kill_process_group(group, Signal::HUP);
+        // The command leads its own process group, whose id is its pid. A background job may
+        // outlive it in the group; the hangup reaches it while the command is not yet reaped.
+        if !exited.load(Ordering::SeqCst) {
+            let _ = kill_process_group(group, Signal::HUP);
+        }
     });
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
 }
@@ -139,13 +153,12 @@ fn pump(
         match pipe.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => {
-                if output
-                    .blocking_send(Ok(message(wrap(buffer[..n].to_vec()))))
-                    .is_err()
-                {
+                let _ = pipes.send(Pipe::Sending);
+                let sent = output.blocking_send(Ok(message(wrap(buffer[..n].to_vec()))));
+                let _ = pipes.send(Pipe::Sent);
+                if sent.is_err() {
                     break;
                 }
-                let _ = pipes.send(Pipe::Read);
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(_) => break,
@@ -154,23 +167,16 @@ fn pump(
     let _ = pipes.send(Pipe::Closed);
 }
 
-/// Waits for the command, then for the rest of its output while it keeps coming, and sends how
-/// it ended. The output stops counting once both pipes closed, or once `DRAIN` passes with
-/// nothing read.
+/// Waits for the command, then for the rest of its output, and sends how it ended.
 fn report_exit(
     mut child: Child,
     pipes: sync::Receiver<Pipe>,
     output: mpsc::Sender<Result<ProcessOutput, Status>>,
+    exited: Arc<AtomicBool>,
 ) {
     let status = child.wait();
-    let mut open = 2;
-    while open > 0 {
-        match pipes.recv_timeout(DRAIN) {
-            Ok(Pipe::Read) => {}
-            Ok(Pipe::Closed) => open -= 1,
-            Err(_) => break,
-        }
-    }
+    exited.store(true, Ordering::SeqCst);
+    drain(&pipes, 2, DRAIN);
     let exit = match status {
         Ok(status) => ProcessExit {
             code: status.code().unwrap_or(0),
@@ -182,6 +188,26 @@ fn report_exit(
         }
     };
     let _ = output.blocking_send(Ok(message(Output::Exit(exit))));
+}
+
+/// Waits until `open` pipes closed, or until `quiet` passes with no chunk read and none waiting
+/// to be handed on. A chunk that waits for a slow client never times out, so no output comes
+/// after the exit.
+fn drain(pipes: &sync::Receiver<Pipe>, mut open: usize, quiet: Duration) {
+    let mut sending = 0usize;
+    while open > 0 {
+        let next = if sending > 0 {
+            pipes.recv().ok()
+        } else {
+            pipes.recv_timeout(quiet).ok()
+        };
+        match next {
+            Some(Pipe::Sending) => sending += 1,
+            Some(Pipe::Sent) => sending = sending.saturating_sub(1),
+            Some(Pipe::Closed) => open -= 1,
+            None => break,
+        }
+    }
 }
 
 /// Writes what the client sends to the command's standard input, on a thread of its own, so a
@@ -197,5 +223,36 @@ fn feed(mut stdin: ChildStdin, keys: sync::Receiver<Vec<u8>>) {
 fn message(output: Output) -> ProcessOutput {
     ProcessOutput {
         output: Some(output),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn the_drain_waits_for_a_chunk_a_slow_client_has_not_taken() {
+        let (pipes, piped) = sync::channel();
+        pipes.send(Pipe::Sending).unwrap();
+        std::thread::spawn(move || {
+            // The client takes the chunk only after several drains passed.
+            std::thread::sleep(Duration::from_millis(200));
+            pipes.send(Pipe::Sent).unwrap();
+            pipes.send(Pipe::Closed).unwrap();
+            pipes.send(Pipe::Closed).unwrap();
+        });
+        let started = Instant::now();
+        drain(&piped, 2, Duration::from_millis(20));
+        assert!(started.elapsed() >= Duration::from_millis(200));
+    }
+
+    #[test]
+    fn the_drain_ends_after_quiet_when_a_pipe_stays_open() {
+        let (pipes, piped) = sync::channel::<Pipe>();
+        let started = Instant::now();
+        drain(&piped, 2, Duration::from_millis(20));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        drop(pipes);
     }
 }

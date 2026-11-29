@@ -166,3 +166,17 @@ async fn an_unknown_program_is_refused() {
     };
     assert_eq!(code(error), tonic::Code::NotFound);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_lists_as_a_link_and_a_missing_parent_is_not_made_unasked() {
+    let dir = scratch("link");
+    std::os::unix::fs::symlink("/etc", format!("{dir}/to-etc")).unwrap();
+    let mut session = session().await;
+    let entries = session.list_dir(&dir).await.expect("list");
+    assert_eq!(entries[0].kind, EntryKind::Symlink);
+    let error = session
+        .write_file(&format!("{dir}/no/such/file"), b"x", 0, false)
+        .await
+        .unwrap_err();
+    assert_eq!(code(error), tonic::Code::NotFound);
+}
