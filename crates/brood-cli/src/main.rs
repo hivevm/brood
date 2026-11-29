@@ -33,6 +33,13 @@ enum Command {
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
+    /// Serve the local API and the web UI on 127.0.0.1, and print the UI's URL with a one-time
+    /// token. Runs until it is stopped.
+    Serve {
+        /// The port to listen on; one the system picks where it is 0.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
     /// Make a Workspace current for the commands given no container.
     Use {
         /// The name of the Workspace.
@@ -77,6 +84,7 @@ async fn main() -> ExitCode {
     let done = match Cli::parse().command {
         Command::Up { source, into } => up(&source, into.as_deref()).await,
         Command::Ls => ls().await,
+        Command::Serve { port } => serve(port).await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Ping { container } => ping(container.as_deref()).await,
         Command::Claude {
@@ -183,6 +191,16 @@ async fn ls() -> Done {
         let mark = if w.name == current.trim() { '*' } else { ' ' };
         println!("{mark} {:width$}  {:10}  {}", w.name, w.state, w.source);
     }
+    Ok(())
+}
+
+async fn serve(port: u16) -> Done {
+    let backend = DockerBackend::connect()?;
+    let listener = brood_api::bind(port).await?;
+    let token = brood_api::new_token()?;
+    println!("brood serve: open {}", brood_api::url(&listener, &token)?);
+    println!("brood serve: the token is new at each start; stop with Ctrl-C");
+    brood_api::serve(listener, backend, server_dir()?, token).await?;
     Ok(())
 }
 

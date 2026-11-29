@@ -157,6 +157,16 @@ $ echo $?
 Arguments after `--` go to Claude Code. Claude Code must be installed in the Workspace; `brood`
 starts it through the user's login shell, so it is found where a login shell finds it.
 
+`brood serve` starts the web UI on `127.0.0.1` and prints its URL with a one-time token. It lists
+every Workspace with its state, kept live, and opens a terminal of the one selected. The UI uses
+only the local API of `brood serve`, which any other client can use too, as
+[`docs/API.md`](docs/API.md) describes:
+
+```console
+$ brood serve
+brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
+```
+
 The plan of what follows lies under [`docs/plan/`](docs/plan/).
 
 ## Template

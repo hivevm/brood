@@ -1,7 +1,7 @@
 //! The structural test of the crate graph: the dependencies between the workspace crates run only
 //! along the allowed edges, the Brood Server links no container engine client, and the
 //! Definition model links neither an engine client nor an async runtime.
-//! Verifies: ARC-crates-with-devcontainer-model
+//! Verifies: ARC-crates-with-devcontainer-model ARC-crates-with-local-api
 //! Verifies: OPS-rust-workspace-with-cargo
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,14 +9,15 @@ use std::process::Command;
 
 use serde_json::Value;
 
-/// The allowed edges between workspace crates (ARC-crates-with-devcontainer-model §2).
+/// The allowed edges between workspace crates (ARC-crates-with-local-api §2).
 const ALLOWED: &[(&str, &[&str])] = &[
     ("brood-proto", &[]),
     ("brood-server", &["brood-proto"]),
     ("brood-devcontainer", &[]),
     ("brood-client", &["brood-proto"]),
     ("brood-core", &["brood-devcontainer"]),
-    ("brood-cli", &["brood-core", "brood-client"]),
+    ("brood-api", &["brood-core", "brood-client"]),
+    ("brood-cli", &["brood-core", "brood-client", "brood-api"]),
 ];
 
 /// Crates a workspace crate must not reach, directly or through others (§3, §4).

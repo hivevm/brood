@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brood</title>
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <aside>
+    <header>
+      <h1>Brood</h1>
+      <span id="connection" class="pill">connecting</span>
+    </header>
+    <ul id="workspaces" aria-label="Workspaces"></ul>
+    <p id="empty" hidden>No Workspace yet. Start one with <code>brood up &lt;folder&gt;</code>.</p>
+  </aside>
+  <main>
+    <div id="placeholder">Select a running Workspace to open its terminal.</div>
+    <div id="status" hidden></div>
+    <div id="terminal"></div>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
