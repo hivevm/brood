@@ -59,7 +59,7 @@ None.
 
 - Positive: an agent in the Dev Container works without a host engine, and no push waits on one.
 - Negative / trade-offs: a fault that only an engine shows costs a round of CI, some minutes of
-  the job `integration` and a force push of the fix.
+  the job `integration` and a commit of the fix.
 - Follow-ups: tests without an engine for the kinds of fault the job keeps finding.
 
 ## Enforcement

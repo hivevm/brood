@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
-- **Applies to:** `crates/brood-core/`, `.github/workflows/checks.yml`, every command that creates a Workspace from a host folder
+- **Applies to:** `crates/brood-core/`, `.github/workflows/podman.yml`, every command that creates a Workspace from a host folder
 - **Supersedes:** [ARC-remote-user-takes-host-ids](ARC-remote-user-takes-host-ids.md)
 
 ## Context
@@ -97,7 +97,9 @@ None.
   rootless Podman (Q-4).
 - Positive: each pull request measures Podman, rootful and rootless.
 - Negative / trade-offs: under `keep-id`, the container's root is a subordinate UID, not the host
-  user.
+  user. Where neither `containerUser` nor the image names a user, Podman runs the container as the
+  host user's UID, which the remote user holds. Brood's own execs name their user, so they run as
+  before.
 - Negative / trade-offs: the workflow `podman.yml` adds minutes to every pull request.
 - Follow-ups: rootless Docker; Docker Desktop for Linux.
 
