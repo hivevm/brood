@@ -37,8 +37,6 @@ pub(crate) struct FakeBackend {
     /// What `run` answers, by a text its command's last part contains, as exit code and output;
     /// `id -un` and any other command answer as before.
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
-    /// What `logs` answers, in order, before it falls back to `log`.
-    pub logs_in_order: Mutex<VecDeque<String>>,
 }
 
 impl FakeBackend {
@@ -139,12 +137,7 @@ impl Backend for FakeBackend {
     }
 
     async fn logs(&self, _container: &str) -> Result<String, CoreError> {
-        Ok(self
-            .logs_in_order
-            .lock()
-            .unwrap()
-            .pop_front()
-            .unwrap_or_else(|| self.log.clone()))
+        Ok(self.log.clone())
     }
 
     async fn remove(&self, container: &str) -> Result<(), CoreError> {

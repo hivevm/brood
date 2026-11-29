@@ -261,8 +261,9 @@ fn install_script(
 ) -> String {
     let mut script = format!(
         "set -e\n\
-         home() {{ while IFS=: read -r n _ _ _ _ h _; do \
-         if [ \"$n\" = \"$1\" ]; then echo \"$h\"; return; fi; done < /etc/passwd; }}\n\
+         home() {{ while IFS=: read -r n _ u _ _ h _; do \
+         if [ \"$n\" = \"$1\" ] || [ \"$u\" = \"$1\" ]; then echo \"$h\"; return; fi; \
+         done < /etc/passwd; }}\n\
          rm -rf {COPY_AT}\n\
          cp -R {FEATURE_AT} {COPY_AT}\n\
          cd {COPY_AT}\n\
@@ -282,9 +283,60 @@ fn install_script(
     script
 }
 
+/// The value of a Feature's `containerEnv` variable with `${NAME}` and `$NAME` replaced from
+/// `env`, `NAME=value` pairs, as a Dockerfile's `ENV` replaces them; a name `env` lacks is
+/// empty. A form with a modifier, such as `${NAME:-x}`, is refused by name.
+fn substituted(value: &str, env: &[String]) -> Result<String, String> {
+    let lookup = |name: &str| {
+        env.iter()
+            .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+            .unwrap_or("")
+            .to_string()
+    };
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        if let Some(inner) = after.strip_prefix('{') {
+            let end = inner
+                .find('}')
+                .ok_or_else(|| format!("'{value}' holds an unclosed ${{"))?;
+            let name = &inner[..end];
+            if name.is_empty() || !name.chars().all(is_name) {
+                return Err(format!(
+                    "'{value}' uses ${{{name}}}, which brood does not substitute"
+                ));
+            }
+            out.push_str(&lookup(name));
+            rest = &inner[end + 1..];
+        } else {
+            let len = after.find(|c: char| !is_name(c)).unwrap_or(after.len());
+            if len == 0 {
+                out.push('$');
+            } else {
+                out.push_str(&lookup(&after[..len]));
+            }
+            rest = &after[len..];
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
 /// The environment of the derived image: the base image's, with the Feature's `containerEnv`
-/// added, a variable of the same name replaced (§7).
-fn merged_env(base: &[String], added: &BTreeMap<String, String>) -> Vec<String> {
+/// added, its variables substituted from the base image's, a variable of the same name replaced
+/// (§7).
+fn merged_env(
+    base: &[String],
+    added: &BTreeMap<String, String>,
+) -> Result<Vec<String>, (String, String)> {
+    let mut values = Vec::new();
+    for (name, value) in added {
+        let value = substituted(value, base).map_err(|why| (name.clone(), why))?;
+        values.push(format!("{name}={value}"));
+    }
     let mut env: Vec<String> = base
         .iter()
         .filter(|pair| {
@@ -293,8 +345,8 @@ fn merged_env(base: &[String], added: &BTreeMap<String, String>) -> Vec<String> 
         })
         .cloned()
         .collect();
-    env.extend(added.iter().map(|(k, v)| format!("{k}={v}")));
-    env
+    env.extend(values);
+    Ok(env)
 }
 
 /// Installs one Feature into a container of the base image, commits it to the tag, and removes
@@ -315,6 +367,12 @@ async fn install<B: Backend>(
             )));
         }
     }
+    let env = merged_env(&base.env, &meta.container_env).map_err(|(name, why)| {
+        CoreError::Workspace(format!(
+            "the Feature {}: containerEnv: {name}: {why}",
+            r.feature.reference
+        ))
+    })?;
     let label = serde_json::Value::from(vec![r.pinned()]).to_string();
     let mut labels = base.labels.clone();
     labels.insert(FEATURES_LABEL.to_string(), label.clone());
@@ -322,11 +380,8 @@ async fn install<B: Backend>(
         .create(ContainerSpec {
             image: definition.image.clone(),
             labels: HashMap::from([(FEATURES_LABEL.to_string(), label)]),
-            env: meta
-                .container_env
-                .iter()
-                .map(|(k, v)| format!("{k}={v}"))
-                .collect(),
+            // The whole environment, so that `install.sh` runs with what the image will carry.
+            env: env.clone(),
             // The image's own user, so that the commit keeps it; the install runs as root.
             user: None,
             working_dir: base.working_dir.clone(),
@@ -370,7 +425,7 @@ async fn install<B: Backend>(
         let config = ImageInfo {
             id: String::new(),
             user: base.user.clone(),
-            env: merged_env(&base.env, &meta.container_env),
+            env,
             entrypoint: base.entrypoint.clone(),
             cmd: base.cmd.clone(),
             working_dir: base.working_dir.clone(),
@@ -474,7 +529,7 @@ mod tests {
         let installing = created.last().unwrap();
         assert_eq!(installing.image, "debian");
         assert_eq!(installing.user, None);
-        assert_eq!(installing.env, ["GH_PAGER=cat"]);
+        assert_eq!(installing.env, ["PATH=/usr/bin", "GH_PAGER=cat"]);
         let mount = &installing.mounts[0];
         assert_eq!(mount.target, FEATURE_AT);
         assert!(mount.read_only);
@@ -637,6 +692,27 @@ mod tests {
         d.features.clear();
         assert_eq!(derive(&backend, &d, &|_| {}).await.unwrap(), "debian");
         assert!(backend.created.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn container_env_is_substituted_from_the_base_image_as_env_does() {
+        let base = ["PATH=/usr/bin:/bin".to_string(), "HOME=/root".to_string()];
+        let added = BTreeMap::from([
+            ("PATH".to_string(), "/opt/node/bin:${PATH}".to_string()),
+            ("CACHE".to_string(), "$HOME/.cache:${MISSING}$".to_string()),
+        ]);
+        assert_eq!(
+            merged_env(&base, &added).unwrap(),
+            [
+                "HOME=/root",
+                "CACHE=/root/.cache:$",
+                "PATH=/opt/node/bin:/usr/bin:/bin"
+            ]
+        );
+        let modifier = BTreeMap::from([("X".to_string(), "${PATH:-/bin}".to_string())]);
+        let (name, why) = merged_env(&base, &modifier).unwrap_err();
+        assert_eq!(name, "X");
+        assert!(why.contains("${PATH:-/bin}"), "{why}");
     }
 
     #[test]

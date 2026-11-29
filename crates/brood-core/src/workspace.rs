@@ -1035,6 +1035,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_lockfile_of_a_clone_in_the_volume_pins_its_features_digest() {
+        let backend = volume_with_definition(true);
+        let gh = "ghcr.io/devcontainers/features/github-cli:1";
+        let digest = format!("sha256:{}", "cd".repeat(32));
+        {
+            let mut files = backend.files.lock().unwrap();
+            files.insert(
+                "/target/hello/.devcontainer.json".into(),
+                archive(
+                    ".devcontainer.json",
+                    &format!(r#"{{ "image": "debian", "features": {{ "{gh}": {{}} }} }}"#),
+                ),
+            );
+            files.insert(
+                "/target/hello/.devcontainer-lock.json".into(),
+                archive(
+                    ".devcontainer-lock.json",
+                    &format!(
+                        r#"{{ "features": {{ "{gh}": {{
+                        "resolved": "ghcr.io/devcontainers/features/github-cli@{digest}" }} }} }}"#
+                    ),
+                ),
+            );
+        }
+        let planned = plan_url(&backend, URL, None, "1000:1000", &no_env)
+            .await
+            .unwrap();
+        assert_eq!(planned.definition.features[0].locked, Some(digest));
+    }
+
+    #[tokio::test]
     async fn a_git_url_is_cloned_into_the_volume_and_mounts_only_its_subfolder() {
         let backend = volume_with_definition(false);
         let planned = plan_url(&backend, URL, None, "1000:1000", &no_env)

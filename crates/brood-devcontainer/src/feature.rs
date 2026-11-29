@@ -213,11 +213,15 @@ pub fn locked_digest(
         .get("resolved")
         .and_then(Value::as_str)
         .ok_or_else(|| invalid("has no 'resolved'"))?;
-    let digest = resolved
+    let (repository, digest) = resolved
         .split_once('@')
-        .map(|(_, d)| d)
-        .filter(|d| is_digest(d))
+        .filter(|(_, d)| is_digest(d))
         .ok_or_else(|| invalid("'resolved' names no sha256 digest"))?;
+    if repository.to_lowercase() != reference.repository.to_lowercase() {
+        return Err(invalid(&format!(
+            "'resolved' names {repository}, not the Feature's repository"
+        )));
+    }
     Ok(Some(digest.to_string()))
 }
 
@@ -292,7 +296,17 @@ pub fn parse_metadata(reference: &str, text: &str) -> Result<FeatureMetadata, De
                 ));
             }
         };
-        options.insert(option_variable(&name), default);
+        let variable = option_variable(&name);
+        if variable.is_empty()
+            || variable.starts_with("_REMOTE_USER")
+            || variable.starts_with("_CONTAINER_USER")
+        {
+            return Err(feature_error(
+                reference,
+                &format!("the option '{name}' has no variable name install.sh can be given"),
+            ));
+        }
+        options.insert(variable, default);
     }
     let mut container_env = BTreeMap::new();
     for (name, value) in map_of(&object, "containerEnv", reference)? {

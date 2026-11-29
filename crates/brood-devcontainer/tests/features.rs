@@ -210,6 +210,22 @@ fn the_lockfile_beside_the_definition_pins_the_digest() {
     );
     let error = read(&broken, &no_env).unwrap_err().to_string();
     assert!(error.contains("sha256"), "{error}");
+
+    let elsewhere = folder(
+        "lockelsewhere",
+        &[
+            (
+                ".devcontainer/devcontainer.json",
+                &definition_with(&format!(r#"{{ "{GH}": {{}} }}"#)),
+            ),
+            (
+                ".devcontainer/devcontainer-lock.json",
+                &lock.replace("features/github-cli@", "features/node@"),
+            ),
+        ],
+    );
+    let error = read(&elsewhere, &no_env).unwrap_err().to_string();
+    assert!(error.contains("not the Feature's repository"), "{error}");
 }
 
 #[test]
@@ -263,6 +279,15 @@ fn a_feature_property_brood_does_not_interpret_is_refused_by_feature_and_name() 
         let error = parse_metadata(GH, &text).unwrap_err().to_string();
         let name = property.split('"').nth(1).unwrap();
         assert!(error.contains(GH) && error.contains(name), "{error}");
+    }
+}
+
+#[test]
+fn an_option_without_a_usable_variable_name_is_refused() {
+    for id in ["", "_remote_user", "_CONTAINER_USER_HOME"] {
+        let text = format!(r#"{{ "id": "x", "options": {{ "{id}": {{ "default": "" }} }} }}"#);
+        let error = parse_metadata(GH, &text).unwrap_err().to_string();
+        assert!(error.contains(id), "{id}: {error}");
     }
 }
 
