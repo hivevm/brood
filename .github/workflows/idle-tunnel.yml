@@ -1,0 +1,36 @@
+name: Idle tunnel
+
+# Holds an Exec Tunnel idle for ten minutes against the runner's Docker and then completes a call
+# on it (Q-3), through scripts/check-integration.sh --idle. The test is too slow to gate a push, so
+# it runs weekly, when a human starts it, and on a pull request that changes the test or this
+# workflow. Its job is no required check.
+#
+# The job is bounded by a timeout, and the checkout runs with 'persist-credentials: false', as in
+# checks.yml.
+
+on:
+  schedule:
+    # Mondays at 04:17 UTC, off the hour that every other schedule picks.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/idle-tunnel.yml
+      - crates/brood-cli/tests/idle_tunnel.rs
+      - scripts/check-integration.sh
+
+permissions:
+  contents: read
+
+jobs:
+  idle-tunnel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Hold an Exec Tunnel idle for ten minutes, then call through it
+        run: bash scripts/check-integration.sh --require-engine --idle
