@@ -1,6 +1,6 @@
 # API-ui-through-local-http-api: Every UI drives Brood through a local HTTP and WebSocket API, the web UI being one client of it
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** every UI of Brood, the command `brood serve`, and the crate that serves the API

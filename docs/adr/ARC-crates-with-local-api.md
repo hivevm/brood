@@ -1,6 +1,6 @@
 # ARC-crates-with-local-api: Seven crates with a fixed dependency graph, the local API a crate of its own
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/`, `Cargo.toml`
