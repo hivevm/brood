@@ -1,7 +1,7 @@
 # API-devcontainer-cli-starts-workspaces: The official devcontainer CLI starts every Workspace
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-28
+- **Status:** 🔴 rejected
+- **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, every command that creates or starts a Workspace
 

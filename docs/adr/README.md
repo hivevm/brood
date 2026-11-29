@@ -101,7 +101,6 @@ is the table a session reads.
 | ADR | Title | Applies to | Status |
 |-----|-------|------------|--------|
 | [API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md) | Brood interprets devcontainer.json itself, a named subset that grows, and refuses the rest | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | 🟡 |
-| [API-devcontainer-cli-starts-workspaces](API-devcontainer-cli-starts-workspaces.md) | The official devcontainer CLI starts every Workspace | `crates/brood-core/`, every command that creates or starts a Workspace | 🟡 |
 | [API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md) | Client and Brood Server speak gRPC over the Exec Tunnel, opened by a Handshake | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/` | 🟢 |
 | [ARC-backends-behind-one-trait](ARC-backends-behind-one-trait.md) | Container platforms sit behind one Backend trait, the Docker API through bollard first | `crates/brood-core/` | 🟢 |
 | [ARC-crates-depend-toward-proto](ARC-crates-depend-toward-proto.md) | Five crates with a fixed dependency graph, the protocol at its root | `crates/`, `Cargo.toml` | 🟢 |
@@ -123,4 +122,6 @@ The record of what was decided against or replaced: read one when a change touch
 governed, to learn why the current decision stands. A row moves here in the change that
 flips its status.
 
-None yet.
+| ADR | Title | Applies to | Status |
+|-----|-------|------------|--------|
+| [API-devcontainer-cli-starts-workspaces](API-devcontainer-cli-starts-workspaces.md) | The official devcontainer CLI starts every Workspace | `crates/brood-core/`, every command that creates or starts a Workspace | 🔴 |
