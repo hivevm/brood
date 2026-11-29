@@ -194,27 +194,22 @@ async fn up(
             .await?
         }
     };
-    let tunnel = open_tunnel(&backend, &up.container, &server_dir()?).await?;
-    let mut session = Session::connect(tunnel).await?;
-    // Claude Code, where the Workspace lacks it (OPS-claude-installed-by-official-installer).
-    // It never ends `brood up`: the Workspace runs either way.
-    let claude = if !with_claude {
-        "skipped".to_string()
-    } else {
-        let installing = || eprintln!("brood: installing-claude");
-        match session.ensure_claude(claude::INSTALLER, installing).await {
-            ClaudeState::Unavailable(reason) => format!("unavailable ({reason})"),
-            state => state.key().to_string(),
-        }
+    let notice = |key: &'static str| eprintln!("brood: {key}");
+    let ready = brood_api::after_start::run(
+        &backend,
+        &up,
+        &server_dir()?,
+        with_claude,
+        &notice,
+        &progress,
+    )
+    .await?;
+    let claude = match ready.claude {
+        None => "skipped".to_string(),
+        Some(ClaudeState::Unavailable(reason)) => format!("unavailable ({reason})"),
+        Some(state) => state.key().to_string(),
     };
-    // The lifecycle commands, after the server is placed and Claude Code installed
-    // (SEC-lifecycle-and-host-commands §6).
-    brood_api::lifecycle::run(&mut session, &up.create_commands, &up.folder, &progress).await?;
-    if !up.create_commands.is_empty() {
-        workspace::mark_created(&backend, &up.container).await?;
-    }
-    brood_api::lifecycle::run(&mut session, &up.start_commands, &up.folder, &progress).await?;
-    let hello = session.hello();
+    let hello = ready.session.hello();
     println!("workspace: {}", up.name);
     println!("source:    {}", up.source);
     println!(

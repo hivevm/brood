@@ -5,7 +5,8 @@
 //! this start, by a query parameter, a cookie, or an `Authorization` header. A request without
 //! it, or from a foreign `Origin`, is refused with 401 before anything else happens.
 
-pub mod lifecycle;
+pub mod after_start;
+mod lifecycle;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -614,40 +615,29 @@ async fn run_start_steps<B: Backend>(
     )
     .await
     .map_err(|e| e.to_string())?;
-    let _ = messages.send(serde_json::json!({ "phase": "placing", "detail": null }));
-    let tunnel = open_tunnel(&shared.backend, &up.container, &shared.server_dir)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
-    // Claude Code, where the Workspace lacks it (OPS-claude-installed-by-official-installer).
-    // It never fails the start: the Workspace runs either way. A program in place of `claude`
-    // needs no install.
-    let claude = if request.claude == Some(false) || shared.claude != "claude" {
-        serde_json::json!({ "state": "skipped" })
-    } else {
-        let installing = || {
-            let _ =
-                messages.send(serde_json::json!({ "phase": "installing-claude", "detail": null }));
-        };
-        match session
-            .ensure_claude(brood_client::claude::INSTALLER, installing)
-            .await
-        {
-            brood_client::claude::ClaudeState::Unavailable(reason) => {
-                serde_json::json!({ "state": "unavailable", "reason": reason })
-            }
-            state => serde_json::json!({ "state": state.key() }),
-        }
+    let notices = messages.clone();
+    let notice = move |key: &'static str| {
+        let _ = notices.send(serde_json::json!({ "phase": key, "detail": null }));
     };
-    // The lifecycle commands, after the server is placed and Claude Code installed (§6).
-    lifecycle::run(&mut session, &up.create_commands, &up.folder, &progress).await?;
-    if !up.create_commands.is_empty() {
-        workspace::mark_created(&shared.backend, &up.container)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    lifecycle::run(&mut session, &up.start_commands, &up.folder, &progress).await?;
-    let hello = session.hello();
+    // A program in place of `claude` needs no install.
+    let with_claude = request.claude != Some(false) && shared.claude == "claude";
+    let ready = after_start::run(
+        &shared.backend,
+        &up,
+        &shared.server_dir,
+        with_claude,
+        &notice,
+        &progress,
+    )
+    .await?;
+    let claude = match ready.claude {
+        None => serde_json::json!({ "state": "skipped" }),
+        Some(brood_client::claude::ClaudeState::Unavailable(reason)) => {
+            serde_json::json!({ "state": "unavailable", "reason": reason })
+        }
+        Some(state) => serde_json::json!({ "state": state.key() }),
+    };
+    let hello = ready.session.hello();
     Ok(serde_json::json!({ "done": {
         "claude": claude,
         "name": up.name,

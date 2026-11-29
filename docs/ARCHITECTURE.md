@@ -71,8 +71,10 @@ The seven crates and the edges allowed between them are
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API
   alone ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints
-  are in [`API.md`](API.md). Its module `lifecycle` runs the lifecycle commands through a
-  `Session`, for the API's start and for `brood up` alike.
+  are in [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the
+  API's start and for `brood up` alike: it places the server, installs Claude Code, and runs the
+  lifecycle commands through a `Session`
+  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)).
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its tests hold the
   structural test of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
@@ -162,12 +164,13 @@ The files and processes services ride the same tunnel (G-7):
    `brood.workspace`, `brood.source`, and `devcontainer.metadata`. It first creates a missing
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
    Then it starts it.
-4. It places the Brood Server as for `brood ping`, and `brood-client` runs the Handshake.
+4. The module `after_start` of `brood-api` takes the steps after the start: it places the Brood
+   Server as for `brood ping`, and `brood-client` runs the Handshake.
 5. Unless `--no-claude` says otherwise, the module `claude` of `brood-client` asks the login shell
    for `claude`. Where it finds none, it runs Anthropic's installer as the Workspace's user, with
    `curl` or `wget` and `bash`
    ([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
-6. The module `lifecycle` of `brood-api` runs the create commands through the Brood Server until
+6. It runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 
 `brood up <git-url>` comes first to the clone, then goes on as above:
@@ -197,8 +200,8 @@ then starts as a local folder.
    resizes to the terminal of the Brood Server. With `claude=true` the terminal runs Claude Code
    in the Workspace's folder, as `brood claude` does.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
-   forwards each `Phase` it reports as it begins. It then places the server, installs Claude Code,
-   and runs the lifecycle commands, in steps of its own that repeat those of `brood up`. The
+   forwards each `Phase` it reports as it begins. It then calls `after_start`, as `brood up` does,
+   which places the server, installs Claude Code, and runs the lifecycle commands. The
    endpoints for Claude Code and the files open a session per request and call
    `run_in_login_shell`, `list_dir`, and `read_file`.
 6. For each running Workspace whose label lists `forwardPorts`, a task holds the forwards, as
