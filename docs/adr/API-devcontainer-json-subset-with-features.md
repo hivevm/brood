@@ -95,6 +95,10 @@ OCI registry included, and refuse every other property.
     installs by reference. A cycle must be refused, naming its Features. `installsAfter`
     and `overrideFeatureInstallOrder` match a Feature by its repository, without tag or digest.
     `overrideFeatureInstallOrder` joins the subset of clause 3.
+14. **Not acted on.** `shutdownAction` and `hostRequirements` must be accepted, and Brood must
+    name each as not acted on in the phase `not-applied` of each `brood up`. Brood stops no
+    Workspace when a tool closes, and checks no host for its resources. Every other property
+    outside the subset stays refused, such as `postAttachCommand`.
 
 **Out of scope:**
 
@@ -103,7 +107,8 @@ OCI registry included, and refuse every other property.
 - variables such as `${devcontainerId}` in a Feature's `mounts`;
 - local Features, tarball URLs, and private registries;
 - image builds from a Dockerfile, Compose, lifecycle commands, and port forwarding;
-- stopping and removing a Workspace, which the Backend does.
+- stopping and removing a Workspace, which the Backend does;
+- acting on `shutdownAction` and `hostRequirements`.
 
 ## Latitude
 
@@ -127,6 +132,12 @@ None.
   them; only a debugger needs them.
 - **Refuse `capAdd` and `securityOpt`** — Brood could not start its own repository, whose Rust
   Feature asks for both.
+- **Refuse `shutdownAction` and `hostRequirements`** — Brood could not start its own repository,
+  whose definition holds both, though neither changes what the Workspace holds.
+- **Ignore `shutdownAction` and `hostRequirements` without a word** — a user who set a host
+  requirement would not learn that Brood checked none.
+- **Check `hostRequirements` against the host** — the engine's resources bound a container, not
+  the host's; on macOS and Windows they are those of the engine's virtual machine.
 - **Refuse a dependency the definition does not name** — a definition that starts in VS Code
   would fail in Brood.
 
@@ -163,7 +174,9 @@ None.
 The unit tests of `brood-devcontainer` parse JSON with comments, resolve each property and
 variable of clauses 3 and 4, and refuse an unknown property by name. They parse a Feature's
 reference, its options, and the lockfile's digest, and order Features by clause 13. They refuse
-by name a local Feature, a cycle, and a Feature property of clause 11. They cite this ADR with a
-`Verifies:` marker. In the job `integration`, one test starts a Workspace with the GitHub CLI
-Feature, and one with the Rust Feature and an option. The structural test of the crate graph keeps
-the engine out of the crate.
+by name a local Feature, a cycle, and a Feature property of clause 11. They accept the properties
+of clause 14 and still refuse `postAttachCommand`. They cite this ADR with a `Verifies:` marker.
+In the job `integration`, one test starts a Workspace with the GitHub CLI Feature, and one with
+the Rust Feature and an option. One starts this repository's own definition and names
+`shutdownAction` and `hostRequirements` as not acted on (clause 14). The structural test of the
+crate graph keeps the engine out of the crate.
