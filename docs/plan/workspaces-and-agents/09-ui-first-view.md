@@ -22,7 +22,7 @@ terminal against a real container.
 
 - Touches: `crates/`, `Cargo.toml`
 - G-12 of the specification.
-- The ADR ARC-crates-depend-toward-proto, which a new crate supersedes.
+- The ADR ARC-crates-with-devcontainer-model, which a new crate supersedes.
 
 ## Blocked by
 

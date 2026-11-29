@@ -1,7 +1,7 @@
 # ARC-crates-depend-toward-proto: Five crates with a fixed dependency graph, the protocol at its root
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-11-28
+- **Status:** ⚪ superseded by [ARC-crates-with-devcontainer-model](ARC-crates-with-devcontainer-model.md)
+- **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/`, `Cargo.toml`
 

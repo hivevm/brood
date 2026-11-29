@@ -1,6 +1,6 @@
 # ARC-crates-with-devcontainer-model: Six crates with a fixed dependency graph, the definition model a leaf without engine
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/`, `Cargo.toml`
