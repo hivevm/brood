@@ -44,7 +44,8 @@ The five crates and the edges allowed between them are
   ([OPS-protos-compiled-without-protoc](adr/OPS-protos-compiled-without-protoc.md)). It holds no
   logic.
 - **brood-server** — the Brood Server: a library whose `serve` runs the service on one HTTP/2
-  connection over any byte stream, and a binary that passes it its standard streams. Built static
+  connection over any byte stream, and a binary that passes it its standard streams. Its
+  terminal runs the user's login shell on a pseudo-terminal, served by plain threads. Built static
   for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
   engine.
 - **brood-core** — the `Backend` trait and the Docker Backend
@@ -54,7 +55,8 @@ The five crates and the edges allowed between them are
   [OPS-server-binaries-beside-brood](adr/OPS-server-binaries-beside-brood.md)). It speaks no
   gRPC.
 - **brood-client** — `Session`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
-  method per call. It knows no engine.
+  method per call. A streaming call returns a handle, such as the `Terminal` of
+  `Session::terminal`. It knows no engine.
 - **brood-cli** — the `brood` binary, which joins core and client. Its tests hold the structural
   test of the crate graph and the integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
@@ -81,5 +83,15 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 4. `brood-client` opens HTTP/2 on the tunnel and calls `Hello`. On another protocol version it
    drops the connection and reports both versions; otherwise `brood` prints what `Hello` reported.
 5. When the client drops the session, the connection closes and the Brood Server exits.
+
+`brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way:
+
+1. The client sends `open` with its `$TERM` and size. The server opens a pseudo-terminal of that
+   size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`, as the session
+   leader on it.
+2. A thread forwards the terminal's output; another writes what the client sends. A resize sets
+   the pseudo-terminal's size, and the kernel signals the shell.
+3. `brood` puts the local terminal in raw mode where it is one, and sends a resize on `SIGWINCH`.
+4. When the shell ends, the server sends its exit status last, and `brood` exits with it.
 
 No state lives between two runs but the binary under `/opt/brood/` in the container.

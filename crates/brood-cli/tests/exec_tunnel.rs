@@ -1,11 +1,13 @@
 //! The tracer bullet against a real container engine: `brood ping`, the Handshake and its
 //! mismatch, 1,000 calls on one tunnel, no listening socket, no daemon in reach, and the Brood
-//! Server in an image built from `scratch`. Run by scripts/check-integration.sh, which builds the
+//! Server in an image built from `scratch`; and `brood shell`, the terminal service, in a Dev
+//! Container. Run by scripts/check-integration.sh, which builds the
 //! server binaries and sets BROOD_SERVER_DIR and BROOD_MISMATCH_SERVER_DIR.
 //! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-grpc-over-exec-tunnel SEC-brood-places-its-server
-//! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine
+//! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6
 
-use std::process::Command;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use bollard::Docker;
@@ -16,7 +18,7 @@ use bollard::query_parameters::{
     AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
     RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder,
 };
-use brood_client::Session;
+use brood_client::{Event, Session, Size, Terminal};
 use brood_core::{DockerBackend, open_tunnel, target_for};
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
@@ -383,4 +385,95 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
         session.hello().os,
         format!("Linux ({})", std::env::consts::ARCH)
     );
+}
+
+/// Reads the terminal until its output so far contains `needle`.
+async fn read_until(terminal: &mut Terminal, needle: &str) {
+    let mut seen = String::new();
+    let read = async {
+        while !seen.contains(needle) {
+            match terminal.next().await.expect("terminal output") {
+                Some(Event::Output(data)) => seen.push_str(&String::from_utf8_lossy(&data)),
+                other => panic!("expected output, got {other:?} after {seen:?}"),
+            }
+        }
+    };
+    if tokio::time::timeout(Duration::from_secs(20), read)
+        .await
+        .is_err()
+    {
+        panic!("no {needle:?} within 20 s; the terminal showed {seen:?}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn the_terminal_service_runs_the_users_shell_and_follows_a_resize() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(DEV_CONTAINER_IMAGE, "terminal").await;
+    let backend = DockerBackend::connect().expect("engine");
+    let server_dir = std::path::PathBuf::from(env_dir("BROOD_SERVER_DIR"));
+    let tunnel = open_tunnel(&backend, &container.id, &server_dir)
+        .await
+        .expect("tunnel");
+    let mut session = Session::connect(tunnel).await.expect("handshake");
+    let mut terminal = session
+        .terminal("xterm-brood", Size { rows: 24, cols: 80 })
+        .await
+        .expect("terminal");
+    let keys = terminal.keys();
+    // The quotes keep the echo of the typed line from matching the expanded output.
+    keys.write(b"echo \"term=$TERM\" \"user=$(id -un)\"\n")
+        .await
+        .unwrap();
+    read_until(&mut terminal, "term=xterm-brood user=vscode").await;
+    keys.resize(Size {
+        rows: 33,
+        cols: 111,
+    })
+    .await
+    .unwrap();
+    keys.write(b"stty size\n").await.unwrap();
+    read_until(&mut terminal, "33 111").await;
+    keys.write(b"exit 4\n").await.unwrap();
+    loop {
+        match terminal.next().await.expect("terminal output") {
+            Some(Event::Output(_)) => continue,
+            Some(Event::Exit(status)) => {
+                assert_eq!(status.as_shell_status(), 4);
+                break;
+            }
+            None => panic!("the terminal ended without an exit"),
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn brood_shell_shows_the_output_and_ends_with_the_shells_exit_status() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(DEV_CONTAINER_IMAGE, "shell").await;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brood"))
+        .args(["shell", &container.id])
+        .env("BROOD_SERVER_DIR", env_dir("BROOD_SERVER_DIR"))
+        .env("TERM", "xterm-brood")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run brood shell");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"echo \"term=$TERM\" \"user=$(id -un)\"; exit 5\n")
+        .unwrap();
+    let output = child.wait_with_output().expect("brood shell ends");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stdout.contains("term=xterm-brood user=vscode"),
+        "stdout: {stdout}\nstderr: {stderr}"
+    );
+    assert_eq!(output.status.code(), Some(5), "stderr: {stderr}");
 }

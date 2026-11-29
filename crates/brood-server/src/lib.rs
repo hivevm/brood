@@ -2,11 +2,13 @@
 //! in production its own standard input and output (API-grpc-over-exec-tunnel §1).
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
-use brood_proto::v1::{HelloReply, HelloRequest, PingReply, PingRequest};
+use brood_proto::v1::{HelloReply, HelloRequest, PingReply, PingRequest, TerminalInput};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tonic::{Request, Response, Status};
+use tonic::{Request, Response, Status, Streaming};
+
+mod terminal;
 
 /// The version of this server, the version of the client that placed it
 /// (SEC-brood-places-its-server §2).
@@ -51,6 +53,17 @@ impl Brood for BroodService {
         Ok(Response::new(PingReply {
             sequence: request.into_inner().sequence,
         }))
+    }
+
+    type TerminalStream = terminal::TerminalStream;
+
+    async fn terminal(
+        &self,
+        request: Request<Streaming<TerminalInput>>,
+    ) -> Result<Response<Self::TerminalStream>, Status> {
+        terminal::open(request.into_inner())
+            .await
+            .map(Response::new)
     }
 }
 

@@ -1,15 +1,17 @@
 //! The Brood Server binary over the pipes of a child process, as an exec gives them: it answers
-//! the Handshake on its standard streams and holds no socket.
-//! Verifies: API-grpc-over-exec-tunnel Q-5
+//! the Handshake on its standard streams, runs a terminal on its runtime without drivers, and
+//! holds no socket.
+//! Verifies: API-grpc-over-exec-tunnel Q-5 G-6
 //!
 //! The child is started with std, not tokio::process: tokio's process feature brings its signal
-//! driver, whose socket pair the binary built for this test would then hold too.
+//! driver. The binary builds its runtime without drivers, so it holds no socket pair even then;
+//! this test checks that it does not.
 
 use std::fs::File;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use brood_client::Session;
+use brood_client::{Event, Session, Size};
 
 /// Kills the child when the test ends early.
 struct Server(Child);
@@ -45,6 +47,25 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
     );
     assert_eq!(session.ping(7).await.expect("ping"), 7);
 
+    // A terminal, whose output a thread of the server sends through the runtime.
+    let mut terminal = session
+        .terminal("", Size { rows: 24, cols: 80 })
+        .await
+        .expect("terminal");
+    terminal.keys().write(b"exit 3\n").await.unwrap();
+    let exit = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match terminal.next().await.expect("terminal output") {
+                Some(Event::Output(_)) => continue,
+                Some(Event::Exit(status)) => return status,
+                None => panic!("the terminal ended without an exit"),
+            }
+        }
+    })
+    .await
+    .expect("the shell ended within 10 s");
+    assert_eq!(exit.as_shell_status(), 3);
+
     let sockets: Vec<String> = std::fs::read_dir(format!("/proc/{}/fd", server.0.id()))
         .expect("the server's descriptors")
         .filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
@@ -53,6 +74,7 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
         .collect();
     assert!(sockets.is_empty(), "the server holds sockets: {sockets:?}");
 
+    drop(terminal);
     drop(session);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {

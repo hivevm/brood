@@ -23,7 +23,8 @@ skimmed. The design revision drops what prevented nothing
   checks is held to the same cases. A case expects a key, a rule identifier and a reason word that
   the message ends in, such as `[docs/adr-index:twice]`, and the data of the finding, never its
   wording, so that rewording a message breaks no port.
-- **A test of a binary keeps its features** — a test that starts the Brood Server binary uses
-  std::process and `tokio::fs`, never `tokio::process`. Cargo unifies a package's dev-dependency
-  features into the binary its tests build, and `tokio::process` brings the signal driver, whose
-  socket pair would make the binary under test differ from the one shipped.
+- **The Brood Server runs without tokio drivers** — its `main` builds a current-thread runtime
+  with no driver enabled, and its terminal runs on plain threads under `std::process`. Cargo
+  unifies tokio's features across one build, such as the `signal` feature of `brood-cli`, and the
+  signal driver opens a socket pair (Q-5). A test that starts the binary uses std::process and
+  `tokio::fs`, never `tokio::process`, so it adds no driver of its own.

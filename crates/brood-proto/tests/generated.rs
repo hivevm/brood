@@ -3,9 +3,12 @@
 //! Verifies: OPS-protos-compiled-without-protoc
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
-use brood_proto::v1::{HelloReply, HelloRequest, PingReply, PingRequest};
+use brood_proto::v1::{
+    HelloReply, HelloRequest, PingReply, PingRequest, TerminalInput, TerminalOutput,
+};
+use tonic::codegen::tokio_stream::{self, Empty};
 use tonic::server::NamedService;
-use tonic::{Request, Response, Status};
+use tonic::{Request, Response, Status, Streaming};
 
 /// A service that implements every call; it compiles only while the generated trait has them.
 struct Every;
@@ -20,6 +23,15 @@ impl Brood for Every {
         Ok(Response::new(PingReply {
             sequence: request.into_inner().sequence,
         }))
+    }
+
+    type TerminalStream = Empty<Result<TerminalOutput, Status>>;
+
+    async fn terminal(
+        &self,
+        _: Request<Streaming<TerminalInput>>,
+    ) -> Result<Response<Self::TerminalStream>, Status> {
+        Ok(Response::new(tokio_stream::empty()))
     }
 }
 

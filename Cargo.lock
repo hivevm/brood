@@ -148,6 +148,7 @@ dependencies = [
  "brood-core",
  "clap",
  "futures-util",
+ "rustix",
  "serde_json",
  "tar",
  "tokio",
@@ -164,6 +165,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "tokio",
+ "tokio-stream",
  "tonic",
  "tower",
 ]
@@ -199,7 +201,9 @@ dependencies = [
  "brood-proto",
  "hyper",
  "hyper-util",
+ "rustix",
  "tokio",
+ "tokio-stream",
  "tonic",
 ]
 
@@ -1133,6 +1137,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "signal-hook-registry"
+version = "1.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4db69cba1110affc0e9f7bcd48bbf87b3f4fc7c61fc9155afd4c469eb3d6c1b"
+dependencies = [
+ "errno",
+ "libc",
+]
+
+[[package]]
 name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1269,6 +1283,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys",

@@ -9,6 +9,9 @@ service Brood {
   rpc Hello(HelloRequest) returns (HelloReply);
   // A round trip that does nothing, to measure and to keep the tunnel busy.
   rpc Ping(PingRequest) returns (PingReply);
+  // An interactive terminal: the user's login shell on a pseudo-terminal, streamed both ways.
+  // The client sends `open` first and once; the server ends with exactly one `exit`.
+  rpc Terminal(stream TerminalInput) returns (stream TerminalOutput);
 }
 
 message HelloRequest {
@@ -29,4 +32,36 @@ message PingRequest {
 
 message PingReply {
   uint64 sequence = 1;
+}
+
+message TerminalInput {
+  oneof input {
+    TerminalOpen open = 1;
+    bytes data = 2;
+    TerminalSize resize = 3;
+  }
+}
+
+message TerminalOpen {
+  // The client's $TERM; empty means the server's default.
+  string term = 1;
+  TerminalSize size = 2;
+}
+
+message TerminalSize {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+message TerminalOutput {
+  oneof output {
+    bytes data = 1;
+    TerminalExit exit = 2;
+  }
+}
+
+// How the shell ended: its exit code, or the signal that killed it with code 0.
+message TerminalExit {
+  int32 code = 1;
+  int32 signal = 2;
 }
