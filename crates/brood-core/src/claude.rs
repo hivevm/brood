@@ -233,6 +233,10 @@ mod tests {
             remote_env: BTreeMap::new(),
             mounts,
             features: Vec::new(),
+            override_order: Vec::new(),
+            lock: None,
+            lifecycle: Default::default(),
+            forward_ports: Vec::new(),
         }
     }
 

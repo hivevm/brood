@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use brood_devcontainer::{Definition, DefinitionError, Origin};
+use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
 use crate::claude::{self, Shared};
 use crate::features;
@@ -81,6 +81,14 @@ pub struct Plan {
     /// The source is a clone in the volume, which `up` gives to the remote user of each new
     /// container (ARC-git-urls-cloned-by-helper §7).
     pub volume_clone: bool,
+    /// The source came from a Git URL, cloned into the volume or into a host folder.
+    pub from_url: bool,
+    /// The user asked for the host command of a source from a Git URL
+    /// (SEC-lifecycle-and-host-commands §4).
+    pub allow_host_command: bool,
+    /// Where the host command runs: the source folder, or the user's home for a clone in the
+    /// volume.
+    pub host_folder: Option<PathBuf>,
 }
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
@@ -107,6 +115,9 @@ pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan,
         definition,
         logins,
         volume_clone: false,
+        from_url: false,
+        allow_host_command: false,
+        host_folder: Some(source),
     })
 }
 
@@ -132,8 +143,14 @@ pub enum Phase {
     Pulling(String),
     /// Resolving a Feature's digest and fetching it where the volume lacks it.
     FetchingFeature(String),
-    /// Installing a Feature into the derived image, by its digest reference.
+    /// Installing the Features into the derived image, by their digest references.
     InstallingFeature(String),
+    /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
+    NotApplied(String),
+    /// Running a lifecycle command, by its property and the entry of an object.
+    RunningCommand(String),
+    /// Output of a lifecycle command, as it comes.
+    Output(String),
     /// Creating the container.
     Creating,
     /// Starting the container.
@@ -151,6 +168,9 @@ impl Phase {
             Self::Pulling(_) => "pulling",
             Self::FetchingFeature(_) => "fetching-feature",
             Self::InstallingFeature(_) => "installing-feature",
+            Self::NotApplied(_) => "not-applied",
+            Self::RunningCommand(_) => "running-command",
+            Self::Output(_) => "output",
             Self::Creating => "creating",
             Self::Starting => "starting",
             Self::GivingClone => "giving-clone",
@@ -163,7 +183,10 @@ impl Phase {
             Self::Cloning(what)
             | Self::Pulling(what)
             | Self::FetchingFeature(what)
-            | Self::InstallingFeature(what) => Some(what),
+            | Self::InstallingFeature(what)
+            | Self::NotApplied(what)
+            | Self::RunningCommand(what)
+            | Self::Output(what) => Some(what),
             _ => None,
         }
     }
@@ -181,9 +204,10 @@ pub async fn start<B: Backend>(
     into: Option<&Path>,
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
+    allow_host_command: bool,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
-    let plan = if git::is_url(source) {
+    let mut plan = if git::is_url(source) {
         plan_url_with(backend, source, into, host_user, env, progress).await?
     } else if into.is_some() {
         return Err(refuse(format!(
@@ -192,6 +216,7 @@ pub async fn start<B: Backend>(
     } else {
         plan(Path::new(source), env)?
     };
+    plan.allow_host_command = allow_host_command;
     up_with(backend, plan, progress).await
 }
 
@@ -223,7 +248,10 @@ pub async fn plan_url_with<B: Backend>(
         progress(Phase::Cloning(url.to_string()));
         let cloned = git::clone(backend, url, &Target::Host(dir.to_path_buf()), host_user).await?;
         let folder = cloned.folder.expect("a clone on the host has a folder");
-        return plan(&folder, env);
+        return plan(&folder, env).map(|plan| Plan {
+            from_url: true,
+            ..plan
+        });
     }
     // A name another source holds is refused before anything is cloned or reused.
     if let Some(other) = list(backend).await?.into_iter().find(|w| w.name == name)
@@ -260,6 +288,9 @@ pub async fn plan_url_with<B: Backend>(
         definition,
         logins,
         volume_clone: true,
+        from_url: true,
+        allow_host_command: false,
+        host_folder: env("HOME").map(PathBuf::from),
     })
 }
 
@@ -304,6 +335,9 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     let mut metadata = serde_json::Map::new();
     if let Some(user) = d.remote_user.as_ref().or(d.container_user.as_ref()) {
         metadata.insert("remoteUser".into(), user.clone().into());
+    }
+    if !d.forward_ports.is_empty() {
+        metadata.insert("forwardPorts".into(), d.forward_ports.clone().into());
     }
     if !d.remote_env.is_empty() {
         let env = d
@@ -372,6 +406,11 @@ pub struct Up {
     /// The user the Brood Server runs as; the image's where `None`.
     pub user: Option<String>,
     pub outcome: Outcome,
+    /// The create commands to run in the container, by property, then to mark as done with
+    /// `mark_created` (SEC-lifecycle-and-host-commands §3).
+    pub create_commands: Vec<(String, Command)>,
+    /// The start command to run in the container after them.
+    pub start_commands: Vec<(String, Command)>,
 }
 
 /// Brings a planned Workspace up. It refuses a name another source already holds; a Workspace
@@ -390,12 +429,35 @@ pub async fn up_with<B: Backend>(
         .await?
         .into_iter()
         .find(|w| w.name == plan.name);
+    let initialize = plan.definition.lifecycle.initialize.clone();
+    // Refused only where it would run: before a create or a start (§4).
+    let host_command_refused = || {
+        refuse(format!(
+            "{}: initializeCommand runs on the host, and brood runs it for a Git URL only on \
+             request (--allow-host-command, or allowHostCommand in the API); read the definition \
+             first. A clone into a host folder stays there, and brood up on that folder starts \
+             it as a local folder",
+            plan.definition.file.display()
+        ))
+    };
+    let host_command_allowed = !plan.from_url || plan.allow_host_command;
+    // A running Workspace runs no host command; any other start refuses before it pulls,
+    // installs, or creates anything of the definition.
+    // A name another source holds is refused below for that reason.
+    let would_run =
+        !matches!(&existing, Some(w) if w.source != plan.source || w.state == "running");
+    if initialize.is_some() && !host_command_allowed && would_run {
+        return Err(host_command_refused());
+    }
     let (container, outcome) = match existing {
         Some(other) if other.source != plan.source => return Err(taken(&plan.name, &other)),
         Some(same) if same.state == "running" => (same.container, Outcome::Running),
         Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
             // The engine starts no bind of a missing source.
             claude::create_missing(&plan.logins.folders)?;
+            if let Some(command) = &initialize {
+                run_on_host(command, plan.host_folder.as_deref(), progress).await?;
+            }
             progress(Phase::Starting);
             backend.start(&same.container).await?;
             (same.container, Outcome::Started)
@@ -414,11 +476,34 @@ pub async fn up_with<B: Backend>(
             backend.pull(&plan.definition.image).await?;
             // The image with the Definition's Features installed, built where the engine lacks
             // it (ARC-features-fetched-and-committed).
-            let image = features::derive(backend, &plan.definition, progress).await?;
+            let derived = features::derive(backend, &plan.definition, progress).await?;
+            for line in derived.not_applied {
+                progress(Phase::NotApplied(line));
+            }
             claude::create_missing(&plan.logins.folders)?;
+            if let Some(command) = &initialize {
+                run_on_host(command, plan.host_folder.as_deref(), progress).await?;
+            }
             progress(Phase::Creating);
             let mut container_spec = spec(&plan);
-            container_spec.image = image;
+            container_spec.image = derived.image;
+            // A mount of the Definition wins over a Feature's at the same target, and the
+            // Feature's is named as not applied.
+            let target = |m: &crate::Mount| m.target.trim_end_matches('/').to_string();
+            for mount in derived.mounts {
+                if container_spec
+                    .mounts
+                    .iter()
+                    .any(|m| target(m) == target(&mount))
+                {
+                    progress(Phase::NotApplied(format!(
+                        "a Feature's mount at {}, which a mount of the definition takes",
+                        mount.target
+                    )));
+                } else {
+                    container_spec.mounts.push(mount);
+                }
+            }
             let container = backend.create(container_spec).await?;
             progress(Phase::Starting);
             backend.start(&container).await?;
@@ -430,6 +515,20 @@ pub async fn up_with<B: Backend>(
         }
     };
     let d = plan.definition;
+    let create = d.lifecycle.create();
+    // The create commands run until they succeeded once in this container (§3).
+    let needs_create = !create.is_empty()
+        && (outcome == Outcome::Created || !created_before(backend, &container).await?);
+    let start = if outcome != Outcome::Running || needs_create {
+        d.lifecycle.start()
+    } else {
+        Vec::new()
+    };
+    let named = |list: Vec<(&str, Command)>| {
+        list.into_iter()
+            .map(|(p, c)| (p.to_string(), c))
+            .collect::<Vec<_>>()
+    };
     Ok(Up {
         name: plan.name,
         source: plan.source,
@@ -437,7 +536,118 @@ pub async fn up_with<B: Backend>(
         folder: d.workspace_folder,
         user: d.remote_user.or(d.container_user),
         outcome,
+        create_commands: if needs_create {
+            named(create)
+        } else {
+            Vec::new()
+        },
+        start_commands: named(start),
     })
+}
+
+/// The file that records that a container's create commands succeeded
+/// (SEC-lifecycle-and-host-commands §3).
+pub const CREATED_MARKER: &str = "/var/lib/brood/created";
+
+/// Whether the create commands succeeded in `container` before.
+async fn created_before<B: Backend>(backend: &B, container: &str) -> Result<bool, CoreError> {
+    let command = ["test", "-f", CREATED_MARKER].map(String::from).to_vec();
+    let (code, _) = backend.run(container, command, Some("0".into())).await?;
+    Ok(code == 0)
+}
+
+/// Records that the create commands succeeded in `container`, as root.
+pub async fn mark_created<B: Backend>(backend: &B, container: &str) -> Result<(), CoreError> {
+    let script = format!("mkdir -p /var/lib/brood && touch {CREATED_MARKER}");
+    let command = vec!["/bin/sh".into(), "-c".into(), script];
+    let (code, output) = backend.run(container, command, Some("0".into())).await?;
+    if code != 0 {
+        return Err(refuse(format!(
+            "brood could not record the create commands as done: {}",
+            output.trim()
+        )));
+    }
+    Ok(())
+}
+
+/// Runs the host command in `folder`, reporting its output as it comes; one that fails is named
+/// with its status (§4, §5).
+async fn run_on_host(
+    command: &Command,
+    folder: Option<&Path>,
+    progress: Progress<'_>,
+) -> Result<(), CoreError> {
+    let entries: Vec<(String, Vec<String>)> = match command {
+        Command::Parallel(entries) => entries
+            .iter()
+            .filter_map(|(name, c)| {
+                c.argv()
+                    .map(|argv| (format!("initializeCommand {name}"), argv))
+            })
+            .collect(),
+        simple => vec![(
+            "initializeCommand".to_string(),
+            simple.argv().unwrap_or_default(),
+        )],
+    };
+    let runs = entries.into_iter().map(|(name, argv)| async move {
+        progress(Phase::RunningCommand(name.clone()));
+        let status = run_host_process(&argv, folder, progress)
+            .await
+            .map_err(|e| refuse(format!("the {name} could not start: {e}")))?;
+        if status != 0 {
+            return Err(refuse(format!("the {name} ended with {status}")));
+        }
+        Ok(())
+    });
+    for result in futures_util::future::join_all(runs).await {
+        result?;
+    }
+    Ok(())
+}
+
+/// Runs `argv` on the host in `folder`, sending its output to `progress`; its exit status, or
+/// 128 plus the signal that ended it.
+async fn run_host_process(
+    argv: &[String],
+    folder: Option<&Path>,
+    progress: Progress<'_>,
+) -> std::io::Result<i32> {
+    use tokio::io::AsyncReadExt;
+    let Some((program, args)) = argv.split_first() else {
+        return Ok(0);
+    };
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        // A start that is dropped ends its host command too.
+        .kill_on_drop(true)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    let mut child = command.spawn()?;
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let stderr = child.stderr.take().expect("stderr is piped");
+    async fn pump(mut stream: impl tokio::io::AsyncRead + Unpin, progress: Progress<'_>) {
+        let mut buffer = [0u8; 4096];
+        while let Ok(n) = stream.read(&mut buffer).await {
+            if n == 0 {
+                break;
+            }
+            progress(Phase::Output(
+                String::from_utf8_lossy(&buffer[..n]).into_owned(),
+            ));
+        }
+    }
+    tokio::join!(pump(stdout, progress), pump(stderr, progress));
+    let status = child.wait().await?;
+    use std::os::unix::process::ExitStatusExt;
+    Ok(status
+        .code()
+        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
 }
 
 /// Gives a clone in the volume, cloned as root, to the remote user of a new container: the
@@ -604,6 +814,7 @@ mod tests {
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-start-containers
     //! Verifies: SEC-claude-config-shared-by-default ARC-git-urls-cloned-by-helper G-4
     //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
+    //! Verifies: SEC-lifecycle-and-host-commands
     use super::*;
     use crate::fake::FakeBackend;
     use crate::{ContainerSummary, MountKind};
@@ -815,6 +1026,49 @@ mod tests {
                 "starting"
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_definitions_mount_wins_over_a_features_at_the_same_target() {
+        let source = folder(
+            "feature-mount",
+            "alpha",
+            r#"{ "image": "debian",
+                 "mounts": [ "type=volume,source=mine,target=/cache/" ],
+                 "features": { "ghcr.io/devcontainers/features/github-cli:1": {} } }"#,
+        );
+        let digest = format!("sha256:{}", "ef".repeat(32));
+        let backend = FakeBackend {
+            log: format!("{digest}\n"),
+            ..Default::default()
+        };
+        backend.files.lock().unwrap().insert(
+            format!("/features/{}/devcontainer-feature.json", "ef".repeat(32)),
+            archive(
+                "devcontainer-feature.json",
+                r#"{ "id": "gh", "mounts": [ "type=volume,source=theirs,target=/cache" ] }"#,
+            ),
+        );
+        let notes = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            if let Phase::NotApplied(text) = p {
+                notes.lock().unwrap().push(text);
+            }
+        };
+        up_with(&backend, plan(&source, &no_env).unwrap(), &progress)
+            .await
+            .unwrap();
+        let created = backend.created.lock().unwrap();
+        let caches: Vec<_> = created
+            .last()
+            .unwrap()
+            .mounts
+            .iter()
+            .filter(|m| m.target.starts_with("/cache"))
+            .map(|m| m.source.clone().unwrap())
+            .collect();
+        assert_eq!(caches, ["mine"]);
+        assert!(notes.lock().unwrap()[0].contains("/cache"));
     }
 
     #[tokio::test]
@@ -1271,6 +1525,144 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_host_command_runs_in_the_folder_before_the_container_is_created() {
+        let source = folder(
+            "host-command",
+            "alpha",
+            r#"{ "image": "debian",
+                 "initializeCommand": { "a": "echo made > made-by-host", "b": ["true"] } }"#,
+        );
+        let backend = FakeBackend::default();
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+        up_with(&backend, plan(&source, &no_env).unwrap(), &progress)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(source.join("made-by-host")).unwrap(),
+            "made\n"
+        );
+        {
+            let phases = phases.lock().unwrap();
+            let ran = phases.iter().position(|p| *p == "running-command").unwrap();
+            let created = phases.iter().position(|p| *p == "creating").unwrap();
+            assert!(ran < created, "{phases:?}");
+        }
+
+        let failing = folder(
+            "host-fails",
+            "alpha",
+            r#"{ "image": "debian", "initializeCommand": "exit 3" }"#,
+        );
+        let backend = FakeBackend::default();
+        let error = up(&backend, plan(&failing, &no_env).unwrap())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("initializeCommand ended with 3"), "{error}");
+        assert!(backend.created.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_git_urls_host_command_is_refused_unless_asked_for() {
+        let backend = volume_with_definition(true);
+        backend.files.lock().unwrap().insert(
+            "/target/hello/.devcontainer.json".into(),
+            archive(
+                ".devcontainer.json",
+                r#"{ "image": "debian", "initializeCommand": "touch /tmp/brood-never" }"#,
+            ),
+        );
+        let error = start(&backend, URL, None, "1000:1000", &no_env, false, &|_| {})
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("initializeCommand") && error.contains("--allow-host-command"),
+            "{error}"
+        );
+        // With Features, it is refused before the image is pulled or a Feature fetched.
+        backend.files.lock().unwrap().insert(
+            "/target/hello/.devcontainer.json".into(),
+            archive(
+                ".devcontainer.json",
+                r#"{ "image": "debian", "initializeCommand": "true",
+                     "features": { "ghcr.io/devcontainers/features/github-cli:1": {} } }"#,
+            ),
+        );
+        let error = start(&backend, URL, None, "1000:1000", &no_env, false, &|_| {})
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("initializeCommand"), "{error}");
+        assert!(
+            !backend
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c == "pull debian" || c.contains("oras")),
+            "{:?}",
+            backend.calls.lock().unwrap()
+        );
+        assert!(
+            backend
+                .created
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| c.image == git::HELPER_IMAGE)
+        );
+    }
+
+    #[tokio::test]
+    async fn create_commands_run_until_marked_and_the_start_command_at_each_start() {
+        let definition = r#"{ "image": "debian",
+            "onCreateCommand": "echo on-create",
+            "postCreateCommand": { "a": "echo a", "b": "echo b" },
+            "postStartCommand": "echo start" }"#;
+        let source = folder("lifecycle", "alpha", definition);
+        let backend = FakeBackend::default();
+        let up_new = up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
+        let names =
+            |list: &[(String, Command)]| list.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            names(&up_new.create_commands),
+            ["onCreateCommand", "postCreateCommand"]
+        );
+        assert_eq!(names(&up_new.start_commands), ["postStartCommand"]);
+
+        // Stopped, with the create commands marked as done: only the start command.
+        backend.containers.lock().unwrap()[0].state = "exited".into();
+        let again = up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
+        assert_eq!(again.outcome, Outcome::Started);
+        assert!(again.create_commands.is_empty());
+        assert_eq!(names(&again.start_commands), ["postStartCommand"]);
+
+        // Running, its create commands never marked: they run again, then the start command.
+        backend
+            .run_answers
+            .lock()
+            .unwrap()
+            .push((CREATED_MARKER.into(), 1, String::new()));
+        let unmarked = up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
+        assert_eq!(unmarked.outcome, Outcome::Running);
+        assert_eq!(unmarked.create_commands.len(), 2);
+        assert_eq!(unmarked.start_commands.len(), 1);
+
+        // Running and marked: nothing.
+        backend.run_answers.lock().unwrap().clear();
+        let running = up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
+        assert!(running.create_commands.is_empty() && running.start_commands.is_empty());
+
+        mark_created(&backend, &running.container).await.unwrap();
+        let runs = backend.runs.lock().unwrap();
+        let (command, user, _) = runs.last().unwrap();
+        assert_eq!(user.as_deref(), Some("0"));
+        assert!(command.last().unwrap().contains(CREATED_MARKER));
+    }
+
+    #[tokio::test]
     async fn start_reports_each_phase_of_a_folder_and_of_a_git_url() {
         let phases = std::sync::Mutex::new(Vec::new());
         let progress = |p: Phase| phases.lock().unwrap().push(p.key());
@@ -1282,6 +1674,7 @@ mod tests {
             None,
             "1000:1000",
             &no_env,
+            false,
             &progress,
         )
         .await
@@ -1290,7 +1683,7 @@ mod tests {
 
         phases.lock().unwrap().clear();
         let backend = volume_with_definition(false);
-        start(&backend, URL, None, "1000:1000", &no_env, &progress)
+        start(&backend, URL, None, "1000:1000", &no_env, false, &progress)
             .await
             .unwrap();
         assert_eq!(
@@ -1311,6 +1704,7 @@ mod tests {
             Some(Path::new("/x")),
             "",
             &no_env,
+            false,
             &progress,
         )
         .await

@@ -101,8 +101,9 @@ is the table a session reads.
 | ADR | Title | Applies to | Status |
 |-----|-------|------------|--------|
 | [API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md) | Brood interprets devcontainer.json itself, a named subset that grows, and refuses the rest | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | 🟢 |
-| [API-devcontainer-json-subset-with-features](API-devcontainer-json-subset-with-features.md) | Brood interprets devcontainer.json itself, its subset grown by one Feature from a registry, and refuses the rest | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | 🟡 |
+| [API-devcontainer-json-subset-with-features](API-devcontainer-json-subset-with-features.md) | Brood interprets devcontainer.json itself, its subset grown by Features from a registry, and refuses the rest | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | 🟡 |
 | [API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md) | Client and Brood Server speak gRPC over the Exec Tunnel, opened by a Handshake | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/` | 🟢 |
+| [API-ports-forwarded-through-tunnel](API-ports-forwarded-through-tunnel.md) | A forwarded port is served on the host's loopback and carried through the Exec Tunnel by a call of its own | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood forward` and `brood serve` | 🟡 |
 | [API-ui-through-local-http-api](API-ui-through-local-http-api.md) | Every UI drives Brood through a local HTTP and WebSocket API, the web UI being one client of it | every UI of Brood, the command `brood serve`, and the crate that serves the API | 🟢 |
 | [ARC-backends-start-containers](ARC-backends-start-containers.md) | Container platforms sit behind one Backend trait that also pulls, creates, and starts containers | `crates/brood-core/` | 🟢 |
 | [ARC-crates-with-local-api](ARC-crates-with-local-api.md) | Seven crates with a fixed dependency graph, the local API a crate of its own | `crates/`, `Cargo.toml` | 🟢 |
@@ -121,6 +122,7 @@ is the table a session reads.
 | [SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md) | Workflows reference actions by major tag, the release workflow by commit SHA | `.github/workflows/`, `.github/dependabot.yml`, `scripts/check-action-refs.sh` | 🟢 |
 | [SEC-brood-places-its-server](SEC-brood-places-its-server.md) | Brood places the Brood Server into a Workspace itself, never through a Feature | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | 🟢 |
 | [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Every Workspace shares the host's Claude Code and gh logins, never isolated | `crates/brood-core/`, `crates/brood-cli/`, every command that creates a Workspace or starts Claude Code | 🟢 |
+| [SEC-lifecycle-and-host-commands](SEC-lifecycle-and-host-commands.md) | Lifecycle commands run in the Workspace through the Brood Server, the host command only for a local folder or on request | `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, every command that starts a Workspace | 🟡 |
 
 ### Superseded and rejected
 

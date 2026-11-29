@@ -4,8 +4,11 @@
 
 use std::path::{Path, PathBuf};
 
+use std::collections::BTreeMap;
+
 use brood_devcontainer::{
-    DefinitionError, FeatureRef, Version, lock_path, option_variable, parse_metadata, read,
+    Feature, FeatureMetadata, FeatureRef, Version, install_order, lock_path, option_variable,
+    option_variables, parse_metadata, read,
 };
 
 const GH: &str = "ghcr.io/devcontainers/features/github-cli:1";
@@ -110,34 +113,188 @@ fn a_definition_with_one_feature_reads_it_and_refuses_a_local_one_by_name() {
 }
 
 #[test]
-fn a_second_feature_or_options_are_refused_until_they_join_the_subset() {
-    let two = folder(
-        "two",
+fn several_features_with_options_and_the_override_order_are_read() {
+    let several = folder(
+        "several",
         &[(
             ".devcontainer/devcontainer.json",
-            &definition_with(&format!(
-                r#"{{ "{GH}": {{}}, "ghcr.io/devcontainers/features/node:1": {{}} }}"#
-            )),
+            &format!(
+                r#"{{ "image": "debian",
+                     "features": {{
+                       "{GH}": {{ "version": "2.40.0", "installDirectlyFromGitHubRelease": false }},
+                       "ghcr.io/devcontainers/features/node:1": "20"
+                     }},
+                     "overrideFeatureInstallOrder": [ "ghcr.io/devcontainers/features/node" ] }}"#
+            ),
         )],
     );
-    let error = read(&two, &no_env).unwrap_err();
-    assert!(
-        matches!(&error, DefinitionError::Invalid { property, .. } if property == "features"),
-        "{error:?}"
+    let definition = read(&several, &no_env).unwrap();
+    assert_eq!(definition.features.len(), 2);
+    let gh = definition
+        .features
+        .iter()
+        .find(|f| f.reference.written == GH)
+        .unwrap();
+    assert_eq!(gh.options["version"], "2.40.0");
+    assert_eq!(gh.options["installDirectlyFromGitHubRelease"], "false");
+    let node = definition
+        .features
+        .iter()
+        .find(|f| f.reference.written != GH)
+        .unwrap();
+    assert_eq!(node.options["version"], "20");
+    assert_eq!(
+        definition.override_order,
+        ["ghcr.io/devcontainers/features/node"]
     );
-    assert!(error.to_string().contains("one Feature"), "{error}");
 
-    for options in [r#"{ "version": "2.40.0" }"#, r#""latest""#] {
-        let with = folder(
-            "options",
-            &[(
-                ".devcontainer/devcontainer.json",
-                &definition_with(&format!(r#"{{ "{GH}": {options} }}"#)),
-            )],
-        );
-        let error = read(&with, &no_env).unwrap_err().to_string();
-        assert!(error.contains(GH) && error.contains("options"), "{error}");
+    let bad = folder(
+        "badoption",
+        &[(
+            ".devcontainer/devcontainer.json",
+            &definition_with(&format!(r#"{{ "{GH}": {{ "version": 2 }} }}"#)),
+        )],
+    );
+    let error = read(&bad, &no_env).unwrap_err().to_string();
+    assert!(error.contains(GH) && error.contains("'version'"), "{error}");
+}
+
+fn meta(text: &str) -> FeatureMetadata {
+    parse_metadata("ghcr.io/x/y:1", text).unwrap()
+}
+
+fn feature(reference: &str) -> Feature {
+    Feature {
+        reference: FeatureRef::parse(reference).unwrap(),
+        options: BTreeMap::new(),
+        locked: None,
     }
+}
+
+fn written(features: &[(Feature, FeatureMetadata)], order: &[usize]) -> Vec<String> {
+    order
+        .iter()
+        .map(|&i| features[i].0.reference.written.clone())
+        .collect()
+}
+
+#[test]
+fn features_install_after_their_dependencies_and_their_installs_after() {
+    let utils = "ghcr.io/devcontainers/features/common-utils:2";
+    let rust = "ghcr.io/devcontainers/features/rust:1";
+    let gh = GH;
+    let features = vec![
+        (
+            feature(rust),
+            meta(
+                r#"{ "id": "rust", "installsAfter": ["ghcr.io/devcontainers/features/common-utils"] }"#,
+            ),
+        ),
+        (feature(gh), meta(r#"{ "id": "github-cli" }"#)),
+        (feature(utils), meta(r#"{ "id": "common-utils" }"#)),
+    ];
+    let order = install_order(&features, &[]).unwrap();
+    // Round one by reference: common-utils, github-cli; round two: rust.
+    assert_eq!(written(&features, &order), [utils, gh, rust]);
+
+    // installsAfter of a Feature that is not present holds nothing back.
+    let alone = vec![features[0].clone()];
+    assert_eq!(install_order(&alone, &[]).unwrap(), [0]);
+
+    // The override puts github-cli first within its round, never before a dependency.
+    let first = vec!["ghcr.io/devcontainers/features/github-cli".to_string()];
+    let order = install_order(&features, &first).unwrap();
+    assert_eq!(written(&features, &order), [gh, utils, rust]);
+
+    // As the specification's roundPriority: a Feature the override names waits for no other of
+    // its round, and one that installs after it comes before the Features the override omits.
+    let a = "ghcr.io/x/a:1";
+    let b = "ghcr.io/x/b:1";
+    let c = "ghcr.io/x/c:1";
+    let three = vec![
+        (feature(a), meta(r#"{ "id": "a" }"#)),
+        (feature(b), meta(r#"{ "id": "b" }"#)),
+        (
+            feature(c),
+            meta(r#"{ "id": "c", "installsAfter": ["ghcr.io/x/a"] }"#),
+        ),
+    ];
+    let first = vec!["ghcr.io/x/a".to_string(), "ghcr.io/x/c".to_string()];
+    let order = install_order(&three, &first).unwrap();
+    assert_eq!(written(&three, &order), [a, c, b]);
+}
+
+#[test]
+fn a_dependency_installs_first_and_a_cycle_is_refused_naming_its_features() {
+    let a = "ghcr.io/x/a:1";
+    let b = "ghcr.io/x/b:1";
+    let depends = |on: &str| {
+        meta(&format!(
+            r#"{{ "id": "x", "dependsOn": {{ "{on}": {{}} }} }}"#
+        ))
+    };
+    let chain = vec![
+        (feature(a), depends(b)),
+        (feature(b), meta(r#"{ "id": "b" }"#)),
+    ];
+    assert_eq!(
+        written(&chain, &install_order(&chain, &[]).unwrap()),
+        [b, a]
+    );
+
+    let cycle = vec![(feature(a), depends(b)), (feature(b), depends(a))];
+    let error = install_order(&cycle, &[]).unwrap_err().to_string();
+    assert!(
+        error.contains(a) && error.contains(b) && error.contains("cycle"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_features_dependencies_mounts_and_unapplied_properties_are_read() {
+    let metadata = meta(
+        r#"{ "id": "rust",
+             "dependsOn": { "ghcr.io/x/base:1": { "flag": true } },
+             "mounts": [ "type=volume,source=cargo-cache,target=/usr/local/cargo/registry" ],
+             "capAdd": ["SYS_PTRACE"],
+             "securityOpt": ["seccomp=unconfined"] }"#,
+    );
+    assert_eq!(metadata.depends_on.len(), 1);
+    assert_eq!(metadata.depends_on[0].options["flag"], "true");
+    assert_eq!(metadata.mounts[0].target, "/usr/local/cargo/registry");
+    assert_eq!(
+        metadata.not_applied,
+        ["capAdd SYS_PTRACE", "securityOpt seccomp=unconfined"]
+    );
+    let error = parse_metadata(
+        GH,
+        r#"{ "id": "x", "mounts": [ "source=dind-${devcontainerId},target=/var/lib/docker,type=volume" ] }"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("variable"), "{error}");
+    // A Feature binds no host path, the engine's socket least of all.
+    let error = parse_metadata(
+        GH,
+        r#"{ "id": "x", "mounts": [ { "type": "bind", "source": "/var/run/docker.sock", "target": "/var/run/docker-host.sock" } ] }"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(
+        error.contains("/var/run/docker.sock") && error.contains(GH),
+        "{error}"
+    );
+}
+
+#[test]
+fn chosen_options_replace_the_defaults_by_their_variable() {
+    let metadata = meta(
+        r#"{ "id": "x", "options": { "version": { "default": "latest" }, "profile": { "default": "minimal" } } }"#,
+    );
+    let chosen = BTreeMap::from([("version".to_string(), "1.80".to_string())]);
+    let variables = option_variables("ghcr.io/x/y:1", &metadata, &chosen).unwrap();
+    assert_eq!(variables["VERSION"], "1.80");
+    assert_eq!(variables["PROFILE"], "minimal");
 }
 
 #[test]
@@ -271,8 +428,7 @@ fn a_feature_property_brood_does_not_interpret_is_refused_by_feature_and_name() 
     for property in [
         r#""privileged": true"#,
         r#""entrypoint": "/x""#,
-        r#""mounts": []"#,
-        r#""dependsOn": {}"#,
+        r#""init": true"#,
         r#""postCreateCommand": "x""#,
     ] {
         let text = format!(r#"{{ "id": "x", {property} }}"#);
@@ -284,7 +440,7 @@ fn a_feature_property_brood_does_not_interpret_is_refused_by_feature_and_name() 
 
 #[test]
 fn an_option_without_a_usable_variable_name_is_refused() {
-    for id in ["", "_remote_user", "_CONTAINER_USER_HOME"] {
+    for id in ["", "1", "_remote_user", "_CONTAINER_USER_HOME"] {
         let text = format!(r#"{{ "id": "x", "options": {{ "{id}": {{ "default": "" }} }} }}"#);
         let error = parse_metadata(GH, &text).unwrap_err().to_string();
         assert!(error.contains(id), "{id}: {error}");

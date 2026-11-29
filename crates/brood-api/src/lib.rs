@@ -5,6 +5,8 @@
 //! this start, by a query parameter, a cookie, or an `Authorization` header. A request without
 //! it, or from a foreign `Origin`, is refused with 401 before anything else happens.
 
+pub mod lifecycle;
+
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -116,6 +118,8 @@ struct Shared<B> {
     hosts: [String; 2],
     /// The name of this server's cookie.
     cookie: String,
+    /// The forwards `serve` holds, by Workspace (API-ports-forwarded-through-tunnel §6).
+    forwards: std::sync::Mutex<std::collections::HashMap<String, Vec<ForwardView>>>,
 }
 
 /// A new token of 128 random bits, as 32 hexadecimal digits (§5).
@@ -144,8 +148,20 @@ pub async fn serve<B: Backend + 'static>(
     backend: B,
     settings: Settings,
 ) -> std::io::Result<()> {
-    let app = router(&listener, backend, settings)?;
+    let app = router_holding_forwards(&listener, backend, settings)?;
     axum::serve(listener, app).await
+}
+
+/// `router`, with the forwards of each running Workspace held while the runtime runs
+/// (API-ports-forwarded-through-tunnel §6).
+pub fn router_holding_forwards<B: Backend + 'static>(
+    listener: &TcpListener,
+    backend: B,
+    settings: Settings,
+) -> std::io::Result<Router> {
+    let (app, shared) = router_with(listener, backend, settings)?;
+    tokio::spawn(hold_forwards(shared));
+    Ok(app)
 }
 
 /// The routes of the API and the web UI, behind the check of token and origin.
@@ -154,6 +170,14 @@ pub fn router<B: Backend + 'static>(
     backend: B,
     settings: Settings,
 ) -> std::io::Result<Router> {
+    router_with(listener, backend, settings).map(|(app, _)| app)
+}
+
+fn router_with<B: Backend + 'static>(
+    listener: &TcpListener,
+    backend: B,
+    settings: Settings,
+) -> std::io::Result<(Router, Arc<Shared<B>>)> {
     let port = listener.local_addr()?.port();
     let shared = Arc::new(Shared {
         backend,
@@ -168,6 +192,7 @@ pub fn router<B: Backend + 'static>(
         ],
         hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
         cookie: format!("{COOKIE}{port}"),
+        forwards: Default::default(),
     });
     let mut app = Router::new()
         .route("/api/v1/workspaces", get(list::<B>))
@@ -180,9 +205,10 @@ pub fn router<B: Backend + 'static>(
     for (path, kind, body) in FILES {
         app = app.route(path, get(move || async move { file(kind, body) }));
     }
-    Ok(app
+    let app = app
         .layer(middleware::from_fn_with_state(shared.clone(), guard::<B>))
-        .with_state(shared))
+        .with_state(shared.clone());
+    Ok((app, shared))
 }
 
 fn file(kind: &'static str, body: &'static [u8]) -> Response {
@@ -291,6 +317,16 @@ pub struct WorkspaceView {
     pub source: String,
     pub state: String,
     pub container: String,
+    /// The ports `brood serve` forwards for it, each with the error that keeps it closed.
+    pub forwards: Vec<ForwardView>,
+}
+
+/// A forwarded port as the API shows it: served on the host's `127.0.0.1` at `port`, or kept
+/// closed by `error`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ForwardView {
+    pub port: u16,
+    pub error: Option<String>,
 }
 
 impl From<Workspace> for WorkspaceView {
@@ -300,6 +336,7 @@ impl From<Workspace> for WorkspaceView {
             source: w.source,
             state: w.state,
             container: w.container,
+            forwards: Vec::new(),
         }
     }
 }
@@ -312,16 +349,129 @@ fn error(status: StatusCode, message: impl std::fmt::Display) -> Response {
         .into_response()
 }
 
-async fn workspaces<B: Backend>(backend: &B) -> Result<Vec<WorkspaceView>, String> {
-    workspace::list(backend)
+async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>, String> {
+    let list = workspace::list(&shared.backend)
         .await
-        .map(|list| list.into_iter().map(Into::into).collect())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let forwards = shared.forwards.lock().unwrap().clone();
+    Ok(list
+        .into_iter()
+        .map(|w| {
+            let held = forwards.get(&w.name).cloned().unwrap_or_default();
+            WorkspaceView {
+                forwards: held,
+                ..w.into()
+            }
+        })
+        .collect())
+}
+
+/// Holds the forwards of each running Workspace while `serve` runs, and closes a Workspace's once
+/// it stops (API-ports-forwarded-through-tunnel §6, §7).
+async fn hold_forwards<B: Backend + 'static>(shared: Arc<Shared<B>>) {
+    let mut held: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
+        Default::default();
+    let mut tick = tokio::time::interval(POLL * 3);
+    loop {
+        tick.tick().await;
+        let Ok(list) = workspace::list(&shared.backend).await else {
+            continue;
+        };
+        let running: Vec<Workspace> = list.into_iter().filter(|w| w.state == "running").collect();
+        held.retain(|name, task| {
+            let keep = !task.is_finished() && running.iter().any(|w| &w.name == name);
+            if !keep {
+                task.abort();
+                shared.forwards.lock().unwrap().remove(name);
+            }
+            keep
+        });
+        for w in running {
+            if held.contains_key(&w.name) {
+                continue;
+            }
+            let task = tokio::spawn(hold_workspace(shared.clone(), w.clone()));
+            held.insert(w.name, task);
+        }
+    }
+}
+
+/// Holds the forwards of one running Workspace until its Exec Tunnel ends.
+async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspace) {
+    let Ok(info) = shared.backend.inspect(&w.container).await else {
+        return;
+    };
+    if info.forward_ports.is_empty() {
+        // Nothing to hold; the task stays, so that the Workspace is not asked again.
+        std::future::pending::<()>().await;
+    }
+    let record = |views: Vec<ForwardView>| {
+        shared
+            .forwards
+            .lock()
+            .unwrap()
+            .insert(w.name.clone(), views);
+    };
+    // A tunnel that fails, such as one placed while a start places the server too, is tried
+    // again later, its error shown meanwhile.
+    let mut session = loop {
+        let session = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await {
+            Ok(tunnel) => Session::connect(tunnel).await.map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        match session {
+            Ok(session) => break session,
+            Err(e) => {
+                record(
+                    info.forward_ports
+                        .iter()
+                        .map(|port| ForwardView {
+                            port: *port,
+                            error: Some(e.clone()),
+                        })
+                        .collect(),
+                );
+                tokio::time::sleep(POLL * 5).await;
+            }
+        }
+    };
+    let mut views = Vec::new();
+    // The forwards end with this task: a `JoinSet` aborts its tasks when it is dropped, and so
+    // closes their listeners (§7).
+    let mut serving = tokio::task::JoinSet::new();
+    for port in info.forward_ports {
+        match brood_client::forward::listen(port).await {
+            Ok(listener) => {
+                views.push(ForwardView { port, error: None });
+                let handle = session.clone_handle();
+                serving.spawn(async move {
+                    let failed = |e: String| eprintln!("brood serve: {e}");
+                    let _ = brood_client::forward::serve(&handle, listener, port, failed).await;
+                });
+            }
+            Err(e) => views.push(ForwardView {
+                port,
+                error: Some(e.to_string()),
+            }),
+        }
+    }
+    record(views);
+    // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§7).
+    let mut sequence = 0;
+    loop {
+        tokio::time::sleep(POLL * 2).await;
+        sequence += 1;
+        if session.ping(sequence).await.is_err() {
+            break;
+        }
+    }
+    serving.abort_all();
+    shared.forwards.lock().unwrap().remove(&w.name);
 }
 
 /// `GET /api/v1/workspaces`: every Workspace, by name.
 async fn list<B: Backend>(State(shared): State<Arc<Shared<B>>>) -> Response {
-    match workspaces(&shared.backend).await {
+    match workspaces(&shared).await {
         Ok(list) => axum::Json(list).into_response(),
         Err(e) => error(StatusCode::BAD_GATEWAY, e),
     }
@@ -349,7 +499,7 @@ async fn send_events<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) 
                 Some(Ok(_)) => continue,
             },
         }
-        let now = workspaces(&shared.backend).await;
+        let now = workspaces(&shared).await;
         if last.as_ref() != Some(&now) {
             let message = match &now {
                 Ok(list) => serde_json::json!({ "workspaces": list }),
@@ -374,6 +524,9 @@ struct StartRequest {
     into: Option<String>,
     /// Install Claude Code where the Workspace lacks it; true where it is left out.
     claude: Option<bool>,
+    /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
+    #[serde(rename = "allowHostCommand", default)]
+    allow_host_command: bool,
 }
 
 /// `GET /api/v1/start`: a WebSocket that starts a local folder or a Git URL as a Workspace, as
@@ -456,6 +609,7 @@ async fn run_start_steps<B: Backend>(
         into.as_deref(),
         &shared.host_user,
         &|name| env(name),
+        request.allow_host_command,
         &progress,
     )
     .await
@@ -485,6 +639,14 @@ async fn run_start_steps<B: Backend>(
             state => serde_json::json!({ "state": state.key() }),
         }
     };
+    // The lifecycle commands, after the server is placed and Claude Code installed (§6).
+    lifecycle::run(&mut session, &up.create_commands, &up.folder, &progress).await?;
+    if !up.create_commands.is_empty() {
+        workspace::mark_created(&shared.backend, &up.container)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    lifecycle::run(&mut session, &up.start_commands, &up.folder, &progress).await?;
     let hello = session.hello();
     Ok(serde_json::json!({ "done": {
         "claude": claude,

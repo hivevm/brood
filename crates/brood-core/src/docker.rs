@@ -177,12 +177,17 @@ impl Backend for DockerBackend {
         let working_dir = config.working_dir.unwrap_or_default();
         let labels = config.labels.unwrap_or_default();
         let (remote_user, remote_env) = remote_settings(&labels);
+        let forward_ports = labels
+            .get(crate::workspace::METADATA_LABEL)
+            .map(|label| forward_ports(label))
+            .unwrap_or_default();
         Ok(ContainerInfo {
             id,
             architecture,
             remote_user,
             remote_env,
             working_dir,
+            forward_ports,
         })
     }
 
@@ -445,10 +450,44 @@ fn metadata(label: &str) -> (Option<String>, Vec<(String, Option<String>)>) {
     (user, env.into_iter().collect())
 }
 
+/// The `forwardPorts` of a `devcontainer.metadata` label, each port once, in order.
+fn forward_ports(label: &str) -> Vec<u16> {
+    let Ok(entries) = serde_json::from_str::<serde_json::Value>(label) else {
+        return Vec::new();
+    };
+    let entries = match entries {
+        serde_json::Value::Array(a) => a,
+        single => vec![single],
+    };
+    let mut ports = Vec::new();
+    for entry in &entries {
+        for port in entry
+            .get("forwardPorts")
+            .and_then(|p| p.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p.as_u64().and_then(|p| u16::try_from(p).ok()))
+        {
+            if !ports.contains(&port) {
+                ports.push(port);
+            }
+        }
+    }
+    ports
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{metadata, pull_reference, remote_settings};
+    use super::{forward_ports, metadata, pull_reference, remote_settings};
     use std::collections::HashMap;
+
+    #[test]
+    fn the_forwarded_ports_are_read_from_the_metadata_label() {
+        //! Verifies: API-ports-forwarded-through-tunnel
+        let label = r#"[{"forwardPorts":[8000,3000]},{"forwardPorts":[3000,"db:5432"]}]"#;
+        assert_eq!(forward_ports(label), [8000, 3000]);
+        assert!(forward_ports("not json").is_empty());
+    }
 
     #[test]
     fn remote_env_is_read_only_from_a_container_brood_created() {

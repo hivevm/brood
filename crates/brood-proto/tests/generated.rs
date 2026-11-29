@@ -4,9 +4,9 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    FileChunk, HelloReply, HelloRequest, ListDirReply, ListDirRequest, PingReply, PingRequest,
-    ProcessInput, ProcessOutput, ReadFileRequest, TerminalInput, TerminalOutput, WriteFileInput,
-    WriteFileReply,
+    ConnectInput, ConnectOutput, FileChunk, HelloReply, HelloRequest, ListDirReply, ListDirRequest,
+    PingReply, PingRequest, ProcessInput, ProcessOutput, ReadFileRequest, TerminalInput,
+    TerminalOutput, WriteFileInput, WriteFileReply,
 };
 use tonic::codegen::tokio_stream::{self, Empty};
 use tonic::server::NamedService;
@@ -62,6 +62,15 @@ impl Brood for Every {
         &self,
         _: Request<Streaming<ProcessInput>>,
     ) -> Result<Response<Self::RunStream>, Status> {
+        Ok(Response::new(tokio_stream::empty()))
+    }
+
+    type ConnectStream = Empty<Result<ConnectOutput, Status>>;
+
+    async fn connect(
+        &self,
+        _: Request<Streaming<ConnectInput>>,
+    ) -> Result<Response<Self::ConnectStream>, Status> {
         Ok(Response::new(tokio_stream::empty()))
     }
 }

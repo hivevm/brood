@@ -3,8 +3,8 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    HelloReply, HelloRequest, ListDirReply, ListDirRequest, PingReply, PingRequest, ProcessInput,
-    ReadFileRequest, TerminalInput, WriteFileInput, WriteFileReply,
+    ConnectInput, HelloReply, HelloRequest, ListDirReply, ListDirRequest, PingReply, PingRequest,
+    ProcessInput, ReadFileRequest, TerminalInput, WriteFileInput, WriteFileReply,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
@@ -12,6 +12,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tonic::{Request, Response, Status, Streaming};
 
 mod files;
+mod forward;
 mod process;
 mod terminal;
 
@@ -115,6 +116,17 @@ impl Brood for BroodService {
         request: Request<Streaming<ProcessInput>>,
     ) -> Result<Response<Self::RunStream>, Status> {
         process::run(request.into_inner()).await.map(Response::new)
+    }
+
+    type ConnectStream = forward::ConnectStream;
+
+    async fn connect(
+        &self,
+        request: Request<Streaming<ConnectInput>>,
+    ) -> Result<Response<Self::ConnectStream>, Status> {
+        forward::connect_call(request.into_inner())
+            .await
+            .map(Response::new)
     }
 }
 

@@ -143,7 +143,12 @@ The files and processes services ride the same tunnel (G-7):
    ([SEC-claude-config-shared-by-default](adr/SEC-claude-config-shared-by-default.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
-3. For a new Workspace it pulls the image where the engine lacks it. It creates a container with
+3. For a new Workspace it pulls the image where the engine lacks it, and installs the
+   Definition's Features into a derived image through the module `features`
+   ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)). Before it
+   creates or starts the container, it runs `initializeCommand` on the host, for a Git URL only on
+   request ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). It
+   creates a container with
    the Definition's mounts, user, environment, and working directory, and with the labels
    `brood.workspace`, `brood.source`, and `devcontainer.metadata`. It first creates a missing
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
@@ -153,6 +158,8 @@ The files and processes services ride the same tunnel (G-7):
    for `claude`. Where it finds none, it runs Anthropic's installer as the Workspace's user, with
    `curl` or `wget` and `bash`
    ([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
+6. The module `lifecycle` of `brood-api` runs the create commands through the Brood Server until
+   the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 
 `brood up <git-url>` comes first to the clone, then goes on as above:
 

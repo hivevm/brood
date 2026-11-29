@@ -133,6 +133,7 @@ button[type="submit"] { background: var(--accent); color: var(--panel); border-c
 button:disabled { opacity: 0.6; cursor: progress; }
 
 #phases { margin: 0; padding-left: 1.2rem; font-size: 0.8rem; color: var(--muted); }
+#phases .output { margin: 0.2rem 0 0.4rem -1.2rem; max-height: 12rem; overflow: auto; white-space: pre-wrap; font-size: 0.75rem; }
 #phases .error { color: #b3261e; list-style: none; margin-left: -1.2rem; }
 
 #workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -180,3 +181,6 @@ pre {
 #entries button { all: unset; display: flex; justify-content: space-between; width: 100%; padding: 0.3rem 0.5rem; border-radius: 0.3rem; cursor: pointer; font-size: 0.85rem; }
 #entries button:hover, #entries button:focus-visible { background: var(--selected); }
 #entries .size { color: var(--muted); }
+
+.forward { font-size: 0.75rem; color: var(--muted); }
+.forward.error { color: #b3261e; }

@@ -27,6 +27,12 @@ service Brood {
   // server streams its output and ends with exactly one `exit`. A signal goes to the command's
   // process group; a dropped call sends it SIGHUP.
   rpc Run(stream ProcessInput) returns (stream ProcessOutput);
+
+  // A forwarded port (API-ports-forwarded-through-tunnel). The client sends `port` first and
+  // once, then the bytes of the host's connection, and ends its stream when that connection stops
+  // sending. The server connects inside the container, answers with the bytes of the server
+  // there, and ends when that server closes. It listens on no port.
+  rpc Connect(stream ConnectInput) returns (stream ConnectOutput);
 }
 
 message HelloRequest {
@@ -174,4 +180,15 @@ message ProcessOutput {
 message ProcessExit {
   int32 code = 1;
   int32 signal = 2;
+}
+
+message ConnectInput {
+  oneof input {
+    uint32 port = 1;
+    bytes data = 2;
+  }
+}
+
+message ConnectOutput {
+  bytes data = 1;
 }

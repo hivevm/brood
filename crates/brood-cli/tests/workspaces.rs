@@ -4,6 +4,7 @@
 //! Verifies: G-3 G-5 G-11 G-13 API-brood-interprets-devcontainer-json
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
+//! Verifies: SEC-lifecycle-and-host-commands API-ports-forwarded-through-tunnel
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -347,5 +348,200 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     assert_eq!(
         labels_of(&pinned_name)["brood.features"],
         format!(r#"["ghcr.io/devcontainers/features/github-cli@{OLD}"]"#)
+    );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn features_install_with_their_options_and_their_environment_reaches_the_workspace() {
+    let scratch = Scratch::new("rust");
+    let name = format!("brood-it-rust-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{
+            "image": "mcr.microsoft.com/devcontainers/base:debian",
+            "remoteUser": "vscode",
+            "features": {
+                "ghcr.io/devcontainers/features/rust:1": { "version": "1.85" },
+                "ghcr.io/devcontainers/features/github-cli:1": {}
+            }
+        }"#,
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up with the Rust Feature failed: {stderr}");
+    // The Rust Feature asks for capAdd and securityOpt, which brood names and does not apply.
+    assert!(stderr.contains("not-applied"), "{stderr}");
+    assert!(stderr.contains("capAdd SYS_PTRACE"), "{stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    // The option chose the release; the Feature's containerEnv reaches the Workspace's processes.
+    let shown = scratch.shell(
+        "echo \"[$CARGO_HOME $(rustc --version | cut -d' ' -f2) $(command -v gh)]\"; exit\n",
+    );
+    assert!(shown.contains("[/usr/local/cargo 1.85."), "{shown}");
+    assert!(shown.contains("/gh]"), "{shown}");
+}
+
+/// Stops the container of the Workspace `name`.
+fn stop(name: &str) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let docker = Docker::connect_with_defaults().unwrap();
+        let label = format!("brood.workspace={name}");
+        let filters = std::collections::HashMap::from([("label", vec![label.as_str()])]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        for container in docker.list_containers(Some(options)).await.unwrap() {
+            let id = container.id.unwrap();
+            docker
+                .stop_container(&id, None::<bollard::query_parameters::StopContainerOptions>)
+                .await
+                .unwrap();
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
+    let scratch = Scratch::new("lifecycle");
+    let name = format!("brood-it-life-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{
+            "image": "mcr.microsoft.com/devcontainers/base:debian",
+            "remoteUser": "vscode",
+            "initializeCommand": "echo host > ran-on-host",
+            "onCreateCommand": ["sh", "-c", "id -un > /tmp/on-create"],
+            "postCreateCommand": {
+                "a": "echo a >> /tmp/post-create",
+                "b": ["sh", "-c", "echo b >> /tmp/post-create"]
+            },
+            "postStartCommand": "echo start >> /tmp/post-start"
+        }"#,
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up with lifecycle commands failed: {stderr}");
+    assert!(
+        stderr.contains("running-command postCreateCommand a"),
+        "{stderr}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(folder.join("ran-on-host")).unwrap(),
+        "host\n"
+    );
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let counts = "echo \"[$(cat /tmp/on-create) $(wc -l < /tmp/post-create) $(wc -l < /tmp/post-start)]\"; exit\n";
+    let shown = scratch.shell(counts);
+    assert!(shown.contains("[vscode 2 1]"), "{shown}");
+
+    // Stopped and brought up again: the start command runs, the create commands do not.
+    stop(&name);
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up of the stopped Workspace failed: {stderr}");
+    let shown = scratch.shell(counts);
+    assert!(shown.contains("[vscode 2 2]"), "{shown}");
+
+    // A command that fails ends brood up, naming it and its status.
+    let failing_name = format!("brood-it-fail-{}", std::process::id());
+    let failing = scratch.definition_of(
+        "b",
+        &failing_name,
+        r#"{ "image": "debian:bookworm-slim", "postCreateCommand": "exit 7" }"#,
+    );
+    let (ok, _, stderr) = scratch.up(&failing);
+    assert!(!ok, "brood up accepted a failing postCreateCommand");
+    assert!(
+        stderr.contains("the postCreateCommand ended with 7"),
+        "{stderr}"
+    );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn brood_forward_serves_a_workspace_port_on_the_host_until_the_workspace_stops() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    const PORT: u16 = 18765;
+    let scratch = Scratch::new("forward");
+    let name = format!("brood-it-fwd-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        &format!(
+            r#"{{
+                "image": "python:3.12-slim",
+                "forwardPorts": [{PORT}],
+                "postStartCommand": "cd /tmp && echo hello-from-brood > index.html && setsid python3 -m http.server {PORT} > /dev/null 2>&1 < /dev/null &"
+            }}"#
+        ),
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up failed: {stderr}");
+
+    let mut forward = scratch
+        .command()
+        .args(["forward", &name])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run brood forward");
+    let mut lines = BufReader::new(forward.stdout.take().unwrap()).lines();
+    let first = lines.next().and_then(Result::ok).unwrap_or_else(|| {
+        let mut stderr = String::new();
+        let _ = forward.stderr.take().unwrap().read_to_string(&mut stderr);
+        panic!("brood forward ended at once: {stderr}");
+    });
+    assert!(
+        first.contains(&format!("http://127.0.0.1:{PORT}")),
+        "{first}"
+    );
+
+    // The server in the Workspace answers on the host's loopback; it may still be starting.
+    let mut page = String::new();
+    for _ in 0..30 {
+        page.clear();
+        if let Ok(mut socket) = std::net::TcpStream::connect(("127.0.0.1", PORT)) {
+            socket
+                .write_all(b"GET /index.html HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            let _ = socket.read_to_string(&mut page);
+            if page.contains("hello-from-brood") {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    assert!(page.contains("hello-from-brood"), "{page}");
+
+    // The Workspace stops: brood forward ends, and the host port is free again.
+    stop(&name);
+    let mut ended = None;
+    for _ in 0..60 {
+        if let Some(status) = forward.try_wait().unwrap() {
+            ended = Some(status);
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if ended.is_none() {
+        let _ = forward.kill();
+    }
+    let mut rest = String::new();
+    let _ = forward.stderr.take().unwrap().read_to_string(&mut rest);
+    assert!(
+        ended.is_some(),
+        "brood forward kept running after the stop: {rest}"
+    );
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", PORT)).is_ok(),
+        "the host port stayed open"
     );
 }

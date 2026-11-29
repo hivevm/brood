@@ -5,6 +5,7 @@
 
 mod feature;
 mod jsonc;
+mod lifecycle;
 mod mount;
 mod vars;
 
@@ -13,9 +14,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 pub use feature::{
-    Feature, FeatureMetadata, FeatureRef, Version, is_digest, lock_path, locked_digest,
-    option_variable, parse_metadata,
+    Feature, FeatureMetadata, FeatureRef, Lock, Version, install_order, is_digest, lock_path,
+    locked_digest, option_variable, option_variables, parse_metadata,
 };
+pub use lifecycle::{Command, Lifecycle};
 pub use mount::{Mount, MountKind};
 use serde_json::{Map, Value};
 use vars::Variables;
@@ -32,6 +34,12 @@ pub const SUBSET: &[&str] = &[
     "remoteEnv",
     "mounts",
     "features",
+    "overrideFeatureInstallOrder",
+    "initializeCommand",
+    "onCreateCommand",
+    "postCreateCommand",
+    "postStartCommand",
+    "forwardPorts",
 ];
 
 /// The properties for other tools, which Brood ignores (§5).
@@ -59,9 +67,16 @@ pub struct Definition {
     /// The environment of the processes Brood starts; `None` unsets a variable.
     pub remote_env: BTreeMap<String, Option<String>>,
     pub mounts: Vec<Mount>,
-    /// The Features to install into the image, one at most
-    /// (API-devcontainer-json-subset-with-features §8).
+    /// The Features to install into the image (API-devcontainer-json-subset-with-features §8).
     pub features: Vec<Feature>,
+    /// The repositories, in lower case, `overrideFeatureInstallOrder` puts first (§13).
+    pub override_order: Vec<String>,
+    /// The lockfile beside the Definition, where one lies there and it names Features (§10).
+    pub lock: Option<Lock>,
+    /// The lifecycle commands (SEC-lifecycle-and-host-commands).
+    pub lifecycle: Lifecycle,
+    /// The ports served on the host's loopback (API-ports-forwarded-through-tunnel §1).
+    pub forward_ports: Vec<u16>,
 }
 
 /// Why a Definition could not be read.
@@ -160,6 +175,10 @@ pub fn apply_lock(
     for feature in &mut definition.features {
         feature.locked = locked_digest(file, text, &feature.reference)?;
     }
+    definition.lock = Some(Lock {
+        file: file.into(),
+        text: text.into(),
+    });
     Ok(())
 }
 
@@ -297,13 +316,38 @@ pub fn resolve_from(
         }
     }
 
-    let features = feature::parse_features(object.get("features"))?
-        .into_iter()
-        .map(|reference| Feature {
-            reference,
-            locked: None,
-        })
-        .collect();
+    let features = feature::parse_features(object.get("features"))?;
+    let override_order = feature::parse_override(object.get("overrideFeatureInstallOrder"))?;
+    let mut forward_ports = Vec::new();
+    if let Some(list) = object.get("forwardPorts") {
+        let list = list
+            .as_array()
+            .ok_or_else(|| invalid("forwardPorts", "is no array"))?;
+        for entry in list {
+            let port = entry
+                .as_u64()
+                .and_then(|p| u16::try_from(p).ok())
+                .filter(|p| *p != 0)
+                .ok_or_else(|| {
+                    invalid(
+                        "forwardPorts",
+                        &format!(
+                            "{entry} is no port from 1 to 65535; brood forwards only ports of the \
+                             container"
+                        ),
+                    )
+                })?;
+            if !forward_ports.contains(&port) {
+                forward_ports.push(port);
+            }
+        }
+    }
+    let lifecycle = Lifecycle {
+        initialize: lifecycle::parse("initializeCommand", object.get("initializeCommand"), &sub)?,
+        on_create: lifecycle::parse("onCreateCommand", object.get("onCreateCommand"), &sub)?,
+        post_create: lifecycle::parse("postCreateCommand", object.get("postCreateCommand"), &sub)?,
+        post_start: lifecycle::parse("postStartCommand", object.get("postStartCommand"), &sub)?,
+    };
 
     Ok(Definition {
         file: file.into(),
@@ -321,6 +365,10 @@ pub fn resolve_from(
         remote_env,
         mounts,
         features,
+        override_order,
+        lock: None,
+        lifecycle,
+        forward_ports,
     })
 }
 
