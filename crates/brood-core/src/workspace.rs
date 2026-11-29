@@ -387,6 +387,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             "-".into(),
         ],
         mounts,
+        userns: None,
     }
 }
 
@@ -459,14 +460,12 @@ pub async fn up_with<B: Backend>(
             backend.pull(&plan.definition.image).await?;
             // The image with the Definition's Features installed, built where the engine lacks
             // it (ARC-features-fetched-and-committed).
-            // A bind of a host folder under a rootful engine (ARC-remote-user-takes-host-ids §1).
+            // A bind of a host folder under a rootful engine, or under one that keeps the host
+            // user's ID in the container (ARC-host-ids-under-every-engine §1).
+            let bound = plan.definition.workspace_mount.kind == crate::MountKind::Bind;
+            let keep_id = bound && plan.host_ids.is_some() && backend.keep_id().await?;
             let ids = match plan.host_ids {
-                Some(ids)
-                    if plan.definition.workspace_mount.kind == crate::MountKind::Bind
-                        && !backend.rootless().await? =>
-                {
-                    Some(ids)
-                }
+                Some(ids) if bound && (keep_id || !backend.rootless().await?) => Some(ids),
                 _ => None,
             };
             let derived = features::derive(backend, &plan.definition, ids, progress).await?;
@@ -480,6 +479,11 @@ pub async fn up_with<B: Backend>(
             progress(Phase::Creating);
             let mut container_spec = spec(&plan);
             container_spec.image = derived.image;
+            // The host user is the remote user's UID in the container, where it took the IDs
+            // (ARC-host-ids-under-every-engine §2).
+            if keep_id && derived.ids.is_some() {
+                container_spec.userns = Some("keep-id".into());
+            }
             for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
                 progress(Phase::NotApplied(line));
             }
@@ -1330,12 +1334,27 @@ mod tests {
         let script = rootful.runs.lock().unwrap()[0].0.last().unwrap().clone();
         assert!(script.contains("'dev' 1001 1001 ''"), "{script}");
 
+        let created = rootful.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(created.userns, None);
+
         let rootless = FakeBackend {
             rootless: true,
             ..Default::default()
         };
-        up(&rootless, planned).await.unwrap();
+        up(&rootless, planned.clone()).await.unwrap();
         assert_eq!(image_of(&rootless), "debian");
+
+        // Rootless Podman keeps the host user's ID: the remote user takes it, and the container
+        // runs in the user namespace `keep-id` (ARC-host-ids-under-every-engine).
+        let podman = FakeBackend {
+            rootless: true,
+            keep_id: true,
+            ..Default::default()
+        };
+        up(&podman, planned).await.unwrap();
+        assert!(image_of(&podman).starts_with("brood-features:"));
+        let created = podman.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(created.userns.as_deref(), Some("keep-id"));
 
         let in_volume = folder(
             "ids-volume",

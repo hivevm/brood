@@ -276,6 +276,7 @@ fn spec(mount: Mount, user: Option<String>, command: Vec<String>) -> ContainerSp
         working_dir: MOUNTED_AT.into(),
         entrypoint: command,
         mounts: vec![mount],
+        userns: None,
     }
 }
 

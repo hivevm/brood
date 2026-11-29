@@ -9,7 +9,8 @@
 # scripts/fixtures/check-integration.txt, which says its format: no engine, with
 # and without --require-engine (OPS-devcontainer-rust-without-engine §3, §4); the server failing
 # to build; the ignored tests passing and failing (OPS-rust-workspace-with-cargo §5); and --idle,
-# which runs the idle test alone where the default run skips it. The fake cargo fails on
+# which runs the idle test alone where the default run skips it; and --checklist, which runs Q-4's
+# checklist alone. The fake cargo fails on
 # arguments that do not say which of the two runs it is.
 #
 # Inputs: scripts/check-integration.sh scripts/lib/ scripts/fixtures/check-integration.txt
@@ -38,7 +39,7 @@ while IFS= read -r line; do
   d="$work/case-$n" bin="$work/bin-$n"
   mkdir -p "$d/scripts" "$bin"
   for t in bash dirname env; do ln -s "$(command -v "$t")" "$bin/$t"; done
-  engine=1 server=0 mismatch=0 tests=0 idle=0 args=()
+  engine=1 server=0 mismatch=0 tests=0 idle=0 checklist=0 args=()
   if [[ "$tree" != - ]]; then
     IFS=';' read -r -a steps <<< "$tree"
     for step in "${steps[@]}"; do
@@ -50,13 +51,16 @@ while IFS= read -r line; do
         mismatch-fails) mismatch=1 ;;
         tests-fail) tests=1 ;;
         idle) idle=1 args+=(--idle) ;;
+        checklist) checklist=1 args+=(--checklist) ;;
         *) echo "fixture table: unknown step '$step' in case '$name'" >&2; exit 2 ;;
       esac
     done
   fi
   fake "$bin/docker" "$engine"
   # shellcheck disable=SC2016 # $* is the fake script's own arguments.
-  if ((idle)); then want_args='*"--test idle_tunnel"*"--ignored"*'; else want_args='*"--ignored --skip idle_tunnel"*'; fi
+  if ((idle)); then want_args='*"--test idle_tunnel"*"--ignored"*'
+  elif ((checklist)); then want_args='*"--test workspaces"*"--ignored --exact a_derived_image_"*'
+  else want_args='*"--ignored --skip idle_tunnel"*'; fi
   printf '#!/usr/bin/env bash\n[[ "$*" == %s ]] || exit 9\nexit %s\n' "$want_args" "$tests" > "$bin/cargo"
   chmod +x "$bin/cargo"
   # shellcheck disable=SC2016 # $1 is the fake script's own argument.

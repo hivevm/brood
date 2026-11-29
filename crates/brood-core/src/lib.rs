@@ -73,6 +73,10 @@ pub trait Backend: Send + Sync {
     /// Whether the engine runs rootless, where a container's root is the host's user.
     fn rootless(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
+    /// Whether the engine maps the host user to the same UID in a container by the user namespace
+    /// `keep-id`: Podman, rootless (ARC-host-ids-under-every-engine).
+    fn keep_id(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
     /// Creates the volume `name` unless the engine has it.
     fn create_volume(&self, name: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
@@ -169,6 +173,9 @@ pub struct ContainerSpec {
     pub working_dir: String,
     pub entrypoint: Vec<String>,
     pub mounts: Vec<Mount>,
+    /// The user namespace of the container, such as `keep-id` under rootless Podman
+    /// (ARC-host-ids-under-every-engine); the engine's own where `None`.
+    pub userns: Option<String>,
 }
 
 /// The byte stream of an Exec Tunnel: the exec's standard input and output.

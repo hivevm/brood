@@ -18,6 +18,7 @@
 #   mismatch-fails   — scripts/build-server.sh fails with --protocol-mismatch
 #   tests-fail       — the fake cargo fails
 #   idle             — run the check with --idle
+#   checklist        — run the check with --checklist
 
 pass | integration/engine:skipped | no engine, none required | -
 fail | integration/engine:missing | no engine, the engine required | require-engine
@@ -29,3 +30,6 @@ fail | integration/tests:failed | a test fails | engine; tests-fail
 pass | integration/idle:passed | an engine, the idle test passes | engine; idle
 fail | integration/idle:failed | an engine, the idle test fails | engine; idle; tests-fail
 pass | integration/idle:passed | --idle needs no mismatch server | engine; idle; mismatch-fails
+pass | integration/checklist:passed | an engine, the checklist passes | engine; checklist
+fail | integration/checklist:failed | an engine, the checklist fails | engine; checklist; tests-fail
+pass | integration/checklist:passed | --checklist needs no mismatch server | engine; checklist; mismatch-fails

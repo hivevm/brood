@@ -61,6 +61,9 @@ pub struct Derived {
     pub mounts: Vec<Mount>,
     /// What the Features ask for that Brood accepts and does not apply, one line each.
     pub not_applied: Vec<String>,
+    /// The host user's IDs the remote user took in the image; `None` where it took none, as for
+    /// root (ARC-remote-user-takes-host-ids).
+    pub ids: Option<HostIds>,
 }
 
 /// The image a Workspace of `definition` starts from, with its Features and their dependencies
@@ -77,6 +80,7 @@ pub async fn derive<B: Backend>(
         image: definition.image.clone(),
         mounts: Vec::new(),
         not_applied: Vec::new(),
+        ids: None,
     };
     if definition.features.is_empty() && ids.is_none() {
         return Ok(as_it_is());
@@ -208,6 +212,7 @@ pub async fn derive<B: Backend>(
         image,
         mounts,
         not_applied,
+        ids,
     })
 }
 
@@ -393,6 +398,7 @@ fn spec(command: Vec<String>) -> ContainerSpec {
             read_only: false,
             subpath: None,
         }],
+        userns: None,
     }
 }
 
@@ -548,6 +554,7 @@ async fn install<B: Backend>(
                 read_only: true,
                 subpath: None,
             }],
+            userns: None,
         })
         .await?;
     let built = async {

@@ -13,12 +13,17 @@
 # With --idle it runs that test alone, which idles ten minutes (Q-3). The workflow idle-tunnel.yml
 # runs it weekly; it needs no server of another protocol version.
 #
+# With --checklist it runs Q-4's checklist alone: a Workspace with a Feature, whose derived image
+# keeps its base's config, and whose remote user writes into the folder as the host user. The
+# workflow podman.yml runs it on rootful and on rootless Podman, which DOCKER_HOST names
+# (ARC-host-ids-under-every-engine §8); it needs no server of another protocol version.
+#
 # The Dev Container has no engine (OPS-devcontainer-rust-without-engine §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
 # 'integration' of checks.yml gives it.
 #
 # Usage:
-#     scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle]
+#     scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle | --checklist]
 # Exit code 0 when the tests pass or are skipped, 1 when one fails or the engine is required and
 # missing, and 2 on an argument it does not read or a root that is no directory.
 
@@ -27,13 +32,14 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle]"
+usage="scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle | --checklist]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
-require_engine=0 idle=0
-while [[ "${1-}" == --require-engine || "${1-}" == --idle ]]; do
+require_engine=0 idle=0 checklist=0
+while [[ "${1-}" == --require-engine || "${1-}" == --idle || "${1-}" == --checklist ]]; do
   [[ "$1" == --require-engine ]] && require_engine=1
   [[ "$1" == --idle ]] && idle=1
+  [[ "$1" == --checklist ]] && checklist=1
   shift
 done
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
@@ -59,6 +65,13 @@ if ((idle)); then
   cargo test -p brood-cli --test idle_tunnel --locked -- --ignored \
     || { echo "Integration FAILED: the idle test of the Exec Tunnel [integration/idle:failed]" >&2; exit 1; }
   echo "Integration: the Exec Tunnel carried a call after its idle period. [integration/idle:passed]"
+  exit 0
+fi
+if ((checklist)); then
+  cargo test -p brood-cli --test workspaces --locked -- --ignored --exact \
+    a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_user \
+    || { echo "Integration FAILED: Q-4's checklist against the engine DOCKER_HOST names [integration/checklist:failed]" >&2; exit 1; }
+  echo "Integration: Q-4's checklist passed against the engine DOCKER_HOST names. [integration/checklist:passed]"
   exit 0
 fi
 bash scripts/build-server.sh --protocol-mismatch || server_failed --protocol-mismatch

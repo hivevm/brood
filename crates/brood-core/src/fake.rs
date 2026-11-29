@@ -32,6 +32,8 @@ pub(crate) struct FakeBackend {
     pub image_user: String,
     /// Whether the engine runs rootless.
     pub rootless: bool,
+    /// Whether the engine maps the host user by `keep-id`, as rootless Podman does.
+    pub keep_id: bool,
     /// The images the engine holds, by name; `pull` adds one with the id `id-<name>`.
     pub images: Mutex<HashMap<String, ImageInfo>>,
     /// What `run` answers, by a text its command's last part contains, as exit code and output;
@@ -124,6 +126,10 @@ impl Backend for FakeBackend {
 
     async fn rootless(&self) -> Result<bool, CoreError> {
         Ok(self.rootless)
+    }
+
+    async fn keep_id(&self) -> Result<bool, CoreError> {
+        Ok(self.keep_id)
     }
 
     async fn create_volume(&self, name: &str) -> Result<(), CoreError> {

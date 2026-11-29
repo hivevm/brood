@@ -144,6 +144,7 @@ impl Backend for DockerBackend {
             cmd: Some(Vec::new()),
             host_config: Some(HostConfig {
                 mounts: Some(spec.mounts.iter().map(engine_mount).collect()),
+                userns_mode: spec.userns,
                 ..Default::default()
             }),
             ..Default::default()
@@ -202,6 +203,17 @@ impl Backend for DockerBackend {
             .upload_to_container(container, Some(options), bollard::body_full(archive.into()))
             .await
             .map_err(engine)
+    }
+
+    async fn keep_id(&self) -> Result<bool, CoreError> {
+        // Podman names itself among the components of its version; Docker knows no `keep-id`.
+        let version = self.docker.version().await.map_err(engine)?;
+        let podman = version
+            .components
+            .unwrap_or_default()
+            .iter()
+            .any(|c| c.name.to_lowercase().contains("podman"));
+        Ok(podman && self.rootless().await?)
     }
 
     async fn rootless(&self) -> Result<bool, CoreError> {
