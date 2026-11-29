@@ -177,6 +177,7 @@ pub fn share(
             source: Some(host.display().to_string()),
             target,
             read_only: false,
+            subpath: None,
         });
     }
     Ok(shared)
@@ -212,6 +213,7 @@ mod tests {
             source: Some(source.into()),
             target: target.into(),
             read_only: false,
+            subpath: None,
         }
     }
 

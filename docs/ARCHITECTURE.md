@@ -60,7 +60,8 @@ The six crates and the edges allowed between them are
   [OPS-server-binaries-beside-brood](adr/OPS-server-binaries-beside-brood.md)). Its module
   `workspace` names Workspaces, starts each from its Definition, and finds them by their labels
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
-  It speaks no gRPC.
+  Its module `git` clones a Git URL by a helper container
+  ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). It speaks no gRPC.
 - **brood-client** — `Session`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
   `Session::terminal`. It knows no engine.
@@ -143,6 +144,21 @@ The files and processes services ride the same tunnel (G-7):
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
    Then it starts it.
 4. It places the Brood Server as for `brood ping`, and `brood-client` runs the Handshake.
+
+`brood up <git-url>` comes first to the clone, then goes on as above:
+
+1. `brood-core` names the Workspace after the URL's last path segment, and refuses a name another
+   source holds before it clones.
+2. It creates the volume `dc-projects` where it is missing. A helper container of the pinned git
+   image, with the volume mounted, runs `git clone` as root, and is removed. A subfolder that
+   exists is reused; git's message ends a clone that fails.
+3. A container of the same image, created but never started, reads the Definition from the
+   volume through the engine's archive API. `${localWorkspaceFolder}` ends it here.
+4. The Workspace mounts the volume with the subpath `<name>`. After the first start of a fresh
+   clone, an exec as root gives the clone to the remote user.
+
+With `--into <folder>` the helper mounts that host folder and runs as the host's user. The clone
+then starts as a local folder.
 
 The Workspaces live only as labels on their containers. Between two runs, state lives in two
 places: the binary under `/opt/brood/` in each container, and the name of the current Workspace

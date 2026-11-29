@@ -1,0 +1,286 @@
+//! Sources from a Git URL: cloned by a short-lived helper container that runs git, into the
+//! volume `dc-projects` or into a host folder the user names (ARC-git-urls-cloned-by-helper,
+//! ARC-workspace-paths-and-clone-targets §5).
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::PathBuf;
+
+use brood_devcontainer::{LOCATIONS, Mount, MountKind};
+
+use crate::{Backend, ContainerSpec, CoreError};
+
+/// The volume that holds the clones of Git URLs (ARC-workspace-paths-and-clone-targets §5).
+pub const VOLUME: &str = "dc-projects";
+
+/// The image of the helper, named with its digest; a change of the digest is a reviewed change
+/// (ARC-git-urls-cloned-by-helper §1).
+pub const HELPER_IMAGE: &str = "cgr.dev/chainguard/git@sha256:e214aaddefe33d09a130d7aef99d8a569bb6bd05571c01b701d892d37b83bf52";
+
+/// The label that marks a helper container, so that one left behind can be found.
+pub const HELPER_LABEL: &str = "brood.helper";
+
+/// Where the helper mounts the volume or the host folder.
+const MOUNTED_AT: &str = "/target";
+
+/// Whether `source` is a Git URL rather than a local folder: a URL with a scheme, or the form
+/// `user@host:path` that git reads as SSH.
+pub fn is_url(source: &str) -> bool {
+    if source.contains("://") {
+        return true;
+    }
+    let Some((user_host, _)) = source.split_once(':') else {
+        return false;
+    };
+    user_host
+        .split_once('@')
+        .is_some_and(|(user, host)| !user.is_empty() && !host.is_empty() && !host.contains('/'))
+}
+
+/// The name of the Workspace from `url`: the last segment of its path without a trailing `.git`,
+/// checked by ARC-workspace-paths-and-clone-targets §6 (ARC-git-urls-cloned-by-helper §2).
+pub fn repo_name(url: &str) -> Result<String, CoreError> {
+    // The path: after the host of a URL with a scheme, after the colon of `user@host:path`.
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/').map_or("", |(_, path)| path),
+        None => url.split_once(':').map_or(url, |(_, path)| path),
+    };
+    let path = path.trim_end_matches('/');
+    let last = path.rsplit('/').next().unwrap_or(path);
+    let name = last.strip_suffix(".git").unwrap_or(last);
+    crate::workspace::checked_name(name).map_err(|_| {
+        CoreError::Workspace(format!(
+            "'{name}', the repository's name in {url}, is no Workspace name: a name starts with a \
+             letter or a digit, and holds only letters, digits, '.', '_', and '-'"
+        ))
+    })
+}
+
+/// Where a clone goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The subfolder `<name>` of the volume `dc-projects`.
+    Volume,
+    /// The subfolder `<name>` of this host folder.
+    Host(PathBuf),
+}
+
+/// A clone that `brood up` starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cloned {
+    pub name: String,
+    /// It was cloned now, not found from before.
+    pub fresh: bool,
+    /// The clone's folder on the host, for a clone into a host folder.
+    pub folder: Option<PathBuf>,
+}
+
+/// Clones `url` into `target`, or finds the clone made before (§3, §4). The helper runs as root
+/// for the volume and as `host_user` (`uid:gid`) for a host folder (§1).
+pub async fn clone<B: Backend>(
+    backend: &B,
+    url: &str,
+    target: &Target,
+    host_user: &str,
+) -> Result<Cloned, CoreError> {
+    let name = repo_name(url)?;
+    let (mount, user, exists, folder) = match target {
+        Target::Volume => {
+            backend.create_volume(VOLUME).await?;
+            let exists = volume_holds(backend, &name).await?;
+            (volume_mount(), "0".to_string(), exists, None)
+        }
+        Target::Host(parent) => {
+            std::fs::create_dir_all(parent).map_err(CoreError::Io)?;
+            let parent = std::fs::canonicalize(parent).map_err(CoreError::Io)?;
+            let folder = parent.join(&name);
+            let mount = Mount {
+                kind: MountKind::Bind,
+                source: Some(parent.display().to_string()),
+                target: MOUNTED_AT.into(),
+                read_only: false,
+                subpath: None,
+            };
+            (mount, host_user.to_string(), folder.exists(), Some(folder))
+        }
+    };
+    if exists {
+        return Ok(Cloned {
+            name,
+            fresh: false,
+            folder,
+        });
+    }
+    // `--` ends git's options, so that a URL cannot pass as one.
+    let command = ["git", "clone", "--", url, &name]
+        .map(String::from)
+        .to_vec();
+    let (code, output) = helper(backend, mount, Some(user), command).await?;
+    if code != 0 {
+        // git removes the folder of a clone that failed; a host folder is checked once more.
+        if let Some(folder) = &folder {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+        return Err(CoreError::Workspace(format!(
+            "git could not clone {url}: {}",
+            output.trim()
+        )));
+    }
+    Ok(Cloned {
+        name,
+        fresh: true,
+        folder,
+    })
+}
+
+/// The Definition of the clone `name` in the volume: the path it lies at, for messages, and its
+/// text, read through the engine's archive API (§5).
+pub async fn read_definition<B: Backend>(
+    backend: &B,
+    name: &str,
+) -> Result<(PathBuf, String), CoreError> {
+    let container = park(backend, volume_mount()).await?;
+    let found = async {
+        for location in LOCATIONS {
+            let path = format!("{MOUNTED_AT}/{name}/{location}");
+            if let Some(archive) = backend.download(&container, &path).await? {
+                let text = first_file(&archive)?;
+                return Ok(Some((
+                    PathBuf::from(format!("{VOLUME}/{name}/{location}")),
+                    text,
+                )));
+            }
+        }
+        Ok(None)
+    }
+    .await;
+    let _ = backend.remove(&container).await;
+    found?.ok_or_else(|| {
+        CoreError::Workspace(format!(
+            "no devcontainer.json found in the clone {VOLUME}/{name}; tried {}",
+            LOCATIONS.join(" and ")
+        ))
+    })
+}
+
+fn volume_mount() -> Mount {
+    Mount {
+        kind: MountKind::Volume,
+        source: Some(VOLUME.into()),
+        target: MOUNTED_AT.into(),
+        read_only: false,
+        subpath: None,
+    }
+}
+
+/// Whether the volume holds the subfolder `name`.
+async fn volume_holds<B: Backend>(backend: &B, name: &str) -> Result<bool, CoreError> {
+    let container = park(backend, volume_mount()).await?;
+    let held = backend
+        .download(&container, &format!("{MOUNTED_AT}/{name}/."))
+        .await;
+    let _ = backend.remove(&container).await;
+    Ok(held?.is_some())
+}
+
+/// A helper container that is created but never started, to read the volume through.
+async fn park<B: Backend>(backend: &B, mount: Mount) -> Result<String, CoreError> {
+    backend.pull(HELPER_IMAGE).await?;
+    backend.create(spec(mount, None, vec!["true".into()])).await
+}
+
+/// Runs `command` in a helper container with `mount`, as `user`, and removes it once it ended.
+/// Returns its exit code and output.
+async fn helper<B: Backend>(
+    backend: &B,
+    mount: Mount,
+    user: Option<String>,
+    command: Vec<String>,
+) -> Result<(i64, String), CoreError> {
+    backend.pull(HELPER_IMAGE).await?;
+    let container = backend.create(spec(mount, user, command)).await?;
+    let ran = async {
+        backend.start(&container).await?;
+        let code = backend.wait(&container).await?;
+        Ok::<_, CoreError>((code, backend.logs(&container).await?))
+    }
+    .await;
+    let _ = backend.remove(&container).await;
+    ran
+}
+
+fn spec(mount: Mount, user: Option<String>, command: Vec<String>) -> ContainerSpec {
+    ContainerSpec {
+        image: HELPER_IMAGE.into(),
+        labels: HashMap::from([(HELPER_LABEL.to_string(), "clone".to_string())]),
+        env: Vec::new(),
+        user,
+        working_dir: MOUNTED_AT.into(),
+        entrypoint: command,
+        mounts: vec![mount],
+    }
+}
+
+/// The content of the first file in a tar archive.
+fn first_file(archive: &[u8]) -> Result<String, CoreError> {
+    let mut entries = tar::Archive::new(archive);
+    for entry in entries.entries().map_err(CoreError::Io)? {
+        let mut entry = entry.map_err(CoreError::Io)?;
+        if entry.header().entry_type().is_file() {
+            let mut text = String::new();
+            entry.read_to_string(&mut text).map_err(CoreError::Io)?;
+            return Ok(text);
+        }
+    }
+    Err(CoreError::Workspace(
+        "the engine sent an archive without a file".into(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Verifies: ARC-git-urls-cloned-by-helper G-4
+    use super::*;
+
+    #[test]
+    fn urls_are_told_from_folders() {
+        for url in [
+            "https://github.com/hivevm/brood.git",
+            "ssh://git@host/x/y",
+            "git@github.com:hivevm/brood.git",
+            "file:///srv/repo",
+        ] {
+            assert!(is_url(url), "{url}");
+        }
+        for folder in ["~/src/brood", "/srv/repo", "./a:b", "brood", "C:/x"] {
+            assert!(!is_url(folder), "{folder}");
+        }
+    }
+
+    #[test]
+    fn the_name_is_the_last_segment_without_dot_git() {
+        for (url, name) in [
+            ("https://github.com/hivevm/brood.git", "brood"),
+            ("https://github.com/hivevm/brood/", "brood"),
+            ("git@github.com:hivevm/nuc-tools.git", "nuc-tools"),
+            ("git@host:repo.git", "repo"),
+        ] {
+            assert_eq!(repo_name(url).unwrap(), name, "{url}");
+        }
+        assert!(repo_name("https://example.com/").is_err());
+        assert!(repo_name("https://example.com/a/.git").is_err());
+    }
+
+    #[test]
+    fn the_first_file_of_an_archive_is_read() {
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(5);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, "devcontainer.json", &b"{ x }"[..])
+            .unwrap();
+        let archive = builder.into_inner().unwrap();
+        assert_eq!(first_file(&archive).unwrap(), "{ x }");
+    }
+}

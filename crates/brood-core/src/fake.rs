@@ -1,5 +1,6 @@
 //! A Backend for the unit tests, which keeps containers in memory and records each call.
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use crate::{Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, Tunnel};
@@ -17,6 +18,14 @@ pub(crate) struct FakeBackend {
     pub created: Mutex<Vec<ContainerSpec>>,
     pub uploads: Mutex<Vec<Vec<u8>>>,
     pub execs: Mutex<Vec<Exec>>,
+    /// The archives `download` answers, by path; any other path holds nothing.
+    pub files: Mutex<HashMap<String, Vec<u8>>>,
+    /// The exit codes `wait` answers, in order; 0 once none is left.
+    pub exits: Mutex<VecDeque<i64>>,
+    /// What `logs` answers.
+    pub log: String,
+    /// The commands `run` ran: the container, the command, and the user.
+    pub runs: Mutex<Vec<Exec>>,
 }
 
 impl FakeBackend {
@@ -43,7 +52,8 @@ impl Backend for FakeBackend {
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
         self.call("create".into());
         let mut containers = self.containers.lock().unwrap();
-        let id = format!("new{}", containers.len());
+        // Numbered by creation, so that a removed container frees no id.
+        let id = format!("new{}", self.created.lock().unwrap().len());
         containers.push(ContainerSummary {
             id: id.clone(),
             labels: spec.labels.clone(),
@@ -70,6 +80,47 @@ impl Backend for FakeBackend {
     async fn upload(&self, _container: &str, archive: Vec<u8>) -> Result<(), CoreError> {
         self.uploads.lock().unwrap().push(archive);
         Ok(())
+    }
+
+    async fn create_volume(&self, name: &str) -> Result<(), CoreError> {
+        self.call(format!("volume {name}"));
+        Ok(())
+    }
+
+    async fn wait(&self, container: &str) -> Result<i64, CoreError> {
+        self.call(format!("wait {container}"));
+        Ok(self.exits.lock().unwrap().pop_front().unwrap_or(0))
+    }
+
+    async fn logs(&self, _container: &str) -> Result<String, CoreError> {
+        Ok(self.log.clone())
+    }
+
+    async fn remove(&self, container: &str) -> Result<(), CoreError> {
+        self.call(format!("remove {container}"));
+        self.containers
+            .lock()
+            .unwrap()
+            .retain(|c| c.id != container);
+        Ok(())
+    }
+
+    async fn download(&self, _container: &str, path: &str) -> Result<Option<Vec<u8>>, CoreError> {
+        Ok(self.files.lock().unwrap().get(path).cloned())
+    }
+
+    async fn run(
+        &self,
+        container: &str,
+        command: Vec<String>,
+        user: Option<String>,
+    ) -> Result<(i64, String), CoreError> {
+        self.call(format!("run {container}"));
+        self.runs
+            .lock()
+            .unwrap()
+            .push((command, user, vec![container.to_string()]));
+        Ok((0, String::new()))
     }
 
     async fn exec(

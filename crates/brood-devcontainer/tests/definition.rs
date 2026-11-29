@@ -54,6 +54,7 @@ fn an_image_with_comments_and_trailing_commas_mounts_the_folder_at_workspaces() 
             source: Some(folder.display().to_string()),
             target: "/workspaces/alpha".into(),
             read_only: false,
+            subpath: None,
         }
     );
     assert_eq!(

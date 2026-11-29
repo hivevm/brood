@@ -21,10 +21,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start a local folder as a Workspace from its devcontainer.json, and place the Brood Server.
+    /// Start a local folder or a Git URL as a Workspace from its devcontainer.json, and place
+    /// the Brood Server. A Git URL is cloned into the volume dc-projects, or into --into.
     Up {
-        /// The folder that holds the Dev Container definition.
-        folder: std::path::PathBuf,
+        /// The folder that holds the Dev Container definition, or a Git URL.
+        source: String,
+        /// Clone a Git URL into the subfolder <name> of this host folder instead of the volume,
+        /// and start it as a local folder.
+        #[arg(long, value_name = "FOLDER")]
+        into: Option<std::path::PathBuf>,
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
@@ -70,7 +75,7 @@ enum Command {
 #[tokio::main]
 async fn main() -> ExitCode {
     let done = match Cli::parse().command {
-        Command::Up { folder } => up(&folder).await,
+        Command::Up { source, into } => up(&source, into.as_deref()).await,
         Command::Ls => ls().await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Ping { container } => ping(container.as_deref()).await,
@@ -123,16 +128,31 @@ async fn main() -> ExitCode {
 
 type Done = Result<(), Box<dyn std::error::Error>>;
 
-async fn up(folder: &std::path::Path) -> Done {
-    // The checks that need no engine come first, so that a refused definition starts nothing.
-    let plan = workspace::plan(folder, &|name| std::env::var(name).ok())?;
-    let backend = DockerBackend::connect()?;
+async fn up(source: &str, into: Option<&std::path::Path>) -> Done {
+    let env = |name: &str| std::env::var(name).ok();
+    let (plan, backend) = if brood_core::git::is_url(source) {
+        let backend = DockerBackend::connect()?;
+        let host_user = format!(
+            "{}:{}",
+            rustix::process::getuid().as_raw(),
+            rustix::process::getgid().as_raw()
+        );
+        let plan = workspace::plan_url(&backend, source, into, &host_user, &env).await?;
+        (plan, backend)
+    } else {
+        if into.is_some() {
+            return Err(format!("--into clones a Git URL, and {source} is none").into());
+        }
+        // The checks that need no engine come first, so that a refused definition starts nothing.
+        let plan = workspace::plan(std::path::Path::new(source), &env)?;
+        (plan, DockerBackend::connect()?)
+    };
     let up = workspace::up(&backend, plan).await?;
     let tunnel = open_tunnel(&backend, &up.container, &server_dir()?).await?;
     let session = Session::connect(tunnel).await?;
     let hello = session.hello();
     println!("workspace: {}", up.name);
-    println!("source:    {}", up.source.display());
+    println!("source:    {}", up.source);
     println!(
         "container: {} ({})",
         workspace::short(&up.container),

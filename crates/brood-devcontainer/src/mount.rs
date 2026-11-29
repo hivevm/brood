@@ -19,6 +19,9 @@ pub struct Mount {
     pub source: Option<String>,
     pub target: String,
     pub read_only: bool,
+    /// The folder inside a volume that the mount brings in, in place of the whole volume.
+    /// Brood sets it for a clone in a volume; a Definition cannot.
+    pub subpath: Option<String>,
 }
 
 impl Mount {
@@ -117,6 +120,7 @@ impl Mount {
             source,
             target,
             read_only,
+            subpath: None,
         })
     }
 }
@@ -139,6 +143,7 @@ mod tests {
                 source: Some("/home/me/.claude".into()),
                 target: "/home/vscode/.claude".into(),
                 read_only: true,
+                subpath: None,
             }
         );
         let volume = Mount::parse("source=cache,dst=/cache", "mounts").unwrap();

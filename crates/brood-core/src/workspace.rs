@@ -5,9 +5,10 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use brood_devcontainer::{Definition, DefinitionError};
+use brood_devcontainer::{Definition, DefinitionError, Origin};
 
 use crate::claude::{self, Shared};
+use crate::git::{self, Target};
 use crate::{Backend, ContainerSpec, CoreError};
 
 /// The label that marks a container as a Workspace and holds its name.
@@ -68,14 +69,17 @@ pub fn ticket_name(repo: &str, ticket: &Path) -> Result<String, CoreError> {
     checked_name(&format!("{repo}--{stem}"))
 }
 
-/// A local folder checked to start as a Workspace: its name, its absolute path, its resolved
-/// Definition, and the host's logins it shares.
+/// A source checked to start as a Workspace: its name, its source (an absolute path, or the URL
+/// of a clone in the volume), its resolved Definition, and the host's logins it shares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub name: String,
-    pub source: PathBuf,
+    pub source: String,
     pub definition: Definition,
     pub logins: Shared,
+    /// The source is a clone in the volume made just now, which `up` gives to the remote user
+    /// (ARC-git-urls-cloned-by-helper §7).
+    pub fresh_volume_clone: bool,
 }
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
@@ -90,22 +94,86 @@ pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan,
         return Err(refuse(format!("{} is no folder", source.display())));
     }
     let name = name_of_folder(&source)?;
-    let definition = brood_devcontainer::read(&source, env).map_err(|e| match e {
-        // These two name a property but not the file it lies in.
-        DefinitionError::Invalid { .. } | DefinitionError::UnknownVariable(_) => {
-            let file = brood_devcontainer::find(&source).unwrap_or_else(|_| source.clone());
-            refuse(format!("{}: {e}", file.display()))
-        }
-        e => refuse(e.to_string()),
+    let definition = brood_devcontainer::read(&source, env).map_err(|e| {
+        let file = brood_devcontainer::find(&source).unwrap_or_else(|_| source.clone());
+        definition_error(&file, e)
     })?;
     check_env_names(&definition)?;
     let logins = claude::share(&definition, env)?;
     Ok(Plan {
         name,
-        source,
+        source: source.display().to_string(),
         definition,
         logins,
+        fresh_volume_clone: false,
     })
+}
+
+/// The refusal of a Definition read from `file`.
+fn definition_error(file: &Path, e: DefinitionError) -> CoreError {
+    match e {
+        // These name a property or a variable but not the file it lies in.
+        DefinitionError::Invalid { .. }
+        | DefinitionError::UnknownVariable(_)
+        | DefinitionError::NoLocalFolder => refuse(format!("{}: {e}", file.display())),
+        e => refuse(e.to_string()),
+    }
+}
+
+/// Clones the Git URL `url` into the volume `dc-projects`, or into the host folder `into`, or
+/// finds the clone made before, and checks it as `plan` checks a folder (G-4,
+/// ARC-git-urls-cloned-by-helper). A clone on the host starts as a local folder. `host_user`
+/// (`uid:gid`) owns a clone on the host.
+pub async fn plan_url<B: Backend>(
+    backend: &B,
+    url: &str,
+    into: Option<&Path>,
+    host_user: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Plan, CoreError> {
+    let name = git::repo_name(url)?;
+    if let Some(dir) = into {
+        let cloned = git::clone(backend, url, &Target::Host(dir.to_path_buf()), host_user).await?;
+        let folder = cloned.folder.expect("a clone on the host has a folder");
+        return plan(&folder, env);
+    }
+    // A name another source holds is refused before anything is cloned or reused.
+    if let Some(other) = list(backend).await?.into_iter().find(|w| w.name == name)
+        && other.source != url
+    {
+        return Err(taken(&name, &other));
+    }
+    let cloned = git::clone(backend, url, &Target::Volume, host_user).await?;
+    let (file, text) = git::read_definition(backend, &name).await?;
+    let origin = Origin::Volume {
+        volume: git::VOLUME,
+        name: &name,
+    };
+    let definition = brood_devcontainer::resolve_from(origin, &file, &text, env)
+        .map_err(|e| definition_error(&file, e))?;
+    check_env_names(&definition)?;
+    let logins = claude::share(&definition, env)?;
+    Ok(Plan {
+        name,
+        source: url.to_string(),
+        definition,
+        logins,
+        fresh_volume_clone: cloned.fresh,
+    })
+}
+
+/// The refusal of a name the Workspace `other`, from another source, holds.
+fn taken(name: &str, other: &Workspace) -> CoreError {
+    refuse(format!(
+        "a Workspace named '{name}' already exists, from {}; rename the source, or remove that \
+         Workspace's container {}",
+        if other.source.is_empty() {
+            "an unknown source"
+        } else {
+            &other.source
+        },
+        short(&other.container)
+    ))
 }
 
 /// Refuses an environment name the engine cannot carry, or one the Brood Server would misread in
@@ -151,7 +219,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     }
     let labels = HashMap::from([
         (NAME_LABEL.to_string(), plan.name.clone()),
-        (SOURCE_LABEL.to_string(), plan.source.display().to_string()),
+        (SOURCE_LABEL.to_string(), plan.source.clone()),
         (
             METADATA_LABEL.to_string(),
             serde_json::Value::Array(vec![metadata.into()]).to_string(),
@@ -196,7 +264,7 @@ pub enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Up {
     pub name: String,
-    pub source: PathBuf,
+    pub source: String,
     pub container: String,
     /// The folder in the container that tools open.
     pub folder: String,
@@ -208,25 +276,12 @@ pub struct Up {
 /// Brings a planned Workspace up. It refuses a name another source already holds; a Workspace
 /// brought up again from its own source is the same one, started where it stopped.
 pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
-    let wanted = plan.source.display().to_string();
     let existing = list(backend)
         .await?
         .into_iter()
         .find(|w| w.name == plan.name);
     let (container, outcome) = match existing {
-        Some(other) if other.source != wanted => {
-            return Err(refuse(format!(
-                "a Workspace named '{}' already exists, from {}; rename the folder, or remove \
-                 that Workspace's container {}",
-                plan.name,
-                if other.source.is_empty() {
-                    "an unknown source"
-                } else {
-                    &other.source
-                },
-                short(&other.container)
-            )));
-        }
+        Some(other) if other.source != plan.source => return Err(taken(&plan.name, &other)),
         Some(same) if same.state == "running" => (same.container, Outcome::Running),
         Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
             // The engine starts no bind of a missing source.
@@ -248,6 +303,9 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
             claude::create_missing(&plan.logins.folders)?;
             let container = backend.create(spec(&plan)).await?;
             backend.start(&container).await?;
+            if plan.fresh_volume_clone {
+                give_clone(backend, &container, &plan.definition).await?;
+            }
             (container, Outcome::Created)
         }
     };
@@ -260,6 +318,31 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
         user: d.remote_user.or(d.container_user),
         outcome,
     })
+}
+
+/// Gives a fresh clone in the volume, cloned as root, to the Workspace's remote user
+/// (ARC-git-urls-cloned-by-helper §7).
+async fn give_clone<B: Backend>(
+    backend: &B,
+    container: &str,
+    d: &Definition,
+) -> Result<(), CoreError> {
+    let Some(user) = d.remote_user.as_ref().or(d.container_user.as_ref()) else {
+        return Ok(());
+    };
+    if user == "root" || user == "0" {
+        return Ok(());
+    }
+    let folder = d.workspace_mount.target.clone();
+    let command = ["chown", "-R", user, &folder].map(String::from).to_vec();
+    let (code, output) = backend.run(container, command, Some("0".into())).await?;
+    if code != 0 {
+        return Err(refuse(format!(
+            "brood could not give the clone at {folder} to {user}: {}",
+            output.trim()
+        )));
+    }
+    Ok(())
 }
 
 /// A Workspace as `brood ls` shows it.
@@ -381,7 +464,7 @@ pub async fn resolve<B: Backend>(
 mod tests {
     //! Verifies: ARC-workspace-paths-per-checkout API-brood-interprets-devcontainer-json G-13
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-start-containers
-    //! Verifies: SEC-claude-config-shared-by-default
+    //! Verifies: SEC-claude-config-shared-by-default ARC-git-urls-cloned-by-helper G-4
     use super::*;
     use crate::fake::FakeBackend;
     use crate::{ContainerSummary, MountKind};
@@ -725,5 +808,165 @@ mod tests {
                 .contains(&"CLAUDE_CONFIG_DIR=/brood/claude".to_string())
         );
         assert!(created.env.contains(&"GH_CONFIG_DIR=/brood/gh".to_string()));
+    }
+
+    const URL: &str = "https://example.com/team/hello.git";
+
+    /// A tar archive of one file, as the engine's archive API answers.
+    fn archive(name: &str, text: &str) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(text.len() as u64);
+        header.set_cksum();
+        builder
+            .append_data(&mut header, name, text.as_bytes())
+            .unwrap();
+        builder.into_inner().unwrap()
+    }
+
+    /// A fake whose volume holds the Definition of `hello`, and the clone itself where `cloned`.
+    fn volume_with_definition(cloned: bool) -> FakeBackend {
+        let backend = FakeBackend::default();
+        let mut files = backend.files.lock().unwrap();
+        files.insert(
+            "/target/hello/.devcontainer.json".into(),
+            archive(
+                ".devcontainer.json",
+                r#"{ "image": "debian", "remoteUser": "vscode" }"#,
+            ),
+        );
+        if cloned {
+            files.insert("/target/hello/.".into(), archive("x", ""));
+        }
+        drop(files);
+        backend
+    }
+
+    #[tokio::test]
+    async fn a_git_url_is_cloned_into_the_volume_and_mounts_only_its_subfolder() {
+        let backend = volume_with_definition(false);
+        let planned = plan_url(&backend, URL, None, "1000:1000", &no_env)
+            .await
+            .unwrap();
+        assert_eq!(planned.name, "hello");
+        assert_eq!(planned.source, URL);
+        assert!(planned.fresh_volume_clone);
+        let helper = backend.created.lock().unwrap()[1].clone();
+        assert_eq!(helper.image, git::HELPER_IMAGE);
+        assert_eq!(helper.entrypoint, ["git", "clone", "--", URL, "hello"]);
+        assert_eq!(helper.user.as_deref(), Some("0"));
+        assert_eq!(helper.mounts[0].source.as_deref(), Some(git::VOLUME));
+        assert!(
+            backend
+                .calls
+                .lock()
+                .unwrap()
+                .contains(&"volume dc-projects".to_string())
+        );
+
+        let up = up(&backend, planned).await.unwrap();
+        assert_eq!(up.folder, "/workspaces/hello");
+        let workspace = backend.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(workspace.labels[SOURCE_LABEL], URL);
+        let mount = &workspace.mounts[0];
+        assert_eq!(mount.kind, crate::MountKind::Volume);
+        assert_eq!(mount.subpath.as_deref(), Some("hello"));
+        assert_eq!(mount.target, "/workspaces/hello");
+        // The fresh clone goes to the remote user, as root.
+        let runs = backend.runs.lock().unwrap().clone();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].0, ["chown", "-R", "vscode", "/workspaces/hello"]);
+        assert_eq!(runs[0].1.as_deref(), Some("0"));
+        // Every helper is removed.
+        let calls = backend.calls.lock().unwrap().clone();
+        for id in ["new0", "new1", "new2"] {
+            assert!(calls.contains(&format!("remove {id}")), "{id}: {calls:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_clone_in_the_volume_is_reused_without_a_second_clone() {
+        let backend = volume_with_definition(true);
+        let planned = plan_url(&backend, URL, None, "1000:1000", &no_env)
+            .await
+            .unwrap();
+        assert!(!planned.fresh_volume_clone);
+        assert!(
+            !backend
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|c| c.starts_with("wait")),
+            "a helper ran git"
+        );
+        up(&backend, planned).await.unwrap();
+        assert!(backend.runs.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_url_that_does_not_clone_fails_with_gits_message() {
+        let mut backend = volume_with_definition(false);
+        backend.log = "fatal: repository 'https://example.com/team/hello.git/' not found\n".into();
+        backend.exits.lock().unwrap().push_back(128);
+        let error = plan_url(&backend, URL, None, "1000:1000", &no_env)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("git could not clone"), "{error}");
+        assert!(error.contains("not found"), "{error}");
+        assert!(
+            backend
+                .created
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|s| s.image == git::HELPER_IMAGE)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_url_whose_name_another_source_holds_is_refused_before_cloning() {
+        let backend = FakeBackend::with(&[("abcdef", "hello", "/src/hello")]);
+        let error = plan_url(&backend, URL, None, "1000:1000", &no_env)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("'hello' already exists, from /src/hello"),
+            "{error}"
+        );
+        assert!(backend.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_clone_into_a_host_folder_runs_as_the_host_user_and_starts_as_a_folder() {
+        let root = folder("into", "unused", IMAGE)
+            .parent()
+            .unwrap()
+            .join("into");
+        // The clone exists already, so no helper runs; it starts as a local folder.
+        std::fs::create_dir_all(root.join("hello")).unwrap();
+        std::fs::write(root.join("hello/.devcontainer.json"), IMAGE).unwrap();
+        let backend = FakeBackend::default();
+        let planned = plan_url(&backend, URL, Some(&root), "1000:1000", &no_env)
+            .await
+            .unwrap();
+        let folder = std::fs::canonicalize(root.join("hello")).unwrap();
+        assert_eq!(planned.source, folder.display().to_string());
+        assert_eq!(
+            planned.definition.workspace_mount.kind,
+            crate::MountKind::Bind
+        );
+        assert!(backend.created.lock().unwrap().is_empty());
+
+        // A fresh one is cloned by a helper running as the host's user.
+        std::fs::remove_dir_all(root.join("hello")).unwrap();
+        let error = plan_url(&backend, URL, Some(&root), "1000:1000", &no_env).await;
+        // The fake's helper writes nothing, so the clone has no Definition to read.
+        assert!(error.is_err());
+        let helper = backend.created.lock().unwrap()[0].clone();
+        assert_eq!(helper.user.as_deref(), Some("1000:1000"));
+        assert_eq!(helper.mounts[0].kind, crate::MountKind::Bind);
     }
 }

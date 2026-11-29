@@ -4,7 +4,8 @@ use crate::DefinitionError;
 
 /// What the variables of one definition stand for.
 pub(crate) struct Variables<'a> {
-    pub(crate) local_folder: &'a str,
+    /// The source folder on the host; none for a clone in a volume, which no host folder holds.
+    pub(crate) local_folder: Option<&'a str>,
     pub(crate) local_basename: &'a str,
     /// The workspace folder in the container, once it is known.
     pub(crate) container_folder: Option<&'a str>,
@@ -34,7 +35,10 @@ impl Variables<'_> {
     fn value(&self, variable: &str) -> Result<String, DefinitionError> {
         let unknown = || DefinitionError::UnknownVariable(format!("${{{variable}}}"));
         match variable {
-            "localWorkspaceFolder" => Ok(self.local_folder.to_string()),
+            "localWorkspaceFolder" => self
+                .local_folder
+                .map(String::from)
+                .ok_or(DefinitionError::NoLocalFolder),
             "localWorkspaceFolderBasename" => Ok(self.local_basename.to_string()),
             // Unknown only while `workspaceFolder` itself is resolved, which defines it.
             "containerWorkspaceFolder" => {
@@ -71,7 +75,7 @@ mod tests {
 
     fn vars(container_folder: Option<&str>) -> Variables<'_> {
         Variables {
-            local_folder: "/src/alpha",
+            local_folder: Some("/src/alpha"),
             local_basename: "alpha",
             container_folder,
             env: &env,

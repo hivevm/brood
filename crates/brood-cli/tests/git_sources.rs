@@ -1,0 +1,422 @@
+//! `brood up <git-url>` against a real engine. The repositories are public but local: the test
+//! makes them with the runner's git and serves them by `git daemon` from a container, so that
+//! the test needs neither the internet nor someone else's repository. Run by
+//! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR.
+//! Verifies: G-4 ARC-git-urls-cloned-by-helper ARC-workspace-paths-and-clone-targets
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use bollard::Docker;
+use bollard::models::{ContainerCreateBody, HostConfig, Mount, MountType};
+use bollard::query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
+use brood_core::git::{HELPER_IMAGE, VOLUME};
+
+/// The image of the Workspaces, which also clears the volume afterwards.
+const IMAGE: &str = "debian:bookworm-slim";
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+/// Runs `git <args>` on the host in `dir`, and fails the test where it fails.
+fn git(dir: &Path, args: &[&str]) {
+    let status = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_AUTHOR_NAME", "brood")
+        .env("GIT_AUTHOR_EMAIL", "brood@example.invalid")
+        .env("GIT_COMMITTER_NAME", "brood")
+        .env("GIT_COMMITTER_EMAIL", "brood@example.invalid")
+        .stdout(Stdio::null())
+        .status()
+        .expect("run git");
+    assert!(status.success(), "git {args:?} failed in {}", dir.display());
+}
+
+/// A test's folder, its repositories, the container that serves them, and its Workspaces, all
+/// removed at the end, with the clones in the volume.
+struct Fixture {
+    root: PathBuf,
+    names: Vec<String>,
+    daemon: String,
+    address: String,
+}
+
+impl Fixture {
+    /// Makes one repository per name, each with a `.devcontainer.json`, and serves them.
+    fn new(names: &[&str]) -> Self {
+        let root = std::env::temp_dir().join(format!("brood-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let served = root.join("served");
+        std::fs::create_dir_all(&served).unwrap();
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        for name in names {
+            let work = root.join("work").join(name);
+            std::fs::create_dir_all(&work).unwrap();
+            std::fs::write(
+                work.join(".devcontainer.json"),
+                format!(r#"{{ "image": "{IMAGE}", "remoteUser": "nobody" }}"#),
+            )
+            .unwrap();
+            std::fs::write(work.join("README"), "first\n").unwrap();
+            git(&work, &["init", "-q", "-b", "main"]);
+            git(&work, &["add", "."]);
+            git(&work, &["commit", "-q", "-m", "first"]);
+            git(&served, &["clone", "-q", "--bare", work.to_str().unwrap()]);
+        }
+        let (daemon, address) = runtime().block_on(serve(&served));
+        Self {
+            root,
+            names: names.iter().map(|n| n.to_string()).collect(),
+            daemon,
+            address,
+        }
+    }
+
+    fn url(&self, name: &str) -> String {
+        format!("git://{}/{name}.git", self.address)
+    }
+
+    /// Adds a commit to the served repository `name`.
+    fn commit(&self, name: &str, file: &str) {
+        let work = self.root.join("work").join(name);
+        std::fs::write(work.join(file), "later\n").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-q", "-m", "later"]);
+        let bare = self.root.join("served").join(format!("{name}.git"));
+        git(&work, &["push", "-q", bare.to_str().unwrap(), "main"]);
+    }
+
+    /// Runs `brood <args>` with this test's state, and a home of its own for the logins.
+    fn brood(&self, args: &[&str]) -> (bool, String, String) {
+        let output = Command::new(env!("CARGO_BIN_EXE_brood"))
+            .args(args)
+            .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("HOME", self.root.join("home"))
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("GH_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
+            .stdin(Stdio::null())
+            .output()
+            .expect("run brood");
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let (root, names, daemon) = (self.root.clone(), self.names.clone(), self.daemon.clone());
+        let address = self.address.clone();
+        let _ = std::thread::spawn(move || {
+            runtime().block_on(async {
+                let Ok(docker) = Docker::connect_with_defaults() else {
+                    return;
+                };
+                let force = || Some(RemoveContainerOptionsBuilder::new().force(true).build());
+                let _ = docker.remove_container(&daemon, force()).await;
+                for (id, source) in workspaces(&docker).await {
+                    if source.contains(&address) || source.starts_with(&root.display().to_string())
+                    {
+                        let _ = docker.remove_container(&id, force()).await;
+                    }
+                }
+                let clear = names
+                    .iter()
+                    .map(|n| format!("/v/{n} /v/missing-{n}"))
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let _ = run(
+                    &docker,
+                    IMAGE,
+                    &["sh", "-c", &format!("rm -rf {clear}")],
+                    volume(),
+                )
+                .await;
+            });
+            let _ = std::fs::remove_dir_all(&root);
+        })
+        .join();
+    }
+}
+
+fn volume() -> Mount {
+    Mount {
+        typ: Some(MountType::VOLUME),
+        source: Some(VOLUME.into()),
+        target: Some("/v".into()),
+        ..Default::default()
+    }
+}
+
+/// Runs `command` in a new container of `image` with `mount`, waits for it, removes it, and
+/// returns its exit code and output.
+async fn run(docker: &Docker, image: &str, command: &[&str], mount: Mount) -> (i64, String) {
+    use futures_util::StreamExt;
+    let body = ContainerCreateBody {
+        image: Some(image.into()),
+        entrypoint: Some(command.iter().map(|c| c.to_string()).collect()),
+        host_config: Some(HostConfig {
+            mounts: Some(vec![mount]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let id = docker
+        .create_container(None, body)
+        .await
+        .expect("create")
+        .id;
+    docker.start_container(&id, None).await.expect("start");
+    let code = match docker.wait_container(&id, None).next().await {
+        Some(Ok(r)) => r.status_code,
+        Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
+        other => panic!("no exit of {id}: {other:?}"),
+    };
+    let mut logs = docker.logs(
+        &id,
+        Some(
+            bollard::query_parameters::LogsOptionsBuilder::new()
+                .stdout(true)
+                .stderr(true)
+                .build(),
+        ),
+    );
+    let mut text = String::new();
+    while let Some(Ok(frame)) = logs.next().await {
+        text.push_str(&String::from_utf8_lossy(&frame.into_bytes()));
+    }
+    let options = RemoveContainerOptionsBuilder::new().force(true).build();
+    let _ = docker.remove_container(&id, Some(options)).await;
+    (code, text)
+}
+
+/// Serves the bare repositories in `served` by `git daemon`, and returns the container and its
+/// address once it answers.
+async fn serve(served: &Path) -> (String, String) {
+    let docker = Docker::connect_with_defaults().expect("engine");
+    let mut pull = docker.create_image(
+        Some(
+            bollard::query_parameters::CreateImageOptionsBuilder::new()
+                .from_image(HELPER_IMAGE)
+                .build(),
+        ),
+        None,
+        None,
+    );
+    while let Some(step) = futures_util::StreamExt::next(&mut pull).await {
+        step.expect("pull the git image");
+    }
+    let body = ContainerCreateBody {
+        image: Some(HELPER_IMAGE.into()),
+        entrypoint: Some(
+            [
+                "git",
+                "daemon",
+                "--export-all",
+                "--reuseaddr",
+                "--base-path=/srv",
+                "/srv",
+            ]
+            .map(String::from)
+            .to_vec(),
+        ),
+        host_config: Some(HostConfig {
+            mounts: Some(vec![Mount {
+                typ: Some(MountType::BIND),
+                source: Some(served.display().to_string()),
+                target: Some("/srv".into()),
+                read_only: Some(true),
+                ..Default::default()
+            }]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let id = docker
+        .create_container(None, body)
+        .await
+        .expect("create the daemon")
+        .id;
+    docker
+        .start_container(&id, None)
+        .await
+        .expect("start the daemon");
+    let inspect = docker
+        .inspect_container(&id, None)
+        .await
+        .expect("inspect the daemon");
+    let networks = inspect
+        .network_settings
+        .and_then(|n| n.networks)
+        .unwrap_or_default();
+    let ip = networks
+        .values()
+        .find_map(|n| n.ip_address.clone().filter(|ip| !ip.is_empty()))
+        .expect("the daemon's address");
+    // The daemon answers once a clone of a served repository gets through.
+    let started = Instant::now();
+    loop {
+        let url = format!("git://{ip}/no-such.git");
+        let probe = run(
+            &docker,
+            HELPER_IMAGE,
+            &["git", "ls-remote", &url],
+            volume_tmp(),
+        )
+        .await;
+        if !probe.1.contains("Connection refused") || started.elapsed() > Duration::from_secs(20) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    (id, ip)
+}
+
+/// A scratch mount for a probe.
+fn volume_tmp() -> Mount {
+    Mount {
+        typ: Some(MountType::TMPFS),
+        target: Some("/tmp/probe".into()),
+        ..Default::default()
+    }
+}
+
+/// The Workspaces' containers: their ids and sources.
+async fn workspaces(docker: &Docker) -> Vec<(String, String)> {
+    let filters = HashMap::from([("label", vec!["brood.workspace"])]);
+    let options = ListContainersOptionsBuilder::new()
+        .all(true)
+        .filters(&filters)
+        .build();
+    docker
+        .list_containers(Some(options))
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| Some((c.id?, c.labels?.get("brood.source")?.clone())))
+        .collect()
+}
+
+/// Whether the volume holds the subfolder `name`.
+fn volume_holds(name: &str) -> bool {
+    runtime().block_on(async {
+        let docker = Docker::connect_with_defaults().expect("engine");
+        let (code, _) = run(
+            &docker,
+            IMAGE,
+            &["test", "-e", &format!("/v/{name}")],
+            volume(),
+        )
+        .await;
+        code == 0
+    })
+}
+
+/// Removes the container of the Workspace from `source`.
+fn remove_workspace(source: &str) {
+    runtime().block_on(async {
+        let docker = Docker::connect_with_defaults().expect("engine");
+        for (id, s) in workspaces(&docker).await {
+            if s == source {
+                let options = RemoveContainerOptionsBuilder::new().force(true).build();
+                docker.remove_container(&id, Some(options)).await.unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
+    let pid = std::process::id();
+    let (demo, other) = (format!("demo-{pid}"), format!("other-{pid}"));
+    let fixture = Fixture::new(&[&demo, &other]);
+    let url = fixture.url(&demo);
+
+    // Into the volume: the clone in dc-projects/<name>, a Workspace at /workspaces/<name>.
+    let (ok, stdout, stderr) = fixture.brood(&["up", &url]);
+    assert!(ok, "brood up {url} failed: {stderr}");
+    assert!(stdout.contains(&format!("workspace: {demo}")), "{stdout}");
+    assert!(stdout.contains(&format!("source:    {url}")), "{stdout}");
+    assert!(
+        stdout.contains(&format!("folder:    /workspaces/{demo}")),
+        "{stdout}"
+    );
+    assert!(volume_holds(&demo));
+    let (ok, _, stderr) = fixture.brood(&["use", &demo]);
+    assert!(ok, "{stderr}");
+    // The mount holds the clone alone, given to the remote user.
+    let (ok, stdout, stderr) = fixture.brood(&[
+        "exec",
+        "--",
+        "sh",
+        "-c",
+        &format!("cat /workspaces/{demo}/README; ls -A /workspaces/{demo}; stat -c %U /workspaces/{demo}/README"),
+    ]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.starts_with("first\n"), "{stdout}");
+    assert!(
+        !stdout.contains(&other),
+        "another clone is in sight: {stdout}"
+    );
+    assert!(stdout.trim_end().ends_with("nobody"), "{stdout}");
+
+    // Again, after its container is gone and the repository moved on: the clone is reused.
+    fixture.commit(&demo, "LATER");
+    remove_workspace(&url);
+    let (ok, stdout, stderr) = fixture.brood(&["up", &url]);
+    assert!(ok, "brood up {url} again failed: {stderr}");
+    assert!(stdout.contains("(created)"), "{stdout}");
+    let (ok, stdout, _) = fixture.brood(&["exec", "--", "ls", &format!("/workspaces/{demo}")]);
+    assert!(ok);
+    assert!(
+        !stdout.contains("LATER"),
+        "the clone was fetched or made again: {stdout}"
+    );
+
+    // A URL that does not clone fails with git's reason and leaves no subfolder.
+    let missing = format!("missing-{demo}");
+    let (ok, _, stderr) = fixture.brood(&["up", &fixture.url(&missing)]);
+    assert!(!ok, "brood up cloned a repository that does not exist");
+    assert!(stderr.contains("git could not clone"), "{stderr}");
+    assert!(stderr.contains("fatal"), "{stderr}");
+    assert!(!volume_holds(&missing));
+
+    // Into a host folder: the clone belongs to the host's user and starts as a local folder.
+    let into = fixture.root.join("into");
+    let (ok, stdout, stderr) =
+        fixture.brood(&["up", &fixture.url(&other), "--into", into.to_str().unwrap()]);
+    assert!(ok, "brood up --into failed: {stderr}");
+    let clone = std::fs::canonicalize(into.join(&other)).unwrap();
+    assert!(
+        stdout.contains(&format!("source:    {}", clone.display())),
+        "{stdout}"
+    );
+    let readme = std::fs::metadata(clone.join("README")).expect("the clone on the host");
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::uid(&readme),
+        rustix::process::getuid().as_raw()
+    );
+}
+
+#[test]
+fn into_without_a_git_url_is_refused_before_the_engine() {
+    let output = Command::new(env!("CARGO_BIN_EXE_brood"))
+        .args(["up", "/tmp", "--into", "/tmp/x"])
+        .env("DOCKER_HOST", "unix:///nonexistent/brood.sock")
+        .output()
+        .expect("run brood");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success());
+    assert!(stderr.contains("--into clones a Git URL"), "{stderr}");
+}
