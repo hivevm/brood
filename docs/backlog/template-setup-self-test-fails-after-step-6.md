@@ -11,3 +11,5 @@ to draft.
 - **Done here:** commit 4b1200d expects each line only while its step is still open on the tree.
 - **Proposal for the template:** read the case from a fresh copy of the scaffold, or skip it once
   the README no longer carries the template's title.
+
+Drafted: 2026-11-29
