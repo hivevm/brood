@@ -13,13 +13,53 @@
       <h1>Brood</h1>
       <span id="connection" class="pill">connecting</span>
     </header>
+    <form id="start" autocomplete="off">
+      <label for="source">Start a Workspace</label>
+      <input id="source" name="source" placeholder="~/src/app or https://…/repo.git" required>
+      <input id="into" name="into" placeholder="Clone into a host folder (optional)">
+      <button type="submit">Start</button>
+      <ol id="phases" aria-live="polite"></ol>
+    </form>
     <ul id="workspaces" aria-label="Workspaces"></ul>
-    <p id="empty" hidden>No Workspace yet. Start one with <code>brood up &lt;folder&gt;</code>.</p>
+    <p id="empty" hidden>No Workspace yet.</p>
   </aside>
   <main>
-    <div id="placeholder">Select a running Workspace to open its terminal.</div>
-    <div id="status" hidden></div>
-    <div id="terminal"></div>
+    <div id="placeholder">Select a running Workspace.</div>
+    <section id="workspace" hidden>
+      <header class="bar">
+        <div>
+          <strong id="title"></strong>
+          <span id="status"></span>
+        </div>
+        <nav role="tablist">
+          <button type="button" role="tab" data-tab="terminal" aria-selected="true">Terminal</button>
+          <button type="button" role="tab" data-tab="claude" aria-selected="false">Claude</button>
+          <button type="button" role="tab" data-tab="files" aria-selected="false">Files</button>
+        </nav>
+      </header>
+      <div id="tab-terminal" class="tab">
+        <div class="tools">
+          <button type="button" id="open-shell">Shell</button>
+          <button type="button" id="open-claude">Claude Code, interactive</button>
+        </div>
+        <div id="terminal"></div>
+      </div>
+      <div id="tab-claude" class="tab" hidden>
+        <form id="prompt">
+          <textarea id="prompt-text" rows="4" placeholder="A prompt for Claude Code, run headless in the Workspace's folder" required></textarea>
+          <button type="submit">Run</button>
+        </form>
+        <p id="claude-status"></p>
+        <pre id="claude-out"></pre>
+      </div>
+      <div id="tab-files" class="tab" hidden>
+        <nav id="crumbs" aria-label="Folder"></nav>
+        <div class="files">
+          <ul id="entries"></ul>
+          <pre id="content"></pre>
+        </div>
+      </div>
+    </section>
   </main>
   <script type="module" src="/app.js"></script>
 </body>

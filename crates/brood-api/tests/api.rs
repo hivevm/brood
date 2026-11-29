@@ -63,16 +63,29 @@ impl Backend for Fake {
     async fn pull(&self, _: &str) -> Result<(), CoreError> {
         Ok(())
     }
-    async fn create(&self, _: ContainerSpec) -> Result<String, CoreError> {
-        unimplemented!("the API creates no container yet")
+    async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
+        let mut containers = self.containers.lock().unwrap();
+        let id = format!("new{}", containers.len());
+        containers.push(ContainerSummary {
+            id: id.clone(),
+            labels: spec.labels,
+            state: "created".into(),
+        });
+        Ok(id)
     }
-    async fn start(&self, _: &str) -> Result<(), CoreError> {
+    async fn start(&self, container: &str) -> Result<(), CoreError> {
+        for c in self.containers.lock().unwrap().iter_mut() {
+            if c.id == container {
+                c.state = "running".into();
+            }
+        }
         Ok(())
     }
     async fn inspect(&self, container: &str) -> Result<ContainerInfo, CoreError> {
         Ok(ContainerInfo {
             id: container.into(),
             architecture: "amd64".into(),
+            working_dir: scratch().join("work").display().to_string(),
             ..Default::default()
         })
     }
@@ -127,6 +140,31 @@ fn brood_proto_version() -> u32 {
     brood_client::PROTOCOL_VERSION
 }
 
+/// The folder of this test process: the Workspace's folder `work`, a home, and the stub.
+fn scratch() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("brood-api-scratch-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("work")).unwrap();
+    std::fs::canonicalize(dir).unwrap()
+}
+
+/// A stub of `claude` that names its arguments and its folder, and ends with 7. It is written
+/// once per process, so that no test rewrites it while another runs it.
+fn stub() -> std::path::PathBuf {
+    static STUB: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    STUB.get_or_init(|| {
+        use std::os::unix::fs::PermissionsExt;
+        let path = scratch().join("claude-stub");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\nprintf 'stub[%s] in %s\\n' \"$*\" \"$(pwd)\"\nexit 7\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    })
+    .clone()
+}
+
 /// A running `brood serve` on a port the system picked, with its token.
 struct Served {
     address: std::net::SocketAddr,
@@ -146,8 +184,35 @@ impl Served {
         let listener = brood_api::bind(0).await.unwrap();
         let address = listener.local_addr().unwrap();
         let token = brood_api::new_token().unwrap();
-        tokio::spawn(brood_api::serve(listener, fake, dir, token.clone()));
+        let mut settings = brood_api::Settings::new(dir, token.clone());
+        // A home of the test's own, where the shared logins' folders are made.
+        let home = scratch().join("home").display().to_string();
+        settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
+        settings.claude = stub().display().to_string();
+        tokio::spawn(brood_api::serve(listener, fake, settings));
         Self { address, token }
+    }
+
+    /// Sends a POST of `json` with the token, and returns the status and the body.
+    async fn post(&self, path: &str, json: &str) -> (u16, Vec<u8>) {
+        let mut stream = tokio::net::TcpStream::connect(self.address).await.unwrap();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: {}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{json}",
+            self.address,
+            self.bearer(),
+            json.len()
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let split = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("a head");
+        let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, raw[split + 4..].to_vec())
     }
 
     fn origin(&self) -> String {
@@ -522,6 +587,161 @@ async fn the_served_scripts_are_the_vendored_releases() {
         let output = hasher.wait_with_output().unwrap();
         let actual = String::from_utf8_lossy(&output.stdout);
         assert_eq!(actual.split(' ').next(), Some(sum), "{file} as served");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
+    let source = scratch().join("src").join("gamma");
+    std::fs::create_dir_all(source.join(".devcontainer")).unwrap();
+    std::fs::write(
+        source.join(".devcontainer/devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let fake = Fake::default();
+    let served = Served::start(fake.clone()).await;
+    let mut socket = served.socket("/api/v1/start").await.unwrap();
+    let request = serde_json::json!({ "source": source.display().to_string() });
+    socket
+        .send(Message::Text(request.to_string().into()))
+        .await
+        .unwrap();
+    let mut phases = Vec::new();
+    let done = loop {
+        let message = next_text(&mut socket).await;
+        if let Some(phase) = message["phase"].as_str() {
+            phases.push(phase.to_string());
+        } else {
+            break message;
+        }
+    };
+    assert_eq!(
+        phases,
+        ["pulling", "creating", "starting", "placing"],
+        "{done}"
+    );
+    assert_eq!(done["done"]["name"], "gamma", "{done}");
+    assert_eq!(done["done"]["outcome"], "created", "{done}");
+    assert_eq!(fake.containers.lock().unwrap().len(), 1);
+
+    // A refused Definition ends with its reason, and starts nothing.
+    let refused = scratch().join("src").join("delta");
+    std::fs::create_dir_all(refused.join(".devcontainer")).unwrap();
+    std::fs::write(
+        refused.join(".devcontainer/devcontainer.json"),
+        r#"{ "image": "debian", "features": {} }"#,
+    )
+    .unwrap();
+    let mut socket = served.socket("/api/v1/start").await.unwrap();
+    let request = serde_json::json!({ "source": refused.display().to_string() });
+    socket
+        .send(Message::Text(request.to_string().into()))
+        .await
+        .unwrap();
+    let message = next_text(&mut socket).await;
+    assert!(
+        message["error"].as_str().unwrap().contains("features"),
+        "{message}"
+    );
+    assert_eq!(fake.containers.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/claude",
+            r#"{ "prompt": "say hi", "args": ["--verbose"] }"#,
+        )
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let folder = scratch().join("work").display().to_string();
+    assert_eq!(
+        answer["stdout"],
+        format!("stub[-p say hi --verbose] in {folder}\n"),
+        "{answer}"
+    );
+    assert_eq!(
+        answer["exit"],
+        serde_json::json!({ "code": 7, "signal": 0 })
+    );
+    let (status, _) = served
+        .post("/api/v1/workspaces/beta/claude", r#"{ "prompt": "x" }"#)
+        .await;
+    assert_eq!(status, 409);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_opens_interactively_in_the_terminal() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal?claude=true")
+        .await
+        .unwrap();
+    let folder = scratch().join("work").display().to_string();
+    let seen = read_until(&mut socket, &format!("stub[] in {folder}")).await;
+    assert!(seen.contains("stub[]"), "{seen:?}");
+    let exit = loop {
+        match next_message(&mut socket).await {
+            Message::Text(text) => break serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            Message::Binary(_) => continue,
+            other => panic!("expected the exit, got {other:?}"),
+        }
+    };
+    assert_eq!(exit["exit"]["code"], 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_files_of_a_workspace_list_and_open_read_only() {
+    let work = scratch().join("work");
+    std::fs::create_dir_all(work.join("docs")).unwrap();
+    std::fs::write(work.join("README.md"), "# hello\n").unwrap();
+    std::fs::write(work.join("big.bin"), vec![0u8; brood_api::MAX_FILE + 1]).unwrap();
+    let served = Served::start(Fake::with(TWO)).await;
+    let bearer = served.bearer();
+    let auth = [("Authorization", bearer.as_str())];
+
+    let (status, _, body) = served.get("/api/v1/workspaces/alpha/files", &auth).await;
+    assert_eq!(status, 200);
+    let listing: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(listing["path"], work.display().to_string());
+    let entry = |name: &str| {
+        listing["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["name"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} missing from {listing}"))
+    };
+    assert_eq!(entry("docs")["kind"], "directory");
+    assert_eq!(entry("README.md")["kind"], "file");
+    assert_eq!(entry("README.md")["size"], 8);
+
+    let readme = format!(
+        "/api/v1/workspaces/alpha/file?path={}/README.md",
+        work.display()
+    );
+    let (status, _, body) = served.get(&readme, &auth).await;
+    assert_eq!(status, 200);
+    assert_eq!(body, b"# hello\n");
+    let big = format!(
+        "/api/v1/workspaces/alpha/file?path={}/big.bin",
+        work.display()
+    );
+    let (status, _, _) = served.get(&big, &auth).await;
+    assert_eq!(status, 413);
+    for (path, wanted) in [
+        ("/api/v1/workspaces/alpha/file", 400),
+        ("/api/v1/workspaces/alpha/file?path=etc/hostname", 400),
+        ("/api/v1/workspaces/alpha/file?path=/no/such/file", 404),
+        ("/api/v1/workspaces/alpha/files?path=/no/such", 404),
+    ] {
+        let (status, head, _) = served.get(path, &auth).await;
+        assert_eq!(status, wanted, "{path}: {head}");
     }
 }
 

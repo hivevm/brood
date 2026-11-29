@@ -158,7 +158,9 @@ Arguments after `--` go to Claude Code. Claude Code must be installed in the Wor
 starts it through the user's login shell, so it is found where a login shell finds it.
 
 `brood serve` starts the web UI on `127.0.0.1` and prints its URL with a one-time token. It lists
-every Workspace with its state, kept live, and opens a terminal of the one selected. The UI uses
+every Workspace with its state, kept live, and starts new ones from a folder or a Git URL. For
+the one selected it opens a terminal, runs Claude Code interactively or with a prompt, and shows
+its files read-only. The UI uses
 only the local API of `brood serve`, which any other client can use too, as
 [`docs/API.md`](docs/API.md) describes:
 

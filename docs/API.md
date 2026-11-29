@@ -77,6 +77,68 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 
 Status `502` with an error says the container engine could not be reached.
 
+The endpoints that act on a Workspace refuse before they reach it:
+
+| Status | Why |
+|--------|-----|
+| `404` | No Workspace has the name. |
+| `409` | The Workspace is not running. |
+| `502` | The container engine, or the Brood Server in the Workspace, could not be reached. |
+
+### `POST /api/v1/workspaces/{name}/claude`
+
+Runs Claude Code headless with a prompt, in the Workspace's folder, through the login shell of
+its user, and answers once it ended. Claude Code gets no input.
+
+```json
+{ "prompt": "Summarise the README", "args": ["--model", "sonnet"] }
+```
+
+`args` is optional and goes to Claude Code after `-p <prompt>`. The answer:
+
+```json
+{ "stdout": "…", "stderr": "", "exit": { "code": 0, "signal": 0 } }
+```
+
+An exit code of `127` says the login shell found no `claude`: Claude Code is not installed in the
+Workspace.
+
+### `GET /api/v1/workspaces/{name}/files?path=<path>`
+
+The entries of a folder in the Workspace, sorted by name. Without `path`, the Workspace's own
+folder. A path is absolute and holds no `..`.
+
+```json
+{
+  "path": "/workspaces/brood",
+  "entries": [
+    { "name": "README.md", "kind": "file", "size": 4211, "mode": 420, "modified": 1795900000 },
+    { "name": "crates", "kind": "directory", "size": 4096, "mode": 493, "modified": 1795900000 }
+  ]
+}
+```
+
+`kind` is `file`, `directory`, `symlink`, or `other`; a link is listed as itself. `mode` holds
+the permission bits, `modified` the seconds since the Unix epoch.
+
+| Status | Why |
+|--------|-----|
+| `400` | The path is not absolute, holds `..`, or names a file. |
+| `403` | The Workspace's user may not read it. |
+| `404` | Nothing lies there. |
+
+### `GET /api/v1/workspaces/{name}/file?path=<path>`
+
+The content of a file, as `application/octet-stream`, up to 1 MiB. Read-only: the API writes no
+file.
+
+| Status | Why |
+|--------|-----|
+| `400` | No path, a path that is not absolute or holds `..`, or a folder. |
+| `403` | The Workspace's user may not read it. |
+| `404` | No file lies there. |
+| `413` | The file is larger than 1 MiB. |
+
 ## Streams
 
 The streams are WebSockets on the same port, with the same token.
@@ -99,10 +161,38 @@ Server to client, text messages:
 
 The client sends nothing; the server ignores what it sends. Closing the socket ends the stream.
 
-### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>`
+### `GET /api/v1/start`
+
+Starts a local folder or a Git URL as a Workspace, as `brood up` does, and reports each step as
+it begins. The client sends one text message first:
+
+```json
+{ "source": "https://github.com/team/hello.git", "into": null }
+```
+
+`into` is optional: a host folder to clone a Git URL into, in place of the volume `dc-projects`.
+The server then sends text messages:
+
+| Message | Meaning |
+|---------|---------|
+| `{"phase":"cloning","detail":"<url>"}` | Cloning the URL, or finding the clone made before. |
+| `{"phase":"reading-definition","detail":null}` | Reading the Definition of a clone in the volume. |
+| `{"phase":"pulling","detail":"<image>"}` | Pulling the image where the engine lacks it. |
+| `{"phase":"creating","detail":null}` | Creating the container. |
+| `{"phase":"starting","detail":null}` | Starting the container. |
+| `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
+| `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |
+| `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. |
+| `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
+
+The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace
+that runs already reports none.
+
+### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>`
 
 An interactive terminal: the login shell of the Workspace's user, on a pseudo-terminal of the
-size given (24 by 80 where none is given). The Workspace must be running.
+size given (24 by 80 where none is given). With `claude=true`, the login shell runs Claude Code in
+the Workspace's folder in place of an interactive session. The Workspace must be running.
 
 Before the upgrade, the server refuses:
 
@@ -119,7 +209,7 @@ Once open:
 | client → server | binary | Bytes typed into the terminal. |
 | client → server | text `{"resize":{"rows":40,"cols":120}}` | The terminal's new size. |
 | server → client | binary | Bytes the terminal printed. |
-| server → client | text `{"exit":{"code":0,"signal":0}}` | The shell ended, with its exit code or the signal that ended it; the server then closes. |
+| server → client | text `{"exit":{"code":0,"signal":0}}` | The shell, or Claude Code, ended with its exit code or the signal that ended it; the server then closes. |
 | server → client | text `{"error":"…"}` | The terminal could not open; the server then closes. |
 
 Closing the socket hangs up the shell, as closing a terminal window does.
@@ -127,5 +217,6 @@ Closing the socket hangs up the shell, as closing a terminal window does.
 ## The web UI
 
 `GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored scripts under
-`/vendor/`. It is plain HTML and JavaScript without a build step. It uses the endpoints and
-streams above, and nothing else.
+`/vendor/`. It is plain HTML and JavaScript without a build step. It lists the Workspaces, starts
+new ones, and opens a terminal, Claude Code, and the files of the one selected. It uses the
+endpoints and streams above, and nothing else.

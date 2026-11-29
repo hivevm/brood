@@ -174,7 +174,11 @@ then starts as a local folder.
    page's own requests and WebSockets carry. No response may be framed by another page.
 3. The stream of the Workspaces asks the engine once a second, and sends the list when it changed.
 4. A terminal's WebSocket opens the Exec Tunnel as `brood shell` does, and joins its bytes and
-   resizes to the terminal of the Brood Server.
+   resizes to the terminal of the Brood Server. With `claude=true` the terminal runs Claude Code
+   in the Workspace's folder, as `brood claude` does.
+5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
+   forwards each `Phase` it reports as it begins. The endpoints for Claude Code and the files
+   open a session per request and call `run_in_login_shell`, `list_dir`, and `read_file`.
 
 The Workspaces live only as labels on their containers. Between two runs, state lives in two
 places: the binary under `/opt/brood/` in each container, and the name of the current Workspace

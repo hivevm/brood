@@ -120,6 +120,71 @@ fn definition_error(file: &Path, e: DefinitionError) -> CoreError {
     }
 }
 
+/// A step of `brood up` that can take a while, as it begins.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Cloning a Git URL, or finding the clone made before.
+    Cloning(String),
+    /// Reading the Definition of a clone in the volume.
+    ReadingDefinition,
+    /// Pulling the image where the engine lacks it.
+    Pulling(String),
+    /// Creating the container.
+    Creating,
+    /// Starting the container.
+    Starting,
+    /// Giving a clone in the volume to the remote user.
+    GivingClone,
+}
+
+impl Phase {
+    /// A stable name of the phase, for the API.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Self::Cloning(_) => "cloning",
+            Self::ReadingDefinition => "reading-definition",
+            Self::Pulling(_) => "pulling",
+            Self::Creating => "creating",
+            Self::Starting => "starting",
+            Self::GivingClone => "giving-clone",
+        }
+    }
+
+    /// What the phase works on, where it names one: the URL or the image.
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::Cloning(what) | Self::Pulling(what) => Some(what),
+            _ => None,
+        }
+    }
+}
+
+/// Where `brood up` reports each phase as it begins; it may be called from any thread.
+pub type Progress<'a> = &'a (dyn Fn(Phase) + Send + Sync);
+
+/// Starts `source`, a local folder or a Git URL, as a Workspace, as `brood up` does: plans it,
+/// cloning a URL into the volume or into `into`, and brings it up, reporting each phase to
+/// `progress`.
+pub async fn start<B: Backend>(
+    backend: &B,
+    source: &str,
+    into: Option<&Path>,
+    host_user: &str,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    progress: Progress<'_>,
+) -> Result<Up, CoreError> {
+    let plan = if git::is_url(source) {
+        plan_url_with(backend, source, into, host_user, env, progress).await?
+    } else if into.is_some() {
+        return Err(refuse(format!(
+            "--into clones a Git URL, and {source} is none"
+        )));
+    } else {
+        plan(Path::new(source), env)?
+    };
+    up_with(backend, plan, progress).await
+}
+
 /// Clones the Git URL `url` into the volume `dc-projects`, or into the host folder `into`, or
 /// finds the clone made before, and checks it as `plan` checks a folder (G-4,
 /// ARC-git-urls-cloned-by-helper). A clone on the host starts as a local folder. `host_user`
@@ -129,10 +194,23 @@ pub async fn plan_url<B: Backend>(
     url: &str,
     into: Option<&Path>,
     host_user: &str,
-    env: &dyn Fn(&str) -> Option<String>,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<Plan, CoreError> {
+    plan_url_with(backend, url, into, host_user, env, &|_| {}).await
+}
+
+/// `plan_url`, reporting each phase to `progress`.
+pub async fn plan_url_with<B: Backend>(
+    backend: &B,
+    url: &str,
+    into: Option<&Path>,
+    host_user: &str,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    progress: Progress<'_>,
 ) -> Result<Plan, CoreError> {
     let name = git::repo_name(url)?;
     if let Some(dir) = into {
+        progress(Phase::Cloning(url.to_string()));
         let cloned = git::clone(backend, url, &Target::Host(dir.to_path_buf()), host_user).await?;
         let folder = cloned.folder.expect("a clone on the host has a folder");
         return plan(&folder, env);
@@ -143,7 +221,9 @@ pub async fn plan_url<B: Backend>(
     {
         return Err(taken(&name, &other));
     }
+    progress(Phase::Cloning(url.to_string()));
     git::clone(backend, url, &Target::Volume, host_user).await?;
+    progress(Phase::ReadingDefinition);
     let (file, text) = git::read_definition(backend, &name).await?;
     let origin = Origin::Volume {
         volume: git::VOLUME,
@@ -276,6 +356,15 @@ pub struct Up {
 /// Brings a planned Workspace up. It refuses a name another source already holds; a Workspace
 /// brought up again from its own source is the same one, started where it stopped.
 pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
+    up_with(backend, plan, &|_| {}).await
+}
+
+/// `up`, reporting each phase to `progress`.
+pub async fn up_with<B: Backend>(
+    backend: &B,
+    plan: Plan,
+    progress: Progress<'_>,
+) -> Result<Up, CoreError> {
     let existing = list(backend)
         .await?
         .into_iter()
@@ -286,6 +375,7 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
         Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
             // The engine starts no bind of a missing source.
             claude::create_missing(&plan.logins.folders)?;
+            progress(Phase::Starting);
             backend.start(&same.container).await?;
             (same.container, Outcome::Started)
         }
@@ -299,11 +389,15 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
             )));
         }
         None => {
+            progress(Phase::Pulling(plan.definition.image.clone()));
             backend.pull(&plan.definition.image).await?;
             claude::create_missing(&plan.logins.folders)?;
+            progress(Phase::Creating);
             let container = backend.create(spec(&plan)).await?;
+            progress(Phase::Starting);
             backend.start(&container).await?;
             if plan.volume_clone {
+                progress(Phase::GivingClone);
                 give_clone(backend, &container, &plan.name, &plan.definition).await?;
             }
             (container, Outcome::Created)
@@ -1066,5 +1160,54 @@ mod tests {
         let _ = plan_url(&backend, URL, Some(&root), "1000:1000", &no_env).await;
         let helper = backend.created.lock().unwrap()[0].clone();
         assert_eq!(helper.user.as_deref(), Some("0"));
+    }
+
+    #[tokio::test]
+    async fn start_reports_each_phase_of_a_folder_and_of_a_git_url() {
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+        let source = folder("phases", "alpha", IMAGE);
+        let backend = FakeBackend::default();
+        start(
+            &backend,
+            source.to_str().unwrap(),
+            None,
+            "1000:1000",
+            &no_env,
+            &progress,
+        )
+        .await
+        .unwrap();
+        assert_eq!(*phases.lock().unwrap(), ["pulling", "creating", "starting"]);
+
+        phases.lock().unwrap().clear();
+        let backend = volume_with_definition(false);
+        start(&backend, URL, None, "1000:1000", &no_env, &progress)
+            .await
+            .unwrap();
+        assert_eq!(
+            *phases.lock().unwrap(),
+            [
+                "cloning",
+                "reading-definition",
+                "pulling",
+                "creating",
+                "starting",
+                "giving-clone"
+            ]
+        );
+
+        let error = start(
+            &backend,
+            "/tmp",
+            Some(Path::new("/x")),
+            "",
+            &no_env,
+            &progress,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("--into clones a Git URL"), "{error}");
     }
 }

@@ -100,3 +100,83 @@ main {
 
 #terminal { flex: 1; min-height: 0; }
 #terminal:empty { display: none; }
+
+#start {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.8rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+#start label { font-size: 0.8rem; color: var(--muted); }
+
+input, textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  padding: 0.4rem 0.5rem;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  padding: 0.35rem 0.7rem;
+  cursor: pointer;
+}
+
+button[type="submit"] { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+button:disabled { opacity: 0.6; cursor: progress; }
+
+#phases { margin: 0; padding-left: 1.2rem; font-size: 0.8rem; color: var(--muted); }
+#phases .error { color: #b3261e; list-style: none; margin-left: -1.2rem; }
+
+#workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#workspace[hidden] { display: none; }
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.5rem;
+}
+
+#status { color: var(--muted); font-size: 0.85rem; margin-left: 0.5rem; }
+
+[role="tablist"] { display: flex; gap: 0.25rem; }
+[role="tab"][aria-selected="true"] { border-color: var(--accent); background: var(--selected); }
+
+.tab { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: 0.5rem; }
+.tab[hidden] { display: none; }
+.tools { display: flex; gap: 0.4rem; }
+
+#prompt { display: grid; gap: 0.4rem; }
+#claude-status { color: var(--muted); margin: 0; font-size: 0.85rem; }
+
+pre {
+  margin: 0;
+  padding: 0.6rem;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  font: 0.85rem/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  white-space: pre-wrap;
+}
+
+#claude-out { flex: 1; min-height: 0; }
+#claude-out:empty, #content:empty { display: none; }
+
+#crumbs { font-size: 0.85rem; }
+#crumbs button { padding: 0.1rem 0.35rem; margin-right: 0.15rem; }
+
+.files { display: grid; grid-template-columns: minmax(12rem, 18rem) 1fr; gap: 0.6rem; flex: 1; min-height: 0; }
+#entries { overflow-y: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 0.4rem; }
+#entries button { all: unset; display: flex; justify-content: space-between; width: 100%; padding: 0.3rem 0.5rem; border-radius: 0.3rem; cursor: pointer; font-size: 0.85rem; }
+#entries button:hover, #entries button:focus-visible { background: var(--selected); }
+#entries .size { color: var(--muted); }
