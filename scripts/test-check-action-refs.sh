@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# The conditions run in an inner bash, which expands their arguments.
+# shellcheck disable=SC2016
+#
+# Self-test of scripts/check-action-refs.sh.
+# Verifies: SEC-action-refs-sha-for-release
+#
+# Each case writes a fixture root with workflows and a Dependabot configuration, and runs the
+# check against it: major tags and a release workflow pinned by SHA pass; a SHA outside the
+# release workflow, a major tag inside it, and a root without the Dependabot entry fail; a root
+# without a release workflow passes on its tags alone.
+#
+# Inputs: scripts/check-action-refs.sh scripts/sensor-action-refs.sh scripts/lib/
+#
+# Usage:
+#     scripts/test-check-action-refs.sh
+# Exit code 0 when every case passes, 1 otherwise.
+
+set -uo pipefail
+
+# shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
+CHECK="$ROOT/scripts/check-action-refs.sh"
+SHA="3d3c42e5aac5ba805825da76410c181273ba90b1"
+
+# root <dir> <checks ref> <release ref or -> <dependabot: yes|no> [<release comment>]
+root() {
+  local comment="${5-# v7.0.1}"
+  mkdir -p "$1/.github/workflows" || exit 1
+  printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@%s\n' "$2" > "$1/.github/workflows/checks.yml"
+  if [[ "$3" != - ]]; then
+    printf 'jobs:\n  r:\n    steps:\n      - uses: actions/checkout@%s %s\n' "$3" "$comment" > "$1/.github/workflows/release.yml"
+  fi
+  if [[ "$4" == yes ]]; then
+    printf 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' > "$1/.github/dependabot.yml"
+  fi
+}
+
+# case <name> <want: pass|fail> <checks ref> <release ref or -> <dependabot> [<release comment>]
+case_() {
+  local d="$work/$RANDOM$RANDOM"
+  root "$d" "$3" "$4" "$5" "${6-# v7.0.1}"
+  local out
+  out="$(bash "$CHECK" --root "$d" 2>&1)"
+  local code=$?
+  if [[ "$2" == pass ]]; then
+    check "$1" bash -c '[[ $1 -eq 0 && "$2" == *"action-refs/check:passed"* ]]' _ "$code" "$out"
+  else
+    check "$1" bash -c '[[ $1 -eq 1 && "$2" == *"action-refs/check:failed"* ]]' _ "$code" "$out"
+  fi
+}
+
+case_ "major tags, and the release workflow by SHA, pass" pass v7 "$SHA" yes
+case_ "a SHA outside the release workflow fails" fail "$SHA" "$SHA" yes
+case_ "a major tag in the release workflow fails" fail v7 v7 yes
+case_ "major tags without the Dependabot entry fail" fail v7 "$SHA" no
+case_ "a root without a release workflow passes on its tags" pass v7 - yes
+case_ "a SHA without its release comment fails" fail v7 "$SHA" yes ""
+case_ "a SHA with another comment fails" fail v7 "$SHA" yes "# pinned"
+
+check "the check refuses an argument it does not read" \
+  bash -c '! bash "$1" --verbose >/dev/null 2>&1' _ "$CHECK"
+
+summary "Action references check self-test"

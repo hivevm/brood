@@ -1,6 +1,7 @@
 # Keeps the GitHub Actions under .github/workflows/ current: within a major, the version tag
 # picks up new releases by itself; Dependabot raises a pull request when an action publishes a
-# new major.
+# new major. In release.yml, whose actions are pinned by commit SHA, it raises one for every new
+# release, and moves the SHA with its '# vX.Y.Z' comment (SEC-action-refs-sha-for-release).
 #
 # Keeps the Features of the Dev Container current as well: a Feature is referenced by its major
 # tag and built from the digest .devcontainer/devcontainer-lock.json resolves

@@ -87,8 +87,7 @@ async fn the_api_opens_a_terminal_of_a_real_workspace() {
     tokio::spawn(brood_api::serve(
         listener,
         backend,
-        brood_core::server_dir().unwrap(),
-        token.clone(),
+        brood_api::Settings::new(brood_core::server_dir().unwrap(), token.clone()),
     ));
 
     let mut request = format!("ws://{address}/api/v1/workspaces/{name}/terminal?rows=24&cols=80")
@@ -121,4 +120,149 @@ async fn the_api_opens_a_terminal_of_a_real_workspace() {
         .expect("the shell ended within 30 s");
     assert!(seen.contains("[42] root"), "{seen:?}");
     assert_eq!(exit, r#"{"exit":{"code":0,"signal":0}}"#);
+}
+
+/// Removes the Workspaces whose source lies under its folder, and the folder, when dropped.
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        clean(&self.0);
+    }
+}
+
+/// Removes the Workspaces whose source lies under `root`, and `root`.
+fn clean(root: &std::path::Path) {
+    let root = root.to_path_buf();
+    let _ = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let docker = Docker::connect_with_defaults().expect("engine");
+                let filters = HashMap::from([("label", vec!["brood.workspace"])]);
+                let options = bollard::query_parameters::ListContainersOptionsBuilder::new()
+                    .all(true)
+                    .filters(&filters)
+                    .build();
+                for c in docker
+                    .list_containers(Some(options))
+                    .await
+                    .unwrap_or_default()
+                {
+                    let source = c
+                        .labels
+                        .as_ref()
+                        .and_then(|l| l.get("brood.source"))
+                        .cloned()
+                        .unwrap_or_default();
+                    if let (true, Some(id)) =
+                        (source.starts_with(&root.display().to_string()), c.id)
+                    {
+                        let options = RemoveContainerOptionsBuilder::new().force(true).build();
+                        let _ = docker.remove_container(&id, Some(options)).await;
+                    }
+                }
+            });
+        let _ = std::fs::remove_dir_all(&root);
+    })
+    .join();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a container engine"]
+async fn the_api_starts_a_workspace_and_runs_claude_code_in_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = std::env::temp_dir().join(format!("brood-api-start-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    // The Workspace is removed however the test ends.
+    let _cleanup = Cleanup(root.clone());
+    let name = format!("brood-api-start-{}", std::process::id());
+    let folder = root.join(&name);
+    let stub = root.join("stub");
+    std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+    std::fs::create_dir_all(&stub).unwrap();
+    std::fs::write(
+        stub.join("claude"),
+        "#!/bin/sh\nprintf 'stub[%s] in %s\\n' \"$*\" \"$(pwd)\"\nexit 7\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(stub.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer/devcontainer.json"),
+        format!(
+            r#"{{ "image": "{IMAGE}", "mounts": [ "source={},target=/usr/local/bin,type=bind,readonly" ] }}"#,
+            stub.display()
+        ),
+    )
+    .unwrap();
+
+    let listener = brood_api::bind(0).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let token = brood_api::new_token().unwrap();
+    let mut settings = brood_api::Settings::new(brood_core::server_dir().unwrap(), token.clone());
+    let home = root.join("home").display().to_string();
+    settings.env = std::sync::Arc::new(move |n| (n == "HOME").then(|| home.clone()));
+    tokio::spawn(brood_api::serve(
+        listener,
+        DockerBackend::connect().expect("engine"),
+        settings,
+    ));
+
+    // Start the folder through the API's stream.
+    let mut request = format!("ws://{address}/api/v1/start")
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+    let (mut socket, _) = tokio_tungstenite::connect_async(request)
+        .await
+        .expect("the stream");
+    let start = serde_json::json!({ "source": folder.display().to_string() });
+    socket
+        .send(Message::Text(start.to_string().into()))
+        .await
+        .unwrap();
+    let done = tokio::time::timeout(Duration::from_secs(300), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    if message.get("phase").is_none() {
+                        return message;
+                    }
+                }
+                other => panic!("the start ended without a result: {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the start ended within 5 minutes");
+    let started = done["done"]["name"].as_str().map(String::from);
+
+    // Run the stub of Claude Code headless through the API.
+    let body = r#"{ "prompt": "say hi" }"#;
+    let raw = async {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request = format!(
+            "POST /api/v1/workspaces/{name}/claude HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\
+             Authorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).await.unwrap();
+        raw
+    }
+    .await;
+    assert_eq!(started.as_deref(), Some(name.as_str()), "{done}");
+    assert!(raw.starts_with("HTTP/1.1 200"), "{raw}");
+    assert!(
+        raw.contains(&format!("stub[-p say hi] in /workspaces/{name}")),
+        "{raw}"
+    );
+    assert!(raw.contains(r#""code":7"#), "{raw}");
 }

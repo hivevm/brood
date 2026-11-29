@@ -164,6 +164,32 @@ impl Session {
         Ok(content)
     }
 
+    /// The content of the file at `path`, as `read_file` reads it, or `None` once more than `max`
+    /// bytes have arrived: the rest is never read, so a file without end costs no memory.
+    pub async fn read_file_up_to(
+        &mut self,
+        path: &str,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>, ClientError> {
+        let mut chunks = self
+            .client
+            .read_file(ReadFileRequest {
+                path: path.to_string(),
+            })
+            .await
+            .map_err(ClientError::Call)?
+            .into_inner();
+        let mut content = Vec::new();
+        while let Some(chunk) = chunks.message().await.map_err(ClientError::Call)? {
+            if content.len() + chunk.data.len() > max {
+                // Dropping the stream cancels the call on the server.
+                return Ok(None);
+            }
+            content.extend_from_slice(&chunk.data);
+        }
+        Ok(Some(content))
+    }
+
     /// Writes `content` to the file at `path`, creating or truncating it. `mode` gives the
     /// permission bits of a new file, 0 for 0644; `create_parents` creates the missing
     /// directories above it. Returns the bytes written.

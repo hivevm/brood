@@ -215,6 +215,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-tungstenite 0.28.0",
+ "tonic",
 ]
 
 [[package]]
@@ -256,6 +257,7 @@ dependencies = [
  "bollard",
  "brood-devcontainer",
  "futures-util",
+ "rustix",
  "serde_json",
  "tar",
  "tokio",

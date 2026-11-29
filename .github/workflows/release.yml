@@ -1,0 +1,99 @@
+name: Release
+
+# Cuts a release by hand (OPS-releases-by-manual-workflow): checks the version against Cargo.toml
+# and the existing tags, runs the build checks, builds the static Linux archive of brood and its
+# Brood Servers, attests its provenance, and publishes the tag v<version> and its GitHub Release
+# with the archive and SHA256SUMS.
+#
+# Two jobs split the rights (OPS-releases-by-manual-workflow, clause 7). 'build' holds read rights
+# alone: the build checks, the build scripts of the dependencies, and the release builds run there,
+# and hand the archive on as an artifact. 'publish' runs no build; it attests the archive and publishes it with write rights, in
+# the environment 'release', whose deployment branches the repository limits to main (clause 8).
+#
+# Its actions are pinned by commit SHA (SEC-action-refs-sha-for-release); Dependabot moves the
+# pins. The checkout runs with 'persist-credentials: false'; the tag and the release go through gh,
+# with the publishing job's token.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The version to release, X.Y.Z; it must be the workspace's in Cargo.toml"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the version against Cargo.toml and the tags
+        run: bash scripts/build-release.sh --check-version "$VERSION"
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Run the build checks
+        run: bash scripts/check-build.sh
+      - name: Build the archive and its checksum
+        run: |
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          bash scripts/build-release.sh "$VERSION"
+      - name: Hand the archive to the publishing job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: target/dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Take the archive the build job made
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: dist
+      - name: Check the archive against its checksum
+        run: cd dist && sha256sum -c SHA256SUMS
+      - name: Attest the archive's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/brood-${{ inputs.version }}-x86_64-unknown-linux-musl.tar.gz
+      - name: Publish the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Brood $VERSION" \
+            --generate-notes \
+            "dist/brood-$VERSION-x86_64-unknown-linux-musl.tar.gz" \
+            dist/SHA256SUMS

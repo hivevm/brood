@@ -138,24 +138,26 @@ type Done = Result<(), Box<dyn std::error::Error>>;
 
 async fn up(source: &str, into: Option<&std::path::Path>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
-    let (plan, backend) = if brood_core::git::is_url(source) {
-        let backend = DockerBackend::connect()?;
-        let host_user = format!(
-            "{}:{}",
-            rustix::process::getuid().as_raw(),
-            rustix::process::getgid().as_raw()
-        );
-        let plan = workspace::plan_url(&backend, source, into, &host_user, &env).await?;
-        (plan, backend)
+    // The checks that need no engine come first, so that a refused definition starts nothing.
+    let checked = if brood_core::git::is_url(source) {
+        None
+    } else if into.is_some() {
+        return Err(format!("--into clones a Git URL, and {source} is none").into());
     } else {
-        if into.is_some() {
-            return Err(format!("--into clones a Git URL, and {source} is none").into());
-        }
-        // The checks that need no engine come first, so that a refused definition starts nothing.
-        let plan = workspace::plan(std::path::Path::new(source), &env)?;
-        (plan, DockerBackend::connect()?)
+        Some(workspace::plan(std::path::Path::new(source), &env)?)
     };
-    let up = workspace::up(&backend, plan).await?;
+    let backend = DockerBackend::connect()?;
+    let progress = |phase: workspace::Phase| match phase.detail() {
+        Some(detail) => eprintln!("brood: {} {detail}", phase.key()),
+        None => eprintln!("brood: {}", phase.key()),
+    };
+    let up = match checked {
+        Some(plan) => workspace::up_with(&backend, plan, &progress).await?,
+        None => {
+            let host_user = brood_core::git::host_user();
+            workspace::start(&backend, source, into, &host_user, &env, &progress).await?
+        }
+    };
     let tunnel = open_tunnel(&backend, &up.container, &server_dir()?).await?;
     let session = Session::connect(tunnel).await?;
     let hello = session.hello();
@@ -200,7 +202,12 @@ async fn serve(port: u16) -> Done {
     let token = brood_api::new_token()?;
     println!("brood serve: open {}", brood_api::url(&listener, &token)?);
     println!("brood serve: the token is new at each start; stop with Ctrl-C");
-    brood_api::serve(listener, backend, server_dir()?, token).await?;
+    brood_api::serve(
+        listener,
+        backend,
+        brood_api::Settings::new(server_dir()?, token),
+    )
+    .await?;
     Ok(())
 }
 

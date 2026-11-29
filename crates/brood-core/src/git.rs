@@ -281,6 +281,15 @@ fn first_file(archive: &[u8]) -> Result<String, CoreError> {
     ))
 }
 
+/// The user of this process as `uid:gid`, which a helper runs as for a host folder.
+pub fn host_user() -> String {
+    format!(
+        "{}:{}",
+        rustix::process::getuid().as_raw(),
+        rustix::process::getgid().as_raw()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     //! Verifies: ARC-git-urls-cloned-by-helper G-4

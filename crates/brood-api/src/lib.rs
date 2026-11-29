@@ -16,8 +16,8 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use brood_client::{Event, Session, Size};
+use axum::routing::{get, post};
+use brood_client::{EntryKind, Event, ProcessEvent, Session, Size};
 use brood_core::workspace::{self, Workspace};
 use brood_core::{Backend, open_tunnel};
 use serde::{Deserialize, Serialize};
@@ -66,11 +66,50 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
 ];
 
+/// The variables of the host, as `${localEnv:...}` and the logins read them.
+pub type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// How a server runs, beside its listener and Backend.
+#[derive(Clone)]
+pub struct Settings {
+    /// Where the Brood Server binaries lie.
+    pub server_dir: PathBuf,
+    /// The token of this start (§5).
+    pub token: String,
+    /// The host's variables; the process's own by default.
+    pub env: Env,
+    /// The program that runs Claude Code in a Workspace; `claude` by default.
+    pub claude: String,
+    /// The user that owns a clone into a host folder, as `uid:gid`.
+    pub host_user: String,
+}
+
+impl Settings {
+    /// The settings of a server that reads the process's own environment.
+    pub fn new(server_dir: PathBuf, token: String) -> Self {
+        Self {
+            server_dir,
+            token,
+            env: Arc::new(|name| std::env::var(name).ok()),
+            claude: "claude".into(),
+            host_user: brood_core::git::host_user(),
+        }
+    }
+}
+
+/// The largest file `GET .../file` sends.
+pub const MAX_FILE: usize = 1024 * 1024;
+/// The most of each output stream `POST .../claude` keeps; the rest is dropped.
+pub const MAX_OUTPUT: usize = 4 * 1024 * 1024;
+
 /// What every handler shares.
 struct Shared<B> {
     backend: B,
     server_dir: PathBuf,
     token: String,
+    env: Env,
+    claude: String,
+    host_user: String,
     /// The origins a browser sends from the server's own pages.
     origins: [String; 2],
     /// The `Host` headers a request to this server sends; a rebound name sends another.
@@ -103,10 +142,9 @@ pub fn url(listener: &TcpListener, token: &str) -> std::io::Result<String> {
 pub async fn serve<B: Backend + 'static>(
     listener: TcpListener,
     backend: B,
-    server_dir: PathBuf,
-    token: String,
+    settings: Settings,
 ) -> std::io::Result<()> {
-    let app = router(&listener, backend, server_dir, token)?;
+    let app = router(&listener, backend, settings)?;
     axum::serve(listener, app).await
 }
 
@@ -114,14 +152,16 @@ pub async fn serve<B: Backend + 'static>(
 pub fn router<B: Backend + 'static>(
     listener: &TcpListener,
     backend: B,
-    server_dir: PathBuf,
-    token: String,
+    settings: Settings,
 ) -> std::io::Result<Router> {
     let port = listener.local_addr()?.port();
     let shared = Arc::new(Shared {
         backend,
-        server_dir,
-        token,
+        server_dir: settings.server_dir,
+        token: settings.token,
+        env: settings.env,
+        claude: settings.claude,
+        host_user: settings.host_user,
         origins: [
             format!("http://127.0.0.1:{port}"),
             format!("http://localhost:{port}"),
@@ -132,7 +172,11 @@ pub fn router<B: Backend + 'static>(
     let mut app = Router::new()
         .route("/api/v1/workspaces", get(list::<B>))
         .route("/api/v1/events", get(events::<B>))
-        .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>));
+        .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
+        .route("/api/v1/start", get(start::<B>))
+        .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
+        .route("/api/v1/workspaces/{name}/files", get(files::<B>))
+        .route("/api/v1/workspaces/{name}/file", get(read_file::<B>));
     for (path, kind, body) in FILES {
         app = app.route(path, get(move || async move { file(kind, body) }));
     }
@@ -323,6 +367,270 @@ async fn send_events<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) 
     }
 }
 
+/// The first message of `GET /api/v1/start`.
+#[derive(Deserialize)]
+struct StartRequest {
+    source: String,
+    into: Option<String>,
+}
+
+/// `GET /api/v1/start`: a WebSocket that starts a local folder or a Git URL as a Workspace, as
+/// `brood up` does. The client sends `{"source":..,"into":..}` first; the server answers with a
+/// `{"phase":..,"detail":..}` as each step begins, then `{"done":{..}}` or `{"error":..}`, and
+/// closes.
+async fn start<B: Backend + 'static>(
+    State(shared): State<Arc<Shared<B>>>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    upgrade.on_upgrade(move |socket| run_start(socket, shared))
+}
+
+async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shared<B>>) {
+    let send = |value: serde_json::Value| Message::Text(value.to_string().into());
+    let request = match socket.recv().await {
+        Some(Ok(Message::Text(text))) => serde_json::from_str::<StartRequest>(&text)
+            .map_err(|e| format!("not a start request: {e}"))
+            .and_then(checked_start),
+        Some(Ok(_)) => Err("the first message must be a start request as JSON text".to_string()),
+        _ => return,
+    };
+    let request = match request {
+        Ok(request) => request,
+        Err(e) => {
+            let _ = socket.send(send(serde_json::json!({ "error": e }))).await;
+            return;
+        }
+    };
+    // The start runs in a task of its own, to its end, whether the client stays or not: a start
+    // cut off between two steps would leave a container half made.
+    let (messages, mut forwarded) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    tokio::spawn(async move {
+        let last = match run_start_steps(&shared, request, &messages).await {
+            Ok(done) => done,
+            Err(e) => serde_json::json!({ "error": e }),
+        };
+        let _ = messages.send(last);
+    });
+    while let Some(message) = forwarded.recv().await {
+        if socket.send(send(message)).await.is_err() {
+            return;
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+/// A start request whose folders are absolute: the API runs in no folder a client knows.
+fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
+    let absolute = |path: &str| std::path::Path::new(path).is_absolute();
+    if !brood_core::git::is_url(&request.source) && !absolute(&request.source) {
+        return Err(format!(
+            "'{}' is neither a Git URL nor an absolute folder; the API takes no relative path",
+            request.source
+        ));
+    }
+    if let Some(into) = request.into.as_deref().filter(|i| !i.is_empty())
+        && !absolute(into)
+    {
+        return Err(format!("'{into}' is no absolute folder to clone into"));
+    }
+    Ok(request)
+}
+
+/// The steps of a start, each phase sent to `messages` as it begins; the `done` message.
+async fn run_start_steps<B: Backend>(
+    shared: &Shared<B>,
+    request: StartRequest,
+    messages: &tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let phases = messages.clone();
+    let progress = move |phase: workspace::Phase| {
+        let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
+    };
+    let env = shared.env.clone();
+    let into = request.into.filter(|i| !i.is_empty()).map(PathBuf::from);
+    let up = workspace::start(
+        &shared.backend,
+        &request.source,
+        into.as_deref(),
+        &shared.host_user,
+        &|name| env(name),
+        &progress,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let _ = messages.send(serde_json::json!({ "phase": "placing", "detail": null }));
+    let tunnel = open_tunnel(&shared.backend, &up.container, &shared.server_dir)
+        .await
+        .map_err(|e| e.to_string())?;
+    let session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
+    let hello = session.hello();
+    Ok(serde_json::json!({ "done": {
+        "name": up.name,
+        "source": up.source,
+        "container": up.container,
+        "folder": up.folder,
+        "user": hello.user,
+        "outcome": match up.outcome {
+            workspace::Outcome::Created => "created",
+            workspace::Outcome::Started => "started",
+            workspace::Outcome::Running => "running",
+        },
+    }}))
+}
+
+/// The request of `POST /api/v1/workspaces/{name}/claude`.
+#[derive(Deserialize)]
+struct ClaudeRequest {
+    prompt: String,
+    #[serde(default)]
+    args: Vec<String>,
+}
+
+/// `POST /api/v1/workspaces/{name}/claude`: runs Claude Code headless with a prompt in the
+/// Workspace's folder, through the login shell, and answers with what it printed and how it
+/// ended, once it ended.
+async fn claude<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let request: ClaudeRequest = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("not a prompt request: {e}"),
+            );
+        }
+    };
+    let (mut session, folder) = match session(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    let mut argv = vec![shared.claude.clone(), "-p".into(), request.prompt];
+    argv.extend(request.args);
+    let ran = async {
+        let mut process = session.run_in_login_shell(&argv, &[], &folder).await?;
+        // Claude Code reads a piped input up to its end; it gets none.
+        process.control().close_stdin().await?;
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut truncated = false;
+        // Each stream keeps its first `MAX_OUTPUT` bytes; the rest is read and dropped.
+        let mut keep = |into: &mut Vec<u8>, data: Vec<u8>| {
+            let room = MAX_OUTPUT.saturating_sub(into.len());
+            truncated |= data.len() > room;
+            into.extend_from_slice(&data[..data.len().min(room)]);
+        };
+        loop {
+            match process.next().await? {
+                Some(ProcessEvent::Stdout(data)) => keep(&mut stdout, data),
+                Some(ProcessEvent::Stderr(data)) => keep(&mut stderr, data),
+                Some(ProcessEvent::Exit(status)) => break Ok((stdout, stderr, status, truncated)),
+                None => break Err(brood_client::ClientError::Closed),
+            }
+        }
+    }
+    .await;
+    match ran {
+        Ok((stdout, stderr, status, truncated)) => axum::Json(serde_json::json!({
+            "stdout": String::from_utf8_lossy(&stdout),
+            "stderr": String::from_utf8_lossy(&stderr),
+            "truncated": truncated,
+            "exit": { "code": status.code, "signal": status.signal },
+        }))
+        .into_response(),
+        Err(e) => client_error(e),
+    }
+}
+
+/// The status of a call the Brood Server refused or could not answer.
+fn client_error(e: brood_client::ClientError) -> Response {
+    use tonic::Code;
+    let status = match &e {
+        brood_client::ClientError::Call(status) => match status.code() {
+            Code::InvalidArgument | Code::FailedPrecondition => StatusCode::BAD_REQUEST,
+            Code::NotFound => StatusCode::NOT_FOUND,
+            Code::PermissionDenied => StatusCode::FORBIDDEN,
+            _ => StatusCode::BAD_GATEWAY,
+        },
+        _ => StatusCode::BAD_GATEWAY,
+    };
+    error(status, e)
+}
+
+/// The query of the file endpoints.
+#[derive(Deserialize)]
+struct FileQuery {
+    path: Option<String>,
+}
+
+/// `GET /api/v1/workspaces/{name}/files?path=`: the entries of a folder in the Workspace, its
+/// own folder where no path is given.
+async fn files<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    Query(query): Query<FileQuery>,
+) -> Response {
+    let (mut session, folder) = match session(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    let path = query.path.filter(|p| !p.is_empty()).unwrap_or(folder);
+    match session.list_dir(&path).await {
+        Ok(entries) => {
+            let entries: Vec<serde_json::Value> = entries
+                .into_iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "name": e.name,
+                        "kind": match e.kind {
+                            EntryKind::File => "file",
+                            EntryKind::Directory => "directory",
+                            EntryKind::Symlink => "symlink",
+                            EntryKind::Other => "other",
+                        },
+                        "size": e.size,
+                        "mode": e.mode,
+                        "modified": e.modified,
+                    })
+                })
+                .collect();
+            axum::Json(serde_json::json!({ "path": path, "entries": entries })).into_response()
+        }
+        Err(e) => client_error(e),
+    }
+}
+
+/// `GET /api/v1/workspaces/{name}/file?path=`: the content of a file in the Workspace, as it is,
+/// up to `MAX_FILE` bytes.
+async fn read_file<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    Query(query): Query<FileQuery>,
+) -> Response {
+    let Some(path) = query.path.filter(|p| !p.is_empty()) else {
+        return error(StatusCode::BAD_REQUEST, "the query names no path");
+    };
+    let (mut session, _) = match session(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    // The file is read up to the limit, and no further: a link to a large file, or a device
+    // without end, costs no more than the limit.
+    match session.read_file_up_to(&path, MAX_FILE).await {
+        Ok(None) => error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("{path} is larger than {MAX_FILE} bytes, which the API sends at most"),
+        ),
+        Ok(Some(content)) => (
+            [(header::CONTENT_TYPE, "application/octet-stream")],
+            content,
+        )
+            .into_response(),
+        Err(e) => client_error(e),
+    }
+}
+
 /// What the client sends to a terminal, in order.
 enum Typed {
     Data(Vec<u8>),
@@ -334,6 +642,8 @@ enum Typed {
 struct Opening {
     rows: Option<u16>,
     cols: Option<u16>,
+    /// Run Claude Code in the Workspace's folder in place of the login shell.
+    claude: Option<bool>,
 }
 
 /// A message the client sends on a terminal's WebSocket as text.
@@ -348,8 +658,8 @@ struct Resize {
     cols: u16,
 }
 
-/// `GET /api/v1/workspaces/{name}/terminal?rows=&cols=`: a WebSocket to the login shell of the
-/// running Workspace `name`. Binary messages carry the terminal's bytes both ways; text messages
+/// `GET /api/v1/workspaces/{name}/terminal?rows=&cols=&claude=`: a WebSocket to the login shell
+/// of the running Workspace `name`, or to Claude Code in its folder where `claude=true`. Binary messages carry the terminal's bytes both ways; text messages
 /// carry JSON: `{"resize":{"rows":..,"cols":..}}` from the client, `{"exit":{..}}` or
 /// `{"error":..}` from the server, which then closes.
 async fn terminal<B: Backend + 'static>(
@@ -358,23 +668,65 @@ async fn terminal<B: Backend + 'static>(
     Query(opening): Query<Opening>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let found = match workspace::find(&shared.backend, &name).await {
-        Ok(found) => found,
-        // A name no Workspace has, or an engine that failed to answer.
-        Err(e @ brood_core::CoreError::Workspace(_)) => return error(StatusCode::NOT_FOUND, e),
-        Err(e) => return error(StatusCode::BAD_GATEWAY, e),
+    let container = match running(&shared, &name).await {
+        Ok(container) => container,
+        Err(refused) => return refused.into_response(),
     };
-    if found.state != "running" {
-        return error(
-            StatusCode::CONFLICT,
-            format!("the Workspace '{name}' is {}", found.state),
-        );
-    }
     let size = Size {
         rows: opening.rows.unwrap_or(24).max(1),
         cols: opening.cols.unwrap_or(80).max(1),
     };
-    upgrade.on_upgrade(move |socket| run_terminal(socket, shared, found.container, size))
+    let (command, cwd) = if opening.claude == Some(true) {
+        match shared.backend.inspect(&container).await {
+            Ok(info) => (vec![shared.claude.clone()], info.working_dir),
+            Err(e) => return error(StatusCode::BAD_GATEWAY, e),
+        }
+    } else {
+        (Vec::new(), String::new())
+    };
+    upgrade.on_upgrade(move |socket| run_terminal(socket, shared, container, size, command, cwd))
+}
+
+/// The container of the running Workspace `name`, or the refusal: 404 for a name no Workspace
+/// has, 409 for one that is not running, 502 for an engine that failed.
+async fn running<B: Backend>(shared: &Shared<B>, name: &str) -> Result<String, Refusal> {
+    match workspace::find(&shared.backend, name).await {
+        Ok(found) if found.state == "running" => Ok(found.container),
+        Ok(found) => Err(Refusal(
+            StatusCode::CONFLICT,
+            format!("the Workspace '{name}' is {}", found.state),
+        )),
+        Err(e @ brood_core::CoreError::Workspace(_)) => {
+            Err(Refusal(StatusCode::NOT_FOUND, e.to_string()))
+        }
+        Err(e) => Err(Refusal(StatusCode::BAD_GATEWAY, e.to_string())),
+    }
+}
+
+/// A refusal before a call reaches the Brood Server: its status and message.
+struct Refusal(StatusCode, String);
+
+impl IntoResponse for Refusal {
+    fn into_response(self) -> Response {
+        error(self.0, self.1)
+    }
+}
+
+/// A session with the Brood Server of the running Workspace `name`, and its folder.
+async fn session<B: Backend>(shared: &Shared<B>, name: &str) -> Result<(Session, String), Refusal> {
+    let container = running(shared, name).await?;
+    let bad = |e: &dyn std::fmt::Display| Refusal(StatusCode::BAD_GATEWAY, e.to_string());
+    let folder = shared
+        .backend
+        .inspect(&container)
+        .await
+        .map_err(|e| bad(&e))?
+        .working_dir;
+    let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
+        .await
+        .map_err(|e| bad(&e))?;
+    let session = Session::connect(tunnel).await.map_err(|e| bad(&e))?;
+    Ok((session, folder))
 }
 
 async fn run_terminal<B: Backend>(
@@ -382,6 +734,8 @@ async fn run_terminal<B: Backend>(
     shared: Arc<Shared<B>>,
     container: String,
     size: Size,
+    command: Vec<String>,
+    cwd: String,
 ) {
     let opened = async {
         let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
@@ -389,7 +743,7 @@ async fn run_terminal<B: Backend>(
             .map_err(|e| e.to_string())?;
         let mut session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
         let terminal = session
-            .terminal_running(TERM, size, &[], "")
+            .terminal_running(TERM, size, &command, &cwd)
             .await
             .map_err(|e| e.to_string())?;
         Ok::<_, String>((session, terminal))

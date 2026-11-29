@@ -70,6 +70,20 @@ Container ([OPS-rust-workspace-with-cargo](docs/adr/OPS-rust-workspace-with-carg
   `cargo clippy --workspace --all-targets --locked -- -D warnings`
 - **Run:** `scripts/build-server.sh`, then
   `BROOD_SERVER_DIR=target/brood-server cargo run -p brood-cli -- ping <container>`
+- **Release archive:** `scripts/build-release.sh <version>`, under `target/dist/`
+
+A release on GitHub holds one archive for x86_64 Linux: `brood`, linked static, with the Brood
+Server for x86_64 and aarch64 containers beside it. Check and unpack it:
+
+```console
+$ sha256sum -c SHA256SUMS
+$ gh attestation verify brood-0.1.0-x86_64-unknown-linux-musl.tar.gz --repo hivevm/brood \
+    --signer-workflow hivevm/brood/.github/workflows/release.yml --source-ref refs/heads/main
+$ tar -xzf brood-0.1.0-x86_64-unknown-linux-musl.tar.gz
+$ ./brood-0.1.0/brood --version
+```
+
+`brood` finds its servers in `brood-server/` beside it, so keep the folder whole when moving it.
 
 ## Usage
 
@@ -102,6 +116,9 @@ $ brood ls
 $ brood use brood
 current workspace: brood (running)
 ```
+
+`brood up` reports each step on standard error as it begins: cloning, pulling the image,
+creating and starting the container.
 
 `brood up <git-url>` clones the repository into the volume `dc-projects`, at `dc-projects/<repo>`,
 and starts it from there at `/workspaces/<repo>`. The Workspace's mount holds its own clone alone.
@@ -158,7 +175,9 @@ Arguments after `--` go to Claude Code. Claude Code must be installed in the Wor
 starts it through the user's login shell, so it is found where a login shell finds it.
 
 `brood serve` starts the web UI on `127.0.0.1` and prints its URL with a one-time token. It lists
-every Workspace with its state, kept live, and opens a terminal of the one selected. The UI uses
+every Workspace with its state, kept live, and starts new ones from a folder or a Git URL. For
+the one selected it opens a terminal, runs Claude Code interactively or with a prompt, and shows
+its files read-only. The UI uses
 only the local API of `brood serve`, which any other client can use too, as
 [`docs/API.md`](docs/API.md) describes:
 

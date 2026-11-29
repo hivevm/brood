@@ -152,9 +152,12 @@ jobs:
         run: bash scripts/sensor-backlog.sh
       - name: Self-test the action references sensor
         run: bash scripts/test-sensor-action-refs.sh
-      # Verifies: SEC-actions-by-major-tag — fails on an action not referenced by its major tag.
-      - name: Check that every action is referenced by its major version tag
-        run: bash scripts/sensor-action-refs.sh --require major-tag
+      - name: Self-test the action references check
+        run: bash scripts/test-check-action-refs.sh
+      # Verifies: SEC-actions-by-major-tag SEC-action-refs-sha-for-release — fails on an action
+      # outside release.yml not referenced by its major tag, and on one in it not pinned by SHA.
+      - name: Check that every action is referenced in the form its workflow takes
+        run: bash scripts/check-action-refs.sh
       - name: Self-test the review binding sensor
         run: bash scripts/test-sensor-review-binding.sh
       # The repository settings sensor itself runs on a human's instruction
@@ -219,6 +222,8 @@ jobs:
           persist-credentials: false
       - name: Self-test the integration check
         run: bash scripts/test-check-integration.sh
+      - name: Self-test the release build
+        run: bash scripts/test-build-release.sh
       - name: Install the toolchain rust-toolchain.toml pins
         run: rustup toolchain install
       - name: Run the tests against the runner's Docker
