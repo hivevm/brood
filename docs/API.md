@@ -104,8 +104,8 @@ its user, and answers once it ended. Claude Code gets no input.
 Each of `stdout` and `stderr` keeps the first 4 MiB of what Claude Code printed; `truncated`
 says that more was dropped. The request stays open until Claude Code ends, with no time limit.
 
-An exit code of `127` says the login shell found no `claude`: Claude Code is not installed in the
-Workspace.
+Claude Code runs from the login shell's `PATH`, or from `~/.local/bin/claude`, where its installer
+puts it. An exit code of `127` says neither holds it: the Workspace lacks Claude Code.
 
 ### `GET /api/v1/workspaces/{name}/files?path=<path>`
 
@@ -172,13 +172,16 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
-folder to clone a Git URL into, in place of the volume `dc-projects`. A relative path is refused,
-since the server runs in no folder the client knows. A first message that is no such request
-gets an error. The server then sends text messages:
+folder to clone a Git URL into, in place of the volume `dc-projects`. `claude` is optional and
+true where left out: the start installs Claude Code with Anthropic's installer where the
+Workspace's user lacks it
+([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
+A relative path is refused, since the server runs in no folder the client knows. A first message
+that is no such request gets an error. The server then sends text messages:
 
 | Message | Meaning |
 |---------|---------|
@@ -189,12 +192,14 @@ gets an error. The server then sends text messages:
 | `{"phase":"starting","detail":null}` | Starting the container. |
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
 | `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |
-| `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. |
+| `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked. |
+| `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace
-that runs already reports only `placing`. A start goes on to its end when the client closes the
-socket early, so that no container is left half made.
+that runs already reports only `placing`, and `installing-claude` where it lacks Claude Code. A
+start goes on to its end when the client closes the socket early, so that no container is left
+half made. An install of Claude Code ends within 15 minutes; past that, it is `unavailable`.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>`
 

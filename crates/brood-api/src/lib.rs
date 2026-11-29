@@ -372,6 +372,8 @@ async fn send_events<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) 
 struct StartRequest {
     source: String,
     into: Option<String>,
+    /// Install Claude Code where the Workspace lacks it; true where it is left out.
+    claude: Option<bool>,
 }
 
 /// `GET /api/v1/start`: a WebSocket that starts a local folder or a Git URL as a Workspace, as
@@ -462,9 +464,30 @@ async fn run_start_steps<B: Backend>(
     let tunnel = open_tunnel(&shared.backend, &up.container, &shared.server_dir)
         .await
         .map_err(|e| e.to_string())?;
-    let session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
+    let mut session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
+    // Claude Code, where the Workspace lacks it (OPS-claude-installed-by-official-installer).
+    // It never fails the start: the Workspace runs either way. A program in place of `claude`
+    // needs no install.
+    let claude = if request.claude == Some(false) || shared.claude != "claude" {
+        serde_json::json!({ "state": "skipped" })
+    } else {
+        let installing = || {
+            let _ =
+                messages.send(serde_json::json!({ "phase": "installing-claude", "detail": null }));
+        };
+        match session
+            .ensure_claude(brood_client::claude::INSTALLER, installing)
+            .await
+        {
+            brood_client::claude::ClaudeState::Unavailable(reason) => {
+                serde_json::json!({ "state": "unavailable", "reason": reason })
+            }
+            state => serde_json::json!({ "state": state.key() }),
+        }
+    };
     let hello = session.hello();
     Ok(serde_json::json!({ "done": {
+        "claude": claude,
         "name": up.name,
         "source": up.source,
         "container": up.container,
@@ -507,8 +530,9 @@ async fn claude<B: Backend>(
         Ok(opened) => opened,
         Err(refused) => return refused.into_response(),
     };
-    let mut argv = vec![shared.claude.clone(), "-p".into(), request.prompt];
-    argv.extend(request.args);
+    let mut args = vec!["-p".to_string(), request.prompt];
+    args.extend(request.args);
+    let argv = claude_argv(&shared.claude, &args);
     let ran = async {
         let mut process = session.run_in_login_shell(&argv, &[], &folder).await?;
         // Claude Code reads a piped input up to its end; it gets none.
@@ -541,6 +565,17 @@ async fn claude<B: Backend>(
         .into_response(),
         Err(e) => client_error(e),
     }
+}
+
+/// The command that runs Claude Code with `args`: `claude` from the login shell's `PATH` or where
+/// its installer puts it, or the program `Settings.claude` names in its place.
+fn claude_argv(program: &str, args: &[String]) -> Vec<String> {
+    if program == "claude" {
+        return brood_client::claude::command(args);
+    }
+    let mut argv = vec![program.to_string()];
+    argv.extend(args.iter().cloned());
+    argv
 }
 
 /// The status of a call the Brood Server refused or could not answer.
@@ -678,7 +713,7 @@ async fn terminal<B: Backend + 'static>(
     };
     let (command, cwd) = if opening.claude == Some(true) {
         match shared.backend.inspect(&container).await {
-            Ok(info) => (vec![shared.claude.clone()], info.working_dir),
+            Ok(info) => (claude_argv(&shared.claude, &[]), info.working_dir),
             Err(e) => return error(StatusCode::BAD_GATEWAY, e),
         }
     } else {

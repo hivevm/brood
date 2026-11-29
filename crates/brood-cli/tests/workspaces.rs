@@ -67,7 +67,8 @@ impl Scratch {
     }
 
     fn up(&self, folder: &Path) -> (bool, String, String) {
-        self.brood(&["up", folder.to_str().unwrap()])
+        // Its image has curl and bash, and the test downloads no Claude Code.
+        self.brood(&["up", "--no-claude", folder.to_str().unwrap()])
     }
 
     /// Runs `brood shell` on the current Workspace with `input` piped in, and returns what it
@@ -206,7 +207,8 @@ fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
     assert!(stdout.contains("user:      root"), "{stdout}");
 
     // The same source again, spelled with a trailing slash, is the same Workspace.
-    let (ok, stdout, stderr) = scratch.brood(&["up", &format!("{}/", alpha.display())]);
+    let (ok, stdout, stderr) =
+        scratch.brood(&["up", "--no-claude", &format!("{}/", alpha.display())]);
     assert!(ok, "brood up alpha/ again failed: {stderr}");
     assert!(stdout.contains("(running already)"), "{stdout}");
 

@@ -347,7 +347,7 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
     let url = fixture.url(&demo);
 
     // Into the volume: the clone in dc-projects/<name>, a Workspace at /workspaces/<name>.
-    let (ok, stdout, stderr) = fixture.brood(&["up", &url]);
+    let (ok, stdout, stderr) = fixture.brood(&["up", "--no-claude", &url]);
     assert!(ok, "brood up {url} failed: {stderr}");
     assert!(stdout.contains(&format!("workspace: {demo}")), "{stdout}");
     assert!(stdout.contains(&format!("source:    {url}")), "{stdout}");
@@ -377,7 +377,7 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
     // Again, after its container is gone and the repository moved on: the clone is reused.
     fixture.commit(&demo, "LATER");
     remove_workspace(&url);
-    let (ok, stdout, stderr) = fixture.brood(&["up", &url]);
+    let (ok, stdout, stderr) = fixture.brood(&["up", "--no-claude", &url]);
     assert!(ok, "brood up {url} again failed: {stderr}");
     assert!(stdout.contains("(created)"), "{stdout}");
     let (ok, stdout, _) = fixture.brood(&["exec", "--", "ls", &format!("/workspaces/{demo}")]);
@@ -389,7 +389,7 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
 
     // A URL that does not clone fails with git's reason and leaves no subfolder.
     let missing = format!("missing-{demo}");
-    let (ok, _, stderr) = fixture.brood(&["up", &fixture.url(&missing)]);
+    let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", &fixture.url(&missing)]);
     assert!(!ok, "brood up cloned a repository that does not exist");
     assert!(stderr.contains("git could not clone"), "{stderr}");
     assert!(stderr.contains("fatal"), "{stderr}");
@@ -397,8 +397,13 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
 
     // Into a host folder: the clone belongs to the host's user and starts as a local folder.
     let into = fixture.root.join("into");
-    let (ok, stdout, stderr) =
-        fixture.brood(&["up", &fixture.url(&other), "--into", into.to_str().unwrap()]);
+    let (ok, stdout, stderr) = fixture.brood(&[
+        "up",
+        "--no-claude",
+        &fixture.url(&other),
+        "--into",
+        into.to_str().unwrap(),
+    ]);
     assert!(ok, "brood up --into failed: {stderr}");
     let clone = std::fs::canonicalize(into.join(&other)).unwrap();
     assert!(

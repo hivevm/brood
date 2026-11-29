@@ -169,10 +169,16 @@ $ echo $?
 3
 ```
 
+`brood up` installs Claude Code natively, without Node.js, where the Workspace's user lacks it. It
+runs Anthropic's own installer (`https://claude.ai/install.sh`, channel `stable`) as that user,
+which needs `bash` and `curl` or `wget` in the image. Where the image lacks them, `brood up` names
+the reason and starts the Workspace all the same; `--no-claude` skips the install
+([OPS-claude-installed-by-official-installer](docs/adr/OPS-claude-installed-by-official-installer.md)).
+
 `brood claude` starts Claude Code in the Workspace's folder, interactively in a terminal.
 `brood claude -p "<prompt>"` runs it headless, prints its result, and ends with its status.
-Arguments after `--` go to Claude Code. Claude Code must be installed in the Workspace; `brood`
-starts it through the user's login shell, so it is found where a login shell finds it.
+Arguments after `--` go to Claude Code. `brood` starts it through the user's login shell, from its
+`PATH` or from `~/.local/bin`, where the installer puts it.
 
 `brood serve` starts the web UI on `127.0.0.1` and prints its URL with a one-time token. It lists
 every Workspace with its state, kept live, and starts new ones from a folder or a Git URL. For

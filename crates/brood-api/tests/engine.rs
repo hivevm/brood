@@ -259,6 +259,8 @@ async fn the_api_starts_a_workspace_and_runs_claude_code_in_it() {
     }
     .await;
     assert_eq!(started.as_deref(), Some(name.as_str()), "{done}");
+    // The stub on the PATH counts as Claude Code: nothing is installed.
+    assert_eq!(done["done"]["claude"]["state"], "present", "{done}");
     assert!(raw.starts_with("HTTP/1.1 200"), "{raw}");
     assert!(
         raw.contains(&format!("stub[-p say hi] in /workspaces/{name}")),

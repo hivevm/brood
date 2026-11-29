@@ -609,7 +609,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     let fake = Fake::default();
     let served = Served::start(fake.clone()).await;
     let mut socket = served.socket("/api/v1/start").await.unwrap();
-    let request = serde_json::json!({ "source": source.display().to_string() });
+    let request = serde_json::json!({ "source": source.display().to_string(), "claude": false });
     socket
         .send(Message::Text(request.to_string().into()))
         .await
@@ -630,6 +630,8 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     );
     assert_eq!(done["done"]["name"], "gamma", "{done}");
     assert_eq!(done["done"]["outcome"], "created", "{done}");
+    // Asked for none, the start leaves Claude Code alone.
+    assert_eq!(done["done"]["claude"]["state"], "skipped", "{done}");
     assert_eq!(fake.containers.lock().unwrap().len(), 1);
 
     // A refused Definition ends with its reason, and starts nothing.
@@ -641,7 +643,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     )
     .unwrap();
     let mut socket = served.socket("/api/v1/start").await.unwrap();
-    let request = serde_json::json!({ "source": refused.display().to_string() });
+    let request = serde_json::json!({ "source": refused.display().to_string(), "claude": false });
     socket
         .send(Message::Text(request.to_string().into()))
         .await
@@ -654,13 +656,17 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     assert_eq!(fake.containers.lock().unwrap().len(), 1);
 
     // The same folder again runs already: only the placing of the server is reported.
-    let again = serde_json::json!({ "source": source.display().to_string() });
+    let again = serde_json::json!({ "source": source.display().to_string(), "claude": false });
     let (phases, last) = start_over(&served, again).await;
     assert_eq!(phases, ["placing"], "{last}");
     assert_eq!(last["done"]["outcome"], "running", "{last}");
 
     // A relative folder, or a first message that is no request, is refused.
-    let (phases, last) = start_over(&served, serde_json::json!({ "source": "src/gamma" })).await;
+    let (phases, last) = start_over(
+        &served,
+        serde_json::json!({ "source": "src/gamma", "claude": false }),
+    )
+    .await;
     assert!(phases.is_empty());
     assert!(
         last["error"].as_str().unwrap().contains("no relative path"),
@@ -686,7 +692,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
         "fatal: repository 'https://example.com/team/nope.git/' not found\n".into(),
     );
     let served = Served::start(fake.clone()).await;
-    let url = serde_json::json!({ "source": "https://example.com/team/nope.git" });
+    let url = serde_json::json!({ "source": "https://example.com/team/nope.git", "claude": false });
     let (phases, last) = start_over(&served, url).await;
     assert_eq!(phases, ["cloning"], "{last}");
     let reason = last["error"].as_str().unwrap();
