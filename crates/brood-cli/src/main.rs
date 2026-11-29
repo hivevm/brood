@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use brood_client::{Event, ProcessEvent, Session, Size};
 use brood_core::workspace::{self, Outcome};
-use brood_core::{DockerBackend, open_tunnel, server_dir};
+use brood_core::{Backend, DockerBackend, open_tunnel, server_dir};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -25,6 +25,10 @@ enum Command {
     Up {
         /// The folder that holds the Dev Container definition.
         folder: std::path::PathBuf,
+        /// Give the Workspace a Claude Code configuration of its own, under
+        /// ~/.local/state/brood/claude/<name>, in place of the host's ~/.claude.
+        #[arg(long)]
+        isolate_claude: bool,
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
@@ -47,6 +51,18 @@ enum Command {
         #[arg(last = true, required = true)]
         command: Vec<String>,
     },
+    /// Start Claude Code in the Workspace's folder: interactively in a terminal, or headless with
+    /// -p, printing its result. brood ends with Claude Code's exit status.
+    Claude {
+        /// The name or id of a running container; the current Workspace's where none is given.
+        container: Option<String>,
+        /// Run headless with this prompt and print the result.
+        #[arg(short, long)]
+        prompt: Option<String>,
+        /// More arguments for Claude Code, after `--`.
+        #[arg(last = true)]
+        args: Vec<String>,
+    },
     /// Open an interactive terminal: the container user's login shell. brood ends with the
     /// shell's exit status.
     Shell {
@@ -58,12 +74,30 @@ enum Command {
 #[tokio::main]
 async fn main() -> ExitCode {
     let done = match Cli::parse().command {
-        Command::Up { folder } => up(&folder).await,
+        Command::Up {
+            folder,
+            isolate_claude,
+        } => up(&folder, isolate_claude).await,
         Command::Ls => ls().await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Ping { container } => ping(container.as_deref()).await,
+        Command::Claude {
+            container,
+            prompt,
+            args,
+        } => {
+            let status = match claude(container.as_deref(), prompt, args).await {
+                Ok(status) => status,
+                Err(error) => {
+                    eprintln!("brood: {error}");
+                    1
+                }
+            };
+            // The reader of standard input blocks in a thread the runtime would wait for.
+            std::process::exit(status);
+        }
         Command::Exec { container, command } => {
-            let status = match exec(container.as_deref(), &command).await {
+            let status = match exec(container.as_deref(), &command, false, "", true).await {
                 Ok(status) => status,
                 Err(error) => {
                     eprintln!("brood: {error}");
@@ -74,7 +108,7 @@ async fn main() -> ExitCode {
             std::process::exit(status);
         }
         Command::Shell { container } => {
-            let status = match shell(container.as_deref()).await {
+            let status = match shell(container.as_deref(), &[], "").await {
                 Ok(status) => status,
                 Err(error) => {
                     eprintln!("brood: {error}");
@@ -96,9 +130,9 @@ async fn main() -> ExitCode {
 
 type Done = Result<(), Box<dyn std::error::Error>>;
 
-async fn up(folder: &std::path::Path) -> Done {
+async fn up(folder: &std::path::Path, isolate_claude: bool) -> Done {
     // The checks that need no engine come first, so that a refused definition starts nothing.
-    let plan = workspace::plan(folder, &|name| std::env::var(name).ok())?;
+    let plan = workspace::plan(folder, &|name| std::env::var(name).ok(), isolate_claude)?;
     let backend = DockerBackend::connect()?;
     let up = workspace::up(&backend, plan).await?;
     let tunnel = open_tunnel(&backend, &up.container, &server_dir()?).await?;
@@ -117,6 +151,7 @@ async fn up(folder: &std::path::Path) -> Done {
     );
     println!("folder:    {}", up.folder);
     println!("user:      {}", hello.user);
+    println!("claude:    {}", up.claude);
     println!("server:    brood-server {}", hello.server_version);
     Ok(())
 }
@@ -131,10 +166,17 @@ async fn ls() -> Done {
         .max()
         .unwrap_or(0)
         .max(4);
-    println!("  {:width$}  {:10}  SOURCE", "NAME", "STATE");
+    println!(
+        "  {:width$}  {:10}  {:8}  SOURCE",
+        "NAME", "STATE", "CLAUDE"
+    );
     for w in &workspaces {
         let mark = if w.name == current.trim() { '*' } else { ' ' };
-        println!("{mark} {:width$}  {:10}  {}", w.name, w.state, w.source);
+        let claude = if w.claude.is_empty() { "-" } else { &w.claude };
+        println!(
+            "{mark} {:width$}  {:10}  {:8}  {}",
+            w.name, w.state, claude, w.source
+        );
     }
     Ok(())
 }
@@ -169,29 +211,80 @@ async fn ping(given: Option<&str>) -> Done {
     Ok(())
 }
 
-/// Runs `command` in the container given, or in the current Workspace's, and returns its exit
-/// status as a shell reports it.
-async fn exec(given: Option<&str>, command: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+/// The status a shell ends with when it does not find the program.
+const NOT_FOUND: i32 = 127;
+
+/// Starts Claude Code in the Workspace's folder of the container given, or of the current
+/// Workspace's: headless with `prompt`, otherwise in a terminal. Returns its exit status.
+async fn claude(
+    given: Option<&str>,
+    prompt: Option<String>,
+    args: Vec<String>,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    let backend = DockerBackend::connect()?;
+    let container = target(&backend, given).await?;
+    let folder = backend.inspect(&container).await?.working_dir;
+    let mut command = vec!["claude".to_string()];
+    let status = match prompt {
+        Some(prompt) => {
+            command.extend(["-p".to_string(), prompt]);
+            command.extend(args);
+            // Claude Code reads a piped standard input into its prompt, up to its end. A terminal
+            // has no end the user would type, so it gets none.
+            let piped = !rustix::termios::isatty(std::io::stdin());
+            exec(Some(&container), &command, true, &folder, piped).await?
+        }
+        None => {
+            command.extend(args);
+            shell(Some(&container), &command, &folder).await?
+        }
+    };
+    if status == NOT_FOUND {
+        eprintln!(
+            "brood: Claude Code did not start in the Workspace (status {NOT_FOUND}); where the \
+             shell found no `claude`, install Claude Code in the Workspace's image"
+        );
+    }
+    Ok(status)
+}
+
+/// Runs `command` in the container given, or in the current Workspace's, through the login
+/// shell where `login` asks for it and in `cwd` where it is not empty, and returns its exit
+/// status as a shell reports it. brood's standard input goes to it where `input` asks for it;
+/// otherwise its input is closed at once.
+async fn exec(
+    given: Option<&str>,
+    command: &[String],
+    login: bool,
+    cwd: &str,
+    input: bool,
+) -> Result<i32, Box<dyn std::error::Error>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let mut session = Session::connect(tunnel).await?;
-    let mut process = session.run(command, &[], "").await?;
+    let mut process = if login {
+        session.run_in_login_shell(command, &[], cwd).await?
+    } else {
+        session.run(command, &[], cwd).await?
+    };
 
     let control = process.control();
     tokio::spawn(async move {
         let mut stdin = tokio::io::stdin();
         let mut buffer = vec![0u8; 16 * 1024];
-        loop {
-            match stdin.read(&mut buffer).await {
-                Ok(n) if n > 0 => {
-                    if control.write(&buffer[..n]).await.is_err() {
-                        return;
+        if input {
+            loop {
+                match stdin.read(&mut buffer).await {
+                    Ok(n) if n > 0 => {
+                        if control.write(&buffer[..n]).await.is_err() {
+                            return;
+                        }
                     }
+                    _ => break,
                 }
-                _ => break,
             }
         }
         let _ = control.close_stdin().await;
@@ -224,8 +317,13 @@ async fn exec(given: Option<&str>, command: &[String]) -> Result<i32, Box<dyn st
 }
 
 /// Connects the local terminal to a shell in the container given, or in the current Workspace's,
-/// and returns the shell's exit status.
-async fn shell(given: Option<&str>) -> Result<i32, Box<dyn std::error::Error>> {
+/// and returns the shell's exit status. A `command` runs in the login shell in place of an
+/// interactive session, in `cwd` where it is not empty.
+async fn shell(
+    given: Option<&str>,
+    command: &[String],
+    cwd: &str,
+) -> Result<i32, Box<dyn std::error::Error>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     // Registered first, so that no resize between here and the open terminal is lost.
@@ -236,7 +334,9 @@ async fn shell(given: Option<&str>) -> Result<i32, Box<dyn std::error::Error>> {
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let mut session = Session::connect(tunnel).await?;
     let term = std::env::var("TERM").unwrap_or_default();
-    let mut terminal = session.terminal(&term, local_size()).await?;
+    let mut terminal = session
+        .terminal_running(&term, local_size(), command, cwd)
+        .await?;
     let _raw = RawMode::enter();
 
     let keys = terminal.keys();

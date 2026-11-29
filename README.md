@@ -95,15 +95,25 @@ source:    /home/me/src/brood
 container: 3f2a9c81d0e4 (created)
 folder:    /workspaces/brood
 user:      vscode
+claude:    shared
 server:    brood-server 0.1.0
 $ brood ls
-  NAME   STATE       SOURCE
-  brood  running     /home/me/src/brood
+  NAME   STATE       CLAUDE    SOURCE
+  brood  running     shared    /home/me/src/brood
 $ brood use brood
 current workspace: brood (running)
 ```
 
-Given no container, `brood ping`, `brood shell`, and `brood exec` act on the current Workspace.
+A Workspace uses Claude Code's configuration as its definition mounts it: a NUC project shares
+the host's `~/.claude`, login included. `brood up --isolate-claude <folder>` gives the Workspace a
+configuration folder of its own instead, `~/.local/state/brood/claude/<name>` on the host, in
+which Claude Code asks for a login once. It refuses a definition that mounts a folder holding the
+host's `~/.claude`, such as the whole home directory. The `CLAUDE` column of `brood ls` reads
+`shared`, `isolated`, or `none`
+([SEC-claude-config-shared-by-default](docs/adr/SEC-claude-config-shared-by-default.md)).
+
+Given no container, `brood ping`, `brood shell`, `brood exec`, and `brood claude` act on the
+current Workspace.
 
 `brood ping <container>` places the Brood Server into a running container and prints what its
 Handshake reports, for example:
@@ -111,7 +121,7 @@ Handshake reports, for example:
 ```console
 $ brood ping my-dev-container
 server:   brood-server 0.1.0
-protocol: 1
+protocol: 2
 os:       Debian GNU/Linux 12 (bookworm) (x86_64)
 user:     vscode
 time:     412 ms
@@ -132,6 +142,11 @@ err
 $ echo $?
 3
 ```
+
+`brood claude` starts Claude Code in the Workspace's folder, interactively in a terminal.
+`brood claude -p "<prompt>"` runs it headless, prints its result, and ends with its status.
+Arguments after `--` go to Claude Code. Claude Code must be installed in the Workspace; `brood`
+starts it through the user's login shell, so it is found where a login shell finds it.
 
 The plan of what follows lies under [`docs/plan/`](docs/plan/).
 

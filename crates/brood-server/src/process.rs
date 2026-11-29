@@ -116,12 +116,27 @@ pub(crate) async fn run(mut input: Streaming<ProcessInput>) -> Result<RunStream,
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
 }
 
-/// Starts the command in a process group of its own, with its three standard streams piped.
+/// Starts the command in a process group of its own, with its three standard streams piped;
+/// through the user's login shell where the client asks for it.
 fn spawn(start: &ProcessStart) -> Result<Child, Status> {
     let Some((program, args)) = start.argv.split_first() else {
         return Err(Status::invalid_argument("`start` names no program"));
     };
-    let mut command = Command::new(program);
+    let mut command = if start.login_shell {
+        let account = crate::terminal::Account::of_this_process();
+        let shell = account.login_shell().ok_or_else(|| {
+            Status::failed_precondition("the container has neither the user's shell nor /bin/sh")
+        })?;
+        let mut command = Command::new(shell);
+        command
+            .arg0(crate::terminal::login_name(shell))
+            .arg("-c")
+            .arg(crate::terminal::EXEC_COMMAND)
+            .arg(program);
+        command
+    } else {
+        Command::new(program)
+    };
     command
         .args(args)
         .envs(&start.env)

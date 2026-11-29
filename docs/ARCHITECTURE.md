@@ -108,6 +108,10 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
    delay it.
 5. When the client drops the call, or the connection ends, the server sends `SIGHUP` to the
    shell's process group, as a closed terminal window does.
+6. An `open` with a command makes the login shell run it in place of an interactive session,
+   by `-c 'exec "$0" "$@"'`, in the working directory the client names. `brood claude` opens
+   Claude Code so, in the Workspace's folder, which the engine reports as the container's
+   working directory.
 
 The files and processes services ride the same tunnel (G-7):
 
@@ -120,18 +124,27 @@ The files and processes services ride the same tunnel (G-7):
    to 250 ms of silence, and sends its exit status last. A signal from the client goes to the
    command's process group; a dropped call sends that group `SIGHUP`.
 4. `brood exec` joins a command to `brood`'s own standard streams and ends with its status.
+5. A `start` with `login_shell` runs the command through the login shell, as the terminal does.
+   `brood claude -p` runs Claude Code so, and closes its input at once where `brood`'s own is a
+   terminal, since Claude Code reads a piped input up to its end.
 
 `brood up <folder>`:
 
 1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer`
-   reads its Definition. A property outside the subset ends it here.
+   reads its Definition. A property outside the subset ends it here. The module `claude`
+   arranges the agent configuration: the Definition's mounts as they are, or, under
+   `--isolate-claude`, the Workspace's own host folder in place of each mount of the host's
+   `~/.claude`. A mount that holds the host's `~/.claude` ends it here
+   ([SEC-claude-config-shared-by-default](adr/SEC-claude-config-shared-by-default.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. It creates a container with
    the Definition's mounts, user, environment, and working directory, and with the labels
-   `brood.workspace`, `brood.source`, and `devcontainer.metadata`. Then it starts it.
+   `brood.workspace`, `brood.source`, `devcontainer.metadata`, and `brood.claude`. Then it
+   starts it.
 4. It places the Brood Server as for `brood ping`, and `brood-client` runs the Handshake.
 
 The Workspaces live only as labels on their containers. Between two runs, state lives in two
 places: the binary under `/opt/brood/` in each container, and the name of the current Workspace
-in `$XDG_STATE_HOME/brood/current`.
+in `$XDG_STATE_HOME/brood/current`. An isolated agent configuration lives in
+`$XDG_STATE_HOME/brood/claude/<name>` and outlives its container.

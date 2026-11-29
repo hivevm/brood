@@ -114,10 +114,25 @@ impl Session {
     /// pseudo-terminal of `size` whose `$TERM` is `term`, or the server's default where it is
     /// empty.
     pub async fn terminal(&mut self, term: &str, size: Size) -> Result<Terminal, ClientError> {
+        self.terminal_running(term, size, &[], "").await
+    }
+
+    /// Opens a terminal as [`Session::terminal`] does, in which the login shell runs `command`
+    /// in `cwd` instead of an interactive session. An empty `command` is the interactive shell,
+    /// an empty `cwd` the user's home. A program the shell does not find ends with status 127.
+    pub async fn terminal_running(
+        &mut self,
+        term: &str,
+        size: Size,
+        command: &[String],
+        cwd: &str,
+    ) -> Result<Terminal, ClientError> {
         let (input, typed) = mpsc::channel(64);
         let open = Input::Open(TerminalOpen {
             term: term.to_string(),
             size: Some(size.into()),
+            command: command.to_vec(),
+            cwd: cwd.to_string(),
         });
         let keys = Keys(input);
         keys.send(open).await?;
@@ -212,6 +227,28 @@ impl Session {
         env: &[(String, String)],
         cwd: &str,
     ) -> Result<Process, ClientError> {
+        self.start(argv, env, cwd, false).await
+    }
+
+    /// Starts `argv` as [`Session::run`] does, through the user's login shell, so that it is
+    /// looked up in the PATH a login sets. A program the shell does not find ends with status
+    /// 127 instead of a refused call.
+    pub async fn run_in_login_shell(
+        &mut self,
+        argv: &[String],
+        env: &[(String, String)],
+        cwd: &str,
+    ) -> Result<Process, ClientError> {
+        self.start(argv, env, cwd, true).await
+    }
+
+    async fn start(
+        &mut self,
+        argv: &[String],
+        env: &[(String, String)],
+        cwd: &str,
+        login_shell: bool,
+    ) -> Result<Process, ClientError> {
         let (input, sent) = mpsc::channel(64);
         let control = Control(input);
         control
@@ -219,6 +256,7 @@ impl Session {
                 argv: argv.to_vec(),
                 env: env.iter().cloned().collect(),
                 cwd: cwd.to_string(),
+                login_shell,
             }))
             .await?;
         let output = self

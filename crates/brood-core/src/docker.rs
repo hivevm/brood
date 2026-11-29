@@ -118,13 +118,16 @@ impl Backend for DockerBackend {
             .map_err(engine)?
             .architecture
             .unwrap_or_default();
-        let labels = inspect.config.and_then(|c| c.labels).unwrap_or_default();
+        let config = inspect.config.unwrap_or_default();
+        let working_dir = config.working_dir.unwrap_or_default();
+        let labels = config.labels.unwrap_or_default();
         let (remote_user, remote_env) = remote_settings(&labels);
         Ok(ContainerInfo {
             id,
             architecture,
             remote_user,
             remote_env,
+            working_dir,
         })
     }
 

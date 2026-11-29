@@ -31,6 +31,17 @@ const DEFAULT_TERM: &str = "xterm-256color";
 /// without it: a background job may hold the terminal open long after the shell ended.
 const DRAIN: Duration = Duration::from_millis(250);
 
+/// What a login shell runs, given `-c`, to replace itself with the command that follows: `$0` is
+/// the program and `$@` its arguments, each passed on as it was given.
+pub(crate) const EXEC_COMMAND: &str = "exec \"$0\" \"$@\"";
+
+/// The name a shell runs under to act as a login shell: its file name after a `-`.
+pub(crate) fn login_name(shell: &Path) -> OsString {
+    let mut argv0 = OsString::from("-");
+    argv0.push(shell.file_name().unwrap_or(shell.as_os_str()));
+    argv0
+}
+
 /// The stream of a terminal's output, as the generated service returns it.
 pub type TerminalStream = tokio_stream::wrappers::ReceiverStream<Result<TerminalOutput, Status>>;
 
@@ -76,7 +87,7 @@ impl Account {
     }
 
     /// The shell to run: the account's own where it exists, otherwise `/bin/sh`.
-    fn login_shell(&self) -> Option<&Path> {
+    pub(crate) fn login_shell(&self) -> Option<&Path> {
         [self.shell.as_path(), Path::new("/bin/sh")]
             .into_iter()
             .find(|p| p.is_absolute() && p.is_file())
@@ -91,6 +102,9 @@ pub(crate) async fn open(mut input: Streaming<TerminalInput>) -> Result<Terminal
         }) => open,
         _ => return Err(Status::invalid_argument("a terminal starts with `open`")),
     };
+    if !open.cwd.is_empty() {
+        crate::files::checked(&open.cwd)?;
+    }
     let account = Account::of_this_process();
     let shell = account.login_shell().ok_or_else(|| {
         Status::failed_precondition("the container has neither the user's shell nor /bin/sh")
@@ -172,16 +186,20 @@ impl Pty {
         } else {
             &open.term
         };
-        let mut argv0 = OsString::from("-");
-        argv0.push(shell.file_name().unwrap_or(shell.as_os_str()));
         let mut command = Command::new(shell);
+        if !open.command.is_empty() {
+            command.arg("-c").arg(EXEC_COMMAND).args(&open.command);
+        }
+        let cwd = if !open.cwd.is_empty() {
+            Path::new(&open.cwd)
+        } else if account.home.is_dir() {
+            account.home.as_path()
+        } else {
+            Path::new("/")
+        };
         command
-            .arg0(argv0)
-            .current_dir(if account.home.is_dir() {
-                account.home.as_path()
-            } else {
-                Path::new("/")
-            })
+            .arg0(login_name(shell))
+            .current_dir(cwd)
             .env("TERM", term)
             .env("HOME", &account.home)
             .env("USER", &account.name)

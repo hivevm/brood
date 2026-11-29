@@ -180,3 +180,22 @@ async fn a_link_lists_as_a_link_and_a_missing_parent_is_not_made_unasked() {
         .unwrap_err();
     assert_eq!(code(error), tonic::Code::NotFound);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_through_the_login_shell_keeps_its_arguments() {
+    let mut session = session().await;
+    let mut process = session
+        .run_in_login_shell(&argv(&["printf", "[%s]", "a b", "$HOME", "'c'"]), &[], "")
+        .await
+        .expect("run");
+    let (out, _, status) = collect(&mut process).await;
+    assert_eq!(out, "[a b][$HOME]['c']");
+    assert_eq!(status.code, 0);
+
+    let mut missing = session
+        .run_in_login_shell(&argv(&["brood-no-such-program"]), &[], "")
+        .await
+        .expect("run");
+    let (_, _, status) = collect(&mut missing).await;
+    assert_eq!(status.code, 127);
+}
