@@ -237,6 +237,7 @@ mod tests {
             lock: None,
             lifecycle: Default::default(),
             forward_ports: Vec::new(),
+            not_acted_on: Vec::new(),
         }
     }
 

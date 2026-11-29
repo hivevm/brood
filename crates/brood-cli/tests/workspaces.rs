@@ -5,6 +5,7 @@
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands API-ports-forwarded-through-tunnel
+//! Verifies: ARC-remote-user-takes-host-ids
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -381,6 +382,59 @@ fn features_install_with_their_options_and_their_environment_reaches_the_workspa
     );
     assert!(shown.contains("[/usr/local/cargo 1.85."), "{shown}");
     assert!(shown.contains("/gh]"), "{shown}");
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn brood_starts_its_own_repository_with_its_tools_and_its_hooks_setting() {
+    let scratch = Scratch::new("itself");
+    let name = format!("brood-it-self-{}", std::process::id());
+    // The tracked files of this repository at HEAD in a fresh repository, owned by the user who
+    // runs the test, so that the hooks setting lands in no checkout of the user's.
+    let folder = scratch.root.join("a").join(&name);
+    std::fs::create_dir_all(&folder).unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let copied = Command::new("sh")
+        .arg("-c")
+        .arg("git -C \"$1\" archive HEAD | tar -x -C \"$2\" && git -C \"$2\" init -q")
+        .args(["-", repository.to_str().unwrap(), folder.to_str().unwrap()])
+        .status()
+        .unwrap();
+    assert!(copied.success());
+
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up of brood's own repository failed: {stderr}");
+    assert!(
+        stderr.contains("shutdownAction of the definition, which brood does not act on"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("hostRequirements of the definition"),
+        "{stderr}"
+    );
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    // The tools answer, the remote user writes into the folder, and postStartCommand set the
+    // hooks. The shell starts in the user's home, so it changes into the Workspace's folder.
+    let shown = scratch.shell(&format!(
+        "cd /workspaces/{name} && gh --version | head -n1; command -v nuc; cargo --version; \
+         touch written && echo wrote; echo \"[$(git config core.hooksPath)]\"; exit\n"
+    ));
+    assert!(shown.contains("gh version"), "{shown}");
+    // The terminal ends its lines with CR LF, so a line is compared without its end.
+    assert!(
+        shown.lines().any(|l| l.trim_end().ends_with("/nuc")),
+        "{shown}"
+    );
+    assert!(shown.contains("cargo 1."), "{shown}");
+    assert!(shown.contains("wrote"), "{shown}");
+    assert!(shown.contains("[.githooks]"), "{shown}");
+    // The file lies in the host's folder, owned by the host's user.
+    let written = std::fs::metadata(folder.join("written")).expect("the file in the folder");
+    assert_eq!(
+        std::os::unix::fs::MetadataExt::uid(&written),
+        std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&folder).unwrap())
+    );
 }
 
 /// Stops the container of the Workspace `name`.

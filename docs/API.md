@@ -196,7 +196,7 @@ request gets an error. The server then sends text messages:
 | `{"phase":"pulling","detail":"<image>"}` | Pulling the image; quick where the engine holds it already. |
 | `{"phase":"fetching-feature","detail":"<reference>"}` | Resolving a Feature's digest, and fetching it where Brood lacks it. |
 | `{"phase":"installing-feature","detail":"<repository>@<digest>, …"}` | Installing the Features, in their order, into the derived image, which the engine lacked. |
-| `{"phase":"not-applied","detail":"<sentence>"}` | Something a Feature asks for, such as `capAdd`, that Brood accepts and does not apply. |
+| `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"starting","detail":null}` | Starting the container. |
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |

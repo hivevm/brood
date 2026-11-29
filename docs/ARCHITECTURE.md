@@ -145,7 +145,10 @@ The files and processes services ride the same tunnel (G-7):
    and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it, and installs the
    Definition's Features into a derived image through the module `features`
-   ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)). Before it
+   ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)). For a
+   host folder under a rootful engine on Linux, the remote user first takes the host user's IDs
+   there, by the script of the module `ids`
+   ([ARC-remote-user-takes-host-ids](adr/ARC-remote-user-takes-host-ids.md)). Before it
    creates or starts the container, it runs `initializeCommand` on the host, for a Git URL only on
    request ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). It
    creates a container with

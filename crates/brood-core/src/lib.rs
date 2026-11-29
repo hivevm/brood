@@ -7,6 +7,7 @@ mod docker;
 mod fake;
 pub mod features;
 pub mod git;
+pub mod ids;
 mod place;
 pub mod workspace;
 

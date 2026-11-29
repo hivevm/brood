@@ -42,6 +42,9 @@ pub const SUBSET: &[&str] = &[
     "forwardPorts",
 ];
 
+/// The properties Brood accepts and names as not acted on (§14).
+pub const NOT_ACTED_ON: &[&str] = &["shutdownAction", "hostRequirements"];
+
 /// The properties for other tools, which Brood ignores (§5).
 pub const IGNORED: &[&str] = &["$schema", "customizations"];
 
@@ -77,6 +80,8 @@ pub struct Definition {
     pub lifecycle: Lifecycle,
     /// The ports served on the host's loopback (API-ports-forwarded-through-tunnel §1).
     pub forward_ports: Vec<u16>,
+    /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14).
+    pub not_acted_on: Vec<String>,
 }
 
 /// Why a Definition could not be read.
@@ -220,7 +225,10 @@ pub fn resolve_from(
     };
     let unsupported: Vec<String> = object
         .keys()
-        .filter(|k| !SUBSET.contains(&k.as_str()) && !IGNORED.contains(&k.as_str()))
+        .filter(|k| {
+            let k = k.as_str();
+            !SUBSET.contains(&k) && !IGNORED.contains(&k) && !NOT_ACTED_ON.contains(&k)
+        })
         .cloned()
         .collect();
     if !unsupported.is_empty() {
@@ -369,6 +377,11 @@ pub fn resolve_from(
         lock: None,
         lifecycle,
         forward_ports,
+        not_acted_on: NOT_ACTED_ON
+            .iter()
+            .filter(|p| object.contains_key(**p))
+            .map(|p| p.to_string())
+            .collect(),
     })
 }
 
