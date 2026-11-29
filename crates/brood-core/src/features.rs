@@ -2,9 +2,10 @@
 //! volume `brood-features`, and installed into a derived image by committing a container of the
 //! base image in which their `install.sh` ran (ARC-features-fetched-and-committed).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use brood_devcontainer::{Definition, Feature, FeatureMetadata, Mount, MountKind, Version};
+
 use sha2::{Digest, Sha256};
 
 use crate::workspace::{KEEP_RUNNING, Phase, Progress};
@@ -26,8 +27,9 @@ pub const FEATURES_LABEL: &str = "brood.features";
 /// Where a helper mounts the volume.
 const MOUNTED_AT: &str = "/features";
 
-/// Where the installing container mounts its Feature, read-only, and where it copies it to.
-const FEATURE_AT: &str = "/brood-feature";
+/// Where the installing container mounts the volume, read-only, and where it copies a Feature
+/// to.
+const FEATURES_AT: &str = "/brood-features";
 const COPY_AT: &str = "/tmp/brood-feature";
 
 /// A Feature with the digest it installs from.
@@ -49,62 +51,181 @@ impl Resolved {
     }
 }
 
-/// The image a Workspace of `definition` starts from: its `image` where it names no Feature,
-/// otherwise the derived image with its Features installed, built where the engine lacks it. The
-/// base image must have been pulled.
+/// What a Workspace of a Definition with Features starts from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Derived {
+    /// The image: the Definition's `image` where it names no Feature, otherwise the derived one.
+    pub image: String,
+    /// The mounts the Features ask for.
+    pub mounts: Vec<Mount>,
+    /// What the Features ask for that Brood accepts and does not apply, one line each.
+    pub not_applied: Vec<String>,
+}
+
+/// The image a Workspace of `definition` starts from, with its Features and their dependencies
+/// installed in their order, built where the engine lacks it. The base image must have been
+/// pulled.
 pub async fn derive<B: Backend>(
     backend: &B,
     definition: &Definition,
     progress: Progress<'_>,
-) -> Result<String, CoreError> {
+) -> Result<Derived, CoreError> {
     if definition.features.is_empty() {
-        return Ok(definition.image.clone());
+        return Ok(Derived {
+            image: definition.image.clone(),
+            mounts: Vec::new(),
+            not_applied: Vec::new(),
+        });
     }
     let base = backend.image(&definition.image).await?.ok_or_else(|| {
         CoreError::Engine(format!("the engine holds no image {}", definition.image))
     })?;
-    let mut resolved = Vec::new();
-    for feature in &definition.features {
+    let refused = |e: brood_devcontainer::DefinitionError| CoreError::Workspace(e.to_string());
+
+    // Each Feature and each dependency once, with its digest and metadata (§2 to §4). The same
+    // digest with the same options is one Feature, however its reference is written; `named`
+    // maps each written reference to the Feature it resolved to.
+    let mut found: Vec<(Resolved, FeatureMetadata)> = Vec::new();
+    let mut named: Vec<(Feature, usize)> = Vec::new();
+    let mut queue: VecDeque<Feature> = definition.features.iter().cloned().collect();
+    while let Some(mut feature) = queue.pop_front() {
+        if named.iter().any(|(f, _)| f.same(&feature)) {
+            continue;
+        }
+        if feature.locked.is_none()
+            && let Some(lock) = &definition.lock
+        {
+            feature.locked =
+                brood_devcontainer::locked_digest(&lock.file, &lock.text, &feature.reference)
+                    .map_err(refused)?;
+        }
         progress(Phase::FetchingFeature(feature.reference.written.clone()));
-        let digest = digest_of(backend, feature).await?;
-        resolved.push(Resolved {
+        let digest = digest_of(backend, &feature).await?;
+        if let Some(at) = found
+            .iter()
+            .position(|(r, _)| r.digest == digest && r.feature.options == feature.options)
+        {
+            named.push((feature, at));
+            continue;
+        }
+        let r = Resolved {
             feature: feature.clone(),
             digest,
+        };
+        let meta = fetch(backend, &r).await?;
+        queue.extend(meta.depends_on.iter().cloned());
+        named.push((feature, found.len()));
+        found.push((r, meta));
+    }
+    // A dependency names the Feature it resolved to, so that the order finds it.
+    for at in 0..found.len() {
+        let depends_on = found[at]
+            .1
+            .depends_on
+            .iter()
+            .map(|dep| {
+                named
+                    .iter()
+                    .find(|(f, _)| f.same(dep))
+                    .map_or_else(|| dep.clone(), |(_, i)| found[*i].0.feature.clone())
+            })
+            .collect();
+        found[at].1.depends_on = depends_on;
+    }
+    let pairs: Vec<(Feature, FeatureMetadata)> = found
+        .iter()
+        .map(|(r, m)| (r.feature.clone(), m.clone()))
+        .collect();
+    let order =
+        brood_devcontainer::install_order(&pairs, &definition.override_order).map_err(refused)?;
+    let mut steps = Vec::new();
+    for i in order {
+        let (r, meta) = &found[i];
+        let variables = brood_devcontainer::option_variables(
+            &r.feature.reference.written,
+            meta,
+            &r.feature.options,
+        )
+        .map_err(refused)?;
+        steps.push(Step {
+            resolved: r.clone(),
+            meta: meta.clone(),
+            variables,
         });
     }
+    let env = merged_env(&base.env, &steps)?;
+    let mut mounts = Vec::new();
+    let mut not_applied = Vec::new();
+    for step in &steps {
+        mounts.extend(step.meta.mounts.iter().cloned());
+        for what in &step.meta.not_applied {
+            not_applied.push(format!(
+                "the Feature {} asks for {what}, which brood does not apply",
+                step.resolved.feature.reference
+            ));
+        }
+    }
+    let (container_user, remote_user) = users(definition, &base);
     let tag = image_tag(
-        &base.id,
-        &resolved
+        &format!("{}\n{container_user}\n{remote_user}", base.id),
+        &steps
             .iter()
-            .map(|r| r.digest.as_str())
+            .map(|s| (s.resolved.digest.as_str(), &s.variables))
             .collect::<Vec<_>>(),
     );
     let image = format!("{REPOSITORY}:{tag}");
     // The image built before for the same base and the same Features (§5).
-    if backend.image(&image).await?.is_some() {
-        return Ok(image);
+    if backend.image(&image).await?.is_none() {
+        let pinned: Vec<String> = steps.iter().map(|s| s.resolved.pinned()).collect();
+        progress(Phase::InstallingFeature(pinned.join(", ")));
+        install(backend, definition, &base, &steps, env, &tag).await?;
     }
-    let mut metadata = Vec::new();
-    for r in &resolved {
-        metadata.push(fetch(backend, r).await?);
-    }
-    for (r, meta) in resolved.iter().zip(&metadata) {
-        progress(Phase::InstallingFeature(r.pinned()));
-        install(backend, definition, &base, r, meta, &tag).await?;
-    }
-    Ok(image)
+    Ok(Derived {
+        image,
+        mounts,
+        not_applied,
+    })
 }
 
-/// The tag of the derived image: the SHA-256 over the base image's id and the digest of each
-/// Feature, in the order installed (§5). Each Feature's options, the empty object until options
-/// join the subset, are part of it.
-pub fn image_tag(base_id: &str, digests: &[&str]) -> String {
+/// The users `install.sh` is told of: the container's, the image's where the Definition names
+/// none, and the remote one, the container's where it names none. Both are part of the tag, so
+/// that an image built for one user serves no other.
+fn users(definition: &Definition, base: &ImageInfo) -> (String, String) {
+    let image_user = if base.user.is_empty() {
+        "root".to_string()
+    } else {
+        base.user.clone()
+    };
+    let container_user = definition.container_user.clone().unwrap_or(image_user);
+    let remote_user = definition
+        .remote_user
+        .clone()
+        .unwrap_or_else(|| container_user.clone());
+    (container_user, remote_user)
+}
+
+/// A Feature to install, with its metadata and the variables of its options.
+#[derive(Clone, Debug)]
+struct Step {
+    resolved: Resolved,
+    meta: FeatureMetadata,
+    variables: BTreeMap<String, String>,
+}
+
+/// The tag of the derived image: the SHA-256 over the base image's id, with the users, and the
+/// digest and option variables of each Feature, in the order installed (§5).
+pub fn image_tag(base_id: &str, features: &[(&str, &BTreeMap<String, String>)]) -> String {
     let mut hash = Sha256::new();
     hash.update(base_id.as_bytes());
-    for digest in digests {
+    for (digest, variables) in features {
         hash.update(b"\n");
         hash.update(digest.as_bytes());
-        hash.update(b"\n{}");
+        hash.update(b"\n");
+        hash.update(
+            serde_json::to_string(variables)
+                .unwrap_or_default()
+                .as_bytes(),
+        );
     }
     hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -142,23 +263,27 @@ async fn digest_of<B: Backend>(backend: &B, feature: &Feature) -> Result<String,
 /// the subfolder.
 const FETCH: &str = r#"set -e
 d="/features/$2"
-trap 'rm -rf "$d.part"' EXIT
-rm -rf "$d.part"
-mkdir -p "$d.part/pulled"
-oras pull -o "$d.part/pulled" -- "$1"
-for f in "$d.part"/pulled/*; do
+# Another helper fetched it meanwhile: it stays as it is.
+if [ -f "$d/devcontainer-feature.json" ]; then exit 0; fi
+# A part folder of this helper's own, so that two fetches of one digest do not meet.
+p="$d.part.$$"
+trap 'rm -rf "$p"' EXIT
+mkdir -p "$p/pulled"
+oras pull -o "$p/pulled" -- "$1"
+for f in "$p"/pulled/*; do
   case "$(head -c 2 "$f" | od -An -tx1 | tr -d ' \n')" in
-    1f8b) tar -xzf "$f" -C "$d.part" ;;
-    *) tar -xf "$f" -C "$d.part" ;;
+    1f8b) tar -xzf "$f" -C "$p" ;;
+    *) tar -xf "$f" -C "$p" ;;
   esac
 done
-rm -rf "$d.part/pulled"
-if [ ! -f "$d.part/devcontainer-feature.json" ]; then
+rm -rf "$p/pulled"
+if [ ! -f "$p/devcontainer-feature.json" ]; then
   echo "the artifact holds no devcontainer-feature.json" >&2
   exit 1
 fi
-rm -rf "$d"
-mv "$d.part" "$d"
+# The first to finish wins; a later one leaves the finished folder alone.
+if [ ! -e "$d" ]; then mv "$p" "$d"; fi
+[ -f "$d/devcontainer-feature.json" ]
 "#;
 
 /// Fetches the Feature into the volume unless its subfolder holds it, and reads its
@@ -252,21 +377,15 @@ fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
-/// The script that runs a Feature's `install.sh` as root from a copy of its own, with its
-/// options and the users the specification passes, and removes the copy (§6).
-fn install_script(
-    container_user: &str,
-    remote_user: &str,
-    options: &BTreeMap<String, String>,
-) -> String {
+/// The script that runs each Feature's `install.sh` as root, in order, from a copy of its own,
+/// with its options and the users the specification passes, and removes the copy (§6). One that
+/// fails ends it, naming the Feature and its status.
+fn install_script(container_user: &str, remote_user: &str, steps: &[Step]) -> String {
     let mut script = format!(
         "set -e\n\
          home() {{ while IFS=: read -r n _ u _ _ h _; do \
          if [ \"$n\" = \"$1\" ] || [ \"$u\" = \"$1\" ]; then echo \"$h\"; return; fi; \
          done < /etc/passwd; }}\n\
-         rm -rf {COPY_AT}\n\
-         cp -R {FEATURE_AT} {COPY_AT}\n\
-         cd {COPY_AT}\n\
          export _CONTAINER_USER={} _REMOTE_USER={}\n\
          _CONTAINER_USER_HOME=\"$(home \"$_CONTAINER_USER\")\"\n\
          _REMOTE_USER_HOME=\"$(home \"$_REMOTE_USER\")\"\n\
@@ -274,12 +393,26 @@ fn install_script(
         quoted(container_user),
         quoted(remote_user)
     );
-    for (name, value) in options {
-        script.push_str(&format!("export {name}={}\n", quoted(value)));
+    for step in steps {
+        let pinned = step.resolved.pinned();
+        script.push_str(&format!(
+            "rm -rf {COPY_AT}\ncp -R {FEATURES_AT}/{} {COPY_AT}\ncd {COPY_AT}\n\
+             echo {}\nset +e\n(\n",
+            step.resolved.hex(),
+            quoted(&format!("brood: installing the Feature {pinned}"))
+        ));
+        for (name, value) in &step.variables {
+            script.push_str(&format!("export {name}={}\n", quoted(value)));
+        }
+        script.push_str(&format!(
+            "chmod +x ./install.sh && ./install.sh\n)\nstatus=$?\nset -e\n\
+             if [ \"$status\" -ne 0 ]; then echo {} \"$status\" >&2; exit \"$status\"; fi\n\
+             cd /\nrm -rf {COPY_AT}\n",
+            quoted(&format!(
+                "brood: the install.sh of the Feature {pinned} ended with"
+            ))
+        ));
     }
-    script.push_str(&format!(
-        "chmod +x ./install.sh\n./install.sh\ncd /\nrm -rf {COPY_AT}\n"
-    ));
     script
 }
 
@@ -325,62 +458,52 @@ fn substituted(value: &str, env: &[String]) -> Result<String, String> {
     Ok(out)
 }
 
-/// The environment of the derived image: the base image's, with the Feature's `containerEnv`
-/// added, its variables substituted from the base image's, a variable of the same name replaced
-/// (§7).
-fn merged_env(
-    base: &[String],
-    added: &BTreeMap<String, String>,
-) -> Result<Vec<String>, (String, String)> {
-    let mut values = Vec::new();
-    for (name, value) in added {
-        let value = substituted(value, base).map_err(|why| (name.clone(), why))?;
-        values.push(format!("{name}={value}"));
+/// The environment of the derived image: the base image's, with each Feature's
+/// `containerEnv` added in the order installed, its variables substituted from the environment
+/// so far, a variable of the same name replaced (§7).
+fn merged_env(base: &[String], steps: &[Step]) -> Result<Vec<String>, CoreError> {
+    let mut env: Vec<String> = base.to_vec();
+    for step in steps {
+        for (name, value) in &step.meta.container_env {
+            if name.is_empty() || name.contains(['=', '\0']) {
+                return Err(CoreError::Workspace(format!(
+                    "the Feature {}: containerEnv: '{name}' is no variable name brood can set",
+                    step.resolved.feature.reference
+                )));
+            }
+            let value = substituted(value, &env).map_err(|why| {
+                CoreError::Workspace(format!(
+                    "the Feature {}: containerEnv: {name}: {why}",
+                    step.resolved.feature.reference
+                ))
+            })?;
+            env.retain(|pair| pair.split_once('=').map_or(pair.as_str(), |(n, _)| n) != name);
+            env.push(format!("{name}={value}"));
+        }
     }
-    let mut env: Vec<String> = base
-        .iter()
-        .filter(|pair| {
-            let name = pair.split_once('=').map_or(pair.as_str(), |(n, _)| n);
-            !added.contains_key(name)
-        })
-        .cloned()
-        .collect();
-    env.extend(values);
     Ok(env)
 }
 
-/// Installs one Feature into a container of the base image, commits it to the tag, and removes
-/// it; an `install.sh` that fails writes no tag (§6 to §8).
+/// Installs the Features into one container of the base image, commits it to the tag, and
+/// removes it; an `install.sh` that fails writes no tag (§6 to §8).
 async fn install<B: Backend>(
     backend: &B,
     definition: &Definition,
     base: &ImageInfo,
-    r: &Resolved,
-    meta: &FeatureMetadata,
+    steps: &[Step],
+    env: Vec<String>,
     tag: &str,
 ) -> Result<(), CoreError> {
-    for name in meta.container_env.keys() {
-        if name.is_empty() || name.contains(['=', '\0']) {
-            return Err(CoreError::Workspace(format!(
-                "the Feature {}: containerEnv: '{name}' is no variable name brood can set",
-                r.feature.reference
-            )));
-        }
-    }
-    let env = merged_env(&base.env, &meta.container_env).map_err(|(name, why)| {
-        CoreError::Workspace(format!(
-            "the Feature {}: containerEnv: {name}: {why}",
-            r.feature.reference
-        ))
-    })?;
-    let label = serde_json::Value::from(vec![r.pinned()]).to_string();
+    let pinned: Vec<String> = steps.iter().map(|s| s.resolved.pinned()).collect();
+    let label = serde_json::Value::from(pinned).to_string();
     let mut labels = base.labels.clone();
     labels.insert(FEATURES_LABEL.to_string(), label.clone());
     let container = backend
         .create(ContainerSpec {
             image: definition.image.clone(),
             labels: HashMap::from([(FEATURES_LABEL.to_string(), label)]),
-            // The whole environment, so that `install.sh` runs with what the image will carry.
+            // The whole environment, so that each `install.sh` runs with what the image will
+            // carry.
             env: env.clone(),
             // The image's own user, so that the commit keeps it; the install runs as root.
             user: None,
@@ -394,31 +517,21 @@ async fn install<B: Backend>(
             mounts: vec![Mount {
                 kind: MountKind::Volume,
                 source: Some(VOLUME.into()),
-                target: FEATURE_AT.into(),
+                target: FEATURES_AT.into(),
                 read_only: true,
-                subpath: Some(r.hex().to_string()),
+                subpath: None,
             }],
         })
         .await?;
     let built = async {
         backend.start(&container).await?;
-        let image_user = if base.user.is_empty() {
-            "root".to_string()
-        } else {
-            base.user.clone()
-        };
-        let container_user = definition.container_user.clone().unwrap_or(image_user);
-        let remote_user = definition
-            .remote_user
-            .clone()
-            .unwrap_or_else(|| container_user.clone());
-        let script = install_script(&container_user, &remote_user, &meta.options);
+        let (container_user, remote_user) = users(definition, base);
+        let script = install_script(&container_user, &remote_user, steps);
         let command = vec!["/bin/sh".into(), "-c".into(), script];
         let (code, output) = backend.run(&container, command, Some("0".into())).await?;
         if code != 0 {
             return Err(CoreError::Workspace(format!(
-                "the install.sh of the Feature {} ended with {code}:\n{}",
-                r.pinned(),
+                "installing the Features failed with {code}:\n{}",
                 output.trim_end()
             )));
         }
@@ -449,6 +562,10 @@ mod tests {
     const DIGEST: &str = "sha256:13b301a039ce9e0bb07d45ea0c106c946cfff01c3b9844bbec6b0c7bacba8de3";
     const OTHER: &str = "sha256:bd7ab48a832228f633239277552c30b353867fef2e5b037e064b4e64f0b843f2";
 
+    fn hex(digest: &str) -> &str {
+        digest.trim_start_matches("sha256:")
+    }
+
     fn metadata_archive(text: &str) -> Vec<u8> {
         let mut builder = tar::Builder::new(Vec::new());
         let mut header = tar::Header::new_gnu();
@@ -460,23 +577,34 @@ mod tests {
         builder.into_inner().unwrap()
     }
 
-    fn definition(locked: Option<&str>) -> Definition {
+    /// A Definition of `debian` with the Features `features`, a JSON object.
+    fn definition_of(features: &str) -> Definition {
         let source = std::env::temp_dir().join("brood-features-unit");
-        let mut d = brood_devcontainer::resolve(
+        brood_devcontainer::resolve(
             &source,
             &source.join(".devcontainer/devcontainer.json"),
-            &format!(
-                r#"{{ "image": "debian", "remoteUser": "dev", "features": {{ "{GH}": {{}} }} }}"#
-            ),
+            &format!(r#"{{ "image": "debian", "remoteUser": "dev", "features": {features} }}"#),
             &|_| None,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    fn definition(locked: Option<&str>) -> Definition {
+        let mut d = definition_of(&format!(r#"{{ "{GH}": {{}} }}"#));
         d.features[0].locked = locked.map(String::from);
         d
     }
 
-    /// A fake that holds the base image, resolves the tag to `DIGEST`, and whose volume holds
-    /// the Feature once `fetched` is true.
+    /// Puts the metadata `text` of the Feature with `digest` into the fake's volume.
+    fn hold(backend: &FakeBackend, digest: &str, text: &str) {
+        backend.files.lock().unwrap().insert(
+            format!("/features/{}/devcontainer-feature.json", hex(digest)),
+            metadata_archive(text),
+        );
+    }
+
+    /// A fake that holds the base image, resolves every tag to `DIGEST`, and whose volume holds
+    /// the GitHub CLI Feature once `fetched` is true.
     fn engine(fetched: bool) -> FakeBackend {
         let backend = FakeBackend {
             log: format!("{DIGEST}\n"),
@@ -492,58 +620,67 @@ mod tests {
             },
         );
         if fetched {
-            let hex = DIGEST.trim_start_matches("sha256:");
-            backend.files.lock().unwrap().insert(
-                format!("/features/{hex}/devcontainer-feature.json"),
-                metadata_archive(
-                    r#"{ "id": "github-cli", "options": { "version": { "default": "latest" } },
-                         "containerEnv": { "GH_PAGER": "cat" } }"#,
-                ),
+            hold(
+                &backend,
+                DIGEST,
+                r#"{ "id": "github-cli", "options": { "version": { "default": "latest" } },
+                     "containerEnv": { "GH_PAGER": "cat" } }"#,
             );
         }
         backend
     }
 
+    fn no_options() -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+
+    /// The script the installing container ran.
+    fn script(backend: &FakeBackend) -> String {
+        let runs = backend.runs.lock().unwrap();
+        let (command, user, _) = runs.last().unwrap();
+        assert_eq!(user.as_deref(), Some("0"));
+        command.last().unwrap().clone()
+    }
+
     #[test]
-    fn the_tag_hashes_the_base_and_the_digests() {
-        let tag = image_tag("sha256:base", &[DIGEST]);
+    fn the_tag_hashes_the_base_the_digests_and_the_options() {
+        let none = no_options();
+        let some = BTreeMap::from([("VERSION".to_string(), "2".to_string())]);
+        let tag = image_tag("sha256:base", &[(DIGEST, &none)]);
         assert_eq!(tag.len(), 64);
-        assert_eq!(tag, image_tag("sha256:base", &[DIGEST]));
-        assert_ne!(tag, image_tag("sha256:other", &[DIGEST]));
-        assert_ne!(tag, image_tag("sha256:base", &[OTHER]));
+        assert_eq!(tag, image_tag("sha256:base", &[(DIGEST, &none)]));
+        assert_ne!(tag, image_tag("sha256:other", &[(DIGEST, &none)]));
+        assert_ne!(tag, image_tag("sha256:base", &[(OTHER, &none)]));
+        assert_ne!(tag, image_tag("sha256:base", &[(DIGEST, &some)]));
     }
 
     #[tokio::test]
     async fn a_feature_is_resolved_installed_as_root_and_committed_to_its_tag() {
         let backend = engine(true);
-        let image = derive(&backend, &definition(None), &|_| {}).await.unwrap();
-        let tag = image_tag("sha256:base", &[DIGEST]);
-        assert_eq!(image, format!("brood-features:{tag}"));
+        let derived = derive(&backend, &definition(None), &|_| {}).await.unwrap();
+        let variables = BTreeMap::from([("VERSION".to_string(), "latest".to_string())]);
+        let tag = image_tag("sha256:base\nroot\ndev", &[(DIGEST, &variables)]);
+        assert_eq!(derived.image, format!("brood-features:{tag}"));
 
         let created = backend.created.lock().unwrap();
         // The helper resolved the tag, as root, with the volume mounted.
         assert_eq!(created[0].image, HELPER_IMAGE);
         assert_eq!(created[0].entrypoint, ["/bin/oras", "resolve", "--", GH]);
         assert_eq!(created[0].user.as_deref(), Some("0"));
-        // The installing container is the base image's, with the Feature mounted read-only.
+        // The installing container is the base image's, with the volume mounted read-only.
         let installing = created.last().unwrap();
         assert_eq!(installing.image, "debian");
         assert_eq!(installing.user, None);
         assert_eq!(installing.env, ["PATH=/usr/bin", "GH_PAGER=cat"]);
         let mount = &installing.mounts[0];
-        assert_eq!(mount.target, FEATURE_AT);
+        assert_eq!(mount.target, FEATURES_AT);
         assert!(mount.read_only);
-        assert_eq!(
-            mount.subpath.as_deref(),
-            Some(DIGEST.trim_start_matches("sha256:"))
-        );
+        drop(created);
 
-        let runs = backend.runs.lock().unwrap();
-        let (command, user, _) = runs.last().unwrap();
-        assert_eq!(user.as_deref(), Some("0"));
-        let script = command.last().unwrap();
+        let script = script(&backend);
         for part in [
             "export _CONTAINER_USER='root' _REMOTE_USER='dev'",
+            &format!("cp -R /brood-features/{} /tmp/brood-feature", hex(DIGEST)),
             "export VERSION='latest'",
             "./install.sh",
         ] {
@@ -556,7 +693,7 @@ mod tests {
             commit.ends_with(&format!(" brood-features:{tag}")),
             "{commit}"
         );
-        let committed = backend.images.lock().unwrap()[&image].clone();
+        let committed = backend.images.lock().unwrap()[&derived.image].clone();
         assert_eq!(committed.cmd, ["bash"]);
         assert_eq!(committed.env, ["PATH=/usr/bin", "GH_PAGER=cat"]);
         assert_eq!(
@@ -566,16 +703,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_image_built_before_is_used_without_fetching_or_installing() {
+    async fn another_remote_user_builds_another_image() {
+        let backend = engine(true);
+        let first = derive(&backend, &definition(None), &|_| {}).await.unwrap();
+        let mut other = definition(None);
+        other.remote_user = Some("someone".into());
+        let second = derive(&backend, &other, &|_| {}).await.unwrap();
+        assert_ne!(first.image, second.image);
+        assert!(script(&backend).contains("_REMOTE_USER='someone'"));
+    }
+
+    #[tokio::test]
+    async fn an_image_built_before_is_used_without_installing() {
         let backend = engine(true);
         derive(&backend, &definition(None), &|_| {}).await.unwrap();
         let before = backend.created.lock().unwrap().len();
-        let image = derive(&backend, &definition(None), &|_| {}).await.unwrap();
-        assert!(image.starts_with("brood-features:"));
-        let created = backend.created.lock().unwrap();
-        // Only the resolve of the tag ran again.
-        assert_eq!(created.len(), before + 1);
-        assert_eq!(created.last().unwrap().entrypoint[1], "resolve");
+        let derived = derive(&backend, &definition(None), &|_| {}).await.unwrap();
+        assert!(derived.image.starts_with("brood-features:"));
+        // No fetch helper ran the second time: the volume held the Feature.
+        assert!(
+            backend.created.lock().unwrap()[before..].iter().all(|c| c
+                .entrypoint
+                .first()
+                .map(String::as_str)
+                != Some("/bin/sh"))
+        );
         let commits = backend
             .calls
             .lock()
@@ -584,19 +736,16 @@ mod tests {
             .filter(|c| c.starts_with("commit"))
             .count();
         assert_eq!(commits, 1);
+        assert_eq!(backend.runs.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
     async fn a_locked_digest_is_installed_without_resolving_the_tag() {
         let mut backend = engine(true);
         backend.log = format!("{OTHER}\n");
-        let image = derive(&backend, &definition(Some(DIGEST)), &|_| {})
+        derive(&backend, &definition(Some(DIGEST)), &|_| {})
             .await
             .unwrap();
-        assert_eq!(
-            image,
-            format!("brood-features:{}", image_tag("sha256:base", &[DIGEST]))
-        );
         assert!(
             backend
                 .created
@@ -605,6 +754,7 @@ mod tests {
                 .iter()
                 .all(|c| c.entrypoint.get(1).map(String::as_str) != Some("resolve"))
         );
+        assert!(script(&backend).contains(hex(DIGEST)));
     }
 
     #[tokio::test]
@@ -621,12 +771,11 @@ mod tests {
             .iter()
             .find(|c| c.entrypoint.first().map(String::as_str) == Some("/bin/sh"))
             .unwrap();
-        let hex = DIGEST.trim_start_matches("sha256:");
         assert_eq!(
             fetch.entrypoint[4..],
             [
                 format!("ghcr.io/devcontainers/features/github-cli@{DIGEST}"),
-                hex.to_string()
+                hex(DIGEST).to_string()
             ]
         );
     }
@@ -634,11 +783,7 @@ mod tests {
     #[tokio::test]
     async fn a_feature_property_brood_does_not_interpret_refuses_before_any_install() {
         let backend = engine(false);
-        let hex = DIGEST.trim_start_matches("sha256:");
-        backend.files.lock().unwrap().insert(
-            format!("/features/{hex}/devcontainer-feature.json"),
-            metadata_archive(r#"{ "id": "x", "privileged": true }"#),
-        );
+        hold(&backend, DIGEST, r#"{ "id": "x", "privileged": true }"#);
         let error = derive(&backend, &definition(Some(DIGEST)), &|_| {})
             .await
             .unwrap_err()
@@ -663,7 +808,8 @@ mod tests {
         backend.run_answers.lock().unwrap().push((
             "./install.sh".into(),
             1,
-            "E: Unable to locate package gh".into(),
+            "E: Unable to locate package gh\nbrood: the install.sh of the Feature x ended with 1"
+                .into(),
         ));
         let error = derive(&backend, &definition(None), &|_| {})
             .await
@@ -690,28 +836,116 @@ mod tests {
         let backend = engine(true);
         let mut d = definition(None);
         d.features.clear();
-        assert_eq!(derive(&backend, &d, &|_| {}).await.unwrap(), "debian");
+        let derived = derive(&backend, &d, &|_| {}).await.unwrap();
+        assert_eq!(derived.image, "debian");
         assert!(backend.created.lock().unwrap().is_empty());
     }
 
-    #[test]
-    fn container_env_is_substituted_from_the_base_image_as_env_does() {
-        let base = ["PATH=/usr/bin:/bin".to_string(), "HOME=/root".to_string()];
-        let added = BTreeMap::from([
-            ("PATH".to_string(), "/opt/node/bin:${PATH}".to_string()),
-            ("CACHE".to_string(), "$HOME/.cache:${MISSING}$".to_string()),
-        ]);
-        assert_eq!(
-            merged_env(&base, &added).unwrap(),
-            [
-                "HOME=/root",
-                "CACHE=/root/.cache:$",
-                "PATH=/opt/node/bin:/usr/bin:/bin"
-            ]
+    #[tokio::test]
+    async fn a_dependency_is_fetched_and_installed_first_with_its_options_and_its_lock() {
+        let base = "ghcr.io/x/base:1";
+        let mut d = definition_of(&format!(r#"{{ "{GH}": {{ "version": "2.40.0" }} }}"#));
+        d.features[0].locked = Some(DIGEST.into());
+        // The lockfile pins the dependency to OTHER; no tag is resolved at all.
+        let text = format!(
+            r#"{{ "features": {{ "{base}": {{ "resolved": "ghcr.io/x/base@{OTHER}" }} }} }}"#
         );
-        let modifier = BTreeMap::from([("X".to_string(), "${PATH:-/bin}".to_string())]);
-        let (name, why) = merged_env(&base, &modifier).unwrap_err();
-        assert_eq!(name, "X");
+        d.lock = Some(brood_devcontainer::Lock {
+            file: "/s/.devcontainer/devcontainer-lock.json".into(),
+            text,
+        });
+        let backend = engine(false);
+        hold(
+            &backend,
+            DIGEST,
+            &format!(
+                r#"{{ "id": "github-cli", "dependsOn": {{ "{base}": {{ "flag": true }} }},
+                     "options": {{ "version": {{ "default": "latest" }} }},
+                     "containerEnv": {{ "PATH": "/opt/gh:${{PATH}}" }},
+                     "capAdd": ["SYS_PTRACE"] }}"#
+            ),
+        );
+        hold(
+            &backend,
+            OTHER,
+            r#"{ "id": "base", "containerEnv": { "PATH": "/opt/base:$PATH" },
+                 "mounts": [ "type=volume,source=cache,target=/cache" ] }"#,
+        );
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            phases
+                .lock()
+                .unwrap()
+                .push(format!("{} {}", p.key(), p.detail().unwrap_or("")))
+        };
+        let derived = derive(&backend, &d, &progress).await.unwrap();
+
+        let script = script(&backend);
+        let base_at = script
+            .find(&format!("/brood-features/{}", hex(OTHER)))
+            .unwrap();
+        let gh_at = script
+            .find(&format!("/brood-features/{}", hex(DIGEST)))
+            .unwrap();
+        assert!(base_at < gh_at, "{script}");
+        assert!(script.contains("export FLAG='true'"), "{script}");
+        assert!(script.contains("export VERSION='2.40.0'"), "{script}");
+        assert!(
+            backend
+                .created
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| c.entrypoint.get(1).map(String::as_str) != Some("resolve"))
+        );
+        let committed = backend.images.lock().unwrap()[&derived.image].clone();
+        assert_eq!(
+            committed.env,
+            ["GH_PAGER=less", "PATH=/opt/gh:/opt/base:/usr/bin"]
+        );
+        assert_eq!(derived.mounts[0].target, "/cache");
+        assert_eq!(derived.not_applied.len(), 1);
+        assert!(derived.not_applied[0].contains("capAdd SYS_PTRACE"));
+        let phases = phases.lock().unwrap();
+        assert_eq!(phases.len(), 3, "{phases:?}");
+        assert!(phases[2].starts_with("installing-feature ghcr.io/x/base@"));
+    }
+
+    #[tokio::test]
+    async fn a_dependency_written_otherwise_but_of_the_same_digest_installs_once() {
+        // Every tag resolves to DIGEST, so the untagged dependency is the GitHub CLI Feature the
+        // definition names; the other Feature is pinned to OTHER.
+        let mut d = definition_of(&format!(r#"{{ "{GH}": {{}}, "ghcr.io/x/b:1": {{}} }}"#));
+        for f in &mut d.features {
+            if f.reference.written != GH {
+                f.locked = Some(OTHER.into());
+            }
+        }
+        let backend = engine(true);
+        hold(
+            &backend,
+            OTHER,
+            r#"{ "id": "b", "dependsOn": { "ghcr.io/devcontainers/features/github-cli": {} } }"#,
+        );
+        derive(&backend, &d, &|_| {}).await.unwrap();
+        let script = script(&backend);
+        assert_eq!(
+            script.matches("brood: installing the Feature").count(),
+            2,
+            "{script}"
+        );
+        let gh_at = script.find(hex(DIGEST)).unwrap();
+        let b_at = script.find(hex(OTHER)).unwrap();
+        assert!(gh_at < b_at, "{script}");
+    }
+
+    #[test]
+    fn a_containerenv_modifier_is_refused_by_feature_and_variable() {
+        assert_eq!(
+            substituted("$HOME/.cache:${MISSING}$", &["HOME=/root".to_string()]).unwrap(),
+            "/root/.cache:$"
+        );
+        let why = substituted("${PATH:-/bin}", &[]).unwrap_err();
         assert!(why.contains("${PATH:-/bin}"), "{why}");
     }
 

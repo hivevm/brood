@@ -2,6 +2,7 @@
 //! the Handshake (API-grpc-over-exec-tunnel §4, §5).
 
 pub mod claude;
+pub mod forward;
 
 use std::fmt;
 use std::future::Future;
@@ -95,6 +96,15 @@ impl Session {
             });
         }
         Ok(Self { client, hello })
+    }
+
+    /// A second handle on the same connection, for a call that runs beside the others, such as a
+    /// forwarded connection.
+    pub fn clone_handle(&self) -> Session {
+        Session {
+            client: self.client.clone(),
+            hello: self.hello.clone(),
+        }
     }
 
     /// What the server reported in the Handshake.

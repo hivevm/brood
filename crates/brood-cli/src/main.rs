@@ -34,6 +34,9 @@ enum Command {
         /// Install no Claude Code where the Workspace lacks it.
         #[arg(long)]
         no_claude: bool,
+        /// Run the initializeCommand of a Git URL's definition on this host; read it first.
+        #[arg(long)]
+        allow_host_command: bool,
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
@@ -52,6 +55,13 @@ enum Command {
     /// Place the Brood Server into a running container and print what its Handshake reports.
     Ping {
         /// The name or id of a running container; the current Workspace's where none is given.
+        container: Option<String>,
+    },
+    /// Serve the Workspace's forwardPorts on 127.0.0.1 of this host, each carried through the
+    /// Exec Tunnel, until stopped or until the Workspace stops.
+    Forward {
+        /// The Workspace's name, or a running container's name or id; the current Workspace's
+        /// where none is given.
         container: Option<String>,
     },
     /// Run a command in the container without a terminal: its output on brood's own streams,
@@ -90,11 +100,13 @@ async fn main() -> ExitCode {
             source,
             into,
             no_claude,
-        } => up(&source, into.as_deref(), !no_claude).await,
+            allow_host_command,
+        } => up(&source, into.as_deref(), !no_claude, allow_host_command).await,
         Command::Ls => ls().await,
         Command::Serve { port } => serve(port).await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Ping { container } => ping(container.as_deref()).await,
+        Command::Forward { container } => forward(container.as_deref()).await,
         Command::Claude {
             container,
             prompt,
@@ -144,7 +156,12 @@ async fn main() -> ExitCode {
 
 type Done = Result<(), Box<dyn std::error::Error>>;
 
-async fn up(source: &str, into: Option<&std::path::Path>, with_claude: bool) -> Done {
+async fn up(
+    source: &str,
+    into: Option<&std::path::Path>,
+    with_claude: bool,
+    allow_host_command: bool,
+) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     // The checks that need no engine come first, so that a refused definition starts nothing.
     let checked = if brood_core::git::is_url(source) {
@@ -155,15 +172,26 @@ async fn up(source: &str, into: Option<&std::path::Path>, with_claude: bool) -> 
         Some(workspace::plan(std::path::Path::new(source), &env)?)
     };
     let backend = DockerBackend::connect()?;
-    let progress = |phase: workspace::Phase| match phase.detail() {
-        Some(detail) => eprintln!("brood: {} {detail}", phase.key()),
-        None => eprintln!("brood: {}", phase.key()),
+    let progress = |phase: workspace::Phase| match (&phase, phase.detail()) {
+        // A command's output goes out as it came.
+        (workspace::Phase::Output(text), _) => eprint!("{text}"),
+        (_, Some(detail)) => eprintln!("brood: {} {detail}", phase.key()),
+        (_, None) => eprintln!("brood: {}", phase.key()),
     };
     let up = match checked {
         Some(plan) => workspace::up_with(&backend, plan, &progress).await?,
         None => {
             let host_user = brood_core::git::host_user();
-            workspace::start(&backend, source, into, &host_user, &env, &progress).await?
+            workspace::start(
+                &backend,
+                source,
+                into,
+                &host_user,
+                &env,
+                allow_host_command,
+                &progress,
+            )
+            .await?
         }
     };
     let tunnel = open_tunnel(&backend, &up.container, &server_dir()?).await?;
@@ -179,6 +207,13 @@ async fn up(source: &str, into: Option<&std::path::Path>, with_claude: bool) -> 
             state => state.key().to_string(),
         }
     };
+    // The lifecycle commands, after the server is placed and Claude Code installed
+    // (SEC-lifecycle-and-host-commands §6).
+    brood_api::lifecycle::run(&mut session, &up.create_commands, &up.folder, &progress).await?;
+    if !up.create_commands.is_empty() {
+        workspace::mark_created(&backend, &up.container).await?;
+    }
+    brood_api::lifecycle::run(&mut session, &up.start_commands, &up.folder, &progress).await?;
     let hello = session.hello();
     println!("workspace: {}", up.name);
     println!("source:    {}", up.source);
@@ -229,6 +264,61 @@ async fn serve(port: u16) -> Done {
     )
     .await?;
     Ok(())
+}
+
+/// Holds the forwards of a Workspace in the foreground (API-ports-forwarded-through-tunnel §6).
+async fn forward(given: Option<&str>) -> Done {
+    let backend = DockerBackend::connect()?;
+    // A Workspace's name first, as `brood forward [<name>]` takes it; otherwise a container.
+    let container = match given {
+        Some(name) => match workspace::find(&backend, name).await {
+            Ok(found) => found.container,
+            Err(_) => name.to_string(),
+        },
+        None => target(&backend, None).await?,
+    };
+    let ports = backend.inspect(&container).await?.forward_ports;
+    if ports.is_empty() {
+        return Err(
+            "the Workspace forwards no port: its definition lists none in forwardPorts".into(),
+        );
+    }
+    let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
+    let mut session = Session::connect(tunnel).await?;
+    // Every port opens before any is served: a taken one ends the command, naming it (§5).
+    let mut listeners = Vec::new();
+    for port in &ports {
+        listeners.push((*port, brood_client::forward::listen(*port).await?));
+    }
+    for port in &ports {
+        println!("forwarding http://127.0.0.1:{port} to port {port} in the Workspace");
+    }
+    println!("brood forward: stop with Ctrl-C");
+    let serving = futures_util::future::join_all(listeners.into_iter().map(|(port, listener)| {
+        let session = session.clone_handle();
+        async move {
+            let failed = |e: String| eprintln!("brood forward: {e}");
+            brood_client::forward::serve(&session, listener, port, failed).await
+        }
+    }));
+    // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§7).
+    let watching = async {
+        let mut sequence = 0;
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            sequence += 1;
+            if session.ping(sequence).await.is_err() {
+                return;
+            }
+        }
+    };
+    tokio::select! {
+        _ = serving => Err("brood forward: a port stopped listening".into()),
+        () = watching => {
+            println!("brood forward: the Workspace stopped; its ports are closed");
+            Ok(())
+        }
+    }
 }
 
 async fn use_workspace(name: &str) -> Done {

@@ -7,14 +7,32 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::DefinitionError;
+use crate::{DefinitionError, Mount};
 
-/// A Feature the Definition names, with the digest its lockfile pins, where it pins one.
+/// A Feature the Definition names or a Feature depends on, with its options and the digest its
+/// lockfile pins, where it pins one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Feature {
     pub reference: FeatureRef,
+    /// The options by their ids, booleans as `true` and `false` (§8).
+    pub options: BTreeMap<String, String>,
     /// `sha256:<hex>` from `devcontainer-lock.json` (§10).
     pub locked: Option<String>,
+}
+
+impl Feature {
+    /// Whether `other` is the same Feature: the same reference with the same options (§12).
+    pub fn same(&self, other: &Feature) -> bool {
+        self.reference.written.to_lowercase() == other.reference.written.to_lowercase()
+            && self.options == other.options
+    }
+}
+
+/// A lockfile as read: where it lies, and its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lock {
+    pub file: PathBuf,
+    pub text: String,
 }
 
 /// An OCI reference to a Feature: `<registry>/<path>` with a tag or a digest (§9).
@@ -36,6 +54,12 @@ pub enum Version {
 }
 
 impl FeatureRef {
+    /// The repository in lower case, by which `installsAfter` and `overrideFeatureInstallOrder`
+    /// match a Feature (§13).
+    pub fn key(&self) -> String {
+        self.repository.to_lowercase()
+    }
+
     /// Parses `text`, refusing a local Feature, a tarball URL, or anything else that is no OCI
     /// reference, by name.
     pub fn parse(text: &str) -> Result<Self, DefinitionError> {
@@ -135,40 +159,86 @@ fn feature_error(reference: &str, message: &str) -> DefinitionError {
     }
 }
 
-/// The Features of the property `features`: one at most, with empty options (§8).
-pub(crate) fn parse_features(value: Option<&Value>) -> Result<Vec<FeatureRef>, DefinitionError> {
+/// The options of a Feature: an object of strings and booleans, or a string, the option
+/// `version` (§8).
+fn parse_options(
+    reference: &str,
+    value: &Value,
+) -> Result<BTreeMap<String, String>, DefinitionError> {
+    let mut options = BTreeMap::new();
+    match value {
+        Value::String(version) => {
+            options.insert("version".to_string(), version.clone());
+        }
+        Value::Object(map) => {
+            for (name, value) in map {
+                let text = match value {
+                    Value::String(s) => s.clone(),
+                    Value::Bool(b) => b.to_string(),
+                    _ => {
+                        return Err(feature_error(
+                            reference,
+                            &format!("the option '{name}' is neither a string nor a boolean"),
+                        ));
+                    }
+                };
+                options.insert(name.clone(), text);
+            }
+        }
+        _ => {
+            return Err(feature_error(
+                reference,
+                "its options are neither an object nor a string",
+            ));
+        }
+    }
+    Ok(options)
+}
+
+/// The Features of an object that maps a reference to its options, as `features` and
+/// `dependsOn` are (§8, §12).
+fn features_of(map: &Map<String, Value>) -> Result<Vec<Feature>, DefinitionError> {
+    let mut features = Vec::new();
+    for (reference, options) in map {
+        features.push(Feature {
+            reference: FeatureRef::parse(reference)?,
+            options: parse_options(reference, options)?,
+            locked: None,
+        });
+    }
+    Ok(features)
+}
+
+/// The Features of the property `features` (§8).
+pub(crate) fn parse_features(value: Option<&Value>) -> Result<Vec<Feature>, DefinitionError> {
+    match value {
+        None => Ok(Vec::new()),
+        Some(Value::Object(map)) => features_of(map),
+        Some(_) => Err(DefinitionError::Invalid {
+            property: "features".into(),
+            message: "is no object".into(),
+        }),
+    }
+}
+
+/// The property `overrideFeatureInstallOrder`: references, matched by their repository (§13).
+pub(crate) fn parse_override(value: Option<&Value>) -> Result<Vec<String>, DefinitionError> {
+    let invalid = |message: &str| DefinitionError::Invalid {
+        property: "overrideFeatureInstallOrder".into(),
+        message: message.into(),
+    };
     let Some(value) = value else {
         return Ok(Vec::new());
     };
-    let Value::Object(map) = value else {
-        return Err(DefinitionError::Invalid {
-            property: "features".into(),
-            message: "is no object".into(),
-        });
-    };
-    if map.len() > 1 {
-        let names: Vec<&str> = map.keys().map(String::as_str).collect();
-        return Err(DefinitionError::Invalid {
-            property: "features".into(),
-            message: format!(
-                "names {}; brood installs one Feature yet, since the order of several is not \
-                 interpreted",
-                names.join(", ")
-            ),
-        });
-    }
-    let mut features = Vec::new();
-    for (reference, options) in map {
-        let feature = FeatureRef::parse(reference)?;
-        if !matches!(options, Value::Object(o) if o.is_empty()) {
-            return Err(feature_error(
-                reference,
-                "has options, which brood does not interpret yet; write {} for its defaults",
-            ));
-        }
-        features.push(feature);
-    }
-    Ok(features)
+    let list = value.as_array().ok_or_else(|| invalid("is no array"))?;
+    list.iter()
+        .map(|entry| {
+            let text = entry
+                .as_str()
+                .ok_or_else(|| invalid("an entry is no string"))?;
+            Ok(FeatureRef::parse(text)?.key())
+        })
+        .collect()
 }
 
 /// Where the lockfile of the Definition at `file` lies: `.devcontainer-lock.json` beside a
@@ -232,10 +302,26 @@ pub struct FeatureMetadata {
     /// The defaults of its options, by the name of the variable `install.sh` reads.
     pub options: BTreeMap<String, String>,
     pub container_env: BTreeMap<String, String>,
+    /// The mounts the Workspace's container gets.
+    pub mounts: Vec<Mount>,
+    /// The Features it depends on, with their options (§12).
+    pub depends_on: Vec<Feature>,
+    /// The repositories, in lower case, it installs after where they are present (§13).
+    pub installs_after: Vec<String>,
+    /// What it asks for that Brood accepts and does not apply, such as `capAdd SYS_PTRACE`.
+    pub not_applied: Vec<String>,
 }
 
-/// The properties of a Feature Brood interprets, and those it ignores (§11).
-const FEATURE_INTERPRETED: &[&str] = &["id", "options", "containerEnv", "installsAfter"];
+/// The properties of a Feature Brood interprets, accepts without applying, and ignores (§11).
+const FEATURE_INTERPRETED: &[&str] = &[
+    "id",
+    "options",
+    "containerEnv",
+    "mounts",
+    "dependsOn",
+    "installsAfter",
+];
+const FEATURE_NOT_APPLIED: &[&str] = &["capAdd", "securityOpt"];
 const FEATURE_IGNORED: &[&str] = &[
     "version",
     "name",
@@ -264,7 +350,10 @@ pub fn parse_metadata(reference: &str, text: &str) -> Result<FeatureMetadata, De
     let unsupported: Vec<String> = object
         .keys()
         .filter(|k| {
-            !FEATURE_INTERPRETED.contains(&k.as_str()) && !FEATURE_IGNORED.contains(&k.as_str())
+            let k = k.as_str();
+            !FEATURE_INTERPRETED.contains(&k)
+                && !FEATURE_NOT_APPLIED.contains(&k)
+                && !FEATURE_IGNORED.contains(&k)
         })
         .cloned()
         .collect();
@@ -296,17 +385,7 @@ pub fn parse_metadata(reference: &str, text: &str) -> Result<FeatureMetadata, De
                 ));
             }
         };
-        let variable = option_variable(&name);
-        if variable.is_empty()
-            || variable.starts_with("_REMOTE_USER")
-            || variable.starts_with("_CONTAINER_USER")
-        {
-            return Err(feature_error(
-                reference,
-                &format!("the option '{name}' has no variable name install.sh can be given"),
-            ));
-        }
-        options.insert(variable, default);
+        options.insert(checked_variable(reference, &name)?, default);
     }
     let mut container_env = BTreeMap::new();
     for (name, value) in map_of(&object, "containerEnv", reference)? {
@@ -315,11 +394,185 @@ pub fn parse_metadata(reference: &str, text: &str) -> Result<FeatureMetadata, De
         })?;
         container_env.insert(name, text.to_string());
     }
+    let mut mounts = Vec::new();
+    if let Some(list) = object.get("mounts") {
+        let list = list
+            .as_array()
+            .ok_or_else(|| feature_error(reference, "mounts is no array"))?;
+        let property = format!("features: {reference}: mounts");
+        let no_variable = |text: &str| {
+            if text.contains("${") {
+                Err(feature_error(
+                    reference,
+                    &format!("mounts: '{text}' holds a variable, which brood does not substitute"),
+                ))
+            } else {
+                Ok(text.to_string())
+            }
+        };
+        for entry in list {
+            let mount = match entry {
+                Value::String(text) => Mount::parse(&no_variable(text)?, &property)?,
+                Value::Object(map) => Mount::from_object(map, &property, &no_variable)?,
+                _ => {
+                    return Err(feature_error(
+                        reference,
+                        "mounts: an entry is neither a string nor an object",
+                    ));
+                }
+            };
+            // A Feature binds no host path: it could reach the engine's socket (Q-1), and no
+            // file the user reads names it.
+            if mount.kind == crate::MountKind::Bind {
+                return Err(feature_error(
+                    reference,
+                    &format!(
+                        "mounts: binds the host path {}; brood takes from a Feature only volume and \
+                         tmpfs mounts",
+                        mount.source.as_deref().unwrap_or("?")
+                    ),
+                ));
+            }
+            mounts.push(mount);
+        }
+    }
+    let depends_on = features_of(&map_of(&object, "dependsOn", reference)?)?;
+    let mut installs_after = Vec::new();
+    if let Some(list) = object.get("installsAfter") {
+        for entry in list
+            .as_array()
+            .ok_or_else(|| feature_error(reference, "installsAfter is no array"))?
+        {
+            let text = entry
+                .as_str()
+                .ok_or_else(|| feature_error(reference, "installsAfter: an entry is no string"))?;
+            installs_after.push(FeatureRef::parse(text)?.key());
+        }
+    }
+    let mut not_applied = Vec::new();
+    for property in FEATURE_NOT_APPLIED {
+        if let Some(value) = object.get(*property) {
+            let values: Vec<String> = match value {
+                Value::Array(list) => list
+                    .iter()
+                    .map(|v| v.as_str().map_or_else(|| v.to_string(), String::from))
+                    .collect(),
+                other => vec![other.to_string()],
+            };
+            not_applied.push(format!("{property} {}", values.join(" ")));
+        }
+    }
     Ok(FeatureMetadata {
         id,
         options,
         container_env,
+        mounts,
+        depends_on,
+        installs_after,
+        not_applied,
     })
+}
+
+/// The variable of the option `name`, refused where it is empty or would replace a variable the
+/// specification passes.
+fn checked_variable(reference: &str, name: &str) -> Result<String, DefinitionError> {
+    let variable = option_variable(name);
+    if variable.is_empty()
+        || variable == "_"
+        || variable.starts_with("_REMOTE_USER")
+        || variable.starts_with("_CONTAINER_USER")
+    {
+        return Err(feature_error(
+            reference,
+            &format!("the option '{name}' has no variable name install.sh can be given"),
+        ));
+    }
+    Ok(variable)
+}
+
+/// The variables `install.sh` of a Feature with `metadata` gets for the options `chosen`: each
+/// default, replaced where `chosen` names its option (§8).
+pub fn option_variables(
+    reference: &str,
+    metadata: &FeatureMetadata,
+    chosen: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, DefinitionError> {
+    let mut variables = metadata.options.clone();
+    for (name, value) in chosen {
+        variables.insert(checked_variable(reference, name)?, value.clone());
+    }
+    Ok(variables)
+}
+
+/// The order in which Features install, as indexes into `features`, each with its metadata
+/// (§13): in rounds, a round holding each Feature whose dependencies are installed and whose
+/// `installsAfter` are installed or not present; within a round, the Features
+/// `override_order` names first, in its order, then the others by reference.
+pub fn install_order(
+    features: &[(Feature, FeatureMetadata)],
+    override_order: &[String],
+) -> Result<Vec<usize>, DefinitionError> {
+    let present: Vec<String> = features.iter().map(|(f, _)| f.reference.key()).collect();
+    let mut done = vec![false; features.len()];
+    let mut order = Vec::new();
+    while order.len() < features.len() {
+        let installed = |key: &str, done: &[bool]| {
+            features
+                .iter()
+                .zip(done)
+                .filter(|((f, _), _)| f.reference.key() == key)
+                .all(|(_, d)| *d)
+        };
+        let mut round: Vec<usize> = (0..features.len())
+            .filter(|&i| !done[i])
+            .filter(|&i| {
+                let (_, meta) = &features[i];
+                meta.depends_on.iter().all(|dep| {
+                    features
+                        .iter()
+                        .zip(&done)
+                        .any(|((f, _), d)| *d && f.same(dep))
+                }) && meta
+                    .installs_after
+                    .iter()
+                    .all(|key| !present.contains(key) || installed(key, &done))
+            })
+            .collect();
+        if round.is_empty() {
+            let left: Vec<&str> = (0..features.len())
+                .filter(|&i| !done[i])
+                .map(|i| features[i].0.reference.written.as_str())
+                .collect();
+            return Err(DefinitionError::Invalid {
+                property: "features".into(),
+                message: format!("{} depend on each other in a cycle", left.join(", ")),
+            });
+        }
+        let rank = |i: usize| {
+            let key = features[i].0.reference.key();
+            override_order
+                .iter()
+                .position(|o| *o == key)
+                .unwrap_or(usize::MAX)
+        };
+        round.sort_by(|&a, &b| {
+            rank(a).cmp(&rank(b)).then_with(|| {
+                features[a]
+                    .0
+                    .reference
+                    .written
+                    .cmp(&features[b].0.reference.written)
+            })
+        });
+        // As the specification's `roundPriority`: where the override names Features of the
+        // round, only those of the highest priority install now, and the rest wait.
+        let best = round.iter().map(|&i| rank(i)).min().unwrap_or(usize::MAX);
+        for i in round.into_iter().filter(|&i| rank(i) == best) {
+            done[i] = true;
+            order.push(i);
+        }
+    }
+    Ok(order)
 }
 
 fn map_of(

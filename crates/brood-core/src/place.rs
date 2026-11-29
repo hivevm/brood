@@ -112,6 +112,7 @@ mod tests {
                 remote_user: remote_user.map(String::from),
                 remote_env: Vec::new(),
                 working_dir: String::new(),
+                forward_ports: Vec::new(),
             },
             ..Default::default()
         }

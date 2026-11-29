@@ -63,8 +63,10 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 
 ```json
 [
-  { "name": "brood", "source": "/home/me/src/brood", "state": "running", "container": "3f2a9c81d0e4…" },
-  { "name": "hello", "source": "https://github.com/team/hello.git", "state": "exited", "container": "9be0…" }
+  { "name": "brood", "source": "/home/me/src/brood", "state": "running", "container": "3f2a9c81d0e4…",
+    "forwards": [ { "port": 8000, "error": null } ] },
+  { "name": "hello", "source": "https://github.com/team/hello.git", "state": "exited", "container": "9be0…",
+    "forwards": [] }
 ]
 ```
 
@@ -74,6 +76,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `source` | The local folder, or the Git URL of a clone in the volume `dc-projects`. |
 | `state` | The engine's state of its container: `running`, `exited`, `created`, `paused`, and so on. |
 | `container` | The id of its container. |
+| `forwards` | The ports of its `forwardPorts` that `brood serve` serves on `127.0.0.1` at the same port while it runs, each with `error` set where the port stays closed, such as a host port that is taken ([API-ports-forwarded-through-tunnel](adr/API-ports-forwarded-through-tunnel.md)). |
 
 Status `502` with an error says the container engine could not be reached.
 
@@ -172,7 +175,7 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
@@ -180,8 +183,11 @@ folder to clone a Git URL into, in place of the volume `dc-projects`. `claude` i
 true where left out: the start installs Claude Code with Anthropic's installer where the
 Workspace's user lacks it
 ([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
-A relative path is refused, since the server runs in no folder the client knows. A first message
-that is no such request gets an error. The server then sends text messages:
+`allowHostCommand` is optional and false where left out: only with it does a Git URL's
+`initializeCommand` run on the host
+([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). A relative path
+is refused, since the server runs in no folder the client knows. A first message that is no such
+request gets an error. The server then sends text messages:
 
 | Message | Meaning |
 |---------|---------|
@@ -189,12 +195,15 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"reading-definition","detail":null}` | Reading the Definition of a clone in the volume. |
 | `{"phase":"pulling","detail":"<image>"}` | Pulling the image; quick where the engine holds it already. |
 | `{"phase":"fetching-feature","detail":"<reference>"}` | Resolving a Feature's digest, and fetching it where Brood lacks it. |
-| `{"phase":"installing-feature","detail":"<repository>@<digest>"}` | Installing the Feature into the derived image, which the engine lacked. |
+| `{"phase":"installing-feature","detail":"<repository>@<digest>, …"}` | Installing the Features, in their order, into the derived image, which the engine lacked. |
+| `{"phase":"not-applied","detail":"<sentence>"}` | Something a Feature asks for, such as `capAdd`, that Brood accepts and does not apply. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"starting","detail":null}` | Starting the container. |
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
 | `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |
 | `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked. |
+| `{"phase":"running-command","detail":"<property> [<entry>]"}` | Running a lifecycle command; `initializeCommand` on the host, before `creating` or `starting`. |
+| `{"phase":"output","detail":"<text>"}` | Output of the lifecycle command running, as it comes. |
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 

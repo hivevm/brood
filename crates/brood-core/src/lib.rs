@@ -10,7 +10,7 @@ pub mod git;
 mod place;
 pub mod workspace;
 
-pub use brood_devcontainer::{Mount, MountKind};
+pub use brood_devcontainer::{Command, Mount, MountKind};
 pub use docker::DockerBackend;
 pub use place::{BROOD_VERSION, open_tunnel, server_dir, target_for};
 
@@ -127,6 +127,9 @@ pub struct ContainerInfo {
     pub remote_env: Vec<(String, Option<String>)>,
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
+    /// The `forwardPorts` of its `devcontainer.metadata` label
+    /// (API-ports-forwarded-through-tunnel §2).
+    pub forward_ports: Vec<u16>,
 }
 
 /// An image's id and the configuration a container of it starts with.

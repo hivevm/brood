@@ -42,6 +42,10 @@ function render() {
           element("span", { textContent: w.name }),
           element("span", { className: `state ${w.state}`, textContent: w.state })),
         element("div", { className: "source", textContent: w.source }),
+        ...(w.forwards ?? []).map((f) => element("div", {
+          className: f.error ? "forward error" : "forward",
+          textContent: f.error ? `port ${f.port}: ${f.error}` : `127.0.0.1:${f.port} → port ${f.port}`,
+        })),
       );
       button.setAttribute("aria-current", String(w.name === selected?.name));
       button.addEventListener("click", () => select(w));
@@ -78,7 +82,9 @@ const phaseNames = {
   "reading-definition": "Reading the definition",
   pulling: "Pulling the image",
   "fetching-feature": "Fetching the Feature",
-  "installing-feature": "Installing the Feature",
+  "installing-feature": "Installing the Features",
+  "not-applied": "Not applied",
+  "running-command": "Running",
   creating: "Creating the container",
   starting: "Starting the container",
   "giving-clone": "Giving the clone to its user",
@@ -98,7 +104,15 @@ $("start").addEventListener("submit", (event) => {
   });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
-    if (message.phase) {
+    if (message.phase === "output") {
+      // A command's output, as it comes, in one block below its phase.
+      let block = phases.lastElementChild;
+      if (!block || block.tagName !== "PRE") {
+        block = element("pre", { className: "output" });
+        phases.append(block);
+      }
+      block.textContent += message.detail ?? "";
+    } else if (message.phase) {
       const text = phaseNames[message.phase] ?? message.phase;
       phases.append(element("li", { textContent: message.detail ? `${text} · ${message.detail}` : text }));
     } else if (message.done) {

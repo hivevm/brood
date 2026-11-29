@@ -24,6 +24,8 @@ struct Fake {
     down: Arc<std::sync::atomic::AtomicBool>,
     /// The exit code of every helper container, and what it printed: a clone that fails.
     helper: Arc<Mutex<(i64, String)>>,
+    /// The `forwardPorts` every container's label records.
+    ports: Arc<Mutex<Vec<u16>>>,
 }
 
 impl Fake {
@@ -96,6 +98,7 @@ impl Backend for Fake {
             id: container.into(),
             architecture: "amd64".into(),
             working_dir: scratch().join("work").display().to_string(),
+            forward_ports: self.ports.lock().unwrap().clone(),
             ..Default::default()
         })
     }
@@ -300,8 +303,10 @@ async fn the_list_answers_any_client_with_the_token() {
     assert_eq!(
         list,
         serde_json::json!([
-            { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha" },
-            { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta" }
+            { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha",
+              "forwards": [] },
+            { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta",
+              "forwards": [] }
         ])
     );
 }
@@ -647,7 +652,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     std::fs::create_dir_all(refused.join(".devcontainer")).unwrap();
     std::fs::write(
         refused.join(".devcontainer/devcontainer.json"),
-        r#"{ "image": "debian", "forwardPorts": [3000] }"#,
+        r#"{ "image": "debian", "portsAttributes": {} }"#,
     )
     .unwrap();
     let mut socket = served.socket("/api/v1/start").await.unwrap();
@@ -658,7 +663,10 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
         .unwrap();
     let message = next_text(&mut socket).await;
     assert!(
-        message["error"].as_str().unwrap().contains("forwardPorts"),
+        message["error"]
+            .as_str()
+            .unwrap()
+            .contains("portsAttributes"),
         "{message}"
     );
     assert_eq!(fake.containers.lock().unwrap().len(), 1);
@@ -904,4 +912,44 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
         }
     }
     seen
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_holds_a_running_workspaces_forwards_and_frees_them_when_it_stops() {
+    //! Verifies: API-ports-forwarded-through-tunnel
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    *fake.ports.lock().unwrap() = vec![port];
+    let served = Served::start(fake.clone()).await;
+    let forwards = || async {
+        let (_, _, body) = served
+            .get("/api/v1/workspaces", &[("Authorization", &served.bearer())])
+            .await;
+        let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        list[0]["forwards"].clone()
+    };
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while forwards().await != serde_json::json!([{ "port": port, "error": null }]) {
+        assert!(
+            Instant::now() < deadline,
+            "the forward never opened: {}",
+            forwards().await
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_err(),
+        "the host port is not held"
+    );
+
+    // The Workspace stops: its forward closes, and the host port is free again.
+    fake.set_state("alpha", "exited");
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while std::net::TcpListener::bind(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() < deadline, "the host port stayed held");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert_eq!(forwards().await, serde_json::json!([]));
 }

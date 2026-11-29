@@ -97,14 +97,24 @@ directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
 
 `brood up <folder>` reads the folder's `devcontainer.json` itself, without Node.js, and starts it
 as a Workspace with the Brood Server placed. It understands `name`, `image`, `workspaceFolder`,
-`workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, `mounts`, and
-`features`. It refuses a definition with any other property, such as `forwardPorts`, by name.
-`features` may name one Feature from an OCI registry, without options, such as
-`ghcr.io/devcontainers/features/github-cli:1`. Brood installs it into an image derived from
-`image` and keeps that image for the next Workspace of an equal definition. A
-`devcontainer-lock.json` beside the definition pins the Feature's digest. The Workspace is named
-after the folder and lies at `/workspaces/<name>`. `brood ls` lists the Workspaces, and
-`brood use <name>` makes one current:
+`workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, `mounts`,
+`features`, `overrideFeatureInstallOrder`, `initializeCommand`, `onCreateCommand`,
+`postCreateCommand`, `postStartCommand`, and `forwardPorts`. It refuses a definition with any
+other property, such as `portsAttributes`, by name.
+
+- `features` names Features from an OCI registry with their options, such as
+  `ghcr.io/devcontainers/features/github-cli:1`. Brood installs them and their dependencies in
+  their order into an image derived from `image`, kept for the next Workspace of an equal
+  definition. A `devcontainer-lock.json` beside the definition pins their digests. A Feature's
+  `capAdd` and `securityOpt` are named and not applied.
+- `onCreateCommand` and `postCreateCommand` run once in a new container, `postStartCommand` at
+  each start, as the Workspace's user. `initializeCommand` runs on the host for a local folder,
+  and for a Git URL only with `--allow-host-command`.
+- `brood forward [<name>]` serves the `forwardPorts` on the host's `127.0.0.1` at the same ports,
+  until it is stopped or the Workspace stops. `brood serve` does so for every running Workspace.
+
+The Workspace is named after the folder and lies at `/workspaces/<name>`. `brood ls` lists the
+Workspaces, and `brood use <name>` makes one current:
 
 ```console
 $ brood up ~/src/brood
