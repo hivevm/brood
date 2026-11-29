@@ -26,8 +26,9 @@ subfolder of the volume into the Workspace.
 
 1. **Helper.** `brood-core` must clone with a container of one git image, named with its digest
    in `brood-core`. A change of the digest is a reviewed change. The helper mounts the volume
-   `dc-projects` or the host folder, runs `git clone <url> <name>` there as root, and is removed
-   once it ended. The host needs no git.
+   `dc-projects` or the host folder, runs `git clone <url> <name>` there, and is removed once it
+   ended. It runs as root for the volume, and as the host's user for a host folder, so that the
+   clone belongs to that user. The host needs no git.
 2. **Name.** The name is the last segment of the URL's path without a trailing `.git`, checked by
    [ARC-workspace-paths-and-clone-targets §6](ARC-workspace-paths-and-clone-targets.md).
 3. **Again.** Where the subfolder exists, Brood must reuse it without fetching or cloning again.
