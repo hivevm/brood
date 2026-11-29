@@ -88,7 +88,7 @@ impl Identity {
         Self {
             os: os_name(&os_release, std::env::consts::ARCH),
             user: match uid {
-                Ok(uid) => user_name(&passwd, uid),
+                Ok(uid) => terminal::Account::of(&passwd, uid).name,
                 Err(_) => "unknown".to_string(),
             },
         }
@@ -107,20 +107,6 @@ fn os_name(os_release: &str, arch: &str) -> String {
     format!("{name} ({arch})")
 }
 
-/// The name of `uid` in a passwd file, or the number where no entry names it.
-fn user_name(passwd: &str, uid: u32) -> String {
-    passwd
-        .lines()
-        .filter_map(|l| {
-            let mut fields = l.split(':');
-            let name = fields.next()?;
-            let id = fields.nth(1)?.parse::<u32>().ok()?;
-            (id == uid).then(|| name.to_string())
-        })
-        .next()
-        .unwrap_or_else(|| uid.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,14 +123,5 @@ mod tests {
     #[test]
     fn os_name_without_release_file_is_linux() {
         assert_eq!(os_name("", "aarch64"), "Linux (aarch64)");
-    }
-
-    #[test]
-    fn user_name_finds_uid_and_falls_back_to_number() {
-        let passwd =
-            "root:x:0:0:root:/root:/bin/bash\nvscode:x:1000:1000::/home/vscode:/bin/bash\n";
-        assert_eq!(user_name(passwd, 1000), "vscode");
-        assert_eq!(user_name(passwd, 0), "root");
-        assert_eq!(user_name(passwd, 4242), "4242");
     }
 }

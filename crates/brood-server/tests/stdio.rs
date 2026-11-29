@@ -8,6 +8,7 @@
 //! this test checks that it does not.
 
 use std::fs::File;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -25,13 +26,18 @@ impl Drop for Server {
 
 #[tokio::test]
 async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
-    let mut server = Server(
-        Command::new(env!("CARGO_BIN_EXE_brood-server"))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start brood-server"),
-    );
+    let mut command = Command::new(env!("CARGO_BIN_EXE_brood-server"));
+    command.stdin(Stdio::piped()).stdout(Stdio::piped());
+    // A session leader without a controlling terminal, as runc starts every exec: a terminal
+    // the server opens must then not become its own.
+    // SAFETY: setsid is async-signal-safe and allocates nothing.
+    unsafe {
+        command.pre_exec(|| {
+            rustix::process::setsid()?;
+            Ok(())
+        });
+    }
+    let mut server = Server(command.spawn().expect("start brood-server"));
     let stdout = tokio::fs::File::from_std(File::from(std::os::fd::OwnedFd::from(
         server.0.stdout.take().unwrap(),
     )));

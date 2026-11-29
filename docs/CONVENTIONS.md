@@ -24,7 +24,8 @@ skimmed. The design revision drops what prevented nothing
   the message ends in, such as `[docs/adr-index:twice]`, and the data of the finding, never its
   wording, so that rewording a message breaks no port.
 - **The Brood Server runs without tokio drivers** — its `main` builds a current-thread runtime
-  with no driver enabled, and its terminal runs on plain threads under `std::process`. Cargo
-  unifies tokio's features across one build, such as the `signal` feature of `brood-cli`, and the
-  signal driver opens a socket pair (Q-5). A test that starts the binary uses std::process and
-  `tokio::fs`, never `tokio::process`, so it adds no driver of its own.
+  with no driver, and blocking work, such as a terminal, runs on plain threads. Cargo unifies
+  tokio's features across one build, and the signal driver opens a socket pair (Q-5).
+- **A test of a binary keeps its features** — a test that starts the Brood Server binary uses
+  std::process and `tokio::fs`, never `tokio::process`, and starts it as a session leader, as
+  runc starts every exec.

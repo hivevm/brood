@@ -7,16 +7,18 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
 use brood_proto::v1::terminal_input::Input;
 use brood_proto::v1::terminal_output::Output;
 use brood_proto::v1::{TerminalExit, TerminalInput, TerminalOpen, TerminalOutput, TerminalSize};
+use rustix::fs::{Mode, OFlags};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 use tokio::sync::mpsc;
@@ -24,6 +26,10 @@ use tonic::{Status, Streaming};
 
 /// The `$TERM` a shell gets when the client sends none.
 const DEFAULT_TERM: &str = "xterm-256color";
+
+/// How long the exit of a shell waits for the output still in the terminal, before it is sent
+/// without it: a background job may hold the terminal open long after the shell ended.
+const DRAIN: Duration = Duration::from_millis(250);
 
 /// The stream of a terminal's output, as the generated service returns it.
 pub type TerminalStream = tokio_stream::wrappers::ReceiverStream<Result<TerminalOutput, Status>>;
@@ -93,27 +99,43 @@ pub(crate) async fn open(mut input: Streaming<TerminalInput>) -> Result<Terminal
         .map_err(|e| Status::internal(format!("the terminal did not start: {e}")))?;
 
     let (output, stream) = mpsc::channel(64);
+    let session = rustix::process::Pid::from_child(&pty.child);
     let master = Arc::new(pty.master);
+    let (drained, done) = std::sync::mpsc::channel();
     let reader = master.try_clone().map_err(io_status)?;
-    std::thread::spawn(move || pump_output(reader, pty.child, output));
+    let sender = output.clone();
+    std::thread::spawn(move || pump_output(reader, sender, drained));
+    let sender = output.clone();
+    std::thread::spawn(move || report_exit(pty.child, done, sender));
 
     let (keys, typed) = std::sync::mpsc::channel::<Vec<u8>>();
     let writer = master.try_clone().map_err(io_status)?;
     std::thread::spawn(move || pump_input(writer, typed));
     tokio::spawn(async move {
-        while let Ok(Some(message)) = input.message().await {
-            match message.input {
-                Some(Input::Data(data)) => {
-                    if keys.send(data).is_err() {
-                        break;
+        let mut keys = Some(keys);
+        loop {
+            tokio::select! {
+                message = input.message(), if keys.is_some() => match message {
+                    Ok(Some(TerminalInput { input: Some(Input::Data(data)) })) => {
+                        if keys.as_ref().is_some_and(|k| k.send(data).is_err()) {
+                            keys = None;
+                        }
                     }
-                }
-                Some(Input::Resize(size)) => {
-                    let _ = tcsetwinsize(master.as_fd(), winsize(Some(size)));
-                }
-                Some(Input::Open(_)) | None => {}
+                    Ok(Some(TerminalInput { input: Some(Input::Resize(size)) })) => {
+                        let _ = tcsetwinsize(master.as_fd(), winsize(Some(size)));
+                    }
+                    Ok(Some(_)) => {}
+                    // The client is done typing; the shell runs on until it ends.
+                    Ok(None) => keys = None,
+                    // The client reset the call: hang up, as a closed terminal window does.
+                    Err(_) => break,
+                },
+                // Nobody reads the output any more: hang up.
+                () = output.closed() => break,
             }
         }
+        // The shell leads its own session and process group, whose id is its pid.
+        let _ = rustix::process::kill_process_group(session, rustix::process::Signal::HUP);
     });
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
 }
@@ -137,11 +159,13 @@ impl Pty {
         let name = PathBuf::from(OsString::from_vec(
             ptsname(&master, Vec::new())?.into_bytes(),
         ));
-        let subordinate: OwnedFd = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(name)?
-            .into();
+        // NOCTTY: under runc the server leads a session of its own with no controlling
+        // terminal, and the terminal must become the shell's, not the server's.
+        let subordinate = rustix::fs::open(
+            name,
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
 
         let term = if open.term.is_empty() {
             DEFAULT_TERM
@@ -153,7 +177,11 @@ impl Pty {
         let mut command = Command::new(shell);
         command
             .arg0(argv0)
-            .current_dir(&account.home)
+            .current_dir(if account.home.is_dir() {
+                account.home.as_path()
+            } else {
+                Path::new("/")
+            })
             .env("TERM", term)
             .env("HOME", &account.home)
             .env("USER", &account.name)
@@ -191,12 +219,12 @@ fn winsize(size: Option<TerminalSize>) -> Winsize {
     }
 }
 
-/// Forwards the terminal's output until the last subordinate descriptor closes, then reports how
-/// the shell ended.
+/// Forwards the terminal's output until the last subordinate descriptor closes or nobody reads
+/// it, then says so on `drained`.
 fn pump_output(
     mut master: File,
-    mut child: Child,
     output: mpsc::Sender<Result<TerminalOutput, Status>>,
+    drained: std::sync::mpsc::Sender<()>,
 ) {
     let mut buffer = vec![0u8; 16 * 1024];
     loop {
@@ -213,7 +241,18 @@ fn pump_output(
             Err(_) => break,
         }
     }
-    let exit = match child.wait() {
+    let _ = drained.send(());
+}
+
+/// Waits for the shell, gives its last output up to `DRAIN` to arrive, and sends how it ended.
+fn report_exit(
+    mut child: Child,
+    drained: std::sync::mpsc::Receiver<()>,
+    output: mpsc::Sender<Result<TerminalOutput, Status>>,
+) {
+    let status = child.wait();
+    let _ = drained.recv_timeout(DRAIN);
+    let exit = match status {
         Ok(status) => TerminalExit {
             code: status.code().unwrap_or(0),
             signal: status.signal().unwrap_or(0),
@@ -259,6 +298,15 @@ mod tests {
                 home: "/home/vscode".into(),
                 shell: "/usr/bin/zsh".into(),
             }
+        );
+    }
+
+    #[test]
+    fn account_of_root_and_of_another_uid() {
+        assert_eq!(Account::of(PASSWD, 0).name, "root");
+        assert_eq!(
+            Account::of(PASSWD, 65534).home,
+            PathBuf::from("/nonexistent")
         );
     }
 

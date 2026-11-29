@@ -477,3 +477,123 @@ async fn brood_shell_shows_the_output_and_ends_with_the_shells_exit_status() {
     );
     assert_eq!(output.status.code(), Some(5), "stderr: {stderr}");
 }
+
+/// `brood shell` on a local pseudo-terminal, as a user's terminal window runs it: the test holds
+/// the controlling side, reads what `brood` shows, types, and resizes.
+struct LocalTerminal {
+    master: std::fs::File,
+    shown: std::sync::Arc<std::sync::Mutex<String>>,
+}
+
+impl LocalTerminal {
+    /// Starts `brood shell <container>` as the session leader of a new pseudo-terminal.
+    fn run_brood_shell(container: &str) -> (Self, std::process::Child) {
+        use rustix::fs::{Mode, OFlags};
+        use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+        use std::os::unix::ffi::OsStringExt;
+        use std::os::unix::process::CommandExt;
+
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)
+            .expect("a pseudo-terminal");
+        grantpt(&master).unwrap();
+        unlockpt(&master).unwrap();
+        rustix::termios::tcsetwinsize(&master, winsize(24, 80)).unwrap();
+        let name = std::ffi::OsString::from_vec(ptsname(&master, Vec::new()).unwrap().into_bytes());
+        let subordinate = rustix::fs::open(
+            std::path::PathBuf::from(name),
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_brood"));
+        command
+            .args(["shell", container])
+            .env("BROOD_SERVER_DIR", env_dir("BROOD_SERVER_DIR"))
+            .env("TERM", "xterm-brood")
+            .stdin(Stdio::from(subordinate.try_clone().unwrap()))
+            .stdout(Stdio::from(subordinate.try_clone().unwrap()))
+            .stderr(Stdio::from(subordinate));
+        // SAFETY: setsid and ioctl are async-signal-safe and allocate nothing.
+        unsafe {
+            command.pre_exec(|| {
+                rustix::process::setsid()?;
+                let stdin = std::os::fd::BorrowedFd::borrow_raw(0);
+                rustix::process::ioctl_tiocsctty(stdin)?;
+                Ok(())
+            });
+        }
+        let child = command.spawn().expect("run brood shell");
+
+        let master = std::fs::File::from(master);
+        let shown = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let (mut reader, seen) = (master.try_clone().unwrap(), shown.clone());
+        std::thread::spawn(move || {
+            let mut buffer = [0u8; 4096];
+            while let Ok(n) = std::io::Read::read(&mut reader, &mut buffer) {
+                if n == 0 {
+                    break;
+                }
+                seen.lock()
+                    .unwrap()
+                    .push_str(&String::from_utf8_lossy(&buffer[..n]));
+            }
+        });
+        (Self { master, shown }, child)
+    }
+
+    fn type_line(&mut self, line: &str) {
+        self.master.write_all(line.as_bytes()).unwrap();
+    }
+
+    /// Types `line` every half second until the terminal shows `needle`.
+    fn type_until(&mut self, line: &str, needle: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            self.type_line(line);
+            std::thread::sleep(Duration::from_millis(500));
+            let shown = self.shown.lock().unwrap().clone();
+            if shown.contains(needle) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no {needle:?} within 20 s; the terminal showed {shown:?}"
+            );
+        }
+    }
+
+    fn resize(&self, rows: u16, cols: u16) {
+        rustix::termios::tcsetwinsize(&self.master, winsize(rows, cols)).unwrap();
+    }
+}
+
+fn winsize(rows: u16, cols: u16) -> rustix::termios::Winsize {
+    rustix::termios::Winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn brood_shell_follows_a_resize_of_the_local_terminal() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(DEV_CONTAINER_IMAGE, "resize").await;
+    let id = container.id.clone();
+    let (status, shown) = tokio::task::spawn_blocking(move || {
+        let (mut local, mut child) = LocalTerminal::run_brood_shell(&id);
+        local.type_until("stty size\n", "24 80");
+        // The kernel sends SIGWINCH to brood, which tells the Brood Server.
+        local.resize(40, 120);
+        local.type_until("stty size\n", "40 120");
+        local.type_line("exit 6\n");
+        let status = child.wait().expect("brood shell ends");
+        let shown = local.shown.lock().unwrap().clone();
+        (status, shown)
+    })
+    .await
+    .unwrap();
+    assert_eq!(status.code(), Some(6), "the terminal showed {shown:?}");
+}

@@ -19,6 +19,7 @@ rustix = { version = "1.1.6", features = ["termios"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "signal"] }
 
 [dev-dependencies]
+rustix = { version = "1.1.6", features = ["pty", "termios", "process", "fs"] }
 bollard = "0.21.1"
 futures-util = "0.3.34"
 serde_json = "1.0.154"

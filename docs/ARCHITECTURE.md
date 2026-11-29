@@ -87,11 +87,16 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 `brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way:
 
 1. The client sends `open` with its `$TERM` and size. The server opens a pseudo-terminal of that
-   size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`, as the session
-   leader on it.
+   size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`. The shell leads
+   a new session whose controlling terminal it is. The server opens the terminal with
+   `O_NOCTTY`, since under runc the server leads a session of its own.
 2. A thread forwards the terminal's output; another writes what the client sends. A resize sets
    the pseudo-terminal's size, and the kernel signals the shell.
 3. `brood` puts the local terminal in raw mode where it is one, and sends a resize on `SIGWINCH`.
-4. When the shell ends, the server sends its exit status last, and `brood` exits with it.
+4. When the shell ends, the server waits up to 250 ms for its last output and sends its exit
+   status last; `brood` exits with it. A background job that still holds the terminal does not
+   delay it.
+5. When the client drops the call, or the connection ends, the server sends `SIGHUP` to the
+   shell's process group, as a closed terminal window does.
 
 No state lives between two runs but the binary under `/opt/brood/` in the container.

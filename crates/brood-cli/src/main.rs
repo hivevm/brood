@@ -75,6 +75,9 @@ async fn ping(container: &str) -> Result<(), Box<dyn std::error::Error>> {
 async fn shell(container: &str) -> Result<i32, Box<dyn std::error::Error>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    // Registered first, so that no resize between here and the open terminal is lost.
+    let mut resized =
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
     let backend = DockerBackend::connect()?;
     let tunnel = open_tunnel(&backend, container, &server_dir()?).await?;
     let mut session = Session::connect(tunnel).await?;
@@ -93,8 +96,6 @@ async fn shell(container: &str) -> Result<i32, Box<dyn std::error::Error>> {
         }
     });
     let keys = terminal.keys();
-    let mut resized =
-        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
     tokio::spawn(async move {
         while resized.recv().await.is_some() {
             if keys.resize(local_size()).await.is_err() {
