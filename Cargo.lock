@@ -175,6 +175,7 @@ name = "brood-core"
 version = "0.1.0"
 dependencies = [
  "bollard",
+ "brood-devcontainer",
  "futures-util",
  "serde_json",
  "tar",

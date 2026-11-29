@@ -4,6 +4,7 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use brood_client::{Event, Session, Size};
+use brood_core::workspace::{self, Outcome};
 use brood_core::{DockerBackend, open_tunnel, server_dir};
 use clap::{Parser, Subcommand};
 
@@ -20,31 +21,40 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start a local folder as a Workspace from its devcontainer.json, and place the Brood Server.
+    Up {
+        /// The folder that holds the Dev Container definition.
+        folder: std::path::PathBuf,
+    },
+    /// List the Workspaces with their name, source, and state.
+    Ls,
+    /// Make a Workspace current for the commands given no container.
+    Use {
+        /// The name of the Workspace.
+        name: String,
+    },
     /// Place the Brood Server into a running container and print what its Handshake reports.
     Ping {
-        /// The name or id of a running container.
-        container: String,
+        /// The name or id of a running container; the current Workspace's where none is given.
+        container: Option<String>,
     },
     /// Open an interactive terminal: the container user's login shell. brood ends with the
     /// shell's exit status.
     Shell {
-        /// The name or id of a running container.
-        container: String,
+        /// The name or id of a running container; the current Workspace's where none is given.
+        container: Option<String>,
     },
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    match Cli::parse().command {
-        Command::Ping { container } => match ping(&container).await {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("brood: {error}");
-                ExitCode::FAILURE
-            }
-        },
+    let done = match Cli::parse().command {
+        Command::Up { folder } => up(&folder).await,
+        Command::Ls => ls().await,
+        Command::Use { name } => use_workspace(&name).await,
+        Command::Ping { container } => ping(container.as_deref()).await,
         Command::Shell { container } => {
-            let status = match shell(&container).await {
+            let status = match shell(container.as_deref()).await {
                 Ok(status) => status,
                 Err(error) => {
                     eprintln!("brood: {error}");
@@ -54,13 +64,81 @@ async fn main() -> ExitCode {
             // The reader of standard input blocks in a thread the runtime would wait for.
             std::process::exit(status);
         }
+    };
+    match done {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("brood: {error}");
+            ExitCode::FAILURE
+        }
     }
 }
 
-async fn ping(container: &str) -> Result<(), Box<dyn std::error::Error>> {
+type Done = Result<(), Box<dyn std::error::Error>>;
+
+async fn up(folder: &std::path::Path) -> Done {
+    // The checks that need no engine come first, so that a refused definition starts nothing.
+    let plan = workspace::plan(folder, &|name| std::env::var(name).ok())?;
+    let backend = DockerBackend::connect()?;
+    let up = workspace::up(&backend, plan).await?;
+    let tunnel = open_tunnel(&backend, &up.container, &server_dir()?).await?;
+    let session = Session::connect(tunnel).await?;
+    let hello = session.hello();
+    println!("workspace: {}", up.name);
+    println!("source:    {}", up.source.display());
+    println!(
+        "container: {} ({})",
+        workspace::short(&up.container),
+        match up.outcome {
+            Outcome::Created => "created",
+            Outcome::Started => "started again",
+            Outcome::Running => "running already",
+        }
+    );
+    println!("folder:    {}", up.folder);
+    println!("user:      {}", hello.user);
+    println!("server:    brood-server {}", hello.server_version);
+    Ok(())
+}
+
+async fn ls() -> Done {
+    let backend = DockerBackend::connect()?;
+    let workspaces = workspace::list(&backend).await?;
+    let current = std::fs::read_to_string(workspace::current_file()?).unwrap_or_default();
+    let width = workspaces
+        .iter()
+        .map(|w| w.name.len())
+        .max()
+        .unwrap_or(0)
+        .max(4);
+    println!("  {:width$}  {:10}  SOURCE", "NAME", "STATE");
+    for w in &workspaces {
+        let mark = if w.name == current.trim() { '*' } else { ' ' };
+        println!("{mark} {:width$}  {:10}  {}", w.name, w.state, w.source);
+    }
+    Ok(())
+}
+
+async fn use_workspace(name: &str) -> Done {
+    let backend = DockerBackend::connect()?;
+    let chosen = workspace::use_workspace(&backend, name, &workspace::current_file()?).await?;
+    println!("current workspace: {} ({})", chosen.name, chosen.state);
+    Ok(())
+}
+
+/// The container a command acts on: the one given, or the current Workspace's.
+async fn target(
+    backend: &DockerBackend,
+    given: Option<&str>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    Ok(workspace::resolve(backend, given, &workspace::current_file()?).await?)
+}
+
+async fn ping(given: Option<&str>) -> Done {
     let started = Instant::now();
     let backend = DockerBackend::connect()?;
-    let tunnel = open_tunnel(&backend, container, &server_dir()?).await?;
+    let container = target(&backend, given).await?;
+    let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let session = Session::connect(tunnel).await?;
     let hello = session.hello();
     println!("server:   brood-server {}", hello.server_version);
@@ -71,15 +149,17 @@ async fn ping(container: &str) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// Connects the local terminal to a shell in `container` and returns the shell's exit status.
-async fn shell(container: &str) -> Result<i32, Box<dyn std::error::Error>> {
+/// Connects the local terminal to a shell in the container given, or in the current Workspace's,
+/// and returns the shell's exit status.
+async fn shell(given: Option<&str>) -> Result<i32, Box<dyn std::error::Error>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     // Registered first, so that no resize between here and the open terminal is lost.
     let mut resized =
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::window_change())?;
     let backend = DockerBackend::connect()?;
-    let tunnel = open_tunnel(&backend, container, &server_dir()?).await?;
+    let container = target(&backend, given).await?;
+    let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let mut session = Session::connect(tunnel).await?;
     let term = std::env::var("TERM").unwrap_or_default();
     let mut terminal = session.terminal(&term, local_size()).await?;

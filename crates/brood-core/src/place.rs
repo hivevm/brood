@@ -5,11 +5,16 @@ use std::path::{Path, PathBuf};
 
 use crate::{Backend, CoreError, Tunnel};
 
+/// The variable that tells the Brood Server which variables to remove from its environment;
+/// `brood_server::UNSET_VARIABLE` reads it.
+const UNSET_VARIABLE: &str = "BROOD_UNSET";
+
 /// The version of this `brood`, which names the directory its Brood Server lies in.
 pub const BROOD_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Places the Brood Server of this version into `container` and starts it, as the container's
-/// remote user where its metadata names one. Returns the Exec Tunnel to it.
+/// remote user and with its remote environment where its metadata names them. Returns the Exec
+/// Tunnel to it.
 pub async fn open_tunnel<B: Backend>(
     backend: &B,
     container: &str,
@@ -25,8 +30,26 @@ pub async fn open_tunnel<B: Backend>(
     backend
         .upload(&info.id, archive(BROOD_VERSION, &bytes)?)
         .await?;
+    let mut env = Vec::new();
+    let mut unset = Vec::new();
+    for (name, value) in info.remote_env {
+        match value {
+            Some(value) => env.push(format!("{name}={value}")),
+            None => unset.push(name),
+        }
+    }
+    // Not every engine reads a bare name in an exec's environment as an unset, so the server
+    // removes these itself.
+    if !unset.is_empty() {
+        env.push(format!("{UNSET_VARIABLE}={}", unset.join(",")));
+    }
     backend
-        .exec(&info.id, vec![placed_path(BROOD_VERSION)], info.remote_user)
+        .exec(
+            &info.id,
+            vec![placed_path(BROOD_VERSION)],
+            info.remote_user,
+            env,
+        )
         .await
 }
 
@@ -76,49 +99,20 @@ fn archive(version: &str, binary: &[u8]) -> Result<Vec<u8>, CoreError> {
 #[cfg(test)]
 mod tests {
     //! Verifies: SEC-brood-places-its-server OPS-server-binaries-beside-brood ARC-backends-behind-one-trait
+    //! Verifies: API-brood-interprets-devcontainer-json
     use super::*;
     use crate::ContainerInfo;
-    use std::sync::Mutex;
+    use crate::fake::FakeBackend;
 
-    /// A Backend that records what Brood asks of it.
-    struct FakeBackend {
-        info: ContainerInfo,
-        uploads: Mutex<Vec<Vec<u8>>>,
-        execs: Mutex<Vec<(Vec<String>, Option<String>)>>,
-    }
-
-    impl FakeBackend {
-        fn new(architecture: &str, remote_user: Option<&str>) -> Self {
-            Self {
-                info: ContainerInfo {
-                    id: "c0ffee".into(),
-                    architecture: architecture.into(),
-                    remote_user: remote_user.map(String::from),
-                },
-                uploads: Mutex::default(),
-                execs: Mutex::default(),
-            }
-        }
-    }
-
-    impl Backend for FakeBackend {
-        async fn inspect(&self, _container: &str) -> Result<ContainerInfo, CoreError> {
-            Ok(self.info.clone())
-        }
-
-        async fn upload(&self, _container: &str, archive: Vec<u8>) -> Result<(), CoreError> {
-            self.uploads.lock().unwrap().push(archive);
-            Ok(())
-        }
-
-        async fn exec(
-            &self,
-            _container: &str,
-            command: Vec<String>,
-            user: Option<String>,
-        ) -> Result<Tunnel, CoreError> {
-            self.execs.lock().unwrap().push((command, user));
-            Ok(Box::pin(tokio::io::duplex(16).0))
+    fn backend(architecture: &str, remote_user: Option<&str>) -> FakeBackend {
+        FakeBackend {
+            info: ContainerInfo {
+                id: "c0ffee".into(),
+                architecture: architecture.into(),
+                remote_user: remote_user.map(String::from),
+                remote_env: Vec::new(),
+            },
+            ..Default::default()
         }
     }
 
@@ -134,7 +128,7 @@ mod tests {
 
     #[tokio::test]
     async fn places_the_binary_of_this_version_and_starts_it_as_the_remote_user() {
-        let backend = FakeBackend::new("amd64", Some("vscode"));
+        let backend = backend("amd64", Some("vscode"));
         let dir = server_dir_with_binary("place");
         open_tunnel(&backend, "my-container", &dir)
             .await
@@ -153,8 +147,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_server_starts_with_the_remote_environment_of_the_label() {
+        let mut backend = backend("amd64", None);
+        backend.info.remote_env = vec![
+            ("A".into(), Some("1".into())),
+            ("B".into(), None),
+            ("C".into(), None),
+        ];
+        let dir = server_dir_with_binary("env");
+        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        assert_eq!(
+            backend.execs.lock().unwrap()[0].2,
+            ["A=1", "BROOD_UNSET=B,C"]
+        );
+    }
+
+    #[tokio::test]
     async fn a_missing_binary_names_the_path_tried() {
-        let backend = FakeBackend::new("arm64", None);
+        let backend = backend("arm64", None);
         let dir = server_dir_with_binary("missing");
         let error = match open_tunnel(&backend, "c", &dir).await {
             Ok(_) => panic!("placed a binary that does not exist"),

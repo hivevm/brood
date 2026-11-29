@@ -54,11 +54,14 @@ The six crates and the edges allowed between them are
   ([API-brood-interprets-devcontainer-json](adr/API-brood-interprets-devcontainer-json.md)), and
   knows no engine and no async runtime.
 - **brood-core** — the `Backend` trait and the Docker Backend
-  ([ARC-backends-behind-one-trait](adr/ARC-backends-behind-one-trait.md)), and `open_tunnel`,
+  ([ARC-backends-behind-one-trait](adr/ARC-backends-behind-one-trait.md), proposed to grow by
+  [ARC-backends-start-containers](adr/ARC-backends-start-containers.md)), and `open_tunnel`,
   which places the Brood Server and starts it
   ([SEC-brood-places-its-server](adr/SEC-brood-places-its-server.md),
-  [OPS-server-binaries-beside-brood](adr/OPS-server-binaries-beside-brood.md)). It speaks no
-  gRPC.
+  [OPS-server-binaries-beside-brood](adr/OPS-server-binaries-beside-brood.md)). Its module
+  `workspace` names Workspaces, starts each from its Definition, and finds them by their labels
+  ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  It speaks no gRPC.
 - **brood-client** — `Session`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
   `Session::terminal`. It knows no engine.
@@ -79,11 +82,13 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 
 `brood ping <container>`:
 
-1. `brood-core` inspects the container: its id, its image's architecture, and the `remoteUser` of
-   its `devcontainer.metadata` label.
+1. `brood-core` inspects the container: its id, its image's architecture, and the `remoteUser`
+   and `remoteEnv` of its `devcontainer.metadata` label.
 2. It reads the Brood Server for that architecture from the server directory, packs it into a tar
    at `opt/brood/<version>/brood-server`, and uploads it into the container's root.
-3. It starts the binary by an exec with attached streams, as the remote user. Standard output and
+3. It starts the binary by an exec with attached streams, as the remote user and with the remote
+   environment. A variable the remote environment unsets goes by name in `BROOD_UNSET`, and the
+   server removes it from its own environment before it starts anything. Standard output and
    input form the Exec Tunnel; standard error goes to `brood`'s standard error.
 4. `brood-client` opens HTTP/2 on the tunnel and calls `Hello`. On another protocol version it
    drops the connection and reports both versions; otherwise `brood` prints what `Hello` reported.
@@ -104,4 +109,17 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 5. When the client drops the call, or the connection ends, the server sends `SIGHUP` to the
    shell's process group, as a closed terminal window does.
 
-No state lives between two runs but the binary under `/opt/brood/` in the container.
+`brood up <folder>`:
+
+1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer`
+   reads its Definition. A property outside the subset ends it here.
+2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
+   and starts again the container of the same source where it is stopped.
+3. For a new Workspace it pulls the image where the engine lacks it. It creates a container with
+   the Definition's mounts, user, environment, and working directory, and with the labels
+   `brood.workspace`, `brood.source`, and `devcontainer.metadata`. Then it starts it.
+4. It places the Brood Server as for `brood ping`, and `brood-client` runs the Handshake.
+
+The Workspaces live only as labels on their containers. Between two runs, state lives in two
+places: the binary under `/opt/brood/` in each container, and the name of the current Workspace
+in `$XDG_STATE_HOME/brood/current`.
