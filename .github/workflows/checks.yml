@@ -154,7 +154,7 @@ jobs:
         run: bash scripts/test-sensor-action-refs.sh
       - name: Self-test the action references check
         run: bash scripts/test-check-action-refs.sh
-      # Verifies: SEC-actions-by-major-tag SEC-action-refs-sha-for-release — fails on an action
+      # Verifies: SEC-action-refs-sha-for-release — fails on an action
       # outside release.yml not referenced by its major tag, and on one in it not pinned by SHA.
       - name: Check that every action is referenced in the form its workflow takes
         run: bash scripts/check-action-refs.sh
