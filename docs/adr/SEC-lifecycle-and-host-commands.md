@@ -1,6 +1,6 @@
 # SEC-lifecycle-and-host-commands: Lifecycle commands run in the Workspace through the Brood Server, the host command only for a local folder or on request
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, every command that starts a Workspace
