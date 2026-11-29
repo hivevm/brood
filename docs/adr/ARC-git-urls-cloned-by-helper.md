@@ -27,11 +27,12 @@ subfolder of the volume into the Workspace.
 1. **Helper.** `brood-core` must clone with a container of one git image, named with its digest
    in `brood-core`. A change of the digest is a reviewed change. The helper mounts the volume
    `dc-projects` or the host folder, runs `git clone <url> <name>` there, and is removed once it
-   ended. It runs as root for the volume, and as the host's user for a host folder, so that the
-   clone belongs to that user. The host needs no git.
+   ended. It runs as root for the volume, and as the host's user for a host folder. Under a
+   rootless engine the host's user is the container's root. The host needs no git.
 2. **Name.** The name is the last segment of the URL's path without a trailing `.git`, checked by
    [ARC-workspace-paths-and-clone-targets §6](ARC-workspace-paths-and-clone-targets.md).
-3. **Again.** Where the subfolder exists, Brood must reuse it without fetching or cloning again.
+3. **Again.** Where the subfolder holds a clone, Brood must reuse it without fetching or cloning
+   again. A clone whose `origin` is another repository must be refused, naming both.
 4. **Failure.** A clone that fails must end `brood up` with git's own message, and leave no
    subfolder behind.
 5. **Definition.** For a volume clone, Brood must read the Definition from the subfolder through
@@ -41,8 +42,9 @@ subfolder of the volume into the Workspace.
 6. **Mount.** A volume clone without a `workspaceMount` of its own must be mounted as a volume
    mount of `dc-projects` with the subpath `<name>`, at `/workspaces/<name>`. No Workspace sees
    another one's clone.
-7. **Owner.** After the first start of a fresh volume clone, Brood must give the clone to the
-   remote user, by `chown -R` as root in the container. A clone that exists keeps its owner.
+7. **Owner.** Each new container of a volume clone with the mount of clause 6 gets the clone for
+   its remote user: after the start, Brood runs `chown -R -h` as root. The remote user is the
+   Definition's, otherwise the image's.
 8. **Record.** The label `brood.source` of a Workspace from a volume clone holds the URL. A clone
    on the host is a local folder, and its label holds the folder
    ([ARC-workspaces-recorded-as-container-labels](ARC-workspaces-recorded-as-container-labels.md)).
