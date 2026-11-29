@@ -195,9 +195,13 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
         assert!(mounts.contains(&wanted), "{wanted:?} missing: {mounts:?}");
     }
 
+    // The commands given no container act on the current Workspace.
+    let (status, _, stderr) = scratch.brood(&["use", &plain_name]);
+    assert_eq!(status, Some(0), "brood use failed: {stderr}");
+
     // Headless: the result printed, Claude Code's status returned, in the Workspace's folder,
     // with the host's login in sight.
-    let (status, stdout, stderr) = scratch.brood(&["claude", &plain_name, "-p", "say hi"]);
+    let (status, stdout, stderr) = scratch.brood(&["claude", "-p", "say hi"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(
         stdout.contains(&format!(
@@ -206,24 +210,18 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
         "{stdout}\n{stderr}"
     );
     // A prompt may start with a dash.
-    let (status, stdout, _) = scratch.brood(&["claude", &plain_name, "-p", "-v?"]);
+    let (status, stdout, _) = scratch.brood(&["claude", "-p", "-v?"]);
     assert_eq!(status, Some(7));
     assert!(stdout.contains("stub[-p -v?]"), "{stdout}");
 
     // Interactive: the same command in a terminal of the Brood Server.
-    let (status, stdout, stderr) = scratch.brood(&["claude", &plain_name, "--", "--resume"]);
+    let (status, stdout, stderr) = scratch.brood(&["claude", "--", "--resume"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(stdout.contains("stub[--resume]"), "{stdout}\n{stderr}");
 
     // gh finds the host's login where GH_CONFIG_DIR points.
-    let (status, stdout, stderr) = scratch.brood(&[
-        "exec",
-        &plain_name,
-        "--",
-        "sh",
-        "-c",
-        "cat \"$GH_CONFIG_DIR/hosts.yml\"",
-    ]);
+    let (status, stdout, stderr) =
+        scratch.brood(&["exec", "--", "sh", "-c", "cat \"$GH_CONFIG_DIR/hosts.yml\""]);
     assert_eq!(status, Some(0), "{stderr}");
     assert!(stdout.contains("github.com"), "{stdout}");
 
@@ -244,7 +242,9 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
         mounts.contains(&(format!("{home}/.config/gh"), "/brood/gh".into())),
         "{mounts:?}"
     );
-    let (status, stdout, stderr) = scratch.brood(&["claude", &nuc_name, "-p", "x"]);
+    let (status, _, stderr) = scratch.brood(&["use", &nuc_name]);
+    assert_eq!(status, Some(0), "brood use failed: {stderr}");
+    let (status, stdout, stderr) = scratch.brood(&["claude", "-p", "x"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(stdout.contains("sees [host-secret ]"), "{stdout}\n{stderr}");
 }
