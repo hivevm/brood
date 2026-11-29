@@ -46,8 +46,8 @@ its test pattern.
    `dc-projects` and start it, so that I need no local checkout.
 9. As a developer, I want to start Claude Code in a Workspace, interactively or headless with a
    prompt, so that one agent works each ticket.
-10. As a developer, I want to choose an isolated agent configuration for a Workspace, so that an
-    untrusted repository does not see my credentials.
+10. As a developer, I want every Workspace to share my logins of Claude Code and `gh`, so that I
+    log in once on the host; separate settings may come later, separate access never.
 11. As a dispatching session, I want to start a Ticket Workspace for a ticket of a NUC project and
     run its `nuc` checks, so that each ticket runs in a container of its own.
 12. As a developer, I want a UI that shows every Workspace and lets me switch between them, so that
@@ -93,5 +93,5 @@ its test pattern.
 
 Binding: every ADR in the index of `docs/adr/`, and the `NUC-` base, above all
 NUC-container-hides-host-daemon, NUC-decisions-cite-tests, and NUC-large-work-is-planned. The UI
-needs a new proposed ADR before its ticket starts. The agents' ticket settles how an isolated
-configuration directory is provided, within SEC-claude-config-shared-by-default.
+needs a new proposed ADR before its ticket starts. The agents' ticket shares the logins with every
+Workspace, as SEC-claude-config-shared-by-default decides.

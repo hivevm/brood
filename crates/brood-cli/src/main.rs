@@ -25,10 +25,6 @@ enum Command {
     Up {
         /// The folder that holds the Dev Container definition.
         folder: std::path::PathBuf,
-        /// Give the Workspace a Claude Code configuration of its own, under
-        /// ~/.local/state/brood/claude/<name>, in place of the host's ~/.claude.
-        #[arg(long)]
-        isolate_claude: bool,
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
@@ -74,10 +70,7 @@ enum Command {
 #[tokio::main]
 async fn main() -> ExitCode {
     let done = match Cli::parse().command {
-        Command::Up {
-            folder,
-            isolate_claude,
-        } => up(&folder, isolate_claude).await,
+        Command::Up { folder } => up(&folder).await,
         Command::Ls => ls().await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Ping { container } => ping(container.as_deref()).await,
@@ -130,9 +123,9 @@ async fn main() -> ExitCode {
 
 type Done = Result<(), Box<dyn std::error::Error>>;
 
-async fn up(folder: &std::path::Path, isolate_claude: bool) -> Done {
+async fn up(folder: &std::path::Path) -> Done {
     // The checks that need no engine come first, so that a refused definition starts nothing.
-    let plan = workspace::plan(folder, &|name| std::env::var(name).ok(), isolate_claude)?;
+    let plan = workspace::plan(folder, &|name| std::env::var(name).ok())?;
     let backend = DockerBackend::connect()?;
     let up = workspace::up(&backend, plan).await?;
     let tunnel = open_tunnel(&backend, &up.container, &server_dir()?).await?;
@@ -151,7 +144,6 @@ async fn up(folder: &std::path::Path, isolate_claude: bool) -> Done {
     );
     println!("folder:    {}", up.folder);
     println!("user:      {}", hello.user);
-    println!("claude:    {}", up.claude);
     println!("server:    brood-server {}", hello.server_version);
     Ok(())
 }
@@ -166,17 +158,10 @@ async fn ls() -> Done {
         .max()
         .unwrap_or(0)
         .max(4);
-    println!(
-        "  {:width$}  {:10}  {:8}  SOURCE",
-        "NAME", "STATE", "CLAUDE"
-    );
+    println!("  {:width$}  {:10}  SOURCE", "NAME", "STATE");
     for w in &workspaces {
         let mark = if w.name == current.trim() { '*' } else { ' ' };
-        let claude = if w.claude.is_empty() { "-" } else { &w.claude };
-        println!(
-            "{mark} {:width$}  {:10}  {:8}  {}",
-            w.name, w.state, claude, w.source
-        );
+        println!("{mark} {:width$}  {:10}  {}", w.name, w.state, w.source);
     }
     Ok(())
 }

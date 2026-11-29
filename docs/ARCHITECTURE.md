@@ -132,19 +132,18 @@ The files and processes services ride the same tunnel (G-7):
 
 1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer`
    reads its Definition. A property outside the subset ends it here. The module `claude`
-   arranges the agent configuration: the Definition's mounts as they are, or, under
-   `--isolate-claude`, the Workspace's own host folder in place of each mount of the host's
-   `~/.claude`. A mount that holds the host's `~/.claude` ends it here
+   adds the host's logins: a bind of the host's Claude Code and `gh` folders for each the
+   Definition does not mount itself. Another mount at the place of a login ends it here
    ([SEC-claude-config-shared-by-default](adr/SEC-claude-config-shared-by-default.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. It creates a container with
    the Definition's mounts, user, environment, and working directory, and with the labels
-   `brood.workspace`, `brood.source`, `devcontainer.metadata`, and `brood.claude`. Then it
-   starts it.
+   `brood.workspace`, `brood.source`, and `devcontainer.metadata`. It first creates a missing
+   host folder of a login with the mode `0700`, so that the engine does not create it as root.
+   Then it starts it.
 4. It places the Brood Server as for `brood ping`, and `brood-client` runs the Handshake.
 
 The Workspaces live only as labels on their containers. Between two runs, state lives in two
 places: the binary under `/opt/brood/` in each container, and the name of the current Workspace
-in `$XDG_STATE_HOME/brood/current`. An isolated agent configuration lives in
-`$XDG_STATE_HOME/brood/claude/<name>` and outlives its container.
+in `$XDG_STATE_HOME/brood/current`. The logins stay in the host's own folders.

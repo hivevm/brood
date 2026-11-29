@@ -1,6 +1,6 @@
-//! `brood claude` and `brood up --isolate-claude` against a real engine, with a stub of the
-//! `claude` command in the Workspace and a host home of the test's own, so that the user's own
-//! `~/.claude` is never touched. Run by scripts/check-integration.sh, which builds the server
+//! `brood claude` and the logins every Workspace shares, against a real engine, with a stub of
+//! the `claude` command in the Workspace and a host home of the test's own, so that the user's
+//! own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh, which builds the server
 //! binaries and sets BROOD_SERVER_DIR.
 //! Verifies: G-8 SEC-claude-config-shared-by-default
 
@@ -28,9 +28,11 @@ impl Scratch {
         let root = std::env::temp_dir().join(format!("brood-cl-{case}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("state")).unwrap();
-        // The host's configuration, with a file isolation must keep out.
+        // The host's logins, each with a file the Workspaces must see.
         std::fs::create_dir_all(root.join("home/.claude")).unwrap();
         std::fs::write(root.join("home/.claude/host-secret"), "secret\n").unwrap();
+        std::fs::create_dir_all(root.join("home/.config/gh")).unwrap();
+        std::fs::write(root.join("home/.config/gh/hosts.yml"), "github.com: {}\n").unwrap();
         let stub = root.join("stub");
         std::fs::create_dir_all(&stub).unwrap();
         std::fs::write(stub.join("claude"), STUB).unwrap();
@@ -40,18 +42,22 @@ impl Scratch {
     }
 
     /// A folder `<root>/src/<name>` whose Dev Container mounts the stub into the login PATH,
-    /// and the host's `~/.claude` where `share` asks for it.
-    fn definition(&self, name: &str, share: bool) -> PathBuf {
+    /// and the host's `~/.claude` itself, as a NUC project does, where `own_mount` asks for it.
+    fn definition(&self, name: &str, own_mount: bool) -> PathBuf {
         let folder = self.root.join("src").join(name);
         std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
-        let shared = if share {
-            r#""source=${localEnv:HOME}/.claude,target=/root/.claude,type=bind","#
+        let (env, shared) = if own_mount {
+            (
+                r#""containerEnv": { "CLAUDE_CONFIG_DIR": "/root/.claude" },"#,
+                r#""source=${localEnv:HOME}/.claude,target=/root/.claude,type=bind","#,
+            )
         } else {
-            ""
+            ("", "")
         };
         let text = format!(
             r#"{{
                 "image": "debian:bookworm-slim",
+                {env}
                 "mounts": [
                     {shared}
                     "source={},target=/usr/local/bin,type=bind,readonly"
@@ -70,6 +76,8 @@ impl Scratch {
             .env("XDG_STATE_HOME", self.root.join("state"))
             .env("HOME", self.root.join("home"))
             .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("GH_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
             .stdin(Stdio::null());
         command
     }
@@ -84,8 +92,8 @@ impl Scratch {
         )
     }
 
-    fn host_config(&self) -> PathBuf {
-        self.root.join("home/.claude")
+    fn home(&self) -> String {
+        self.root.join("home").display().to_string()
     }
 }
 
@@ -168,141 +176,98 @@ fn mounts_of(folder: &Path) -> Vec<(String, String)> {
 
 #[test]
 #[ignore = "needs a container engine"]
-fn claude_runs_in_a_shared_and_in_an_isolated_workspace() {
+fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     let scratch = Scratch::new("claude");
     let pid = std::process::id();
-    let shared_name = format!("brood-cl-shared-{pid}");
-    let isolated_name = format!("brood-cl-isolated-{pid}");
-    let host = scratch.host_config().display().to_string();
+    let plain_name = format!("brood-cl-plain-{pid}");
+    let nuc_name = format!("brood-cl-nuc-{pid}");
+    let home = scratch.home();
 
-    // Shared: the mounts are the ones the definition makes, the host's configuration among them.
-    let shared = scratch.definition(&shared_name, true);
-    let (status, stdout, stderr) = scratch.brood(&["up", shared.to_str().unwrap()]);
-    assert_eq!(status, Some(0), "brood up shared failed: {stderr}");
-    assert!(stdout.contains("claude:    shared"), "{stdout}");
-    let mounts = mounts_of(&shared);
-    assert!(
-        mounts.contains(&(host.clone(), "/root/.claude".into())),
-        "{mounts:?}"
-    );
-    assert_eq!(mounts.len(), 3, "{mounts:?}");
+    // A definition without the mounts: brood adds both logins at its own places.
+    let plain = scratch.definition(&plain_name, false);
+    let (status, _, stderr) = scratch.brood(&["up", plain.to_str().unwrap()]);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    let mounts = mounts_of(&plain);
+    for wanted in [
+        (format!("{home}/.claude"), "/brood/claude".to_string()),
+        (format!("{home}/.config/gh"), "/brood/gh".to_string()),
+    ] {
+        assert!(mounts.contains(&wanted), "{wanted:?} missing: {mounts:?}");
+    }
 
-    // Headless: the result printed, Claude Code's status returned, in the Workspace's folder.
-    let (status, stdout, stderr) = scratch.brood(&["claude", &shared_name, "-p", "say hi"]);
-    // A prompt may start with a dash.
-    let (dash, dashed, _) = scratch.brood(&["claude", &shared_name, "-p", "-v?"]);
-    assert_eq!(dash, Some(7));
-    assert!(dashed.contains("stub[-p -v?]"), "{dashed}");
+    // Headless: the result printed, Claude Code's status returned, in the Workspace's folder,
+    // with the host's login in sight.
+    let (status, stdout, stderr) = scratch.brood(&["claude", &plain_name, "-p", "say hi"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(
         stdout.contains(&format!(
-            "stub[-p say hi] in /workspaces/{shared_name} sees [host-secret ]"
+            "stub[-p say hi] in /workspaces/{plain_name} sees [host-secret ]"
         )),
         "{stdout}\n{stderr}"
     );
+    // A prompt may start with a dash.
+    let (status, stdout, _) = scratch.brood(&["claude", &plain_name, "-p", "-v?"]);
+    assert_eq!(status, Some(7));
+    assert!(stdout.contains("stub[-p -v?]"), "{stdout}");
 
     // Interactive: the same command in a terminal of the Brood Server.
-    let (status, stdout, stderr) = scratch.brood(&["claude", &shared_name, "--", "--resume"]);
+    let (status, stdout, stderr) = scratch.brood(&["claude", &plain_name, "--", "--resume"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(stdout.contains("stub[--resume]"), "{stdout}\n{stderr}");
 
-    // Isolated: a folder of its own in place of the host's, and no host file reachable.
-    let isolated = scratch.definition(&isolated_name, true);
-    let (status, stdout, stderr) =
-        scratch.brood(&["up", "--isolate-claude", isolated.to_str().unwrap()]);
-    assert_eq!(
-        status,
-        Some(0),
-        "brood up --isolate-claude failed: {stderr}"
-    );
-    assert!(stdout.contains("claude:    isolated"), "{stdout}");
-    let own = scratch.root.join("state/brood/claude").join(&isolated_name);
-    let mounts = mounts_of(&isolated);
+    // gh finds the host's login where GH_CONFIG_DIR points.
+    let (status, stdout, stderr) = scratch.brood(&[
+        "exec",
+        &plain_name,
+        "--",
+        "sh",
+        "-c",
+        "cat \"$GH_CONFIG_DIR/hosts.yml\"",
+    ]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains("github.com"), "{stdout}");
+
+    // A definition that mounts ~/.claude itself keeps its mount; brood adds only gh.
+    let nuc = scratch.definition(&nuc_name, true);
+    let (status, _, stderr) = scratch.brood(&["up", nuc.to_str().unwrap()]);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    let mounts = mounts_of(&nuc);
     assert!(
-        mounts.contains(&(own.display().to_string(), "/root/.claude".into())),
+        mounts.contains(&(format!("{home}/.claude"), "/root/.claude".into())),
         "{mounts:?}"
     );
     assert!(
-        mounts.iter().all(|(source, _)| !source.starts_with(&host)),
+        mounts.iter().all(|(_, target)| target != "/brood/claude"),
         "{mounts:?}"
     );
-    let (status, stdout, stderr) = scratch.brood(&["claude", &isolated_name, "-p", "x"]);
+    assert!(
+        mounts.contains(&(format!("{home}/.config/gh"), "/brood/gh".into())),
+        "{mounts:?}"
+    );
+    let (status, stdout, stderr) = scratch.brood(&["claude", &nuc_name, "-p", "x"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
-    assert!(stdout.contains("sees []"), "{stdout}\n{stderr}");
-    // Every mount is searched, the binds included; only the kernel's file systems are left out.
-    let (_, stdout, stderr) = scratch.brood(&[
-        "exec",
-        &isolated_name,
-        "--",
-        "find",
-        "/",
-        "(",
-        "-path",
-        "/proc",
-        "-o",
-        "-path",
-        "/sys",
-        ")",
-        "-prune",
-        "-o",
-        "-name",
-        "host-secret",
-        "-print",
-    ]);
-    assert!(!stdout.contains("host-secret"), "{stdout}\n{stderr}");
-    // The same search finds the file where the host's configuration is shared.
-    let (_, stdout, stderr) = scratch.brood(&[
-        "exec",
-        &shared_name,
-        "--",
-        "find",
-        "/root",
-        "-name",
-        "host-secret",
-    ]);
-    assert!(
-        stdout.contains("/root/.claude/host-secret"),
-        "{stdout}\n{stderr}"
-    );
-
-    // brood ls shows which Workspace shares the host's configuration.
-    let (_, stdout, _) = scratch.brood(&["ls"]);
-    for (name, claude) in [(&shared_name, "shared"), (&isolated_name, "isolated")] {
-        let line = stdout
-            .lines()
-            .find(|l| l.contains(name.as_str()))
-            .unwrap_or_else(|| panic!("{name} missing from brood ls: {stdout}"));
-        assert!(line.contains(claude), "{line}");
-    }
-
-    // The isolation of a Workspace cannot change once it is started.
-    let (status, _, stderr) = scratch.brood(&["up", shared.to_str().unwrap(), "--isolate-claude"]);
-    assert_ne!(status, Some(0));
-    assert!(
-        stderr.contains("was started without --isolate-claude"),
-        "{stderr}"
-    );
+    assert!(stdout.contains("sees [host-secret ]"), "{stdout}\n{stderr}");
 }
 
 #[test]
-fn up_isolated_refuses_a_mount_of_the_whole_home_before_the_engine() {
-    let scratch = Scratch::new("home");
+fn up_refuses_another_mount_where_a_login_goes_before_the_engine() {
+    let scratch = Scratch::new("taken");
     let folder = scratch.root.join("src").join("alpha");
     std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
     std::fs::write(
         folder.join(".devcontainer/devcontainer.json"),
-        r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME},target=/home/u,type=bind" ] }"#,
+        r#"{ "image": "debian", "mounts": [ "source=/tmp,target=/brood/gh,type=bind" ] }"#,
     )
     .unwrap();
     let output = scratch
-        .command(&["up", "--isolate-claude", folder.to_str().unwrap()])
+        .command(&["up", folder.to_str().unwrap()])
         .env("DOCKER_HOST", "unix:///nonexistent/brood.sock")
         .output()
         .expect("run brood");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "brood up accepted the home mount");
+    assert!(!output.status.success(), "brood up accepted the mount");
     assert!(
-        stderr.contains("holds the host's Claude configuration"),
+        stderr.contains("where brood shares the host's gh login"),
         "{stderr}"
     );
     assert!(!stderr.contains("container engine"), "{stderr}");

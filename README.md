@@ -95,22 +95,21 @@ source:    /home/me/src/brood
 container: 3f2a9c81d0e4 (created)
 folder:    /workspaces/brood
 user:      vscode
-claude:    shared
 server:    brood-server 0.1.0
 $ brood ls
-  NAME   STATE       CLAUDE    SOURCE
-  brood  running     shared    /home/me/src/brood
+  NAME   STATE       SOURCE
+  brood  running     /home/me/src/brood
 $ brood use brood
 current workspace: brood (running)
 ```
 
-A Workspace uses Claude Code's configuration as its definition mounts it: a NUC project shares
-the host's `~/.claude`, login included. `brood up --isolate-claude <folder>` gives the Workspace a
-configuration folder of its own instead, `~/.local/state/brood/claude/<name>` on the host, in
-which Claude Code asks for a login once. It refuses a definition that mounts a folder holding the
-host's `~/.claude`, such as the whole home directory. The `CLAUDE` column of `brood ls` reads
-`shared`, `isolated`, or `none`
-([SEC-claude-config-shared-by-default](docs/adr/SEC-claude-config-shared-by-default.md)).
+Every Workspace shares the host's logins of Claude Code and `gh`: one login serves them all.
+`brood up` mounts the host's `~/.claude` and `~/.config/gh` into the container, at the place the
+definition's `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR` name, or at `/brood/claude` and `/brood/gh`
+with those variables set. A definition that mounts one of them itself, as a NUC project does with
+`~/.claude`, keeps its mount. Every agent in every Workspace can therefore read these credentials
+([SEC-claude-config-shared-by-default](docs/adr/SEC-claude-config-shared-by-default.md)). A
+Workspace created before gets the mounts once its container is removed and brought up again.
 
 Given no container, `brood ping`, `brood shell`, `brood exec`, and `brood claude` act on the
 current Workspace.

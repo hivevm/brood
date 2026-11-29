@@ -1,5 +1,6 @@
-//! The agent configuration of a Workspace: whether it shares the host's `~/.claude` as its
-//! Definition mounts it, or holds a folder of its own (SEC-claude-config-shared-by-default).
+//! The logins every Workspace shares with the host: the configuration folders of Claude Code and
+//! of `gh`, mounted where the Definition does not mount them itself
+//! (SEC-claude-config-shared-by-default).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -7,92 +8,66 @@ use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
 
-/// The label that records how a Workspace holds its agent configuration (§7).
-pub const LABEL: &str = "brood.claude";
-/// Where an isolated configuration lies in a container whose Definition names no place for it
-/// (§5).
-pub const DEFAULT_TARGET: &str = "/brood/claude";
-/// The variable that tells Claude Code where its configuration lies.
-pub const CONFIG_VARIABLE: &str = "CLAUDE_CONFIG_DIR";
-
-/// How a Workspace holds its agent configuration.
+/// A configuration folder the host shares with every Workspace.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sharing {
-    /// A mount of its Definition reaches the host's `~/.claude`.
-    Shared,
-    /// It holds a folder of its own, at the user's request.
-    Isolated,
-    /// Neither: whatever the container keeps itself.
-    None,
+pub enum Login {
+    Claude,
+    Gh,
 }
 
-impl Sharing {
-    /// The value of the label.
-    pub fn as_str(self) -> &'static str {
+impl Login {
+    pub const ALL: [Login; 2] = [Login::Claude, Login::Gh];
+
+    /// The variable that names the folder, on the host and in the container.
+    pub fn variable(self) -> &'static str {
         match self {
-            Self::Shared => "shared",
-            Self::Isolated => "isolated",
-            Self::None => "none",
+            Self::Claude => "CLAUDE_CONFIG_DIR",
+            Self::Gh => "GH_CONFIG_DIR",
+        }
+    }
+
+    /// Where the folder lies in a container whose Definition names no place for it (§3).
+    pub fn default_target(self) -> &'static str {
+        match self {
+            Self::Claude => "/brood/claude",
+            Self::Gh => "/brood/gh",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Gh => "gh",
+        }
+    }
+
+    /// The host's folder: the one its variable names, otherwise `$HOME/.claude` for Claude Code,
+    /// and `$XDG_CONFIG_HOME/gh` or `$HOME/.config/gh` for `gh` (§1). `None` where nothing names
+    /// one.
+    pub fn host_folder(self, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+        let set = |name: &str| env(name).filter(|v| !v.is_empty());
+        if let Some(dir) = set(self.variable()) {
+            return Some(PathBuf::from(dir));
+        }
+        let home = set("HOME").map(PathBuf::from);
+        match self {
+            Self::Claude => home.map(|h| h.join(".claude")),
+            Self::Gh => set("XDG_CONFIG_HOME")
+                .map(|c| Path::new(&c).join("gh"))
+                .or_else(|| home.map(|h| h.join(".config").join("gh"))),
         }
     }
 }
 
-/// The mounts and environment of a Workspace once its agent configuration is arranged.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Arranged {
-    pub sharing: Sharing,
-    /// The workspace mount first, then the Definition's mounts, as isolation leaves them.
+/// What sharing the logins adds to a Workspace.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Shared {
+    /// The mounts added after the Definition's own.
     pub mounts: Vec<Mount>,
-    /// Variables isolation adds to the container's environment.
+    /// The variables added to the container's environment.
     pub env: Vec<(String, String)>,
-    /// The host folder of an isolated configuration, which `brood up` creates.
-    pub folder: Option<PathBuf>,
-}
-
-impl Arranged {
-    pub fn is_isolated(&self) -> bool {
-        self.sharing == Sharing::Isolated
-    }
-}
-
-/// The host's `~/.claude`: the folder the host's `CLAUDE_CONFIG_DIR` names, otherwise
-/// `$HOME/.claude` (§4). `None` where neither variable is set.
-pub fn host_config(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let set = |name| env(name).filter(|v| !v.is_empty());
-    set(CONFIG_VARIABLE)
-        .map(PathBuf::from)
-        .or_else(|| set("HOME").map(|home| Path::new(&home).join(".claude")))
-}
-
-/// The host folder of the isolated configuration of the Workspace `name`:
-/// `$XDG_STATE_HOME/brood/claude/<name>`, otherwise `~/.local/state/brood/claude/<name>` (§5).
-pub fn isolated_folder(
-    env: &dyn Fn(&str) -> Option<String>,
-    name: &str,
-) -> Result<PathBuf, CoreError> {
-    let set = |name| env(name).filter(|v| !v.is_empty());
-    let state = match set("XDG_STATE_HOME") {
-        Some(dir) => PathBuf::from(dir),
-        None => Path::new(&set("HOME").ok_or_else(|| {
-            CoreError::Workspace(
-                "neither XDG_STATE_HOME nor HOME is set, so brood has no place for an isolated \
-                 Claude configuration"
-                    .into(),
-            )
-        })?)
-        .join(".local")
-        .join("state"),
-    };
-    Ok(state.join("brood").join("claude").join(name))
-}
-
-/// How one path lies to another.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Relation {
-    Same,
-    Inside,
-    Holds,
-    Apart,
+    /// The host folders the mounts need, which `brood up` creates where they are missing.
+    pub folders: Vec<PathBuf>,
 }
 
 /// `path` with its symbolic links resolved where it exists, otherwise as written without `.`.
@@ -104,133 +79,85 @@ fn resolved(path: &Path) -> PathBuf {
     })
 }
 
-fn relation(path: &Path, to: &Path) -> Relation {
-    if path == to {
-        Relation::Same
-    } else if path.starts_with(to) {
-        Relation::Inside
-    } else if to.starts_with(path) {
-        Relation::Holds
-    } else {
-        Relation::Apart
-    }
+/// A container path without `.` and a trailing slash, to compare targets.
+fn normal(target: &str) -> PathBuf {
+    Path::new(target)
+        .components()
+        .filter(|c| *c != Component::CurDir)
+        .collect()
 }
 
-/// How the bind mount `mount` lies to the host's configuration `host`.
-fn reach(mount: &Mount, host: Option<&Path>) -> Relation {
-    match (mount.kind, &mount.source, host) {
-        (MountKind::Bind, Some(source), Some(host)) => {
-            relation(&resolved(Path::new(source)), &resolved(host))
-        }
-        _ => Relation::Apart,
-    }
-}
-
-fn describe(mount: &Mount) -> String {
-    format!(
-        "{} → {}",
-        mount.source.as_deref().unwrap_or("(none)"),
-        mount.target
-    )
-}
-
-/// Arranges the agent configuration of the Workspace `name` from its Definition, the host's
-/// `~/.claude` and its isolated folder found through `env`: as the Definition mounts it, or
-/// isolated where `isolate` asks for it (§1, §2, §5, §6). Refuses, before any call to the engine,
-/// a mount that isolation cannot keep away from the host's configuration.
-pub fn arrange(
+/// The mounts and variables that give the Workspace of `definition` the host's logins found
+/// through `env` (§2, §3). A Definition that mounts a host folder itself keeps its mount, and
+/// gets none added for it. Refuses, before any call to the engine, a Definition that mounts
+/// another source where a login must go (§4).
+pub fn share(
     definition: &Definition,
-    name: &str,
-    isolate: bool,
     env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Arranged, CoreError> {
-    let host = host_config(env);
-    let host = host.as_deref();
-    let mut all = vec![definition.workspace_mount.clone()];
-    all.extend(definition.mounts.iter().cloned());
-    if !isolate {
-        // A mount that holds the host's configuration reaches it as well as one of it.
-        let shared = all.iter().any(|m| reach(m, host) != Relation::Apart);
-        return Ok(Arranged {
-            sharing: if shared {
-                Sharing::Shared
-            } else {
-                Sharing::None
-            },
-            mounts: all,
-            env: Vec::new(),
-            folder: None,
-        });
-    }
-
-    let folder = isolated_folder(env, name)?;
-    let refuse = |mount: &Mount, index: usize, why: &str| {
-        let which = if index == 0 {
-            format!("the workspace mount {}", describe(mount))
-        } else {
-            format!("the mount {}", describe(mount))
+) -> Result<Shared, CoreError> {
+    let own: Vec<&Mount> = std::iter::once(&definition.workspace_mount)
+        .chain(&definition.mounts)
+        .collect();
+    let mut shared = Shared::default();
+    for login in Login::ALL {
+        let Some(host) = login.host_folder(env) else {
+            continue;
         };
-        CoreError::Workspace(format!(
-            "{}: {which} {why} the host's Claude configuration {}, which --isolate-claude keeps \
-             out of the Workspace; drop that mount, or start the Workspace without \
-             --isolate-claude",
-            definition.file.display(),
-            host.map(|h| h.display().to_string()).unwrap_or_default()
-        ))
-    };
-    let mut mounts = Vec::new();
-    let mut replaced = false;
-    for (index, mount) in all.into_iter().enumerate() {
-        match reach(&mount, host) {
-            Relation::Holds => return Err(refuse(&mount, index, "holds")),
-            Relation::Same | Relation::Inside if index == 0 => {
-                return Err(refuse(&mount, index, "lies in"));
-            }
-            Relation::Same => {
-                replaced = true;
-                mounts.push(Mount {
-                    source: Some(folder.display().to_string()),
-                    read_only: false,
-                    ..mount
-                });
-            }
-            Relation::Inside => {}
-            Relation::Apart => mounts.push(mount),
+        let wanted = resolved(&host);
+        let mounted = own.iter().any(|m| {
+            m.kind == MountKind::Bind
+                && m.source
+                    .as_deref()
+                    .is_some_and(|s| resolved(Path::new(s)) == wanted)
+        });
+        if mounted {
+            continue;
         }
-    }
-    let mut env = Vec::new();
-    if !replaced {
-        let target = match definition.container_env.get(CONFIG_VARIABLE) {
+        let target = match definition.container_env.get(login.variable()) {
             Some(target) if !target.is_empty() => target.clone(),
             _ => {
-                env.push((CONFIG_VARIABLE.to_string(), DEFAULT_TARGET.to_string()));
-                DEFAULT_TARGET.to_string()
+                shared.env.push((
+                    login.variable().to_string(),
+                    login.default_target().to_string(),
+                ));
+                login.default_target().to_string()
             }
         };
-        mounts.push(Mount {
+        if let Some(other) = own.iter().find(|m| normal(&m.target) == normal(&target)) {
+            return Err(CoreError::Workspace(format!(
+                "{}: the mount {} → {} takes the place where brood shares the host's {} login \
+                 ({}); every Workspace shares it, so drop that mount or point {} elsewhere",
+                definition.file.display(),
+                other.source.as_deref().unwrap_or("(none)"),
+                other.target,
+                login.name(),
+                host.display(),
+                login.variable()
+            )));
+        }
+        shared.mounts.push(Mount {
             kind: MountKind::Bind,
-            source: Some(folder.display().to_string()),
+            source: Some(host.display().to_string()),
             target,
             read_only: false,
         });
+        shared.folders.push(host);
     }
-    Ok(Arranged {
-        sharing: Sharing::Isolated,
-        mounts,
-        env,
-        folder: Some(folder),
-    })
+    Ok(shared)
 }
 
-/// Creates the host folder of an isolated configuration, readable only by the user (§5).
-pub fn create_folder(folder: &Path) -> Result<(), CoreError> {
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)
-        .map_err(CoreError::Io)?;
-    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).map_err(CoreError::Io)
+/// Creates each missing folder with the mode `0700`, so that the engine does not create it as
+/// root (§5). A folder that exists keeps its mode.
+pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
+    use std::os::unix::fs::DirBuilderExt;
+    for folder in folders.iter().filter(|f| !f.exists()) {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(folder)
+            .map_err(CoreError::Io)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -275,150 +202,131 @@ mod tests {
     }
 
     const HOME: &[(&str, &str)] = &[("HOME", "/nonexistent/home/u")];
-    const NUC_MOUNT: &str = "/nonexistent/home/u/.claude";
+
+    fn shown(mounts: &[Mount]) -> Vec<(&str, &str)> {
+        mounts
+            .iter()
+            .map(|m| (m.source.as_deref().unwrap_or(""), m.target.as_str()))
+            .collect()
+    }
 
     #[test]
-    fn the_hosts_configuration_is_claude_config_dir_or_home_dot_claude() {
+    fn the_host_folders_are_found_as_claude_code_and_gh_find_them() {
+        let env = host(HOME);
         assert_eq!(
-            host_config(&host(HOME)),
+            Login::Claude.host_folder(&env),
             Some(PathBuf::from("/nonexistent/home/u/.claude"))
         );
         assert_eq!(
-            host_config(&host(&[("HOME", "/h"), ("CLAUDE_CONFIG_DIR", "/cfg")])),
-            Some(PathBuf::from("/cfg"))
+            Login::Gh.host_folder(&env),
+            Some(PathBuf::from("/nonexistent/home/u/.config/gh"))
         );
-        assert_eq!(host_config(&host(&[("CLAUDE_CONFIG_DIR", "")])), None);
+        let vars = [
+            ("HOME", "/h"),
+            ("CLAUDE_CONFIG_DIR", "/cc"),
+            ("XDG_CONFIG_HOME", "/xdg"),
+        ];
+        let env = host(&vars);
+        assert_eq!(Login::Claude.host_folder(&env), Some(PathBuf::from("/cc")));
+        assert_eq!(Login::Gh.host_folder(&env), Some(PathBuf::from("/xdg/gh")));
+        let vars = [("HOME", "/h"), ("GH_CONFIG_DIR", "/g")];
+        assert_eq!(
+            Login::Gh.host_folder(&host(&vars)),
+            Some(PathBuf::from("/g"))
+        );
+        assert_eq!(Login::Gh.host_folder(&host(&[])), None);
     }
 
     #[test]
-    fn without_isolation_the_definitions_mounts_stay_as_they_are() {
-        let d = definition(vec![bind(NUC_MOUNT, "/home/vscode/.claude")], &[]);
-        let arranged = arrange(&d, "alpha", false, &host(HOME)).unwrap();
-        assert_eq!(arranged.sharing, Sharing::Shared);
-        assert_eq!(arranged.mounts[1..], d.mounts[..]);
-        assert!(arranged.env.is_empty() && arranged.folder.is_none());
-
-        let plain = definition(vec![bind("/data", "/data")], &[]);
-        let arranged = arrange(&plain, "alpha", false, &host(HOME)).unwrap();
-        assert_eq!(arranged.sharing, Sharing::None);
-        assert_eq!(arranged.mounts.len(), 2);
-    }
-
-    #[test]
-    fn isolation_puts_the_own_folder_in_place_of_the_hosts() {
-        let d = definition(
-            vec![
-                bind(NUC_MOUNT, "/home/vscode/.claude"),
-                bind(
-                    "/nonexistent/home/u/.claude/settings.json",
-                    "/etc/claude.json",
-                ),
-                bind("/data", "/data"),
-            ],
-            &[("CLAUDE_CONFIG_DIR", "/home/vscode/.claude")],
-        );
-        let env = host(&[("HOME", "/nonexistent/home/u"), ("XDG_STATE_HOME", "/st")]);
-        let arranged = arrange(&d, "alpha", true, &env).unwrap();
-        assert_eq!(arranged.sharing, Sharing::Isolated);
+    fn a_definition_without_the_mounts_gets_both_at_brood_s_places() {
+        let shared = share(&definition(vec![], &[]), &host(HOME)).unwrap();
         assert_eq!(
-            arranged.folder,
-            Some(PathBuf::from("/st/brood/claude/alpha"))
-        );
-        let shown: Vec<(Option<&str>, &str)> = arranged
-            .mounts
-            .iter()
-            .map(|m| (m.source.as_deref(), m.target.as_str()))
-            .collect();
-        assert_eq!(
-            shown,
+            shown(&shared.mounts),
             [
-                (Some("/src/alpha"), "/workspaces/alpha"),
-                (Some("/st/brood/claude/alpha"), "/home/vscode/.claude"),
-                (Some("/data"), "/data"),
+                ("/nonexistent/home/u/.claude", "/brood/claude"),
+                ("/nonexistent/home/u/.config/gh", "/brood/gh"),
             ]
         );
-        assert!(arranged.env.is_empty());
+        assert!(shared.mounts.iter().all(|m| !m.read_only));
+        assert_eq!(
+            shared.env,
+            [
+                ("CLAUDE_CONFIG_DIR".to_string(), "/brood/claude".to_string()),
+                ("GH_CONFIG_DIR".to_string(), "/brood/gh".to_string()),
+            ]
+        );
+        assert_eq!(shared.folders.len(), 2);
     }
 
     #[test]
-    fn isolation_without_a_mount_uses_claude_config_dir_or_its_own_place() {
-        let named = definition(vec![], &[("CLAUDE_CONFIG_DIR", "/cfg")]);
-        let arranged = arrange(&named, "alpha", true, &host(HOME)).unwrap();
-        let last = arranged.mounts.last().unwrap();
-        assert_eq!(last.target, "/cfg");
-        assert_eq!(
-            last.source.as_deref(),
-            Some("/nonexistent/home/u/.local/state/brood/claude/alpha")
+    fn a_definition_that_mounts_a_login_keeps_its_mount_and_names_the_place_of_the_other() {
+        let d = definition(
+            vec![bind("/nonexistent/home/u/.claude", "/home/vscode/.claude")],
+            &[
+                ("CLAUDE_CONFIG_DIR", "/home/vscode/.claude"),
+                ("GH_CONFIG_DIR", "/home/vscode/.config/gh"),
+            ],
         );
-        assert!(arranged.env.is_empty());
-
-        let bare = definition(vec![], &[]);
-        let arranged = arrange(&bare, "alpha", true, &host(HOME)).unwrap();
-        assert_eq!(arranged.mounts.last().unwrap().target, DEFAULT_TARGET);
+        let shared = share(&d, &host(HOME)).unwrap();
         assert_eq!(
-            arranged.env,
-            [(CONFIG_VARIABLE.to_string(), DEFAULT_TARGET.to_string())]
+            shown(&shared.mounts),
+            [("/nonexistent/home/u/.config/gh", "/home/vscode/.config/gh")]
+        );
+        assert!(shared.env.is_empty());
+        assert_eq!(
+            shared.folders,
+            [PathBuf::from("/nonexistent/home/u/.config/gh")]
         );
     }
 
     #[test]
-    fn isolation_refuses_a_mount_that_holds_the_hosts_configuration() {
-        let home = definition(vec![bind("/nonexistent/home/u", "/home/u")], &[]);
-        let error = arrange(&home, "alpha", true, &host(HOME))
-            .unwrap_err()
-            .to_string();
+    fn another_source_where_a_login_must_go_is_refused() {
+        let d = definition(
+            vec![bind("/data/cfg", "/cfg/")],
+            &[("CLAUDE_CONFIG_DIR", "/cfg")],
+        );
+        let error = share(&d, &host(HOME)).unwrap_err().to_string();
         assert!(
-            error.contains("the mount /nonexistent/home/u → /home/u holds"),
+            error.contains("the mount /data/cfg → /cfg/ takes the place"),
             "{error}"
         );
-        let mut whole = definition(vec![], &[]);
-        whole.workspace_mount = bind("/nonexistent/home/u", "/workspaces/u");
-        let error = arrange(&whole, "u", true, &host(HOME))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("the workspace mount"), "{error}");
-        // Without isolation the same definitions start as they are, and share the host's.
-        let shared = arrange(&home, "alpha", false, &host(HOME)).unwrap();
-        assert_eq!(shared.sharing, Sharing::Shared);
-        assert_eq!(shared.mounts[1..], home.mounts[..]);
-        let shared = arrange(&whole, "u", false, &host(HOME)).unwrap();
-        assert_eq!(shared.sharing, Sharing::Shared);
+        assert!(error.contains("Claude Code login"), "{error}");
+        let d = definition(vec![bind("/data/gh", "/brood/gh")], &[]);
+        let error = share(&d, &host(HOME)).unwrap_err().to_string();
+        assert!(error.contains("gh login"), "{error}");
     }
 
     #[test]
-    fn a_link_to_the_hosts_configuration_counts_as_it() {
-        let root = std::env::temp_dir().join(format!("brood-claude-link-{}", std::process::id()));
+    fn a_link_to_a_host_folder_counts_as_the_folder() {
+        let root = std::env::temp_dir().join(format!("brood-login-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("home/.claude")).unwrap();
         std::os::unix::fs::symlink(root.join("home/.claude"), root.join("link")).unwrap();
         let d = definition(vec![bind(root.join("link").to_str().unwrap(), "/c")], &[]);
         let home = root.join("home").display().to_string();
         let vars = [("HOME", home.as_str())];
-        let env = host(&vars);
-        assert_eq!(
-            arrange(&d, "alpha", false, &env).unwrap().sharing,
-            Sharing::Shared
-        );
-        let isolated = arrange(&d, "alpha", true, &env).unwrap();
+        let shared = share(&d, &host(&vars)).unwrap();
         assert!(
-            isolated
-                .mounts
-                .iter()
-                .all(|m| m.source.as_deref() != Some(root.join("link").to_str().unwrap()))
+            shared.mounts.iter().all(|m| m.target != "/brood/claude"),
+            "{:?}",
+            shared.mounts
         );
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn the_own_folder_is_made_for_the_user_alone() {
+    fn a_missing_folder_is_made_for_the_user_alone_and_an_existing_one_keeps_its_mode() {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("brood-claude-mode-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("brood-login-mode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let folder = root.join("brood/claude/alpha");
-        create_folder(&folder).unwrap();
-        create_folder(&folder).unwrap();
-        let mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o700);
+        let missing = root.join("home/.config/gh");
+        let existing = root.join("home/.claude");
+        std::fs::create_dir_all(&existing).unwrap();
+        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755)).unwrap();
+        create_missing(&[missing.clone(), existing.clone()]).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&missing), 0o700);
+        assert_eq!(mode(&existing), 0o755);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

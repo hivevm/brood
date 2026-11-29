@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{Definition, DefinitionError};
 
-use crate::claude::{self, Arranged, Sharing};
+use crate::claude::{self, Shared};
 use crate::{Backend, ContainerSpec, CoreError};
 
 /// The label that marks a container as a Workspace and holds its name.
@@ -69,24 +69,20 @@ pub fn ticket_name(repo: &str, ticket: &Path) -> Result<String, CoreError> {
 }
 
 /// A local folder checked to start as a Workspace: its name, its absolute path, its resolved
-/// Definition, and its agent configuration.
+/// Definition, and the host's logins it shares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub name: String,
     pub source: PathBuf,
     pub definition: Definition,
-    pub agent: Arranged,
+    pub logins: Shared,
 }
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
-/// folder, its name keeps the rules, its Definition holds only what Brood interprets, and its
-/// mounts let `isolate_claude` keep the host's Claude configuration out where it asks for that.
-/// `env` answers `${localEnv:...}` and names the host's folders.
-pub fn plan(
-    folder: &Path,
-    env: &dyn Fn(&str) -> Option<String>,
-    isolate_claude: bool,
-) -> Result<Plan, CoreError> {
+/// folder, its name keeps the rules, its Definition holds only what Brood interprets, and it
+/// leaves room for the host's logins (SEC-claude-config-shared-by-default). `env` answers
+/// `${localEnv:...}` and names the host's folders.
+pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
     // One spelling per folder: a trailing slash, `..`, or a symbolic link names the same source.
     let source = std::fs::canonicalize(folder)
         .map_err(|e| refuse(format!("{} is no folder: {e}", folder.display())))?;
@@ -103,12 +99,12 @@ pub fn plan(
         e => refuse(e.to_string()),
     })?;
     check_env_names(&definition)?;
-    let agent = claude::arrange(&definition, &name, isolate_claude, env)?;
+    let logins = claude::share(&definition, env)?;
     Ok(Plan {
         name,
         source,
         definition,
-        agent,
+        logins,
     })
 }
 
@@ -160,18 +156,17 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             METADATA_LABEL.to_string(),
             serde_json::Value::Array(vec![metadata.into()]).to_string(),
         ),
-        (
-            claude::LABEL.to_string(),
-            plan.agent.sharing.as_str().to_string(),
-        ),
     ]);
+    let mut mounts = vec![d.workspace_mount.clone()];
+    mounts.extend(d.mounts.iter().cloned());
+    mounts.extend(plan.logins.mounts.iter().cloned());
     ContainerSpec {
         image: d.image.clone(),
         labels,
         env: d
             .container_env
             .iter()
-            .chain(plan.agent.env.iter().map(|(k, v)| (k, v)))
+            .chain(plan.logins.env.iter().map(|(k, v)| (k, v)))
             .map(|(k, v)| format!("{k}={v}"))
             .collect(),
         user: d.container_user.clone(),
@@ -182,7 +177,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             KEEP_RUNNING.into(),
             "-".into(),
         ],
-        mounts: plan.agent.mounts.clone(),
+        mounts,
     }
 }
 
@@ -208,8 +203,6 @@ pub struct Up {
     /// The user the Brood Server runs as; the image's where `None`.
     pub user: Option<String>,
     pub outcome: Outcome,
-    /// How it holds its agent configuration.
-    pub claude: String,
 }
 
 /// Brings a planned Workspace up. It refuses a name another source already holds; a Workspace
@@ -220,7 +213,6 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
         .await?
         .into_iter()
         .find(|w| w.name == plan.name);
-    let found_claude = existing.as_ref().map(|w| w.claude.clone());
     let (container, outcome) = match existing {
         Some(other) if other.source != wanted => {
             return Err(refuse(format!(
@@ -235,31 +227,10 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
                 short(&other.container)
             )));
         }
-        Some(same) if (same.claude == Sharing::Isolated.as_str()) != plan.agent.is_isolated() => {
-            return Err(refuse(format!(
-                "the Workspace '{}' was started {} --isolate-claude, and its mounts cannot change; \
-                 run `brood up` {} it, or remove its container {} first",
-                plan.name,
-                if plan.agent.is_isolated() {
-                    "without"
-                } else {
-                    "with"
-                },
-                if plan.agent.is_isolated() {
-                    "without"
-                } else {
-                    "with"
-                },
-                short(&same.container)
-            )));
-        }
         Some(same) if same.state == "running" => (same.container, Outcome::Running),
         Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
-            // The user may have removed the isolated folder; the engine starts no bind of a
-            // missing source.
-            if let Some(folder) = &plan.agent.folder {
-                claude::create_folder(folder)?;
-            }
+            // The engine starts no bind of a missing source.
+            claude::create_missing(&plan.logins.folders)?;
             backend.start(&same.container).await?;
             (same.container, Outcome::Started)
         }
@@ -274,22 +245,14 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
         }
         None => {
             backend.pull(&plan.definition.image).await?;
-            if let Some(folder) = &plan.agent.folder {
-                claude::create_folder(folder)?;
-            }
+            claude::create_missing(&plan.logins.folders)?;
             let container = backend.create(spec(&plan)).await?;
             backend.start(&container).await?;
             (container, Outcome::Created)
         }
     };
     let d = plan.definition;
-    let claude = match found_claude {
-        Some(label) if label.is_empty() => "-".to_string(),
-        Some(label) => label,
-        None => plan.agent.sharing.as_str().to_string(),
-    };
     Ok(Up {
-        claude,
         name: plan.name,
         source: plan.source,
         container,
@@ -306,9 +269,6 @@ pub struct Workspace {
     pub source: String,
     pub state: String,
     pub container: String,
-    /// The `brood.claude` label: `shared`, `isolated`, `none`, or empty on a container that
-    /// has none.
-    pub claude: String,
 }
 
 /// The Workspaces on the engine, by name (ARC-workspaces-recorded-as-container-labels §2).
@@ -321,7 +281,6 @@ pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> 
             Some(Workspace {
                 name: c.labels.get(NAME_LABEL)?.clone(),
                 source: c.labels.get(SOURCE_LABEL).cloned().unwrap_or_default(),
-                claude: c.labels.get(claude::LABEL).cloned().unwrap_or_default(),
                 state: c.state,
                 container: c.id,
             })
@@ -493,9 +452,9 @@ mod tests {
     #[test]
     fn a_trailing_slash_or_dot_dot_names_the_same_source() {
         let source = folder("slash", "alpha", IMAGE);
-        let plain = plan(&source, &no_env, false).unwrap();
-        let slash = plan(Path::new(&format!("{}/", source.display())), &no_env, false).unwrap();
-        let dotdot = plan(&source.join("..").join("alpha"), &no_env, false).unwrap();
+        let plain = plan(&source, &no_env).unwrap();
+        let slash = plan(Path::new(&format!("{}/", source.display())), &no_env).unwrap();
+        let dotdot = plan(&source.join("..").join("alpha"), &no_env).unwrap();
         assert_eq!(slash, plain);
         assert_eq!(dotdot, plain);
     }
@@ -514,7 +473,7 @@ mod tests {
                 "mounts": [ "type=volume,source=cache,target=/cache" ]
             }"#,
         );
-        let spec = spec(&plan(&source, &no_env, false).unwrap());
+        let spec = spec(&plan(&source, &no_env).unwrap());
         assert_eq!(spec.image, "debian:bookworm-slim");
         assert_eq!(spec.user.as_deref(), Some("root"));
         assert_eq!(spec.env, ["A=1"]);
@@ -544,7 +503,7 @@ mod tests {
             "alpha",
             r#"{ "image": "debian", "containerUser": "node" }"#,
         );
-        let spec = spec(&plan(&source, &no_env, false).unwrap());
+        let spec = spec(&plan(&source, &no_env).unwrap());
         assert_eq!(spec.labels[METADATA_LABEL], r#"[{"remoteUser":"node"}]"#);
     }
 
@@ -555,14 +514,14 @@ mod tests {
             "alpha",
             r#"{ "image": "debian", "features": { "ghcr.io/devcontainers/features/node:1": {} } }"#,
         );
-        let error = plan(&source, &no_env, false).unwrap_err().to_string();
+        let error = plan(&source, &no_env).unwrap_err().to_string();
         assert!(error.contains("features"), "{error}");
         let bad = folder(
             "badvalue",
             "alpha",
             r#"{ "image": "debian", "containerEnv": [] }"#,
         );
-        let error = plan(&bad, &no_env, false).unwrap_err().to_string();
+        let error = plan(&bad, &no_env).unwrap_err().to_string();
         assert!(
             error.starts_with(&format!(
                 "{}: containerEnv:",
@@ -576,9 +535,7 @@ mod tests {
     async fn up_pulls_creates_and_starts_a_new_workspace() {
         let source = folder("up", "alpha", IMAGE);
         let backend = FakeBackend::default();
-        let up = up(&backend, plan(&source, &no_env, false).unwrap())
-            .await
-            .unwrap();
+        let up = up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
         assert_eq!(up.name, "alpha");
         assert_eq!(up.folder, "/workspaces/alpha");
         assert_eq!(up.outcome, Outcome::Created);
@@ -592,20 +549,14 @@ mod tests {
     async fn up_again_on_the_same_source_creates_no_second_container() {
         let source = folder("again", "alpha", IMAGE);
         let backend = FakeBackend::default();
-        up(&backend, plan(&source, &no_env, false).unwrap())
-            .await
-            .unwrap();
-        let again = up(&backend, plan(&source, &no_env, false).unwrap())
-            .await
-            .unwrap();
+        up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
+        let again = up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
         assert_eq!(again.outcome, Outcome::Running);
         assert_eq!(again.container, "new0");
         assert_eq!(backend.created.lock().unwrap().len(), 1);
 
         backend.containers.lock().unwrap()[0].state = "exited".into();
-        let restarted = up(&backend, plan(&source, &no_env, false).unwrap())
-            .await
-            .unwrap();
+        let restarted = up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
         assert_eq!(restarted.outcome, Outcome::Started);
         assert_eq!(backend.calls.lock().unwrap().last().unwrap(), "start new0");
         assert_eq!(backend.created.lock().unwrap().len(), 1);
@@ -615,7 +566,7 @@ mod tests {
     async fn a_name_another_source_holds_is_refused_naming_it() {
         let source = folder("taken", "alpha", IMAGE);
         let backend = FakeBackend::with(&[("abcdef0123456789", "alpha", "/elsewhere/alpha")]);
-        let error = up(&backend, plan(&source, &no_env, false).unwrap())
+        let error = up(&backend, plan(&source, &no_env).unwrap())
             .await
             .unwrap_err()
             .to_string();
@@ -717,7 +668,7 @@ mod tests {
                 },
             );
             let source = folder("envname", "alpha", &text);
-            let error = plan(&source, &no_env, false).unwrap_err().to_string();
+            let error = plan(&source, &no_env).unwrap_err().to_string();
             assert!(
                 error.contains(&format!("{property}: '{key}'")),
                 "{key}: {error}"
@@ -731,7 +682,7 @@ mod tests {
         let backend =
             FakeBackend::with(&[("abcdef", "alpha", source.display().to_string().as_str())]);
         backend.containers.lock().unwrap()[0].state = "paused".into();
-        let error = up(&backend, plan(&source, &no_env, false).unwrap())
+        let error = up(&backend, plan(&source, &no_env).unwrap())
             .await
             .unwrap_err()
             .to_string();
@@ -740,82 +691,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn isolation_makes_the_own_folder_labels_it_and_cannot_be_switched_later() {
-        let source = folder(
-            "isolate",
-            "alpha",
-            r#"{ "image": "debian", "containerEnv": { "CLAUDE_CONFIG_DIR": "/cfg" } }"#,
-        );
-        let state = source.parent().unwrap().join("state");
-        let state_str = state.display().to_string();
-        let env = move |name: &str| match name {
-            "XDG_STATE_HOME" => Some(state_str.clone()),
-            "HOME" => Some("/nonexistent/home".to_string()),
-            _ => None,
-        };
+    async fn up_shares_the_hosts_logins_and_makes_their_missing_folders() {
+        let source = folder("logins", "alpha", IMAGE);
+        let home = source.parent().unwrap().join("home");
+        let home_str = home.display().to_string();
+        let env = move |name: &str| (name == "HOME").then(|| home_str.clone());
         let backend = FakeBackend::default();
-        let up = up(&backend, plan(&source, &env, true).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(up.claude, "isolated");
-        let own = state.join("brood/claude/alpha");
-        assert!(own.is_dir(), "{} was not made", own.display());
+        let planned = plan(&source, &env).unwrap();
+        // Nothing is made before the engine is reached.
+        assert!(!home.exists());
+        up(&backend, planned).await.unwrap();
+        assert!(home.join(".claude").is_dir() && home.join(".config/gh").is_dir());
         let created = backend.created.lock().unwrap()[0].clone();
-        assert_eq!(created.labels[claude::LABEL], "isolated");
-        let mount = created.mounts.last().unwrap();
-        assert_eq!(mount.target, "/cfg");
-        assert_eq!(mount.source.as_deref(), Some(own.to_str().unwrap()));
-        assert_eq!(list(&backend).await.unwrap()[0].claude, "isolated");
-
-        // The same Workspace without isolation is refused, naming the way out.
-        let error = super::up(&backend, plan(&source, &env, false).unwrap())
-            .await
-            .unwrap_err()
-            .to_string();
+        let targets: Vec<&str> = created.mounts.iter().map(|m| m.target.as_str()).collect();
+        assert_eq!(targets, ["/workspaces/alpha", "/brood/claude", "/brood/gh"]);
         assert!(
-            error.contains("was started with --isolate-claude, and its mounts cannot change"),
-            "{error}"
+            created
+                .env
+                .contains(&"CLAUDE_CONFIG_DIR=/brood/claude".to_string())
         );
-        assert_eq!(backend.created.lock().unwrap().len(), 1);
-    }
-
-    #[tokio::test]
-    async fn a_workspace_without_the_label_counts_as_not_isolated() {
-        let source = folder("nolabel", "alpha", IMAGE);
-        let backend =
-            FakeBackend::with(&[("abcdef", "alpha", source.display().to_string().as_str())]);
-        let again = up(&backend, plan(&source, &no_env, false).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(again.outcome, Outcome::Running);
-        let home = |name: &str| (name == "HOME").then(|| "/nonexistent/home".to_string());
-        let error = up(&backend, plan(&source, &home, true).unwrap())
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("was started without --isolate-claude"),
-            "{error}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_stopped_isolated_workspace_gets_its_folder_back_before_it_starts() {
-        let source = folder("refolder", "alpha", IMAGE);
-        let state = source.parent().unwrap().join("state");
-        let state_str = state.display().to_string();
-        let env = move |name: &str| (name == "XDG_STATE_HOME").then(|| state_str.clone());
-        let backend = FakeBackend::default();
-        up(&backend, plan(&source, &env, true).unwrap())
-            .await
-            .unwrap();
-        let own = state.join("brood/claude/alpha");
-        std::fs::remove_dir_all(&own).unwrap();
-        backend.containers.lock().unwrap()[0].state = "exited".into();
-        let again = up(&backend, plan(&source, &env, true).unwrap())
-            .await
-            .unwrap();
-        assert_eq!(again.outcome, Outcome::Started);
-        assert!(own.is_dir());
+        assert!(created.env.contains(&"GH_CONFIG_DIR=/brood/gh".to_string()));
     }
 }
