@@ -42,6 +42,8 @@ Backend, interpreting a named subset of properties and refusing every other one.
    with an optional default after a colon.
 5. **Refusal.** A definition that holds a property outside the subset must be refused before any
    call to the engine. The message must name each such property.
+   `$schema` and `customizations` are no such property. They hold settings for editors and other
+   tools, which the specification lets every other tool ignore. Brood must ignore them.
 6. **Growth.** A property joins the subset in the change that interprets it and tests it. The
    list of clause 3 grows in an ADR that supersedes this one, or in this one while it is
    proposed.

@@ -1,0 +1,271 @@
+//! The Definition of a Workspace: finds a source folder's `devcontainer.json`, parses it, and
+//! resolves the subset of properties Brood interprets into a model
+//! (API-brood-interprets-devcontainer-json). It knows no container engine
+//! (ARC-crates-with-devcontainer-model §4); `brood-core` starts the container from the model.
+
+mod jsonc;
+mod mount;
+mod vars;
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+pub use mount::{Mount, MountKind};
+use serde_json::{Map, Value};
+use vars::Variables;
+
+/// The properties Brood interprets (API-brood-interprets-devcontainer-json §3).
+pub const SUBSET: &[&str] = &[
+    "name",
+    "image",
+    "workspaceFolder",
+    "workspaceMount",
+    "remoteUser",
+    "containerUser",
+    "containerEnv",
+    "remoteEnv",
+    "mounts",
+];
+
+/// The properties for other tools, which Brood ignores (§5).
+pub const IGNORED: &[&str] = &["$schema", "customizations"];
+
+/// Where a Definition lies in a source folder, in the order Brood looks (§2).
+pub const LOCATIONS: &[&str] = &[".devcontainer/devcontainer.json", ".devcontainer.json"];
+
+/// A resolved Definition: what the container of a Workspace is started from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Definition {
+    /// The file the Definition was read from.
+    pub file: PathBuf,
+    pub name: Option<String>,
+    pub image: String,
+    /// The folder in the container that tools open, `/workspaces/<folder>` by default.
+    pub workspace_folder: String,
+    /// The mount of the source, a bind of the folder at `/workspaces/<folder>` by default.
+    pub workspace_mount: Mount,
+    /// The user tools and the Brood Server run as; the container's user where none is set.
+    pub remote_user: Option<String>,
+    /// The user the container runs as; the image's user where none is set.
+    pub container_user: Option<String>,
+    pub container_env: BTreeMap<String, String>,
+    /// The environment of the processes Brood starts; `None` unsets a variable.
+    pub remote_env: BTreeMap<String, Option<String>>,
+    pub mounts: Vec<Mount>,
+}
+
+/// Why a Definition could not be read.
+#[derive(Debug)]
+pub enum DefinitionError {
+    /// No Definition lies in the folder; holds the paths tried.
+    NotFound(Vec<PathBuf>),
+    /// The folder or file could not be read.
+    Io(PathBuf, std::io::Error),
+    /// The file is not JSON, even with comments and trailing commas allowed.
+    Parse(PathBuf, String),
+    /// The Definition holds properties Brood does not interpret, by name.
+    Unsupported(PathBuf, Vec<String>),
+    /// A property holds a value Brood cannot use.
+    Invalid { property: String, message: String },
+    /// A variable Brood does not interpret.
+    UnknownVariable(String),
+}
+
+impl fmt::Display for DefinitionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound(tried) => {
+                let tried: Vec<String> = tried.iter().map(|p| p.display().to_string()).collect();
+                write!(
+                    f,
+                    "no devcontainer.json found; tried {}",
+                    tried.join(" and ")
+                )
+            }
+            Self::Io(path, e) => write!(f, "{}: {e}", path.display()),
+            Self::Parse(path, e) => {
+                write!(f, "{} is no valid devcontainer.json: {e}", path.display())
+            }
+            Self::Unsupported(path, properties) => write!(
+                f,
+                "{} uses properties brood does not interpret yet: {}; remove them, or start the \
+                 container another way",
+                path.display(),
+                properties.join(", ")
+            ),
+            Self::Invalid { property, message } => write!(f, "{property}: {message}"),
+            Self::UnknownVariable(variable) => {
+                write!(f, "the variable {variable} is not interpreted by brood")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DefinitionError {}
+
+/// The Definition file of `folder`, the first of `LOCATIONS` that exists.
+pub fn find(folder: &Path) -> Result<PathBuf, DefinitionError> {
+    let tried: Vec<PathBuf> = LOCATIONS.iter().map(|l| folder.join(l)).collect();
+    tried
+        .iter()
+        .find(|p| p.is_file())
+        .cloned()
+        .ok_or(DefinitionError::NotFound(tried))
+}
+
+/// Finds and resolves the Definition of `folder`, with `env` for `${localEnv:...}`.
+pub fn read(
+    folder: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Definition, DefinitionError> {
+    let folder =
+        std::fs::canonicalize(folder).map_err(|e| DefinitionError::Io(folder.into(), e))?;
+    let file = find(&folder)?;
+    let text = std::fs::read_to_string(&file).map_err(|e| DefinitionError::Io(file.clone(), e))?;
+    resolve(&folder, &file, &text, env)
+}
+
+/// Resolves the text of a Definition that lies at `file`, for the source folder `folder`, an
+/// absolute path.
+pub fn resolve(
+    folder: &Path,
+    file: &Path,
+    text: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Definition, DefinitionError> {
+    let value: Value = serde_json::from_str(&jsonc::strip(text))
+        .map_err(|e| DefinitionError::Parse(file.into(), e.to_string()))?;
+    let Value::Object(object) = value else {
+        return Err(DefinitionError::Parse(
+            file.into(),
+            "the top level is no object".into(),
+        ));
+    };
+    let unsupported: Vec<String> = object
+        .keys()
+        .filter(|k| !SUBSET.contains(&k.as_str()) && !IGNORED.contains(&k.as_str()))
+        .cloned()
+        .collect();
+    if !unsupported.is_empty() {
+        return Err(DefinitionError::Unsupported(file.into(), unsupported));
+    }
+
+    let local_folder = folder.display().to_string();
+    let local_basename = folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let mut vars = Variables {
+        local_folder: &local_folder,
+        local_basename: &local_basename,
+        container_folder: None,
+        env,
+    };
+    let default_folder = format!("/workspaces/{local_basename}");
+    let workspace_folder = match string(&object, "workspaceFolder")? {
+        Some(text) => vars.substitute(&text)?,
+        None => default_folder.clone(),
+    };
+    vars.container_folder = Some(&workspace_folder);
+    let sub = |text: &str| vars.substitute(text);
+
+    let workspace_mount = match string(&object, "workspaceMount")? {
+        Some(text) => Mount::parse(&sub(&text)?, "workspaceMount")?,
+        None => Mount {
+            kind: MountKind::Bind,
+            source: Some(local_folder.clone()),
+            target: default_folder,
+            read_only: false,
+        },
+    };
+    let image = string(&object, "image")?.ok_or_else(|| DefinitionError::Invalid {
+        property: "image".into(),
+        message: "brood starts only a Definition with an image".into(),
+    })?;
+
+    let mut container_env = BTreeMap::new();
+    for (key, value) in object_of(&object, "containerEnv")? {
+        let text = value
+            .as_str()
+            .ok_or_else(|| invalid("containerEnv", &format!("'{key}' is no string")))?;
+        container_env.insert(key.clone(), sub(text)?);
+    }
+    let mut remote_env = BTreeMap::new();
+    for (key, value) in object_of(&object, "remoteEnv")? {
+        let text = match value {
+            Value::Null => None,
+            Value::String(text) => Some(sub(&text)?),
+            _ => {
+                return Err(invalid(
+                    "remoteEnv",
+                    &format!("'{key}' is neither a string nor null"),
+                ));
+            }
+        };
+        remote_env.insert(key.clone(), text);
+    }
+    let mut mounts = Vec::new();
+    if let Some(list) = object.get("mounts") {
+        let list = list
+            .as_array()
+            .ok_or_else(|| invalid("mounts", "is no array"))?;
+        for entry in list {
+            mounts.push(match entry {
+                Value::String(text) => Mount::parse(&sub(text)?, "mounts")?,
+                Value::Object(map) => Mount::from_object(map, "mounts", &sub)?,
+                _ => {
+                    return Err(invalid(
+                        "mounts",
+                        "an entry is neither a string nor an object",
+                    ));
+                }
+            });
+        }
+    }
+
+    Ok(Definition {
+        file: file.into(),
+        name: string(&object, "name")?.map(|n| sub(&n)).transpose()?,
+        image: sub(&image)?,
+        workspace_folder: workspace_folder.clone(),
+        workspace_mount,
+        remote_user: string(&object, "remoteUser")?
+            .map(|u| sub(&u))
+            .transpose()?,
+        container_user: string(&object, "containerUser")?
+            .map(|u| sub(&u))
+            .transpose()?,
+        container_env,
+        remote_env,
+        mounts,
+    })
+}
+
+fn invalid(property: &str, message: &str) -> DefinitionError {
+    DefinitionError::Invalid {
+        property: property.into(),
+        message: message.into(),
+    }
+}
+
+/// The string `property`, if the Definition sets it.
+fn string(object: &Map<String, Value>, property: &str) -> Result<Option<String>, DefinitionError> {
+    match object.get(property) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(invalid(property, "is no string")),
+    }
+}
+
+/// The object `property`, empty if the Definition does not set it.
+fn object_of(
+    object: &Map<String, Value>,
+    property: &str,
+) -> Result<Map<String, Value>, DefinitionError> {
+    match object.get(property) {
+        None => Ok(Map::new()),
+        Some(Value::Object(map)) => Ok(map.clone()),
+        Some(_) => Err(invalid(property, "is no object")),
+    }
+}

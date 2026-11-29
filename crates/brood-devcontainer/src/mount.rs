@@ -1,0 +1,166 @@
+//! Mounts, in the string form of `docker run --mount` and the object form of the specification.
+
+use crate::DefinitionError;
+
+/// What a mount brings into the container.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MountKind {
+    Bind,
+    Volume,
+    Tmpfs,
+}
+
+/// One mount of the container.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mount {
+    pub kind: MountKind,
+    /// The host path of a bind mount, or the name of a volume; none for an anonymous volume or a
+    /// tmpfs.
+    pub source: Option<String>,
+    pub target: String,
+    pub read_only: bool,
+}
+
+impl Mount {
+    /// A mount in the string form `type=bind,source=/a,target=/b[,readonly]`. `property` names
+    /// where it stands, for the message of a mount that Brood cannot read.
+    pub(crate) fn parse(text: &str, property: &str) -> Result<Self, DefinitionError> {
+        let invalid = |why: String| DefinitionError::Invalid {
+            property: property.to_string(),
+            message: format!("'{text}': {why}"),
+        };
+        let (mut kind, mut source, mut target, mut read_only) = (None, None, None, false);
+        for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+            let (key, value) = match part.split_once('=') {
+                Some((k, v)) => (k.trim(), Some(v.trim())),
+                None => (part, None),
+            };
+            match (key, value) {
+                ("type", Some(v)) => {
+                    kind = Some(Self::kind(v).ok_or_else(|| {
+                        invalid(format!("the mount type '{v}' is not interpreted"))
+                    })?)
+                }
+                ("source" | "src", Some(v)) => source = Some(v.to_string()),
+                ("target" | "destination" | "dst", Some(v)) => target = Some(v.to_string()),
+                ("readonly" | "ro", None | Some("true" | "1")) => read_only = true,
+                ("readonly" | "ro", Some("false" | "0")) => read_only = false,
+                // A hint for Docker Desktop on macOS that changes nothing in the container.
+                ("consistency", Some(_)) => {}
+                _ => {
+                    return Err(invalid(format!(
+                        "the mount option '{part}' is not interpreted"
+                    )));
+                }
+            }
+        }
+        Self::build(kind, source, target, read_only).map_err(invalid)
+    }
+
+    /// A mount in the object form `{ "type": "bind", "source": "/a", "target": "/b" }`.
+    pub(crate) fn from_object(
+        object: &serde_json::Map<String, serde_json::Value>,
+        property: &str,
+        substitute: &dyn Fn(&str) -> Result<String, DefinitionError>,
+    ) -> Result<Self, DefinitionError> {
+        let invalid = |why: String| DefinitionError::Invalid {
+            property: property.to_string(),
+            message: why,
+        };
+        let (mut kind, mut source, mut target) = (None, None, None);
+        for (key, value) in object {
+            let text = value
+                .as_str()
+                .ok_or_else(|| invalid(format!("the mount's '{key}' is no string")))?;
+            let text = substitute(text)?;
+            match key.as_str() {
+                "type" => {
+                    kind = Some(Self::kind(&text).ok_or_else(|| {
+                        invalid(format!("the mount type '{text}' is not interpreted"))
+                    })?)
+                }
+                "source" => source = Some(text),
+                "target" => target = Some(text),
+                other => {
+                    return Err(invalid(format!(
+                        "the mount key '{other}' is not interpreted"
+                    )));
+                }
+            }
+        }
+        Self::build(kind, source, target, false).map_err(invalid)
+    }
+
+    fn kind(text: &str) -> Option<MountKind> {
+        match text {
+            "bind" => Some(MountKind::Bind),
+            "volume" => Some(MountKind::Volume),
+            "tmpfs" => Some(MountKind::Tmpfs),
+            _ => None,
+        }
+    }
+
+    fn build(
+        kind: Option<MountKind>,
+        source: Option<String>,
+        target: Option<String>,
+        read_only: bool,
+    ) -> Result<Self, String> {
+        // Docker's own default for a mount without a type.
+        let kind = kind.unwrap_or(MountKind::Volume);
+        let target = target.ok_or("a mount needs a target")?;
+        if kind == MountKind::Bind && source.is_none() {
+            return Err("a bind mount needs a source".into());
+        }
+        Ok(Self {
+            kind,
+            source,
+            target,
+            read_only,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_string_form_reads_type_source_target_and_readonly() {
+        let mount = Mount::parse(
+            "type=bind, source=/home/me/.claude,target=/home/vscode/.claude,readonly,consistency=cached",
+            "mounts",
+        )
+        .unwrap();
+        assert_eq!(
+            mount,
+            Mount {
+                kind: MountKind::Bind,
+                source: Some("/home/me/.claude".into()),
+                target: "/home/vscode/.claude".into(),
+                read_only: true,
+            }
+        );
+        let volume = Mount::parse("source=cache,dst=/cache", "mounts").unwrap();
+        assert_eq!(volume.kind, MountKind::Volume);
+    }
+
+    #[test]
+    fn a_mount_brood_cannot_read_is_refused_naming_the_part() {
+        for (text, part) in [
+            ("type=bind,target=/x", "a bind mount needs a source"),
+            ("type=npipe,target=/x", "'npipe'"),
+            ("type=volume,source=v", "needs a target"),
+            (
+                "type=bind,source=/a,target=/b,bind-propagation=shared",
+                "'bind-propagation=shared'",
+            ),
+        ] {
+            let error = Mount::parse(text, "mounts").unwrap_err().to_string();
+            assert!(
+                error.contains(part) && error.contains("mounts"),
+                "{text}: {error}"
+            );
+        }
+    }
+}
