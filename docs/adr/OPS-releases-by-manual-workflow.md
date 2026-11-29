@@ -38,8 +38,13 @@ We will cut each release by hand in a workflow that publishes a static x86_64 Li
    attestations, so that `gh attestation verify` checks it.
 6. **Publish.** The workflow creates the tag `vX.Y.Z` on the commit it built and the GitHub
    Release of that tag with the archive and `SHA256SUMS`, through `gh`.
-7. **Rights.** Only the release job holds `contents: write`, `id-token: write`, and
-   `attestations: write`. Every other workflow keeps `contents: read`.
+7. **Rights.** The workflow builds in a job that holds `contents: read` alone and hands the
+   archive on as an artifact. A second job attests and publishes it and holds `contents: write`,
+   `id-token: write`, and `attestations: write`; it runs no build and no code of the
+   dependencies. Every other workflow keeps `contents: read`.
+8. **Environment.** The publishing job runs in the environment `release`, whose deployment
+   branches the repository settings limit to `main`. A run dispatched from another branch cannot
+   publish, whatever its workflow file says.
 
 **Out of scope:**
 
@@ -83,6 +88,12 @@ None.
 ## Enforcement
 
 `scripts/test-build-release.sh` runs `scripts/build-release.sh` against a fake `cargo` and checks
-the archive's layout and its checksum line. The workflow's refusal of a wrong version or an
-existing tag lives in `scripts/build-release.sh --check-version`, which the self-test covers.
-Both cite this ADR with a `Verifies:` marker.
+the archive's layout, its modes, its checksum line, and that two packings of one build are the
+same. The workflow's refusal of a wrong version or an existing tag lives in
+`scripts/build-release.sh --check-version`, which the self-test covers. Both cite this ADR with a
+`Verifies:` marker.
+
+**Not mechanically decidable:** clauses 1 and 5 to 8. The workflow runs only on dispatch,
+attests, publishes, splits its rights, and runs in its environment. No check reads a
+workflow's jobs. The review of each change to `release.yml` checks them, and the deployment
+branches of the environment are a repository setting.

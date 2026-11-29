@@ -32,7 +32,8 @@ SHA there.
    major for a tag and a new release for a SHA.
 4. **Check.** `scripts/check-action-refs.sh` must run `scripts/sensor-action-refs.sh` with
    `--require major-tag` on every workflow but the release workflow, and with `--require sha` on
-   the release workflow.
+   the release workflow. It must refuse a SHA in the release workflow without the comment of
+   clause 2.
 
 **Out of scope:** a list of trusted owners of actions.
 
@@ -56,7 +57,9 @@ None.
 
 ## Consequences
 
-- Positive: the job that publishes runs only the code its SHAs name.
+- Positive: the actions of the job that publishes are the code their SHAs name. The job runs no
+  build, so no code of the dependencies runs with its rights
+  ([OPS-releases-by-manual-workflow §7](OPS-releases-by-manual-workflow.md)).
 - Negative / trade-offs: two forms side by side, which the check keeps apart by file.
 - Follow-ups: none.
 
