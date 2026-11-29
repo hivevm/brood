@@ -114,7 +114,7 @@ is the table a session reads.
 | [OPS-server-linked-static-musl](OPS-server-linked-static-musl.md) | The Brood Server is linked static for musl by rust-lld, without a C toolchain | `crates/brood-server/`, `.cargo/config.toml`, `scripts/build-server.sh` | 🟢 |
 | [SEC-actions-by-major-tag](SEC-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | `.github/workflows/`, `.github/dependabot.yml` | 🟢 |
 | [SEC-brood-places-its-server](SEC-brood-places-its-server.md) | Brood places the Brood Server into a Workspace itself, never through a Feature | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | 🟢 |
-| [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Workspaces share the host's ~/.claude by default, isolated on request | `crates/brood-core/`, every command that creates a Workspace or starts Claude Code | 🟡 |
+| [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Every Workspace shares the host's Claude Code and gh logins, never isolated | `crates/brood-core/`, `crates/brood-cli/`, every command that creates a Workspace or starts Claude Code | 🟡 |
 
 ### Superseded and rejected
 

@@ -103,7 +103,18 @@ $ brood use brood
 current workspace: brood (running)
 ```
 
-Given no container, `brood ping`, `brood shell`, and `brood exec` act on the current Workspace.
+Every Workspace shares the host's logins of Claude Code and `gh`: one login serves them all.
+`brood up` mounts the host's `~/.claude` and `~/.config/gh` into the container, at the place the
+definition's `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR` name, or at `/brood/claude` and `/brood/gh`
+with those variables set. A definition that mounts one of them itself, as a NUC project does with
+`~/.claude`, keeps its mount. `brood up` creates a missing host folder, and refuses a definition
+that would hide a login, such as one setting `CLAUDE_CONFIG_DIR` in `remoteEnv`. Every agent in
+every Workspace can read these credentials
+([SEC-claude-config-shared-by-default](docs/adr/SEC-claude-config-shared-by-default.md)). A
+Workspace created before gets the mounts once its container is removed and brought up again.
+
+Given no container, `brood ping`, `brood shell`, `brood exec`, and `brood claude` act on the
+current Workspace.
 
 `brood ping <container>` places the Brood Server into a running container and prints what its
 Handshake reports, for example:
@@ -111,7 +122,7 @@ Handshake reports, for example:
 ```console
 $ brood ping my-dev-container
 server:   brood-server 0.1.0
-protocol: 1
+protocol: 2
 os:       Debian GNU/Linux 12 (bookworm) (x86_64)
 user:     vscode
 time:     412 ms
@@ -132,6 +143,11 @@ err
 $ echo $?
 3
 ```
+
+`brood claude` starts Claude Code in the Workspace's folder, interactively in a terminal.
+`brood claude -p "<prompt>"` runs it headless, prints its result, and ends with its status.
+Arguments after `--` go to Claude Code. Claude Code must be installed in the Workspace; `brood`
+starts it through the user's login shell, so it is found where a login shell finds it.
 
 The plan of what follows lies under [`docs/plan/`](docs/plan/).
 

@@ -9,7 +9,8 @@ service Brood {
   rpc Hello(HelloRequest) returns (HelloReply);
   // A round trip that does nothing, to measure and to keep the tunnel busy.
   rpc Ping(PingRequest) returns (PingReply);
-  // An interactive terminal: the user's login shell on a pseudo-terminal, streamed both ways.
+  // An interactive terminal: the user's login shell on a pseudo-terminal, or a command it runs,
+  // streamed both ways.
   // The client sends `open` first and once; the server ends with exactly one `exit`.
   rpc Terminal(stream TerminalInput) returns (stream TerminalOutput);
 
@@ -60,6 +61,11 @@ message TerminalOpen {
   // The client's $TERM; empty means the server's default.
   string term = 1;
   TerminalSize size = 2;
+  // A command the login shell runs in place of an interactive session, looked up in the PATH
+  // the login sets; empty means the interactive shell.
+  repeated string command = 3;
+  // The working directory, absolute and without `..`; empty means the user's home.
+  string cwd = 4;
 }
 
 message TerminalSize {
@@ -151,6 +157,9 @@ message ProcessStart {
   map<string, string> env = 2;
   // The working directory; empty means the server's own.
   string cwd = 3;
+  // Runs `argv` through the user's login shell, so that it is looked up in the PATH and with the
+  // environment a login sets.
+  bool login_shell = 4;
 }
 
 message ProcessOutput {

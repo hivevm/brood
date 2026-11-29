@@ -163,3 +163,42 @@ async fn a_dropped_terminal_hangs_up_its_shell() {
     }
     assert_eq!(session.ping(1).await.expect("the session lives on"), 1);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_runs_in_the_terminal_in_place_of_the_shell() {
+    let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let dir = dir.display().to_string();
+    let mut session = session().await;
+    // Each argument arrives as it was given, spaces and quotes included.
+    let command: Vec<String> = [
+        "sh",
+        "-c",
+        "echo \"[$1] [$(pwd)] [$(tty)]\"; exit 4",
+        "-",
+        "a 'b'",
+    ]
+    .iter()
+    .map(|w| w.to_string())
+    .collect();
+    let mut terminal = session
+        .terminal_running("", Size { rows: 24, cols: 80 }, &command, &dir)
+        .await
+        .expect("terminal");
+    let seen = read_until(&mut terminal, "/dev/pts/").await;
+    assert!(
+        seen.contains(&format!("[a 'b'] [{dir}] [/dev/pts/")),
+        "{seen:?}"
+    );
+    assert_eq!(read_exit(&mut terminal).await.as_shell_status(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_the_shell_does_not_find_ends_with_127() {
+    let mut session = session().await;
+    let command = vec!["brood-no-such-program".to_string()];
+    let mut terminal = session
+        .terminal_running("", Size { rows: 24, cols: 80 }, &command, "")
+        .await
+        .expect("terminal");
+    assert_eq!(read_exit(&mut terminal).await.as_shell_status(), 127);
+}

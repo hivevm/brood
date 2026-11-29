@@ -111,6 +111,7 @@ mod tests {
                 architecture: architecture.into(),
                 remote_user: remote_user.map(String::from),
                 remote_env: Vec::new(),
+                working_dir: String::new(),
             },
             ..Default::default()
         }

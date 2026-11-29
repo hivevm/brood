@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{Definition, DefinitionError};
 
+use crate::claude::{self, Shared};
 use crate::{Backend, ContainerSpec, CoreError};
 
 /// The label that marks a container as a Workspace and holds its name.
@@ -67,18 +68,20 @@ pub fn ticket_name(repo: &str, ticket: &Path) -> Result<String, CoreError> {
     checked_name(&format!("{repo}--{stem}"))
 }
 
-/// A local folder checked to start as a Workspace: its name, its absolute path, and its
-/// resolved Definition.
+/// A local folder checked to start as a Workspace: its name, its absolute path, its resolved
+/// Definition, and the host's logins it shares.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub name: String,
     pub source: PathBuf,
     pub definition: Definition,
+    pub logins: Shared,
 }
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
-/// folder, its name keeps the rules, and its Definition holds only what Brood interprets. `env`
-/// answers `${localEnv:...}`.
+/// folder, its name keeps the rules, its Definition holds only what Brood interprets, and it
+/// leaves room for the host's logins (SEC-claude-config-shared-by-default). `env` answers
+/// `${localEnv:...}` and names the host's folders.
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
     // One spelling per folder: a trailing slash, `..`, or a symbolic link names the same source.
     let source = std::fs::canonicalize(folder)
@@ -96,10 +99,12 @@ pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan,
         e => refuse(e.to_string()),
     })?;
     check_env_names(&definition)?;
+    let logins = claude::share(&definition, env)?;
     Ok(Plan {
         name,
         source,
         definition,
+        logins,
     })
 }
 
@@ -154,12 +159,14 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     ]);
     let mut mounts = vec![d.workspace_mount.clone()];
     mounts.extend(d.mounts.iter().cloned());
+    mounts.extend(plan.logins.mounts.iter().cloned());
     ContainerSpec {
         image: d.image.clone(),
         labels,
         env: d
             .container_env
             .iter()
+            .chain(plan.logins.env.iter().map(|(k, v)| (k, v)))
             .map(|(k, v)| format!("{k}={v}"))
             .collect(),
         user: d.container_user.clone(),
@@ -222,6 +229,8 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
         }
         Some(same) if same.state == "running" => (same.container, Outcome::Running),
         Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
+            // The engine starts no bind of a missing source.
+            claude::create_missing(&plan.logins.folders)?;
             backend.start(&same.container).await?;
             (same.container, Outcome::Started)
         }
@@ -236,6 +245,7 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
         }
         None => {
             backend.pull(&plan.definition.image).await?;
+            claude::create_missing(&plan.logins.folders)?;
             let container = backend.create(spec(&plan)).await?;
             backend.start(&container).await?;
             (container, Outcome::Created)
@@ -371,6 +381,7 @@ pub async fn resolve<B: Backend>(
 mod tests {
     //! Verifies: ARC-workspace-paths-per-checkout API-brood-interprets-devcontainer-json G-13
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-start-containers
+    //! Verifies: SEC-claude-config-shared-by-default
     use super::*;
     use crate::fake::FakeBackend;
     use crate::{ContainerSummary, MountKind};
@@ -396,8 +407,14 @@ mod tests {
         }
     }
 
-    fn no_env(_: &str) -> Option<String> {
-        None
+    /// No variable but a `HOME` of the tests' own, where the logins' folders are made.
+    fn no_env(name: &str) -> Option<String> {
+        (name == "HOME").then(|| {
+            std::env::temp_dir()
+                .join(format!("brood-ws-home-{}", std::process::id()))
+                .display()
+                .to_string()
+        })
     }
 
     /// A fresh, canonical folder `<tmp>/<case>/<name>` holding `definition` as its
@@ -465,9 +482,17 @@ mod tests {
         let spec = spec(&plan(&source, &no_env).unwrap());
         assert_eq!(spec.image, "debian:bookworm-slim");
         assert_eq!(spec.user.as_deref(), Some("root"));
-        assert_eq!(spec.env, ["A=1"]);
+        // The logins every Workspace shares follow the Definition's own.
+        assert_eq!(
+            spec.env,
+            [
+                "A=1",
+                "CLAUDE_CONFIG_DIR=/brood/claude",
+                "GH_CONFIG_DIR=/brood/gh"
+            ]
+        );
         assert_eq!(spec.working_dir, "/workspaces/alpha");
-        assert_eq!(spec.mounts.len(), 2);
+        assert_eq!(spec.mounts.len(), 4);
         assert_eq!(spec.mounts[0].kind, MountKind::Bind);
         assert_eq!(
             spec.mounts[0].source.as_deref(),
@@ -677,5 +702,28 @@ mod tests {
             .to_string();
         assert!(error.contains("'alpha' is paused"), "{error}");
         assert!(backend.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn up_shares_the_hosts_logins_and_makes_their_missing_folders() {
+        let source = folder("logins", "alpha", IMAGE);
+        let home = source.parent().unwrap().join("home");
+        let home_str = home.display().to_string();
+        let env = move |name: &str| (name == "HOME").then(|| home_str.clone());
+        let backend = FakeBackend::default();
+        let planned = plan(&source, &env).unwrap();
+        // Nothing is made before the engine is reached.
+        assert!(!home.exists());
+        up(&backend, planned).await.unwrap();
+        assert!(home.join(".claude").is_dir() && home.join(".config/gh").is_dir());
+        let created = backend.created.lock().unwrap()[0].clone();
+        let targets: Vec<&str> = created.mounts.iter().map(|m| m.target.as_str()).collect();
+        assert_eq!(targets, ["/workspaces/alpha", "/brood/claude", "/brood/gh"]);
+        assert!(
+            created
+                .env
+                .contains(&"CLAUDE_CONFIG_DIR=/brood/claude".to_string())
+        );
+        assert!(created.env.contains(&"GH_CONFIG_DIR=/brood/gh".to_string()));
     }
 }

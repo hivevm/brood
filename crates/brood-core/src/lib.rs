@@ -1,6 +1,7 @@
 //! The core of `brood`: the Backends that reach a container platform, the start of a Workspace
 //! from its Definition, the placement of the Brood Server, and the Exec Tunnel to it.
 
+pub mod claude;
 mod docker;
 #[cfg(test)]
 mod fake;
@@ -74,6 +75,8 @@ pub struct ContainerInfo {
     /// The `remoteEnv` of that label: the environment of the processes Brood starts, `None` to
     /// unset a variable.
     pub remote_env: Vec<(String, Option<String>)>,
+    /// The directory its execs start in: the Workspace's folder.
+    pub working_dir: String,
 }
 
 /// A container as a listing shows it.

@@ -1,0 +1,274 @@
+//! `brood claude` and the logins every Workspace shares, against a real engine, with a stub of
+//! the `claude` command in the Workspace and a host home of the test's own, so that the user's
+//! own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh, which builds the server
+//! binaries and sets BROOD_SERVER_DIR.
+//! Verifies: G-8 SEC-claude-config-shared-by-default
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use bollard::Docker;
+use bollard::query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
+
+/// The stub: it names its arguments, its folder, and the files of the configuration it sees,
+/// then ends with 7.
+const STUB: &str = "#!/bin/sh\n\
+                    printf 'stub[%s] in %s sees [%s]\\n' \"$*\" \"$(pwd)\" \
+                    \"$(ls -A \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\" 2>/dev/null | tr '\\n' ' ')\"\n\
+                    exit 7\n";
+
+/// A folder of its own for one test, removed at the end with every Workspace started from it.
+struct Scratch {
+    root: PathBuf,
+}
+
+impl Scratch {
+    fn new(case: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("brood-cl-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        // The host's logins, each with a file the Workspaces must see.
+        std::fs::create_dir_all(root.join("home/.claude")).unwrap();
+        std::fs::write(root.join("home/.claude/host-secret"), "secret\n").unwrap();
+        std::fs::create_dir_all(root.join("home/.config/gh")).unwrap();
+        std::fs::write(root.join("home/.config/gh/hosts.yml"), "github.com: {}\n").unwrap();
+        let stub = root.join("stub");
+        std::fs::create_dir_all(&stub).unwrap();
+        std::fs::write(stub.join("claude"), STUB).unwrap();
+        std::fs::set_permissions(stub.join("claude"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        Self { root }
+    }
+
+    /// A folder `<root>/src/<name>` whose Dev Container mounts the stub into the login PATH,
+    /// and the host's `~/.claude` itself, as a NUC project does, where `own_mount` asks for it.
+    fn definition(&self, name: &str, own_mount: bool) -> PathBuf {
+        let folder = self.root.join("src").join(name);
+        std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+        let (env, shared) = if own_mount {
+            (
+                r#""containerEnv": { "CLAUDE_CONFIG_DIR": "/root/.claude" },"#,
+                r#""source=${localEnv:HOME}/.claude,target=/root/.claude,type=bind","#,
+            )
+        } else {
+            ("", "")
+        };
+        let text = format!(
+            r#"{{
+                "image": "debian:bookworm-slim",
+                {env}
+                "mounts": [
+                    {shared}
+                    "source={},target=/usr/local/bin,type=bind,readonly"
+                ]
+            }}"#,
+            self.root.join("stub").display()
+        );
+        std::fs::write(folder.join(".devcontainer/devcontainer.json"), text).unwrap();
+        folder
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_brood"));
+        command
+            .args(args)
+            .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("HOME", self.root.join("home"))
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("GH_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME")
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// Runs `brood <args>` and returns its status, standard output, and standard error.
+    fn brood(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        let output = self.command(args).output().expect("run brood");
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    }
+
+    fn home(&self) -> String {
+        self.root.join("home").display().to_string()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let root = self.root.display().to_string();
+        let _ = std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async {
+                let Ok(docker) = Docker::connect_with_defaults() else {
+                    return;
+                };
+                for (id, source) in workspaces(&docker).await {
+                    if source.starts_with(&root) {
+                        let options = RemoveContainerOptionsBuilder::new().force(true).build();
+                        let _ = docker.remove_container(&id, Some(options)).await;
+                    }
+                }
+            });
+            let _ = std::fs::remove_dir_all(&root);
+        })
+        .join();
+    }
+}
+
+/// The Workspaces' containers: their ids and sources.
+async fn workspaces(docker: &Docker) -> Vec<(String, String)> {
+    let filters = std::collections::HashMap::from([("label", vec!["brood.workspace"])]);
+    let options = ListContainersOptionsBuilder::new()
+        .all(true)
+        .filters(&filters)
+        .build();
+    docker
+        .list_containers(Some(options))
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| {
+            let source = c.labels.as_ref()?.get("brood.source")?.clone();
+            Some((c.id?, source))
+        })
+        .collect()
+}
+
+/// The bind mounts of the Workspace from `folder`: each source and target.
+fn mounts_of(folder: &Path) -> Vec<(String, String)> {
+    let folder = std::fs::canonicalize(folder).unwrap().display().to_string();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let docker = Docker::connect_with_defaults().expect("engine");
+            let (id, _) = workspaces(&docker)
+                .await
+                .into_iter()
+                .find(|(_, source)| *source == folder)
+                .expect("the Workspace's container");
+            docker
+                .inspect_container(&id, None)
+                .await
+                .expect("inspect")
+                .mounts
+                .unwrap_or_default()
+                .into_iter()
+                .map(|m| {
+                    (
+                        m.source.unwrap_or_default(),
+                        m.destination.unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn claude_runs_with_the_hosts_logins_in_every_workspace() {
+    let scratch = Scratch::new("claude");
+    let pid = std::process::id();
+    let plain_name = format!("brood-cl-plain-{pid}");
+    let nuc_name = format!("brood-cl-nuc-{pid}");
+    let home = scratch.home();
+
+    // A definition without the mounts: brood adds both logins at its own places.
+    let plain = scratch.definition(&plain_name, false);
+    let (status, _, stderr) = scratch.brood(&["up", plain.to_str().unwrap()]);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    let mounts = mounts_of(&plain);
+    for wanted in [
+        (format!("{home}/.claude"), "/brood/claude".to_string()),
+        (format!("{home}/.config/gh"), "/brood/gh".to_string()),
+    ] {
+        assert!(mounts.contains(&wanted), "{wanted:?} missing: {mounts:?}");
+    }
+
+    // The commands given no container act on the current Workspace.
+    let (status, _, stderr) = scratch.brood(&["use", &plain_name]);
+    assert_eq!(status, Some(0), "brood use failed: {stderr}");
+
+    // Headless: the result printed, Claude Code's status returned, in the Workspace's folder,
+    // with the host's login in sight.
+    let (status, stdout, stderr) = scratch.brood(&["claude", "-p", "say hi"]);
+    assert_eq!(status, Some(7), "{stdout}\n{stderr}");
+    assert!(
+        stdout.contains(&format!(
+            "stub[-p say hi] in /workspaces/{plain_name} sees [host-secret ]"
+        )),
+        "{stdout}\n{stderr}"
+    );
+    // A prompt may start with a dash.
+    let (status, stdout, _) = scratch.brood(&["claude", "-p", "-v?"]);
+    assert_eq!(status, Some(7));
+    assert!(stdout.contains("stub[-p -v?]"), "{stdout}");
+
+    // Interactive: the same command in a terminal of the Brood Server.
+    let (status, stdout, stderr) = scratch.brood(&["claude", "--", "--resume"]);
+    assert_eq!(status, Some(7), "{stdout}\n{stderr}");
+    assert!(stdout.contains("stub[--resume]"), "{stdout}\n{stderr}");
+
+    // gh finds the host's login where GH_CONFIG_DIR points.
+    let (status, stdout, stderr) =
+        scratch.brood(&["exec", "--", "sh", "-c", "cat \"$GH_CONFIG_DIR/hosts.yml\""]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains("github.com"), "{stdout}");
+
+    // A definition that mounts ~/.claude itself keeps its mount; brood adds only gh.
+    let nuc = scratch.definition(&nuc_name, true);
+    let (status, _, stderr) = scratch.brood(&["up", nuc.to_str().unwrap()]);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    let mounts = mounts_of(&nuc);
+    assert!(
+        mounts.contains(&(format!("{home}/.claude"), "/root/.claude".into())),
+        "{mounts:?}"
+    );
+    assert!(
+        mounts.iter().all(|(_, target)| target != "/brood/claude"),
+        "{mounts:?}"
+    );
+    assert!(
+        mounts.contains(&(format!("{home}/.config/gh"), "/brood/gh".into())),
+        "{mounts:?}"
+    );
+    let (status, _, stderr) = scratch.brood(&["use", &nuc_name]);
+    assert_eq!(status, Some(0), "brood use failed: {stderr}");
+    let (status, stdout, stderr) = scratch.brood(&["claude", "-p", "x"]);
+    assert_eq!(status, Some(7), "{stdout}\n{stderr}");
+    assert!(stdout.contains("sees [host-secret ]"), "{stdout}\n{stderr}");
+}
+
+#[test]
+fn up_refuses_another_mount_where_a_login_goes_before_the_engine() {
+    let scratch = Scratch::new("taken");
+    let folder = scratch.root.join("src").join("alpha");
+    std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer/devcontainer.json"),
+        r#"{ "image": "debian", "mounts": [ "source=/tmp,target=/brood/gh,type=bind" ] }"#,
+    )
+    .unwrap();
+    let output = scratch
+        .command(&["up", folder.to_str().unwrap()])
+        .env("DOCKER_HOST", "unix:///nonexistent/brood.sock")
+        .output()
+        .expect("run brood");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "brood up accepted the mount");
+    assert!(
+        stderr.contains("where brood shares the host's gh login"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("container engine"), "{stderr}");
+}

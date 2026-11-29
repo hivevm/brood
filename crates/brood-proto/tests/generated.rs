@@ -83,7 +83,7 @@ fn the_handshake_messages_carry_their_fields() {
         os: "Debian".into(),
         user: "vscode".into(),
     };
-    assert_eq!(reply.protocol_version, 1);
+    assert_eq!(reply.protocol_version, brood_proto::PROTOCOL_VERSION);
 }
 
 #[test]
