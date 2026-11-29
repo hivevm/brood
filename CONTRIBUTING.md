@@ -59,7 +59,7 @@ rust-toolchain.toml   # the one pinned Rust release, its components, and the ser
 Cargo.toml            # the one Cargo workspace, with Cargo.lock beside it
 Cargo.lock
 .cargo/               # the linker of the Brood Server's musl targets
-crates/               # the five crates: brood-proto, -server, -core, -client, -cli
+crates/               # the crates and their dependency graph, as ARC-crates-with-local-api decides
 scripts/check-all.sh  # runs the checks, sensors, and self-tests, as the hooks and CI do
 scripts/check-*.sh    # checks: each fails on what breaks a rule
 scripts/sensor-*.sh   # sensors: report for the reviewer; sensor-repo-settings.sh,
