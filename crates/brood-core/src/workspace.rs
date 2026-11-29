@@ -77,9 +77,9 @@ pub struct Plan {
     pub source: String,
     pub definition: Definition,
     pub logins: Shared,
-    /// The source is a clone in the volume made just now, which `up` gives to the remote user
-    /// (ARC-git-urls-cloned-by-helper §7).
-    pub fresh_volume_clone: bool,
+    /// The source is a clone in the volume, which `up` gives to the remote user of each new
+    /// container (ARC-git-urls-cloned-by-helper §7).
+    pub volume_clone: bool,
 }
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
@@ -105,7 +105,7 @@ pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan,
         source: source.display().to_string(),
         definition,
         logins,
-        fresh_volume_clone: false,
+        volume_clone: false,
     })
 }
 
@@ -143,7 +143,7 @@ pub async fn plan_url<B: Backend>(
     {
         return Err(taken(&name, &other));
     }
-    let cloned = git::clone(backend, url, &Target::Volume, host_user).await?;
+    git::clone(backend, url, &Target::Volume, host_user).await?;
     let (file, text) = git::read_definition(backend, &name).await?;
     let origin = Origin::Volume {
         volume: git::VOLUME,
@@ -158,7 +158,7 @@ pub async fn plan_url<B: Backend>(
         source: url.to_string(),
         definition,
         logins,
-        fresh_volume_clone: cloned.fresh,
+        volume_clone: true,
     })
 }
 
@@ -303,8 +303,8 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
             claude::create_missing(&plan.logins.folders)?;
             let container = backend.create(spec(&plan)).await?;
             backend.start(&container).await?;
-            if plan.fresh_volume_clone {
-                give_clone(backend, &container, &plan.definition).await?;
+            if plan.volume_clone {
+                give_clone(backend, &container, &plan.name, &plan.definition).await?;
             }
             (container, Outcome::Created)
         }
@@ -320,21 +320,39 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
     })
 }
 
-/// Gives a fresh clone in the volume, cloned as root, to the Workspace's remote user
-/// (ARC-git-urls-cloned-by-helper §7).
+/// Gives a clone in the volume, cloned as root, to the remote user of a new container: the
+/// Definition's, otherwise the image's. Only the clone's own mount is touched
+/// (ARC-git-urls-cloned-by-helper §6, §7).
 async fn give_clone<B: Backend>(
     backend: &B,
     container: &str,
+    name: &str,
     d: &Definition,
 ) -> Result<(), CoreError> {
-    let Some(user) = d.remote_user.as_ref().or(d.container_user.as_ref()) else {
+    if d.workspace_mount.subpath.as_deref() != Some(name) {
         return Ok(());
+    }
+    let user = match d.remote_user.as_ref().or(d.container_user.as_ref()) {
+        Some(user) => user.clone(),
+        None => {
+            let (code, output) = backend
+                .run(container, ["id", "-un"].map(String::from).to_vec(), None)
+                .await?;
+            if code != 0 {
+                return Ok(());
+            }
+            output.trim().to_string()
+        }
     };
-    if user == "root" || user == "0" {
+    if user.is_empty() || user == "root" || user == "0" {
         return Ok(());
     }
     let folder = d.workspace_mount.target.clone();
-    let command = ["chown", "-R", user, &folder].map(String::from).to_vec();
+    // `-h` changes a link itself, never what it points to; `user:` gives its login group too.
+    let owner = format!("{user}:");
+    let command = ["chown", "-R", "-h", &owner, &folder]
+        .map(String::from)
+        .to_vec();
     let (code, output) = backend.run(container, command, Some("0".into())).await?;
     if code != 0 {
         return Err(refuse(format!(
@@ -836,7 +854,10 @@ mod tests {
             ),
         );
         if cloned {
-            files.insert("/target/hello/.".into(), archive("x", ""));
+            files.insert(
+                "/target/hello/.git/config".into(),
+                archive("config", &format!("[remote \"origin\"]\n\turl = {URL}\n")),
+            );
         }
         drop(files);
         backend
@@ -850,7 +871,7 @@ mod tests {
             .unwrap();
         assert_eq!(planned.name, "hello");
         assert_eq!(planned.source, URL);
-        assert!(planned.fresh_volume_clone);
+        assert!(planned.volume_clone);
         let helper = backend.created.lock().unwrap()[1].clone();
         assert_eq!(helper.image, git::HELPER_IMAGE);
         assert_eq!(helper.entrypoint, ["git", "clone", "--", URL, "hello"]);
@@ -875,7 +896,10 @@ mod tests {
         // The fresh clone goes to the remote user, as root.
         let runs = backend.runs.lock().unwrap().clone();
         assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].0, ["chown", "-R", "vscode", "/workspaces/hello"]);
+        assert_eq!(
+            runs[0].0,
+            ["chown", "-R", "-h", "vscode:", "/workspaces/hello"]
+        );
         assert_eq!(runs[0].1.as_deref(), Some("0"));
         // Every helper is removed.
         let calls = backend.calls.lock().unwrap().clone();
@@ -890,7 +914,6 @@ mod tests {
         let planned = plan_url(&backend, URL, None, "1000:1000", &no_env)
             .await
             .unwrap();
-        assert!(!planned.fresh_volume_clone);
         assert!(
             !backend
                 .calls
@@ -900,8 +923,9 @@ mod tests {
                 .any(|c| c.starts_with("wait")),
             "a helper ran git"
         );
+        // A new container gets the clone for its user, whoever cloned it.
         up(&backend, planned).await.unwrap();
-        assert!(backend.runs.lock().unwrap().is_empty());
+        assert_eq!(backend.runs.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -946,8 +970,13 @@ mod tests {
             .unwrap()
             .join("into");
         // The clone exists already, so no helper runs; it starts as a local folder.
-        std::fs::create_dir_all(root.join("hello")).unwrap();
+        std::fs::create_dir_all(root.join("hello/.git")).unwrap();
         std::fs::write(root.join("hello/.devcontainer.json"), IMAGE).unwrap();
+        std::fs::write(
+            root.join("hello/.git/config"),
+            format!("[remote \"origin\"]\n\turl = {URL}\n"),
+        )
+        .unwrap();
         let backend = FakeBackend::default();
         let planned = plan_url(&backend, URL, Some(&root), "1000:1000", &no_env)
             .await
@@ -968,5 +997,74 @@ mod tests {
         let helper = backend.created.lock().unwrap()[0].clone();
         assert_eq!(helper.user.as_deref(), Some("1000:1000"));
         assert_eq!(helper.mounts[0].kind, crate::MountKind::Bind);
+    }
+
+    #[tokio::test]
+    async fn a_clone_of_another_origin_is_refused_naming_both() {
+        let backend = volume_with_definition(true);
+        let other = "https://example.com/elsewhere/hello.git";
+        let error = plan_url(&backend, other, None, "1000:1000", &no_env)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(&format!(
+                "dc-projects/hello holds a clone of {URL}, not of {other}"
+            )),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_images_user_gets_the_clone_where_the_definition_names_none() {
+        let backend = volume_with_definition(true);
+        backend.files.lock().unwrap().insert(
+            "/target/hello/.devcontainer.json".into(),
+            archive(".devcontainer.json", r#"{ "image": "debian" }"#),
+        );
+        let backend = FakeBackend {
+            image_user: "node".into(),
+            ..backend
+        };
+        let planned = plan_url(&backend, URL, None, "1000:1000", &no_env)
+            .await
+            .unwrap();
+        up(&backend, planned).await.unwrap();
+        let runs = backend.runs.lock().unwrap().clone();
+        assert_eq!(runs[0].0, ["id", "-un"]);
+        assert_eq!(runs[1].0[3], "node:");
+    }
+
+    #[tokio::test]
+    async fn a_workspace_mount_of_its_own_is_not_chowned() {
+        let backend = volume_with_definition(true);
+        backend.files.lock().unwrap().insert(
+            "/target/hello/.devcontainer.json".into(),
+            archive(
+                ".devcontainer.json",
+                r#"{ "image": "debian", "remoteUser": "vscode",
+                     "workspaceMount": "source=dc-projects,target=/workspaces,type=volume" }"#,
+            ),
+        );
+        let planned = plan_url(&backend, URL, None, "1000:1000", &no_env)
+            .await
+            .unwrap();
+        up(&backend, planned).await.unwrap();
+        assert!(backend.runs.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_rootless_engine_clones_into_a_host_folder_as_its_root() {
+        let root = folder("rootless", "unused", IMAGE)
+            .parent()
+            .unwrap()
+            .join("into");
+        let backend = FakeBackend {
+            rootless: true,
+            ..Default::default()
+        };
+        let _ = plan_url(&backend, URL, Some(&root), "1000:1000", &no_env).await;
+        let helper = backend.created.lock().unwrap()[0].clone();
+        assert_eq!(helper.user.as_deref(), Some("0"));
     }
 }

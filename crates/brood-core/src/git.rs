@@ -84,11 +84,11 @@ pub async fn clone<B: Backend>(
     host_user: &str,
 ) -> Result<Cloned, CoreError> {
     let name = repo_name(url)?;
-    let (mount, user, exists, folder) = match target {
+    let (mount, user, config, folder) = match target {
         Target::Volume => {
             backend.create_volume(VOLUME).await?;
-            let exists = volume_holds(backend, &name).await?;
-            (volume_mount(), "0".to_string(), exists, None)
+            let config = volume_config(backend, &name).await?;
+            (volume_mount(), "0".to_string(), config, None)
         }
         Target::Host(parent) => {
             std::fs::create_dir_all(parent).map_err(CoreError::Io)?;
@@ -101,15 +101,33 @@ pub async fn clone<B: Backend>(
                 read_only: false,
                 subpath: None,
             };
-            (mount, host_user.to_string(), folder.exists(), Some(folder))
+            // Under a rootless engine the container's root is the host's user (§1).
+            let user = if backend.rootless().await? {
+                "0".to_string()
+            } else {
+                host_user.to_string()
+            };
+            let config = std::fs::read_to_string(folder.join(".git/config")).ok();
+            (mount, user, config, Some(folder))
         }
     };
-    if exists {
-        return Ok(Cloned {
-            name,
-            fresh: false,
-            folder,
-        });
+    if let Some(config) = config {
+        let place = match &folder {
+            Some(folder) => folder.display().to_string(),
+            None => format!("{VOLUME}/{name}"),
+        };
+        return match origin_of(&config) {
+            Some(origin) if same_repository(&origin, url) => Ok(Cloned {
+                name,
+                fresh: false,
+                folder,
+            }),
+            origin => Err(CoreError::Workspace(format!(
+                "{place} holds a clone of {}, not of {url}; brood reuses a clone only for its own \
+                 repository",
+                origin.as_deref().unwrap_or("an unknown repository")
+            ))),
+        };
     }
     // `--` ends git's options, so that a URL cannot pass as one.
     let command = ["git", "clone", "--", url, &name]
@@ -173,14 +191,40 @@ fn volume_mount() -> Mount {
     }
 }
 
-/// Whether the volume holds the subfolder `name`.
-async fn volume_holds<B: Backend>(backend: &B, name: &str) -> Result<bool, CoreError> {
+/// The `.git/config` of the clone `name` in the volume, where it holds one: a small file that
+/// tells a clone from a folder, and names its origin (§3).
+async fn volume_config<B: Backend>(backend: &B, name: &str) -> Result<Option<String>, CoreError> {
     let container = park(backend, volume_mount()).await?;
     let held = backend
-        .download(&container, &format!("{MOUNTED_AT}/{name}/."))
+        .download(&container, &format!("{MOUNTED_AT}/{name}/.git/config"))
         .await;
     let _ = backend.remove(&container).await;
-    Ok(held?.is_some())
+    held?.map(|archive| first_file(&archive)).transpose()
+}
+
+/// The URL of the remote `origin` in the text of a `.git/config`.
+fn origin_of(config: &str) -> Option<String> {
+    let mut in_origin = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_origin = line.replace(' ', "") == "[remote\"origin\"]";
+        } else if in_origin
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == "url"
+        {
+            return Some(value.trim().to_string());
+        }
+    }
+    None
+}
+
+/// Whether two URLs name the same repository: equal up to a trailing `/` or `.git`.
+fn same_repository(a: &str, b: &str) -> bool {
+    let plain = |url: &str| {
+        let url = url.trim().trim_end_matches('/');
+        url.strip_suffix(".git").unwrap_or(url).to_string()
+    };
+    plain(a) == plain(b)
 }
 
 /// A helper container that is created but never started, to read the volume through.
@@ -269,6 +313,20 @@ mod tests {
         }
         assert!(repo_name("https://example.com/").is_err());
         assert!(repo_name("https://example.com/a/.git").is_err());
+    }
+
+    #[test]
+    fn a_clones_origin_is_read_and_compared_up_to_dot_git() {
+        let config = "[core]\n\tbare = false\n[remote \"upstream\"]\n\turl = https://x/u\n\
+                      [remote \"origin\"]\n\turl = https://example.com/team/hello.git\n";
+        let origin = origin_of(config).unwrap();
+        assert_eq!(origin, "https://example.com/team/hello.git");
+        assert!(same_repository(&origin, "https://example.com/team/hello/"));
+        assert!(!same_repository(
+            &origin,
+            "https://example.com/other/hello.git"
+        ));
+        assert_eq!(origin_of("[core]\n"), None);
     }
 
     #[test]

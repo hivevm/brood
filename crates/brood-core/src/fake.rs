@@ -26,6 +26,10 @@ pub(crate) struct FakeBackend {
     pub log: String,
     /// The commands `run` ran: the container, the command, and the user.
     pub runs: Mutex<Vec<Exec>>,
+    /// What `run` answers for `id -un`: the image's user.
+    pub image_user: String,
+    /// Whether the engine runs rootless.
+    pub rootless: bool,
 }
 
 impl FakeBackend {
@@ -82,6 +86,10 @@ impl Backend for FakeBackend {
         Ok(())
     }
 
+    async fn rootless(&self) -> Result<bool, CoreError> {
+        Ok(self.rootless)
+    }
+
     async fn create_volume(&self, name: &str) -> Result<(), CoreError> {
         self.call(format!("volume {name}"));
         Ok(())
@@ -116,11 +124,16 @@ impl Backend for FakeBackend {
         user: Option<String>,
     ) -> Result<(i64, String), CoreError> {
         self.call(format!("run {container}"));
+        let answer = if command == ["id", "-un"] {
+            format!("{}\n", self.image_user)
+        } else {
+            String::new()
+        };
         self.runs
             .lock()
             .unwrap()
             .push((command, user, vec![container.to_string()]));
-        Ok((0, String::new()))
+        Ok((0, answer))
     }
 
     async fn exec(

@@ -1,6 +1,7 @@
 //! `brood up <git-url>` against a real engine. The repositories are public but local: the test
-//! makes them with the runner's git and serves them by `git daemon` from a container, so that
-//! the test needs neither the internet nor someone else's repository. Run by
+//! makes them with the runner's git and serves them over git's plain HTTP protocol from a
+//! busybox container, so that the test needs neither the internet nor someone else's
+//! repository. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR.
 //! Verifies: G-4 ARC-git-urls-cloned-by-helper ARC-workspace-paths-and-clone-targets
 
@@ -16,6 +17,8 @@ use brood_core::git::{HELPER_IMAGE, VOLUME};
 
 /// The image of the Workspaces, which also clears the volume afterwards.
 const IMAGE: &str = "debian:bookworm-slim";
+/// The image that serves the repositories, and probes that it does.
+const SERVER: &str = "busybox:1.37";
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread()
@@ -44,7 +47,7 @@ fn git(dir: &Path, args: &[&str]) {
 struct Fixture {
     root: PathBuf,
     names: Vec<String>,
-    daemon: String,
+    server: String,
     address: String,
 }
 
@@ -69,18 +72,20 @@ impl Fixture {
             git(&work, &["add", "."]);
             git(&work, &["commit", "-q", "-m", "first"]);
             git(&served, &["clone", "-q", "--bare", work.to_str().unwrap()]);
+            // The plain HTTP protocol reads the refs from a file this writes.
+            git(&served.join(format!("{name}.git")), &["update-server-info"]);
         }
-        let (daemon, address) = runtime().block_on(serve(&served));
+        let (server, address) = runtime().block_on(serve(&served, names[0]));
         Self {
             root,
             names: names.iter().map(|n| n.to_string()).collect(),
-            daemon,
+            server,
             address,
         }
     }
 
     fn url(&self, name: &str) -> String {
-        format!("git://{}/{name}.git", self.address)
+        format!("http://{}/{name}.git", self.address)
     }
 
     /// Adds a commit to the served repository `name`.
@@ -91,6 +96,7 @@ impl Fixture {
         git(&work, &["commit", "-q", "-m", "later"]);
         let bare = self.root.join("served").join(format!("{name}.git"));
         git(&work, &["push", "-q", bare.to_str().unwrap(), "main"]);
+        git(&bare, &["update-server-info"]);
     }
 
     /// Runs `brood <args>` with this test's state, and a home of its own for the logins.
@@ -115,7 +121,7 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        let (root, names, daemon) = (self.root.clone(), self.names.clone(), self.daemon.clone());
+        let (root, names, server) = (self.root.clone(), self.names.clone(), self.server.clone());
         let address = self.address.clone();
         let _ = std::thread::spawn(move || {
             runtime().block_on(async {
@@ -123,7 +129,7 @@ impl Drop for Fixture {
                     return;
                 };
                 let force = || Some(RemoveContainerOptionsBuilder::new().force(true).build());
-                let _ = docker.remove_container(&daemon, force()).await;
+                let _ = docker.remove_container(&server, force()).await;
                 for (id, source) in workspaces(&docker).await {
                     if source.contains(&address) || source.starts_with(&root.display().to_string())
                     {
@@ -200,35 +206,34 @@ async fn run(docker: &Docker, image: &str, command: &[&str], mount: Mount) -> (i
     (code, text)
 }
 
-/// Serves the bare repositories in `served` by `git daemon`, and returns the container and its
-/// address once it answers.
-async fn serve(served: &Path) -> (String, String) {
-    let docker = Docker::connect_with_defaults().expect("engine");
-    let mut pull = docker.create_image(
+/// Pulls `image` unless the engine holds it.
+async fn pull(docker: &Docker, image: &str) {
+    let mut steps = docker.create_image(
         Some(
             bollard::query_parameters::CreateImageOptionsBuilder::new()
-                .from_image(HELPER_IMAGE)
+                .from_image(image)
                 .build(),
         ),
         None,
         None,
     );
-    while let Some(step) = futures_util::StreamExt::next(&mut pull).await {
-        step.expect("pull the git image");
+    while let Some(step) = futures_util::StreamExt::next(&mut steps).await {
+        step.unwrap_or_else(|e| panic!("pull {image}: {e}"));
     }
+}
+
+/// Serves the bare repositories in `served` over HTTP, and returns the container and its
+/// address once the repository `first` answers.
+async fn serve(served: &Path, first: &str) -> (String, String) {
+    let docker = Docker::connect_with_defaults().expect("engine");
+    pull(&docker, SERVER).await;
+    pull(&docker, HELPER_IMAGE).await;
     let body = ContainerCreateBody {
-        image: Some(HELPER_IMAGE.into()),
+        image: Some(SERVER.into()),
         entrypoint: Some(
-            [
-                "git",
-                "daemon",
-                "--export-all",
-                "--reuseaddr",
-                "--base-path=/srv",
-                "/srv",
-            ]
-            .map(String::from)
-            .to_vec(),
+            ["httpd", "-f", "-p", "8080", "-h", "/srv"]
+                .map(String::from)
+                .to_vec(),
         ),
         host_config: Some(HostConfig {
             mounts: Some(vec![Mount {
@@ -245,45 +250,43 @@ async fn serve(served: &Path) -> (String, String) {
     let id = docker
         .create_container(None, body)
         .await
-        .expect("create the daemon")
+        .expect("create the server")
         .id;
     docker
         .start_container(&id, None)
         .await
-        .expect("start the daemon");
+        .expect("start the server");
     let inspect = docker
         .inspect_container(&id, None)
         .await
-        .expect("inspect the daemon");
-    let networks = inspect
+        .expect("inspect the server");
+    let ip = inspect
         .network_settings
         .and_then(|n| n.networks)
-        .unwrap_or_default();
-    let ip = networks
+        .unwrap_or_default()
         .values()
         .find_map(|n| n.ip_address.clone().filter(|ip| !ip.is_empty()))
-        .expect("the daemon's address");
-    // The daemon answers once a clone of a served repository gets through.
+        .expect("the server's address");
+    let address = format!("{ip}:8080");
+    // It serves once the repository's HEAD comes back from another container.
+    let head = format!("http://{address}/{first}.git/HEAD");
     let started = Instant::now();
     loop {
-        let url = format!("git://{ip}/no-such.git");
-        let probe = run(
-            &docker,
-            HELPER_IMAGE,
-            &["git", "ls-remote", &url],
-            volume_tmp(),
-        )
-        .await;
-        if !probe.1.contains("Connection refused") || started.elapsed() > Duration::from_secs(20) {
+        let (code, output) = run(&docker, SERVER, &["wget", "-q", "-O", "-", &head], tmpfs()).await;
+        if code == 0 && output.contains("ref: refs/heads/main") {
             break;
         }
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the server did not answer at {head}: {output}"
+        );
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    (id, ip)
+    (id, address)
 }
 
 /// A scratch mount for a probe.
-fn volume_tmp() -> Mount {
+fn tmpfs() -> Mount {
     Mount {
         typ: Some(MountType::TMPFS),
         target: Some("/tmp/probe".into()),

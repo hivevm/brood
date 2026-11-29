@@ -141,6 +141,15 @@ impl Backend for DockerBackend {
             .map_err(engine)
     }
 
+    async fn rootless(&self) -> Result<bool, CoreError> {
+        let info = self.docker.info().await.map_err(engine)?;
+        Ok(info
+            .security_options
+            .unwrap_or_default()
+            .iter()
+            .any(|o| o.contains("rootless")))
+    }
+
     async fn create_volume(&self, name: &str) -> Result<(), CoreError> {
         if self.docker.inspect_volume(name).await.is_ok() {
             return Ok(());

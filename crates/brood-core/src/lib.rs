@@ -52,6 +52,9 @@ pub trait Backend: Send + Sync {
         archive: Vec<u8>,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    /// Whether the engine runs rootless, where a container's root is the host's user.
+    fn rootless(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
     /// Creates the volume `name` unless the engine has it.
     fn create_volume(&self, name: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
