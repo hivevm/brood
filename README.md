@@ -103,7 +103,7 @@ $ brood use brood
 current workspace: brood (running)
 ```
 
-Given no container, `brood ping` and `brood shell` act on the current Workspace.
+Given no container, `brood ping`, `brood shell`, and `brood exec` act on the current Workspace.
 
 `brood ping <container>` places the Brood Server into a running container and prints what its
 Handshake reports, for example:
@@ -120,6 +120,18 @@ time:     412 ms
 `brood shell <container>` opens an interactive terminal in a running container: the login shell
 of the container's user, on a pseudo-terminal that follows the size of the local one. `brood`
 ends with the shell's exit status.
+
+`brood exec <container> -- <command>` runs a command in the container without a terminal. Its
+output goes to `brood`'s standard output and error, `brood`'s input to its input, and `brood` ends
+with its exit status:
+
+```console
+$ brood exec brood -- sh -c 'echo out; echo err >&2; exit 3'
+out
+err
+$ echo $?
+3
+```
 
 The plan of what follows lies under [`docs/plan/`](docs/plan/).
 

@@ -4,7 +4,9 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    HelloReply, HelloRequest, PingReply, PingRequest, TerminalInput, TerminalOutput,
+    FileChunk, HelloReply, HelloRequest, ListDirReply, ListDirRequest, PingReply, PingRequest,
+    ProcessInput, ProcessOutput, ReadFileRequest, TerminalInput, TerminalOutput, WriteFileInput,
+    WriteFileReply,
 };
 use tonic::codegen::tokio_stream::{self, Empty};
 use tonic::server::NamedService;
@@ -31,6 +33,35 @@ impl Brood for Every {
         &self,
         _: Request<Streaming<TerminalInput>>,
     ) -> Result<Response<Self::TerminalStream>, Status> {
+        Ok(Response::new(tokio_stream::empty()))
+    }
+
+    type ReadFileStream = Empty<Result<FileChunk, Status>>;
+
+    async fn read_file(
+        &self,
+        _: Request<ReadFileRequest>,
+    ) -> Result<Response<Self::ReadFileStream>, Status> {
+        Ok(Response::new(tokio_stream::empty()))
+    }
+
+    async fn write_file(
+        &self,
+        _: Request<Streaming<WriteFileInput>>,
+    ) -> Result<Response<WriteFileReply>, Status> {
+        Err(Status::unimplemented("write_file"))
+    }
+
+    async fn list_dir(&self, _: Request<ListDirRequest>) -> Result<Response<ListDirReply>, Status> {
+        Err(Status::unimplemented("list_dir"))
+    }
+
+    type RunStream = Empty<Result<ProcessOutput, Status>>;
+
+    async fn run(
+        &self,
+        _: Request<Streaming<ProcessInput>>,
+    ) -> Result<Response<Self::RunStream>, Status> {
         Ok(Response::new(tokio_stream::empty()))
     }
 }

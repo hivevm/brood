@@ -6,16 +6,19 @@
 # Builds the Brood Server for both musl targets with scripts/build-server.sh, and a server of
 # another protocol version with its --protocol-mismatch. It points the tests at the two builds
 # through BROOD_SERVER_DIR (OPS-server-binaries-beside-brood §2) and BROOD_MISMATCH_SERVER_DIR, and
-# runs the tests marked #[ignore]:
+# runs the tests marked #[ignore], all but the idle test of the Exec Tunnel:
 #
-#   cargo test --workspace --locked -- --ignored
+#   cargo test --workspace --locked -- --ignored --skip idle_tunnel
+#
+# With --idle it runs that test alone, which idles ten minutes (Q-3). The workflow idle-tunnel.yml
+# runs it weekly; it needs no server of another protocol version.
 #
 # The Dev Container has no engine (OPS-devcontainer-rust-without-engine §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
 # 'integration' of checks.yml gives it.
 #
 # Usage:
-#     scripts/check-integration.sh [--root <dir>] [--require-engine]
+#     scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle]
 # Exit code 0 when the tests pass or are skipped, 1 when one fails or the engine is required and
 # missing, and 2 on an argument it does not read or a root that is no directory.
 
@@ -24,14 +27,15 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/check-integration.sh [--root <dir>] [--require-engine]"
+usage="scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
-require_engine=0
-if [[ "${1-}" == --require-engine ]]; then
-  require_engine=1
+require_engine=0 idle=0
+while [[ "${1-}" == --require-engine || "${1-}" == --idle ]]; do
+  [[ "$1" == --require-engine ]] && require_engine=1
+  [[ "$1" == --idle ]] && idle=1
   shift
-fi
+done
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"
 
 if ! docker info >/dev/null 2>&1; then
@@ -49,9 +53,16 @@ server_failed() {
   exit 1
 }
 bash scripts/build-server.sh || server_failed
-bash scripts/build-server.sh --protocol-mismatch || server_failed --protocol-mismatch
 BROOD_SERVER_DIR="$ROOT/target/brood-server"
+export BROOD_SERVER_DIR
+if ((idle)); then
+  cargo test -p brood-cli --test idle_tunnel --locked -- --ignored \
+    || { echo "Integration FAILED: the idle test of the Exec Tunnel [integration/idle:failed]" >&2; exit 1; }
+  echo "Integration: the Exec Tunnel carried a call after its idle period. [integration/idle:passed]"
+  exit 0
+fi
+bash scripts/build-server.sh --protocol-mismatch || server_failed --protocol-mismatch
 BROOD_MISMATCH_SERVER_DIR="$ROOT/target/brood-server-mismatch"
-export BROOD_SERVER_DIR BROOD_MISMATCH_SERVER_DIR
-cargo test --workspace --locked -- --ignored || { echo "Integration FAILED: cargo test -- --ignored [integration/tests:failed]" >&2; exit 1; }
+export BROOD_MISMATCH_SERVER_DIR
+cargo test --workspace --locked -- --ignored --skip idle_tunnel || { echo "Integration FAILED: cargo test -- --ignored [integration/tests:failed]" >&2; exit 1; }
 echo "Integration: the tests against a real engine passed. [integration/check:passed]"
