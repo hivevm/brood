@@ -1,7 +1,7 @@
 # ARC-workspace-paths-per-checkout: Each Workspace lies at /workspaces/<name>, a second checkout of a repository at <repo>--<ticket>
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-28
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, every command that creates a Workspace
 - **Extends:** NUC-container-hides-host-daemon §5

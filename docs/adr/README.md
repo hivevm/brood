@@ -102,11 +102,10 @@ is the table a session reads.
 |-----|-------|------------|--------|
 | [API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md) | Brood interprets devcontainer.json itself, a named subset that grows, and refuses the rest | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | 🟢 |
 | [API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md) | Client and Brood Server speak gRPC over the Exec Tunnel, opened by a Handshake | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/` | 🟢 |
-| [ARC-backends-behind-one-trait](ARC-backends-behind-one-trait.md) | Container platforms sit behind one Backend trait, the Docker API through bollard first | `crates/brood-core/` | 🟢 |
-| [ARC-backends-start-containers](ARC-backends-start-containers.md) | Container platforms sit behind one Backend trait that also pulls, creates, and starts containers | `crates/brood-core/` | 🟡 |
+| [ARC-backends-start-containers](ARC-backends-start-containers.md) | Container platforms sit behind one Backend trait that also pulls, creates, and starts containers | `crates/brood-core/` | 🟢 |
 | [ARC-crates-with-devcontainer-model](ARC-crates-with-devcontainer-model.md) | Six crates with a fixed dependency graph, the definition model a leaf without engine | `crates/`, `Cargo.toml` | 🟢 |
-| [ARC-workspace-paths-per-checkout](ARC-workspace-paths-per-checkout.md) | Each Workspace lies at /workspaces/<name>, a second checkout of a repository at <repo>--<ticket> | `crates/brood-core/`, every command that creates a Workspace | 🟡 |
-| [ARC-workspaces-recorded-as-container-labels](ARC-workspaces-recorded-as-container-labels.md) | The engine's container labels are the only record of the Workspaces, and one file names the current one | `crates/brood-core/`, `crates/brood-cli/`, every command that finds or lists a Workspace | 🟡 |
+| [ARC-workspace-paths-per-checkout](ARC-workspace-paths-per-checkout.md) | Each Workspace lies at /workspaces/<name>, a second checkout of a repository at <repo>--<ticket> | `crates/brood-core/`, every command that creates a Workspace | 🟢 |
+| [ARC-workspaces-recorded-as-container-labels](ARC-workspaces-recorded-as-container-labels.md) | The engine's container labels are the only record of the Workspaces, and one file names the current one | `crates/brood-core/`, `crates/brood-cli/`, every command that finds or lists a Workspace | 🟢 |
 | [OPS-agents-work-tickets-in-parallel](OPS-agents-work-tickets-in-parallel.md) | Claude Code works tickets in parallel under a cap of two | every change, and every session that works a ticket under `docs/plan/` | 🟢 |
 | [OPS-devcontainer-rust-without-engine](OPS-devcontainer-rust-without-engine.md) | The Dev Container adds Rust and no engine; tests that need one run in CI | `.devcontainer/`, `.github/workflows/checks.yml` | 🟢 |
 | [OPS-protos-compiled-without-protoc](OPS-protos-compiled-without-protoc.md) | The protocol is compiled by protox in Rust, without a protoc binary | `crates/brood-proto/` | 🟢 |
@@ -127,3 +126,4 @@ flips its status.
 |-----|-------|------------|--------|
 | [API-devcontainer-cli-starts-workspaces](API-devcontainer-cli-starts-workspaces.md) | The official devcontainer CLI starts every Workspace | `crates/brood-core/`, every command that creates or starts a Workspace | 🔴 |
 | [ARC-crates-depend-toward-proto](ARC-crates-depend-toward-proto.md) | Five crates with a fixed dependency graph, the protocol at its root | `crates/`, `Cargo.toml` | ⚪ |
+| [ARC-backends-behind-one-trait](ARC-backends-behind-one-trait.md) | Container platforms sit behind one Backend trait, the Docker API through bollard first | `crates/brood-core/` | ⚪ |
