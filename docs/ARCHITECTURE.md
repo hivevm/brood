@@ -83,7 +83,8 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 `brood ping <container>`:
 
 1. `brood-core` inspects the container: its id, its image's architecture, and the `remoteUser`
-   and `remoteEnv` of its `devcontainer.metadata` label.
+   of its `devcontainer.metadata` label. It reads that label's `remoteEnv` only on a container
+   that carries `brood.workspace`, since another tool may leave variables in it unresolved.
 2. It reads the Brood Server for that architecture from the server directory, packs it into a tar
    at `opt/brood/<version>/brood-server`, and uploads it into the container's root.
 3. It starts the binary by an exec with attached streams, as the remote user and with the remote

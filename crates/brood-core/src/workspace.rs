@@ -95,11 +95,32 @@ pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan,
         }
         e => refuse(e.to_string()),
     })?;
+    check_env_names(&definition)?;
     Ok(Plan {
         name,
         source,
         definition,
     })
+}
+
+/// Refuses an environment name the engine cannot carry, or one the Brood Server would misread in
+/// `BROOD_UNSET`, before any call to the engine.
+fn check_env_names(d: &Definition) -> Result<(), CoreError> {
+    let names = d
+        .container_env
+        .keys()
+        .map(|k| ("containerEnv", k))
+        .chain(d.remote_env.keys().map(|k| ("remoteEnv", k)));
+    for (property, name) in names {
+        let reserved = property == "remoteEnv" && (name.contains(',') || name == "BROOD_UNSET");
+        if name.is_empty() || name.contains(['=', '\0']) || reserved {
+            return Err(refuse(format!(
+                "{}: {property}: '{name}' is no variable name brood can set",
+                d.file.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The container a planned Workspace is created from: its Definition's image, mounts, user, and
@@ -616,6 +637,32 @@ mod tests {
             PathBuf::from("/home/u/.local/state/brood/current")
         );
         assert!(current_file_in(None, None).is_err());
+    }
+
+    #[test]
+    fn environment_names_the_engine_or_the_server_cannot_carry_are_refused() {
+        for (property, key) in [
+            ("containerEnv", "A=B"),
+            ("remoteEnv", "A=B"),
+            ("remoteEnv", "A,B"),
+            ("remoteEnv", "BROOD_UNSET"),
+            ("remoteEnv", ""),
+        ] {
+            let text = format!(r#"{{ "image": "d", "{property}": {{ "{key}": null }} }}"#).replace(
+                "null",
+                if property == "containerEnv" {
+                    "\"x\""
+                } else {
+                    "null"
+                },
+            );
+            let source = folder("envname", "alpha", &text);
+            let error = plan(&source, &no_env).unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("{property}: '{key}'")),
+                "{key}: {error}"
+            );
+        }
     }
 
     #[tokio::test]

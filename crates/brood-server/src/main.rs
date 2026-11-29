@@ -16,7 +16,8 @@ fn main() -> std::process::ExitCode {
         let names = names.to_string_lossy().into_owned();
         // SAFETY: no other thread runs yet, so nothing reads the environment meanwhile.
         unsafe {
-            for name in names_to_unset(&names) {
+            // A name with '=' or NUL is no variable, and removing it would panic.
+            for name in names_to_unset(&names).filter(|n| !n.contains(['=', '\0'])) {
                 std::env::remove_var(name);
             }
             std::env::remove_var(UNSET_VARIABLE);

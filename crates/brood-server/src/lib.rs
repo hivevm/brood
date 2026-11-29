@@ -119,12 +119,6 @@ fn os_name(os_release: &str, arch: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_names_to_unset_are_comma_separated() {
-        let names: Vec<&str> = super::names_to_unset("A,,B_2,").collect();
-        assert_eq!(names, ["A", "B_2"]);
-    }
-
     use super::*;
 
     #[test]
@@ -139,5 +133,11 @@ mod tests {
     #[test]
     fn os_name_without_release_file_is_linux() {
         assert_eq!(os_name("", "aarch64"), "Linux (aarch64)");
+    }
+
+    #[test]
+    fn the_names_to_unset_are_comma_separated() {
+        let names: Vec<&str> = super::names_to_unset("A,,B_2,").collect();
+        assert_eq!(names, ["A", "B_2"]);
     }
 }

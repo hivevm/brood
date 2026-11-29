@@ -119,10 +119,7 @@ impl Backend for DockerBackend {
             .architecture
             .unwrap_or_default();
         let labels = inspect.config.and_then(|c| c.labels).unwrap_or_default();
-        let (remote_user, remote_env) = labels
-            .get("devcontainer.metadata")
-            .map(|m| metadata(m))
-            .unwrap_or_default();
+        let (remote_user, remote_env) = remote_settings(&labels);
         Ok(ContainerInfo {
             id,
             architecture,
@@ -225,6 +222,23 @@ fn engine_mount(mount: &Mount) -> EngineMount {
     }
 }
 
+/// The remote user and environment of a container, from the labels of its metadata. The
+/// environment counts only on a container Brood created: another tool may leave variables such as
+/// `${containerEnv:PATH}` in it as written, to resolve when it starts a process.
+fn remote_settings(
+    labels: &std::collections::HashMap<String, String>,
+) -> (Option<String>, Vec<(String, Option<String>)>) {
+    let Some(label) = labels.get(crate::workspace::METADATA_LABEL) else {
+        return Default::default();
+    };
+    let (user, env) = metadata(label);
+    if labels.contains_key(crate::workspace::NAME_LABEL) {
+        (user, env)
+    } else {
+        (user, Vec::new())
+    }
+}
+
 /// The `remoteUser` and `remoteEnv` of a `devcontainer.metadata` label, a JSON array of objects
 /// in which a later entry overrides an earlier one.
 fn metadata(label: &str) -> (Option<String>, Vec<(String, Option<String>)>) {
@@ -253,7 +267,18 @@ fn metadata(label: &str) -> (Option<String>, Vec<(String, Option<String>)>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{metadata, pull_reference};
+    use super::{metadata, pull_reference, remote_settings};
+    use std::collections::HashMap;
+
+    #[test]
+    fn remote_env_is_read_only_from_a_container_brood_created() {
+        let label = r#"[{"remoteUser":"dev","remoteEnv":{"PATH":"${containerEnv:PATH}:/x"}}]"#;
+        let foreign = HashMap::from([("devcontainer.metadata".to_string(), label.to_string())]);
+        assert_eq!(remote_settings(&foreign), (Some("dev".into()), Vec::new()));
+        let mut ours = foreign.clone();
+        ours.insert("brood.workspace".into(), "alpha".into());
+        assert_eq!(remote_settings(&ours).1.len(), 1);
+    }
 
     fn remote_user(label: &str) -> Option<String> {
         metadata(label).0
