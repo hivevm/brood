@@ -1,4 +1,4 @@
-//! The variables of a definition (API-brood-interprets-devcontainer-json §4).
+//! The variables of a definition (API-devcontainer-json-subset-with-features §4).
 
 use crate::DefinitionError;
 

@@ -1,6 +1,6 @@
 # ARC-remote-user-takes-host-ids: The remote user of a Workspace bound from a host folder takes the host user's UID and GID in the derived image
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, every command that creates a Workspace from a host folder

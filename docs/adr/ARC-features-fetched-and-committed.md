@@ -1,6 +1,6 @@
 # ARC-features-fetched-and-committed: A helper container with ORAS fetches a Feature into a volume, and a committed container installs it into a cached image
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-devcontainer/`, every command that starts a Workspace from a definition with Features

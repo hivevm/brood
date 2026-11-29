@@ -1,7 +1,7 @@
 //! `brood up`, `brood ls`, and `brood use` against a real engine. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR. The
 //! tests of refusals need no engine, since Brood refuses before it calls one.
-//! Verifies: G-3 G-5 G-11 G-13 API-brood-interprets-devcontainer-json
+//! Verifies: G-3 G-5 G-11 G-13 API-devcontainer-json-subset-with-features
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands API-ports-forwarded-through-tunnel
