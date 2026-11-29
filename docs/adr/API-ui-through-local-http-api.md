@@ -1,6 +1,6 @@
 # API-ui-through-local-http-api: Every UI drives Brood through a local HTTP and WebSocket API, the web UI being one client of it
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** every UI of Brood, the command `brood serve`, and the crate that serves the API
@@ -34,7 +34,8 @@ a client of that API alone.
 5. **Token.** Each start of `brood serve` must make a new random token of at least 128 bits and
    print the UI's URL with it. Every request and every WebSocket must carry the token, or be
    refused with status 401 before anything else happens. A request whose `Origin` is not the
-   server's own must be refused.
+   server's own must be refused. So must a request whose `Host` is not `127.0.0.1:<port>` or
+   `localhost:<port>`, which a rebound name sends.
 6. **Web UI.** The web UI is plain HTML, CSS, and JavaScript modules, embedded in `brood` and
    served by `brood serve`, without a build step and without Node.js. A third-party script, such
    as a terminal emulator, is vendored as a file of a pinned release, with its checksum recorded
@@ -83,8 +84,9 @@ a client of that API alone.
 
 ## Enforcement
 
-Tests of the serving crate call every endpoint without the token and from a foreign `Origin`, and
-expect 401 and a refusal. A test checks that the server listens on the loopback address alone.
+Tests of the serving crate call every endpoint without the token, from a foreign `Origin`, and
+with a foreign `Host`, and expect 401. A test checks that the server listens on the loopback
+address alone.
 Each cites this ADR with a `Verifies:` marker.
 
 **Not mechanically decidable:** that a UI uses only endpoints `docs/API.md` describes (clauses 1

@@ -1,0 +1,557 @@
+//! The API of `brood serve` in one process: a Backend that keeps its containers in memory, and
+//! whose exec reaches a Brood Server in this process over an in-memory stream, so that a
+//! terminal runs the real login shell of the user who runs the test. The test against a real
+//! container is in `tests/engine.rs`.
+//! Verifies: G-12 API-ui-through-local-http-api
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use brood_core::{Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, Tunnel};
+use futures_util::{SinkExt, StreamExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+/// The containers of a test, shared with the server.
+#[derive(Clone, Default)]
+struct Fake {
+    containers: Arc<Mutex<Vec<ContainerSummary>>>,
+    /// The engine fails every call to list.
+    down: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Fake {
+    fn with(workspaces: &[(&str, &str, &str)]) -> Self {
+        let fake = Self::default();
+        *fake.containers.lock().unwrap() = workspaces
+            .iter()
+            .map(|(name, source, state)| ContainerSummary {
+                id: format!("id-{name}"),
+                labels: HashMap::from([
+                    ("brood.workspace".to_string(), name.to_string()),
+                    ("brood.source".to_string(), source.to_string()),
+                ]),
+                state: state.to_string(),
+            })
+            .collect();
+        fake
+    }
+
+    fn set_state(&self, name: &str, state: &str) {
+        for c in self.containers.lock().unwrap().iter_mut() {
+            if c.labels["brood.workspace"] == name {
+                c.state = state.into();
+            }
+        }
+    }
+}
+
+impl Backend for Fake {
+    async fn list(&self, label: &str) -> Result<Vec<ContainerSummary>, CoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("the engine is down".into()));
+        }
+        let containers = self.containers.lock().unwrap();
+        Ok(containers
+            .iter()
+            .filter(|c| c.labels.contains_key(label))
+            .cloned()
+            .collect())
+    }
+    async fn pull(&self, _: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn create(&self, _: ContainerSpec) -> Result<String, CoreError> {
+        unimplemented!("the API creates no container yet")
+    }
+    async fn start(&self, _: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn inspect(&self, container: &str) -> Result<ContainerInfo, CoreError> {
+        Ok(ContainerInfo {
+            id: container.into(),
+            architecture: "amd64".into(),
+            ..Default::default()
+        })
+    }
+    async fn upload(&self, _: &str, _: Vec<u8>) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn rootless(&self) -> Result<bool, CoreError> {
+        Ok(false)
+    }
+    async fn create_volume(&self, _: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn wait(&self, _: &str) -> Result<i64, CoreError> {
+        Ok(0)
+    }
+    async fn logs(&self, _: &str) -> Result<String, CoreError> {
+        Ok(String::new())
+    }
+    async fn remove(&self, _: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn download(&self, _: &str, _: &str) -> Result<Option<Vec<u8>>, CoreError> {
+        Ok(None)
+    }
+    async fn run(
+        &self,
+        _: &str,
+        _: Vec<String>,
+        _: Option<String>,
+    ) -> Result<(i64, String), CoreError> {
+        Ok((0, String::new()))
+    }
+    /// The Exec Tunnel to a Brood Server in this process.
+    async fn exec(
+        &self,
+        _: &str,
+        _: Vec<String>,
+        _: Option<String>,
+        _: Vec<String>,
+    ) -> Result<Tunnel, CoreError> {
+        let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+        let service = brood_server::BroodService::new(
+            brood_proto_version(),
+            brood_server::Identity::of_this_process(),
+        );
+        tokio::spawn(brood_server::serve(server_end, service));
+        Ok(Box::pin(client_end))
+    }
+}
+
+fn brood_proto_version() -> u32 {
+    brood_client::PROTOCOL_VERSION
+}
+
+/// A running `brood serve` on a port the system picked, with its token.
+struct Served {
+    address: std::net::SocketAddr,
+    token: String,
+}
+
+impl Served {
+    async fn start(fake: Fake) -> Self {
+        // `open_tunnel` reads a server binary before it execs; the fake's exec ignores it.
+        let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
+        std::fs::write(
+            dir.join("x86_64-unknown-linux-musl/brood-server"),
+            b"binary",
+        )
+        .unwrap();
+        let listener = brood_api::bind(0).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let token = brood_api::new_token().unwrap();
+        tokio::spawn(brood_api::serve(listener, fake, dir, token.clone()));
+        Self { address, token }
+    }
+
+    fn origin(&self) -> String {
+        format!("http://{}", self.address)
+    }
+
+    /// Sends a GET with `headers`, and returns the status, the head, and the body.
+    async fn get(&self, path: &str, headers: &[(&str, &str)]) -> (u16, String, Vec<u8>) {
+        let mut stream = tokio::net::TcpStream::connect(self.address).await.unwrap();
+        let mut request = format!(
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n",
+            self.address
+        );
+        for (name, value) in headers {
+            request.push_str(&format!("{name}: {value}\r\n"));
+        }
+        request.push_str("\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let split = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("a head");
+        let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, head, raw[split + 4..].to_vec())
+    }
+
+    fn bearer(&self) -> String {
+        format!("Bearer {}", self.token)
+    }
+
+    /// Opens a WebSocket at `path` with the token as a cookie and the server's own origin.
+    async fn socket(
+        &self,
+        path: &str,
+    ) -> Result<
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+        WsError,
+    > {
+        let mut request = format!("ws://{}{path}", self.address).into_client_request()?;
+        let headers = request.headers_mut();
+        headers.insert(
+            "Cookie",
+            format!("brood_token_{}={}", self.address.port(), self.token)
+                .parse()
+                .unwrap(),
+        );
+        headers.insert("Origin", self.origin().parse().unwrap());
+        Ok(tokio_tungstenite::connect_async(request).await?.0)
+    }
+}
+
+const TWO: &[(&str, &str, &str)] = &[
+    ("alpha", "/src/alpha", "running"),
+    ("beta", "https://example.com/beta.git", "exited"),
+];
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_answers_any_client_with_the_token() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let (status, head, body) = served
+        .get("/api/v1/workspaces", &[("Authorization", &served.bearer())])
+        .await;
+    assert_eq!(status, 200, "{head}");
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        list,
+        serde_json::json!([
+            { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha" },
+            { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta" }
+        ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let own = served.origin();
+    let wrong = "Bearer 00000000000000000000000000000000".to_string();
+    let bearer = served.bearer();
+    for (path, headers) in [
+        ("/api/v1/workspaces", vec![]),
+        (
+            "/api/v1/workspaces",
+            vec![("Authorization", wrong.as_str())],
+        ),
+        (
+            "/api/v1/workspaces",
+            vec![
+                ("Authorization", bearer.as_str()),
+                ("Origin", "http://evil.example"),
+            ],
+        ),
+        ("/", vec![]),
+        ("/app.js", vec![]),
+        ("/vendor/xterm.mjs", vec![]),
+        ("/api/v1/events", vec![]),
+        ("/api/v1/workspaces/alpha/terminal", vec![]),
+    ] {
+        let (status, head, _) = served.get(path, &headers).await;
+        assert_eq!(status, 401, "{path} {headers:?}: {head}");
+    }
+    let (status, _, _) = served
+        .get(
+            "/api/v1/workspaces",
+            &[("Authorization", &bearer), ("Origin", &own)],
+        )
+        .await;
+    assert_eq!(status, 200);
+    // A WebSocket from a foreign origin is refused before its upgrade.
+    let mut request = format!("ws://{}/api/v1/events", served.address)
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "Cookie",
+        format!("brood_token_{}={}", served.address.port(), served.token)
+            .parse()
+            .unwrap(),
+    );
+    request
+        .headers_mut()
+        .insert("Origin", "http://evil.example".parse().unwrap());
+    match tokio_tungstenite::connect_async(request).await {
+        Err(WsError::Http(response)) => assert_eq!(response.status(), 401),
+        other => panic!("a foreign origin got a WebSocket: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_listens_on_the_loopback_address_alone() {
+    let served = Served::start(Fake::default()).await;
+    assert!(served.address.ip().is_loopback(), "{}", served.address);
+    let listener = brood_api::bind(0).await.unwrap();
+    let url = brood_api::url(&listener, "t0k").unwrap();
+    assert!(
+        url.starts_with("http://127.0.0.1:") && url.ends_with("/?token=t0k"),
+        "{url}"
+    );
+    let token = brood_api::new_token().unwrap();
+    assert_eq!(token.len(), 32);
+    assert_ne!(token, brood_api::new_token().unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let (status, head, body) = served.get(&format!("/?token={}", served.token), &[]).await;
+    assert_eq!(status, 200);
+    assert!(
+        head.to_ascii_lowercase().contains(&format!(
+            "set-cookie: brood_token_{}=",
+            served.address.port()
+        )),
+        "{head}"
+    );
+    assert!(
+        head.contains("HttpOnly") && head.contains("SameSite=Strict"),
+        "{head}"
+    );
+    let page = String::from_utf8(body).unwrap();
+    assert!(page.contains(r#"src="/app.js""#), "{page}");
+    let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
+    for asset in [
+        "/app.js",
+        "/style.css",
+        "/vendor/xterm.mjs",
+        "/vendor/xterm.css",
+        "/vendor/addon-fit.mjs",
+    ] {
+        let (status, head, _) = served.get(asset, &[("Cookie", &cookie)]).await;
+        assert_eq!(status, 200, "{asset}: {head}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_events_show_a_state_change_within_five_seconds() {
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    let mut socket = served.socket("/api/v1/events").await.unwrap();
+    let first = next_text(&mut socket).await;
+    assert_eq!(first["workspaces"][0]["state"], "running", "{first}");
+    let stopped = Instant::now();
+    fake.set_state("alpha", "exited");
+    let second = next_text(&mut socket).await;
+    assert_eq!(second["workspaces"][0]["state"], "exited", "{second}");
+    assert!(stopped.elapsed() < Duration::from_secs(5));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_of_a_running_workspace_takes_input_and_follows_its_size() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal?rows=30&cols=100")
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(
+            b"stty size; echo \"[$((6*7))]\"\n".to_vec().into(),
+        ))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "[42]").await;
+    assert!(seen.contains("30 100"), "{seen:?}");
+    socket
+        .send(Message::Text(r#"{"resize":{"rows":40,"cols":120}}"#.into()))
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"stty size; exit 3\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "40 120").await;
+    assert!(seen.contains("40 120"), "{seen:?}");
+    let exit = loop {
+        match next_message(&mut socket).await {
+            Message::Text(text) => break serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            Message::Binary(_) => continue,
+            other => panic!("expected the exit, got {other:?}"),
+        }
+    };
+    assert_eq!(
+        exit,
+        serde_json::json!({ "exit": { "code": 3, "signal": 0 } })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_of_a_stopped_or_unknown_workspace_is_refused() {
+    let served = Served::start(Fake::with(TWO)).await;
+    for (path, status) in [
+        ("/api/v1/workspaces/beta/terminal", 409),
+        ("/api/v1/workspaces/gamma/terminal", 404),
+    ] {
+        match served.socket(path).await {
+            Err(WsError::Http(response)) => assert_eq!(response.status(), status, "{path}"),
+            other => panic!("{path} opened: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn the_vendored_scripts_match_their_recorded_checksums() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
+    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    let mut checked = 0;
+    for line in sums.lines() {
+        let (sum, file) = line.split_once("  ").expect("a line of sha256sum");
+        let output = std::process::Command::new("sha256sum")
+            .arg(dir.join(file))
+            .output()
+            .expect("run sha256sum");
+        let actual = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(actual.split(' ').next(), Some(sum), "{file}");
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_host_is_refused_and_localhost_is_an_own_origin() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let bearer = served.bearer();
+    // A name rebound to the loopback address sends its own name as the host.
+    let mut stream = tokio::net::TcpStream::connect(served.address)
+        .await
+        .unwrap();
+    let request = format!(
+        "GET /api/v1/workspaces HTTP/1.1\r\nHost: evil.example:{}\r\nAuthorization: {bearer}\r\n\
+         Connection: close\r\n\r\n",
+        served.address.port()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).await.unwrap();
+    assert!(raw.starts_with("HTTP/1.1 401"), "{raw}");
+    let localhost = format!("http://localhost:{}", served.address.port());
+    let (status, head, _) = served
+        .get(
+            "/api/v1/workspaces",
+            &[("Authorization", &bearer), ("Origin", &localhost)],
+        )
+        .await;
+    assert_eq!(status, 200, "{head}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_response_refuses_framing_and_referrers_and_a_refusal_is_json() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let (status, head, body) = served.get("/api/v1/workspaces", &[]).await;
+    assert_eq!(status, 401);
+    let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(error["error"].is_string(), "{error}");
+    let (_, page, _) = served.get(&format!("/?token={}", served.token), &[]).await;
+    for head in [head, page] {
+        let lower = head.to_ascii_lowercase();
+        assert!(
+            lower.contains("content-security-policy: frame-ancestors 'none'"),
+            "{head}"
+        );
+        assert!(lower.contains("x-frame-options: deny"), "{head}");
+        assert!(lower.contains("referrer-policy: no-referrer"), "{head}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_engine_that_fails_is_a_bad_gateway_not_a_missing_workspace() {
+    let fake = Fake::with(TWO);
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let served = Served::start(fake).await;
+    let (status, _, _) = served
+        .get("/api/v1/workspaces", &[("Authorization", &served.bearer())])
+        .await;
+    assert_eq!(status, 502);
+    match served.socket("/api/v1/workspaces/alpha/terminal").await {
+        Err(WsError::Http(response)) => assert_eq!(response.status(), 502),
+        other => panic!("the terminal opened: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_the_terminal_hangs_up_its_shell() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal")
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"echo \"pid=[$$]\"\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "]\r\n").await;
+    // The echo of the typed line shows `$$`; the output shows the number.
+    let pid: i32 = seen
+        .split("pid=[")
+        .filter_map(|rest| rest.split(']').next()?.parse().ok())
+        .next()
+        .unwrap_or_else(|| panic!("no pid in {seen:?}"));
+    socket.close(None).await.unwrap();
+    let gone = async {
+        while std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), gone)
+        .await
+        .unwrap_or_else(|_| panic!("the shell {pid} still runs after the socket closed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_served_scripts_are_the_vendored_releases() {
+    let served = Served::start(Fake::default()).await;
+    let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
+    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    for line in sums.lines() {
+        let (sum, file) = line.split_once("  ").expect("a line of sha256sum");
+        let (status, _, body) = served
+            .get(&format!("/vendor/{file}"), &[("Cookie", &cookie)])
+            .await;
+        assert_eq!(status, 200, "{file}");
+        let mut hasher = std::process::Command::new("sha256sum")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("run sha256sum");
+        use std::io::Write;
+        hasher.stdin.take().unwrap().write_all(&body).unwrap();
+        let output = hasher.wait_with_output().unwrap();
+        let actual = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(actual.split(' ').next(), Some(sum), "{file} as served");
+    }
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn next_message(socket: &mut Socket) -> Message {
+    tokio::time::timeout(Duration::from_secs(10), socket.next())
+        .await
+        .expect("a message within 10 s")
+        .expect("the socket is open")
+        .expect("a message")
+}
+
+async fn next_text(socket: &mut Socket) -> serde_json::Value {
+    match next_message(socket).await {
+        Message::Text(text) => serde_json::from_str(&text).unwrap(),
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+/// Reads the terminal's bytes until they contain `needle`, and returns them.
+async fn read_until(socket: &mut Socket, needle: &str) -> String {
+    let mut seen = String::new();
+    while !seen.contains(needle) {
+        match next_message(socket).await {
+            Message::Binary(data) => seen.push_str(&String::from_utf8_lossy(&data)),
+            Message::Text(text) => panic!("{text} before {needle:?}; seen {seen:?}"),
+            other => panic!("{other:?} before {needle:?}; seen {seen:?}"),
+        }
+    }
+    seen
+}

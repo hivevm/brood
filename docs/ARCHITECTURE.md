@@ -36,8 +36,8 @@ The parts the system is made of, each with one responsibility, named in the voca
 [`GLOSSARY.md`](GLOSSARY.md). One level deep, deeper only where the size of a part earns it. The
 golden path and the test pattern an agent copies from are named here.
 
-The six crates and the edges allowed between them are
-[ARC-crates-with-devcontainer-model](adr/ARC-crates-with-devcontainer-model.md).
+The seven crates and the edges allowed between them are
+[ARC-crates-with-local-api](adr/ARC-crates-with-local-api.md).
 
 - **brood-proto** — the gRPC service `brood.v1.Brood` and `PROTOCOL_VERSION`, compiled by protox
   without a transport
@@ -65,8 +65,13 @@ The six crates and the edges allowed between them are
 - **brood-client** — `Session`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
   `Session::terminal`. It knows no engine.
-- **brood-cli** — the `brood` binary, which joins core and client. Its tests hold the structural
-  test of the crate graph and the integration tests against a real engine.
+- **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
+  embedded under `web/`. It checks the token and the origin of every request first, and reaches
+  Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API
+  alone ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints
+  are in [`API.md`](API.md).
+- **brood-cli** — the `brood` binary, which joins core, client, and API. Its tests hold the
+  structural test of the crate graph and the integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
   `BroodService` in `brood-server`, to `Session::ping` in `brood-client`, and `brood ping` in
   `brood-cli`. A new call takes the same four steps.
@@ -159,6 +164,17 @@ The files and processes services ride the same tunnel (G-7):
 
 With `--into <folder>` the helper mounts that host folder and runs as the host's user. The clone
 then starts as a local folder.
+
+`brood serve`:
+
+1. `brood-api` binds `127.0.0.1` on the port given or a free one, makes a token of 128 random
+   bits from `/dev/urandom`, and `brood` prints the UI's URL with it.
+2. A request passes only with the token, without a foreign `Origin`, and with the server's own
+   `Host`. The first page sets the token as an `HttpOnly` cookie named after the port, which the
+   page's own requests and WebSockets carry. No response may be framed by another page.
+3. The stream of the Workspaces asks the engine once a second, and sends the list when it changed.
+4. A terminal's WebSocket opens the Exec Tunnel as `brood shell` does, and joins its bytes and
+   resizes to the terminal of the Brood Server.
 
 The Workspaces live only as labels on their containers. Between two runs, state lives in two
 places: the binary under `/opt/brood/` in each container, and the name of the current Workspace
