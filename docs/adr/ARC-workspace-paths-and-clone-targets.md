@@ -1,6 +1,6 @@
 # ARC-workspace-paths-and-clone-targets: Each Workspace lies at /workspaces/<name>, a second checkout at <repo>--<ticket>, a clone in dc-projects or a host folder the user names
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, every command that creates a Workspace
