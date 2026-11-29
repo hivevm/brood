@@ -1,6 +1,6 @@
 # OPS-server-binaries-beside-brood: brood finds the Brood Server binaries in a directory beside itself
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`

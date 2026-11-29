@@ -1,6 +1,6 @@
 # OPS-server-linked-static-musl: The Brood Server is linked static for musl by rust-lld, without a C toolchain
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-server/`, `.cargo/config.toml`, `scripts/build-server.sh`

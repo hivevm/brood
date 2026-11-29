@@ -1,6 +1,6 @@
 # API-grpc-over-exec-tunnel: Client and Brood Server speak gRPC over the Exec Tunnel, opened by a Handshake
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`
