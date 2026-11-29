@@ -65,8 +65,9 @@ The seven crates and the edges allowed between them are
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). It speaks no gRPC.
 - **brood-client** — `Session`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
-  `Session::terminal`. Its module `forward` listens on a host port and carries each connection
-  as a call `Connect`. It knows no engine.
+  `Session::terminal`. Its module `forward` opens a Workspace's host ports, a result per port,
+  and holds them until the tunnel's ping fails, carrying each connection as a call `Connect`.
+  `brood forward` and `brood serve` both hold forwards through it. It knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API
@@ -204,13 +205,15 @@ then starts as a local folder.
    which places the server, installs Claude Code, and runs the lifecycle commands. The
    endpoints for Claude Code and the files open a session per request and call
    `run_in_login_shell`, `list_dir`, and `read_file`.
-6. For each running Workspace whose label lists `forwardPorts`, a task holds the forwards, as
-   `brood forward` does below, and the list of the Workspaces shows each forward or its error.
+6. For each running Workspace whose label lists `forwardPorts`, a task holds the forwards
+   through the holder of `brood-client`, as `brood forward` does below. It serves the free ports,
+   and the list of the Workspaces shows each forward or its error. A tunnel that fails to open is
+   tried again.
 
 `brood forward [<name>]`
 ([API-ports-forwarded-through-tunnel](adr/API-ports-forwarded-through-tunnel.md)):
 
-1. `brood` takes the argument as a Workspace's name first, otherwise as a container; without an
+1. `brood-core` takes the argument as a Workspace's name first, otherwise as a container; without an
    argument, it takes the current Workspace's container, as the other commands do. It reads the
    ports from the `forwardPorts` of the container's `devcontainer.metadata` label.
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each

@@ -808,6 +808,17 @@ pub async fn find<B: Backend>(backend: &B, name: &str) -> Result<Workspace, Core
         })
 }
 
+/// The container `given` names: the container of the Workspace of that name, otherwise `given`
+/// as a container's name or id, as `brood forward [<name>]` takes it. An engine that cannot list
+/// is an error, not a container's name.
+pub async fn container_of<B: Backend>(backend: &B, given: &str) -> Result<String, CoreError> {
+    Ok(list(backend)
+        .await?
+        .into_iter()
+        .find(|w| w.name == given)
+        .map_or_else(|| given.to_string(), |w| w.container))
+}
+
 /// The first twelve characters of a container id, as the engine's own tools show it.
 pub fn short(id: &str) -> &str {
     &id[..id.len().min(12)]
@@ -1337,6 +1348,20 @@ mod tests {
         let backend = FakeBackend::default();
         up(&backend, planned).await.unwrap();
         assert_eq!(image_of(&backend), "debian");
+    }
+
+    #[tokio::test]
+    async fn a_workspaces_name_gives_its_container_and_another_name_stays_a_container() {
+        // Verifies: API-ports-forwarded-through-tunnel
+        let backend = FakeBackend::with(&[("abcdef0123456789", "alpha", "/src/alpha")]);
+        assert_eq!(
+            container_of(&backend, "alpha").await.unwrap(),
+            "abcdef0123456789"
+        );
+        assert_eq!(
+            container_of(&backend, "some-container").await.unwrap(),
+            "some-container"
+        );
     }
 
     #[tokio::test]

@@ -266,10 +266,7 @@ async fn forward(given: Option<&str>) -> Done {
     let backend = DockerBackend::connect()?;
     // A Workspace's name first, as `brood forward [<name>]` takes it; otherwise a container.
     let container = match given {
-        Some(name) => match workspace::find(&backend, name).await {
-            Ok(found) => found.container,
-            Err(_) => name.to_string(),
-        },
+        Some(name) => workspace::container_of(&backend, name).await?,
         None => target(&backend, None).await?,
     };
     let ports = backend.inspect(&container).await?.forward_ports;
@@ -279,39 +276,28 @@ async fn forward(given: Option<&str>) -> Done {
         );
     }
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
-    let mut session = Session::connect(tunnel).await?;
+    let session = Session::connect(tunnel).await?;
     // Every port opens before any is served: a taken one ends the command, naming it (§5).
-    let mut listeners = Vec::new();
-    for port in &ports {
-        listeners.push((*port, brood_client::forward::listen(*port).await?));
+    let mut opened = brood_client::forward::open(&ports).await;
+    if let Some(taken) = opened.first_taken() {
+        return Err(taken.into());
     }
     for port in &ports {
         println!("forwarding http://127.0.0.1:{port} to port {port} in the Workspace");
     }
     println!("brood forward: stop with Ctrl-C");
-    let serving = futures_util::future::join_all(listeners.into_iter().map(|(port, listener)| {
-        let session = session.clone_handle();
-        async move {
-            let failed = |e: String| eprintln!("brood forward: {e}");
-            brood_client::forward::serve(&session, listener, port, failed).await
-        }
-    }));
+    let failed = |e: String| eprintln!("brood forward: {e}");
     // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§7).
-    let watching = async {
-        let mut sequence = 0;
-        loop {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            sequence += 1;
-            if session.ping(sequence).await.is_err() {
-                return;
-            }
-        }
-    };
-    tokio::select! {
-        _ = serving => Err("brood forward: a port stopped listening".into()),
-        () = watching => {
+    match opened
+        .hold(&session, std::time::Duration::from_secs(2), failed)
+        .await
+    {
+        brood_client::forward::Ended::Stopped => {
             println!("brood forward: the Workspace stopped; its ports are closed");
             Ok(())
+        }
+        brood_client::forward::Ended::Listener(e) => {
+            Err(format!("brood forward: a port stopped listening: {e}").into())
         }
     }
 }

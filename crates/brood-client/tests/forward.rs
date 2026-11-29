@@ -94,3 +94,57 @@ async fn a_refused_port_is_named_and_a_taken_host_port_too() {
     let error = listen(port).await.unwrap_err().to_string();
     assert!(error.contains(&format!("127.0.0.1:{port}")), "{error}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_holder_gives_a_result_per_port_and_closes_every_listener_when_the_tunnel_ends() {
+    let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+    let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
+    let server = tokio::spawn(brood_server::serve(server_end, service));
+    let session = Session::connect(client_end).await.expect("handshake");
+
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = taken.local_addr().unwrap().port();
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let open = free.local_addr().unwrap().port();
+    drop(free);
+
+    let mut opened = brood_client::forward::open(&[busy, open]).await;
+    let results = opened.results().to_vec();
+    assert_eq!(results[0].0, busy);
+    assert!(
+        results[0]
+            .1
+            .as_deref()
+            .unwrap_or("")
+            .contains(&busy.to_string()),
+        "{results:?}"
+    );
+    assert_eq!(results[1], (open, None));
+    assert_eq!(opened.first_taken().map(|t| t.port), Some(busy));
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", open)).is_err(),
+        "the open port is not held"
+    );
+
+    let holding = tokio::spawn(async move {
+        opened
+            .hold(&session, Duration::from_millis(100), |_| {})
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The tunnel ends, as when the Workspace stops: the ping fails and the listener closes.
+    server.abort();
+    let ended = tokio::time::timeout(Duration::from_secs(10), holding)
+        .await
+        .expect("the holder ended")
+        .unwrap();
+    assert!(
+        matches!(ended, brood_client::forward::Ended::Stopped),
+        "{ended:?}"
+    );
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", open)).is_ok(),
+        "the listener stayed open"
+    );
+    drop(taken);
+}

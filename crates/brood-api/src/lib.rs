@@ -415,7 +415,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
     };
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
-    let mut session = loop {
+    let session = loop {
         let session = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await {
             Ok(tunnel) => Session::connect(tunnel).await.map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
@@ -436,37 +436,21 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
             }
         }
     };
-    let mut views = Vec::new();
-    // The forwards end with this task: a `JoinSet` aborts its tasks when it is dropped, and so
-    // closes their listeners (§7).
-    let mut serving = tokio::task::JoinSet::new();
-    for port in info.forward_ports {
-        match brood_client::forward::listen(port).await {
-            Ok(listener) => {
-                views.push(ForwardView { port, error: None });
-                let handle = session.clone_handle();
-                serving.spawn(async move {
-                    let failed = |e: String| eprintln!("brood serve: {e}");
-                    let _ = brood_client::forward::serve(&handle, listener, port, failed).await;
-                });
-            }
-            Err(e) => views.push(ForwardView {
-                port,
-                error: Some(e.to_string()),
-            }),
-        }
-    }
-    record(views);
-    // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§7).
-    let mut sequence = 0;
-    loop {
-        tokio::time::sleep(POLL * 2).await;
-        sequence += 1;
-        if session.ping(sequence).await.is_err() {
-            break;
-        }
-    }
-    serving.abort_all();
+    // Each port opens or names its error; the open ones are served until the Exec Tunnel ends
+    // (§6, §7). The listeners close when `hold` returns.
+    let opened = brood_client::forward::open(&info.forward_ports).await;
+    record(
+        opened
+            .results()
+            .iter()
+            .map(|(port, error)| ForwardView {
+                port: *port,
+                error: error.clone(),
+            })
+            .collect(),
+    );
+    let failed = |e: String| eprintln!("brood serve: {e}");
+    let _ = opened.hold(&session, POLL * 2, failed).await;
     shared.forwards.lock().unwrap().remove(&w.name);
 }
 
