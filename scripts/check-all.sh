@@ -191,7 +191,6 @@ run() {
 
 run "Documentation self-test" scripts/test-check-docs.sh
 run "Documentation consistency" scripts/check-docs.sh
-run "Template setup self-test" scripts/test-template-setup.sh
 run "Normalize map self-test" scripts/test-normalize-remap.sh
 # The readiness script rebases a branch on a human's instruction, as step 7 of
 # Integration branches in CONTRIBUTING.md; its self-test runs here.

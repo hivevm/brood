@@ -19,12 +19,6 @@ explicit and reviewable.
 > For agent instructions, see [`AGENTS.md`](AGENTS.md), the single source of truth for all coding
 > agents.
 
-> [!NOTE]
-> **This project still carries its template setup.** The one-time steps that turn the scaffold
-> into your own project are in [`TEMPLATE-SETUP.md`](TEMPLATE-SETUP.md); ask your agent to run the
-> `setup-project` skill to be walked through them, one question at a time. Once you are through
-> them, `scripts/test-template-setup.sh --close` removes that file and this note.
-
 ## Overview
 
 Brood starts and drives many Dev Containers side by side, one per piece of work, from local
@@ -51,14 +45,6 @@ ticket per container. The full problem statement and goals live in
   ([NUC-hooks-run-nuc](docs/adr/NUC-hooks-run-nuc.md))
 
 ## Getting Started
-
-> Setting the project up for the first time? Create the repository from the template, with
-> **Use this template** on GitHub or with
-> `gh repo create <owner>/<name> --template hivevm/nuc --public --clone`. A private repository
-> needs a paid GitHub plan for the rulesets of
-> [Repository settings](CONTRIBUTING.md#repository-settings).
-> The one-time steps are in [`TEMPLATE-SETUP.md`](TEMPLATE-SETUP.md); the close of the setup
-> removes this paragraph with that file.
 
 1. Open the repository in VS Code and choose **Reopen in Container**. The Dev Container and the
    preconfigured agent extensions build automatically, and the container enables the repository's
