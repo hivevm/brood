@@ -8,9 +8,7 @@ use std::time::Duration;
 
 use bollard::Docker;
 use bollard::models::ContainerCreateBody;
-use bollard::query_parameters::{
-    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, RemoveContainerOptionsBuilder,
-};
+use bollard::query_parameters::{CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder};
 use brood_core::DockerBackend;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
@@ -27,14 +25,12 @@ struct Labelled {
 impl Labelled {
     async fn start(name: &str) -> Self {
         let docker = Docker::connect_with_defaults().expect("engine");
-        let mut pull = docker.create_image(
-            Some(CreateImageOptionsBuilder::new().from_image(IMAGE).build()),
-            None,
-            None,
-        );
-        while let Some(step) = pull.next().await {
-            step.expect("pull the image");
-        }
+        brood_core::Backend::pull(
+            &brood_core::DockerBackend::connect().expect("engine"),
+            IMAGE,
+        )
+        .await
+        .expect("pull the image");
         let body = ContainerCreateBody {
             image: Some(IMAGE.into()),
             cmd: Some(vec!["sleep".into(), "infinity".into()]),

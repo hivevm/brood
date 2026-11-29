@@ -66,15 +66,20 @@ impl Backend for DockerBackend {
             return Ok(());
         }
         let (name, tag) = pull_reference(image);
-        let mut options = CreateImageOptionsBuilder::new().from_image(name);
-        if let Some(tag) = tag {
-            options = options.tag(tag);
-        }
-        let mut progress = self.docker.create_image(Some(options.build()), None, None);
-        while let Some(step) = progress.next().await {
-            step.map_err(|e| CoreError::Engine(format!("pulling {image}: {e}")))?;
-        }
-        Ok(())
+        // A pull whose stream the engine breaks off is tried again, as CI met it once.
+        with_retries(PULL_ATTEMPTS, PULL_PAUSE, || async {
+            let mut options = CreateImageOptionsBuilder::new().from_image(name);
+            if let Some(tag) = tag {
+                options = options.tag(tag);
+            }
+            let mut progress = self.docker.create_image(Some(options.build()), None, None);
+            while let Some(step) = progress.next().await {
+                step?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| CoreError::Engine(format!("pulling {image}: {e}")))
     }
 
     async fn image(&self, image: &str) -> Result<Option<ImageInfo>, CoreError> {
@@ -476,10 +481,111 @@ fn forward_ports(label: &str) -> Vec<u16> {
     ports
 }
 
+/// How often a pull is tried, and the pause before the second try, doubled before each further one.
+const PULL_ATTEMPTS: u32 = 3;
+const PULL_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether `error` is one of the transport, which a second try may not meet: a stream the engine
+/// broke off, such as "bytes remaining on stream", or a request that timed out. An answer of
+/// the engine, such as an unknown image, is none.
+fn transient(error: &bollard::errors::Error) -> bool {
+    use bollard::errors::Error;
+    matches!(
+        error,
+        Error::IOError { .. } | Error::HyperResponseError { .. } | Error::RequestTimeoutError
+    )
+}
+
+/// Runs `attempt` up to `attempts` times while it fails with a transient error, pausing `pause`
+/// before the second try and twice as long before each further one.
+async fn with_retries<F, Fut>(
+    attempts: u32,
+    pause: std::time::Duration,
+    mut attempt: F,
+) -> Result<(), bollard::errors::Error>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<(), bollard::errors::Error>>,
+{
+    let mut wait = pause;
+    let mut tried = 1;
+    loop {
+        match attempt().await {
+            Err(e) if tried < attempts && transient(&e) => {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+                tried += 1;
+            }
+            done => return done,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{forward_ports, metadata, pull_reference, remote_settings};
+    use super::{
+        forward_ports, metadata, pull_reference, remote_settings, transient, with_retries,
+    };
+    use bollard::errors::Error;
     use std::collections::HashMap;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::Duration;
+
+    /// The error CI met once, when the engine broke off the stream of a pull.
+    fn broken_stream() -> Error {
+        Error::IOError {
+            err: std::io::Error::other("bytes remaining on stream"),
+        }
+    }
+
+    fn unknown_image() -> Error {
+        Error::DockerResponseServerError {
+            status_code: 404,
+            message: "manifest unknown".into(),
+        }
+    }
+
+    #[test]
+    fn a_broken_stream_is_transient_and_an_answer_of_the_engine_is_not() {
+        assert!(transient(&broken_stream()));
+        assert!(transient(&Error::RequestTimeoutError));
+        assert!(!transient(&unknown_image()));
+    }
+
+    #[tokio::test]
+    async fn a_pull_whose_stream_breaks_off_is_tried_again_until_it_succeeds() {
+        let tries = AtomicU32::new(0);
+        let done = with_retries(3, Duration::ZERO, || async {
+            match tries.fetch_add(1, Ordering::SeqCst) {
+                0 => Err(broken_stream()),
+                _ => Ok(()),
+            }
+        })
+        .await;
+        assert!(done.is_ok());
+        assert_eq!(tries.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn the_tries_are_bounded_and_an_answer_of_the_engine_is_not_tried_again() {
+        let tries = AtomicU32::new(0);
+        let broken = with_retries(3, Duration::ZERO, || async {
+            tries.fetch_add(1, Ordering::SeqCst);
+            Err(broken_stream())
+        })
+        .await;
+        assert!(broken.is_err());
+        assert_eq!(tries.load(Ordering::SeqCst), 3);
+
+        let tries = AtomicU32::new(0);
+        let unknown = with_retries(3, Duration::ZERO, || async {
+            tries.fetch_add(1, Ordering::SeqCst);
+            Err(unknown_image())
+        })
+        .await;
+        assert!(unknown.is_err());
+        assert_eq!(tries.load(Ordering::SeqCst), 1);
+    }
 
     #[test]
     fn the_forwarded_ports_are_read_from_the_metadata_label() {

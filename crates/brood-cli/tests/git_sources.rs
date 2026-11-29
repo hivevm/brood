@@ -207,27 +207,22 @@ async fn run(docker: &Docker, image: &str, command: &[&str], mount: Mount) -> (i
 }
 
 /// Pulls `image` unless the engine holds it.
-async fn pull(docker: &Docker, image: &str) {
-    let mut steps = docker.create_image(
-        Some(
-            bollard::query_parameters::CreateImageOptionsBuilder::new()
-                .from_image(image)
-                .build(),
-        ),
-        None,
-        None,
-    );
-    while let Some(step) = futures_util::StreamExt::next(&mut steps).await {
-        step.unwrap_or_else(|e| panic!("pull {image}: {e}"));
-    }
+async fn pull(image: &str) {
+    // The Backend's pull, which tries a broken-off stream again.
+    brood_core::Backend::pull(
+        &brood_core::DockerBackend::connect().expect("engine"),
+        image,
+    )
+    .await
+    .unwrap_or_else(|e| panic!("pull {image}: {e}"));
 }
 
 /// Serves the bare repositories in `served` over HTTP, and returns the container and its
 /// address once the repository `first` answers.
 async fn serve(served: &Path, first: &str) -> (String, String) {
     let docker = Docker::connect_with_defaults().expect("engine");
-    pull(&docker, SERVER).await;
-    pull(&docker, HELPER_IMAGE).await;
+    pull(SERVER).await;
+    pull(HELPER_IMAGE).await;
     let body = ContainerCreateBody {
         image: Some(SERVER.into()),
         entrypoint: Some(
