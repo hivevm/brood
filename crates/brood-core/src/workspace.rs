@@ -1304,8 +1304,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_bind_of_a_host_folder_under_a_rootful_engine_takes_the_host_ids() {
-        // Verifies: ARC-remote-user-takes-host-ids
+    async fn only_a_bind_under_a_rootful_engine_or_rootless_podman_takes_the_host_ids() {
+        // Verifies: ARC-remote-user-takes-host-ids ARC-host-ids-under-every-engine
         let ids = Some(crate::ids::HostIds {
             uid: 1001,
             gid: 1001,

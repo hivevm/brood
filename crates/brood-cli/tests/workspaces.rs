@@ -510,6 +510,12 @@ fn a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_us
     );
     assert_eq!(derived.0, original.0, "the entrypoint changed");
     assert_eq!(derived.1, original.1, "the command changed");
+    // The base's environment holds at least its PATH, so the comparison decides something even
+    // where the base names no entrypoint and no command.
+    assert!(
+        !original.2.is_empty(),
+        "the base image names no environment"
+    );
     for pair in &original.2 {
         assert!(derived.2.contains(pair), "{pair} is lost: {:?}", derived.2);
     }

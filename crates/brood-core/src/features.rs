@@ -61,8 +61,8 @@ pub struct Derived {
     pub mounts: Vec<Mount>,
     /// What the Features ask for that Brood accepts and does not apply, one line each.
     pub not_applied: Vec<String>,
-    /// The host user's IDs the remote user took in the image; `None` where it took none, as for
-    /// root (ARC-remote-user-takes-host-ids).
+    /// The host user's IDs the remote user took in the image; `None` where it took none: for
+    /// root, or where it kept its UID (ARC-host-ids-under-every-engine §2, §5).
     pub ids: Option<HostIds>,
 }
 
@@ -208,6 +208,8 @@ pub async fn derive<B: Backend>(
             not_applied.extend(install(backend, definition, &base, &steps, env, ids, &tag).await?);
         }
     }
+    // A user that kept its UID took none of the IDs a bind needs.
+    let ids = ids.filter(|_| !not_applied.iter().any(|line| ids::kept_the_uid(line)));
     Ok(Derived {
         image,
         mounts,
@@ -727,6 +729,7 @@ mod tests {
         let variables = BTreeMap::from([("VERSION".to_string(), "latest".to_string())]);
         let tag = image_tag("sha256:base\nroot\ndev\n1001:1001", &[(DIGEST, &variables)]);
         assert_eq!(derived.image, format!("brood-features:{tag}"));
+        assert_eq!(derived.ids, Some(IDS));
         let script = script(&backend);
         let ids = script.find("'dev' 1001 1001 ''").expect(&script);
         let install = script.find("./install.sh").unwrap();
@@ -788,6 +791,8 @@ mod tests {
             derived.not_applied,
             ["the remote user dev keeps the UID 1000, since x holds 1001"]
         );
+        // A kept UID is no ID taken, so no user namespace follows from it.
+        assert_eq!(derived.ids, None);
         // The image built before names it again, without a run.
         let runs = backend.runs.lock().unwrap().len();
         let again = derive(&backend, &definition_of("{}"), Some(IDS), &|_| {})
