@@ -70,6 +70,9 @@ pub enum DefinitionError {
     Invalid { property: String, message: String },
     /// A variable Brood does not interpret.
     UnknownVariable(String),
+    /// `${localWorkspaceFolder}` in the Definition of a clone in a volume, which no host folder
+    /// holds (ARC-git-urls-cloned-by-helper §5).
+    NoLocalFolder,
 }
 
 impl fmt::Display for DefinitionError {
@@ -95,6 +98,11 @@ impl fmt::Display for DefinitionError {
                 properties.join(", ")
             ),
             Self::Invalid { property, message } => write!(f, "{property}: {message}"),
+            Self::NoLocalFolder => write!(
+                f,
+                "the variable ${{localWorkspaceFolder}} has no value for a clone in the volume, \
+                 which no host folder holds; remove it, or clone into a host folder with --into"
+            ),
             Self::UnknownVariable(variable) => {
                 write!(f, "the variable {variable} is not interpreted by brood")
             }
@@ -126,10 +134,30 @@ pub fn read(
     resolve(&folder, &file, &text, env)
 }
 
+/// Where the source of a Definition lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin<'a> {
+    /// A folder on the host, an absolute path.
+    Folder(&'a Path),
+    /// The subfolder `name` of the volume `volume` (ARC-git-urls-cloned-by-helper §5, §6).
+    Volume { volume: &'a str, name: &'a str },
+}
+
 /// Resolves the text of a Definition that lies at `file`, for the source folder `folder`, an
 /// absolute path.
 pub fn resolve(
     folder: &Path,
+    file: &Path,
+    text: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Definition, DefinitionError> {
+    resolve_from(Origin::Folder(folder), file, text, env)
+}
+
+/// Resolves the text of a Definition that lies at `file`, a name for messages, for a source at
+/// `origin`.
+pub fn resolve_from(
+    origin: Origin<'_>,
     file: &Path,
     text: &str,
     env: &dyn Fn(&str) -> Option<String>,
@@ -151,13 +179,18 @@ pub fn resolve(
         return Err(DefinitionError::Unsupported(file.into(), unsupported));
     }
 
-    let local_folder = folder.display().to_string();
-    let local_basename = folder
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let (local_folder, local_basename) = match origin {
+        Origin::Folder(folder) => (
+            Some(folder.display().to_string()),
+            folder
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        ),
+        Origin::Volume { name, .. } => (None, name.to_string()),
+    };
     let mut vars = Variables {
-        local_folder: &local_folder,
+        local_folder: local_folder.as_deref(),
         local_basename: &local_basename,
         container_folder: None,
         env,
@@ -172,11 +205,22 @@ pub fn resolve(
 
     let workspace_mount = match string(&object, "workspaceMount")? {
         Some(text) => Mount::parse(&sub(&text)?, "workspaceMount")?,
-        None => Mount {
-            kind: MountKind::Bind,
-            source: Some(local_folder.clone()),
-            target: default_folder,
-            read_only: false,
+        None => match origin {
+            Origin::Folder(folder) => Mount {
+                kind: MountKind::Bind,
+                source: Some(folder.display().to_string()),
+                target: default_folder,
+                read_only: false,
+                subpath: None,
+            },
+            // Only its own subfolder: no Workspace sees another one's clone.
+            Origin::Volume { volume, name } => Mount {
+                kind: MountKind::Volume,
+                source: Some(volume.to_string()),
+                target: default_folder,
+                read_only: false,
+                subpath: Some(name.to_string()),
+            },
         },
     };
     let image = string(&object, "image")?.ok_or_else(|| DefinitionError::Invalid {

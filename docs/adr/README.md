@@ -104,6 +104,8 @@ is the table a session reads.
 | [API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md) | Client and Brood Server speak gRPC over the Exec Tunnel, opened by a Handshake | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/` | 🟢 |
 | [ARC-backends-start-containers](ARC-backends-start-containers.md) | Container platforms sit behind one Backend trait that also pulls, creates, and starts containers | `crates/brood-core/` | 🟢 |
 | [ARC-crates-with-devcontainer-model](ARC-crates-with-devcontainer-model.md) | Six crates with a fixed dependency graph, the definition model a leaf without engine | `crates/`, `Cargo.toml` | 🟢 |
+| [ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md) | A short-lived container with git clones a Git URL, and a volume clone mounts only its subfolder | `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-cli/`, every command that starts a Workspace from a Git URL | 🟡 |
+| [ARC-workspace-paths-and-clone-targets](ARC-workspace-paths-and-clone-targets.md) | Each Workspace lies at /workspaces/<name>, a second checkout at <repo>--<ticket>, a clone in dc-projects or a host folder the user names | `crates/brood-core/`, every command that creates a Workspace | 🟡 |
 | [ARC-workspace-paths-per-checkout](ARC-workspace-paths-per-checkout.md) | Each Workspace lies at /workspaces/<name>, a second checkout of a repository at <repo>--<ticket> | `crates/brood-core/`, every command that creates a Workspace | 🟢 |
 | [ARC-workspaces-recorded-as-container-labels](ARC-workspaces-recorded-as-container-labels.md) | The engine's container labels are the only record of the Workspaces, and one file names the current one | `crates/brood-core/`, `crates/brood-cli/`, every command that finds or lists a Workspace | 🟢 |
 | [OPS-agents-work-tickets-in-parallel](OPS-agents-work-tickets-in-parallel.md) | Claude Code works tickets in parallel under a cap of two | every change, and every session that works a ticket under `docs/plan/` | 🟢 |
@@ -114,7 +116,7 @@ is the table a session reads.
 | [OPS-server-linked-static-musl](OPS-server-linked-static-musl.md) | The Brood Server is linked static for musl by rust-lld, without a C toolchain | `crates/brood-server/`, `.cargo/config.toml`, `scripts/build-server.sh` | 🟢 |
 | [SEC-actions-by-major-tag](SEC-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | `.github/workflows/`, `.github/dependabot.yml` | 🟢 |
 | [SEC-brood-places-its-server](SEC-brood-places-its-server.md) | Brood places the Brood Server into a Workspace itself, never through a Feature | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | 🟢 |
-| [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Every Workspace shares the host's Claude Code and gh logins, never isolated | `crates/brood-core/`, `crates/brood-cli/`, every command that creates a Workspace or starts Claude Code | 🟡 |
+| [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Every Workspace shares the host's Claude Code and gh logins, never isolated | `crates/brood-core/`, `crates/brood-cli/`, every command that creates a Workspace or starts Claude Code | 🟢 |
 
 ### Superseded and rejected
 

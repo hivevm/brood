@@ -5,6 +5,7 @@ pub mod claude;
 mod docker;
 #[cfg(test)]
 mod fake;
+pub mod git;
 mod place;
 pub mod workspace;
 
@@ -50,6 +51,38 @@ pub trait Backend: Send + Sync {
         container: &str,
         archive: Vec<u8>,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Whether the engine runs rootless, where a container's root is the host's user.
+    fn rootless(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
+    /// Creates the volume `name` unless the engine has it.
+    fn create_volume(&self, name: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Waits until the container ends, and returns its exit code.
+    fn wait(&self, container: &str) -> impl Future<Output = Result<i64, CoreError>> + Send;
+
+    /// What the container wrote to its standard output and error.
+    fn logs(&self, container: &str) -> impl Future<Output = Result<String, CoreError>> + Send;
+
+    /// Removes the container, running or not.
+    fn remove(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// The tar archive of the file or folder at `path` in the container, its volumes included;
+    /// `None` where nothing lies there. The container need not run.
+    fn download(
+        &self,
+        container: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send;
+
+    /// Runs a command in a running container as `user`, waits for it, and returns its exit code
+    /// and what it wrote.
+    fn run(
+        &self,
+        container: &str,
+        command: Vec<String>,
+        user: Option<String>,
+    ) -> impl Future<Output = Result<(i64, String), CoreError>> + Send;
 
     /// Runs a command in the container with its standard streams attached, and returns them as
     /// one byte stream: the Exec Tunnel. Standard error does not enter it. `env` holds

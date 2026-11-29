@@ -7,8 +7,10 @@ use bollard::exec::StartExecResults;
 use bollard::models::{
     ContainerCreateBody, ExecConfig, HostConfig, Mount as EngineMount, MountType,
 };
+use bollard::models::{MountVolumeOptions, VolumeCreateRequest};
 use bollard::query_parameters::{
-    CreateImageOptionsBuilder, ListContainersOptionsBuilder, UploadToContainerOptionsBuilder,
+    CreateImageOptionsBuilder, DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder, UploadToContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
@@ -139,6 +141,124 @@ impl Backend for DockerBackend {
             .map_err(engine)
     }
 
+    async fn rootless(&self) -> Result<bool, CoreError> {
+        let info = self.docker.info().await.map_err(engine)?;
+        Ok(info
+            .security_options
+            .unwrap_or_default()
+            .iter()
+            .any(|o| o.contains("rootless")))
+    }
+
+    async fn create_volume(&self, name: &str) -> Result<(), CoreError> {
+        if self.docker.inspect_volume(name).await.is_ok() {
+            return Ok(());
+        }
+        let request = VolumeCreateRequest {
+            name: Some(name.to_string()),
+            ..Default::default()
+        };
+        self.docker
+            .create_volume(request)
+            .await
+            .map(|_| ())
+            .map_err(engine)
+    }
+
+    async fn wait(&self, container: &str) -> Result<i64, CoreError> {
+        let mut waits = self.docker.wait_container(container, None);
+        match waits.next().await {
+            Some(Ok(response)) => Ok(response.status_code),
+            // bollard reports a non-zero exit as an error of its own.
+            Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => Ok(code),
+            Some(Err(e)) => Err(engine(e)),
+            None => Err(CoreError::Engine(format!(
+                "the engine said nothing of how {container} ended"
+            ))),
+        }
+    }
+
+    async fn logs(&self, container: &str) -> Result<String, CoreError> {
+        let options = LogsOptionsBuilder::new().stdout(true).stderr(true).build();
+        let mut frames = self.docker.logs(container, Some(options));
+        let mut text = String::new();
+        while let Some(frame) = frames.next().await {
+            text.push_str(&String::from_utf8_lossy(
+                &frame.map_err(engine)?.into_bytes(),
+            ));
+        }
+        Ok(text)
+    }
+
+    async fn remove(&self, container: &str) -> Result<(), CoreError> {
+        let options = RemoveContainerOptionsBuilder::new().force(true).build();
+        self.docker
+            .remove_container(container, Some(options))
+            .await
+            .map_err(engine)
+    }
+
+    async fn download(&self, container: &str, path: &str) -> Result<Option<Vec<u8>>, CoreError> {
+        let options = DownloadFromContainerOptionsBuilder::new()
+            .path(path)
+            .build();
+        let mut chunks = self
+            .docker
+            .download_from_container(container, Some(options));
+        let mut archive = Vec::new();
+        while let Some(chunk) = chunks.next().await {
+            match chunk {
+                Ok(bytes) => archive.extend_from_slice(&bytes),
+                Err(bollard::errors::Error::DockerResponseServerError {
+                    status_code: 404, ..
+                }) => return Ok(None),
+                Err(e) => return Err(engine(e)),
+            }
+        }
+        Ok(Some(archive))
+    }
+
+    async fn run(
+        &self,
+        container: &str,
+        command: Vec<String>,
+        user: Option<String>,
+    ) -> Result<(i64, String), CoreError> {
+        let config = ExecConfig {
+            attach_stdout: Some(true),
+            attach_stderr: Some(true),
+            cmd: Some(command),
+            user,
+            ..Default::default()
+        };
+        let exec = self
+            .docker
+            .create_exec(container, config)
+            .await
+            .map_err(engine)?;
+        let mut text = String::new();
+        if let StartExecResults::Attached { mut output, .. } = self
+            .docker
+            .start_exec(&exec.id, None)
+            .await
+            .map_err(engine)?
+        {
+            while let Some(frame) = output.next().await {
+                text.push_str(&String::from_utf8_lossy(
+                    &frame.map_err(engine)?.into_bytes(),
+                ));
+            }
+        }
+        let code = self
+            .docker
+            .inspect_exec(&exec.id)
+            .await
+            .map_err(engine)?
+            .exit_code
+            .unwrap_or(-1);
+        Ok((code, text))
+    }
+
     async fn exec(
         &self,
         container: &str,
@@ -221,6 +341,10 @@ fn engine_mount(mount: &Mount) -> EngineMount {
         source: mount.source.clone(),
         target: Some(mount.target.clone()),
         read_only: Some(mount.read_only),
+        volume_options: mount.subpath.as_ref().map(|subpath| MountVolumeOptions {
+            subpath: Some(subpath.clone()),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }

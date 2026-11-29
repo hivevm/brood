@@ -103,6 +103,14 @@ $ brood use brood
 current workspace: brood (running)
 ```
 
+`brood up <git-url>` clones the repository into the volume `dc-projects`, at `dc-projects/<repo>`,
+and starts it from there at `/workspaces/<repo>`. The Workspace's mount holds its own clone alone.
+A clone made before is reused as it is, without a fetch. `brood up <git-url> --into ~/src`
+clones into `~/src/<repo>` on the host instead, and starts that as a local folder. A short-lived
+container of a pinned git image clones, so the host needs no git. Private repositories, branches,
+and removing a clone are not supported yet
+([ARC-git-urls-cloned-by-helper](docs/adr/ARC-git-urls-cloned-by-helper.md)).
+
 Every Workspace shares the host's logins of Claude Code and `gh`: one login serves them all.
 `brood up` mounts the host's `~/.claude` and `~/.config/gh` into the container, at the place the
 definition's `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR` name, or at `/brood/claude` and `/brood/gh`
