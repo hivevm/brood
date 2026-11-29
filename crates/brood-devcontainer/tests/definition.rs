@@ -152,16 +152,19 @@ fn properties_outside_the_subset_are_refused_each_by_name() {
         "unsupported",
         &[(
             ".devcontainer/devcontainer.json",
-            r#"{ "image": "debian", "features": {}, "forwardPorts": [3000] }"#,
+            r#"{ "image": "debian", "postCreateCommand": "x", "forwardPorts": [3000] }"#,
         )],
     );
     let error = read(&folder, &env).unwrap_err();
     assert!(
-        matches!(&error, DefinitionError::Unsupported(_, p) if p == &["features", "forwardPorts"]),
+        matches!(&error, DefinitionError::Unsupported(_, p) if p == &["forwardPorts", "postCreateCommand"]),
         "{error:?}"
     );
     let message = error.to_string();
-    assert!(message.contains("features, forwardPorts"), "{message}");
+    assert!(
+        message.contains("forwardPorts, postCreateCommand"),
+        "{message}"
+    );
 }
 
 #[test]

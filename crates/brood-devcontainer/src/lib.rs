@@ -1,8 +1,9 @@
 //! The Definition of a Workspace: finds a source folder's `devcontainer.json`, parses it, and
 //! resolves the subset of properties Brood interprets into a model
-//! (API-brood-interprets-devcontainer-json). It knows no container engine
+//! (API-devcontainer-json-subset-with-features). It knows no container engine
 //! (ARC-crates-with-local-api §4); `brood-core` starts the container from the model.
 
+mod feature;
 mod jsonc;
 mod mount;
 mod vars;
@@ -11,11 +12,15 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use feature::{
+    Feature, FeatureMetadata, FeatureRef, Version, is_digest, lock_path, locked_digest,
+    option_variable, parse_metadata,
+};
 pub use mount::{Mount, MountKind};
 use serde_json::{Map, Value};
 use vars::Variables;
 
-/// The properties Brood interprets (API-brood-interprets-devcontainer-json §3).
+/// The properties Brood interprets (API-devcontainer-json-subset-with-features §3).
 pub const SUBSET: &[&str] = &[
     "name",
     "image",
@@ -26,6 +31,7 @@ pub const SUBSET: &[&str] = &[
     "containerEnv",
     "remoteEnv",
     "mounts",
+    "features",
 ];
 
 /// The properties for other tools, which Brood ignores (§5).
@@ -53,6 +59,9 @@ pub struct Definition {
     /// The environment of the processes Brood starts; `None` unsets a variable.
     pub remote_env: BTreeMap<String, Option<String>>,
     pub mounts: Vec<Mount>,
+    /// The Features to install into the image, one at most
+    /// (API-devcontainer-json-subset-with-features §8).
+    pub features: Vec<Feature>,
 }
 
 /// Why a Definition could not be read.
@@ -131,7 +140,27 @@ pub fn read(
         std::fs::canonicalize(folder).map_err(|e| DefinitionError::Io(folder.into(), e))?;
     let file = find(&folder)?;
     let text = std::fs::read_to_string(&file).map_err(|e| DefinitionError::Io(file.clone(), e))?;
-    resolve(&folder, &file, &text, env)
+    let mut definition = resolve(&folder, &file, &text, env)?;
+    let lock = lock_path(&file);
+    if !definition.features.is_empty() && lock.is_file() {
+        let text =
+            std::fs::read_to_string(&lock).map_err(|e| DefinitionError::Io(lock.clone(), e))?;
+        apply_lock(&mut definition, &lock, &text)?;
+    }
+    Ok(definition)
+}
+
+/// Takes the digest of each Feature from the lockfile `text`, read from `file`, where it pins
+/// one (API-devcontainer-json-subset-with-features §10).
+pub fn apply_lock(
+    definition: &mut Definition,
+    file: &Path,
+    text: &str,
+) -> Result<(), DefinitionError> {
+    for feature in &mut definition.features {
+        feature.locked = locked_digest(file, text, &feature.reference)?;
+    }
+    Ok(())
 }
 
 /// Where the source of a Definition lies.
@@ -268,6 +297,14 @@ pub fn resolve_from(
         }
     }
 
+    let features = feature::parse_features(object.get("features"))?
+        .into_iter()
+        .map(|reference| Feature {
+            reference,
+            locked: None,
+        })
+        .collect();
+
     Ok(Definition {
         file: file.into(),
         name: string(&object, "name")?.map(|n| sub(&n)).transpose()?,
@@ -283,6 +320,7 @@ pub fn resolve_from(
         container_env,
         remote_env,
         mounts,
+        features,
     })
 }
 

@@ -3,7 +3,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
-use crate::{Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, Tunnel};
+use crate::{
+    Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo, Tunnel,
+};
 
 /// An exec as the fake recorded it: the command, the user, and the environment.
 pub(crate) type Exec = (Vec<String>, Option<String>, Vec<String>);
@@ -30,6 +32,11 @@ pub(crate) struct FakeBackend {
     pub image_user: String,
     /// Whether the engine runs rootless.
     pub rootless: bool,
+    /// The images the engine holds, by name; `pull` adds one with the id `id-<name>`.
+    pub images: Mutex<HashMap<String, ImageInfo>>,
+    /// What `run` answers, by a text its command's last part contains, as exit code and output;
+    /// `id -un` and any other command answer as before.
+    pub run_answers: Mutex<Vec<(String, i64, String)>>,
 }
 
 impl FakeBackend {
@@ -50,6 +57,35 @@ impl Backend for FakeBackend {
 
     async fn pull(&self, image: &str) -> Result<(), CoreError> {
         self.call(format!("pull {image}"));
+        self.images
+            .lock()
+            .unwrap()
+            .entry(image.to_string())
+            .or_insert_with(|| ImageInfo {
+                id: format!("id-{image}"),
+                ..Default::default()
+            });
+        Ok(())
+    }
+
+    async fn image(&self, image: &str) -> Result<Option<ImageInfo>, CoreError> {
+        Ok(self.images.lock().unwrap().get(image).cloned())
+    }
+
+    async fn commit(
+        &self,
+        container: &str,
+        repo: &str,
+        tag: &str,
+        config: ImageInfo,
+    ) -> Result<(), CoreError> {
+        let name = format!("{repo}:{tag}");
+        self.call(format!("commit {container} {name}"));
+        let image = ImageInfo {
+            id: format!("id-{name}"),
+            ..config
+        };
+        self.images.lock().unwrap().insert(name, image);
         Ok(())
     }
 
@@ -124,16 +160,24 @@ impl Backend for FakeBackend {
         user: Option<String>,
     ) -> Result<(i64, String), CoreError> {
         self.call(format!("run {container}"));
-        let answer = if command == ["id", "-un"] {
-            format!("{}\n", self.image_user)
+        let last = command.last().cloned().unwrap_or_default();
+        let scripted = self
+            .run_answers
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(text, _, _)| last.contains(text.as_str()))
+            .map(|(_, code, output)| (*code, output.clone()));
+        let (code, answer) = if command == ["id", "-un"] {
+            (0, format!("{}\n", self.image_user))
         } else {
-            String::new()
+            scripted.unwrap_or_default()
         };
         self.runs
             .lock()
             .unwrap()
             .push((command, user, vec![container.to_string()]));
-        Ok((0, answer))
+        Ok((code, answer))
     }
 
     async fn exec(
