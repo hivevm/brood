@@ -466,16 +466,18 @@ async fn run_start_steps<B: Backend>(
         .map_err(|e| e.to_string())?;
     let mut session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
     // Claude Code, where the Workspace lacks it (OPS-claude-installed-by-official-installer).
-    let claude = if request.claude == Some(false) {
+    // It never fails the start: the Workspace runs either way. A program in place of `claude`
+    // needs no install.
+    let claude = if request.claude == Some(false) || shared.claude != "claude" {
         serde_json::json!({ "state": "skipped" })
-    } else if session.has_claude().await.map_err(|e| e.to_string())? {
-        serde_json::json!({ "state": "present" })
     } else {
-        let _ = messages.send(serde_json::json!({ "phase": "installing-claude", "detail": null }));
+        let installing = || {
+            let _ =
+                messages.send(serde_json::json!({ "phase": "installing-claude", "detail": null }));
+        };
         match session
-            .install_claude(brood_client::claude::INSTALLER)
+            .ensure_claude(brood_client::claude::INSTALLER, installing)
             .await
-            .map_err(|e| e.to_string())?
         {
             brood_client::claude::ClaudeState::Unavailable(reason) => {
                 serde_json::json!({ "state": "unavailable", "reason": reason })

@@ -12,27 +12,41 @@ const LOCAL: &str = "$HOME/.local/bin/claude";
 /// Whether the login shell finds `claude`, on its `PATH` or where the installer puts it.
 const HAS: &str = "command -v claude >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/claude\" ]";
 
-/// The install, given the installer's URL as `$1`. Its exit code says how it ended: 0 when Claude
-/// Code is there already, 10 when it was installed, 3 to 6 when it could not be, with the reason
-/// on standard error.
+/// The install, given the installer's URL as `$1`, after `HAS` failed. Its exit code says how it
+/// ended: 10 when Claude Code was installed, 3 to 6 when it could not be, with the reason on
+/// standard error (§2, §3). The installer is fetched whole, with time limits, before it runs, so
+/// that a cut-off download runs nothing and the downloader's own message is kept.
 const INSTALL: &str = r#"
-if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then exit 0; fi
 if ! command -v bash >/dev/null 2>&1; then
   echo "the image has no bash, which Anthropic's installer needs; add bash to the image" >&2
   exit 3
 fi
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$1" | bash -s stable >&2 || exit 5
+  script=$(curl -fsSL --connect-timeout 20 --max-time 120 "$1") || {
+    echo "curl could not fetch Anthropic's installer from $1" >&2; exit 5; }
 elif command -v wget >/dev/null 2>&1; then
-  wget -qO- "$1" | bash -s stable >&2 || exit 5
+  case "$(wget --help 2>&1)" in
+    *BusyBox*)
+      echo "the image's wget is BusyBox's, which checks no certificates; add curl to the image" >&2
+      exit 4 ;;
+  esac
+  script=$(wget -qO- -T 20 "$1") || {
+    echo "wget could not fetch Anthropic's installer from $1" >&2; exit 5; }
 else
-  echo "the image has neither curl nor wget, one of which Anthropic's installer needs; add one to the image" >&2
+  echo "the image has neither curl nor wget, one of which Anthropic's installer needs; add curl to the image" >&2
   exit 4
 fi
+# The install writes nothing into the host's configuration, which the Workspace shares.
+unset CLAUDE_CONFIG_DIR
+printf '%s
+' "$script" | bash -s stable >&2 || exit 5
 if command -v claude >/dev/null 2>&1 || [ -x "$HOME/.local/bin/claude" ]; then exit 10; fi
 echo "Anthropic's installer ended without installing claude" >&2
 exit 6
 "#;
+
+/// The longest an install may take before Brood gives up on it, the download included (§3).
+pub const INSTALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// How a Workspace holds Claude Code after `brood up` (§4).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -56,12 +70,17 @@ impl ClaudeState {
     }
 }
 
-/// The script and arguments that install Claude Code from `installer`, for a test that runs them
-/// without a Brood Server.
+/// The script and arguments that install Claude Code from `installer` where the Workspace lacks
+/// it, also for a test that runs them without a Brood Server.
 pub fn install_command(installer: &str) -> Vec<String> {
-    ["sh", "-c", INSTALL, "brood-install-claude", installer]
-        .map(String::from)
-        .to_vec()
+    let script = format!("if {HAS}; then exit 0; fi\n{INSTALL}");
+    vec![
+        "sh".into(),
+        "-c".into(),
+        script,
+        "brood-install-claude".into(),
+        installer.into(),
+    ]
 }
 
 /// The state an install's exit code and standard error say (§4).
@@ -104,10 +123,35 @@ impl Session {
     }
 
     /// Installs Claude Code with the installer at `installer`, as the Workspace's user, where it
-    /// lacks it (§1, §2).
-    pub async fn install_claude(&mut self, installer: &str) -> Result<ClaudeState, ClientError> {
-        let (code, stderr) = self.wait(&install_command(installer)).await?;
-        Ok(state_of(code, &stderr))
+    /// lacks it (§1, §2). It never fails: a Brood Server that cannot run the install, or an install
+    /// past `INSTALL_LIMIT`, is `Unavailable` with its reason (§3). A dropped install is hung up.
+    pub async fn install_claude(&mut self, installer: &str) -> ClaudeState {
+        let argv = install_command(installer);
+        match tokio::time::timeout(INSTALL_LIMIT, self.wait(&argv)).await {
+            Ok(Ok((code, stderr))) => state_of(code, &stderr),
+            Ok(Err(e)) => ClaudeState::Unavailable(format!("the install could not run: {e}")),
+            Err(_) => ClaudeState::Unavailable(format!(
+                "the install took longer than {} minutes",
+                INSTALL_LIMIT.as_secs() / 60
+            )),
+        }
+    }
+
+    /// How the Workspace holds Claude Code after `brood up`: `Present`, or what an install made of
+    /// it. Like `install_claude`, it never fails (§3).
+    pub async fn ensure_claude(
+        &mut self,
+        installer: &str,
+        installing: impl FnOnce(),
+    ) -> ClaudeState {
+        match self.has_claude().await {
+            Ok(true) => ClaudeState::Present,
+            Ok(false) => {
+                installing();
+                self.install_claude(installer).await
+            }
+            Err(e) => ClaudeState::Unavailable(format!("the Workspace could not be asked: {e}")),
+        }
     }
 
     /// Runs `argv` through the login shell without input, and returns its exit code and standard
@@ -250,6 +294,26 @@ mod tests {
         b.downloader("curl");
         match b.run(&b.installer(true)) {
             ClaudeState::Unavailable(reason) => assert!(reason.contains("no bash"), "{reason}"),
+            other => panic!("{other:?}"),
+        }
+        let b = Box_::new("busybox", TOOLS);
+        write_exec(
+            &b.root.join("bin/wget"),
+            "#!/bin/sh\n[ \"$1\" = --help ] && echo 'BusyBox v1.36 multi-call binary.'\nexit 0\n",
+        );
+        match b.run(&b.installer(true)) {
+            ClaudeState::Unavailable(reason) => assert!(reason.contains("BusyBox"), "{reason}"),
+            other => panic!("{other:?}"),
+        }
+        let b = Box_::new("unreachable", TOOLS);
+        write_exec(
+            &b.root.join("bin/curl"),
+            "#!/bin/sh\necho 'curl: (6) Could not resolve host' >&2\nexit 6\n",
+        );
+        match b.run(&b.installer(true)) {
+            ClaudeState::Unavailable(reason) => {
+                assert!(reason.contains("curl could not fetch"), "{reason}");
+            }
             other => panic!("{other:?}"),
         }
         let b = Box_::new("fails", TOOLS);

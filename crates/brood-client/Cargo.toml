@@ -12,7 +12,7 @@ brood-proto = { path = "../brood-proto" }
 http = "1.5.0"
 hyper = { version = "1.13.0", features = ["client", "http2"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
-tokio = { version = "1.54.1", features = ["rt", "sync"] }
+tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
 tokio-stream = { version = "0.1.19", default-features = false }
 tonic = { version = "0.14.9", default-features = false, features = ["codegen"] }
 tower = "0.5.3"

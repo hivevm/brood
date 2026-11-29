@@ -207,7 +207,8 @@ fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
     assert!(stdout.contains("user:      root"), "{stdout}");
 
     // The same source again, spelled with a trailing slash, is the same Workspace.
-    let (ok, stdout, stderr) = scratch.brood(&["up", &format!("{}/", alpha.display())]);
+    let (ok, stdout, stderr) =
+        scratch.brood(&["up", "--no-claude", &format!("{}/", alpha.display())]);
     assert!(ok, "brood up alpha/ again failed: {stderr}");
     assert!(stdout.contains("(running already)"), "{stdout}");
 

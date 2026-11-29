@@ -169,13 +169,12 @@ async fn up(source: &str, into: Option<&std::path::Path>, with_claude: bool) -> 
     let tunnel = open_tunnel(&backend, &up.container, &server_dir()?).await?;
     let mut session = Session::connect(tunnel).await?;
     // Claude Code, where the Workspace lacks it (OPS-claude-installed-by-official-installer).
+    // It never ends `brood up`: the Workspace runs either way.
     let claude = if !with_claude {
         "skipped".to_string()
-    } else if session.has_claude().await? {
-        "present".to_string()
     } else {
-        eprintln!("brood: installing-claude");
-        match session.install_claude(claude::INSTALLER).await? {
+        let installing = || eprintln!("brood: installing-claude");
+        match session.ensure_claude(claude::INSTALLER, installing).await {
             ClaudeState::Unavailable(reason) => format!("unavailable ({reason})"),
             state => state.key().to_string(),
         }

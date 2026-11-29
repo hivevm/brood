@@ -197,8 +197,9 @@ that is no such request gets an error. The server then sends text messages:
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace
-that runs already reports only `placing`. A start goes on to its end when the client closes the
-socket early, so that no container is left half made.
+that runs already reports only `placing`, and `installing-claude` where it lacks Claude Code. A
+start goes on to its end when the client closes the socket early, so that no container is left
+half made. An install of Claude Code ends within 15 minutes; past that, it is `unavailable`.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>`
 
