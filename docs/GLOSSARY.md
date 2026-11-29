@@ -20,6 +20,9 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   the client's calls for terminals, files, processes, and agents, and speaks only through the Exec
   Tunnel.
   _Avoid:_ agent binary.
+- **Definition** — the `devcontainer.json` of a source folder, and the files it names. Brood
+  reads it itself and starts a Workspace from it.
+  _Avoid:_ config, spec.
 - **Exec Tunnel** — the byte stream between `brood` on the host and the Brood Server in a
   Workspace, made of the standard input and output of one exec in the container. The gRPC
   connection runs over it.

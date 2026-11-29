@@ -9,8 +9,8 @@
 
 Claude Code runs in each Workspace, interactively and headless (G-8). A NUC project mounts the
 host's `~/.claude` into its container and sets `CLAUDE_CONFIG_DIR`, so login, settings, and memory
-carry over. Brood starts the project's own definition through the `devcontainer` CLI
-([API-devcontainer-cli-starts-workspaces](API-devcontainer-cli-starts-workspaces.md)), so that
+carry over. Brood starts the project's own definition with its mounts
+([API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md)), so that
 mount comes with it.
 
 The credentials in `~/.claude` are an asset (*Threats*). A Workspace cloned from an untrusted Git

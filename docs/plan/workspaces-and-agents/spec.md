@@ -39,7 +39,7 @@ its test pattern.
 5. As an agent, I want to read, write, and list files and to start, watch, and stop processes in a
    Workspace, so that I can work there headless.
 6. As a developer, I want `brood up <folder>` to start the folder's Dev Container as a Workspace,
-   so that I do not use the `devcontainer` CLI by hand.
+   so that I start it without VS Code and without Node.js on the host.
 7. As a developer, I want `brood ls` and `brood use` to list Workspaces and pick one, so that
    later commands know where to act.
 8. As a developer, I want `brood up <git-url>` to clone the repository into the volume
@@ -52,17 +52,21 @@ its test pattern.
     run its `nuc` checks, so that each ticket runs in a container of its own.
 12. As a developer, I want a UI that shows every Workspace and lets me switch between them, so that
     I see all the work at a glance.
+13. As a developer, I want Brood to refuse a `devcontainer.json` with a property it does not
+    interpret, naming the property, so that no Workspace silently differs from its definition.
 
 ## Implementation decisions
 
-- Five crates with a fixed dependency graph: the protocol, the Brood Server, the core with the
-  Backends, the client, and the CLI.
+- Six crates with a fixed dependency graph: the protocol, the Brood Server, the definition model,
+  the core with the Backends, the client, and the CLI.
 - The Brood Server speaks gRPC on its standard streams. The core uploads it into the container
   under a path of its version and starts it by an exec, whose streams are the Exec Tunnel.
 - The first call on every tunnel is the Handshake. A protocol version mismatch ends the session
   before any other call.
 - The Docker API, through one Backend, serves Docker, Podman, and Kiri alike.
-- `brood up` runs the `devcontainer` CLI and reads its JSON result.
+- Brood reads `devcontainer.json` in its own crate, a subset of properties that grows, and refuses
+  every other property by name. The core starts the container from the model through the
+  Backend.
 - Where the state of the Workspaces and the current Workspace of `brood use` live is a decision of
   the ticket of `brood up`, recorded as a proposed ADR before its work.
 - The UI is decided by an ADR before its ticket starts.
@@ -72,7 +76,8 @@ its test pattern.
 - The golden path's test pattern: a gRPC client and the Brood Server's service in one process,
   joined by an in-memory duplex stream. It covers the Handshake and each service without an
   engine.
-- The core is tested through a fake Backend.
+- The core is tested through a fake Backend; the definition model by plain unit tests, without an
+  engine.
 - Each ticket adds an integration test marked `#[ignore]`, run by the job `integration` against
   the runner's Docker, for what crosses a real engine.
 - The structural test of the crate graph runs with the unit tests.
