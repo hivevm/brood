@@ -102,6 +102,7 @@ is the table a session reads.
 |-----|-------|------------|--------|
 | [API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md) | Brood interprets devcontainer.json itself, a named subset that grows, and refuses the rest | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | 🟢 |
 | [API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md) | Client and Brood Server speak gRPC over the Exec Tunnel, opened by a Handshake | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/` | 🟢 |
+| [API-ui-through-local-http-api](API-ui-through-local-http-api.md) | Every UI drives Brood through a local HTTP and WebSocket API, the web UI being one client of it | every UI of Brood, the command `brood serve`, and the crate that serves the API | 🟡 |
 | [ARC-backends-start-containers](ARC-backends-start-containers.md) | Container platforms sit behind one Backend trait that also pulls, creates, and starts containers | `crates/brood-core/` | 🟢 |
 | [ARC-crates-with-devcontainer-model](ARC-crates-with-devcontainer-model.md) | Six crates with a fixed dependency graph, the definition model a leaf without engine | `crates/`, `Cargo.toml` | 🟢 |
 | [ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md) | A short-lived container with git clones a Git URL, and a volume clone mounts only its subfolder | `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-cli/`, every command that starts a Workspace from a Git URL | 🟢 |
