@@ -37,7 +37,9 @@ pub const KEPT: &str = "brood-kept: ";
 /// Whether a line of `KEPT` says that the user kept its UID, so that it took none of the host
 /// user's IDs that matter to a bind: its UID is held by another user, or the image lacks it.
 pub fn kept_the_uid(line: &str) -> bool {
-    line.contains("keeps the UID") || line.contains("keeps its IDs")
+    // Only the script's own lines, which name the remote user first; a Feature's line is none.
+    line.starts_with("the remote user ")
+        && (line.contains("keeps the UID") || line.contains("keeps its IDs"))
 }
 
 /// The label of a derived image with the lines of `KEPT`, a JSON array, so that a Workspace
@@ -225,6 +227,9 @@ mod tests {
         assert!(kept("vscode", 1002, 1002, "kept-uid"));
         assert!(kept("nobody-here", 1001, 1001, "kept-missing"));
         assert!(!kept("vscode", 1001, 1003, "kept-gid"));
+        assert!(!kept_the_uid(
+            "the Feature x asks for y, which keeps the UID"
+        ));
     }
 
     #[test]
