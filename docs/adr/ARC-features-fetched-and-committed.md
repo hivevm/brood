@@ -44,25 +44,27 @@ We will fetch a Feature into a volume with an ORAS helper, and commit the contai
    `<hex of the digest>` of the volume `brood-features`, and unpacks its tarball there. A
    subfolder that holds an unpacked Feature is reused without fetching. A fetch that fails ends
    `brood up` with the helper's message and leaves no subfolder behind.
-4. **Reading.** Brood must read the Feature's `devcontainer-feature.json` from the volume through
-   the engine's archive API, and refuse what
+4. **Reading.** Brood must read the `devcontainer-feature.json` of each Feature and of its
+   dependencies from the volume, through the engine's archive API. It must refuse what
    [API-devcontainer-json-subset-with-features §11](API-devcontainer-json-subset-with-features.md)
    refuses before anything is installed.
-5. **Tag.** The derived image's tag is `brood-features:<hash>`. The hash is a SHA-256 over the
-   base image's id and the digest and options of each Feature, in the order installed. Where the
+5. **Tag.** The derived image's tag is `brood-features:<hash>`, a SHA-256 over what it was
+   built from. That is the base image's id, the container and remote users, and the digest and
+   options of each Feature, in the order installed. Where the
    engine holds that tag, Brood must start from it and install nothing.
-6. **Install.** Otherwise Brood must create a container of the base image with the
-   Feature's subfolder mounted read-only. It keeps the image's user, so that the commit keeps
-   it too. Brood runs
-   `install.sh` in it as root, from a copy of its own, with the defaults of its options and
-   with `_REMOTE_USER`, `_CONTAINER_USER`, `_REMOTE_USER_HOME`, and `_CONTAINER_USER_HOME`. It
-   then removes the copy. The container gets no socket of the engine (Q-1).
+6. **Install.** Otherwise Brood must create one container of the base image with the volume
+   mounted read-only. It keeps the image's user, so that the commit keeps it too. In it, Brood
+   runs each Feature's `install.sh` as root, in the order installed. Each runs from a copy of
+   its own, with its options and with `_REMOTE_USER`, `_CONTAINER_USER`, `_REMOTE_USER_HOME`,
+   and `_CONTAINER_USER_HOME`, and the copy is removed after it. The container gets no socket of
+   the engine (Q-1).
 7. **Commit.** Brood must commit that container to the tag of clause 5 and then remove it. The
    image keeps the base image's user, entrypoint, command, working directory, and labels. Its
-   environment is the base image's with the Feature's `containerEnv` added. As a Dockerfile's
-   `ENV` does, `${NAME}` and `$NAME` in a value take the base image's value. A form with a
-   modifier, such as `${NAME:-x}`, must be refused by the Feature and the variable. The image
-   carries the label `brood.features` with the digest reference of each Feature.
+   environment is the base image's with each Feature's `containerEnv` added in the order
+   installed. As a Dockerfile's `ENV` does, `${NAME}` and `$NAME` in a value take the value so
+   far. A form with a modifier, such as `${NAME:-x}`, must be refused by the Feature and the
+   variable. The image carries the label `brood.features` with the digest reference of each
+   Feature.
 8. **Failure.** An `install.sh` that fails ends `brood up` with its output and exit status. The
    container is removed, and no tag is written.
 
@@ -113,8 +115,10 @@ None.
 - Negative / trade-offs: the ORAS image is one more image in the supply chain, from a second
   vendor next to the git helper.
 - Negative / trade-offs: a tag without a lockfile costs a registry call on every start.
-- Negative / trade-offs: one layer per Feature, without the engine's layer cache, and derived
-  images stay until the user removes them.
+- Negative / trade-offs: one layer for all Features, without the engine's layer cache. A changed
+  Feature installs them all again, and derived images stay until the user removes them.
+- Negative / trade-offs: the metadata of every Feature is read on each start, to know its
+  dependencies before the tag; a few short helper containers each time.
 - Negative / trade-offs: the Backend gains a commit and an image inspection, which a Kubernetes
   Backend cannot offer in the same way.
 - Follow-ups: removing derived images and Features no Workspace uses.
