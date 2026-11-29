@@ -1,10 +1,10 @@
 //! The tracer bullet against a real container engine: `brood ping`, the Handshake and its
 //! mismatch, 1,000 calls on one tunnel, no listening socket, no daemon in reach, and the Brood
-//! Server in an image built from `scratch`; and `brood shell`, the terminal service, in a Dev
-//! Container. Run by scripts/check-integration.sh, which builds the
+//! Server in an image built from `scratch`; `brood shell`, the terminal service, in a Dev
+//! Container; and the files and processes services with `brood exec`. Run by scripts/check-integration.sh, which builds the
 //! server binaries and sets BROOD_SERVER_DIR and BROOD_MISMATCH_SERVER_DIR.
 //! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-grpc-over-exec-tunnel SEC-brood-places-its-server
-//! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6
+//! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -18,7 +18,9 @@ use bollard::query_parameters::{
     AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
     RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder,
 };
-use brood_client::{Event, Session, Size, Terminal};
+use brood_client::{
+    ClientError, EntryKind, Event, ExitStatus, ProcessEvent, Session, Size, Terminal,
+};
 use brood_core::{DockerBackend, open_tunnel, target_for};
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
@@ -596,4 +598,119 @@ async fn brood_shell_follows_a_resize_of_the_local_terminal() {
     .await
     .unwrap();
     assert_eq!(status.code(), Some(6), "the terminal showed {shown:?}");
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "files").await;
+    let backend = DockerBackend::connect().expect("engine");
+    let server_dir = std::path::PathBuf::from(env_dir("BROOD_SERVER_DIR"));
+    let tunnel = open_tunnel(&backend, &container.id, &server_dir)
+        .await
+        .expect("tunnel");
+    let mut session = Session::connect(tunnel).await.expect("handshake");
+
+    // A file written and read back, and listed in its directory; the container sees it too.
+    session
+        .write_file("/tmp/brood/note.txt", b"from the client\n", 0, true)
+        .await
+        .expect("write");
+    assert_eq!(
+        session
+            .read_file("/tmp/brood/note.txt")
+            .await
+            .expect("read"),
+        b"from the client\n"
+    );
+    let entries = session.list_dir("/tmp/brood").await.expect("list");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        (entries[0].name.as_str(), entries[0].kind, entries[0].mode),
+        ("note.txt", EntryKind::File, 0o644)
+    );
+    assert_eq!(
+        container.run(&["cat", "/tmp/brood/note.txt"]).await,
+        "from the client\n"
+    );
+
+    // A path that climbs above the root is refused, not read on the host.
+    match session.read_file("/../../etc/hostname").await {
+        Err(error @ ClientError::Call(_)) => {
+            assert!(error.to_string().contains("holds '..'"), "{error}")
+        }
+        other => panic!("read above the root: {other:?}"),
+    }
+
+    // A command's two streams and its exit status.
+    let argv: Vec<String> = ["sh", "-c", "echo out; echo err >&2; exit 3"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let mut process = session.run(&argv, &[], "").await.expect("run");
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = loop {
+        match process.next().await.expect("output") {
+            Some(ProcessEvent::Stdout(d)) => out.extend(d),
+            Some(ProcessEvent::Stderr(d)) => err.extend(d),
+            Some(ProcessEvent::Exit(status)) => break status,
+            None => panic!("no exit"),
+        }
+    };
+    assert_eq!(
+        (out.as_slice(), err.as_slice()),
+        (&b"out\n"[..], &b"err\n"[..])
+    );
+    assert_eq!(status, ExitStatus { code: 3, signal: 0 });
+
+    // A stopped command ends, and its status comes back.
+    let argv: Vec<String> = ["sleep", "300"].iter().map(|s| s.to_string()).collect();
+    let mut process = session.run(&argv, &[], "").await.expect("run sleep");
+    process.control().signal(15).await.expect("signal");
+    let status = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(ProcessEvent::Exit(status)) = process.next().await.expect("output") {
+                return status;
+            }
+        }
+    })
+    .await
+    .expect("the stopped command ended within 10 s");
+    assert_eq!(
+        status,
+        ExitStatus {
+            code: 0,
+            signal: 15
+        }
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn brood_exec_passes_the_streams_and_ends_with_the_commands_status() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "exec").await;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_brood"))
+        .args([
+            "exec",
+            &container.id,
+            "--",
+            "sh",
+            "-c",
+            "read l; echo \"got $l\"; echo err >&2; exit 4",
+        ])
+        .env("BROOD_SERVER_DIR", env_dir("BROOD_SERVER_DIR"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run brood exec");
+    child.stdin.take().unwrap().write_all(b"typed\n").unwrap();
+    let output = child.wait_with_output().expect("brood exec ends");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stdout, "got typed\n", "stderr: {stderr}");
+    assert!(stderr.ends_with("err\n"), "stderr: {stderr}");
+    assert_eq!(output.status.code(), Some(4), "stderr: {stderr}");
 }

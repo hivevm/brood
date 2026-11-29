@@ -12,6 +12,20 @@ service Brood {
   // An interactive terminal: the user's login shell on a pseudo-terminal, streamed both ways.
   // The client sends `open` first and once; the server ends with exactly one `exit`.
   rpc Terminal(stream TerminalInput) returns (stream TerminalOutput);
+
+  // Files. A path is absolute and holds no `..`; the server refuses any other.
+  // The content of a file, in chunks.
+  rpc ReadFile(ReadFileRequest) returns (stream FileChunk);
+  // Writes a file, creating or truncating it. The client sends `open` first and once, then the
+  // content in chunks, then ends its stream.
+  rpc WriteFile(stream WriteFileInput) returns (WriteFileReply);
+  // The entries of a directory, sorted by name, without `.` and `..`.
+  rpc ListDir(ListDirRequest) returns (ListDirReply);
+
+  // Processes. A command without a terminal: the client sends `start` first and once; the
+  // server streams its output and ends with exactly one `exit`. A signal goes to the command's
+  // process group; a dropped call sends it SIGHUP.
+  rpc Run(stream ProcessInput) returns (stream ProcessOutput);
 }
 
 message HelloRequest {
@@ -62,6 +76,92 @@ message TerminalOutput {
 
 // How the shell ended: its exit code, or the signal that killed it with code 0.
 message TerminalExit {
+  int32 code = 1;
+  int32 signal = 2;
+}
+
+message ReadFileRequest {
+  string path = 1;
+}
+
+message FileChunk {
+  bytes data = 1;
+}
+
+message WriteFileInput {
+  oneof input {
+    WriteFileOpen open = 1;
+    bytes data = 2;
+  }
+}
+
+message WriteFileOpen {
+  string path = 1;
+  // The permission bits of a new file; 0 means 0644. An existing file keeps its own.
+  uint32 mode = 2;
+  // Creates the missing directories above the file.
+  bool create_parents = 3;
+}
+
+message WriteFileReply {
+  uint64 written = 1;
+}
+
+message ListDirRequest {
+  string path = 1;
+}
+
+message ListDirReply {
+  repeated DirEntry entries = 1;
+}
+
+message DirEntry {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_FILE = 1;
+    KIND_DIRECTORY = 2;
+    KIND_SYMLINK = 3;
+    KIND_OTHER = 4;
+  }
+  string name = 1;
+  Kind kind = 2;
+  uint64 size = 3;
+  // The permission bits.
+  uint32 mode = 4;
+  // Seconds since the Unix epoch.
+  int64 modified = 5;
+}
+
+message ProcessInput {
+  oneof input {
+    ProcessStart start = 1;
+    bytes stdin = 2;
+    // Closes the command's standard input.
+    bool close_stdin = 3;
+    // A signal number to send to the command's process group.
+    int32 signal = 4;
+  }
+}
+
+message ProcessStart {
+  // The program and its arguments; the program is looked up in PATH.
+  repeated string argv = 1;
+  // Variables set on top of the server's environment.
+  map<string, string> env = 2;
+  // The working directory; empty means the server's own.
+  string cwd = 3;
+}
+
+message ProcessOutput {
+  oneof output {
+    bytes stdout = 1;
+    bytes stderr = 2;
+    ProcessExit exit = 3;
+  }
+}
+
+// How the command ended: its exit code, or the signal that killed it with code 0.
+message ProcessExit {
   int32 code = 1;
   int32 signal = 2;
 }

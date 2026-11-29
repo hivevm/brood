@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
-use brood_client::{Event, Session, Size};
+use brood_client::{Event, ProcessEvent, Session, Size};
 use brood_core::workspace::{self, Outcome};
 use brood_core::{DockerBackend, open_tunnel, server_dir};
 use clap::{Parser, Subcommand};
@@ -38,6 +38,15 @@ enum Command {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
     },
+    /// Run a command in the container without a terminal: its output on brood's own streams,
+    /// brood's input on its input. brood ends with the command's exit status.
+    Exec {
+        /// The name or id of a running container; the current Workspace's where none is given.
+        container: Option<String>,
+        /// The command and its arguments, after `--`.
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Open an interactive terminal: the container user's login shell. brood ends with the
     /// shell's exit status.
     Shell {
@@ -53,6 +62,17 @@ async fn main() -> ExitCode {
         Command::Ls => ls().await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Ping { container } => ping(container.as_deref()).await,
+        Command::Exec { container, command } => {
+            let status = match exec(container.as_deref(), &command).await {
+                Ok(status) => status,
+                Err(error) => {
+                    eprintln!("brood: {error}");
+                    1
+                }
+            };
+            // The reader of standard input blocks in a thread the runtime would wait for.
+            std::process::exit(status);
+        }
         Command::Shell { container } => {
             let status = match shell(container.as_deref()).await {
                 Ok(status) => status,
@@ -147,6 +167,50 @@ async fn ping(given: Option<&str>) -> Done {
     println!("user:     {}", hello.user);
     println!("time:     {} ms", started.elapsed().as_millis());
     Ok(())
+}
+
+/// Runs `command` in the container given, or in the current Workspace's, and returns its exit
+/// status as a shell reports it.
+async fn exec(given: Option<&str>, command: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let backend = DockerBackend::connect()?;
+    let container = target(&backend, given).await?;
+    let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
+    let mut session = Session::connect(tunnel).await?;
+    let mut process = session.run(command, &[], "").await?;
+
+    let control = process.control();
+    tokio::spawn(async move {
+        let mut stdin = tokio::io::stdin();
+        let mut buffer = vec![0u8; 16 * 1024];
+        loop {
+            match stdin.read(&mut buffer).await {
+                Ok(n) if n > 0 => {
+                    if control.write(&buffer[..n]).await.is_err() {
+                        return;
+                    }
+                }
+                _ => break,
+            }
+        }
+        let _ = control.close_stdin().await;
+    });
+    let (mut stdout, mut stderr) = (tokio::io::stdout(), tokio::io::stderr());
+    loop {
+        match process.next().await? {
+            Some(ProcessEvent::Stdout(data)) => {
+                stdout.write_all(&data).await?;
+                stdout.flush().await?;
+            }
+            Some(ProcessEvent::Stderr(data)) => {
+                stderr.write_all(&data).await?;
+                stderr.flush().await?;
+            }
+            Some(ProcessEvent::Exit(status)) => return Ok(status.as_shell_status()),
+            None => return Err("the Brood Server ended the command without its exit status".into()),
+        }
+    }
 }
 
 /// Connects the local terminal to a shell in the container given, or in the current Workspace's,

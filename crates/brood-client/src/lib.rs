@@ -8,11 +8,16 @@ use std::task::{Context, Poll};
 
 pub use brood_proto::PROTOCOL_VERSION;
 use brood_proto::v1::brood_client::BroodClient;
+use brood_proto::v1::dir_entry::Kind;
+use brood_proto::v1::process_input::Input as ProcessIn;
+use brood_proto::v1::process_output::Output as ProcessOut;
 use brood_proto::v1::terminal_input::Input;
 use brood_proto::v1::terminal_output::Output;
+use brood_proto::v1::write_file_input::Input as WriteIn;
 use brood_proto::v1::{
-    HelloReply, HelloRequest, PingRequest, TerminalInput, TerminalOpen, TerminalOutput,
-    TerminalSize,
+    HelloReply, HelloRequest, ListDirRequest, PingRequest, ProcessInput, ProcessOutput,
+    ProcessStart, ReadFileRequest, TerminalInput, TerminalOpen, TerminalOutput, TerminalSize,
+    WriteFileInput, WriteFileOpen,
 };
 use hyper::body::Incoming;
 use hyper::client::conn::http2::SendRequest;
@@ -123,6 +128,199 @@ impl Session {
             .map_err(ClientError::Call)?
             .into_inner();
         Ok(Terminal { keys, output })
+    }
+}
+
+impl Session {
+    /// The content of the file at `path`, an absolute path in the container.
+    pub async fn read_file(&mut self, path: &str) -> Result<Vec<u8>, ClientError> {
+        let mut chunks = self
+            .client
+            .read_file(ReadFileRequest {
+                path: path.to_string(),
+            })
+            .await
+            .map_err(ClientError::Call)?
+            .into_inner();
+        let mut content = Vec::new();
+        while let Some(chunk) = chunks.message().await.map_err(ClientError::Call)? {
+            content.extend_from_slice(&chunk.data);
+        }
+        Ok(content)
+    }
+
+    /// Writes `content` to the file at `path`, creating or truncating it. `mode` gives the
+    /// permission bits of a new file, 0 for 0644; `create_parents` creates the missing
+    /// directories above it. Returns the bytes written.
+    pub async fn write_file(
+        &mut self,
+        path: &str,
+        content: &[u8],
+        mode: u32,
+        create_parents: bool,
+    ) -> Result<u64, ClientError> {
+        let open = WriteIn::Open(WriteFileOpen {
+            path: path.to_string(),
+            mode,
+            create_parents,
+        });
+        let messages = std::iter::once(open)
+            .chain(content.chunks(64 * 1024).map(|c| WriteIn::Data(c.to_vec())))
+            .map(|input| WriteFileInput { input: Some(input) })
+            .collect::<Vec<_>>();
+        let reply = self
+            .client
+            .write_file(tokio_stream::iter(messages))
+            .await
+            .map_err(ClientError::Call)?;
+        Ok(reply.into_inner().written)
+    }
+
+    /// The entries of the directory at `path`, sorted by name.
+    pub async fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>, ClientError> {
+        let reply = self
+            .client
+            .list_dir(ListDirRequest {
+                path: path.to_string(),
+            })
+            .await
+            .map_err(ClientError::Call)?;
+        Ok(reply
+            .into_inner()
+            .entries
+            .into_iter()
+            .map(|e| DirEntry {
+                kind: match e.kind() {
+                    Kind::File => EntryKind::File,
+                    Kind::Directory => EntryKind::Directory,
+                    Kind::Symlink => EntryKind::Symlink,
+                    Kind::Other | Kind::Unspecified => EntryKind::Other,
+                },
+                name: e.name,
+                size: e.size,
+                mode: e.mode,
+                modified: e.modified,
+            })
+            .collect())
+    }
+
+    /// Starts `argv` in the container without a terminal, with `env` on top of the server's
+    /// environment, in `cwd` or the server's directory where it is empty.
+    pub async fn run(
+        &mut self,
+        argv: &[String],
+        env: &[(String, String)],
+        cwd: &str,
+    ) -> Result<Process, ClientError> {
+        let (input, sent) = mpsc::channel(64);
+        let control = Control(input);
+        control
+            .send(ProcessIn::Start(ProcessStart {
+                argv: argv.to_vec(),
+                env: env.iter().cloned().collect(),
+                cwd: cwd.to_string(),
+            }))
+            .await?;
+        let output = self
+            .client
+            .run(tokio_stream::wrappers::ReceiverStream::new(sent))
+            .await
+            .map_err(ClientError::Call)?
+            .into_inner();
+        Ok(Process { control, output })
+    }
+}
+
+/// An entry of a directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub kind: EntryKind,
+    pub size: u64,
+    /// The permission bits.
+    pub mode: u32,
+    /// Seconds since the Unix epoch.
+    pub modified: i64,
+}
+
+/// What an entry of a directory is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Directory,
+    /// A symbolic link, not followed.
+    Symlink,
+    Other,
+}
+
+/// A running command: its control, which may be cloned and used from several tasks, and its
+/// output.
+pub struct Process {
+    control: Control,
+    output: tonic::Streaming<ProcessOutput>,
+}
+
+/// The sending side of a command: its standard input and its signals.
+#[derive(Clone)]
+pub struct Control(mpsc::Sender<ProcessInput>);
+
+/// What a command shows next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProcessEvent {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
+    /// The command ended; the last event of a command.
+    Exit(ExitStatus),
+}
+
+impl Control {
+    async fn send(&self, input: ProcessIn) -> Result<(), ClientError> {
+        self.0
+            .send(ProcessInput { input: Some(input) })
+            .await
+            .map_err(|_| ClientError::Closed)
+    }
+
+    /// Writes `data` to the command's standard input.
+    pub async fn write(&self, data: &[u8]) -> Result<(), ClientError> {
+        self.send(ProcessIn::Stdin(data.to_vec())).await
+    }
+
+    /// Closes the command's standard input.
+    pub async fn close_stdin(&self) -> Result<(), ClientError> {
+        self.send(ProcessIn::CloseStdin(true)).await
+    }
+
+    /// Sends the signal `number` to the command's process group.
+    pub async fn signal(&self, number: i32) -> Result<(), ClientError> {
+        self.send(ProcessIn::Signal(number)).await
+    }
+}
+
+impl Process {
+    /// The control of the command.
+    pub fn control(&self) -> Control {
+        self.control.clone()
+    }
+
+    /// The next event, or `None` once the stream ended without one.
+    pub async fn next(&mut self) -> Result<Option<ProcessEvent>, ClientError> {
+        loop {
+            let Some(message) = self.output.message().await.map_err(ClientError::Call)? else {
+                return Ok(None);
+            };
+            match message.output {
+                Some(ProcessOut::Stdout(data)) => return Ok(Some(ProcessEvent::Stdout(data))),
+                Some(ProcessOut::Stderr(data)) => return Ok(Some(ProcessEvent::Stderr(data))),
+                Some(ProcessOut::Exit(exit)) => {
+                    return Ok(Some(ProcessEvent::Exit(ExitStatus {
+                        code: exit.code,
+                        signal: exit.signal,
+                    })));
+                }
+                None => continue,
+            }
+        }
     }
 }
 

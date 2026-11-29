@@ -2,12 +2,17 @@
 //! in production its own standard input and output (API-grpc-over-exec-tunnel §1).
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
-use brood_proto::v1::{HelloReply, HelloRequest, PingReply, PingRequest, TerminalInput};
+use brood_proto::v1::{
+    HelloReply, HelloRequest, ListDirReply, ListDirRequest, PingReply, PingRequest, ProcessInput,
+    ReadFileRequest, TerminalInput, WriteFileInput, WriteFileReply,
+};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tonic::{Request, Response, Status, Streaming};
 
+mod files;
+mod process;
 mod terminal;
 
 /// The version of this server, the version of the client that placed it
@@ -74,6 +79,42 @@ impl Brood for BroodService {
         terminal::open(request.into_inner())
             .await
             .map(Response::new)
+    }
+
+    type ReadFileStream = files::ReadFileStream;
+
+    async fn read_file(
+        &self,
+        request: Request<ReadFileRequest>,
+    ) -> Result<Response<Self::ReadFileStream>, Status> {
+        files::read(request.into_inner().path)
+            .await
+            .map(Response::new)
+    }
+
+    async fn write_file(
+        &self,
+        request: Request<Streaming<WriteFileInput>>,
+    ) -> Result<Response<WriteFileReply>, Status> {
+        let written = files::write(request.into_inner()).await?;
+        Ok(Response::new(WriteFileReply { written }))
+    }
+
+    async fn list_dir(
+        &self,
+        request: Request<ListDirRequest>,
+    ) -> Result<Response<ListDirReply>, Status> {
+        let entries = files::list(request.into_inner().path).await?;
+        Ok(Response::new(ListDirReply { entries }))
+    }
+
+    type RunStream = process::RunStream;
+
+    async fn run(
+        &self,
+        request: Request<Streaming<ProcessInput>>,
+    ) -> Result<Response<Self::RunStream>, Status> {
+        process::run(request.into_inner()).await.map(Response::new)
     }
 }
 

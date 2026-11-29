@@ -109,6 +109,18 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 5. When the client drops the call, or the connection ends, the server sends `SIGHUP` to the
    shell's process group, as a closed terminal window does.
 
+The files and processes services ride the same tunnel (G-7):
+
+1. A path is absolute and holds no `..`. The server refuses any other path before it touches the
+   file system. Reads, writes, and listings run on tokio's blocking threads; a file crosses in
+   chunks of 64 KiB.
+2. `Run` starts a command in a process group of its own, with its three standard streams piped.
+   Plain threads forward its output and write its input, as for the terminal.
+3. Once the command ended, the server forwards the rest of its output while it keeps coming, up
+   to 250 ms of silence, and sends its exit status last. A signal from the client goes to the
+   command's process group; a dropped call sends that group `SIGHUP`.
+4. `brood exec` joins a command to `brood`'s own standard streams and ends with its status.
+
 `brood up <folder>`:
 
 1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer`
