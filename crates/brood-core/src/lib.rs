@@ -121,7 +121,7 @@ pub struct ContainerInfo {
     /// The architecture of its image, as the engine names it: `amd64`, `arm64`.
     pub architecture: String,
     /// The `remoteUser` of its `devcontainer.metadata` label, where it has one
-    /// (API-brood-interprets-devcontainer-json §7).
+    /// (API-devcontainer-json-subset-with-features §7).
     pub remote_user: Option<String>,
     /// The `remoteEnv` of that label: the environment of the processes Brood starts, `None` to
     /// unset a variable.

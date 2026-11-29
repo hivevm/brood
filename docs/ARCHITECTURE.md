@@ -51,8 +51,8 @@ The seven crates and the edges allowed between them are
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
   comments, substitutes its variables, and resolves the subset Brood interprets into a model. It
   refuses every other property by name
-  ([API-brood-interprets-devcontainer-json](adr/API-brood-interprets-devcontainer-json.md)), and
-  knows no engine and no async runtime.
+  ([API-devcontainer-json-subset-with-features](adr/API-devcontainer-json-subset-with-features.md)),
+  and knows no engine and no async runtime.
 - **brood-core** — the `Backend` trait and the Docker Backend
   ([ARC-backends-start-containers](adr/ARC-backends-start-containers.md)), and `open_tunnel`,
   which places the Brood Server and starts it
