@@ -89,20 +89,47 @@ fn normal(target: &str) -> PathBuf {
 
 /// The mounts and variables that give the Workspace of `definition` the host's logins found
 /// through `env` (§2, §3). A Definition that mounts a host folder itself keeps its mount, and
-/// gets none added for it. Refuses, before any call to the engine, a Definition that mounts
-/// another source where a login must go (§4).
+/// gets none added for it. Refuses, before any call to the engine, what would leave a Workspace
+/// without a login (§1, §4).
 pub fn share(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Shared, CoreError> {
+    let refuse =
+        |why: String| CoreError::Workspace(format!("{}: {why}", definition.file.display()));
     let own: Vec<&Mount> = std::iter::once(&definition.workspace_mount)
         .chain(&definition.mounts)
         .collect();
     let mut shared = Shared::default();
     for login in Login::ALL {
-        let Some(host) = login.host_folder(env) else {
-            continue;
+        if definition.remote_env.contains_key(login.variable()) {
+            return Err(refuse(format!(
+                "remoteEnv: {} would hide the host's {} login, which every Workspace shares; \
+                 set it in containerEnv instead",
+                login.variable(),
+                login.name()
+            )));
+        }
+        let host = match login.host_folder(env) {
+            Some(host) if host.is_absolute() => host,
+            Some(host) => {
+                return Err(CoreError::Workspace(format!(
+                    "the host's {} folder '{}' is no absolute path; set {} to one",
+                    login.name(),
+                    host.display(),
+                    login.variable()
+                )));
+            }
+            None => {
+                return Err(CoreError::Workspace(format!(
+                    "brood finds no folder of the host's {} login: neither {} nor HOME is set",
+                    login.name(),
+                    login.variable()
+                )));
+            }
         };
+        // Made where it is missing, whoever mounts it: the engine binds no missing source.
+        shared.folders.push(host.clone());
         let wanted = resolved(&host);
         let mounted = own.iter().any(|m| {
             m.kind == MountKind::Bind
@@ -124,15 +151,25 @@ pub fn share(
             }
         };
         if let Some(other) = own.iter().find(|m| normal(&m.target) == normal(&target)) {
-            return Err(CoreError::Workspace(format!(
-                "{}: the mount {} → {} takes the place where brood shares the host's {} login \
-                 ({}); every Workspace shares it, so drop that mount or point {} elsewhere",
-                definition.file.display(),
+            return Err(refuse(format!(
+                "the mount {} → {} takes the place where brood shares the host's {} login \
+                 ({}); every Workspace shares it, so drop that mount or point {} in \
+                 containerEnv elsewhere",
                 other.source.as_deref().unwrap_or("(none)"),
                 other.target,
                 login.name(),
                 host.display(),
                 login.variable()
+            )));
+        }
+        if let Some(added) = shared.mounts.iter().find(|m| {
+            let (a, b) = (normal(&m.target), normal(&target));
+            a.starts_with(&b) || b.starts_with(&a)
+        }) {
+            return Err(refuse(format!(
+                "containerEnv puts the logins of Claude Code and gh at {} and {}, which overlap; \
+                 give each a folder of its own",
+                added.target, target
             )));
         }
         shared.mounts.push(Mount {
@@ -141,21 +178,24 @@ pub fn share(
             target,
             read_only: false,
         });
-        shared.folders.push(host);
     }
     Ok(shared)
 }
 
-/// Creates each missing folder with the mode `0700`, so that the engine does not create it as
-/// root (§5). A folder that exists keeps its mode.
+/// Creates each missing folder with the mode `0700`, since the engine binds no missing source
+/// (§5). A folder that exists keeps its mode; missing parents get the usual one.
 pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
     use std::os::unix::fs::DirBuilderExt;
     for folder in folders.iter().filter(|f| !f.exists()) {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(folder)
-            .map_err(CoreError::Io)?;
+        if let Some(parent) = folder.parent() {
+            std::fs::create_dir_all(parent).map_err(CoreError::Io)?;
+        }
+        match std::fs::DirBuilder::new().mode(0o700).create(folder) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(CoreError::Io(e));
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
@@ -273,10 +313,42 @@ mod tests {
             [("/nonexistent/home/u/.config/gh", "/home/vscode/.config/gh")]
         );
         assert!(shared.env.is_empty());
+        // Both folders are made where missing, the one the definition mounts included.
         assert_eq!(
             shared.folders,
-            [PathBuf::from("/nonexistent/home/u/.config/gh")]
+            [
+                PathBuf::from("/nonexistent/home/u/.claude"),
+                PathBuf::from("/nonexistent/home/u/.config/gh")
+            ]
         );
+    }
+
+    #[test]
+    fn what_would_leave_a_workspace_without_a_login_is_refused() {
+        let mut d = definition(vec![], &[]);
+        d.remote_env.insert(
+            "CLAUDE_CONFIG_DIR".into(),
+            Some("/home/node/.claude".into()),
+        );
+        let error = share(&d, &host(HOME)).unwrap_err().to_string();
+        assert!(error.contains("remoteEnv: CLAUDE_CONFIG_DIR"), "{error}");
+
+        let d = definition(
+            vec![],
+            &[("CLAUDE_CONFIG_DIR", "/cfg"), ("GH_CONFIG_DIR", "/cfg/gh")],
+        );
+        let error = share(&d, &host(HOME)).unwrap_err().to_string();
+        assert!(error.contains("which overlap"), "{error}");
+
+        let plain = definition(vec![], &[]);
+        let error = share(&plain, &host(&[])).unwrap_err().to_string();
+        assert!(
+            error.contains("neither CLAUDE_CONFIG_DIR nor HOME"),
+            "{error}"
+        );
+        let relative = [("HOME", "/h"), ("GH_CONFIG_DIR", "gh")];
+        let error = share(&plain, &host(&relative)).unwrap_err().to_string();
+        assert!(error.contains("no absolute path"), "{error}");
     }
 
     #[test]
@@ -320,12 +392,14 @@ mod tests {
         let root = std::env::temp_dir().join(format!("brood-login-mode-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let missing = root.join("home/.config/gh");
+        let parent = root.join("home/.config");
         let existing = root.join("home/.claude");
         std::fs::create_dir_all(&existing).unwrap();
         std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755)).unwrap();
         create_missing(&[missing.clone(), existing.clone()]).unwrap();
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&missing), 0o700);
+        assert_ne!(mode(&parent), 0o700);
         assert_eq!(mode(&existing), 0o755);
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -107,7 +107,9 @@ Every Workspace shares the host's logins of Claude Code and `gh`: one login serv
 `brood up` mounts the host's `~/.claude` and `~/.config/gh` into the container, at the place the
 definition's `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR` name, or at `/brood/claude` and `/brood/gh`
 with those variables set. A definition that mounts one of them itself, as a NUC project does with
-`~/.claude`, keeps its mount. Every agent in every Workspace can therefore read these credentials
+`~/.claude`, keeps its mount. `brood up` creates a missing host folder, and refuses a definition
+that would hide a login, such as one setting `CLAUDE_CONFIG_DIR` in `remoteEnv`. Every agent in
+every Workspace can read these credentials
 ([SEC-claude-config-shared-by-default](docs/adr/SEC-claude-config-shared-by-default.md)). A
 Workspace created before gets the mounts once its container is removed and brought up again.
 

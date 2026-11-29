@@ -407,8 +407,14 @@ mod tests {
         }
     }
 
-    fn no_env(_: &str) -> Option<String> {
-        None
+    /// No variable but a `HOME` of the tests' own, where the logins' folders are made.
+    fn no_env(name: &str) -> Option<String> {
+        (name == "HOME").then(|| {
+            std::env::temp_dir()
+                .join(format!("brood-ws-home-{}", std::process::id()))
+                .display()
+                .to_string()
+        })
     }
 
     /// A fresh, canonical folder `<tmp>/<case>/<name>` holding `definition` as its
@@ -476,9 +482,17 @@ mod tests {
         let spec = spec(&plan(&source, &no_env).unwrap());
         assert_eq!(spec.image, "debian:bookworm-slim");
         assert_eq!(spec.user.as_deref(), Some("root"));
-        assert_eq!(spec.env, ["A=1"]);
+        // The logins every Workspace shares follow the Definition's own.
+        assert_eq!(
+            spec.env,
+            [
+                "A=1",
+                "CLAUDE_CONFIG_DIR=/brood/claude",
+                "GH_CONFIG_DIR=/brood/gh"
+            ]
+        );
         assert_eq!(spec.working_dir, "/workspaces/alpha");
-        assert_eq!(spec.mounts.len(), 2);
+        assert_eq!(spec.mounts.len(), 4);
         assert_eq!(spec.mounts[0].kind, MountKind::Bind);
         assert_eq!(
             spec.mounts[0].source.as_deref(),

@@ -37,12 +37,23 @@ impl Scratch {
         folder
     }
 
-    /// Runs `brood <args>` with this test's state directory.
-    fn brood(&self, args: &[&str]) -> (bool, String, String) {
+    /// `brood` with this test's state directory, and a home of its own, so that the logins
+    /// every Workspace shares are never the user's.
+    fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_brood"));
         command
-            .args(args)
-            .env("XDG_STATE_HOME", self.root.join("state"));
+            .env("XDG_STATE_HOME", self.root.join("state"))
+            .env("HOME", self.root.join("home"))
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("GH_CONFIG_DIR")
+            .env_remove("XDG_CONFIG_HOME");
+        command
+    }
+
+    /// Runs `brood <args>` with this test's state directory and home.
+    fn brood(&self, args: &[&str]) -> (bool, String, String) {
+        let mut command = self.command();
+        command.args(args);
         let Output {
             status,
             stdout,
@@ -62,9 +73,9 @@ impl Scratch {
     /// Runs `brood shell` on the current Workspace with `input` piped in, and returns what it
     /// printed.
     fn shell(&self, input: &str) -> String {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_brood"))
+        let mut child = self
+            .command()
             .arg("shell")
-            .env("XDG_STATE_HOME", self.root.join("state"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
