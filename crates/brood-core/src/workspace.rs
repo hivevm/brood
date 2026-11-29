@@ -220,6 +220,7 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
         .await?
         .into_iter()
         .find(|w| w.name == plan.name);
+    let found_claude = existing.as_ref().map(|w| w.claude.clone());
     let (container, outcome) = match existing {
         Some(other) if other.source != wanted => {
             return Err(refuse(format!(
@@ -254,6 +255,11 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
         }
         Some(same) if same.state == "running" => (same.container, Outcome::Running),
         Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
+            // The user may have removed the isolated folder; the engine starts no bind of a
+            // missing source.
+            if let Some(folder) = &plan.agent.folder {
+                claude::create_folder(folder)?;
+            }
             backend.start(&same.container).await?;
             (same.container, Outcome::Started)
         }
@@ -277,7 +283,11 @@ pub async fn up<B: Backend>(backend: &B, plan: Plan) -> Result<Up, CoreError> {
         }
     };
     let d = plan.definition;
-    let claude = plan.agent.sharing.as_str().to_string();
+    let claude = match found_claude {
+        Some(label) if label.is_empty() => "-".to_string(),
+        Some(label) => label,
+        None => plan.agent.sharing.as_str().to_string(),
+    };
     Ok(Up {
         claude,
         name: plan.name,
@@ -787,5 +797,25 @@ mod tests {
             error.contains("was started without --isolate-claude"),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_stopped_isolated_workspace_gets_its_folder_back_before_it_starts() {
+        let source = folder("refolder", "alpha", IMAGE);
+        let state = source.parent().unwrap().join("state");
+        let state_str = state.display().to_string();
+        let env = move |name: &str| (name == "XDG_STATE_HOME").then(|| state_str.clone());
+        let backend = FakeBackend::default();
+        up(&backend, plan(&source, &env, true).unwrap())
+            .await
+            .unwrap();
+        let own = state.join("brood/claude/alpha");
+        std::fs::remove_dir_all(&own).unwrap();
+        backend.containers.lock().unwrap()[0].state = "exited".into();
+        let again = up(&backend, plan(&source, &env, true).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(again.outcome, Outcome::Started);
+        assert!(own.is_dir());
     }
 }

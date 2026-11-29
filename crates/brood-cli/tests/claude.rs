@@ -189,6 +189,10 @@ fn claude_runs_in_a_shared_and_in_an_isolated_workspace() {
 
     // Headless: the result printed, Claude Code's status returned, in the Workspace's folder.
     let (status, stdout, stderr) = scratch.brood(&["claude", &shared_name, "-p", "say hi"]);
+    // A prompt may start with a dash.
+    let (dash, dashed, _) = scratch.brood(&["claude", &shared_name, "-p", "-v?"]);
+    assert_eq!(dash, Some(7));
+    assert!(dashed.contains("stub[-p -v?]"), "{dashed}");
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(
         stdout.contains(&format!(
@@ -225,18 +229,41 @@ fn claude_runs_in_a_shared_and_in_an_isolated_workspace() {
     let (status, stdout, stderr) = scratch.brood(&["claude", &isolated_name, "-p", "x"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(stdout.contains("sees []"), "{stdout}\n{stderr}");
-    let (status, stdout, _) = scratch.brood(&[
+    // Every mount is searched, the binds included; only the kernel's file systems are left out.
+    let (_, stdout, stderr) = scratch.brood(&[
         "exec",
         &isolated_name,
         "--",
         "find",
         "/",
-        "-xdev",
+        "(",
+        "-path",
+        "/proc",
+        "-o",
+        "-path",
+        "/sys",
+        ")",
+        "-prune",
+        "-o",
+        "-name",
+        "host-secret",
+        "-print",
+    ]);
+    assert!(!stdout.contains("host-secret"), "{stdout}\n{stderr}");
+    // The same search finds the file where the host's configuration is shared.
+    let (_, stdout, stderr) = scratch.brood(&[
+        "exec",
+        &shared_name,
+        "--",
+        "find",
+        "/root",
         "-name",
         "host-secret",
     ]);
-    assert_eq!(status, Some(0));
-    assert!(!stdout.contains("host-secret"), "{stdout}");
+    assert!(
+        stdout.contains("/root/.claude/host-secret"),
+        "{stdout}\n{stderr}"
+    );
 
     // brood ls shows which Workspace shares the host's configuration.
     let (_, stdout, _) = scratch.brood(&["ls"]);

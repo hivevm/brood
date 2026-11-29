@@ -149,9 +149,8 @@ pub fn arrange(
     let mut all = vec![definition.workspace_mount.clone()];
     all.extend(definition.mounts.iter().cloned());
     if !isolate {
-        let shared = all
-            .iter()
-            .any(|m| matches!(reach(m, host), Relation::Same | Relation::Inside));
+        // A mount that holds the host's configuration reaches it as well as one of it.
+        let shared = all.iter().any(|m| reach(m, host) != Relation::Apart);
         return Ok(Arranged {
             sharing: if shared {
                 Sharing::Shared
@@ -378,8 +377,12 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("the workspace mount"), "{error}");
-        // Without isolation the same definitions start as they are.
-        assert!(arrange(&home, "alpha", false, &host(HOME)).is_ok());
+        // Without isolation the same definitions start as they are, and share the host's.
+        let shared = arrange(&home, "alpha", false, &host(HOME)).unwrap();
+        assert_eq!(shared.sharing, Sharing::Shared);
+        assert_eq!(shared.mounts[1..], home.mounts[..]);
+        let shared = arrange(&whole, "u", false, &host(HOME)).unwrap();
+        assert_eq!(shared.sharing, Sharing::Shared);
     }
 
     #[test]

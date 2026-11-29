@@ -57,7 +57,7 @@ enum Command {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
         /// Run headless with this prompt and print the result.
-        #[arg(short, long)]
+        #[arg(short, long, allow_hyphen_values = true)]
         prompt: Option<String>,
         /// More arguments for Claude Code, after `--`.
         #[arg(last = true)]
