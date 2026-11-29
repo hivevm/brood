@@ -1,6 +1,8 @@
 //! The client of the Brood Server: gRPC over one HTTP/2 connection on an Exec Tunnel, opened by
 //! the Handshake (API-grpc-over-exec-tunnel §4, §5).
 
+pub mod claude;
+
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;

@@ -149,6 +149,10 @@ The files and processes services ride the same tunnel (G-7):
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
    Then it starts it.
 4. It places the Brood Server as for `brood ping`, and `brood-client` runs the Handshake.
+5. Unless `--no-claude` says otherwise, the module `claude` of `brood-client` asks the login shell
+   for `claude`. Where it finds none, it runs Anthropic's installer as the Workspace's user, with
+   `curl` or `wget` and `bash`
+   ([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
 
 `brood up <git-url>` comes first to the clone, then goes on as above:
 

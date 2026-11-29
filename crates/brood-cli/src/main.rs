@@ -3,6 +3,7 @@
 use std::process::ExitCode;
 use std::time::Instant;
 
+use brood_client::claude::{self, ClaudeState};
 use brood_client::{Event, ProcessEvent, Session, Size};
 use brood_core::workspace::{self, Outcome};
 use brood_core::{Backend, DockerBackend, open_tunnel, server_dir};
@@ -30,6 +31,9 @@ enum Command {
         /// and start it as a local folder.
         #[arg(long, value_name = "FOLDER")]
         into: Option<std::path::PathBuf>,
+        /// Install no Claude Code where the Workspace lacks it.
+        #[arg(long)]
+        no_claude: bool,
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
@@ -82,7 +86,11 @@ enum Command {
 #[tokio::main]
 async fn main() -> ExitCode {
     let done = match Cli::parse().command {
-        Command::Up { source, into } => up(&source, into.as_deref()).await,
+        Command::Up {
+            source,
+            into,
+            no_claude,
+        } => up(&source, into.as_deref(), !no_claude).await,
         Command::Ls => ls().await,
         Command::Serve { port } => serve(port).await,
         Command::Use { name } => use_workspace(&name).await,
@@ -136,7 +144,7 @@ async fn main() -> ExitCode {
 
 type Done = Result<(), Box<dyn std::error::Error>>;
 
-async fn up(source: &str, into: Option<&std::path::Path>) -> Done {
+async fn up(source: &str, into: Option<&std::path::Path>, with_claude: bool) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     // The checks that need no engine come first, so that a refused definition starts nothing.
     let checked = if brood_core::git::is_url(source) {
@@ -159,7 +167,19 @@ async fn up(source: &str, into: Option<&std::path::Path>) -> Done {
         }
     };
     let tunnel = open_tunnel(&backend, &up.container, &server_dir()?).await?;
-    let session = Session::connect(tunnel).await?;
+    let mut session = Session::connect(tunnel).await?;
+    // Claude Code, where the Workspace lacks it (OPS-claude-installed-by-official-installer).
+    let claude = if !with_claude {
+        "skipped".to_string()
+    } else if session.has_claude().await? {
+        "present".to_string()
+    } else {
+        eprintln!("brood: installing-claude");
+        match session.install_claude(claude::INSTALLER).await? {
+            ClaudeState::Unavailable(reason) => format!("unavailable ({reason})"),
+            state => state.key().to_string(),
+        }
+    };
     let hello = session.hello();
     println!("workspace: {}", up.name);
     println!("source:    {}", up.source);
@@ -175,6 +195,7 @@ async fn up(source: &str, into: Option<&std::path::Path>) -> Done {
     println!("folder:    {}", up.folder);
     println!("user:      {}", hello.user);
     println!("server:    brood-server {}", hello.server_version);
+    println!("claude:    {claude}");
     Ok(())
 }
 
@@ -254,25 +275,22 @@ async fn claude(
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let folder = backend.inspect(&container).await?.working_dir;
-    let mut command = vec!["claude".to_string()];
     let status = match prompt {
         Some(prompt) => {
-            command.extend(["-p".to_string(), prompt]);
-            command.extend(args);
+            let mut all = vec!["-p".to_string(), prompt];
+            all.extend(args);
+            let command = claude::command(&all);
             // Claude Code reads a piped standard input into its prompt, up to its end. A terminal
             // has no end the user would type, so it gets none.
             let piped = !rustix::termios::isatty(std::io::stdin());
             exec(Some(&container), &command, true, &folder, piped).await?
         }
-        None => {
-            command.extend(args);
-            shell(Some(&container), &command, &folder).await?
-        }
+        None => shell(Some(&container), &claude::command(&args), &folder).await?,
     };
     if status == NOT_FOUND {
         eprintln!(
-            "brood: Claude Code did not start in the Workspace (status {NOT_FOUND}); where the \
-             shell found no `claude`, install Claude Code in the Workspace's image"
+            "brood: Claude Code did not start in the Workspace (status {NOT_FOUND}); `brood up` \
+             installs it where the image has bash and curl or wget"
         );
     }
     Ok(status)

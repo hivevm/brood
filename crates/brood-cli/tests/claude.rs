@@ -185,8 +185,10 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
 
     // A definition without the mounts: brood adds both logins at its own places.
     let plain = scratch.definition(&plain_name, false);
-    let (status, _, stderr) = scratch.brood(&["up", plain.to_str().unwrap()]);
+    let (status, stdout, stderr) = scratch.brood(&["up", plain.to_str().unwrap()]);
     assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    // The stub on the PATH counts as Claude Code: nothing is installed.
+    assert!(stdout.contains("claude:    present"), "{stdout}");
     let mounts = mounts_of(&plain);
     for wanted in [
         (format!("{home}/.claude"), "/brood/claude".to_string()),
@@ -247,6 +249,37 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     let (status, stdout, stderr) = scratch.brood(&["claude", "-p", "x"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(stdout.contains("sees [host-secret ]"), "{stdout}\n{stderr}");
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn up_names_why_claude_code_cannot_be_installed_and_starts_all_the_same() {
+    let scratch = Scratch::new("noclaude");
+    let name = format!("brood-cl-bare-{}", std::process::id());
+    let folder = scratch.root.join("src").join(&name);
+    std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+    // The image has bash, but neither curl nor wget.
+    std::fs::write(
+        folder.join(".devcontainer/devcontainer.json"),
+        r#"{ "image": "debian:bookworm-slim" }"#,
+    )
+    .unwrap();
+    let (status, stdout, stderr) = scratch.brood(&["up", folder.to_str().unwrap()]);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    assert!(stderr.contains("brood: installing-claude"), "{stderr}");
+    assert!(
+        stdout.contains("claude:    unavailable (the image has neither curl nor wget"),
+        "{stdout}"
+    );
+    // Without Claude Code, `brood claude` ends with 127 and says how it gets there.
+    let (status, _, stderr) = scratch.brood(&["use", &name]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let (status, _, stderr) = scratch.brood(&["claude", "-p", "x"]);
+    assert_eq!(status, Some(127), "{stderr}");
+    assert!(
+        stderr.contains("installs it where the image has bash"),
+        "{stderr}"
+    );
 }
 
 #[test]

@@ -67,7 +67,8 @@ impl Scratch {
     }
 
     fn up(&self, folder: &Path) -> (bool, String, String) {
-        self.brood(&["up", folder.to_str().unwrap()])
+        // Its image has curl and bash, and the test downloads no Claude Code.
+        self.brood(&["up", "--no-claude", folder.to_str().unwrap()])
     }
 
     /// Runs `brood shell` on the current Workspace with `input` piped in, and returns what it
