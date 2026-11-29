@@ -93,6 +93,10 @@ user:     vscode
 time:     412 ms
 ```
 
+`brood shell <container>` opens an interactive terminal in a running container: the login shell
+of the container's user, on a pseudo-terminal that follows the size of the local one. `brood`
+ends with the shell's exit status.
+
 The plan of what follows lies under [`docs/plan/`](docs/plan/).
 
 ## Template
