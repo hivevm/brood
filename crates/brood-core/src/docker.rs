@@ -1,5 +1,5 @@
 //! The Backend of the Docker Engine API through bollard, which serves Podman's and Kiri's
-//! compatible APIs too (ARC-backends-behind-one-trait §3).
+//! compatible APIs too (ARC-backends-start-containers §3).
 
 use bollard::Docker;
 use bollard::container::LogOutput;

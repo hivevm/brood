@@ -98,7 +98,7 @@ fn archive(version: &str, binary: &[u8]) -> Result<Vec<u8>, CoreError> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-brood-places-its-server OPS-server-binaries-beside-brood ARC-backends-behind-one-trait
+    //! Verifies: SEC-brood-places-its-server OPS-server-binaries-beside-brood ARC-backends-start-containers
     //! Verifies: API-brood-interprets-devcontainer-json
     use super::*;
     use crate::ContainerInfo;

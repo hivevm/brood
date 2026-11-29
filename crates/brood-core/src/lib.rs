@@ -19,8 +19,7 @@ use std::pin::Pin;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
-/// One container platform behind the operations Brood needs (ARC-backends-behind-one-trait §1,
-/// grown as ARC-backends-start-containers §1 proposes).
+/// One container platform behind the operations Brood needs (ARC-backends-start-containers §1).
 pub trait Backend: Send + Sync {
     /// The containers, running or not, that carry the label `label`.
     fn list(

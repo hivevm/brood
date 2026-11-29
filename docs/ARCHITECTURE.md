@@ -54,8 +54,7 @@ The six crates and the edges allowed between them are
   ([API-brood-interprets-devcontainer-json](adr/API-brood-interprets-devcontainer-json.md)), and
   knows no engine and no async runtime.
 - **brood-core** — the `Backend` trait and the Docker Backend
-  ([ARC-backends-behind-one-trait](adr/ARC-backends-behind-one-trait.md), proposed to grow by
-  [ARC-backends-start-containers](adr/ARC-backends-start-containers.md)), and `open_tunnel`,
+  ([ARC-backends-start-containers](adr/ARC-backends-start-containers.md)), and `open_tunnel`,
   which places the Brood Server and starts it
   ([SEC-brood-places-its-server](adr/SEC-brood-places-its-server.md),
   [OPS-server-binaries-beside-brood](adr/OPS-server-binaries-beside-brood.md)). Its module
