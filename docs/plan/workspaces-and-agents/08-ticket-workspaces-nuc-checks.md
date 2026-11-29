@@ -24,7 +24,7 @@ Tested by: an integration test starts two Ticket Workspaces of a fixture NUC pro
 
 - Touches: `crates/brood-core/`, `crates/brood-cli/`
 - G-9, G-10 of the specification. Glossary: Ticket Workspace.
-- The ADR ARC-workspace-paths-per-checkout, clause 3, and NUC-large-work-is-planned §4 on the
+- The ADR ARC-workspace-paths-and-clone-targets, clause 3, and NUC-large-work-is-planned §4 on the
   branch of a ticket.
 
 ## Blocked by

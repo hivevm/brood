@@ -1,6 +1,6 @@
 # ARC-workspace-paths-per-checkout: Each Workspace lies at /workspaces/<name>, a second checkout of a repository at <repo>--<ticket>
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [ARC-workspace-paths-and-clone-targets](ARC-workspace-paths-and-clone-targets.md)
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, every command that creates a Workspace

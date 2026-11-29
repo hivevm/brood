@@ -47,7 +47,7 @@ its test pattern.
 9. As a developer, I want to start Claude Code in a Workspace, interactively or headless with a
    prompt, so that one agent works each ticket.
 10. As a developer, I want every Workspace to share my logins of Claude Code and `gh`, so that I
-    log in once on the host; separate settings may come later, separate access never.
+    log in once on the host.
 11. As a dispatching session, I want to start a Ticket Workspace for a ticket of a NUC project and
     run its `nuc` checks, so that each ticket runs in a container of its own.
 12. As a developer, I want a UI that shows every Workspace and lets me switch between them, so that
@@ -69,7 +69,9 @@ its test pattern.
   Backend.
 - Where the state of the Workspaces and the current Workspace of `brood use` live is a decision of
   the ticket of `brood up`, recorded as a proposed ADR before its work.
-- The UI is decided by an ADR before its ticket starts.
+- Every UI drives Brood through a local HTTP and WebSocket API that `brood serve` offers, so that
+  its technology can change at any time. The first UI is a web UI of plain HTML and JavaScript,
+  embedded in `brood` (API-ui-through-local-http-api).
 
 ## Testing decisions
 
@@ -93,5 +95,6 @@ its test pattern.
 
 Binding: every ADR in the index of `docs/adr/`, and the `NUC-` base, above all
 NUC-container-hides-host-daemon, NUC-decisions-cite-tests, and NUC-large-work-is-planned. The UI
-needs a new proposed ADR before its ticket starts. The agents' ticket shares the logins with every
+follows API-ui-through-local-http-api; its first ticket decides the serving crate by an ADR that
+supersedes ARC-crates-with-devcontainer-model. The agents' ticket shares the logins with every
 Workspace, as SEC-claude-config-shared-by-default decides.

@@ -1,4 +1,4 @@
-//! Workspaces: their names (ARC-workspace-paths-per-checkout), their start from a Definition
+//! Workspaces: their names (ARC-workspace-paths-and-clone-targets), their start from a Definition
 //! through the Backend (API-brood-interprets-devcontainer-json), and their record as container
 //! labels with the current one in a file (ARC-workspaces-recorded-as-container-labels).
 
@@ -18,7 +18,7 @@ pub const SOURCE_LABEL: &str = "brood.source";
 /// The label that holds the resolved remote user and environment
 /// (API-brood-interprets-devcontainer-json §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
-/// The longest name a Workspace may have (ARC-workspace-paths-per-checkout §6).
+/// The longest name a Workspace may have (ARC-workspace-paths-and-clone-targets §6).
 const MAX_NAME: usize = 63;
 
 /// What the container runs, so that it keeps running without a command of the image's: it waits
@@ -31,7 +31,7 @@ fn refuse(message: String) -> CoreError {
     CoreError::Workspace(message)
 }
 
-/// Checks a Workspace name against ARC-workspace-paths-per-checkout §6 and returns it.
+/// Checks a Workspace name against ARC-workspace-paths-and-clone-targets §6 and returns it.
 pub fn checked_name(name: &str) -> Result<String, CoreError> {
     let first_ok = name
         .chars()
@@ -480,7 +480,7 @@ pub async fn resolve<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-workspace-paths-per-checkout API-brood-interprets-devcontainer-json G-13
+    //! Verifies: ARC-workspace-paths-and-clone-targets API-brood-interprets-devcontainer-json G-13
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-start-containers
     //! Verifies: SEC-claude-config-shared-by-default ARC-git-urls-cloned-by-helper G-4
     use super::*;

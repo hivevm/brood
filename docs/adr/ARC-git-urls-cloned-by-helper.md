@@ -1,6 +1,6 @@
 # ARC-git-urls-cloned-by-helper: A short-lived container with git clones a Git URL, and a volume clone mounts only its subfolder
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-cli/`, every command that starts a Workspace from a Git URL
