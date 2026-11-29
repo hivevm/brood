@@ -8,7 +8,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use brood_core::{Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, Tunnel};
+use brood_core::{
+    Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo, Tunnel,
+};
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -63,6 +65,12 @@ impl Backend for Fake {
             .collect())
     }
     async fn pull(&self, _: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn image(&self, _: &str) -> Result<Option<ImageInfo>, CoreError> {
+        Ok(Some(ImageInfo::default()))
+    }
+    async fn commit(&self, _: &str, _: &str, _: &str, _: ImageInfo) -> Result<(), CoreError> {
         Ok(())
     }
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
@@ -639,7 +647,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     std::fs::create_dir_all(refused.join(".devcontainer")).unwrap();
     std::fs::write(
         refused.join(".devcontainer/devcontainer.json"),
-        r#"{ "image": "debian", "features": {} }"#,
+        r#"{ "image": "debian", "forwardPorts": [3000] }"#,
     )
     .unwrap();
     let mut socket = served.socket("/api/v1/start").await.unwrap();
@@ -650,7 +658,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
         .unwrap();
     let message = next_text(&mut socket).await;
     assert!(
-        message["error"].as_str().unwrap().contains("features"),
+        message["error"].as_str().unwrap().contains("forwardPorts"),
         "{message}"
     );
     assert_eq!(fake.containers.lock().unwrap().len(), 1);

@@ -97,8 +97,12 @@ directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
 
 `brood up <folder>` reads the folder's `devcontainer.json` itself, without Node.js, and starts it
 as a Workspace with the Brood Server placed. It understands `name`, `image`, `workspaceFolder`,
-`workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, and `mounts`, and
-refuses a definition with any other property, such as `features`, by name. The Workspace is named
+`workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, `mounts`, and
+`features`. It refuses a definition with any other property, such as `forwardPorts`, by name.
+`features` may name one Feature from an OCI registry, without options, such as
+`ghcr.io/devcontainers/features/github-cli:1`. Brood installs it into an image derived from
+`image` and keeps that image for the next Workspace of an equal definition. A
+`devcontainer-lock.json` beside the definition pins the Feature's digest. The Workspace is named
 after the folder and lies at `/workspaces/<name>`. `brood ls` lists the Workspaces, and
 `brood use <name>` makes one current:
 

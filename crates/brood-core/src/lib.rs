@@ -5,6 +5,7 @@ pub mod claude;
 mod docker;
 #[cfg(test)]
 mod fake;
+pub mod features;
 pub mod git;
 mod place;
 pub mod workspace;
@@ -31,6 +32,22 @@ pub trait Backend: Send + Sync {
 
     /// Pulls `image` unless the engine already holds it.
     fn pull(&self, image: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// The id and configuration of `image`; `None` where the engine does not hold it.
+    fn image(
+        &self,
+        image: &str,
+    ) -> impl Future<Output = Result<Option<ImageInfo>, CoreError>> + Send;
+
+    /// Commits the container to the image `repo:tag`, with `config` as the image's
+    /// configuration.
+    fn commit(
+        &self,
+        container: &str,
+        repo: &str,
+        tag: &str,
+        config: ImageInfo,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     /// Creates a container and returns its id.
     fn create(&self, spec: ContainerSpec)
@@ -110,6 +127,20 @@ pub struct ContainerInfo {
     pub remote_env: Vec<(String, Option<String>)>,
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
+}
+
+/// An image's id and the configuration a container of it starts with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ImageInfo {
+    pub id: String,
+    /// The user its containers run as; empty for root.
+    pub user: String,
+    /// `NAME=value` pairs.
+    pub env: Vec<String>,
+    pub entrypoint: Vec<String>,
+    pub cmd: Vec<String>,
+    pub working_dir: String,
+    pub labels: HashMap<String, String>,
 }
 
 /// A container as a listing shows it.

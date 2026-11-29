@@ -5,18 +5,20 @@ use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::exec::StartExecResults;
 use bollard::models::{
-    ContainerCreateBody, ExecConfig, HostConfig, Mount as EngineMount, MountType,
+    ContainerConfig, ContainerCreateBody, ExecConfig, HostConfig, Mount as EngineMount, MountType,
 };
 use bollard::models::{MountVolumeOptions, VolumeCreateRequest};
 use bollard::query_parameters::{
-    CreateImageOptionsBuilder, DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder,
-    LogsOptionsBuilder, RemoveContainerOptionsBuilder, UploadToContainerOptionsBuilder,
+    CommitContainerOptionsBuilder, CreateImageOptionsBuilder, DownloadFromContainerOptionsBuilder,
+    ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+    UploadToContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
-    Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, Mount, MountKind, Tunnel,
+    Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo, Mount,
+    MountKind, Tunnel,
 };
 
 /// The Docker Backend, connected to the socket `DOCKER_HOST` or the platform's default names.
@@ -73,6 +75,57 @@ impl Backend for DockerBackend {
             step.map_err(|e| CoreError::Engine(format!("pulling {image}: {e}")))?;
         }
         Ok(())
+    }
+
+    async fn image(&self, image: &str) -> Result<Option<ImageInfo>, CoreError> {
+        let inspect = match self.docker.inspect_image(image).await {
+            Ok(inspect) => inspect,
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => return Ok(None),
+            Err(e) => return Err(engine(e)),
+        };
+        let config = inspect.config.unwrap_or_default();
+        Ok(Some(ImageInfo {
+            id: inspect.id.unwrap_or_default(),
+            user: config.user.unwrap_or_default(),
+            env: config.env.unwrap_or_default(),
+            entrypoint: config.entrypoint.unwrap_or_default(),
+            cmd: config.cmd.unwrap_or_default(),
+            working_dir: config.working_dir.unwrap_or_default(),
+            labels: config.labels.unwrap_or_default(),
+        }))
+    }
+
+    async fn commit(
+        &self,
+        container: &str,
+        repo: &str,
+        tag: &str,
+        config: ImageInfo,
+    ) -> Result<(), CoreError> {
+        let options = CommitContainerOptionsBuilder::new()
+            .container(container)
+            .repo(repo)
+            .tag(tag)
+            .pause(false)
+            .build();
+        // The engine fills what the body leaves out from the container's own configuration,
+        // which ran a command of Brood's; the body therefore names each part of the image's.
+        let body = ContainerConfig {
+            user: Some(config.user),
+            env: Some(config.env),
+            entrypoint: Some(config.entrypoint),
+            cmd: Some(config.cmd),
+            working_dir: Some(config.working_dir),
+            labels: Some(config.labels),
+            ..Default::default()
+        };
+        self.docker
+            .commit_container(options, body)
+            .await
+            .map(|_| ())
+            .map_err(engine)
     }
 
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {

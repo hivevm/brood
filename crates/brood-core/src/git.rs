@@ -181,6 +181,20 @@ pub async fn read_definition<B: Backend>(
     })
 }
 
+/// The text of the file at `relative` in the clone `name` in the volume, where it lies there.
+pub async fn read_file<B: Backend>(
+    backend: &B,
+    name: &str,
+    relative: &str,
+) -> Result<Option<String>, CoreError> {
+    let container = park(backend, volume_mount()).await?;
+    let held = backend
+        .download(&container, &format!("{MOUNTED_AT}/{name}/{relative}"))
+        .await;
+    let _ = backend.remove(&container).await;
+    held?.map(|archive| first_file(&archive)).transpose()
+}
+
 fn volume_mount() -> Mount {
     Mount {
         kind: MountKind::Volume,
@@ -266,7 +280,7 @@ fn spec(mount: Mount, user: Option<String>, command: Vec<String>) -> ContainerSp
 }
 
 /// The content of the first file in a tar archive.
-fn first_file(archive: &[u8]) -> Result<String, CoreError> {
+pub(crate) fn first_file(archive: &[u8]) -> Result<String, CoreError> {
     let mut entries = tar::Archive::new(archive);
     for entry in entries.entries().map_err(CoreError::Io)? {
         let mut entry = entry.map_err(CoreError::Io)?;

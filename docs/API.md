@@ -188,6 +188,8 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"cloning","detail":"<url>"}` | Cloning the URL, or finding the clone made before. |
 | `{"phase":"reading-definition","detail":null}` | Reading the Definition of a clone in the volume. |
 | `{"phase":"pulling","detail":"<image>"}` | Pulling the image; quick where the engine holds it already. |
+| `{"phase":"fetching-feature","detail":"<reference>"}` | Resolving a Feature's digest, and fetching it where Brood lacks it. |
+| `{"phase":"installing-feature","detail":"<repository>@<digest>"}` | Installing the Feature into the derived image, which the engine lacked. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"starting","detail":null}` | Starting the container. |
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |

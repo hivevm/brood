@@ -77,6 +77,8 @@ const phaseNames = {
   cloning: "Cloning",
   "reading-definition": "Reading the definition",
   pulling: "Pulling the image",
+  "fetching-feature": "Fetching the Feature",
+  "installing-feature": "Installing the Feature",
   creating: "Creating the container",
   starting: "Starting the container",
   "giving-clone": "Giving the clone to its user",

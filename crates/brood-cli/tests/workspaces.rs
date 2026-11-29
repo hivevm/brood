@@ -3,6 +3,7 @@
 //! tests of refusals need no engine, since Brood refuses before it calls one.
 //! Verifies: G-3 G-5 G-11 G-13 API-brood-interprets-devcontainer-json
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
+//! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -140,12 +141,12 @@ impl Drop for Scratch {
 }
 
 #[test]
-fn up_refuses_a_definition_with_features_naming_them() {
+fn up_refuses_a_local_feature_naming_it() {
     let scratch = Scratch::new("features");
     let folder = scratch.definition_of(
         "a",
         "alpha",
-        r#"{ "image": "debian", "features": { "ghcr.io/devcontainers/features/node:1": {} } }"#,
+        r#"{ "image": "debian", "features": { "./local-feature": {} } }"#,
     );
     // No engine is reached: DOCKER_HOST points nowhere, and the refusal comes first.
     let output = Command::new(env!("CARGO_BIN_EXE_brood"))
@@ -154,8 +155,11 @@ fn up_refuses_a_definition_with_features_naming_them() {
         .output()
         .expect("run brood");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "brood up accepted features");
-    assert!(stderr.contains("features"), "{stderr}");
+    assert!(
+        !output.status.success(),
+        "brood up accepted a local Feature"
+    );
+    assert!(stderr.contains("./local-feature"), "{stderr}");
     assert!(!stderr.contains("container engine"), "{stderr}");
 }
 
@@ -258,5 +262,90 @@ fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
             alpha.display()
         )),
         "{stderr}"
+    );
+}
+
+/// The labels of the Workspace `name`'s container.
+fn labels_of(name: &str) -> std::collections::HashMap<String, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let docker = Docker::connect_with_defaults().unwrap();
+        let label = format!("brood.workspace={name}");
+        let filters = std::collections::HashMap::from([("label", vec![label.as_str()])]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let containers = docker.list_containers(Some(options)).await.unwrap();
+        containers
+            .into_iter()
+            .next()
+            .and_then(|c| c.labels)
+            .unwrap_or_default()
+    })
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_digest() {
+    const GH: &str = "ghcr.io/devcontainers/features/github-cli:1";
+    // The digest of the GitHub CLI Feature 1.0.13, older than what the tag `1` names.
+    const OLD: &str = "sha256:13b301a039ce9e0bb07d45ea0c106c946cfff01c3b9844bbec6b0c7bacba8de3";
+    let scratch = Scratch::new("feature");
+    let pid = std::process::id();
+    let definition = format!(
+        r#"{{
+            "image": "mcr.microsoft.com/devcontainers/base:debian",
+            "remoteUser": "vscode",
+            "features": {{ "{GH}": {{}} }}
+        }}"#
+    );
+    let first_name = format!("brood-it-gh1-{pid}");
+    let second_name = format!("brood-it-gh2-{pid}");
+    let first = scratch.definition_of("a", &first_name, &definition);
+    let second = scratch.definition_of("b", &second_name, &definition);
+
+    // The first Workspace runs with gh on its user's PATH.
+    let (ok, _, stderr) = scratch.up(&first);
+    assert!(ok, "brood up with the Feature failed: {stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &first_name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch.shell("echo \"[$(id -un) $(command -v gh)]\"; exit\n");
+    assert!(
+        shown.contains("[vscode /") && shown.contains("/gh]"),
+        "{shown}"
+    );
+    let installed = labels_of(&first_name)["brood.features"].clone();
+    assert!(installed.contains("github-cli@sha256:"), "{installed}");
+
+    // An equal definition starts from the same image and installs nothing again.
+    let (ok, _, stderr) = scratch.up(&second);
+    assert!(ok, "brood up of the second folder failed: {stderr}");
+    assert!(stderr.contains("fetching-feature"), "{stderr}");
+    assert!(!stderr.contains("installing-feature"), "{stderr}");
+    assert_eq!(labels_of(&second_name)["brood.features"], installed);
+
+    // A lockfile pins the digest that is installed.
+    let pinned_name = format!("brood-it-gh3-{pid}");
+    let pinned = scratch.definition_of("c", &pinned_name, &definition);
+    std::fs::write(
+        pinned.join(".devcontainer/devcontainer-lock.json"),
+        format!(
+            r#"{{ "features": {{ "{GH}": {{
+                "version": "1.0.13",
+                "resolved": "ghcr.io/devcontainers/features/github-cli@{OLD}",
+                "integrity": "{OLD}"
+            }} }} }}"#
+        ),
+    )
+    .unwrap();
+    let (ok, _, stderr) = scratch.up(&pinned);
+    assert!(ok, "brood up with the lockfile failed: {stderr}");
+    assert_eq!(
+        labels_of(&pinned_name)["brood.features"],
+        format!(r#"["ghcr.io/devcontainers/features/github-cli@{OLD}"]"#)
     );
 }

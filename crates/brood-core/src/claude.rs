@@ -232,6 +232,7 @@ mod tests {
                 .collect::<BTreeMap<_, _>>(),
             remote_env: BTreeMap::new(),
             mounts,
+            features: Vec::new(),
         }
     }
 

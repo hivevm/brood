@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Definition, DefinitionError, Origin};
 
 use crate::claude::{self, Shared};
+use crate::features;
 use crate::git::{self, Target};
 use crate::{Backend, ContainerSpec, CoreError};
 
@@ -23,7 +24,7 @@ const MAX_NAME: usize = 63;
 
 /// What the container runs, so that it keeps running without a command of the image's: it waits
 /// for `SIGTERM` and ends at once on it, as the reference implementation's default does.
-const KEEP_RUNNING: &str = "echo Container started\n\
+pub(crate) const KEEP_RUNNING: &str = "echo Container started\n\
                             trap \"exit 0\" 15\n\
                             while sleep 1 & wait $!; do :; done";
 
@@ -129,6 +130,10 @@ pub enum Phase {
     ReadingDefinition,
     /// Pulling the image where the engine lacks it.
     Pulling(String),
+    /// Resolving a Feature's digest and fetching it where the volume lacks it.
+    FetchingFeature(String),
+    /// Installing a Feature into the derived image, by its digest reference.
+    InstallingFeature(String),
     /// Creating the container.
     Creating,
     /// Starting the container.
@@ -144,16 +149,21 @@ impl Phase {
             Self::Cloning(_) => "cloning",
             Self::ReadingDefinition => "reading-definition",
             Self::Pulling(_) => "pulling",
+            Self::FetchingFeature(_) => "fetching-feature",
+            Self::InstallingFeature(_) => "installing-feature",
             Self::Creating => "creating",
             Self::Starting => "starting",
             Self::GivingClone => "giving-clone",
         }
     }
 
-    /// What the phase works on, where it names one: the URL or the image.
+    /// What the phase works on, where it names one: the URL, the image, or the Feature.
     pub fn detail(&self) -> Option<&str> {
         match self {
-            Self::Cloning(what) | Self::Pulling(what) => Some(what),
+            Self::Cloning(what)
+            | Self::Pulling(what)
+            | Self::FetchingFeature(what)
+            | Self::InstallingFeature(what) => Some(what),
             _ => None,
         }
     }
@@ -229,8 +239,19 @@ pub async fn plan_url_with<B: Backend>(
         volume: git::VOLUME,
         name: &name,
     };
-    let definition = brood_devcontainer::resolve_from(origin, &file, &text, env)
+    let mut definition = brood_devcontainer::resolve_from(origin, &file, &text, env)
         .map_err(|e| definition_error(&file, e))?;
+    if !definition.features.is_empty() {
+        // The lockfile beside the Definition, as a path in the clone.
+        let lock = brood_devcontainer::lock_path(&file);
+        let prefix = format!("{}/{name}/", git::VOLUME);
+        let relative = lock.to_string_lossy();
+        let relative = relative.strip_prefix(&prefix).unwrap_or(&relative);
+        if let Some(text) = git::read_file(backend, &name, relative).await? {
+            brood_devcontainer::apply_lock(&mut definition, &lock, &text)
+                .map_err(|e| definition_error(&lock, e))?;
+        }
+    }
     check_env_names(&definition)?;
     let logins = claude::share(&definition, env)?;
     Ok(Plan {
@@ -391,9 +412,14 @@ pub async fn up_with<B: Backend>(
         None => {
             progress(Phase::Pulling(plan.definition.image.clone()));
             backend.pull(&plan.definition.image).await?;
+            // The image with the Definition's Features installed, built where the engine lacks
+            // it (ARC-features-fetched-and-committed).
+            let image = features::derive(backend, &plan.definition, progress).await?;
             claude::create_missing(&plan.logins.folders)?;
             progress(Phase::Creating);
-            let container = backend.create(spec(&plan)).await?;
+            let mut container_spec = spec(&plan);
+            container_spec.image = image;
+            let container = backend.create(container_spec).await?;
             progress(Phase::Starting);
             backend.start(&container).await?;
             if plan.volume_clone {
@@ -577,6 +603,7 @@ mod tests {
     //! Verifies: ARC-workspace-paths-and-clone-targets API-brood-interprets-devcontainer-json G-13
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-start-containers
     //! Verifies: SEC-claude-config-shared-by-default ARC-git-urls-cloned-by-helper G-4
+    //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
     use super::*;
     use crate::fake::FakeBackend;
     use crate::{ContainerSummary, MountKind};
@@ -717,14 +744,14 @@ mod tests {
     }
 
     #[test]
-    fn a_definition_with_features_is_refused_by_name_before_the_engine() {
+    fn a_local_feature_is_refused_by_name_before_the_engine() {
         let source = folder(
             "features",
             "alpha",
-            r#"{ "image": "debian", "features": { "ghcr.io/devcontainers/features/node:1": {} } }"#,
+            r#"{ "image": "debian", "features": { "./local-feature": {} } }"#,
         );
         let error = plan(&source, &no_env).unwrap_err().to_string();
-        assert!(error.contains("features"), "{error}");
+        assert!(error.contains("./local-feature"), "{error}");
         let bad = folder(
             "badvalue",
             "alpha",
@@ -737,6 +764,56 @@ mod tests {
                 bad.join(".devcontainer/devcontainer.json").display()
             )),
             "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn up_starts_a_definition_with_a_feature_from_its_derived_image() {
+        let source = folder(
+            "feature-up",
+            "alpha",
+            r#"{ "image": "debian", "features": { "ghcr.io/devcontainers/features/github-cli:1": {} } }"#,
+        );
+        let digest = format!("sha256:{}", "ab".repeat(32));
+        let backend = FakeBackend {
+            log: format!("{digest}\n"),
+            ..Default::default()
+        };
+        let mut archive = tar::Builder::new(Vec::new());
+        let text = br#"{ "id": "github-cli" }"#;
+        let mut header = tar::Header::new_gnu();
+        header.set_size(text.len() as u64);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, "devcontainer-feature.json", &text[..])
+            .unwrap();
+        backend.files.lock().unwrap().insert(
+            format!("/features/{}/devcontainer-feature.json", "ab".repeat(32)),
+            archive.into_inner().unwrap(),
+        );
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+        let up = up_with(&backend, plan(&source, &no_env).unwrap(), &progress)
+            .await
+            .unwrap();
+        assert_eq!(up.outcome, Outcome::Created);
+        let created = backend.created.lock().unwrap();
+        let workspace = created.last().unwrap();
+        assert!(
+            workspace.image.starts_with("brood-features:"),
+            "{}",
+            workspace.image
+        );
+        assert_eq!(workspace.labels[NAME_LABEL], "alpha");
+        assert_eq!(
+            *phases.lock().unwrap(),
+            [
+                "pulling",
+                "fetching-feature",
+                "installing-feature",
+                "creating",
+                "starting"
+            ]
         );
     }
 
