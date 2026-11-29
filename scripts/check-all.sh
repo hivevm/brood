@@ -217,8 +217,12 @@ run "Plan frontier sensor" scripts/sensor-plan-frontier.sh
 run "Backlog sensor self-test" scripts/test-sensor-backlog.sh
 run "Backlog sensor" scripts/sensor-backlog.sh
 run "Action references sensor self-test" scripts/test-sensor-action-refs.sh
-# Verifies: SEC-actions-by-major-tag — the sensor fails on an action not referenced by its major tag.
-run "Action references check" scripts/sensor-action-refs.sh --require major-tag
+# The sensor runs through scripts/check-action-refs.sh, once per form.
+# On instruction: scripts/sensor-action-refs.sh
+run "Action references check self-test" scripts/test-check-action-refs.sh
+# Verifies: SEC-actions-by-major-tag SEC-action-refs-sha-for-release — fails on an action outside
+# release.yml not referenced by its major tag, and on one in release.yml not pinned by commit SHA.
+run "Action references check" scripts/check-action-refs.sh
 run "Review binding sensor self-test" scripts/test-sensor-review-binding.sh
 run "Review binding sensor" scripts/sensor-review-binding.sh
 # The repository settings sensor reads GitHub and runs on a human's instruction
@@ -250,6 +254,10 @@ run "Build" scripts/check-build.sh
 # The integration check builds the Brood Server through this script; a developer runs it to place
 # a fresh build with BROOD_SERVER_DIR (OPS-server-binaries-beside-brood).
 # On instruction: scripts/build-server.sh
+# The release workflow builds the archive through this script, which a human starts
+# (OPS-releases-by-manual-workflow); here it checks the inputs of a release and builds nothing.
+run "Build release self-test" scripts/test-build-release.sh
+run "Release inputs" scripts/build-release.sh --check-inputs
 run "Integration check self-test" scripts/test-check-integration.sh
 run "Integration" scripts/check-integration.sh
 

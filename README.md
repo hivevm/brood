@@ -70,6 +70,19 @@ Container ([OPS-rust-workspace-with-cargo](docs/adr/OPS-rust-workspace-with-carg
   `cargo clippy --workspace --all-targets --locked -- -D warnings`
 - **Run:** `scripts/build-server.sh`, then
   `BROOD_SERVER_DIR=target/brood-server cargo run -p brood-cli -- ping <container>`
+- **Release archive:** `scripts/build-release.sh <version>`, under `target/dist/`
+
+A release on GitHub holds one archive for x86_64 Linux: `brood`, linked static, with the Brood
+Server for x86_64 and aarch64 containers beside it. Check and unpack it:
+
+```console
+$ sha256sum -c SHA256SUMS
+$ gh attestation verify brood-0.1.0-x86_64-unknown-linux-musl.tar.gz --repo hivevm/brood
+$ tar -xzf brood-0.1.0-x86_64-unknown-linux-musl.tar.gz
+$ ./brood-0.1.0/brood --version
+```
+
+`brood` finds its servers in `brood-server/` beside it, so keep the folder whole when moving it.
 
 ## Usage
 
