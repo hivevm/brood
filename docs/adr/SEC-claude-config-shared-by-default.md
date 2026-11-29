@@ -34,8 +34,9 @@ them, and offer no way to keep them out.
 1. **The host's folders.** The host's Claude Code configuration is the folder the host's
    `CLAUDE_CONFIG_DIR` names, otherwise `$HOME/.claude`. The host's `gh` configuration is the
    folder `GH_CONFIG_DIR` names, otherwise `$XDG_CONFIG_HOME/gh`, otherwise `$HOME/.config/gh`, as
-   `gh` itself looks it up. A mount's source is compared with them after symbolic links are
-   resolved, where the source exists.
+   `gh` itself looks it up. A host folder that is no absolute path, or that nothing names, makes
+   `brood up` refuse. A mount's source is compared with them after symbolic links are resolved,
+   where the source exists.
 2. **Kept.** Brood must not remove or change a mount of the definition. A definition that mounts
    one of the host's folders keeps that mount, and Brood adds none for that folder.
 3. **Added.** For each of the two folders the definition does not mount, `brood up` must add a
@@ -43,10 +44,14 @@ them, and offer no way to keep them out.
    - at the target the definition's `containerEnv` gives in `CLAUDE_CONFIG_DIR` or
      `GH_CONFIG_DIR`;
    - without one, at `/brood/claude` or `/brood/gh`, with the variable set to it in the container.
-4. **Refused.** A definition that mounts another source at the target of clause 3 must make
-   `brood up` refuse before any call to the engine, naming the mount.
-5. **Created.** Before it creates the container, `brood up` must create a missing host folder of
-   clause 1 with the mode `0700`. The engine would otherwise create it as root.
+4. **Refused.** `brood up` must refuse before any call to the engine, naming the cause, when:
+   - the definition mounts another source at the target of clause 3;
+   - both added mounts would share a target, or one would lie inside the other;
+   - the definition's `remoteEnv` sets `CLAUDE_CONFIG_DIR` or `GH_CONFIG_DIR`. The processes Brood
+     starts would then look for the login elsewhere.
+5. **Created.** Before it creates or starts the container, `brood up` must create each missing
+   host folder of clause 1 with the mode `0700`. That holds whether the definition or Brood mounts
+   it, since the engine refuses a bind mount of a missing source.
 6. **No isolation.** No command or option of Brood may start a Workspace without the access of
    clauses 2 and 3.
 
@@ -91,6 +96,9 @@ None.
 - Negative / trade-offs: every agent in every Workspace can read the host's credentials of Claude
   Code and GitHub. No option protects a Workspace from an untrusted repository.
 - Negative / trade-offs: settings and plugins are shared as well as the login.
+- Negative / trade-offs: under a rootful engine, files a container user writes into a shared
+  folder belong to that user on the host. A root container user can leave files the host's own
+  Claude Code cannot rewrite. Rootless Podman maps them back to the host's user.
 - Negative / trade-offs: a Workspace created before this decision lacks the added mounts until
   its container is removed and started again.
 - Follow-ups: separate settings for a Workspace with shared access.
