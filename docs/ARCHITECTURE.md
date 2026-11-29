@@ -37,8 +37,7 @@ The parts the system is made of, each with one responsibility, named in the voca
 golden path and the test pattern an agent copies from are named here.
 
 The seven crates and the edges allowed between them are
-[ARC-crates-with-local-api](adr/ARC-crates-with-local-api.md), proposed to supersede
-[ARC-crates-with-devcontainer-model](adr/ARC-crates-with-devcontainer-model.md).
+[ARC-crates-with-local-api](adr/ARC-crates-with-local-api.md).
 
 - **brood-proto** — the gRPC service `brood.v1.Brood` and `PROTOCOL_VERSION`, compiled by protox
   without a transport

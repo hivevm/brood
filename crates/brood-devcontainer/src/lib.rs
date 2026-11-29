@@ -1,7 +1,7 @@
 //! The Definition of a Workspace: finds a source folder's `devcontainer.json`, parses it, and
 //! resolves the subset of properties Brood interprets into a model
 //! (API-brood-interprets-devcontainer-json). It knows no container engine
-//! (ARC-crates-with-devcontainer-model §4); `brood-core` starts the container from the model.
+//! (ARC-crates-with-local-api §4); `brood-core` starts the container from the model.
 
 mod jsonc;
 mod mount;
