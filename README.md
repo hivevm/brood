@@ -77,7 +77,8 @@ Server for x86_64 and aarch64 containers beside it. Check and unpack it:
 
 ```console
 $ sha256sum -c SHA256SUMS
-$ gh attestation verify brood-0.1.0-x86_64-unknown-linux-musl.tar.gz --repo hivevm/brood
+$ gh attestation verify brood-0.1.0-x86_64-unknown-linux-musl.tar.gz --repo hivevm/brood \
+    --signer-workflow hivevm/brood/.github/workflows/release.yml --source-ref refs/heads/main
 $ tar -xzf brood-0.1.0-x86_64-unknown-linux-musl.tar.gz
 $ ./brood-0.1.0/brood --version
 ```

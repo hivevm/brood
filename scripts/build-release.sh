@@ -17,11 +17,13 @@
 # scripts/build-server.sh are in place. scripts/check-all.sh runs it, so that a push finds a
 # release broken before a human starts one.
 #
-# The archive is packed in a fixed order, with the owners and times set, so that two builds of
-# one commit differ only where the binaries do. SOURCE_DATE_EPOCH, where set, is its time.
+# The archive is packed in a fixed order, with the owners and times set. Two packings with the same
+# SOURCE_DATE_EPOCH (0 where unset; the release workflow sets the commit's time) differ only where
+# the binaries do; the binaries themselves are not claimed reproducible.
 #
 # Usage:
 #     scripts/build-release.sh [--root <dir>] [--check-version] <X.Y.Z>
+#     scripts/build-release.sh [--root <dir>] --check-inputs
 # Exit code 0 on success, 1 when the version is refused or a step fails, 2 on wrong arguments.
 # shellcheck source-path=SCRIPTDIR source=lib/bash.sh
 # shellcheck source-path=SCRIPTDIR source=lib/root.sh

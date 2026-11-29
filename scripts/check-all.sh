@@ -256,6 +256,8 @@ run "Build" scripts/check-build.sh
 # On instruction: scripts/build-server.sh
 # The release workflow builds the archive through this script, which a human starts
 # (OPS-releases-by-manual-workflow); here it checks the inputs of a release and builds nothing.
+# Its publishing job attests and uploads with commands of its own, which no push could run.
+# Not a gate: .github/workflows/release.yml
 run "Build release self-test" scripts/test-build-release.sh
 run "Release inputs" scripts/build-release.sh --check-inputs
 run "Integration check self-test" scripts/test-check-integration.sh

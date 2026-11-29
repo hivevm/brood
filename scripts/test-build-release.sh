@@ -44,7 +44,7 @@ mkdir -p "$bin"
 cat > "$bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 # The brood binary of a release build, where the arguments say which build it is.
-[[ "$*" == *"-p brood-cli --target x86_64-unknown-linux-musl"* ]] || exit 9
+[[ "$*" == "build --locked --release -p brood-cli --target x86_64-unknown-linux-musl" ]] || exit 9
 mkdir -p target/x86_64-unknown-linux-musl/release && echo brood > target/x86_64-unknown-linux-musl/release/brood
 EOF
 chmod +x "$bin/cargo"
@@ -80,8 +80,15 @@ for path in brood-1.2.3/brood \
   brood-1.2.3/LICENSE-MIT brood-1.2.3/LICENSE-APACHE brood-1.2.3/README.md; do
   check "the archive holds $path" bash -c '[[ "$1" == *" $2"* ]]' _ "$listing" "$path"
 done
-check "the binaries are executable and owned by root" \
-  bash -c 'grep -q "^-rwxr-xr-x 0/0 .* brood-1.2.3/brood$" <<< "$1"' _ "$listing"
+for binary in brood-1.2.3/brood brood-1.2.3/brood-server/x86_64-unknown-linux-musl/brood-server \
+  brood-1.2.3/brood-server/aarch64-unknown-linux-musl/brood-server; do
+  check "$binary is executable and owned by root" \
+    bash -c 'grep -qE "^-rwxr-xr-x 0/0 .* $2\$" <<< "$1"' _ "$listing" "$binary"
+done
+first="$(cat "$d/target/dist/SHA256SUMS")"
+SOURCE_DATE_EPOCH=0 bash "$SCRIPT" --root "$d" 1.2.3 >/dev/null 2>&1
+check "two packings of one build are the same archive" \
+  bash -c '[[ "$1" == "$(cat "$2")" ]]' _ "$first" "$d/target/dist/SHA256SUMS"
 check "SHA256SUMS checks the archive" bash -c 'cd "$1" && sha256sum -c --quiet SHA256SUMS' _ "$d/target/dist"
 check "the stage is gone" test ! -e "$d/target/dist/stage"
 

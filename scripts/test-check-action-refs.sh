@@ -23,22 +23,23 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 CHECK="$ROOT/scripts/check-action-refs.sh"
 SHA="3d3c42e5aac5ba805825da76410c181273ba90b1"
 
-# root <dir> <checks ref> <release ref or -> <dependabot: yes|no>
+# root <dir> <checks ref> <release ref or -> <dependabot: yes|no> [<release comment>]
 root() {
+  local comment="${5-# v7.0.1}"
   mkdir -p "$1/.github/workflows" || exit 1
   printf 'jobs:\n  a:\n    steps:\n      - uses: actions/checkout@%s\n' "$2" > "$1/.github/workflows/checks.yml"
   if [[ "$3" != - ]]; then
-    printf 'jobs:\n  r:\n    steps:\n      - uses: actions/checkout@%s # v7.0.1\n' "$3" > "$1/.github/workflows/release.yml"
+    printf 'jobs:\n  r:\n    steps:\n      - uses: actions/checkout@%s %s\n' "$3" "$comment" > "$1/.github/workflows/release.yml"
   fi
   if [[ "$4" == yes ]]; then
     printf 'version: 2\nupdates:\n  - package-ecosystem: github-actions\n    directory: /\n' > "$1/.github/dependabot.yml"
   fi
 }
 
-# case <name> <want: pass|fail> <checks ref> <release ref or -> <dependabot>
+# case <name> <want: pass|fail> <checks ref> <release ref or -> <dependabot> [<release comment>]
 case_() {
   local d="$work/$RANDOM$RANDOM"
-  root "$d" "$3" "$4" "$5"
+  root "$d" "$3" "$4" "$5" "${6-# v7.0.1}"
   local out
   out="$(bash "$CHECK" --root "$d" 2>&1)"
   local code=$?
@@ -54,6 +55,8 @@ case_ "a SHA outside the release workflow fails" fail "$SHA" "$SHA" yes
 case_ "a major tag in the release workflow fails" fail v7 v7 yes
 case_ "major tags without the Dependabot entry fail" fail v7 "$SHA" no
 case_ "a root without a release workflow passes on its tags" pass v7 - yes
+case_ "a SHA without its release comment fails" fail v7 "$SHA" yes ""
+case_ "a SHA with another comment fails" fail v7 "$SHA" yes "# pinned"
 
 check "the check refuses an argument it does not read" \
   bash -c '! bash "$1" --verbose >/dev/null 2>&1' _ "$CHECK"
