@@ -454,3 +454,81 @@ fn an_option_reaches_install_sh_by_the_specifications_variable_name() {
     assert_eq!(option_variable("3rdParty"), "_RDPARTY");
     assert_eq!(option_variable("_x.y"), "_X_Y");
 }
+
+#[test]
+fn shutdown_action_and_host_requirements_are_accepted_and_kept_as_not_acted_on() {
+    let folder = folder(
+        "not-acted-on",
+        &[(
+            ".devcontainer/devcontainer.json",
+            r#"{ "image": "debian", "hostRequirements": { "cpus": 2 },
+                 "shutdownAction": "stopContainer" }"#,
+        )],
+    );
+    let definition = read(&folder, &no_env).unwrap();
+    assert_eq!(
+        definition.not_acted_on,
+        ["shutdownAction", "hostRequirements"]
+    );
+
+    let plain = folder_plain("acted-on");
+    assert!(read(&plain, &no_env).unwrap().not_acted_on.is_empty());
+}
+
+#[test]
+fn a_property_the_subset_does_not_add_is_still_refused_by_name() {
+    let folder = folder(
+        "post-attach",
+        &[(
+            ".devcontainer/devcontainer.json",
+            r#"{ "image": "debian", "shutdownAction": "none", "postAttachCommand": "x" }"#,
+        )],
+    );
+    let message = read(&folder, &no_env).unwrap_err().to_string();
+    assert!(message.contains("postAttachCommand"), "{message}");
+    assert!(!message.contains("shutdownAction"), "{message}");
+}
+
+#[test]
+fn brood_s_own_definition_is_read_with_its_features_commands_and_logins() {
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let home = |name: &str| (name == "HOME").then(|| "/home/someone".to_string());
+    let definition = read(&repository, &home).unwrap();
+    let features: Vec<&str> = definition
+        .features
+        .iter()
+        .map(|f| f.reference.repository.as_str())
+        .collect();
+    assert_eq!(
+        features,
+        [
+            "ghcr.io/devcontainers/features/github-cli",
+            "ghcr.io/devcontainers/features/rust",
+            "ghcr.io/hivevm/features/nuc",
+        ]
+    );
+    // The lockfile beside it pins each Feature's digest.
+    assert!(definition.features.iter().all(|f| f.locked.is_some()));
+    assert!(definition.lifecycle.initialize.is_some());
+    assert!(definition.lifecycle.post_start.is_some());
+    assert_eq!(
+        definition.not_acted_on,
+        ["shutdownAction", "hostRequirements"]
+    );
+    assert!(
+        definition
+            .mounts
+            .iter()
+            .any(|m| m.source.as_deref() == Some("/home/someone/.claude"))
+    );
+}
+
+fn folder_plain(case: &str) -> PathBuf {
+    folder(
+        case,
+        &[(
+            ".devcontainer/devcontainer.json",
+            r#"{ "image": "debian" }"#,
+        )],
+    )
+}

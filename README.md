@@ -99,8 +99,9 @@ directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
 as a Workspace with the Brood Server placed. It understands `name`, `image`, `workspaceFolder`,
 `workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, `mounts`,
 `features`, `overrideFeatureInstallOrder`, `initializeCommand`, `onCreateCommand`,
-`postCreateCommand`, `postStartCommand`, and `forwardPorts`. It refuses a definition with any
-other property, such as `portsAttributes`, by name.
+`postCreateCommand`, `postStartCommand`, and `forwardPorts`. It accepts `shutdownAction` and
+`hostRequirements` and names them as not acted on. It refuses a definition with any other
+property, such as `portsAttributes`, by name.
 
 - `features` names Features from an OCI registry with their options, such as
   `ghcr.io/devcontainers/features/github-cli:1`. Brood installs them and their dependencies in
@@ -110,6 +111,9 @@ other property, such as `portsAttributes`, by name.
 - `onCreateCommand` and `postCreateCommand` run once in a new container, `postStartCommand` at
   each start, as the Workspace's user. `initializeCommand` runs on the host for a local folder,
   and for a Git URL only with `--allow-host-command`.
+- On a Linux host with a rootful engine, the Workspace's user takes the host user's UID and GID
+  in the derived image, so that it writes into the bound folder and git takes the repository as
+  its own.
 - `brood forward [<name>]` serves the `forwardPorts` on the host's `127.0.0.1` at the same ports,
   until it is stopped or the Workspace stops. `brood serve` does so for every running Workspace.
 

@@ -10,6 +10,7 @@ use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 use crate::claude::{self, Shared};
 use crate::features;
 use crate::git::{self, Target};
+use crate::ids::HostIds;
 use crate::{Backend, ContainerSpec, CoreError};
 
 /// The label that marks a container as a Workspace and holds its name.
@@ -89,6 +90,9 @@ pub struct Plan {
     /// Where the host command runs: the source folder, or the user's home for a clone in the
     /// volume.
     pub host_folder: Option<PathBuf>,
+    /// The host user's IDs, which the remote user takes where the source is bound from a host
+    /// folder (ARC-remote-user-takes-host-ids §1); `None` off Linux and for root.
+    pub host_ids: Option<HostIds>,
 }
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
@@ -118,6 +122,7 @@ pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan,
         from_url: false,
         allow_host_command: false,
         host_folder: Some(source),
+        host_ids: HostIds::of_this_user(),
     })
 }
 
@@ -291,6 +296,7 @@ pub async fn plan_url_with<B: Backend>(
         from_url: true,
         allow_host_command: false,
         host_folder: env("HOME").map(PathBuf::from),
+        host_ids: None,
     })
 }
 
@@ -449,6 +455,11 @@ pub async fn up_with<B: Backend>(
     if initialize.is_some() && !host_command_allowed && would_run {
         return Err(host_command_refused());
     }
+    for property in &plan.definition.not_acted_on {
+        progress(Phase::NotApplied(format!(
+            "{property} of the definition, which brood does not act on"
+        )));
+    }
     let (container, outcome) = match existing {
         Some(other) if other.source != plan.source => return Err(taken(&plan.name, &other)),
         Some(same) if same.state == "running" => (same.container, Outcome::Running),
@@ -476,7 +487,17 @@ pub async fn up_with<B: Backend>(
             backend.pull(&plan.definition.image).await?;
             // The image with the Definition's Features installed, built where the engine lacks
             // it (ARC-features-fetched-and-committed).
-            let derived = features::derive(backend, &plan.definition, progress).await?;
+            // A bind of a host folder under a rootful engine (ARC-remote-user-takes-host-ids §1).
+            let ids = match plan.host_ids {
+                Some(ids)
+                    if plan.definition.workspace_mount.kind == crate::MountKind::Bind
+                        && !backend.rootless().await? =>
+                {
+                    Some(ids)
+                }
+                _ => None,
+            };
+            let derived = features::derive(backend, &plan.definition, ids, progress).await?;
             for line in derived.not_applied {
                 progress(Phase::NotApplied(line));
             }
@@ -1069,6 +1090,82 @@ mod tests {
             .collect();
         assert_eq!(caches, ["mine"]);
         assert!(notes.lock().unwrap()[0].contains("/cache"));
+    }
+
+    #[tokio::test]
+    async fn up_starts_with_shutdown_action_and_host_requirements_and_names_both() {
+        let source = folder(
+            "not-acted-on",
+            "alpha",
+            r#"{ "image": "debian", "shutdownAction": "stopContainer",
+                 "hostRequirements": { "memory": "8gb" } }"#,
+        );
+        let backend = FakeBackend::default();
+        let notes = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            if let Phase::NotApplied(text) = p {
+                notes.lock().unwrap().push(text);
+            }
+        };
+        let up = up_with(&backend, plan(&source, &no_env).unwrap(), &progress)
+            .await
+            .unwrap();
+        assert_eq!(up.outcome, Outcome::Created);
+        let notes = notes.lock().unwrap();
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].starts_with("shutdownAction"), "{notes:?}");
+        assert!(notes[1].starts_with("hostRequirements"), "{notes:?}");
+    }
+
+    #[tokio::test]
+    async fn only_a_bind_of_a_host_folder_under_a_rootful_engine_takes_the_host_ids() {
+        // Verifies: ARC-remote-user-takes-host-ids
+        let ids = Some(crate::ids::HostIds {
+            uid: 1001,
+            gid: 1001,
+        });
+        let image_of = |backend: &FakeBackend| {
+            backend
+                .created
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .image
+                .clone()
+        };
+        let bound = folder(
+            "ids-bind",
+            "alpha",
+            r#"{ "image": "debian", "remoteUser": "dev" }"#,
+        );
+        let mut planned = plan(&bound, &no_env).unwrap();
+        planned.host_ids = ids;
+
+        let rootful = FakeBackend::default();
+        up(&rootful, planned.clone()).await.unwrap();
+        assert!(image_of(&rootful).starts_with("brood-features:"));
+        let script = rootful.runs.lock().unwrap()[0].0.last().unwrap().clone();
+        assert!(script.contains("'dev' 1001 1001 ''"), "{script}");
+
+        let rootless = FakeBackend {
+            rootless: true,
+            ..Default::default()
+        };
+        up(&rootless, planned).await.unwrap();
+        assert_eq!(image_of(&rootless), "debian");
+
+        let in_volume = folder(
+            "ids-volume",
+            "alpha",
+            r#"{ "image": "debian", "remoteUser": "dev",
+                 "workspaceMount": "type=volume,source=code,target=/workspaces/alpha" }"#,
+        );
+        let mut planned = plan(&in_volume, &no_env).unwrap();
+        planned.host_ids = ids;
+        let backend = FakeBackend::default();
+        up(&backend, planned).await.unwrap();
+        assert_eq!(image_of(&backend), "debian");
     }
 
     #[tokio::test]
