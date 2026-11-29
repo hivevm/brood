@@ -29,11 +29,15 @@ user, on the stable channel.
    whether the Workspace's login shell finds `claude`. Where it finds none, they must install it.
    `brood up --no-claude`, and a start request with `"claude": false`, skip the check.
 2. **How.** The install runs as the Workspace's user through the Brood Server. It fetches
-   `https://claude.ai/install.sh` with `curl`, or with `wget` where `curl` is missing, and runs it
-   with `bash`, on the channel `stable`. Brood keeps no copy of the installer or of Claude Code.
-3. **Not fatal.** Where the image lacks `bash` or both downloaders, or the install fails, Brood must
-   name the reason and what to add to the image. The Workspace still starts, and `brood up` still
-   ends with status 0.
+   `https://claude.ai/install.sh` whole, with `curl`, or with a GNU `wget` where `curl` is
+   missing, and only then runs it with `bash`, on the channel `stable`. BusyBox `wget`, which
+   checks no certificates, is refused. The install runs without the shared `CLAUDE_CONFIG_DIR`, so
+   that it writes nothing into the host's configuration. Brood keeps no copy of the installer or
+   of Claude Code.
+3. **Not fatal.** The image may lack `bash` or a downloader, the install may fail or exceed a time
+   limit, or the Brood Server may not run it. Brood must then name the reason, and what to add to
+   the image where the image lacks it. The Workspace still starts, and `brood up` still ends with
+   status 0.
 4. **Reported.** The start reports the phase `installing-claude` while the installer runs. Its
    result reports Claude Code as `present`, `installed`, `skipped`, or `unavailable` with the
    reason.
