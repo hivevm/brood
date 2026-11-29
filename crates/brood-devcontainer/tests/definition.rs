@@ -202,3 +202,31 @@ fn a_definition_without_an_image_or_with_a_bad_value_names_the_property() {
         Err(DefinitionError::Parse(..))
     ));
 }
+
+#[test]
+fn a_workspace_folder_alone_keeps_the_default_mount() {
+    let folder = folder(
+        "folderonly",
+        &[(
+            ".devcontainer.json",
+            "\u{feff}{ \"image\": \"d\", \"workspaceFolder\": \"/workspaces/alpha/sub\" }",
+        )],
+    );
+    let definition = read_ok(&folder);
+    assert_eq!(definition.workspace_folder, "/workspaces/alpha/sub");
+    assert_eq!(definition.workspace_mount.target, "/workspaces/alpha");
+}
+
+#[test]
+fn a_workspace_folder_that_names_itself_is_refused_as_such() {
+    let folder = folder(
+        "selfref",
+        &[(
+            ".devcontainer.json",
+            r#"{ "image": "d", "workspaceFolder": "${containerWorkspaceFolder}/x" }"#,
+        )],
+    );
+    let message = read(&folder, &env).unwrap_err().to_string();
+    assert!(message.starts_with("workspaceFolder:"), "{message}");
+    assert!(!message.contains("not interpreted"), "{message}");
+}

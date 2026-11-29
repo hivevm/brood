@@ -12,7 +12,8 @@ pub(crate) struct Variables<'a> {
 }
 
 impl Variables<'_> {
-    /// `text` with every `${...}` substituted. An unknown variable is refused by name.
+    /// `text` with every `${...}` substituted. A variable outside §4 is refused by name, where the
+    /// reference implementation would leave it as written.
     pub(crate) fn substitute(&self, text: &str) -> Result<String, DefinitionError> {
         let mut out = String::with_capacity(text.len());
         let mut rest = text;
@@ -35,8 +36,16 @@ impl Variables<'_> {
         match variable {
             "localWorkspaceFolder" => Ok(self.local_folder.to_string()),
             "localWorkspaceFolderBasename" => Ok(self.local_basename.to_string()),
+            // Unknown only while `workspaceFolder` itself is resolved, which defines it.
             "containerWorkspaceFolder" => {
-                self.container_folder.map(String::from).ok_or_else(unknown)
+                self.container_folder
+                    .map(String::from)
+                    .ok_or_else(|| DefinitionError::Invalid {
+                        property: "workspaceFolder".into(),
+                        message: "${containerWorkspaceFolder} cannot stand in the property that \
+                              defines it"
+                            .into(),
+                    })
             }
             _ => {
                 let Some(env) = variable.strip_prefix("localEnv:") else {

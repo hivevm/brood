@@ -39,7 +39,9 @@ Backend, interpreting a named subset of properties and refusing every other one.
    `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, and `mounts`.
 4. **Variables.** Brood must substitute `${localWorkspaceFolder}`,
    `${localWorkspaceFolderBasename}`, `${containerWorkspaceFolder}`, and `${localEnv:<name>}`,
-   with an optional default after a colon.
+   with an optional default after a colon. The default runs to the closing brace, colons
+   included. Brood must refuse any other variable by name, such as `${containerEnv:PATH}`. The
+   reference implementation leaves such a variable as written.
 5. **Refusal.** A definition that holds a property outside the subset must be refused before any
    call to the engine. The message must name each such property.
    `$schema` and `customizations` are no such property. They hold settings for editors and other

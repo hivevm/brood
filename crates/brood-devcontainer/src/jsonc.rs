@@ -4,6 +4,8 @@
 /// The text with its comments blanked and its trailing commas removed, so that a JSON parser reads
 /// it. Line and column numbers stay as they were, since comments turn into spaces.
 pub(crate) fn strip(text: &str) -> String {
+    // A byte order mark, which editors on Windows write, is no JSON.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
@@ -117,5 +119,13 @@ mod tests {
     fn line_numbers_stay() {
         let stripped = strip("{\n/* one\ntwo */\n\"a\": 1\n}");
         assert_eq!(stripped.lines().count(), 5);
+    }
+
+    #[test]
+    fn a_byte_order_mark_and_a_comment_before_a_bracket_are_dropped() {
+        assert_eq!(
+            parse("\u{feff}[1, /* x */ 2, // y\n]"),
+            serde_json::json!([1, 2])
+        );
     }
 }
