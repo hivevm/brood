@@ -1,6 +1,6 @@
 # OPS-protos-compiled-without-protoc: The protocol is compiled by protox in Rust, without a protoc binary
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`

@@ -1,6 +1,6 @@
 # OPS-rust-workspace-with-cargo: One Cargo workspace on a pinned stable Rust, checked by cargo, clippy, and rustfmt
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/`, `scripts/check-build.sh`, `.github/workflows/checks.yml`

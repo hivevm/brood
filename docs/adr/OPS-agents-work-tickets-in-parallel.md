@@ -1,6 +1,6 @@
 # OPS-agents-work-tickets-in-parallel: Claude Code works tickets in parallel under a cap of two
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Brood maintainers
 - **Applies to:** every change, and every session that works a ticket under `docs/plan/`

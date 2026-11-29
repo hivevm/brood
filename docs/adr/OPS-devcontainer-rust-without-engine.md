@@ -1,6 +1,6 @@
 # OPS-devcontainer-rust-without-engine: The Dev Container adds Rust and no engine; tests that need one run in CI
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `.devcontainer/`, `.github/workflows/checks.yml`

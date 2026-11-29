@@ -1,6 +1,6 @@
 # SEC-actions-by-major-tag: Workflows keep referencing actions by major version tag
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-11-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/`, `.github/dependabot.yml`
