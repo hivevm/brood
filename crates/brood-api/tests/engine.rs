@@ -122,6 +122,15 @@ async fn the_api_opens_a_terminal_of_a_real_workspace() {
     assert_eq!(exit, r#"{"exit":{"code":0,"signal":0}}"#);
 }
 
+/// Removes the Workspaces whose source lies under its folder, and the folder, when dropped.
+struct Cleanup(std::path::PathBuf);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        clean(&self.0);
+    }
+}
+
 /// Removes the Workspaces whose source lies under `root`, and `root`.
 fn clean(root: &std::path::Path) {
     let root = root.to_path_buf();
@@ -167,6 +176,8 @@ async fn the_api_starts_a_workspace_and_runs_claude_code_in_it() {
     use std::os::unix::fs::PermissionsExt;
     let root = std::env::temp_dir().join(format!("brood-api-start-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
+    // The Workspace is removed however the test ends.
+    let _cleanup = Cleanup(root.clone());
     let name = format!("brood-api-start-{}", std::process::id());
     let folder = root.join(&name);
     let stub = root.join("stub");
@@ -247,7 +258,6 @@ async fn the_api_starts_a_workspace_and_runs_claude_code_in_it() {
         raw
     }
     .await;
-    clean(&root);
     assert_eq!(started.as_deref(), Some(name.as_str()), "{done}");
     assert!(raw.starts_with("HTTP/1.1 200"), "{raw}");
     assert!(

@@ -20,6 +20,8 @@ struct Fake {
     containers: Arc<Mutex<Vec<ContainerSummary>>>,
     /// The engine fails every call to list.
     down: Arc<std::sync::atomic::AtomicBool>,
+    /// The exit code of every helper container, and what it printed: a clone that fails.
+    helper: Arc<Mutex<(i64, String)>>,
 }
 
 impl Fake {
@@ -99,10 +101,10 @@ impl Backend for Fake {
         Ok(())
     }
     async fn wait(&self, _: &str) -> Result<i64, CoreError> {
-        Ok(0)
+        Ok(self.helper.lock().unwrap().0)
     }
     async fn logs(&self, _: &str) -> Result<String, CoreError> {
-        Ok(String::new())
+        Ok(self.helper.lock().unwrap().1.clone())
     }
     async fn remove(&self, _: &str) -> Result<(), CoreError> {
         Ok(())
@@ -156,7 +158,7 @@ fn stub() -> std::path::PathBuf {
         let path = scratch().join("claude-stub");
         std::fs::write(
             &path,
-            "#!/bin/sh\nprintf 'stub[%s] in %s\\n' \"$*\" \"$(pwd)\"\nexit 7\n",
+            "#!/bin/sh\nread -r line\nprintf 'stub[%s] in %s got[%s]\\n' \"$*\" \"$(pwd)\" \"$line\"\nexit 7\n",
         )
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -173,6 +175,11 @@ struct Served {
 
 impl Served {
     async fn start(fake: Fake) -> Self {
+        Self::start_with(fake, &stub().display().to_string()).await
+    }
+
+    /// `start`, with `claude` as the program of Claude Code.
+    async fn start_with(fake: Fake, claude: &str) -> Self {
         // `open_tunnel` reads a server binary before it execs; the fake's exec ignores it.
         let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
@@ -188,7 +195,7 @@ impl Served {
         // A home of the test's own, where the shared logins' folders are made.
         let home = scratch().join("home").display().to_string();
         settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
-        settings.claude = stub().display().to_string();
+        settings.claude = claude.to_string();
         tokio::spawn(brood_api::serve(listener, fake, settings));
         Self { address, token }
     }
@@ -645,6 +652,74 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
         "{message}"
     );
     assert_eq!(fake.containers.lock().unwrap().len(), 1);
+
+    // The same folder again runs already: only the placing of the server is reported.
+    let again = serde_json::json!({ "source": source.display().to_string() });
+    let (phases, last) = start_over(&served, again).await;
+    assert_eq!(phases, ["placing"], "{last}");
+    assert_eq!(last["done"]["outcome"], "running", "{last}");
+
+    // A relative folder, or a first message that is no request, is refused.
+    let (phases, last) = start_over(&served, serde_json::json!({ "source": "src/gamma" })).await;
+    assert!(phases.is_empty());
+    assert!(
+        last["error"].as_str().unwrap().contains("no relative path"),
+        "{last}"
+    );
+    let mut socket = served.socket("/api/v1/start").await.unwrap();
+    socket
+        .send(Message::Binary(b"x".to_vec().into()))
+        .await
+        .unwrap();
+    let message = next_text(&mut socket).await;
+    assert!(
+        message["error"].as_str().unwrap().contains("start request"),
+        "{message}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_url_that_does_not_clone_shows_gits_reason() {
+    let fake = Fake::default();
+    *fake.helper.lock().unwrap() = (
+        128,
+        "fatal: repository 'https://example.com/team/nope.git/' not found\n".into(),
+    );
+    let served = Served::start(fake.clone()).await;
+    let url = serde_json::json!({ "source": "https://example.com/team/nope.git" });
+    let (phases, last) = start_over(&served, url).await;
+    assert_eq!(phases, ["cloning"], "{last}");
+    let reason = last["error"].as_str().unwrap();
+    assert!(
+        reason.contains("git could not clone") && reason.contains("not found"),
+        "{reason}"
+    );
+    let containers = fake.containers.lock().unwrap();
+    assert!(
+        containers
+            .iter()
+            .all(|c| !c.labels.contains_key("brood.workspace"))
+    );
+}
+
+/// Sends a start request, and returns the phases reported and the last message.
+async fn start_over(
+    served: &Served,
+    request: serde_json::Value,
+) -> (Vec<String>, serde_json::Value) {
+    let mut socket = served.socket("/api/v1/start").await.unwrap();
+    socket
+        .send(Message::Text(request.to_string().into()))
+        .await
+        .unwrap();
+    let mut phases = Vec::new();
+    loop {
+        let message = next_text(&mut socket).await;
+        match message["phase"].as_str() {
+            Some(phase) => phases.push(phase.to_string()),
+            None => return (phases, message),
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -661,9 +736,10 @@ async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
     let folder = scratch().join("work").display().to_string();
     assert_eq!(
         answer["stdout"],
-        format!("stub[-p say hi --verbose] in {folder}\n"),
+        format!("stub[-p say hi --verbose] in {folder} got[]\n"),
         "{answer}"
     );
+    assert_eq!(answer["truncated"], false);
     assert_eq!(
         answer["exit"],
         serde_json::json!({ "code": 7, "signal": 0 })
@@ -681,9 +757,14 @@ async fn claude_opens_interactively_in_the_terminal() {
         .socket("/api/v1/workspaces/alpha/terminal?claude=true")
         .await
         .unwrap();
+    // Claude Code takes what the user types.
+    socket
+        .send(Message::Binary(b"typed\n".to_vec().into()))
+        .await
+        .unwrap();
     let folder = scratch().join("work").display().to_string();
-    let seen = read_until(&mut socket, &format!("stub[] in {folder}")).await;
-    assert!(seen.contains("stub[]"), "{seen:?}");
+    let seen = read_until(&mut socket, &format!("stub[] in {folder} got[typed]")).await;
+    assert!(seen.contains("got[typed]"), "{seen:?}");
     let exit = loop {
         match next_message(&mut socket).await {
             Message::Text(text) => break serde_json::from_str::<serde_json::Value>(&text).unwrap(),
@@ -692,6 +773,29 @@ async fn claude_opens_interactively_in_the_terminal() {
         }
     };
     assert_eq!(exit["exit"]["code"], 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_not_installed_ends_with_127_and_a_bad_request_is_json() {
+    let served = Served::start_with(Fake::with(TWO), "brood-no-such-claude").await;
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/claude", r#"{ "prompt": "x" }"#)
+        .await;
+    assert_eq!(status, 200);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(answer["exit"]["code"], 127, "{answer}");
+    for body in ["not json", r#"{ "args": [] }"#] {
+        let (status, answer) = served.post("/api/v1/workspaces/alpha/claude", body).await;
+        assert_eq!(status, 400, "{body}");
+        let answer: serde_json::Value = serde_json::from_slice(&answer).unwrap();
+        assert!(
+            answer["error"]
+                .as_str()
+                .unwrap()
+                .contains("not a prompt request"),
+            "{answer}"
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -734,6 +838,18 @@ async fn the_files_of_a_workspace_list_and_open_read_only() {
     );
     let (status, _, _) = served.get(&big, &auth).await;
     assert_eq!(status, 413);
+    // A link to the large file, and a device without end, are cut off at the limit too.
+    let _ = std::fs::remove_file(work.join("to-big"));
+    std::os::unix::fs::symlink(work.join("big.bin"), work.join("to-big")).unwrap();
+    for path in [
+        format!("{}/to-big", work.display()),
+        "/dev/zero".to_string(),
+    ] {
+        let (status, head, _) = served
+            .get(&format!("/api/v1/workspaces/alpha/file?path={path}"), &auth)
+            .await;
+        assert_eq!(status, 413, "{path}: {head}");
+    }
     for (path, wanted) in [
         ("/api/v1/workspaces/alpha/file", 400),
         ("/api/v1/workspaces/alpha/file?path=etc/hostname", 400),

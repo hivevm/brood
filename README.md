@@ -103,6 +103,9 @@ $ brood use brood
 current workspace: brood (running)
 ```
 
+`brood up` reports each step on standard error as it begins: cloning, pulling the image,
+creating and starting the container.
+
 `brood up <git-url>` clones the repository into the volume `dc-projects`, at `dc-projects/<repo>`,
 and starts it from there at `/workspaces/<repo>`. The Workspace's mount holds its own clone alone.
 A clone made before is reused as it is, without a fetch. `brood up <git-url> --into ~/src`

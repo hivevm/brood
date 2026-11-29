@@ -83,7 +83,7 @@ The endpoints that act on a Workspace refuse before they reach it:
 |--------|-----|
 | `404` | No Workspace has the name. |
 | `409` | The Workspace is not running. |
-| `502` | The container engine, or the Brood Server in the Workspace, could not be reached. |
+| `502` | The container engine, or the Brood Server in the Workspace, could not be reached, or failed. |
 
 ### `POST /api/v1/workspaces/{name}/claude`
 
@@ -94,11 +94,15 @@ its user, and answers once it ended. Claude Code gets no input.
 { "prompt": "Summarise the README", "args": ["--model", "sonnet"] }
 ```
 
-`args` is optional and goes to Claude Code after `-p <prompt>`. The answer:
+`args` is optional and goes to Claude Code after `-p <prompt>`. A body that is no such JSON gets
+`400` with an error. The answer:
 
 ```json
-{ "stdout": "…", "stderr": "", "exit": { "code": 0, "signal": 0 } }
+{ "stdout": "…", "stderr": "", "truncated": false, "exit": { "code": 0, "signal": 0 } }
 ```
+
+Each of `stdout` and `stderr` keeps the first 4 MiB of what Claude Code printed; `truncated`
+says that more was dropped. The request stays open until Claude Code ends, with no time limit.
 
 An exit code of `127` says the login shell found no `claude`: Claude Code is not installed in the
 Workspace.
@@ -129,8 +133,9 @@ the permission bits, `modified` the seconds since the Unix epoch.
 
 ### `GET /api/v1/workspaces/{name}/file?path=<path>`
 
-The content of a file, as `application/octet-stream`, up to 1 MiB. Read-only: the API writes no
-file.
+The content of a file, as `application/octet-stream`, up to 1 MiB. The server reads no more than
+that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
+writes no file.
 
 | Status | Why |
 |--------|-----|
@@ -170,14 +175,16 @@ it begins. The client sends one text message first:
 { "source": "https://github.com/team/hello.git", "into": null }
 ```
 
-`into` is optional: a host folder to clone a Git URL into, in place of the volume `dc-projects`.
-The server then sends text messages:
+`source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
+folder to clone a Git URL into, in place of the volume `dc-projects`. A relative path is refused,
+since the server runs in no folder the client knows. A first message that is no such request
+gets an error. The server then sends text messages:
 
 | Message | Meaning |
 |---------|---------|
 | `{"phase":"cloning","detail":"<url>"}` | Cloning the URL, or finding the clone made before. |
 | `{"phase":"reading-definition","detail":null}` | Reading the Definition of a clone in the volume. |
-| `{"phase":"pulling","detail":"<image>"}` | Pulling the image where the engine lacks it. |
+| `{"phase":"pulling","detail":"<image>"}` | Pulling the image; quick where the engine holds it already. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"starting","detail":null}` | Starting the container. |
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
@@ -186,7 +193,8 @@ The server then sends text messages:
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace
-that runs already reports none.
+that runs already reports only `placing`. A start goes on to its end when the client closes the
+socket early, so that no container is left half made.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>`
 

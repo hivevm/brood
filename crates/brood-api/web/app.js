@@ -130,6 +130,8 @@ function select(workspace) {
     $("claude-out").textContent = "";
     $("claude-status").textContent = "";
     $("content").textContent = "";
+    $("entries").replaceChildren();
+    $("crumbs").replaceChildren();
   }
   selected = workspace;
   render();
@@ -228,6 +230,11 @@ function openTerminal(claude) {
   };
 }
 
+// Whether `workspace` is still the one selected, so that a late answer writes nowhere else.
+function still(workspace) {
+  return selected?.name === workspace.name;
+}
+
 // Claude Code, headless with a prompt.
 
 $("prompt").addEventListener("submit", async (event) => {
@@ -244,6 +251,7 @@ $("prompt").addEventListener("submit", async (event) => {
       body: JSON.stringify({ prompt: $("prompt-text").value }),
     });
     const answer = await response.json();
+    if (!still(workspace)) return;
     if (!response.ok) {
       $("claude-status").textContent = answer.error ?? `refused with ${response.status}`;
       return;
@@ -252,9 +260,10 @@ $("prompt").addEventListener("submit", async (event) => {
     $("claude-status").textContent = answer.exit.code === 127
       ? "Claude Code did not start; is it installed in the Workspace?"
       : `Claude Code ended with ${how}`;
-    $("claude-out").textContent = answer.stdout + (answer.stderr ? `\n${answer.stderr}` : "");
+    $("claude-out").textContent = answer.stdout + (answer.stderr ? `\n${answer.stderr}` : "")
+      + (answer.truncated ? "\n[the output was cut at 4 MiB per stream]" : "");
   } catch (e) {
-    $("claude-status").textContent = String(e);
+    if (still(workspace)) $("claude-status").textContent = String(e);
   } finally {
     button.disabled = false;
   }
@@ -267,9 +276,10 @@ async function browse(path) {
   const query = path ? `?path=${encodeURIComponent(path)}` : "";
   const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/files${query}`);
   const answer = await response.json();
+  if (!still(workspace)) return false;
   if (!response.ok) {
     $("content").textContent = answer.error ?? `refused with ${response.status}`;
-    return;
+    return false;
   }
   const folder = answer.path;
   const parts = folder.split("/").filter(Boolean);
@@ -288,15 +298,28 @@ async function browse(path) {
       const button = element("button", { type: "button" },
         element("span", { textContent: label }),
         element("span", { className: "size", textContent: entry.kind === "file" ? size(entry.size) : "" }));
-      button.addEventListener("click", () => (entry.kind === "directory" ? browse(join(entry.name)) : show(join(entry.name))));
+      button.addEventListener("click", async () => {
+        const path = join(entry.name);
+        if (entry.kind === "directory") {
+          browse(path);
+        } else if (entry.kind === "symlink") {
+          // A link may name a folder or a file; the listing tries the folder first.
+          const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/files?path=${encodeURIComponent(path)}`);
+          if (response.ok) browse(path); else show(path);
+        } else {
+          show(path);
+        }
+      });
       return element("li", {}, button);
     }),
   );
+  return true;
 }
 
 async function show(path) {
   const workspace = selected;
   const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/file?path=${encodeURIComponent(path)}`);
+  if (!still(workspace)) return;
   if (!response.ok) {
     const answer = await response.json().catch(() => ({}));
     $("content").textContent = answer.error ?? `refused with ${response.status}`;

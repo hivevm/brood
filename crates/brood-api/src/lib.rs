@@ -99,6 +99,8 @@ impl Settings {
 
 /// The largest file `GET .../file` sends.
 pub const MAX_FILE: usize = 1024 * 1024;
+/// The most of each output stream `POST .../claude` keeps; the rest is dropped.
+pub const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 
 /// What every handler shares.
 struct Shared<B> {
@@ -383,78 +385,97 @@ async fn start<B: Backend + 'static>(
     upgrade.on_upgrade(move |socket| run_start(socket, shared))
 }
 
-async fn run_start<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) {
+async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shared<B>>) {
+    let send = |value: serde_json::Value| Message::Text(value.to_string().into());
     let request = match socket.recv().await {
-        Some(Ok(Message::Text(text))) => serde_json::from_str::<StartRequest>(&text),
+        Some(Ok(Message::Text(text))) => serde_json::from_str::<StartRequest>(&text)
+            .map_err(|e| format!("not a start request: {e}"))
+            .and_then(checked_start),
+        Some(Ok(_)) => Err("the first message must be a start request as JSON text".to_string()),
         _ => return,
     };
-    let send = |value: serde_json::Value| Message::Text(value.to_string().into());
     let request = match request {
         Ok(request) => request,
         Err(e) => {
-            let refusal = serde_json::json!({ "error": format!("not a start request: {e}") });
-            let _ = socket.send(send(refusal)).await;
+            let _ = socket.send(send(serde_json::json!({ "error": e }))).await;
             return;
         }
     };
-    let (phases, mut reported) = tokio::sync::mpsc::unbounded_channel();
-    let placing = phases.clone();
+    // The start runs in a task of its own, to its end, whether the client stays or not: a start
+    // cut off between two steps would leave a container half made.
+    let (messages, mut forwarded) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    tokio::spawn(async move {
+        let last = match run_start_steps(&shared, request, &messages).await {
+            Ok(done) => done,
+            Err(e) => serde_json::json!({ "error": e }),
+        };
+        let _ = messages.send(last);
+    });
+    while let Some(message) = forwarded.recv().await {
+        if socket.send(send(message)).await.is_err() {
+            return;
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+/// A start request whose folders are absolute: the API runs in no folder a client knows.
+fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
+    let absolute = |path: &str| std::path::Path::new(path).is_absolute();
+    if !brood_core::git::is_url(&request.source) && !absolute(&request.source) {
+        return Err(format!(
+            "'{}' is neither a Git URL nor an absolute folder; the API takes no relative path",
+            request.source
+        ));
+    }
+    if let Some(into) = request.into.as_deref().filter(|i| !i.is_empty())
+        && !absolute(into)
+    {
+        return Err(format!("'{into}' is no absolute folder to clone into"));
+    }
+    Ok(request)
+}
+
+/// The steps of a start, each phase sent to `messages` as it begins; the `done` message.
+async fn run_start_steps<B: Backend>(
+    shared: &Shared<B>,
+    request: StartRequest,
+    messages: &tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let phases = messages.clone();
     let progress = move |phase: workspace::Phase| {
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
     let env = shared.env.clone();
     let into = request.into.filter(|i| !i.is_empty()).map(PathBuf::from);
-    let started = async {
-        let up = workspace::start(
-            &shared.backend,
-            &request.source,
-            into.as_deref(),
-            &shared.host_user,
-            &|name| env(name),
-            &progress,
-        )
+    let up = workspace::start(
+        &shared.backend,
+        &request.source,
+        into.as_deref(),
+        &shared.host_user,
+        &|name| env(name),
+        &progress,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let _ = messages.send(serde_json::json!({ "phase": "placing", "detail": null }));
+    let tunnel = open_tunnel(&shared.backend, &up.container, &shared.server_dir)
         .await
         .map_err(|e| e.to_string())?;
-        let _ = placing.send(serde_json::json!({ "phase": "placing", "detail": null }));
-        let tunnel = open_tunnel(&shared.backend, &up.container, &shared.server_dir)
-            .await
-            .map_err(|e| e.to_string())?;
-        let session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
-        let hello = session.hello();
-        Ok::<_, String>(serde_json::json!({ "done": {
-            "name": up.name,
-            "source": up.source,
-            "container": up.container,
-            "folder": up.folder,
-            "user": hello.user,
-            "outcome": match up.outcome {
-                workspace::Outcome::Created => "created",
-                workspace::Outcome::Started => "started",
-                workspace::Outcome::Running => "running",
-            },
-        }}))
-    };
-    tokio::pin!(started);
-    let last = loop {
-        tokio::select! {
-            phase = reported.recv() => {
-                if let Some(phase) = phase && socket.send(send(phase)).await.is_err() {
-                    return;
-                }
-            }
-            result = &mut started => break result,
-        }
-    };
-    // The phases reported last, before the start ended.
-    while let Ok(phase) = reported.try_recv() {
-        let _ = socket.send(send(phase)).await;
-    }
-    let last = match last {
-        Ok(done) => done,
-        Err(e) => serde_json::json!({ "error": e }),
-    };
-    let _ = socket.send(send(last)).await;
-    let _ = socket.send(Message::Close(None)).await;
+    let session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
+    let hello = session.hello();
+    Ok(serde_json::json!({ "done": {
+        "name": up.name,
+        "source": up.source,
+        "container": up.container,
+        "folder": up.folder,
+        "user": hello.user,
+        "outcome": match up.outcome {
+            workspace::Outcome::Created => "created",
+            workspace::Outcome::Started => "started",
+            workspace::Outcome::Running => "running",
+        },
+    }}))
 }
 
 /// The request of `POST /api/v1/workspaces/{name}/claude`.
@@ -471,8 +492,17 @@ struct ClaudeRequest {
 async fn claude<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
-    axum::Json(request): axum::Json<ClaudeRequest>,
+    body: axum::body::Bytes,
 ) -> Response {
+    let request: ClaudeRequest = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("not a prompt request: {e}"),
+            );
+        }
+    };
     let (mut session, folder) = match session(&shared, &name).await {
         Ok(opened) => opened,
         Err(refused) => return refused.into_response(),
@@ -484,20 +514,28 @@ async fn claude<B: Backend>(
         // Claude Code reads a piped input up to its end; it gets none.
         process.control().close_stdin().await?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let mut truncated = false;
+        // Each stream keeps its first `MAX_OUTPUT` bytes; the rest is read and dropped.
+        let mut keep = |into: &mut Vec<u8>, data: Vec<u8>| {
+            let room = MAX_OUTPUT.saturating_sub(into.len());
+            truncated |= data.len() > room;
+            into.extend_from_slice(&data[..data.len().min(room)]);
+        };
         loop {
             match process.next().await? {
-                Some(ProcessEvent::Stdout(data)) => stdout.extend(data),
-                Some(ProcessEvent::Stderr(data)) => stderr.extend(data),
-                Some(ProcessEvent::Exit(status)) => break Ok((stdout, stderr, status)),
+                Some(ProcessEvent::Stdout(data)) => keep(&mut stdout, data),
+                Some(ProcessEvent::Stderr(data)) => keep(&mut stderr, data),
+                Some(ProcessEvent::Exit(status)) => break Ok((stdout, stderr, status, truncated)),
                 None => break Err(brood_client::ClientError::Closed),
             }
         }
     }
     .await;
     match ran {
-        Ok((stdout, stderr, status)) => axum::Json(serde_json::json!({
+        Ok((stdout, stderr, status, truncated)) => axum::Json(serde_json::json!({
             "stdout": String::from_utf8_lossy(&stdout),
             "stderr": String::from_utf8_lossy(&stderr),
+            "truncated": truncated,
             "exit": { "code": status.code, "signal": status.signal },
         }))
         .into_response(),
@@ -577,34 +615,14 @@ async fn read_file<B: Backend>(
         Ok(opened) => opened,
         Err(refused) => return refused.into_response(),
     };
-    // A file too large is refused by the size its folder lists, before it is read.
-    let (parent, file_name) = match path.rsplit_once('/') {
-        Some(("", file_name)) => ("/".to_string(), file_name.to_string()),
-        Some((parent, file_name)) => (parent.to_string(), file_name.to_string()),
-        None => (String::new(), path.clone()),
-    };
-    if !parent.is_empty()
-        && let Ok(entries) = session.list_dir(&parent).await
-        && let Some(entry) = entries.iter().find(|e| e.name == file_name)
-        && entry.size > MAX_FILE as u64
-    {
-        return error(
+    // The file is read up to the limit, and no further: a link to a large file, or a device
+    // without end, costs no more than the limit.
+    match session.read_file_up_to(&path, MAX_FILE).await {
+        Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,
-            format!(
-                "{path} has {} bytes; the API sends files up to {MAX_FILE}",
-                entry.size
-            ),
-        );
-    }
-    match session.read_file(&path).await {
-        Ok(content) if content.len() > MAX_FILE => error(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            format!(
-                "{path} has {} bytes; the API sends files up to {MAX_FILE}",
-                content.len()
-            ),
+            format!("{path} is larger than {MAX_FILE} bytes, which the API sends at most"),
         ),
-        Ok(content) => (
+        Ok(Some(content)) => (
             [(header::CONTENT_TYPE, "application/octet-stream")],
             content,
         )
