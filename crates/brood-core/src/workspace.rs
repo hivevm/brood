@@ -435,54 +435,26 @@ pub async fn up_with<B: Backend>(
         .await?
         .into_iter()
         .find(|w| w.name == plan.name);
-    let initialize = plan.definition.lifecycle.initialize.clone();
-    // Refused only where it would run: before a create or a start (§4).
-    let host_command_refused = || {
-        refuse(format!(
-            "{}: initializeCommand runs on the host, and brood runs it for a Git URL only on \
-             request (--allow-host-command, or allowHostCommand in the API); read the definition \
-             first. A clone into a host folder stays there, and brood up on that folder starts \
-             it as a local folder",
-            plan.definition.file.display()
-        ))
-    };
-    let host_command_allowed = !plan.from_url || plan.allow_host_command;
-    // A running Workspace runs no host command; any other start refuses before it pulls,
-    // installs, or creates anything of the definition.
-    // A name another source holds is refused below for that reason.
-    let would_run =
-        !matches!(&existing, Some(w) if w.source != plan.source || w.state == "running");
-    if initialize.is_some() && !host_command_allowed && would_run {
-        return Err(host_command_refused());
-    }
+    // Every refusal comes before the engine pulls, installs, or creates anything (§4).
+    let decision = decide(&plan, existing.as_ref())?;
     for property in &plan.definition.not_acted_on {
         progress(Phase::NotApplied(format!(
             "{property} of the definition, which brood does not act on"
         )));
     }
-    let (container, outcome) = match existing {
-        Some(other) if other.source != plan.source => return Err(taken(&plan.name, &other)),
-        Some(same) if same.state == "running" => (same.container, Outcome::Running),
-        Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
+    let (container, outcome) = match decision.step {
+        Step::Running(container) => (container, Outcome::Running),
+        Step::Start(container) => {
             // The engine starts no bind of a missing source.
             claude::create_missing(&plan.logins.folders)?;
-            if let Some(command) = &initialize {
+            if let Some(command) = &decision.host_command {
                 run_on_host(command, plan.host_folder.as_deref(), progress).await?;
             }
             progress(Phase::Starting);
-            backend.start(&same.container).await?;
-            (same.container, Outcome::Started)
+            backend.start(&container).await?;
+            (container, Outcome::Started)
         }
-        Some(same) => {
-            return Err(refuse(format!(
-                "the Workspace '{}' is {}, and brood starts only a created or exited one; try \
-                 again, or remove its container {}",
-                plan.name,
-                same.state,
-                short(&same.container)
-            )));
-        }
-        None => {
+        Step::Create => {
             progress(Phase::Pulling(plan.definition.image.clone()));
             backend.pull(&plan.definition.image).await?;
             // The image with the Definition's Features installed, built where the engine lacks
@@ -502,28 +474,14 @@ pub async fn up_with<B: Backend>(
                 progress(Phase::NotApplied(line));
             }
             claude::create_missing(&plan.logins.folders)?;
-            if let Some(command) = &initialize {
+            if let Some(command) = &decision.host_command {
                 run_on_host(command, plan.host_folder.as_deref(), progress).await?;
             }
             progress(Phase::Creating);
             let mut container_spec = spec(&plan);
             container_spec.image = derived.image;
-            // A mount of the Definition wins over a Feature's at the same target, and the
-            // Feature's is named as not applied.
-            let target = |m: &crate::Mount| m.target.trim_end_matches('/').to_string();
-            for mount in derived.mounts {
-                if container_spec
-                    .mounts
-                    .iter()
-                    .any(|m| target(m) == target(&mount))
-                {
-                    progress(Phase::NotApplied(format!(
-                        "a Feature's mount at {}, which a mount of the definition takes",
-                        mount.target
-                    )));
-                } else {
-                    container_spec.mounts.push(mount);
-                }
+            for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
+                progress(Phase::NotApplied(line));
             }
             let container = backend.create(container_spec).await?;
             progress(Phase::Starting);
@@ -536,20 +494,11 @@ pub async fn up_with<B: Backend>(
         }
     };
     let d = plan.definition;
-    let create = d.lifecycle.create();
-    // The create commands run until they succeeded once in this container (§3).
-    let needs_create = !create.is_empty()
-        && (outcome == Outcome::Created || !created_before(backend, &container).await?);
-    let start = if outcome != Outcome::Running || needs_create {
-        d.lifecycle.start()
-    } else {
-        Vec::new()
-    };
-    let named = |list: Vec<(&str, Command)>| {
-        list.into_iter()
-            .map(|(p, c)| (p.to_string(), c))
-            .collect::<Vec<_>>()
-    };
+    // The marker is read only where it decides anything.
+    let created_before = outcome != Outcome::Created
+        && !d.lifecycle.create().is_empty()
+        && created_before(backend, &container).await?;
+    let (create_commands, start_commands) = commands(&d.lifecycle, outcome, created_before);
     Ok(Up {
         name: plan.name,
         source: plan.source,
@@ -557,13 +506,117 @@ pub async fn up_with<B: Backend>(
         folder: d.workspace_folder,
         user: d.remote_user.or(d.container_user),
         outcome,
-        create_commands: if needs_create {
-            named(create)
-        } else {
-            Vec::new()
-        },
-        start_commands: named(start),
+        create_commands,
+        start_commands,
     })
+}
+
+/// How a start goes on with the Workspace of its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// No Workspace has the name: a container is created.
+    Create,
+    /// The Workspace's container, created or exited, starts again.
+    Start(String),
+    /// The Workspace's container runs already.
+    Running(String),
+}
+
+/// What a start does, decided from the plan and the Workspace of its name before the engine
+/// pulls, installs, or creates anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Decision {
+    pub step: Step,
+    /// The `initializeCommand` to run on the host before the create or the start; none for a
+    /// running Workspace (SEC-lifecycle-and-host-commands §4).
+    pub host_command: Option<Command>,
+}
+
+/// Decides how a start of `plan` goes on with `existing`, the Workspace of its name. It refuses
+/// a name another source holds, a Workspace that is neither created, exited, nor running, and
+/// the host command of a Git URL that the user did not ask for, where it would run (§4).
+pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, CoreError> {
+    let step = match existing {
+        Some(other) if other.source != plan.source => return Err(taken(&plan.name, other)),
+        Some(same) if same.state == "running" => Step::Running(same.container.clone()),
+        Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
+            Step::Start(same.container.clone())
+        }
+        Some(same) => {
+            return Err(refuse(format!(
+                "the Workspace '{}' is {}, and brood starts only a created or exited one; try \
+                 again, or remove its container {}",
+                plan.name,
+                same.state,
+                short(&same.container)
+            )));
+        }
+        None => Step::Create,
+    };
+    let host_command = match step {
+        Step::Running(_) => None,
+        Step::Create | Step::Start(_) => plan.definition.lifecycle.initialize.clone(),
+    };
+    if host_command.is_some() && plan.from_url && !plan.allow_host_command {
+        return Err(refuse(format!(
+            "{}: initializeCommand runs on the host, and brood runs it for a Git URL only on \
+             request (--allow-host-command, or allowHostCommand in the API); read the definition \
+             first. A clone into a host folder stays there, and brood up on that folder starts \
+             it as a local folder",
+            plan.definition.file.display()
+        )));
+    }
+    Ok(Decision { step, host_command })
+}
+
+/// Lifecycle commands, each with the property it comes from.
+pub type NamedCommands = Vec<(String, Command)>;
+
+/// The create and the start commands a start of `outcome` runs, each with its property: the
+/// create commands until the marker says they succeeded once in the container, and the start
+/// command at each start, and with the create commands (§3).
+pub fn commands(
+    lifecycle: &brood_devcontainer::Lifecycle,
+    outcome: Outcome,
+    created_before: bool,
+) -> (NamedCommands, NamedCommands) {
+    let named = |list: Vec<(&str, Command)>| {
+        list.into_iter()
+            .map(|(p, c)| (p.to_string(), c))
+            .collect::<Vec<_>>()
+    };
+    let create = lifecycle.create();
+    let needs_create = !create.is_empty() && (outcome == Outcome::Created || !created_before);
+    let start = if outcome != Outcome::Running || needs_create {
+        named(lifecycle.start())
+    } else {
+        Vec::new()
+    };
+    let create = if needs_create {
+        named(create)
+    } else {
+        Vec::new()
+    };
+    (create, start)
+}
+
+/// Adds the Features' `mounts` to the Definition's. A mount of the Definition wins over a
+/// Feature's at the same target; returns a line naming each Feature's mount it took the place
+/// of.
+pub fn merge_mounts(mounts: &mut Vec<crate::Mount>, features: Vec<crate::Mount>) -> Vec<String> {
+    let target = |m: &crate::Mount| m.target.trim_end_matches('/').to_string();
+    let mut not_applied = Vec::new();
+    for mount in features {
+        if mounts.iter().any(|m| target(m) == target(&mount)) {
+            not_applied.push(format!(
+                "a Feature's mount at {}, which a mount of the definition takes",
+                mount.target
+            ));
+        } else {
+            mounts.push(mount);
+        }
+    }
+    not_applied
 }
 
 /// The file that records that a container's create commands succeeded
@@ -1090,6 +1143,124 @@ mod tests {
             .collect();
         assert_eq!(caches, ["mine"]);
         assert!(notes.lock().unwrap()[0].contains("/cache"));
+    }
+
+    /// A Workspace named `alpha` of `source` in `state`.
+    fn existing(source: &Path, state: &str) -> Workspace {
+        Workspace {
+            name: "alpha".into(),
+            source: source.display().to_string(),
+            state: state.into(),
+            container: "c1".into(),
+        }
+    }
+
+    #[test]
+    fn a_git_urls_host_command_is_refused_where_it_would_run_and_skipped_where_it_runs_already() {
+        // Verifies: SEC-lifecycle-and-host-commands
+        let source = folder(
+            "decide-host",
+            "alpha",
+            r#"{ "image": "debian", "initializeCommand": "echo host" }"#,
+        );
+        let mut from_url = plan(&source, &no_env).unwrap();
+        from_url.from_url = true;
+        for refused in [
+            None,
+            Some(existing(&source, "exited")),
+            Some(existing(&source, "created")),
+        ] {
+            let error = decide(&from_url, refused.as_ref()).unwrap_err().to_string();
+            assert!(
+                error.contains("initializeCommand runs on the host"),
+                "{error}"
+            );
+        }
+        let running = decide(&from_url, Some(&existing(&source, "running"))).unwrap();
+        assert_eq!(running.step, Step::Running("c1".into()));
+        assert_eq!(running.host_command, None);
+
+        from_url.allow_host_command = true;
+        let asked = decide(&from_url, Some(&existing(&source, "exited"))).unwrap();
+        assert_eq!(asked.step, Step::Start("c1".into()));
+        assert!(asked.host_command.is_some());
+
+        let local = decide(&plan(&source, &no_env).unwrap(), None).unwrap();
+        assert_eq!(local.step, Step::Create);
+        assert!(local.host_command.is_some());
+    }
+
+    #[test]
+    fn a_name_another_source_holds_and_a_paused_workspace_are_refused_before_the_engine() {
+        let source = folder("decide-name", "alpha", IMAGE);
+        let planned = plan(&source, &no_env).unwrap();
+        let error = decide(
+            &planned,
+            Some(&existing(Path::new("/elsewhere/alpha"), "running")),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("already exists, from /elsewhere/alpha"),
+            "{error}"
+        );
+        let error = decide(&planned, Some(&existing(&source, "paused")))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("is paused"), "{error}");
+    }
+
+    #[test]
+    fn the_create_commands_run_until_the_marker_and_the_start_command_at_each_start() {
+        // Verifies: SEC-lifecycle-and-host-commands
+        let source = folder(
+            "decide-commands",
+            "alpha",
+            r#"{ "image": "debian", "onCreateCommand": "a", "postCreateCommand": "b",
+                 "postStartCommand": "c" }"#,
+        );
+        let lifecycle = plan(&source, &no_env).unwrap().definition.lifecycle;
+        let names = |(create, start): (NamedCommands, NamedCommands)| {
+            let names = |l: NamedCommands| l.into_iter().map(|(p, _)| p).collect::<Vec<_>>();
+            (names(create), names(start))
+        };
+        let both = (
+            vec![
+                "onCreateCommand".to_string(),
+                "postCreateCommand".to_string(),
+            ],
+            vec!["postStartCommand".to_string()],
+        );
+        let only_start = (Vec::new(), vec!["postStartCommand".to_string()]);
+        let nothing = (Vec::<String>::new(), Vec::<String>::new());
+        assert_eq!(names(commands(&lifecycle, Outcome::Created, false)), both);
+        assert_eq!(names(commands(&lifecycle, Outcome::Started, false)), both);
+        assert_eq!(
+            names(commands(&lifecycle, Outcome::Started, true)),
+            only_start
+        );
+        assert_eq!(names(commands(&lifecycle, Outcome::Running, false)), both);
+        assert_eq!(names(commands(&lifecycle, Outcome::Running, true)), nothing);
+    }
+
+    #[test]
+    fn a_definitions_mount_takes_the_place_of_a_features_at_the_same_target() {
+        let mount = |source: &str, target: &str| crate::Mount {
+            kind: crate::MountKind::Volume,
+            source: Some(source.into()),
+            target: target.into(),
+            read_only: false,
+            subpath: None,
+        };
+        let mut mounts = vec![mount("mine", "/cache/")];
+        let named = merge_mounts(
+            &mut mounts,
+            vec![mount("theirs", "/cache"), mount("extra", "/extra")],
+        );
+        let sources: Vec<_> = mounts.iter().map(|m| m.source.clone().unwrap()).collect();
+        assert_eq!(sources, ["mine", "extra"]);
+        assert_eq!(named.len(), 1);
+        assert!(named[0].contains("/cache"), "{named:?}");
     }
 
     #[tokio::test]
