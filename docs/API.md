@@ -24,20 +24,32 @@ Every request, and every WebSocket, carries the token in one of three ways:
 |-----|------|-----|
 | Header | `Authorization: Bearer <token>` | scripts and other clients |
 | Query parameter | `?token=<token>` | the first page a browser opens |
-| Cookie | `brood_token=<token>` | the web UI's own requests; `GET /` with the token sets it (`HttpOnly`, `SameSite=Strict`) |
+| Cookie | `brood_token_<port>=<token>` | the web UI's own requests; `GET /` with the token sets it (`HttpOnly`, `SameSite=Strict`); the port in its name keeps two servers on one host apart |
 
-A request without the token, or with another one, gets `401`, whatever its path. So does a request
-whose `Origin` header names another origin than `http://127.0.0.1:<port>` or
-`http://localhost:<port>`. A request without an `Origin` header, such as one of `curl`, passes on
-its token alone.
+A request gets `401`, whatever its path, when:
+
+- it carries no token, or another one;
+- its `Origin` header names another origin than `http://127.0.0.1:<port>` or
+  `http://localhost:<port>`;
+- its `Host` header is not `127.0.0.1:<port>` or `localhost:<port>`, as from a name rebound to the
+  loopback address.
+
+A request without an `Origin` header, such as one of `curl`, passes on its token and host.
+
+Every response forbids being framed by another page (`Content-Security-Policy: frame-ancestors
+'none'`, `X-Frame-Options: DENY`) and sends no referrer (`Referrer-Policy: no-referrer`).
 
 ## Errors
 
-An endpoint that fails answers with a status of `4xx` or `5xx` and a JSON body:
+An endpoint that fails answers with a status of `4xx` or `5xx` and a JSON body, a `401`
+included:
 
 ```json
 { "error": "no Workspace is named 'gamma'; `brood ls` lists them" }
 ```
+
+One exception: a plain `GET` on a stream's path, without a WebSocket upgrade, gets the HTTP
+library's own plain-text refusal.
 
 ## Endpoints
 
@@ -72,8 +84,8 @@ The streams are WebSockets on the same port, with the same token.
 ### `GET /api/v1/events`
 
 The Workspaces, as they change. The server sends the whole list first, then again each time a
-Workspace appears, goes, or changes its state. It looks at least once a second, so a change
-arrives within a few seconds.
+Workspace appears, goes, or changes its state. It asks the engine once a second, so a change
+arrives within about a second.
 
 Server to client, text messages:
 
@@ -85,7 +97,7 @@ Server to client, text messages:
 { "error": "the container engine failed: …" }
 ```
 
-The client sends nothing; closing the socket ends the stream.
+The client sends nothing; the server ignores what it sends. Closing the socket ends the stream.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>`
 
@@ -98,6 +110,7 @@ Before the upgrade, the server refuses:
 |--------|-----|
 | `404` | No Workspace has the name. |
 | `409` | The Workspace is not running. |
+| `502` | The container engine could not be reached. |
 
 Once open:
 

@@ -16,7 +16,8 @@ const wsBase = `${location.protocol === "https:" ? "wss" : "ws"}://${location.ho
 let selected = null;
 let session = null;
 
-// The token leaves the address bar, so that it is not kept in the history or copied by accident.
+// The token leaves the address bar, so that it is not copied by accident. The browser's history
+// may still hold the first address; the token is new at each start of `brood serve`.
 if (location.search.includes("token=")) {
   history.replaceState(null, "", "/");
 }
@@ -54,6 +55,8 @@ function watch() {
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     if (message.workspaces) {
+      connection.textContent = "live";
+      connection.title = "";
       render(message.workspaces);
     } else if (message.error) {
       connection.textContent = "engine error";
@@ -68,8 +71,11 @@ function watch() {
 
 function open(workspace) {
   if (workspace.state !== "running") {
-    status.hidden = false;
-    status.textContent = `${workspace.name} is ${workspace.state}; start it with brood up.`;
+    // An open terminal keeps its own status line.
+    if (!session) {
+      status.hidden = false;
+      status.textContent = `${workspace.name} is ${workspace.state}; start it with brood up.`;
+    }
     return;
   }
   session?.close();
@@ -92,6 +98,7 @@ function open(workspace) {
     + `?rows=${terminal.rows}&cols=${terminal.cols}`;
   const socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
+  let ended = false;
   const encoder = new TextEncoder();
   const observer = new ResizeObserver(() => fit.fit());
   observer.observe(pane);
@@ -106,21 +113,35 @@ function open(workspace) {
       return;
     }
     const message = JSON.parse(event.data);
+    ended = true;
     if (message.exit) {
       status.textContent = `${workspace.name} · the shell ended with ${message.exit.signal ? `signal ${message.exit.signal}` : `status ${message.exit.code}`}`;
     } else if (message.error) {
       status.textContent = `${workspace.name} · ${message.error}`;
     }
   });
-  socket.addEventListener("close", () => observer.disconnect());
+  socket.addEventListener("close", () => {
+    observer.disconnect();
+    // A socket refused before it opened, or one that broke, says nothing else.
+    if (!ended && selected === workspace.name) {
+      status.textContent = `${workspace.name} · the terminal closed; select it again to reopen`;
+    }
+  });
   terminal.onData((data) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+  });
+  // Mouse reports of the X10 kind come as bytes, one character each.
+  terminal.onBinary((data) => {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff));
+    }
   });
   terminal.onResize(({ rows, cols }) => {
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ resize: { rows, cols } }));
   });
   session = {
     close() {
+      ended = true;
       observer.disconnect();
       socket.close();
       terminal.dispose();

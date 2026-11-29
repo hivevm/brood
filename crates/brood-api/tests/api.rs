@@ -18,6 +18,8 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 #[derive(Clone, Default)]
 struct Fake {
     containers: Arc<Mutex<Vec<ContainerSummary>>>,
+    /// The engine fails every call to list.
+    down: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Fake {
@@ -48,6 +50,9 @@ impl Fake {
 
 impl Backend for Fake {
     async fn list(&self, label: &str) -> Result<Vec<ContainerSummary>, CoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("the engine is down".into()));
+        }
         let containers = self.containers.lock().unwrap();
         Ok(containers
             .iter()
@@ -190,7 +195,9 @@ impl Served {
         let headers = request.headers_mut();
         headers.insert(
             "Cookie",
-            format!("brood_token={}", self.token).parse().unwrap(),
+            format!("brood_token_{}={}", self.address.port(), self.token)
+                .parse()
+                .unwrap(),
         );
         headers.insert("Origin", self.origin().parse().unwrap());
         Ok(tokio_tungstenite::connect_async(request).await?.0)
@@ -260,7 +267,9 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         .unwrap();
     request.headers_mut().insert(
         "Cookie",
-        format!("brood_token={}", served.token).parse().unwrap(),
+        format!("brood_token_{}={}", served.address.port(), served.token)
+            .parse()
+            .unwrap(),
     );
     request
         .headers_mut()
@@ -292,8 +301,10 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
     let (status, head, body) = served.get(&format!("/?token={}", served.token), &[]).await;
     assert_eq!(status, 200);
     assert!(
-        head.to_ascii_lowercase()
-            .contains("set-cookie: brood_token="),
+        head.to_ascii_lowercase().contains(&format!(
+            "set-cookie: brood_token_{}=",
+            served.address.port()
+        )),
         "{head}"
     );
     assert!(
@@ -302,7 +313,7 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
     );
     let page = String::from_utf8(body).unwrap();
     assert!(page.contains(r#"src="/app.js""#), "{page}");
-    let cookie = format!("brood_token={}", served.token);
+    let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
     for asset in [
         "/app.js",
         "/style.css",
@@ -397,6 +408,121 @@ fn the_vendored_scripts_match_their_recorded_checksums() {
         checked += 1;
     }
     assert_eq!(checked, 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_host_is_refused_and_localhost_is_an_own_origin() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let bearer = served.bearer();
+    // A name rebound to the loopback address sends its own name as the host.
+    let mut stream = tokio::net::TcpStream::connect(served.address)
+        .await
+        .unwrap();
+    let request = format!(
+        "GET /api/v1/workspaces HTTP/1.1\r\nHost: evil.example:{}\r\nAuthorization: {bearer}\r\n\
+         Connection: close\r\n\r\n",
+        served.address.port()
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).await.unwrap();
+    assert!(raw.starts_with("HTTP/1.1 401"), "{raw}");
+    let localhost = format!("http://localhost:{}", served.address.port());
+    let (status, head, _) = served
+        .get(
+            "/api/v1/workspaces",
+            &[("Authorization", &bearer), ("Origin", &localhost)],
+        )
+        .await;
+    assert_eq!(status, 200, "{head}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_response_refuses_framing_and_referrers_and_a_refusal_is_json() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let (status, head, body) = served.get("/api/v1/workspaces", &[]).await;
+    assert_eq!(status, 401);
+    let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(error["error"].is_string(), "{error}");
+    let (_, page, _) = served.get(&format!("/?token={}", served.token), &[]).await;
+    for head in [head, page] {
+        let lower = head.to_ascii_lowercase();
+        assert!(
+            lower.contains("content-security-policy: frame-ancestors 'none'"),
+            "{head}"
+        );
+        assert!(lower.contains("x-frame-options: deny"), "{head}");
+        assert!(lower.contains("referrer-policy: no-referrer"), "{head}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_engine_that_fails_is_a_bad_gateway_not_a_missing_workspace() {
+    let fake = Fake::with(TWO);
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let served = Served::start(fake).await;
+    let (status, _, _) = served
+        .get("/api/v1/workspaces", &[("Authorization", &served.bearer())])
+        .await;
+    assert_eq!(status, 502);
+    match served.socket("/api/v1/workspaces/alpha/terminal").await {
+        Err(WsError::Http(response)) => assert_eq!(response.status(), 502),
+        other => panic!("the terminal opened: {other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn closing_the_terminal_hangs_up_its_shell() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal")
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"echo \"pid=[$$]\"\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "]\r\n").await;
+    // The echo of the typed line shows `$$`; the output shows the number.
+    let pid: i32 = seen
+        .split("pid=[")
+        .filter_map(|rest| rest.split(']').next()?.parse().ok())
+        .next()
+        .unwrap_or_else(|| panic!("no pid in {seen:?}"));
+    socket.close(None).await.unwrap();
+    let gone = async {
+        while std::path::Path::new(&format!("/proc/{pid}")).exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), gone)
+        .await
+        .unwrap_or_else(|_| panic!("the shell {pid} still runs after the socket closed"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_served_scripts_are_the_vendored_releases() {
+    let served = Served::start(Fake::default()).await;
+    let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
+    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    for line in sums.lines() {
+        let (sum, file) = line.split_once("  ").expect("a line of sha256sum");
+        let (status, _, body) = served
+            .get(&format!("/vendor/{file}"), &[("Cookie", &cookie)])
+            .await;
+        assert_eq!(status, 200, "{file}");
+        let mut hasher = std::process::Command::new("sha256sum")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("run sha256sum");
+        use std::io::Write;
+        hasher.stdin.take().unwrap().write_all(&body).unwrap();
+        let output = hasher.wait_with_output().unwrap();
+        let actual = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(actual.split(' ').next(), Some(sum), "{file} as served");
+    }
 }
 
 type Socket =

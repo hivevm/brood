@@ -27,8 +27,10 @@ use tokio::net::TcpListener;
 const POLL: Duration = Duration::from_secs(1);
 /// The `$TERM` of a terminal in the web UI, which xterm.js emulates.
 const TERM: &str = "xterm-256color";
-/// The name of the cookie that carries the token after the first page.
-const COOKIE: &str = "brood_token";
+/// The name of the cookie that carries the token after the first page, followed by the port: a
+/// browser scopes cookies by host alone, and two servers on one host must not overwrite each
+/// other's.
+const COOKIE: &str = "brood_token_";
 
 /// The files of the web UI, embedded in the binary (§6).
 const FILES: &[(&str, &str, &[u8])] = &[
@@ -71,6 +73,10 @@ struct Shared<B> {
     token: String,
     /// The origins a browser sends from the server's own pages.
     origins: [String; 2],
+    /// The `Host` headers a request to this server sends; a rebound name sends another.
+    hosts: [String; 2],
+    /// The name of this server's cookie.
+    cookie: String,
 }
 
 /// A new token of 128 random bits, as 32 hexadecimal digits (§5).
@@ -120,6 +126,8 @@ pub fn router<B: Backend + 'static>(
             format!("http://127.0.0.1:{port}"),
             format!("http://localhost:{port}"),
         ],
+        hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
+        cookie: format!("{COOKIE}{port}"),
     });
     let mut app = Router::new()
         .route("/api/v1/workspaces", get(list::<B>))
@@ -144,8 +152,9 @@ fn file(kind: &'static str, body: &'static [u8]) -> Response {
         .into_response()
 }
 
-/// The token a request carries: the query parameter `token`, the cookie, or a bearer token.
-fn token_of(request: &Request) -> Option<String> {
+/// The token a request carries: the query parameter `token`, the cookie named `cookie`, or a
+/// bearer token.
+fn token_of(request: &Request, cookie: &str) -> Option<String> {
     let from_query = request.uri().query().and_then(|q| {
         q.split('&')
             .find_map(|pair| pair.strip_prefix("token="))
@@ -159,7 +168,7 @@ fn token_of(request: &Request) -> Option<String> {
         .flat_map(|v| v.split(';'))
         .find_map(|c| {
             c.trim()
-                .strip_prefix(&format!("{COOKIE}="))
+                .strip_prefix(&format!("{cookie}="))
                 .map(String::from)
         });
     let from_header = headers
@@ -175,37 +184,59 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-/// Refuses, with 401, a request without the token or from a foreign origin (§5). The first page
-/// opened with the token in its URL sets the cookie that the page's own requests carry.
+/// Refuses, with 401, a request without the token, from a foreign origin, or to a foreign host
+/// (§5). The first page opened with the token in its URL sets the cookie that the page's own
+/// requests carry. No response may be framed by another page, nor name its URL to another.
 async fn guard<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     request: Request,
     next: Next,
 ) -> Response {
-    let foreign = request.headers().get(header::ORIGIN).is_some_and(|o| {
+    let headers = request.headers();
+    let foreign_origin = headers.get(header::ORIGIN).is_some_and(|o| {
         !shared
             .origins
             .iter()
             .any(|own| o.as_bytes() == own.as_bytes())
     });
-    let token = token_of(&request);
-    if foreign || !token.as_deref().is_some_and(|t| same(t, &shared.token)) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            "brood: the token is missing or wrong\n",
-        )
-            .into_response();
-    }
-    let set_cookie = request.uri().path() == "/";
-    let mut response = next.run(request).await;
-    if set_cookie
-        && let Ok(cookie) = HeaderValue::from_str(&format!(
-            "{COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
-            shared.token
-        ))
+    let foreign_host = !headers.get(header::HOST).is_some_and(|h| {
+        shared
+            .hosts
+            .iter()
+            .any(|own| h.as_bytes() == own.as_bytes())
+    });
+    let token = token_of(&request, &shared.cookie);
+    let mut response = if foreign_origin
+        || foreign_host
+        || !token.as_deref().is_some_and(|t| same(t, &shared.token))
     {
-        response.headers_mut().append(header::SET_COOKIE, cookie);
-    }
+        error(
+            StatusCode::UNAUTHORIZED,
+            "the token is missing or wrong, or the request comes from another site",
+        )
+    } else {
+        let set_cookie = request.uri().path() == "/";
+        let mut response = next.run(request).await;
+        if set_cookie
+            && let Ok(cookie) = HeaderValue::from_str(&format!(
+                "{}={}; HttpOnly; SameSite=Strict; Path=/",
+                shared.cookie, shared.token
+            ))
+        {
+            response.headers_mut().append(header::SET_COOKIE, cookie);
+        }
+        response
+    };
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
     response
 }
 
@@ -263,7 +294,17 @@ async fn events<B: Backend + 'static>(
 
 async fn send_events<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) {
     let mut last = None;
+    let mut tick = tokio::time::interval(POLL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            // What the client sends is ignored, and makes the server ask the engine no sooner.
+            message = socket.recv() => match message {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                Some(Ok(_)) => continue,
+            },
+        }
         let now = workspaces(&shared.backend).await;
         if last.as_ref() != Some(&now) {
             let message = match &now {
@@ -279,14 +320,13 @@ async fn send_events<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) 
             }
             last = Some(now);
         }
-        tokio::select! {
-            () = tokio::time::sleep(POLL) => {}
-            message = socket.recv() => match message {
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
-                Some(Ok(_)) => {}
-            },
-        }
     }
+}
+
+/// What the client sends to a terminal, in order.
+enum Typed {
+    Data(Vec<u8>),
+    Resize(Size),
 }
 
 /// The size of a new terminal.
@@ -320,7 +360,9 @@ async fn terminal<B: Backend + 'static>(
 ) -> Response {
     let found = match workspace::find(&shared.backend, &name).await {
         Ok(found) => found,
-        Err(e) => return error(StatusCode::NOT_FOUND, e),
+        // A name no Workspace has, or an engine that failed to answer.
+        Err(e @ brood_core::CoreError::Workspace(_)) => return error(StatusCode::NOT_FOUND, e),
+        Err(e) => return error(StatusCode::BAD_GATEWAY, e),
     };
     if found.state != "running" {
         return error(
@@ -365,19 +407,33 @@ async fn run_terminal<B: Backend>(
             return;
         }
     };
+    // What the client types goes to the terminal from a task of its own, so that a shell that
+    // does not read stops only its input, never its output.
+    let (typed, mut queue) = tokio::sync::mpsc::unbounded_channel::<Typed>();
     let keys = terminal.keys();
+    tokio::spawn(async move {
+        while let Some(input) = queue.recv().await {
+            let sent = match input {
+                Typed::Data(data) => keys.write(&data).await,
+                Typed::Resize(size) => keys.resize(size).await,
+            };
+            if sent.is_err() {
+                break;
+            }
+        }
+    });
     loop {
         tokio::select! {
             message = socket.recv() => match message {
                 Some(Ok(Message::Binary(data))) => {
-                    if keys.write(&data).await.is_err() {
+                    if typed.send(Typed::Data(data.to_vec())).is_err() {
                         break;
                     }
                 }
                 Some(Ok(Message::Text(text))) => {
                     if let Ok(Control { resize: Some(r) }) = serde_json::from_str(&text) {
                         let size = Size { rows: r.rows.max(1), cols: r.cols.max(1) };
-                        if keys.resize(size).await.is_err() {
+                        if typed.send(Typed::Resize(size)).is_err() {
                             break;
                         }
                     }

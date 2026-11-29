@@ -170,8 +170,9 @@ then starts as a local folder.
 
 1. `brood-api` binds `127.0.0.1` on the port given or a free one, makes a token of 128 random
    bits from `/dev/urandom`, and `brood` prints the UI's URL with it.
-2. A request passes only with the token and without a foreign `Origin`. The first page sets the
-   token as an `HttpOnly` cookie, which the page's own requests and WebSockets carry.
+2. A request passes only with the token, without a foreign `Origin`, and with the server's own
+   `Host`. The first page sets the token as an `HttpOnly` cookie named after the port, which the
+   page's own requests and WebSockets carry. No response may be framed by another page.
 3. The stream of the Workspaces asks the engine once a second, and sends the list when it changed.
 4. A terminal's WebSocket opens the Exec Tunnel as `brood shell` does, and joins its bytes and
    resizes to the terminal of the Brood Server.
