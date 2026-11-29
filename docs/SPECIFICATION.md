@@ -43,10 +43,12 @@ without changing how a team works.
 
 ## Strategy
 
-Brood builds on the official `devcontainer` CLI and the Docker API instead of reimplementing them.
-It places a small Brood Server into each Workspace and drives it over gRPC through an Exec Tunnel.
-The tunnel is proven first. Terminal, files, processes, agents, and the UI then grow on it, one
-tracer-bullet slice at a time.
+Brood reads `devcontainer.json` itself and starts the container through the Docker API, without
+Node.js and without another implementation of the Dev Container specification. It interprets a small
+subset first and refuses the rest by name; the subset grows with need. It places a small Brood
+Server into each Workspace and drives it over gRPC through an Exec Tunnel. The tunnel is proven
+first. Terminal, files, processes, agents, and the UI then grow on it, one tracer-bullet slice at a
+time.
 
 ## Goals / Success Criteria
 
@@ -63,7 +65,7 @@ Only a normalization renumbers them
 2. **G-2** — When the Brood Server speaks another protocol version than the client, the client
    shall abort before any other call with a message that names both versions.
 3. **G-3** — When a user runs `brood up <source>` with a local folder, the system shall start its
-   Dev Container through the `devcontainer` CLI as a Workspace and report its name.
+   Dev Container, as Brood interprets its `devcontainer.json`, as a Workspace and report its name.
 4. **G-4** — When a user runs `brood up <source>` with a Git URL, the system shall clone the
    repository into a subfolder of the volume `dc-projects` and start it as a Workspace.
 5. **G-5** — When several Workspaces are up, `brood ls` shall list each with its name, source, and
@@ -82,6 +84,8 @@ Only a normalization renumbers them
     all the same.
 12. **G-12** — When a user opens the UI, it shall show every Workspace and let the user switch
     between them and drive each as the CLI does.
+13. **G-13** — When a `devcontainer.json` uses a property Brood does not interpret, `brood up`
+    shall refuse to start it and name each such property.
 
 ## Quality Goals
 
@@ -112,8 +116,8 @@ What this project explicitly does not try to do.
 - An editor of its own: Brood opens terminals, files, and agents, and leaves editing to the
   editors a team already uses.
 - Kubernetes, for now: the backend is kept open for it, and nothing is built for it yet.
-- An implementation of the Dev Container specification of its own: the official `devcontainer`
-  CLI is the base for `up`, Features, and Compose.
+- A complete implementation of the Dev Container specification: Brood interprets the subset its
+  Workspaces need, and refuses every property outside it by name (G-13).
 - A container runtime or orchestrator: Brood drives the engine a host already runs.
 
 ## Constraints
@@ -125,7 +129,8 @@ rediscovered as a rejected alternative in an ADR.
 - Language: Rust, with one pinned toolchain and one lockfile for the whole workspace.
 - Hosts: Linux and macOS. Containers: Linux on x86_64 and aarch64.
 - Container engines: those with a Docker-compatible API: Docker, Podman, and Kiri first.
-- The `devcontainer` CLI of the Dev Containers project, which needs Node.js on the host.
+- No Node.js and no other implementation of the Dev Container specification on the host: Brood
+  reads `devcontainer.json` itself.
 - NUC's Dev Container rules bind the Workspaces Brood starts: no host daemon in the container
   ([NUC-container-hides-host-daemon §2](adr/NUC-container-hides-host-daemon.md)) and one path per
   project ([NUC-container-hides-host-daemon §5](adr/NUC-container-hides-host-daemon.md)).
@@ -167,8 +172,8 @@ maintained.
 - A team runs up to about ten Workspaces at once on one host.
 - Every Workspace is a Linux container whose architecture is x86_64 or aarch64, and `docker exec`
   into it works for its remote user.
-- The `devcontainer` CLI stays maintained, and its `up` reports the container it started in a form
-  Brood can read.
+- The Dev Container JSON reference stays stable enough that the subset Brood interprets serves
+  the definitions teams use, and grows one property at a time.
 - The Docker-compatible APIs of Podman and Kiri cover the calls Brood needs: upload into a
   container, exec with attached standard streams, and container listing.
 - gRPC over the standard streams of `docker exec` carries a long-lived session reliably; the first

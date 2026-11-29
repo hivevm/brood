@@ -26,7 +26,7 @@ folders or Git URLs. It is a Rust tool: the CLI `brood`, and later a UI. Into ea
 places a small **Brood Server** and talks to it over gRPC through the standard streams of
 `docker exec`, so the container needs no open port and no access to the host's engine. Terminals,
 files, processes, Claude Code sessions, and the `nuc` checks run over that tunnel. Brood works with
-any Dev Container and builds on the official `devcontainer` CLI.
+any Dev Container. It reads `devcontainer.json` itself, a subset that grows, and needs no Node.js.
 
 It is for teams that build software with coding agents, above all NUC projects that work one
 ticket per container. The full problem statement and goals live in
