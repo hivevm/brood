@@ -29,8 +29,7 @@ Tested by: an integration test starts two Ticket Workspaces of a fixture NUC pro
 
 ## Blocked by
 
-- docs/plan/workspaces-and-agents/04-server-files-processes.md
-- docs/plan/workspaces-and-agents/06-remote-repos-volume.md
+- docs/plan/nuc-definitions/05-brood-starts-itself.md
 
 ## Mode
 
