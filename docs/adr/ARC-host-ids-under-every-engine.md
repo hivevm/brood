@@ -1,7 +1,7 @@
 # ARC-host-ids-under-every-engine: The remote user takes the host user's IDs under a rootful engine and under rootless Podman, which maps the host user by keep-id
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-29
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-30
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `.github/workflows/podman.yml`, every command that creates a Workspace from a host folder
 - **Supersedes:** [ARC-remote-user-takes-host-ids](ARC-remote-user-takes-host-ids.md)

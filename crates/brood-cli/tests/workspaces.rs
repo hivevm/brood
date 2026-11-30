@@ -5,7 +5,7 @@
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands API-ports-forwarded-through-tunnel
-//! Verifies: ARC-remote-user-takes-host-ids ARC-host-ids-under-every-engine Q-4
+//! Verifies: ARC-host-ids-under-every-engine Q-4
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

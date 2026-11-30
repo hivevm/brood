@@ -1,7 +1,7 @@
 # ARC-start-steps-in-one-place: The steps after a start live in one module of brood-api, which brood up and the API's start both call
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-29
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-30
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, `crates/brood-cli/`, every command that starts a Workspace
 
