@@ -5,7 +5,8 @@
 //! this start, by a query parameter, a cookie, or an `Authorization` header. A request without
 //! it, or from a foreign `Origin`, is refused with 401 before anything else happens.
 
-pub mod lifecycle;
+pub mod after_start;
+mod lifecycle;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -414,7 +415,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
     };
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
-    let mut session = loop {
+    let session = loop {
         let session = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await {
             Ok(tunnel) => Session::connect(tunnel).await.map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
@@ -435,37 +436,21 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
             }
         }
     };
-    let mut views = Vec::new();
-    // The forwards end with this task: a `JoinSet` aborts its tasks when it is dropped, and so
-    // closes their listeners (§7).
-    let mut serving = tokio::task::JoinSet::new();
-    for port in info.forward_ports {
-        match brood_client::forward::listen(port).await {
-            Ok(listener) => {
-                views.push(ForwardView { port, error: None });
-                let handle = session.clone_handle();
-                serving.spawn(async move {
-                    let failed = |e: String| eprintln!("brood serve: {e}");
-                    let _ = brood_client::forward::serve(&handle, listener, port, failed).await;
-                });
-            }
-            Err(e) => views.push(ForwardView {
-                port,
-                error: Some(e.to_string()),
-            }),
-        }
-    }
-    record(views);
-    // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§7).
-    let mut sequence = 0;
-    loop {
-        tokio::time::sleep(POLL * 2).await;
-        sequence += 1;
-        if session.ping(sequence).await.is_err() {
-            break;
-        }
-    }
-    serving.abort_all();
+    // Each port opens or names its error; the open ones are served until the Exec Tunnel ends
+    // (§6, §7). The listeners close when `hold` returns.
+    let opened = brood_client::forward::open(&info.forward_ports).await;
+    record(
+        opened
+            .results()
+            .iter()
+            .map(|(port, error)| ForwardView {
+                port: *port,
+                error: error.clone(),
+            })
+            .collect(),
+    );
+    let failed = |e: String| eprintln!("brood serve: {e}");
+    let _ = opened.hold(&session, POLL * 2, failed).await;
     shared.forwards.lock().unwrap().remove(&w.name);
 }
 
@@ -614,40 +599,29 @@ async fn run_start_steps<B: Backend>(
     )
     .await
     .map_err(|e| e.to_string())?;
-    let _ = messages.send(serde_json::json!({ "phase": "placing", "detail": null }));
-    let tunnel = open_tunnel(&shared.backend, &up.container, &shared.server_dir)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
-    // Claude Code, where the Workspace lacks it (OPS-claude-installed-by-official-installer).
-    // It never fails the start: the Workspace runs either way. A program in place of `claude`
-    // needs no install.
-    let claude = if request.claude == Some(false) || shared.claude != "claude" {
-        serde_json::json!({ "state": "skipped" })
-    } else {
-        let installing = || {
-            let _ =
-                messages.send(serde_json::json!({ "phase": "installing-claude", "detail": null }));
-        };
-        match session
-            .ensure_claude(brood_client::claude::INSTALLER, installing)
-            .await
-        {
-            brood_client::claude::ClaudeState::Unavailable(reason) => {
-                serde_json::json!({ "state": "unavailable", "reason": reason })
-            }
-            state => serde_json::json!({ "state": state.key() }),
-        }
+    let notices = messages.clone();
+    let notice = move |key: &'static str| {
+        let _ = notices.send(serde_json::json!({ "phase": key, "detail": null }));
     };
-    // The lifecycle commands, after the server is placed and Claude Code installed (§6).
-    lifecycle::run(&mut session, &up.create_commands, &up.folder, &progress).await?;
-    if !up.create_commands.is_empty() {
-        workspace::mark_created(&shared.backend, &up.container)
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    lifecycle::run(&mut session, &up.start_commands, &up.folder, &progress).await?;
-    let hello = session.hello();
+    // A program in place of `claude` needs no install.
+    let with_claude = request.claude != Some(false) && shared.claude == "claude";
+    let ready = after_start::run(
+        &shared.backend,
+        &up,
+        &shared.server_dir,
+        with_claude,
+        &notice,
+        &progress,
+    )
+    .await?;
+    let claude = match ready.claude {
+        None => serde_json::json!({ "state": "skipped" }),
+        Some(brood_client::claude::ClaudeState::Unavailable(reason)) => {
+            serde_json::json!({ "state": "unavailable", "reason": reason })
+        }
+        Some(state) => serde_json::json!({ "state": state.key() }),
+    };
+    let hello = ready.session.hello();
     Ok(serde_json::json!({ "done": {
         "claude": claude,
         "name": up.name,

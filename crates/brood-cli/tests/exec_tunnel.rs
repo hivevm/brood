@@ -55,14 +55,12 @@ impl Container {
     /// Pulls `image` and starts a container of it that sleeps.
     async fn sleeping(image: &str, name: &str) -> Self {
         let docker = docker();
-        let mut pull = docker.create_image(
-            Some(CreateImageOptionsBuilder::new().from_image(image).build()),
-            None,
-            None,
-        );
-        while let Some(step) = pull.next().await {
-            step.expect("pull the image");
-        }
+        brood_core::Backend::pull(
+            &brood_core::DockerBackend::connect().expect("engine"),
+            image,
+        )
+        .await
+        .expect("pull the image");
         let name = format!("brood-test-{name}-{}", std::process::id());
         let body = ContainerCreateBody {
             image: Some(image.to_string()),

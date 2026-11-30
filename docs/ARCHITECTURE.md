@@ -45,7 +45,8 @@ The seven crates and the edges allowed between them are
   logic.
 - **brood-server** — the Brood Server: a library whose `serve` runs the service on one HTTP/2
   connection over any byte stream, and a binary that passes it its standard streams. Its
-  terminal runs the user's login shell on a pseudo-terminal, served by plain threads. Built static
+  terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
+  module `forward` connects a forwarded port's call to a server inside the container. Built static
   for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
   engine.
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
@@ -64,21 +65,29 @@ The seven crates and the edges allowed between them are
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). It speaks no gRPC.
 - **brood-client** — `Session`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
-  `Session::terminal`. It knows no engine.
+  `Session::terminal`. Its module `forward` opens a Workspace's host ports, a result per port,
+  and holds them until the tunnel's ping fails, carrying each connection as a call `Connect`.
+  `brood forward` and `brood serve` both hold forwards through it. It knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API
   alone ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints
-  are in [`API.md`](API.md).
+  are in [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the
+  API's start and for `brood up` alike: it places the server, installs Claude Code, and runs the
+  lifecycle commands through a `Session`
+  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)).
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its tests hold the
-  structural test of the crate graph and the integration tests against a real engine.
+  structural test of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
   `BroodService` in `brood-server`, to `Session::ping` in `brood-client`, and `brood ping` in
   `brood-cli`. A new call takes the same four steps.
 - **The test pattern** — `crates/brood-client/tests/handshake.rs`: the client and the server's
   service in one process, joined by `tokio::io::duplex` in place of the Exec Tunnel. What
-  crosses a real engine is an `#[ignore]` test in `crates/brood-cli/tests/exec_tunnel.rs`, run by
-  `scripts/check-integration.sh`; the core is tested through a fake `Backend`.
+  crosses a real engine is an `#[ignore]` test, such as `exec_tunnel.rs` or `workspaces.rs` under
+  `crates/brood-cli/tests/`, or `engine.rs` under `crates/brood-api/tests/`. It runs through
+  `scripts/check-integration.sh` wherever `docker info` answers; the Dev Container has no engine
+  and skips it, and the job `integration` of CI requires it. The core is tested through a fake
+  `Backend`.
 
 ## How it runs
 
@@ -156,12 +165,13 @@ The files and processes services ride the same tunnel (G-7):
    `brood.workspace`, `brood.source`, and `devcontainer.metadata`. It first creates a missing
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
    Then it starts it.
-4. It places the Brood Server as for `brood ping`, and `brood-client` runs the Handshake.
+4. The module `after_start` of `brood-api` takes the steps after the start: it places the Brood
+   Server as for `brood ping`, and `brood-client` runs the Handshake.
 5. Unless `--no-claude` says otherwise, the module `claude` of `brood-client` asks the login shell
    for `claude`. Where it finds none, it runs Anthropic's installer as the Workspace's user, with
    `curl` or `wget` and `bash`
    ([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
-6. The module `lifecycle` of `brood-api` runs the create commands through the Brood Server until
+6. It runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 
 `brood up <git-url>` comes first to the clone, then goes on as above:
@@ -191,9 +201,38 @@ then starts as a local folder.
    resizes to the terminal of the Brood Server. With `claude=true` the terminal runs Claude Code
    in the Workspace's folder, as `brood claude` does.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
-   forwards each `Phase` it reports as it begins. The endpoints for Claude Code and the files
-   open a session per request and call `run_in_login_shell`, `list_dir`, and `read_file`.
+   forwards each `Phase` it reports as it begins. It then calls `after_start`, as `brood up` does,
+   which places the server, installs Claude Code, and runs the lifecycle commands. The
+   endpoints for Claude Code and the files open a session per request and call
+   `run_in_login_shell`, `list_dir`, and `read_file`.
+6. For each running Workspace whose label lists `forwardPorts`, a task holds the forwards
+   through the holder of `brood-client`, as `brood forward` does below. It serves the free ports,
+   and the list of the Workspaces shows each forward or its error. A tunnel that fails to open is
+   tried again.
 
-The Workspaces live only as labels on their containers. Between two runs, state lives in two
-places: the binary under `/opt/brood/` in each container, and the name of the current Workspace
-in `$XDG_STATE_HOME/brood/current`. The logins stay in the host's own folders.
+`brood forward [<name>]`
+([API-ports-forwarded-through-tunnel](adr/API-ports-forwarded-through-tunnel.md)):
+
+1. `brood-core` takes the argument as a Workspace's name first, otherwise as a container; without an
+   argument, it takes the current Workspace's container, as the other commands do. It reads the
+   ports from the `forwardPorts` of the container's `devcontainer.metadata` label.
+2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
+   port. A taken port ends it, named, before any port is served.
+3. Each connection a host port accepts becomes a call `Connect`. The Brood Server connects to
+   `127.0.0.1`, then `::1`, at the port inside the container, and pumps the bytes each way on
+   plain threads. It listens on no port.
+4. A ping every two seconds tells when the tunnel ended with the Workspace; the listeners close
+   then, or on Ctrl-C.
+
+The Workspaces live only as labels on their containers. Between two runs, state lives in these
+places:
+
+- the binary under `/opt/brood/` in each container, and the file `/var/lib/brood/created` in a
+  container whose create commands succeeded;
+- the derived images `brood-features:<tag>`, whose label `brood.ids-kept` lists where the remote
+  user kept its own UID or GID in place of the host user's, and the Features fetched into the
+  volume `brood-features`;
+- the clones in the volume `dc-projects`;
+- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`.
+
+The logins stay in the host's own folders.

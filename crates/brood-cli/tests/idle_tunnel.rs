@@ -8,10 +8,9 @@ use std::time::Duration;
 
 use bollard::Docker;
 use bollard::models::ContainerCreateBody;
-use bollard::query_parameters::{CreateImageOptionsBuilder, RemoveContainerOptionsBuilder};
+use bollard::query_parameters::RemoveContainerOptionsBuilder;
 use brood_client::Session;
 use brood_core::{DockerBackend, open_tunnel};
-use futures_util::StreamExt;
 
 /// A plain image without NUC or Dev Container metadata.
 const IMAGE: &str = "debian:bookworm-slim";
@@ -27,14 +26,12 @@ struct Container {
 impl Container {
     async fn sleeping() -> Self {
         let docker = Docker::connect_with_defaults().expect("a container engine");
-        let mut pull = docker.create_image(
-            Some(CreateImageOptionsBuilder::new().from_image(IMAGE).build()),
-            None,
-            None,
-        );
-        while let Some(step) = pull.next().await {
-            step.expect("pull the image");
-        }
+        brood_core::Backend::pull(
+            &brood_core::DockerBackend::connect().expect("engine"),
+            IMAGE,
+        )
+        .await
+        .expect("pull the image");
         let body = ContainerCreateBody {
             image: Some(IMAGE.to_string()),
             cmd: Some(vec!["sleep".into(), "infinity".into()]),

@@ -12,3 +12,5 @@ to draft.
   and the scaffold list of `scripts/test-template-setup.sh`.
 - **Proposal for the template:** let step 1 name the dual-license case, and let the rule read every
   `LICENSE*` file at the top level.
+
+Drafted: 2026-11-29

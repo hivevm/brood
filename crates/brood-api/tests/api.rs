@@ -26,6 +26,8 @@ struct Fake {
     helper: Arc<Mutex<(i64, String)>>,
     /// The `forwardPorts` every container's label records.
     ports: Arc<Mutex<Vec<u16>>>,
+    /// How many Exec Tunnels fail to open before one opens.
+    tunnel_failures: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl Fake {
@@ -108,6 +110,9 @@ impl Backend for Fake {
     async fn rootless(&self) -> Result<bool, CoreError> {
         Ok(false)
     }
+    async fn keep_id(&self) -> Result<bool, CoreError> {
+        Ok(false)
+    }
     async fn create_volume(&self, _: &str) -> Result<(), CoreError> {
         Ok(())
     }
@@ -139,6 +144,17 @@ impl Backend for Fake {
         _: Option<String>,
         _: Vec<String>,
     ) -> Result<Tunnel, CoreError> {
+        let failures = &self.tunnel_failures;
+        if failures
+            .try_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |n| n.checked_sub(1),
+            )
+            .is_ok()
+        {
+            return Err(CoreError::Engine("the exec failed".into()));
+        }
         let (client_end, server_end) = tokio::io::duplex(64 * 1024);
         let service = brood_server::BroodService::new(
             brood_proto_version(),
@@ -952,4 +968,82 @@ async fn serve_holds_a_running_workspaces_forwards_and_frees_them_when_it_stops(
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(forwards().await, serde_json::json!([]));
+}
+
+/// The `forwards` of the first Workspace that `served` lists.
+async fn forwards_of(served: &Served) -> serde_json::Value {
+    let (_, _, body) = served
+        .get("/api/v1/workspaces", &[("Authorization", &served.bearer())])
+        .await;
+    let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    list[0]["forwards"].clone()
+}
+
+/// A port of 127.0.0.1 that nothing listens on now.
+fn free_port() -> u16 {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    free.local_addr().unwrap().port()
+}
+
+/// Waits until `check` holds for the forwards, at most 20 seconds.
+async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let forwards = forwards_of(served).await;
+        if check(&forwards) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}: {forwards}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
+    //! Verifies: API-ports-forwarded-through-tunnel
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    let port = free_port();
+    *fake.ports.lock().unwrap() = vec![port];
+    fake.tunnel_failures
+        .store(1, std::sync::atomic::Ordering::SeqCst);
+    let served = Served::start(fake.clone()).await;
+    until(
+        &served,
+        |f| f[0]["port"] == port && f[0]["error"].as_str().unwrap_or("").contains("exec failed"),
+        "the failed tunnel was never shown",
+    )
+    .await;
+    until(
+        &served,
+        |f| *f == serde_json::json!([{ "port": port, "error": null }]),
+        "the tunnel was never tried again",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_serves_the_free_ports_and_shows_the_error_of_a_taken_one() {
+    //! Verifies: API-ports-forwarded-through-tunnel
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = taken.local_addr().unwrap().port();
+    let open = free_port();
+    *fake.ports.lock().unwrap() = vec![busy, open];
+    let served = Served::start(fake.clone()).await;
+    until(
+        &served,
+        |f| {
+            f[0]["port"] == busy
+                && f[0]["error"].is_string()
+                && *f.get(1).unwrap_or(&serde_json::Value::Null)
+                    == serde_json::json!({ "port": open, "error": null })
+        },
+        "the forwards never showed the taken and the open port",
+    )
+    .await;
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", open)).is_err(),
+        "the free port is not held"
+    );
+    drop(taken);
 }

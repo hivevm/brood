@@ -5,7 +5,7 @@
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands API-ports-forwarded-through-tunnel
-//! Verifies: ARC-remote-user-takes-host-ids
+//! Verifies: ARC-remote-user-takes-host-ids ARC-host-ids-under-every-engine Q-4
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -435,6 +435,103 @@ fn brood_starts_its_own_repository_with_its_tools_and_its_hooks_setting() {
         std::os::unix::fs::MetadataExt::uid(&written),
         std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&folder).unwrap())
     );
+}
+
+/// The image config of the Workspace `name`'s image, and of `base`: entrypoint, command, and
+/// environment of each.
+type ImageConfig = (Vec<String>, Vec<String>, Vec<String>);
+
+fn image_configs(name: &str, base: &str) -> (ImageConfig, ImageConfig) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let docker = Docker::connect_with_defaults().unwrap();
+        let label = format!("brood.workspace={name}");
+        let filters = std::collections::HashMap::from([("label", vec![label.as_str()])]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let container = docker.list_containers(Some(options)).await.unwrap()[0]
+            .id
+            .clone()
+            .unwrap();
+        let image = docker
+            .inspect_container(&container, None)
+            .await
+            .unwrap()
+            .config
+            .unwrap()
+            .image
+            .unwrap();
+        let config_of = |inspect: bollard::models::ImageInspect| {
+            let config = inspect.config.unwrap_or_default();
+            (
+                config.entrypoint.unwrap_or_default(),
+                config.cmd.unwrap_or_default(),
+                config.env.unwrap_or_default(),
+            )
+        };
+        (
+            config_of(docker.inspect_image(&image).await.unwrap()),
+            config_of(docker.inspect_image(base).await.unwrap()),
+        )
+    })
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_user() {
+    // Q-4's checklist, on whichever engine DOCKER_HOST names: the CI runs it on Docker, on
+    // rootful Podman, and on rootless Podman.
+    let scratch = Scratch::new("engine");
+    let name = format!("brood-it-engine-{}", std::process::id());
+    let base = "mcr.microsoft.com/devcontainers/base:debian";
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        &format!(
+            r#"{{
+                "image": "{base}",
+                "remoteUser": "vscode",
+                "containerEnv": {{ "BROOD_PROBE": "yes" }},
+                "features": {{ "ghcr.io/devcontainers/features/github-cli:1": {{}} }}
+            }}"#
+        ),
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up failed: {stderr}");
+    let (derived, original) = image_configs(&name, base);
+    eprintln!(
+        "checklist: derived entrypoint {:?} command {:?}",
+        derived.0, derived.1
+    );
+    assert_eq!(derived.0, original.0, "the entrypoint changed");
+    assert_eq!(derived.1, original.1, "the command changed");
+    // The base's environment holds at least its PATH, so the comparison decides something even
+    // where the base names no entrypoint and no command.
+    assert!(
+        !original.2.is_empty(),
+        "the base image names no environment"
+    );
+    for pair in &original.2 {
+        assert!(derived.2.contains(pair), "{pair} is lost: {:?}", derived.2);
+    }
+
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch.shell(&format!(
+        "cd /workspaces/{name} && touch written && echo \"[$BROOD_PROBE $(id -un)]\"; exit\n"
+    ));
+    assert!(shown.contains("[yes vscode]"), "{shown}");
+    let owner = std::os::unix::fs::MetadataExt::uid(
+        &std::fs::metadata(folder.join("written")).expect("the file in the folder"),
+    );
+    let host = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&folder).unwrap());
+    eprintln!("checklist: the written file's owner on the host is {owner}, the host user {host}");
+    assert_eq!(owner, host, "the file belongs to another user on the host");
 }
 
 /// Stops the container of the Workspace `name`.

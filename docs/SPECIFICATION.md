@@ -45,10 +45,10 @@ without changing how a team works.
 
 Brood reads `devcontainer.json` itself and starts the container through the Docker API, without
 Node.js and without another implementation of the Dev Container specification. It interprets a small
-subset first and refuses the rest by name; the subset grows with need. It places a small Brood
-Server into each Workspace and drives it over gRPC through an Exec Tunnel. The tunnel is proven
-first. Terminal, files, processes, agents, and the UI then grow on it, one tracer-bullet slice at a
-time.
+subset first, accepts by name the few properties an ADR lists as not acted on, and refuses the rest
+by name; the subset grows with need. It places a small Brood Server into each Workspace and
+drives it over gRPC through an Exec Tunnel. The tunnel is proven first. Terminal, files,
+processes, agents, and the UI then grow on it, one tracer-bullet slice at a time.
 
 ## Goals / Success Criteria
 
@@ -85,7 +85,8 @@ Only a normalization renumbers them
 12. **G-12** — When a user opens the UI, it shall show every Workspace and let the user switch
     between them and drive each as the CLI does.
 13. **G-13** — When a `devcontainer.json` uses a property Brood does not interpret, `brood up`
-    shall refuse to start it and name each such property.
+    shall refuse to start it and name each such property. A property an accepted ADR lists as
+    accepted and not acted on shall start, and `brood up` shall name it.
 
 ## Quality Goals
 
@@ -117,7 +118,8 @@ What this project explicitly does not try to do.
   editors a team already uses.
 - Kubernetes, for now: the backend is kept open for it, and nothing is built for it yet.
 - A complete implementation of the Dev Container specification: Brood interprets the subset its
-  Workspaces need, and refuses every property outside it by name (G-13).
+  Workspaces need, accepts by name the few an ADR lists as not acted on, and refuses every other
+  property by name (G-13).
 - A container runtime or orchestrator: Brood drives the engine a host already runs.
 
 ## Constraints
