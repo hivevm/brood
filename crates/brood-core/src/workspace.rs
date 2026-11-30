@@ -91,7 +91,7 @@ pub struct Plan {
     /// volume.
     pub host_folder: Option<PathBuf>,
     /// The host user's IDs, which the remote user takes where the source is bound from a host
-    /// folder (ARC-remote-user-takes-host-ids §1); `None` off Linux and for root.
+    /// folder (ARC-host-ids-under-every-engine §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
 }
 
@@ -1305,7 +1305,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_bind_under_a_rootful_engine_or_rootless_podman_takes_the_host_ids() {
-        // Verifies: ARC-remote-user-takes-host-ids ARC-host-ids-under-every-engine
+        // Verifies: ARC-host-ids-under-every-engine
         let ids = Some(crate::ids::HostIds {
             uid: 1001,
             gid: 1001,
