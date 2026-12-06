@@ -141,11 +141,19 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
    Brood Server runs on until the container stops.
 
 `brood restart-server [<name>]` names the running server and its Sessions, places the binary as
-above, and runs `brood-server stop` as the remote user. It sends `SIGTERM` to the process
-`server.pid` names, once its command line shows a `brood-server serve`. On `SIGTERM` the server
-sends `SIGHUP` to each Session's process group, `SIGKILL` to those still running after two
-seconds, and ends. Where the lock is still held after five seconds, `stop` hangs up the process
-groups of the server's children itself, as for a server of an older release, and sends `SIGKILL`.
+above, and runs `brood-server stop` as the remote user:
+
+1. `stop` names the children of the process `server.pid` names, where its command line shows a
+   `brood-server serve`.
+2. It connects to the socket and sends one byte, `0`, where a relay's connection starts with the
+   HTTP/2 preface. This needs no signal between two execs, which an engine such as Kiri refuses.
+3. On that byte, or on `SIGTERM`, the server sends `SIGHUP` to each Session's process group, and
+   `SIGKILL` to those still running after two seconds. Then it removes its socket and ends.
+4. Once the lock is free, `stop` hangs up the process groups of the children it named, which
+   catches the commands bound to a call.
+5. Where the lock is still held after five seconds, as with a server of an older release that
+   knows only signals, `stop` sends `SIGTERM`, and `SIGKILL` five seconds later.
+
 A server that does not answer is restarted all the same. The next tunnel starts the server of this
 `brood`.
 

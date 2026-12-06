@@ -96,3 +96,40 @@ async fn a_socket_left_by_a_killed_server_is_replaced() {
     let mut connection = connect(&dir).await;
     assert_eq!(connection.ping(1).await.expect("ping"), 1);
 }
+
+#[tokio::test]
+async fn stop_asks_on_the_socket_and_the_server_ends_with_its_sessions() {
+    //! Verifies: API-server-outlives-its-tunnel
+    let dir = user_dir("stop");
+    let service = service();
+    let sessions = service.sessions();
+    let server = tokio::spawn({
+        let dir = dir.clone();
+        async move { daemon::run(&dir, service).await }
+    });
+    let mut connection = connect(&dir).await;
+    let argv = ["sleep".to_string(), "300".to_string()];
+    let running = connection
+        .run_session(&argv, &[], "", false)
+        .await
+        .expect("a Session");
+    running.detach().await;
+    assert_eq!(sessions.len(), 1);
+
+    // No signal: the request goes on the socket, as under an engine that keeps execs apart.
+    let stopped = tokio::task::spawn_blocking({
+        let dir = dir.clone();
+        move || daemon::stop(&dir)
+    })
+    .await
+    .unwrap();
+    assert_eq!(stopped, Ok(true));
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .expect("the server ended")
+        .unwrap()
+        .expect("without an error");
+    let listed = sessions.list();
+    assert!(listed[0].exit.is_some(), "the Session runs on: {listed:?}");
+    assert!(!dir.join(SOCKET).exists(), "the socket stays");
+}
