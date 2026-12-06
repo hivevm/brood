@@ -22,11 +22,12 @@ explicit and reviewable.
 ## Overview
 
 Brood starts and drives many Dev Containers side by side, one per piece of work, from local
-folders or Git URLs. It is a Rust tool: the CLI `brood`, and later a UI. Into each container it
-places a small **Brood Server** and talks to it over gRPC through the standard streams of
-`docker exec`, so the container needs no open port and no access to the host's engine. Terminals,
-files, processes, Claude Code sessions, and the `nuc` checks run over that tunnel. Brood works with
-any Dev Container. It reads `devcontainer.json` itself, a subset that grows, and needs no Node.js.
+folders or Git URLs. It is a Rust tool: the CLI `brood`, and a web UI that `brood serve` offers.
+Into each container it places a small **Brood Server** and talks to it over gRPC through the
+standard streams of `docker exec`, so the container needs no open port and no access to the host's
+engine. Terminals, files, processes, and Claude Code sessions run over that tunnel. Brood works
+with any Dev Container. It reads `devcontainer.json` itself, a subset that grows, and needs no
+Node.js.
 
 It is for teams that build software with coding agents, above all NUC projects that work one
 ticket per container. The full problem statement and goals live in
@@ -210,7 +211,7 @@ $ brood serve
 brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 ```
 
-The plan of what follows lies under [`docs/plan/`](docs/plan/).
+Open work, when there is some, is planned under `docs/plan/`.
 
 ## Template
 
