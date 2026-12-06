@@ -64,7 +64,10 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 ```json
 [
   { "name": "brood", "source": "/home/me/src/brood", "state": "running", "container": "3f2a9c81d0e4…",
-    "forwards": [ { "port": 8000, "error": null } ] },
+    "forwards": [
+      { "port": 8000, "host_port": 8000, "label": "App", "protocol": "http", "found": false, "error": null },
+      { "port": 5173, "host_port": 5174, "label": null, "protocol": null, "found": true, "error": null }
+    ] },
   { "name": "hello", "source": "https://github.com/team/hello.git", "state": "exited", "container": "9be0…",
     "forwards": [] }
 ]
@@ -76,7 +79,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `source` | The local folder, or the Git URL of a clone in the volume `dc-projects`. |
 | `state` | The engine's state of its container: `running`, `exited`, `created`, `paused`, and so on. |
 | `container` | The id of its container. |
-| `forwards` | The ports of its `forwardPorts` that `brood serve` serves on `127.0.0.1` at the same port while it runs, each with `error` set where the port stays closed, such as a host port that is taken ([API-ports-forwarded-through-tunnel](adr/API-ports-forwarded-through-tunnel.md)). |
+| `forwards` | The ports `brood serve` forwards while it runs: those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-ports-found-and-forwarded](adr/API-ports-found-and-forwarded.md)). |
 
 Status `502` with an error says the container engine could not be reached.
 

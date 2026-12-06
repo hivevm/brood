@@ -317,6 +317,7 @@ mod tests {
                 remote_env: Vec::new(),
                 working_dir: String::new(),
                 forward_ports: Vec::new(),
+                ports_attributes: Default::default(),
             },
             ..Default::default()
         }

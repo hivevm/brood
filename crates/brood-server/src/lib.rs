@@ -6,7 +6,7 @@ use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
     ConnectInput, HelloReply, HelloRequest, KillSessionReply, KillSessionRequest, ListDirReply,
     ListDirRequest, ListSessionsReply, ListSessionsRequest, PingReply, PingRequest, ProcessInput,
-    ReadFileRequest, TerminalInput, WriteFileInput, WriteFileReply,
+    ReadFileRequest, TerminalInput, WatchPortsRequest, WriteFileInput, WriteFileReply,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
@@ -16,6 +16,7 @@ use tonic::{Request, Response, Status, Streaming};
 pub mod daemon;
 mod files;
 mod forward;
+mod ports;
 mod process;
 pub mod sessions;
 mod terminal;
@@ -177,6 +178,15 @@ impl Brood for BroodService {
         forward::connect_call(request.into_inner())
             .await
             .map(Response::new)
+    }
+
+    type WatchPortsStream = ports::WatchPortsStream;
+
+    async fn watch_ports(
+        &self,
+        _request: Request<WatchPortsRequest>,
+    ) -> Result<Response<Self::WatchPortsStream>, Status> {
+        Ok(Response::new(ports::watch(ports::PROC_NET, ports::EVERY)))
     }
 }
 

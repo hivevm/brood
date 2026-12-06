@@ -443,10 +443,16 @@ mod tests {
             "a second lock while the first holds"
         );
         drop(first);
-        assert!(
-            lock(&dir).unwrap().is_some(),
-            "the lock after the first let go"
-        );
+        // A child that another test forks holds a copy of the file until it executes its
+        // program, and the lock with it: the lock comes free within moments.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while lock(&dir).unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the lock after the first let go"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]

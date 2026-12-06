@@ -1,12 +1,12 @@
 //! Forwarded ports in one process: a host listener of the client, the call `Connect` over an
 //! in-memory duplex stream in place of the Exec Tunnel, and the Brood Server connecting to a
 //! local server. The test against a real container is in `crates/brood-cli/tests/workspaces.rs`.
-//! Verifies: API-ports-forwarded-through-tunnel
+//! Verifies: API-ports-found-and-forwarded
 
 use std::time::Duration;
 
 use brood_client::Connection;
-use brood_client::forward::{listen, serve};
+use brood_client::forward::{Auto, Ended, Notice, Rule, hold, listen, serve};
 use brood_server::{BroodService, Identity};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -95,8 +95,49 @@ async fn a_refused_port_is_named_and_a_taken_host_port_too() {
     assert!(error.contains(&format!("127.0.0.1:{port}")), "{error}");
 }
 
+/// The holder's notices, as a test reads them.
+fn notices() -> (
+    impl FnMut(Notice) + Send + 'static,
+    tokio::sync::mpsc::UnboundedReceiver<Notice>,
+) {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+    (
+        move |notice| {
+            let _ = sender.send(notice);
+        },
+        receiver,
+    )
+}
+
+/// The next notice that `wanted` takes, within five seconds.
+async fn next_notice(
+    notices: &mut tokio::sync::mpsc::UnboundedReceiver<Notice>,
+    wanted: impl Fn(&Notice) -> bool,
+) -> Notice {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let notice = notices.recv().await.expect("the holder runs");
+            if wanted(&notice) {
+                return notice;
+            }
+        }
+    })
+    .await
+    .expect("the notice came")
+}
+
+/// A port on this machine that nothing listens on: bound, then given up.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
 #[tokio::test(flavor = "multi_thread")]
-async fn the_holder_gives_a_result_per_port_and_closes_every_listener_when_the_tunnel_ends() {
+async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with_the_tunnel() {
+    //! Verifies: API-ports-found-and-forwarded G-20
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     let server = tokio::spawn(brood_server::serve(server_end, service));
@@ -104,47 +145,142 @@ async fn the_holder_gives_a_result_per_port_and_closes_every_listener_when_the_t
 
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let open = free.local_addr().unwrap().port();
-    drop(free);
-
-    let mut opened = brood_client::forward::open(&[busy, open]).await;
-    let results = opened.results().to_vec();
-    assert_eq!(results[0].0, busy);
+    let required = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy_required = required.local_addr().unwrap().port();
+    let open = free_port();
+    let rule = move |port: u16| Rule {
+        label: (port == open).then(|| "App".to_string()),
+        auto: Auto::Ignore,
+        require_local_port: port == busy_required,
+        protocol: (port == open).then(|| "https".to_string()),
+    };
+    let (report, mut notices) = notices();
+    let named = [open, busy, busy_required];
+    let holding = tokio::spawn(async move {
+        hold(
+            &connection,
+            &named,
+            rule,
+            Duration::from_millis(100),
+            report,
+        )
+        .await
+    });
+    let mut forwards = Vec::new();
+    for _ in 0..3 {
+        match next_notice(&mut notices, |n| matches!(n, Notice::Opened { .. })).await {
+            Notice::Opened { forward, notify } => {
+                assert!(notify, "a named port is told");
+                forwards.push(forward);
+            }
+            _ => unreachable!(),
+        }
+    }
+    let of = |port| forwards.iter().find(|f| f.port == port).unwrap().clone();
+    let opened = of(open);
+    assert_eq!(opened.host_port, Some(open));
+    assert_eq!(opened.label.as_deref(), Some("App"));
+    assert_eq!(opened.protocol.as_deref(), Some("https"));
+    assert!(!opened.found);
+    // A taken host port falls back to a free one above it.
+    let moved = of(busy);
+    assert!(moved.host_port.unwrap() > busy, "{moved:?}");
+    assert!(moved.error.is_none());
+    // requireLocalPort serves none, and names the port.
+    let refused = of(busy_required);
+    assert_eq!(refused.host_port, None);
+    let error = refused.error.unwrap();
     assert!(
-        results[0]
-            .1
-            .as_deref()
-            .unwrap_or("")
-            .contains(&busy.to_string()),
-        "{results:?}"
+        error.contains(&format!("127.0.0.1:{busy_required}")),
+        "{error}"
     );
-    assert_eq!(results[1], (open, None));
-    assert_eq!(opened.first_taken().map(|t| t.port), Some(busy));
+    assert!(error.contains("requireLocalPort"), "{error}");
     assert!(
         std::net::TcpListener::bind(("127.0.0.1", open)).is_err(),
         "the open port is not held"
     );
 
-    let holding = tokio::spawn(async move {
-        opened
-            .hold(&connection, Duration::from_millis(100), |_| {})
-            .await
-    });
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    // The tunnel ends, as when the Workspace stops: the ping fails and the listener closes.
+    // The tunnel ends, as when the Workspace stops: the ping fails and the listeners close.
     server.abort();
     let ended = tokio::time::timeout(Duration::from_secs(10), holding)
         .await
         .expect("the holder ended")
         .unwrap();
-    assert!(
-        matches!(ended, brood_client::forward::Ended::Stopped),
-        "{ended:?}"
-    );
+    assert!(matches!(ended, Ended::Stopped), "{ended:?}");
     assert!(
         std::net::TcpListener::bind(("127.0.0.1", open)).is_ok(),
         "the listener stayed open"
     );
-    drop(taken);
+    drop((taken, required));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_not() {
+    //! Verifies: API-ports-found-and-forwarded G-20
+    let connection = connection().await;
+    // Servers of the "Workspace": in this test, on this machine, so that the host port of each is
+    // taken and the holder serves the next free one.
+    let found = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = found.local_addr().unwrap().port();
+    let ignored = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let ignored_port = ignored.local_addr().unwrap().port();
+    let serving = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = found.accept().await.unwrap();
+            tokio::spawn(async move {
+                let mut received = Vec::new();
+                socket.read_to_end(&mut received).await.unwrap();
+                let _ = socket.write_all(&received.to_ascii_uppercase()).await;
+            });
+        }
+    });
+    // Only these two ports have rules that forward or ignore; every other port of this machine
+    // is ignored too.
+    let rule = move |p: u16| Rule {
+        label: (p == port).then(|| "found".to_string()),
+        auto: if p == port {
+            Auto::Notify
+        } else {
+            Auto::Ignore
+        },
+        ..Rule::default()
+    };
+    let (report, mut notices) = notices();
+    let holding = tokio::spawn(async move {
+        hold(&connection, &[], rule, Duration::from_millis(200), report).await
+    });
+
+    // Found and served within two seconds, with a notice.
+    let opened = next_notice(&mut notices, |n| {
+        matches!(n, Notice::Opened { forward, .. } if forward.port == port || forward.port == ignored_port)
+    })
+    .await;
+    let Notice::Opened { forward, notify } = opened else {
+        unreachable!()
+    };
+    assert_eq!(forward.port, port, "the ignored port was served");
+    assert!(notify && forward.found);
+    let host = forward.host_port.expect("served");
+    assert_ne!(host, port);
+    let mut socket = TcpStream::connect(("127.0.0.1", host)).await.unwrap();
+    socket.write_all(b"found\n").await.unwrap();
+    socket.shutdown().await.unwrap();
+    let mut answer = String::new();
+    tokio::time::timeout(Duration::from_secs(10), socket.read_to_string(&mut answer))
+        .await
+        .expect("the answer came through")
+        .unwrap();
+    assert_eq!(answer, "FOUND\n");
+
+    // It stops listening: its host port closes.
+    serving.abort();
+    let _ = serving.await;
+    let closed = next_notice(&mut notices, |n| matches!(n, Notice::Closed { .. })).await;
+    assert_eq!(closed, Notice::Closed { port });
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", host)).is_ok(),
+        "the host port stayed open"
+    );
+    holding.abort();
+    drop(ignored);
 }

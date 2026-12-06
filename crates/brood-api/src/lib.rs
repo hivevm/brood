@@ -20,7 +20,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size};
+use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size, forward};
 use brood_core::workspace::{self, Workspace};
 use brood_core::{Backend, open_tunnel};
 use serde::{Deserialize, Serialize};
@@ -119,7 +119,7 @@ struct Shared<B> {
     hosts: [String; 2],
     /// The name of this server's cookie.
     cookie: String,
-    /// The forwards `serve` holds, by Workspace (API-ports-forwarded-through-tunnel §6).
+    /// The forwards `serve` holds, by Workspace (API-ports-found-and-forwarded §8).
     forwards: std::sync::Mutex<std::collections::HashMap<String, Vec<ForwardView>>>,
 }
 
@@ -154,7 +154,7 @@ pub async fn serve<B: Backend + 'static>(
 }
 
 /// `router`, with the forwards of each running Workspace held while the runtime runs
-/// (API-ports-forwarded-through-tunnel §6).
+/// (API-ports-found-and-forwarded §8).
 pub fn router_holding_forwards<B: Backend + 'static>(
     listener: &TcpListener,
     backend: B,
@@ -329,12 +329,30 @@ pub struct WorkspaceView {
     pub forwards: Vec<ForwardView>,
 }
 
-/// A forwarded port as the API shows it: served on the host's `127.0.0.1` at `port`, or kept
-/// closed by `error`.
+/// A forwarded port as the API shows it: the port in the Workspace, served on the host's
+/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-ports-found-and-forwarded §8).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ForwardView {
     pub port: u16,
+    pub host_port: Option<u16>,
+    pub label: Option<String>,
+    pub protocol: Option<String>,
+    /// Whether a process in the Workspace opened it, rather than its Definition naming it.
+    pub found: bool,
     pub error: Option<String>,
+}
+
+impl From<forward::Forward> for ForwardView {
+    fn from(f: forward::Forward) -> Self {
+        Self {
+            port: f.port,
+            host_port: f.host_port,
+            label: f.label,
+            protocol: f.protocol,
+            found: f.found,
+            error: f.error,
+        }
+    }
 }
 
 impl From<Workspace> for WorkspaceView {
@@ -375,7 +393,7 @@ async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>
 }
 
 /// Holds the forwards of each running Workspace while `serve` runs, and closes a Workspace's once
-/// it stops (API-ports-forwarded-through-tunnel §6, §7).
+/// it stops (API-ports-found-and-forwarded §8, §7).
 async fn hold_forwards<B: Backend + 'static>(shared: Arc<Shared<B>>) {
     let mut held: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
         Default::default();
@@ -404,15 +422,12 @@ async fn hold_forwards<B: Backend + 'static>(shared: Arc<Shared<B>>) {
     }
 }
 
-/// Holds the forwards of one running Workspace until its Exec Tunnel ends.
+/// Holds the forwards of one running Workspace until its Exec Tunnel ends: the ports its
+/// Definition names, and those its processes open (API-ports-found-and-forwarded §5, §8).
 async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspace) {
     let Ok(info) = shared.backend.inspect(&w.container).await else {
         return;
     };
-    if info.forward_ports.is_empty() {
-        // Nothing to hold; the task stays, so that the Workspace is not asked again.
-        std::future::pending::<()>().await;
-    }
     let record = |views: Vec<ForwardView>| {
         shared
             .forwards
@@ -436,6 +451,10 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
                         .iter()
                         .map(|port| ForwardView {
                             port: *port,
+                            host_port: None,
+                            label: None,
+                            protocol: None,
+                            found: false,
                             error: Some(e.clone()),
                         })
                         .collect(),
@@ -444,22 +463,80 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
             }
         }
     };
-    // Each port opens or names its error; the open ones are served until the Exec Tunnel ends
-    // (§6, §7). The listeners close when `hold` returns.
-    let opened = brood_client::forward::open(&info.forward_ports).await;
-    record(
-        opened
-            .results()
-            .iter()
-            .map(|(port, error)| ForwardView {
-                port: *port,
-                error: error.clone(),
-            })
-            .collect(),
-    );
-    let failed = |e: String| eprintln!("brood serve: {e}");
-    let _ = opened.hold(&connection, POLL * 2, failed).await;
+    record(Vec::new());
+    let attributes = info.ports_attributes.clone();
+    let report = |notice: forward::Notice| {
+        let mut forwards = shared.forwards.lock().unwrap();
+        let views = forwards.entry(w.name.clone()).or_default();
+        match notice {
+            forward::Notice::Opened { forward, notify } => {
+                if notify {
+                    eprintln!("brood serve: {}: {}", w.name, describe(&forward));
+                }
+                views.retain(|v| v.port != forward.port);
+                views.push(forward.into());
+                views.sort_by_key(|v| v.port);
+            }
+            forward::Notice::Closed { port } => views.retain(|v| v.port != port),
+            forward::Notice::Failed(e) => eprintln!("brood serve: {}: {e}", w.name),
+        }
+    };
+    let rule = move |port| forward_rule(&attributes.of(port));
+    let _ = forward::hold(&connection, &info.forward_ports, rule, POLL * 2, report).await;
     shared.forwards.lock().unwrap().remove(&w.name);
+}
+
+/// The rule a holder forwards `port` by, from its attributes (API-ports-found-and-forwarded §5,
+/// §6, §7).
+pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
+    use brood_core::OnAutoForward;
+    forward::Rule {
+        label: attributes.label.clone(),
+        auto: match attributes.on_auto_forward {
+            OnAutoForward::Ignore => forward::Auto::Ignore,
+            OnAutoForward::Silent => forward::Auto::Silent,
+            OnAutoForward::Notify | OnAutoForward::OpenBrowser | OnAutoForward::OpenPreview => {
+                forward::Auto::Notify
+            }
+        },
+        require_local_port: attributes.require_local_port,
+        protocol: attributes.protocol.map(|p| p.name().to_string()),
+    }
+}
+
+/// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
+/// the error that keeps it closed (API-ports-found-and-forwarded §8).
+pub fn describe(forward: &forward::Forward) -> String {
+    let port = forward.port;
+    let mut about = Vec::new();
+    if let Some(label) = &forward.label {
+        about.push(label.clone());
+    }
+    if forward.found {
+        about.push("found".to_string());
+    }
+    let about = if about.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", about.join(", "))
+    };
+    match (forward.host_port, &forward.error) {
+        (Some(host), _) => {
+            let scheme = forward.protocol.as_deref().unwrap_or("http");
+            let moved = if host == port {
+                String::new()
+            } else {
+                format!("; {port} is taken on the host")
+            };
+            format!(
+                "forwarding {scheme}://127.0.0.1:{host} to port {port} in the Workspace{about}{moved}"
+            )
+        }
+        (None, error) => format!(
+            "port {port}{about} is not forwarded: {}",
+            error.as_deref().unwrap_or("no host port")
+        ),
+    }
 }
 
 /// `GET /api/v1/workspaces`: every Workspace, by name.

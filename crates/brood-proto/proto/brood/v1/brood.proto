@@ -37,11 +37,16 @@ service Brood {
   // bound to the call, and a dropped call sends it SIGHUP.
   rpc Run(stream ProcessInput) returns (stream ProcessOutput);
 
-  // A forwarded port (API-ports-forwarded-through-tunnel). The client sends `port` first and
+  // A forwarded port (API-ports-found-and-forwarded). The client sends `port` first and
   // once, then the bytes of the host's connection, and ends its stream when that connection stops
   // sending. The server connects inside the container, answers with the bytes of the server
   // there, and ends when that server closes. It listens on no port.
   rpc Connect(stream ConnectInput) returns (stream ConnectOutput);
+
+  // The ports processes in the container listen on, as they start and stop
+  // (API-ports-found-and-forwarded §3). The server reads them at most once a second; its first
+  // messages name each port that listens already.
+  rpc WatchPorts(WatchPortsRequest) returns (stream PortEvent);
 }
 
 message HelloRequest {
@@ -279,4 +284,19 @@ message ConnectInput {
 
 message ConnectOutput {
   bytes data = 1;
+}
+
+message WatchPortsRequest {}
+
+enum Transport {
+  TCP = 0;
+  UDP = 1;
+}
+
+// A port that started or stopped listening: a TCP port in the state LISTEN, or a UDP port bound,
+// on any address of the container.
+message PortEvent {
+  uint32 port = 1;
+  Transport transport = 2;
+  bool listening = 3;
 }

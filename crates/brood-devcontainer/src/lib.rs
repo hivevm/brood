@@ -7,6 +7,7 @@ mod feature;
 mod jsonc;
 mod lifecycle;
 mod mount;
+mod ports;
 mod vars;
 
 use std::collections::BTreeMap;
@@ -19,6 +20,7 @@ pub use feature::{
 };
 pub use lifecycle::{Command, Lifecycle};
 pub use mount::{Mount, MountKind};
+pub use ports::{OnAutoForward, PortAttributes, PortProtocol, PortsAttributes};
 use serde_json::{Map, Value};
 use vars::Variables;
 
@@ -40,6 +42,8 @@ pub const SUBSET: &[&str] = &[
     "postCreateCommand",
     "postStartCommand",
     "forwardPorts",
+    "portsAttributes",
+    "otherPortsAttributes",
 ];
 
 /// The properties Brood accepts and names as not acted on (§14).
@@ -78,8 +82,10 @@ pub struct Definition {
     pub lock: Option<Lock>,
     /// The lifecycle commands (SEC-lifecycle-and-host-commands).
     pub lifecycle: Lifecycle,
-    /// The ports served on the host's loopback (API-ports-forwarded-through-tunnel §1).
+    /// The ports served on the host's loopback (API-ports-found-and-forwarded §1).
     pub forward_ports: Vec<u16>,
+    /// How each port is forwarded (API-ports-found-and-forwarded §1).
+    pub ports_attributes: PortsAttributes,
     /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14).
     pub not_acted_on: Vec<String>,
 }
@@ -350,6 +356,7 @@ pub fn resolve_from(
             }
         }
     }
+    let ports_attributes = PortsAttributes::parse(&object)?;
     let lifecycle = Lifecycle {
         initialize: lifecycle::parse("initializeCommand", object.get("initializeCommand"), &sub)?,
         on_create: lifecycle::parse("onCreateCommand", object.get("onCreateCommand"), &sub)?,
@@ -377,6 +384,7 @@ pub fn resolve_from(
         lock: None,
         lifecycle,
         forward_ports,
+        ports_attributes,
         not_acted_on: NOT_ACTED_ON
             .iter()
             .filter(|p| object.contains_key(**p))

@@ -344,44 +344,50 @@ async fn serve(port: u16) -> Done {
     Ok(())
 }
 
-/// Holds the forwards of a Workspace in the foreground (API-ports-forwarded-through-tunnel §6).
+/// Holds the forwards of a Workspace in the foreground: the ports its Definition names, and those
+/// its processes open (API-ports-found-and-forwarded §5, §8).
 async fn forward(given: Option<&str>) -> Done {
+    use brood_client::forward::{self, Ended, Notice};
     let backend = DockerBackend::connect()?;
     // A Workspace's name first, as `brood forward [<name>]` takes it; otherwise a container.
     let container = match given {
         Some(name) => workspace::container_of(&backend, name).await?,
         None => target(&backend, None).await?,
     };
-    let ports = backend.inspect(&container).await?.forward_ports;
-    if ports.is_empty() {
-        return Err(
-            "the Workspace forwards no port: its definition lists none in forwardPorts".into(),
-        );
-    }
+    let info = backend.inspect(&container).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let connection = Connection::connect(tunnel).await?;
-    // Every port opens before any is served: a taken one ends the command, naming it (§5).
-    let mut opened = brood_client::forward::open(&ports).await;
-    if let Some(taken) = opened.first_taken() {
-        return Err(taken.into());
-    }
-    for port in &ports {
-        println!("forwarding http://127.0.0.1:{port} to port {port} in the Workspace");
-    }
-    println!("brood forward: stop with Ctrl-C");
-    let failed = |e: String| eprintln!("brood forward: {e}");
-    // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§7).
-    match opened
-        .hold(&connection, std::time::Duration::from_secs(2), failed)
-        .await
+    let attributes = info.ports_attributes.clone();
+    let rule = move |port| brood_api::forward_rule(&attributes.of(port));
+    let report = |notice: Notice| match notice {
+        Notice::Opened { forward, notify } => {
+            if forward.error.is_some() {
+                eprintln!("brood forward: {}", brood_api::describe(&forward));
+            } else if notify {
+                println!("{}", brood_api::describe(&forward));
+            }
+        }
+        Notice::Closed { port } => {
+            println!("port {port} no longer listens in the Workspace; its forward closed");
+        }
+        Notice::Failed(e) => eprintln!("brood forward: {e}"),
+    };
+    eprintln!("brood forward: forwarding the Workspace's ports as they open; stop with Ctrl-C");
+    // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§9).
+    match forward::hold(
+        &connection,
+        &info.forward_ports,
+        rule,
+        std::time::Duration::from_secs(2),
+        report,
+    )
+    .await
     {
-        brood_client::forward::Ended::Stopped => {
+        Ended::Stopped => {
             println!("brood forward: the Workspace stopped; its ports are closed");
             Ok(())
         }
-        brood_client::forward::Ended::Listener(e) => {
-            Err(format!("brood forward: a port stopped listening: {e}").into())
-        }
+        Ended::Listener(e) => Err(format!("brood forward: a port stopped listening: {e}").into()),
     }
 }
 

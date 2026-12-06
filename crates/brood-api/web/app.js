@@ -46,7 +46,7 @@ function render() {
         element("div", { className: "source", textContent: w.source }),
         ...(w.forwards ?? []).map((f) => element("div", {
           className: f.error ? "forward error" : "forward",
-          textContent: f.error ? `port ${f.port}: ${f.error}` : `127.0.0.1:${f.port} → port ${f.port}`,
+          textContent: forwardText(f),
         })),
       );
       button.setAttribute("aria-current", String(w.name === selected?.name));
@@ -376,6 +376,15 @@ async function endSession(workspace, info) {
 setInterval(() => {
   if (selected && current() === "sessions" && !document.hidden) loadSessions();
 }, 3000);
+
+// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
+// the error that keeps it closed (API-ports-found-and-forwarded §8).
+function forwardText(f) {
+  const about = [f.label, f.found ? "found" : null].filter(Boolean).join(", ");
+  const named = `port ${f.port}${about ? ` (${about})` : ""}`;
+  if (f.error) return `${named}: ${f.error}`;
+  return `${f.protocol ?? "http"}://127.0.0.1:${f.host_port} → ${named}`;
+}
 
 // Opens a Session to write to it, or watches it: a watcher sees the output and types nothing
 // (API-sessions-with-watchers §3).

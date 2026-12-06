@@ -1,0 +1,139 @@
+//! The ports processes in the container listen on, read from `/proc/net` and streamed as they
+//! start and stop (API-ports-found-and-forwarded §3). The server itself listens on no port.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use brood_proto::v1::{PortEvent, Transport};
+use tokio::sync::mpsc;
+use tonic::Status;
+
+/// Where the kernel lists the sockets of the container's network namespace.
+pub(crate) const PROC_NET: &str = "/proc/net";
+
+/// How often the lists are read: at most once a second (§3).
+pub(crate) const EVERY: Duration = Duration::from_secs(1);
+
+/// The stream of port events, as the generated service returns it.
+pub type WatchPortsStream = tokio_stream::wrappers::ReceiverStream<Result<PortEvent, Status>>;
+
+/// The state of a TCP socket that listens, and of a UDP socket that is bound and not connected,
+/// as `/proc/net` writes them (proc_net(5)).
+const TCP_LISTEN: &str = "0A";
+const UDP_UNCONNECTED: &str = "07";
+
+/// The ports of one table of `/proc/net` whose sockets are in `state`.
+fn ports(table: &str, state: &str) -> BTreeSet<u16> {
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let local = fields.nth(1)?;
+            let socket_state = fields.nth(1)?;
+            if socket_state != state {
+                return None;
+            }
+            let (_, port) = local.rsplit_once(':')?;
+            u16::from_str_radix(port, 16).ok().filter(|p| *p != 0)
+        })
+        .collect()
+}
+
+/// The ports that listen now, TCP and UDP, over IPv4 and IPv6. A table that cannot be read, as
+/// one of IPv6 in a kernel without it, lists none.
+fn listening(dir: &Path) -> BTreeSet<(i32, u16)> {
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+    let mut found = BTreeSet::new();
+    for (transport, names, state) in [
+        (Transport::Tcp, ["tcp", "tcp6"], TCP_LISTEN),
+        (Transport::Udp, ["udp", "udp6"], UDP_UNCONNECTED),
+    ] {
+        for name in names {
+            for port in ports(&read(name), state) {
+                found.insert((transport as i32, port));
+            }
+        }
+    }
+    found
+}
+
+/// Streams each port that starts or stops listening in the tables under `dir`, read every
+/// `every`, until the client drops the call. The first round names every port that listens.
+pub(crate) fn watch(dir: impl Into<PathBuf>, every: Duration) -> WatchPortsStream {
+    let dir = dir.into();
+    let (events, stream) = mpsc::channel(64);
+    tokio::spawn(async move {
+        let mut known = BTreeSet::new();
+        let mut tick = tokio::time::interval(every);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tick.tick().await;
+            let read = dir.clone();
+            let Ok(now) = tokio::task::spawn_blocking(move || listening(&read)).await else {
+                return;
+            };
+            let stopped = known.difference(&now).map(|p| (*p, false));
+            let started = now.difference(&known).map(|p| (*p, true));
+            let changes: Vec<_> = stopped.chain(started).collect();
+            for ((transport, port), listening) in changes {
+                let event = PortEvent {
+                    port: port.into(),
+                    transport,
+                    listening,
+                };
+                if events.send(Ok(event)).await.is_err() {
+                    return;
+                }
+            }
+            known = now;
+        }
+    });
+    WatchPortsStream::new(stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TCP: &str = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 1 1 0 100 0 0 10 0
+   1: 0100007F:A2B4 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1000        0 2 1 0 20 4 30 10 -1
+";
+    const TCP6: &str = "  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000000000000000000000000000:0BB8 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 3 1 0 100 0 0 10 0
+";
+    const UDP: &str = "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops
+  100: 00000000:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000  1000        0 4 2 0 0
+  101: 0100007F:C350 08080808:0035 01 00000000:00000000 00:00000000 00000000  1000        0 5 2 0 0
+";
+
+    #[test]
+    fn a_table_lists_the_ports_in_the_state_asked() {
+        assert_eq!(ports(TCP, TCP_LISTEN), BTreeSet::from([8080]));
+        assert_eq!(ports(TCP6, TCP_LISTEN), BTreeSet::from([3000]));
+        // A connected UDP socket is a client's, not a server's.
+        assert_eq!(ports(UDP, UDP_UNCONNECTED), BTreeSet::from([5353]));
+        assert!(ports("", TCP_LISTEN).is_empty());
+    }
+
+    #[test]
+    fn the_tables_of_a_folder_are_read_by_transport() {
+        let dir = std::env::temp_dir().join(format!("brood-proc-net-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tcp"), TCP).unwrap();
+        std::fs::write(dir.join("tcp6"), TCP6).unwrap();
+        std::fs::write(dir.join("udp"), UDP).unwrap();
+        let found = listening(&dir);
+        assert_eq!(
+            found,
+            BTreeSet::from([
+                (Transport::Tcp as i32, 3000),
+                (Transport::Tcp as i32, 8080),
+                (Transport::Udp as i32, 5353),
+            ])
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

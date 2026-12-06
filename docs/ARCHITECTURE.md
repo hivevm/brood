@@ -61,7 +61,9 @@ The seven crates and the edges allowed between them are
   started as one, with its kept output, the client attached, and its exit until a client
   confirms it ([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)). Its
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
-  module `forward` connects a forwarded port's call to a server inside the container. Built static
+  module `forward` connects a forwarded port's call to a server inside the container. Its module
+  `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
+  by the call `WatchPorts`. Built static
   for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
   engine.
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
@@ -84,8 +86,9 @@ The seven crates and the edges allowed between them are
   method per call. A streaming call returns a handle, such as the `Terminal` of
   `Connection::terminal` or the `Process` of `Connection::run_session`; `attach` and
   `attach_process` return them for a Session that runs, and `sessions` lists them. Its module
-  `forward` opens a Workspace's host ports, a result per port,
-  and holds them until the tunnel's ping fails, carrying each connection as a call `Connect`.
+  `forward` holds a Workspace's host ports: those its Definition names, and those `WatchPorts`
+  finds, each at the same host port or the next free one. It carries each connection as a call
+  `Connect`, and closes them all when the tunnel's ping fails.
   `brood forward` and `brood serve` both hold forwards through it. It knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
@@ -301,9 +304,9 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    which places the server, installs Claude Code, and runs the lifecycle commands. The
    endpoints for Claude Code and the files open a session per request and call
    `run_in_login_shell`, `list_dir`, and `read_file`.
-6. For each running Workspace whose label lists `forwardPorts`, a task holds the forwards
-   through the holder of `brood-client`, as `brood forward` does below. It serves the free ports,
-   and the list of the Workspaces shows each forward or its error. A tunnel that fails to open is
+6. For each running Workspace, a task holds the forwards through the holder of `brood-client`,
+   as `brood forward` does below, and the list of the Workspaces shows each forward, with its
+   host port, label, and protocol, or its error. A tunnel that fails to open is
    tried again.
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
@@ -313,17 +316,23 @@ Backend, which keeps the volume `dc-projects` and the derived images, and clears
 current Workspace where it names this one. The API's `DELETE` does the same with `force`.
 
 `brood forward [<name>]`
-([API-ports-forwarded-through-tunnel](adr/API-ports-forwarded-through-tunnel.md)):
+([API-ports-found-and-forwarded](adr/API-ports-found-and-forwarded.md)):
 
 1. `brood-core` takes the argument as a Workspace's name first, otherwise as a container; without an
-   argument, it takes the current Workspace's container, as the other commands do. It reads the
-   ports from the `forwardPorts` of the container's `devcontainer.metadata` label.
+   argument, it takes the current Workspace's container, as the other commands do. It reads
+   `forwardPorts`, `portsAttributes`, and `otherPortsAttributes` from the container's
+   `devcontainer.metadata` label; of several entries, a later one's attributes of a port win.
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
-   port. A taken port ends it, named, before any port is served.
-3. Each connection a host port accepts becomes a call `Connect`. The Brood Server connects to
+   port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
+   a taken port stays closed, named.
+3. It calls `WatchPorts`. The Brood Server reads `/proc/net/tcp` and `tcp6` once a second, and
+   sends each port that starts or stops listening. The holder serves a new port as in step 2,
+   unless its `onAutoForward` is `ignore`, and prints it unless that is `silent`. It closes the
+   host port of a found port that no longer listens.
+4. Each connection a host port accepts becomes a call `Connect`. The Brood Server connects to
    `127.0.0.1`, then `::1`, at the port inside the container, and pumps the bytes each way on
    plain threads. It listens on no port.
-4. A ping every two seconds tells when the tunnel ended with the Workspace; the listeners close
+5. A ping every two seconds tells when the tunnel ended with the Workspace; the listeners close
    then, or on Ctrl-C.
 
 The Workspaces live only as labels on their containers. Between two runs, state lives in these

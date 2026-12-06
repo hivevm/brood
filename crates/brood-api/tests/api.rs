@@ -103,6 +103,15 @@ impl Backend for Fake {
             architecture: "amd64".into(),
             working_dir: scratch().join("work").display().to_string(),
             forward_ports: self.ports.lock().unwrap().clone(),
+            // The test's own ports, and those of the tests beside it, listen on this machine,
+            // where the in-process server finds them: only the named ports are forwarded.
+            ports_attributes: brood_core::PortsAttributes {
+                entries: Vec::new(),
+                other: Some(brood_core::PortAttributes {
+                    on_auto_forward: brood_core::OnAutoForward::Ignore,
+                    ..Default::default()
+                }),
+            },
             ..Default::default()
         })
     }
@@ -742,7 +751,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     std::fs::create_dir_all(refused.join(".devcontainer")).unwrap();
     std::fs::write(
         refused.join(".devcontainer/devcontainer.json"),
-        r#"{ "image": "debian", "portsAttributes": {} }"#,
+        r#"{ "image": "debian", "appPort": [] }"#,
     )
     .unwrap();
     let mut socket = served.socket("/api/v1/start").await.unwrap();
@@ -753,10 +762,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
         .unwrap();
     let message = next_text(&mut socket).await;
     assert!(
-        message["error"]
-            .as_str()
-            .unwrap()
-            .contains("portsAttributes"),
+        message["error"].as_str().unwrap().contains("appPort"),
         "{message}"
     );
     assert_eq!(fake.containers.lock().unwrap().len(), 1);
@@ -1022,7 +1028,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_holds_a_running_workspaces_forwards_and_frees_them_when_it_stops() {
-    //! Verifies: API-ports-forwarded-through-tunnel
+    //! Verifies: API-ports-found-and-forwarded
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
@@ -1037,7 +1043,7 @@ async fn serve_holds_a_running_workspaces_forwards_and_frees_them_when_it_stops(
         list[0]["forwards"].clone()
     };
     let deadline = Instant::now() + Duration::from_secs(15);
-    while forwards().await != serde_json::json!([{ "port": port, "error": null }]) {
+    while forwards().await != serde_json::json!([served_at(port)]) {
         assert!(
             Instant::now() < deadline,
             "the forward never opened: {}",
@@ -1069,6 +1075,14 @@ async fn forwards_of(served: &Served) -> serde_json::Value {
     list[0]["forwards"].clone()
 }
 
+/// A named port as the list shows it, served at the same port.
+fn served_at(port: u16) -> serde_json::Value {
+    serde_json::json!({
+        "port": port, "host_port": port, "label": null, "protocol": null, "found": false,
+        "error": null
+    })
+}
+
 /// A port of 127.0.0.1 that nothing listens on now.
 fn free_port() -> u16 {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1090,7 +1104,7 @@ async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
-    //! Verifies: API-ports-forwarded-through-tunnel
+    //! Verifies: API-ports-found-and-forwarded
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -1105,15 +1119,15 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
     .await;
     until(
         &served,
-        |f| *f == serde_json::json!([{ "port": port, "error": null }]),
+        |f| *f == serde_json::json!([served_at(port)]),
         "the tunnel was never tried again",
     )
     .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn serve_serves_the_free_ports_and_shows_the_error_of_a_taken_one() {
-    //! Verifies: API-ports-forwarded-through-tunnel
+async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
+    //! Verifies: API-ports-found-and-forwarded G-20
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -1123,12 +1137,19 @@ async fn serve_serves_the_free_ports_and_shows_the_error_of_a_taken_one() {
     until(
         &served,
         |f| {
-            f[0]["port"] == busy
-                && f[0]["error"].is_string()
-                && *f.get(1).unwrap_or(&serde_json::Value::Null)
-                    == serde_json::json!({ "port": open, "error": null })
+            let of = |port: u16| {
+                f.as_array()
+                    .and_then(|list| list.iter().find(|v| v["port"] == port))
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            of(busy)["host_port"]
+                .as_u64()
+                .is_some_and(|h| h > u64::from(busy))
+                && of(busy)["error"].is_null()
+                && of(open) == served_at(open)
         },
-        "the forwards never showed the taken and the open port",
+        "the forwards never showed the moved and the open port",
     )
     .await;
     assert!(

@@ -100,9 +100,9 @@ directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
 as a Workspace with the Brood Server placed. It understands `name`, `image`, `workspaceFolder`,
 `workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, `mounts`,
 `features`, `overrideFeatureInstallOrder`, `initializeCommand`, `onCreateCommand`,
-`postCreateCommand`, `postStartCommand`, and `forwardPorts`. It accepts `shutdownAction` and
-`hostRequirements` and names them as not acted on. It refuses a definition with any other
-property, such as `portsAttributes`, by name.
+`postCreateCommand`, `postStartCommand`, `forwardPorts`, `portsAttributes`, and
+`otherPortsAttributes`. It accepts `shutdownAction` and `hostRequirements` and names them as not
+acted on. It refuses a definition with any other property, such as `appPort`, by name.
 
 - `features` names Features from an OCI registry with their options, such as
   `ghcr.io/devcontainers/features/github-cli:1`. Brood installs them and their dependencies in
@@ -116,7 +116,11 @@ property, such as `portsAttributes`, by name.
   in the derived image, so that it writes into the bound folder and git takes the repository as
   its own.
 - `brood forward [<name>]` serves the `forwardPorts` on the host's `127.0.0.1` at the same ports,
-  until it is stopped or the Workspace stops. `brood serve` does so for every running Workspace.
+  until it is stopped or the Workspace stops. It serves a port a process in the Workspace starts
+  to listen on too, within a second or two, and closes it when it stops. A host port that is
+  taken falls back to the next free one, unless `requireLocalPort` is set. `portsAttributes`
+  gives a port a `label` and a `protocol`, or `onAutoForward: ignore` keeps it closed and
+  `silent` serves it unannounced. `brood serve` does so for every running Workspace.
 
 The Workspace is named after the folder and lies at `/workspaces/<name>`. `brood ls` lists the
 Workspaces, and `brood use <name>` makes one current:
