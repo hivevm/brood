@@ -125,18 +125,32 @@ pub(crate) fn signals(numbers: &[i32]) -> Result<mpsc::Receiver<i32>> {
     Ok(receiver)
 }
 
+/// Where the output of a process Session goes: its standard output and error, and brood's own
+/// lines.
+pub(crate) struct Outputs<O, E, N> {
+    pub(crate) output: O,
+    pub(crate) errors: E,
+    pub(crate) notes: N,
+}
+
+/// The local side of a terminal Session: what is typed, where the terminal's output goes, a guard
+/// of the local terminal's mode, and brood's own lines.
+pub(crate) struct Local<I, O, G, N> {
+    pub(crate) input: I,
+    pub(crate) output: O,
+    pub(crate) guard: G,
+    pub(crate) notes: N,
+}
+
 /// Joins a process Session to brood's streams until it ends, another client takes it over, or
 /// brood leaves it. `SIGINT` goes to the command; another signal and a lost tunnel leave. `input`
 /// goes to the command where given, and its end closes the command's input where `close` asks
 /// for it: an attach leaves the input open, for the next client.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn drive_process<I, O, E, N>(
     mut process: Process,
     input: Option<I>,
     close: bool,
-    mut output: O,
-    mut errors: E,
-    mut notes: N,
+    outputs: Outputs<O, E, N>,
     mut signals: mpsc::Receiver<i32>,
 ) -> Result<i32>
 where
@@ -145,6 +159,11 @@ where
     E: AsyncWrite + Unpin,
     N: std::io::Write,
 {
+    let Outputs {
+        mut output,
+        mut errors,
+        mut notes,
+    } = outputs;
     let id = process.id().unwrap_or_default();
     let control = process.control();
     tokio::spawn(async move {
@@ -231,21 +250,23 @@ async fn reader_gone(process: &mut Process) -> i32 {
 /// terminal. The end of `input` leaves the Session attached until it ends. `guard` drops before
 /// brood writes its own lines to `notes`, so that a guard of the local terminal's raw mode gives
 /// the lines their line ends back.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn drive_terminal<I, O, G, N>(
     mut terminal: Terminal,
-    mut input: I,
-    mut output: O,
+    local: Local<I, O, G, N>,
     mut signals: mpsc::Receiver<i32>,
     mut resizes: mpsc::Receiver<Size>,
-    guard: G,
-    mut notes: N,
 ) -> Result<i32>
 where
     I: AsyncRead + Unpin + Send + 'static,
     O: AsyncWrite + Unpin,
     N: std::io::Write,
 {
+    let Local {
+        mut input,
+        mut output,
+        guard,
+        mut notes,
+    } = local;
     let id = terminal.id();
     // A channel, not a oneshot: the loop below polls it again after its sender is gone.
     let (detach, mut detached) = mpsc::channel::<()>(1);
@@ -419,9 +440,11 @@ mod tests {
             process,
             Some(&b"typed\n"[..]),
             true,
-            &mut out,
-            &mut err,
-            &mut notes,
+            Outputs {
+                output: &mut out,
+                errors: &mut err,
+                notes: &mut notes,
+            },
             signals,
         )
         .await
@@ -449,9 +472,11 @@ mod tests {
                 process,
                 None::<&[u8]>,
                 true,
-                output,
-                tokio::io::sink(),
-                Vec::new(),
+                Outputs {
+                    output,
+                    errors: tokio::io::sink(),
+                    notes: Vec::new(),
+                },
                 signals,
             )
             .await
@@ -481,9 +506,11 @@ mod tests {
             process,
             None::<&[u8]>,
             true,
-            tokio::io::sink(),
-            tokio::io::sink(),
-            &mut notes,
+            Outputs {
+                output: tokio::io::sink(),
+                errors: tokio::io::sink(),
+                notes: &mut notes,
+            },
             signals,
         )
         .await
@@ -505,7 +532,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_takeover_leaves_with_1_and_sends_no_detach() {
+    async fn a_takeover_leaves_with_1_and_says_so() {
         let server = server();
         let (mut first, _served) = connect_to(&server).await;
         let process = first
@@ -520,9 +547,11 @@ mod tests {
                 process,
                 None::<&[u8]>,
                 false,
-                tokio::io::sink(),
-                tokio::io::sink(),
-                &mut notes,
+                Outputs {
+                    output: tokio::io::sink(),
+                    errors: tokio::io::sink(),
+                    notes: &mut notes,
+                },
                 signals,
             )
             .await
@@ -540,7 +569,8 @@ mod tests {
                  {id}` attaches to it again\n"
             )
         );
-        // The second client holds the Session still: the first sent no detach.
+        // The second client holds the Session. A detach of the first could not be seen here: the
+        // server ignores a detach from a client no longer attached.
         until(&mut second, id, |s| s.attached).await;
         end(server).await;
     }
@@ -561,9 +591,11 @@ mod tests {
             process,
             None::<&[u8]>,
             true,
-            tokio::io::sink(),
-            tokio::io::sink(),
-            &mut notes,
+            Outputs {
+                output: tokio::io::sink(),
+                errors: tokio::io::sink(),
+                notes: &mut notes,
+            },
             signals,
         )
         .await
@@ -590,12 +622,14 @@ mod tests {
         let (_resize, resizes) = quiet();
         let status = drive_terminal(
             terminal,
-            &b""[..],
-            tokio::io::sink(),
+            Local {
+                input: &b""[..],
+                output: tokio::io::sink(),
+                guard: (),
+                notes: Vec::new(),
+            },
             signals,
             resizes,
-            (),
-            Vec::new(),
         )
         .await
         .unwrap();
@@ -614,36 +648,59 @@ mod tests {
         let id = terminal.id();
         let (_signal, signals) = quiet();
         let (_resize, resizes) = quiet();
-        // The guard drops before brood's own lines, as the raw mode of a local terminal does.
-        let (dropped, mut guard_gone) = mpsc::channel::<()>(1);
-        struct Guard(mpsc::Sender<()>);
+        // The guard drops before brood's own lines, as the raw mode of a local terminal must: it
+        // records how much of the lines was written when it dropped.
+        let notes = Notes::default();
+        let written_at_drop = Arc::new(std::sync::Mutex::new(None));
+        struct Guard(Notes, Arc<std::sync::Mutex<Option<usize>>>);
         impl Drop for Guard {
             fn drop(&mut self) {
-                let _ = self.0.try_send(());
+                *self.1.lock().unwrap() = Some(self.0.0.lock().unwrap().len());
             }
         }
-        let mut notes = Vec::new();
+        let guard = Guard(notes.clone(), Arc::clone(&written_at_drop));
         let status = drive_terminal(
             terminal,
-            &b"typed\n\x10\x11"[..],
-            tokio::io::sink(),
+            Local {
+                input: &b"typed\n\x10\x11"[..],
+                output: tokio::io::sink(),
+                guard,
+                notes: notes.clone(),
+            },
             signals,
             resizes,
-            Guard(dropped),
-            &mut notes,
         )
         .await
         .unwrap();
         assert_eq!(status, 0);
-        assert!(guard_gone.try_recv().is_ok(), "the guard stayed");
         assert_eq!(
-            String::from_utf8_lossy(&notes),
+            *written_at_drop.lock().unwrap(),
+            Some(0),
+            "the guard dropped after brood wrote its lines, or never"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&notes.0.lock().unwrap()),
             format!("\ndetached from Session {id}; `brood attach {id}` attaches to it again\n")
         );
         until(&mut connection, id, |s| {
             s.exit.map(|e| e.as_shell_status()) == Some(5)
         })
         .await;
+    }
+
+    /// brood's own lines, shared, so that a guard can see how much of them was written.
+    #[derive(Clone, Default)]
+    struct Notes(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Notes {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 
     #[test]

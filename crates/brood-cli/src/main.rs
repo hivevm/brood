@@ -562,9 +562,11 @@ async fn drive_command(
         process,
         input.then(tokio::io::stdin),
         close,
-        tokio::io::stdout(),
-        tokio::io::stderr(),
-        std::io::stderr(),
+        session::Outputs {
+            output: tokio::io::stdout(),
+            errors: tokio::io::stderr(),
+            notes: std::io::stderr(),
+        },
         signals,
     )
     .await
@@ -644,12 +646,14 @@ async fn terminal(
     });
     session::drive_terminal(
         terminal,
-        tokio::io::stdin(),
-        tokio::io::stdout(),
+        session::Local {
+            input: tokio::io::stdin(),
+            output: tokio::io::stdout(),
+            guard: RawMode::enter(),
+            notes: std::io::stderr(),
+        },
         signals,
         resizes,
-        RawMode::enter(),
-        std::io::stderr(),
     )
     .await
 }
