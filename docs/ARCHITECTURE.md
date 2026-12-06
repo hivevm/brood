@@ -57,6 +57,9 @@ The seven crates and the edges allowed between them are
   socket and serves each connection, `relay` joins its standard streams to that socket, `stop`
   ends the running server, and no argument serves the standard streams. Its module `daemon`
   makes and checks the socket's directory and holds the lock that keeps one server per user. Its
+  module `sessions` holds the Sessions every connection shares: each terminal and each command
+  started as one, with its kept output, the client attached, and its exit until a client
+  confirms it ([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)). Its
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
   module `forward` connects a forwarded port's call to a server inside the container. Built static
   for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
@@ -72,13 +75,16 @@ The seven crates and the edges allowed between them are
   and `restart_server`, which ends it
   ([SEC-server-placed-by-digest](adr/SEC-server-placed-by-digest.md),
   [OPS-server-binaries-beside-brood](adr/OPS-server-binaries-beside-brood.md)). Its module
-  `workspace` names Workspaces, starts each from its Definition, and finds them by their labels
+  `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
+  removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). It speaks no gRPC.
 - **brood-client** — `Connection`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
-  `Connection::terminal`. Its module `forward` opens a Workspace's host ports, a result per port,
+  `Connection::terminal` or the `Process` of `Connection::run_session`; `attach` and
+  `attach_process` return them for a Session that runs, and `sessions` lists them. Its module
+  `forward` opens a Workspace's host ports, a result per port,
   and holds them until the tunnel's ping fails, carrying each connection as a call `Connect`.
   `brood forward` and `brood serve` both hold forwards through it. It knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
@@ -95,7 +101,9 @@ The seven crates and the edges allowed between them are
   `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
   `brood-cli`. A new call takes the same four steps.
 - **The test pattern** — `crates/brood-client/tests/handshake.rs`: the client and the server's
-  service in one process, joined by `tokio::io::duplex` in place of the Exec Tunnel. What
+  service in one process, joined by `tokio::io::duplex` in place of the Exec Tunnel. Where a test
+  needs several tunnels to one server, as for Sessions, it shares one service through
+  `serve_shared`, as `crates/brood-client/tests/sessions.rs` does. What
   crosses a real engine is an `#[ignore]` test, such as `exec_tunnel.rs` or `workspaces.rs` under
   `crates/brood-cli/tests/`, or `engine.rs` under `crates/brood-api/tests/`. It runs through
   `scripts/check-integration.sh` wherever `docker info` answers; the Dev Container has no engine
