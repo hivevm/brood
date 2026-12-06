@@ -30,7 +30,7 @@ async fn connect(server: &Arc<BroodService>) -> Connection {
     Connection::connect(client_end).await.expect("handshake")
 }
 
-/// A shell that runs `script` in place of an interactive session.
+/// A shell that runs `script` in place of an interactive shell.
 async fn running(connection: &mut Connection, script: &str) -> Terminal {
     let command = ["sh".to_string(), "-c".to_string(), script.to_string()];
     connection
@@ -188,6 +188,8 @@ async fn an_attach_sets_its_size_and_the_program_redraws_on_sigwinch() {
         .await
         .expect("attach");
     read_until(&mut terminal, "33 111").await;
+    // Every redraw of this attach lands in the kept output before the next attach.
+    tokio::time::sleep(Duration::from_millis(400)).await;
     drop(terminal);
 
     // The same size again: the kernel signals no change, so the redraw is the server's own.

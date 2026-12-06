@@ -28,7 +28,7 @@ impl Drop for Server {
 async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
     let mut command = Command::new(env!("CARGO_BIN_EXE_brood-server"));
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
-    // A session leader without a controlling terminal, as runc starts every exec: a terminal
+    // A connection leader without a controlling terminal, as runc starts every exec: a terminal
     // the server opens must then not become its own.
     // SAFETY: setsid is async-signal-safe and allocates nothing.
     unsafe {
@@ -44,17 +44,17 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
     let stdin = tokio::fs::File::from_std(File::from(std::os::fd::OwnedFd::from(
         server.0.stdin.take().unwrap(),
     )));
-    let mut session = Connection::connect(tokio::io::join(stdout, stdin))
+    let mut connection = Connection::connect(tokio::io::join(stdout, stdin))
         .await
         .expect("handshake");
     assert_eq!(
-        session.hello().protocol_version,
+        connection.hello().protocol_version,
         brood_proto::PROTOCOL_VERSION
     );
-    assert_eq!(session.ping(7).await.expect("ping"), 7);
+    assert_eq!(connection.ping(7).await.expect("ping"), 7);
 
     // A terminal, whose output a thread of the server sends through the runtime.
-    let mut terminal = session
+    let mut terminal = connection
         .terminal("", Size { rows: 24, cols: 80 })
         .await
         .expect("terminal");
@@ -82,7 +82,7 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
     assert!(sockets.is_empty(), "the server holds sockets: {sockets:?}");
 
     drop(terminal);
-    drop(session);
+    drop(connection);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(status) = server.0.try_wait().expect("wait") {

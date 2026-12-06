@@ -563,11 +563,6 @@ async fn terminal(
 
     // Registered first, so that no resize between here and the open terminal is lost.
     let mut resized = signal(SignalKind::window_change())?;
-    // Any end of brood but the shell's own detaches; these say so first.
-    let mut terminated = signal(SignalKind::terminate())?;
-    let mut hung_up = signal(SignalKind::hangup())?;
-    let mut interrupted = signal(SignalKind::interrupt())?;
-    let mut quit = signal(SignalKind::quit())?;
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
@@ -582,6 +577,12 @@ async fn terminal(
         Attach::Session(id) => connection.attach(id, local_size()).await?,
     };
     let id = terminal.id();
+    // Any end of brood but the shell's own detaches, once a Session runs; before, a signal ends
+    // brood as it would end any program.
+    let mut terminated = signal(SignalKind::terminate())?;
+    let mut hung_up = signal(SignalKind::hangup())?;
+    let mut interrupted = signal(SignalKind::interrupt())?;
+    let mut quit = signal(SignalKind::quit())?;
     let _raw = RawMode::enter();
 
     let (detach, mut detached) = tokio::sync::oneshot::channel::<()>();
