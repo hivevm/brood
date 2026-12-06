@@ -87,8 +87,10 @@ pub(crate) async fn run(
                         session.detach_on_request(token).await;
                         break;
                     }
+                    // The call ends with the receipt, which tells the client it arrived.
                     Ok(Some(ProcessInput { input: Some(Input::ExitReceived(true)) })) => {
                         session.exit_received(token, &sessions);
+                        break;
                     }
                     Ok(Some(_)) => {}
                     // The client sends no more; it stays attached while it reads.

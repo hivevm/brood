@@ -519,7 +519,7 @@ impl Process {
                 Some(ProcessOut::Stderr(data)) => return Ok(Some(ProcessEvent::Stderr(data))),
                 Some(ProcessOut::Exit(exit)) => {
                     if self.id.is_some() {
-                        let _ = self.control.send(ProcessIn::ExitReceived(true)).await;
+                        self.confirm_exit().await;
                     }
                     return Ok(Some(ProcessEvent::Exit(ExitStatus {
                         code: exit.code,
@@ -529,6 +529,22 @@ impl Process {
                 Some(ProcessOut::TakenOver(_)) => return Ok(Some(ProcessEvent::TakenOver)),
                 Some(ProcessOut::Session(_) | ProcessOut::Detached(_)) | None => continue,
             }
+        }
+    }
+
+    /// Tells the server the exit arrived, and waits up to two seconds for it to end the call,
+    /// which says the receipt went in: a connection dropped at once could lose it (§6).
+    async fn confirm_exit(&mut self) {
+        if self
+            .control
+            .send(ProcessIn::ExitReceived(true))
+            .await
+            .is_ok()
+        {
+            let _ = tokio::time::timeout(DETACH_WAIT, async {
+                while let Ok(Some(_)) = self.output.message().await {}
+            })
+            .await;
         }
     }
 
@@ -679,7 +695,13 @@ impl Terminal {
             match message.output {
                 Some(Output::Data(data)) => return Ok(Some(Event::Output(data))),
                 Some(Output::Exit(exit)) => {
-                    let _ = self.keys.send(Input::ExitReceived(true)).await;
+                    // The receipt goes in before the call ends, as for a process (§6).
+                    if self.keys.send(Input::ExitReceived(true)).await.is_ok() {
+                        let _ = tokio::time::timeout(DETACH_WAIT, async {
+                            while let Ok(Some(_)) = self.output.message().await {}
+                        })
+                        .await;
+                    }
                     return Ok(Some(Event::Exit(ExitStatus {
                         code: exit.code,
                         signal: exit.signal,

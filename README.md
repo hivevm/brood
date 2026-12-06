@@ -238,8 +238,9 @@ Arguments after `--` go to Claude Code. `brood` starts it through the user's log
 
 `brood serve` starts the web UI on `127.0.0.1` and prints its URL with a one-time token. It lists
 every Workspace with its state, kept live, and starts new ones from a folder or a Git URL. For
-the one selected it opens a terminal, runs Claude Code interactively or with a prompt, and shows
-its files read-only. The UI uses
+the one selected it opens a terminal, runs Claude Code interactively or with a prompt, shows
+its files read-only, and lists its Sessions to open again. A page opened anew finds the shell it
+left. The UI uses
 only the local API of `brood serve`, which any other client can use too, as
 [`docs/API.md`](docs/API.md) describes:
 

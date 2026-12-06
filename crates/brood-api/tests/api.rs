@@ -28,6 +28,8 @@ struct Fake {
     ports: Arc<Mutex<Vec<u16>>>,
     /// How many Exec Tunnels fail to open before one opens.
     tunnel_failures: Arc<std::sync::atomic::AtomicU32>,
+    /// The one Brood Server every tunnel reaches, with its Sessions, made by the first tunnel.
+    server: Arc<std::sync::OnceLock<Arc<brood_server::BroodService>>>,
 }
 
 impl Fake {
@@ -163,11 +165,13 @@ impl Backend for Fake {
         tokio::io::AsyncWriteExt::write_all(&mut server_end, &[1])
             .await
             .map_err(CoreError::Io)?;
-        let service = brood_server::BroodService::new(
-            brood_proto_version(),
-            brood_server::Identity::of_this_process(),
-        );
-        tokio::spawn(brood_server::serve(server_end, service));
+        let service = self.server.get_or_init(|| {
+            Arc::new(brood_server::BroodService::new(
+                brood_proto_version(),
+                brood_server::Identity::of_this_process(),
+            ))
+        });
+        tokio::spawn(brood_server::serve_shared(server_end, Arc::clone(service)));
         Ok(Box::pin(client_end))
     }
     /// The start of the Brood Server, which `exec` stands in for.
@@ -929,10 +933,25 @@ async fn next_message(socket: &mut Socket) -> Message {
         .expect("a message")
 }
 
+/// Whether a text message is the Session id a terminal names first.
+fn names_the_session(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| {
+            v.as_object()
+                .map(|o| o.len() == 1 && o.contains_key("session"))
+        })
+        .unwrap_or(false)
+}
+
+/// The next text message, past the Session id a terminal names first.
 async fn next_text(socket: &mut Socket) -> serde_json::Value {
-    match next_message(socket).await {
-        Message::Text(text) => serde_json::from_str(&text).unwrap(),
-        other => panic!("expected text, got {other:?}"),
+    loop {
+        match next_message(socket).await {
+            Message::Text(text) if names_the_session(&text) => continue,
+            Message::Text(text) => return serde_json::from_str(&text).unwrap(),
+            other => panic!("expected text, got {other:?}"),
+        }
     }
 }
 
@@ -942,6 +961,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
     while !seen.contains(needle) {
         match next_message(socket).await {
             Message::Binary(data) => seen.push_str(&String::from_utf8_lossy(&data)),
+            Message::Text(text) if names_the_session(&text) => {}
             Message::Text(text) => panic!("{text} before {needle:?}; seen {seen:?}"),
             other => panic!("{other:?} before {needle:?}; seen {seen:?}"),
         }
@@ -1065,4 +1085,100 @@ async fn serve_serves_the_free_ports_and_shows_the_error_of_a_taken_one() {
         "the free port is not held"
     );
     drop(taken);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output() {
+    //! Verifies: API-sessions-outlive-their-client G-12 G-15
+    let served = Served::start(Fake::with(TWO)).await;
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal")
+        .await
+        .unwrap();
+    let id = match next_message(&mut socket).await {
+        Message::Text(text) => serde_json::from_str::<serde_json::Value>(&text).unwrap()["session"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("no Session id first: {text}")),
+        other => panic!("expected the Session id first, got {other:?}"),
+    };
+    socket
+        .send(Message::Binary(
+            b"echo mark''ed; echo \"pid=[$$]\"\n".to_vec().into(),
+        ))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "]\r\n").await;
+    let pid: i32 = seen
+        .split("pid=[")
+        .filter_map(|rest| rest.split(']').next()?.parse().ok())
+        .next()
+        .unwrap_or_else(|| panic!("no pid in {seen:?}"));
+    socket.close(None).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let (status, _, body) = served
+        .get(
+            "/api/v1/workspaces/alpha/sessions",
+            &[("Authorization", &served.bearer())],
+        )
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let listed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let row = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .unwrap_or_else(|| panic!("no Session {id} in {listed}"));
+    assert_eq!(row["kind"], "terminal");
+    assert_eq!(row["attached"], false);
+    assert!(row["exit"].is_null(), "{row}");
+
+    let mut again = served
+        .socket(&format!("/api/v1/workspaces/alpha/terminal?session={id}"))
+        .await
+        .unwrap();
+    read_until(&mut again, "marked").await;
+    again.close(None).await.unwrap();
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_arrived() {
+    //! Verifies: API-sessions-outlive-their-client G-15
+    let served = Served::start(Fake::with(TWO)).await;
+    // A Session that the request outlives: its kept output stays until a client took its exit.
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/claude", r#"{ "prompt": "hi" }"#)
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = answer["session"].as_u64().expect("a Session id");
+    // The answer's client confirmed the exit, so the Session is gone.
+    let (_, _, body) = served
+        .get(
+            "/api/v1/workspaces/alpha/sessions",
+            &[("Authorization", &served.bearer())],
+        )
+        .await;
+    let listed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        !listed.as_array().unwrap().iter().any(|s| s["id"] == id),
+        "{listed}"
+    );
+    // An unknown Session is named.
+    let mut socket = served
+        .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
+        .await
+        .unwrap();
+    let message = next_text(&mut socket).await;
+    assert!(
+        message["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&id.to_string()),
+        "{message}"
+    );
 }

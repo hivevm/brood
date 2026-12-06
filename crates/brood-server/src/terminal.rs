@@ -150,8 +150,10 @@ pub(crate) async fn open(
                         session.detach_on_request(token).await;
                         break;
                     }
+                    // The call ends with the receipt, which tells the client it arrived.
                     Ok(Some(TerminalInput { input: Some(Input::ExitReceived(true)) })) => {
                         session.exit_received(token, &sessions);
+                        break;
                     }
                     Ok(Some(_)) => {}
                     // The client is done typing, or gone: either detaches.

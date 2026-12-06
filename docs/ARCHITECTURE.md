@@ -261,7 +261,11 @@ under a rootless engine, whose root is the host's user. The clone then starts as
 3. The stream of the Workspaces asks the engine once a second, and sends the list when it changed.
 4. A terminal's WebSocket opens the Exec Tunnel as `brood shell` does, and joins its bytes and
    resizes to the terminal of the Brood Server. With `claude=true` the terminal runs Claude Code
-   in the Workspace's folder, as `brood claude` does.
+   in the Workspace's folder, as `brood claude` does; with `session=<id>` it attaches to a
+   terminal Session, as `brood attach` does. Its first message names the Session. Selecting a
+   Workspace attaches the page to its newest terminal no client holds, or opens a shell where
+   none is left. The tab Sessions lists them through `ListSessions` and opens a process Session
+   on a WebSocket of its own. Closing the page detaches.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
    forwards each `Phase` it reports as it begins. It then calls `after_start`, as `brood up` does,
    which places the server, installs Claude Code, and runs the lifecycle commands. The

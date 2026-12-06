@@ -199,6 +199,8 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces", get(list::<B>))
         .route("/api/v1/events", get(events::<B>))
         .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
+        .route("/api/v1/workspaces/{name}/sessions", get(sessions::<B>))
+        .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))
@@ -824,6 +826,8 @@ struct Opening {
     cols: Option<u16>,
     /// Run Claude Code in the Workspace's folder in place of the login shell.
     claude: Option<bool>,
+    /// Attach to this terminal Session in place of a new one.
+    session: Option<u64>,
 }
 
 /// A message the client sends on a terminal's WebSocket as text.
@@ -838,10 +842,12 @@ struct Resize {
     cols: u16,
 }
 
-/// `GET /api/v1/workspaces/{name}/terminal?rows=&cols=&claude=`: a WebSocket to the login shell
-/// of the running Workspace `name`, or to Claude Code in its folder where `claude=true`. Binary messages carry the terminal's bytes both ways; text messages
-/// carry JSON: `{"resize":{"rows":..,"cols":..}}` from the client, `{"exit":{..}}` or
-/// `{"error":..}` from the server, which then closes.
+/// `GET /api/v1/workspaces/{name}/terminal?rows=&cols=&claude=&session=`: a WebSocket to the
+/// login shell of the running Workspace `name`, to Claude Code in its folder where `claude=true`,
+/// or to the terminal Session `session` (API-sessions-outlive-their-client §9). Binary messages
+/// carry the terminal's bytes both ways. Text messages carry JSON: `{"resize":{"rows":..,"cols":..}}`
+/// from the client; `{"session":<id>}` first from the server, and last `{"exit":{..}}`,
+/// `{"taken_over":true}`, or `{"error":..}`, after which it closes.
 async fn terminal<B: Backend + 'static>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -864,7 +870,165 @@ async fn terminal<B: Backend + 'static>(
     } else {
         (Vec::new(), String::new())
     };
-    upgrade.on_upgrade(move |socket| run_terminal(socket, shared, container, size, command, cwd))
+    let start = match opening.session {
+        Some(id) => Start::Attach(id),
+        None => Start::Open(command, cwd),
+    };
+    upgrade.on_upgrade(move |socket| run_terminal(socket, shared, container, size, start))
+}
+
+/// What a terminal's WebSocket connects to: a new terminal Session, or one that runs.
+enum Start {
+    Open(Vec<String>, String),
+    Attach(u64),
+}
+
+/// `GET /api/v1/workspaces/{name}/sessions`: the Sessions of the running Workspace `name`, by id
+/// (API-sessions-outlive-their-client §7, §9).
+async fn sessions<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+) -> Response {
+    let (mut connection, _) = match connection(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    match connection.sessions().await {
+        Ok(list) => axum::Json(
+            list.into_iter()
+                .map(|info| {
+                    serde_json::json!({
+                        "id": info.id,
+                        "kind": info.kind,
+                        "command": info.command,
+                        "started": info.started,
+                        "attached": info.attached,
+                        "exit": info.exit.map(|e| serde_json::json!({
+                            "code": e.code, "signal": e.signal
+                        })),
+                    })
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(e) => client_error(e),
+    }
+}
+
+/// Which process Session a process WebSocket attaches to.
+#[derive(Deserialize)]
+struct ProcessQuery {
+    session: u64,
+}
+
+/// `GET /api/v1/workspaces/{name}/process?session=<id>`: a WebSocket attached to a process Session
+/// of the running Workspace `name`. The server sends text JSON: `{"session":<id>}` first, then
+/// `{"stdout":".."}` and `{"stderr":".."}` as the command printed them, the kept output first,
+/// and last `{"exit":{..}}`, `{"taken_over":true}`, or `{"error":..}`, then closes. The client
+/// sends binary messages as the command's input, and text `{"signal":<number>}`. Closing the
+/// socket detaches; the command runs on.
+async fn process<B: Backend + 'static>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    Query(query): Query<ProcessQuery>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    let container = match running(&shared, &name).await {
+        Ok(container) => container,
+        Err(refused) => return refused.into_response(),
+    };
+    upgrade.on_upgrade(move |socket| run_process(socket, shared, container, query.session))
+}
+
+/// A message the client sends on a process WebSocket as text.
+#[derive(Deserialize)]
+struct ProcessControl {
+    signal: Option<i32>,
+}
+
+async fn run_process<B: Backend>(
+    mut socket: WebSocket,
+    shared: Arc<Shared<B>>,
+    container: String,
+    id: u64,
+) {
+    let text = |value: serde_json::Value| Message::Text(value.to_string().into());
+    let opened = async {
+        let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut connection = Connection::connect(tunnel)
+            .await
+            .map_err(|e| e.to_string())?;
+        let process = connection
+            .attach_process(id)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>((connection, process))
+    }
+    .await;
+    // The connection holds the tunnel to the Brood Server while the socket is open.
+    let (_connection, mut process) = match opened {
+        Ok(opened) => opened,
+        Err(e) => {
+            let _ = socket.send(text(serde_json::json!({ "error": e }))).await;
+            return;
+        }
+    };
+    if socket
+        .send(text(serde_json::json!({ "session": id })))
+        .await
+        .is_err()
+    {
+        return;
+    }
+    let control = process.control();
+    loop {
+        tokio::select! {
+            message = socket.recv() => match message {
+                Some(Ok(Message::Binary(data))) => {
+                    if control.write(&data).await.is_err() {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Text(body))) => {
+                    if let Ok(ProcessControl { signal: Some(number) }) = serde_json::from_str(&body)
+                        && control.signal(number).await.is_err()
+                    {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(_)) => {}
+            },
+            event = process.next() => {
+                let (message, last) = match event {
+                    Ok(Some(ProcessEvent::Stdout(data))) => (
+                        serde_json::json!({ "stdout": String::from_utf8_lossy(&data) }),
+                        false,
+                    ),
+                    Ok(Some(ProcessEvent::Stderr(data))) => (
+                        serde_json::json!({ "stderr": String::from_utf8_lossy(&data) }),
+                        false,
+                    ),
+                    Ok(Some(ProcessEvent::Exit(status))) => (
+                        serde_json::json!({
+                            "exit": { "code": status.code, "signal": status.signal }
+                        }),
+                        true,
+                    ),
+                    Ok(Some(ProcessEvent::TakenOver)) => {
+                        (serde_json::json!({ "taken_over": true }), true)
+                    }
+                    Ok(None) | Err(_) => break,
+                };
+                if socket.send(text(message)).await.is_err() || last {
+                    break;
+                }
+            },
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
 }
 
 /// The container of the running Workspace `name`, or the refusal: 404 for a name no Workspace
@@ -917,8 +1081,7 @@ async fn run_terminal<B: Backend>(
     shared: Arc<Shared<B>>,
     container: String,
     size: Size,
-    command: Vec<String>,
-    cwd: String,
+    start: Start,
 ) {
     let opened = async {
         let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
@@ -927,15 +1090,20 @@ async fn run_terminal<B: Backend>(
         let mut connection = Connection::connect(tunnel)
             .await
             .map_err(|e| e.to_string())?;
-        let terminal = connection
-            .terminal_running(TERM, size, &command, &cwd)
-            .await
-            .map_err(|e| e.to_string())?;
+        let terminal = match start {
+            Start::Open(command, cwd) => {
+                connection
+                    .terminal_running(TERM, size, &command, &cwd)
+                    .await
+            }
+            Start::Attach(id) => connection.attach(id, size).await,
+        }
+        .map_err(|e| e.to_string())?;
         Ok::<_, String>((connection, terminal))
     }
     .await;
     // The connection holds the tunnel to the Brood Server while the terminal runs.
-    let (_session, mut terminal) = match opened {
+    let (_connection, mut terminal) = match opened {
         Ok(opened) => opened,
         Err(e) => {
             let _ = socket
@@ -946,6 +1114,15 @@ async fn run_terminal<B: Backend>(
             return;
         }
     };
+    // The client learns which Session it is attached to, first.
+    let named = serde_json::json!({ "session": terminal.id() });
+    if socket
+        .send(Message::Text(named.to_string().into()))
+        .await
+        .is_err()
+    {
+        return;
+    }
     // What the client types goes to the terminal from a task of its own, so that a shell that
     // does not read stops only its input, never its output.
     let (typed, mut queue) = tokio::sync::mpsc::unbounded_channel::<Typed>();
