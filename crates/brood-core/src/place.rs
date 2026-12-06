@@ -239,25 +239,41 @@ fn file_in_archive(archive: &[u8]) -> Option<Vec<u8>> {
 /// the directory of the sockets, owned by root with the mode `1777`.
 fn archive(version: &str, binary: &[u8]) -> Result<Vec<u8>, CoreError> {
     let mut builder = tar::Builder::new(Vec::new());
-    let mut dir = tar::Header::new_gnu();
-    dir.set_entry_type(tar::EntryType::Directory);
-    dir.set_size(0);
-    dir.set_mode(0o1777);
-    dir.set_uid(0);
-    dir.set_gid(0);
-    dir.set_cksum();
-    builder
-        .append_data(&mut dir, RUN_DIR, std::io::empty())
-        .map_err(CoreError::Io)?;
+    directory(&mut builder, RUN_DIR, 0o1777)?;
+    // The directories above the binary that Brood owns, each named: an engine need not make the
+    // parents of an entry, as Kiri does not. `/opt` itself is the image's, and keeps its mode.
+    let path = placed_path(version);
+    let path = path.trim_start_matches('/');
+    directory(&mut builder, "opt/brood/", 0o755)?;
+    directory(&mut builder, &format!("opt/brood/{version}/"), 0o755)?;
+    // Every numeric field is set: a header left empty in one, as a new header leaves the owner,
+    // is no number to a strict reader.
     let mut header = tar::Header::new_gnu();
     header.set_size(binary.len() as u64);
     header.set_mode(0o755);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_mtime(0);
     header.set_cksum();
-    let path = placed_path(version);
     builder
-        .append_data(&mut header, path.trim_start_matches('/'), binary)
+        .append_data(&mut header, path, binary)
         .map_err(CoreError::Io)?;
     builder.into_inner().map_err(CoreError::Io)
+}
+
+/// Appends a directory owned by root with `mode`.
+fn directory(builder: &mut tar::Builder<Vec<u8>>, path: &str, mode: u32) -> Result<(), CoreError> {
+    let mut dir = tar::Header::new_gnu();
+    dir.set_entry_type(tar::EntryType::Directory);
+    dir.set_size(0);
+    dir.set_mode(mode);
+    dir.set_uid(0);
+    dir.set_gid(0);
+    dir.set_mtime(0);
+    dir.set_cksum();
+    builder
+        .append_data(&mut dir, path, std::io::empty())
+        .map_err(CoreError::Io)
 }
 
 #[cfg(test)]
@@ -304,15 +320,27 @@ mod tests {
 
         let uploads = backend.uploads.lock().unwrap();
         let mut archive = tar::Archive::new(&uploads[0][..]);
-        let mut entries = archive.entries().unwrap();
-        let run_dir = entries.next().unwrap().unwrap();
-        assert_eq!(run_dir.path().unwrap().to_str().unwrap(), "run/brood/");
-        assert_eq!(run_dir.header().mode().unwrap(), 0o1777);
-        assert_eq!(run_dir.header().uid().unwrap(), 0);
-        let entry = entries.next().unwrap().unwrap();
+        let entries: Vec<(String, u32, u64)> = archive
+            .entries()
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                let path = e.path().unwrap().to_str().unwrap().to_string();
+                (path, e.header().mode().unwrap(), e.header().uid().unwrap())
+            })
+            .collect();
         let expected = format!("opt/brood/{BROOD_VERSION}/brood-server");
-        assert_eq!(entry.path().unwrap().to_str().unwrap(), expected);
-        assert_eq!(entry.header().mode().unwrap(), 0o755);
+        // The directory of the sockets, then each directory above the binary that Brood owns,
+        // then the binary; `/opt` itself stays the image's.
+        assert_eq!(
+            entries,
+            [
+                ("run/brood/".to_string(), 0o1777, 0),
+                ("opt/brood/".to_string(), 0o755, 0),
+                (format!("opt/brood/{BROOD_VERSION}/"), 0o755, 0),
+                (expected.clone(), 0o755, 0),
+            ]
+        );
 
         // The relay finds no server, so the server starts detached, as the remote user, and a
         // relay that waits for it is the tunnel (API-server-outlives-its-tunnel §1, §4).
