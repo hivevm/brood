@@ -1,6 +1,6 @@
 # ARC-host-daemon-holds-forwards: A brood daemon on the host holds the forwards of every running Workspace, started on demand
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-06
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-cli/`, `crates/brood-api/`, `crates/brood-client/`, the commands `brood daemon`, `brood up`, `brood forward`, and `brood serve`
