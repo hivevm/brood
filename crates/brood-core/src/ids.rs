@@ -1,6 +1,6 @@
 //! The remote user of a Workspace bound from a host folder takes the host user's UID and GID in
 //! the derived image, so that it writes into the folder and git takes the repository as its own
-//! (ARC-remote-user-takes-host-ids).
+//! (ARC-host-ids-under-every-engine).
 
 /// The host user's IDs, which the remote user takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,7 +31,7 @@ pub fn is_root(user: &str) -> bool {
 }
 
 /// The start of each line the script prints for what it keeps; the line goes on as the phase
-/// `not-applied` (§4).
+/// `not-applied` (§5).
 pub const KEPT: &str = "brood-kept: ";
 
 /// Whether a line of `KEPT` says that the user kept its UID, so that it took none of the host
@@ -43,11 +43,11 @@ pub fn kept_the_uid(line: &str) -> bool {
 }
 
 /// The label of a derived image with the lines of `KEPT`, a JSON array, so that a Workspace
-/// started from the image built before names them too (§4).
+/// started from the image built before names them too (§5).
 pub const KEPT_LABEL: &str = "brood.ids-kept";
 
 /// The script that gives the user `$1`, a name or a UID with an optional `:group`, the UID `$2`
-/// and the GID `$3` (§3, §4). `$4` is the
+/// and the GID `$3` (§4, §5). `$4` is the
 /// folder that holds `etc/`, empty in the container; a test passes a copy. It edits
 /// `/etc/passwd` and `/etc/group` with `awk`, since some images lack `usermod`, and gives the
 /// user's home to the new IDs.
@@ -102,7 +102,7 @@ fi
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-remote-user-takes-host-ids
+    //! Verifies: ARC-host-ids-under-every-engine
     use super::*;
     use std::path::{Path, PathBuf};
     use std::process::Command;

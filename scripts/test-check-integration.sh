@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Self-test of scripts/check-integration.sh.
-# Verifies: OPS-rust-workspace-with-cargo OPS-devcontainer-rust-without-engine
+# Verifies: OPS-rust-workspace-with-cargo OPS-devcontainer-rust-without-engine OPS-engine-tests-in-ci-alone
 #
 # Each case builds a directory under a temporary directory with a fake scripts/build-server.sh,
 # and a PATH whose cargo and docker are fakes. It runs the check against the directory and asserts

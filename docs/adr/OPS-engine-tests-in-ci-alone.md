@@ -1,7 +1,7 @@
 # OPS-engine-tests-in-ci-alone: No one runs the engine tests before a push; the job integration decides them, at the cost of a round of CI
 
-- **Status:** 🟡 proposed
-- **Date:** 2026-11-29
+- **Status:** 🟢 accepted
+- **Date:** 2026-11-30
 - **Deciders:** Brood maintainers
 - **Applies to:** `scripts/check-integration.sh`, `.github/workflows/checks.yml`, every change that reaches the container engine
 
