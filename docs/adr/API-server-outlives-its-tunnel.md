@@ -43,9 +43,11 @@ We will keep one Brood Server per Workspace running and reach it through a relay
    clause 9.
 2. **Socket.** The Brood Server must listen on exactly one Unix socket, `server.sock`, in the
    directory `/run/brood/<uid>/`.
-   - `brood-core` must create that directory when it places the server, owned by the remote user,
-     with the mode `0700`.
-   - The Brood Server must refuse to listen when the directory has another owner or another mode.
+   - `brood-core` must place `/run/brood/` with the Brood Server, owned by root, with the mode
+     `1777`, as `/tmp` has it.
+   - The Brood Server must create `/run/brood/<uid>/` with the mode `0700` where it is missing.
+   - The Brood Server must refuse to listen when that directory is a symbolic link, or has another
+     owner or another mode. Another user may have made it in `/run/brood/` to reach the socket.
    - Two clients that start the server at once must end with one server. The Brood Server must
      take an exclusive lock in that directory before it listens.
 3. **No port, no host socket.** The Brood Server must not listen on a network port. No Workspace
@@ -135,6 +137,8 @@ None.
     change now asks the user to choose between the Sessions and the upgrade.
   - Podman records the detached exec as a session of the container for as long as it runs.
   - Q-5's measure changes from "no listening socket" to "one Unix socket, no network port".
+  - `brood-core` knows the remote user by name only, so the server makes its own directory. A
+    directory open to every user is the price, as with `/tmp`; the check of clause 2 guards it.
 - Follow-ups: keeping Sessions across a protocol change; a server for another user; forwards that
   outlive `brood` on the host.
 
@@ -144,5 +148,6 @@ An integration test opens two Exec Tunnels one after the other to a real contain
 that both reach the same server process by the process id of `Hello`. The test finds no TCP
 listener in the container. It finds one Unix listener, at the path of clause 2, with its
 directory's owner and mode. A second test starts a server that reports another protocol version.
-It checks the error of clause 8. A test of `brood-server` refuses a socket directory with a
-foreign mode. Each cites this ADR with a `Verifies:` marker.
+It checks the error of clause 8 and the restart of clause 9. Tests of `brood-server` refuse a
+socket directory with a foreign mode, a foreign owner, or a symbolic link. Each cites this ADR
+with a `Verifies:` marker.
