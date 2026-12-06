@@ -80,8 +80,10 @@ enum Command {
         /// where none is given.
         container: Option<String>,
     },
-    /// Run a command in the container without a terminal: its output on brood's own streams,
-    /// brood's input on its input. brood ends with the command's exit status.
+    /// Run a command in the container without a terminal, as a Session that runs on when brood
+    /// ends: its output on brood's own streams, brood's input on its input. brood ends with the
+    /// command's exit status. Ctrl-C reaches the command; another signal detaches with 128 and
+    /// its number, and a lost connection or a takeover with 1.
     Exec {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
@@ -107,8 +109,10 @@ enum Command {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
     },
-    /// Attach the local terminal to a Session again, with the output it kept. Ctrl-P Ctrl-Q
-    /// detaches; brood ends with the shell's exit status, or 0 after a detach.
+    /// Attach to a Session again, with the output it kept: a terminal to the local terminal, a
+    /// command to brood's streams. brood ends with the Session's exit status. Ctrl-P Ctrl-Q
+    /// detaches from a terminal with 0; a signal detaches with 128 and its number, and a lost
+    /// connection or a takeover with 1.
     Attach {
         /// The id `brood sessions` lists.
         id: u64,
@@ -116,8 +120,8 @@ enum Command {
         container: Option<String>,
     },
     /// Open an interactive terminal: the container user's login shell, as a Session that runs on
-    /// when brood ends. Ctrl-P Ctrl-Q detaches. brood ends with the shell's exit status, or 0
-    /// after a detach.
+    /// when brood ends. brood ends with the shell's exit status. Ctrl-P Ctrl-Q detaches with 0; a
+    /// signal detaches with 128 and its number, and a lost connection or a takeover with 1.
     Shell {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
@@ -539,9 +543,9 @@ async fn claude(
 }
 
 /// Runs `command` in the container given, or in the current Workspace's, as a process Session,
-/// through the login shell where `login` asks for it and in `cwd` where it is not empty, and
-/// returns its exit status as a shell reports it, or 0 once brood detached. brood's standard
-/// input goes to it where `input` asks for it; otherwise its input is closed at once
+/// through the login shell where `login` asks for it and in `cwd` where it is not empty. Returns
+/// its exit status as a shell reports it, or a status of brood's own once brood left it. brood's
+/// standard input goes to it where `input` asks for it; otherwise its input is closed at once
 /// (API-sessions-outlive-their-client §8).
 async fn exec(
     given: Option<&str>,
@@ -555,15 +559,18 @@ async fn exec(
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let mut connection = Connection::connect(tunnel).await?;
     let process = connection.run_session(command, &[], cwd, login).await?;
-    attached_process(process, input).await
+    attached_process(process, input, true).await
 }
 
 /// Joins brood's standard streams to a process Session until it ends, another client takes it
 /// over, or brood detaches. Ctrl-C, `SIGINT`, goes to the command; `SIGTERM`, `SIGHUP`, `SIGQUIT`,
-/// and a lost tunnel detach.
+/// and a lost tunnel detach. brood's input goes to the command where `input` asks for it, and its
+/// end closes the command's input where `close` asks for it: an attach leaves the input open, for
+/// the next client.
 async fn attached_process(
     mut process: brood_client::Process,
     input: bool,
+    close: bool,
 ) -> Result<i32, Box<dyn std::error::Error>> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::signal::unix::{SignalKind, signal};
@@ -589,10 +596,12 @@ async fn attached_process(
                 }
             }
         }
-        let _ = control.close_stdin().await;
+        if close {
+            let _ = control.close_stdin().await;
+        }
     });
     let (mut stdout, mut stderr) = (tokio::io::stdout(), tokio::io::stderr());
-    let lost = loop {
+    let left = loop {
         tokio::select! {
             event = process.next() => match event {
                 Ok(Some(ProcessEvent::Stdout(data))) => {
@@ -604,7 +613,17 @@ async fn attached_process(
                     // brood ends as a shell's pipeline does.
                     if let Err(e) = written {
                         if e.kind() == std::io::ErrorKind::BrokenPipe {
+                            // The signal goes out before brood ends, and the command's end with
+                            // it, within a bound: a Session gets no SIGHUP from a dropped call.
                             let _ = process.control().signal(13).await;
+                            let _ = tokio::time::timeout(Duration::from_secs(2), async {
+                                while let Ok(Some(event)) = process.next().await {
+                                    if matches!(event, ProcessEvent::Exit(_)) {
+                                        return;
+                                    }
+                                }
+                            })
+                            .await;
                             return Ok(128 + 13);
                         }
                         return Err(e.into());
@@ -620,31 +639,52 @@ async fn attached_process(
                         "another client took Session {id} over; it runs on there, and \
                          `brood attach {id}` attaches to it again"
                     );
-                    return Ok(0);
+                    return Ok(LEFT);
                 }
                 // A lost tunnel detaches too; the command runs on in the container.
-                Ok(None) | Err(_) => break Some("the connection to the Brood Server ended"),
+                Ok(None) | Err(_) => break Left::Lost,
             },
             _ = interrupted.recv() => {
                 let _ = process.control().signal(2).await;
             }
-            _ = terminated.recv() => break None,
-            _ = hung_up.recv() => break None,
-            _ = quit.recv() => break None,
+            _ = terminated.recv() => break Left::Signal(15),
+            _ = hung_up.recv() => break Left::Signal(1),
+            _ = quit.recv() => break Left::Signal(3),
         }
     };
-    match lost {
-        Some(cause) => eprintln!("{cause}"),
-        None => process.detach().await,
-    }
+    let status = match left {
+        Left::Lost => {
+            eprintln!("the connection to the Brood Server ended");
+            LEFT
+        }
+        Left::Signal(number) => {
+            process.detach().await;
+            128 + number
+        }
+        Left::Keys => 0,
+    };
     eprintln!("detached from Session {id}; `brood attach {id}` attaches to it again");
-    Ok(0)
+    Ok(status)
 }
 
+/// Why brood left a Session it did not see end (API-sessions-outlive-their-client §8).
+enum Left {
+    /// The detach keys of a terminal: the user left on purpose, and brood ends with 0.
+    Keys,
+    /// A signal to brood: it ends with 128 and the signal's number, as a shell reports it.
+    Signal(i32),
+    /// The tunnel ended: it ends with `LEFT`.
+    Lost,
+}
+
+/// The status brood ends with when it left a Session without its exit, for a lost tunnel or a
+/// takeover: never 0, so that a script does not take it for the command's success.
+const LEFT: i32 = 1;
+
 /// Starts a terminal Session in the container given, or in the current Workspace's, and connects
-/// the local terminal to it. Returns the shell's exit status, or 0 once the user detached
-/// (API-sessions-outlive-their-client §8). A `command` runs in the login shell in place of an
-/// interactive shell, in `cwd` where it is not empty.
+/// the local terminal to it. Returns the shell's exit status, or a status of brood's own once
+/// brood left it (API-sessions-outlive-their-client §8). A `command` runs in the login shell in
+/// place of an interactive shell, in `cwd` where it is not empty.
 async fn shell(
     given: Option<&str>,
     command: &[String],
@@ -669,9 +709,9 @@ async fn attach(given: Option<&str>, id: u64) -> Result<i32, Box<dyn std::error:
         .ok_or_else(|| format!("no Session {id}; `brood sessions` lists them"))?;
     if kind == "process" {
         let process = connection.attach_process(id).await?;
-        // A terminal on brood's input stays brood's: the command reads what is piped in.
-        let input = !rustix::termios::isatty(std::io::stdin());
-        attached_process(process, input).await
+        // brood's input goes to the command, as for `brood exec`; its end leaves the command's
+        // input open, so that `< /dev/null` closes it for no later client.
+        attached_process(process, true, false).await
     } else {
         drop(connection);
         terminal(Some(&container), Attach::Session(id)).await
@@ -748,7 +788,7 @@ async fn terminal(
     });
 
     let mut stdout = tokio::io::stdout();
-    let lost = loop {
+    let left = loop {
         tokio::select! {
             event = terminal.next() => match event {
                 Ok(Some(Event::Output(data))) => {
@@ -757,7 +797,7 @@ async fn terminal(
                         stdout.flush().await
                     };
                     if written.await.is_err() {
-                        break Some("the local terminal closed");
+                        break Left::Lost;
                     }
                 }
                 Ok(Some(Event::Exit(status))) => return Ok(status.as_shell_status()),
@@ -767,28 +807,38 @@ async fn terminal(
                         "\r\nanother client took Session {id} over; it runs on there, and \
                          `brood attach {id}` attaches to it again"
                     );
-                    return Ok(0);
+                    return Ok(LEFT);
                 }
                 // A lost tunnel detaches too; the Session runs on in the container.
-                Ok(None) | Err(_) => break Some("the connection to the Brood Server ended"),
+                Ok(None) | Err(_) => break Left::Lost,
             },
             // Only the detach keys detach; the end of standard input, which drops the sender,
             // leaves the Session attached until it ends, as before.
-            Some(()) = detached.recv() => break None,
-            _ = terminated.recv() => break None,
-            _ = hung_up.recv() => break None,
-            _ = interrupted.recv() => break None,
-            _ = quit.recv() => break None,
+            Some(()) = detached.recv() => break Left::Keys,
+            _ = terminated.recv() => break Left::Signal(15),
+            _ = hung_up.recv() => break Left::Signal(1),
+            _ = interrupted.recv() => break Left::Signal(2),
+            _ = quit.recv() => break Left::Signal(3),
         }
     };
     drop(_raw);
-    match lost {
-        Some(cause) => eprintln!("\r\n{cause}"),
+    let status = match left {
+        Left::Lost => {
+            eprintln!("\r\nthe connection to the Brood Server ended");
+            LEFT
+        }
+        Left::Signal(number) => {
+            terminal.detach().await;
+            128 + number
+        }
         // The keys typed before the detach reach the shell first.
-        None => terminal.detach().await,
-    }
+        Left::Keys => {
+            terminal.detach().await;
+            0
+        }
+    };
     eprintln!("\r\ndetached from Session {id}; `brood attach {id}` attaches to it again");
-    Ok(0)
+    Ok(status)
 }
 
 /// The keys Ctrl-P Ctrl-Q, which detach from a terminal Session, as `docker attach` reads them.

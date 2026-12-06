@@ -27,6 +27,10 @@ pub(crate) struct FakeBackend {
     pub relay_answers: Mutex<VecDeque<u8>>,
     /// The archives `download` answers, by path; any other path holds nothing.
     pub files: Mutex<HashMap<String, Vec<u8>>>,
+    /// The paths `download` was asked for, in order.
+    pub downloads: Mutex<Vec<String>>,
+    /// Whether `file_size` fails, as an engine without the stat of a path does.
+    pub stat_fails: bool,
     /// The exit codes `wait` answers, in order; 0 once none is left.
     pub exits: Mutex<VecDeque<i64>>,
     /// What `logs` answers.
@@ -160,16 +164,21 @@ impl Backend for FakeBackend {
         Ok(())
     }
 
-    async fn file_size(&self, container: &str, path: &str) -> Result<Option<u64>, CoreError> {
-        self.call(format!("stat {path}"));
+    async fn file_size(&self, _container: &str, path: &str) -> Result<Option<u64>, CoreError> {
+        if self.stat_fails {
+            return Err(CoreError::Engine("no stat of a path".into()));
+        }
         Ok(self
-            .download(container, path)
-            .await?
-            .and_then(|archive| crate::place::file_in_archive(&archive))
+            .files
+            .lock()
+            .unwrap()
+            .get(path)
+            .and_then(|archive| crate::place::file_in_archive(archive))
             .map(|content| content.len() as u64))
     }
 
     async fn download(&self, _container: &str, path: &str) -> Result<Option<Vec<u8>>, CoreError> {
+        self.downloads.lock().unwrap().push(path.to_string());
         Ok(self.files.lock().unwrap().get(path).cloned())
     }
 

@@ -196,7 +196,12 @@ impl Connection {
             }) => id,
             _ => return Err(ClientError::Closed),
         };
-        Ok(Terminal { id, keys, output })
+        Ok(Terminal {
+            id,
+            keys,
+            output,
+            exit: None,
+        })
     }
 
     /// The Sessions of the server, by id.
@@ -418,6 +423,7 @@ impl Connection {
             id,
             control,
             output,
+            exit: None,
         })
     }
 }
@@ -451,6 +457,8 @@ pub struct Process {
     id: Option<u64>,
     control: Control,
     output: tonic::Streaming<ProcessOutput>,
+    /// An exit received whose receipt was still going out when a caller stopped waiting.
+    exit: Option<ExitStatus>,
 }
 
 /// How long a detach waits for the server to say that everything sent before went in.
@@ -509,7 +517,17 @@ impl Process {
     /// The next event, or `None` once the stream ended without one. An exit of a Session is
     /// confirmed to the server, which lets the Session go then (API-sessions-outlive-their-client
     /// §6).
+    ///
+    /// It is cancel safe: an exit whose receipt a caller stopped waiting for comes from the next
+    /// call.
     pub async fn next(&mut self) -> Result<Option<ProcessEvent>, ClientError> {
+        if let Some(status) = self.exit {
+            if self.id.is_some() {
+                self.confirm_exit().await;
+            }
+            self.exit = None;
+            return Ok(Some(ProcessEvent::Exit(status)));
+        }
         loop {
             let Some(message) = self.output.message().await.map_err(ClientError::Call)? else {
                 return Ok(None);
@@ -518,13 +536,16 @@ impl Process {
                 Some(ProcessOut::Stdout(data)) => return Ok(Some(ProcessEvent::Stdout(data))),
                 Some(ProcessOut::Stderr(data)) => return Ok(Some(ProcessEvent::Stderr(data))),
                 Some(ProcessOut::Exit(exit)) => {
+                    let status = ExitStatus {
+                        code: exit.code,
+                        signal: exit.signal,
+                    };
+                    self.exit = Some(status);
                     if self.id.is_some() {
                         self.confirm_exit().await;
                     }
-                    return Ok(Some(ProcessEvent::Exit(ExitStatus {
-                        code: exit.code,
-                        signal: exit.signal,
-                    })));
+                    self.exit = None;
+                    return Ok(Some(ProcessEvent::Exit(status)));
                 }
                 Some(ProcessOut::TakenOver(_)) => return Ok(Some(ProcessEvent::TakenOver)),
                 Some(ProcessOut::Session(_) | ProcessOut::Detached(_)) | None => continue,
@@ -587,6 +608,8 @@ pub struct Terminal {
     id: u64,
     keys: Keys,
     output: tonic::Streaming<TerminalOutput>,
+    /// An exit received whose receipt was still going out when a caller stopped waiting.
+    exit: Option<ExitStatus>,
 }
 
 /// A Session as the server lists it.
@@ -659,6 +682,17 @@ impl Keys {
 }
 
 impl Terminal {
+    /// Tells the server the exit arrived, and waits up to two seconds for it to end the call,
+    /// which says the receipt went in (§6). A second receipt finds the call ended.
+    async fn confirm_exit(&mut self) {
+        if self.keys.send(Input::ExitReceived(true)).await.is_ok() {
+            let _ = tokio::time::timeout(DETACH_WAIT, async {
+                while let Ok(Some(_)) = self.output.message().await {}
+            })
+            .await;
+        }
+    }
+
     /// Detaches from the Session once every key typed before reached it, and waits up to two
     /// seconds for the server to say so (API-sessions-outlive-their-client §8). The shell runs
     /// on.
@@ -686,8 +720,15 @@ impl Terminal {
         self.keys.clone()
     }
 
-    /// The next event, or `None` once the stream ended without one.
+    /// The next event, or `None` once the stream ended without one. An exit is confirmed to the
+    /// server, which lets the Session go then (API-sessions-outlive-their-client §6). It is
+    /// cancel safe: an exit whose receipt a caller stopped waiting for comes from the next call.
     pub async fn next(&mut self) -> Result<Option<Event>, ClientError> {
+        if let Some(status) = self.exit {
+            self.confirm_exit().await;
+            self.exit = None;
+            return Ok(Some(Event::Exit(status)));
+        }
         loop {
             let Some(message) = self.output.message().await.map_err(ClientError::Call)? else {
                 return Ok(None);
@@ -695,17 +736,14 @@ impl Terminal {
             match message.output {
                 Some(Output::Data(data)) => return Ok(Some(Event::Output(data))),
                 Some(Output::Exit(exit)) => {
-                    // The receipt goes in before the call ends, as for a process (§6).
-                    if self.keys.send(Input::ExitReceived(true)).await.is_ok() {
-                        let _ = tokio::time::timeout(DETACH_WAIT, async {
-                            while let Ok(Some(_)) = self.output.message().await {}
-                        })
-                        .await;
-                    }
-                    return Ok(Some(Event::Exit(ExitStatus {
+                    let status = ExitStatus {
                         code: exit.code,
                         signal: exit.signal,
-                    })));
+                    };
+                    self.exit = Some(status);
+                    self.confirm_exit().await;
+                    self.exit = None;
+                    return Ok(Some(Event::Exit(status)));
                 }
                 Some(Output::TakenOver(_)) => return Ok(Some(Event::TakenOver)),
                 Some(Output::Session(_) | Output::Detached(_)) | None => continue,

@@ -235,22 +235,31 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
             dir.join(PID).display()
         ));
     }
-    // The server ends its Sessions on SIGTERM and lets go of the lock.
+    // The server's children lead process groups of their own: its Sessions, and the commands
+    // bound to a call. They are named now, since they lose their parent with the server.
+    let groups: Vec<rustix::process::Pid> = children(pid.as_raw_nonzero().get())
+        .into_iter()
+        .filter_map(rustix::process::Pid::from_raw)
+        .collect();
+    let hang_up = || {
+        for group in &groups {
+            let _ = rustix::process::kill_process_group(*group, rustix::process::Signal::HUP);
+        }
+    };
+    // The server ends its Sessions on SIGTERM and lets go of the lock. A server of an older
+    // release ends at once and leaves its children, and none ends a command bound to a call:
+    // what of them is left is hung up after it.
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
     let started = Instant::now();
     while started.elapsed() < STOP_WAIT {
         if lock(dir).map_err(|e| e.to_string())?.is_some() {
+            hang_up();
             return Ok(true);
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    // A server that does not end, or one of an older release that ends no Session: each Session
-    // leads a process group of its own, which is hung up before the server is killed.
-    for child in children(pid.as_raw_nonzero().get()) {
-        if let Some(group) = rustix::process::Pid::from_raw(child) {
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::HUP);
-        }
-    }
+    // A server that does not end is hung up with its children, and killed.
+    hang_up();
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
     std::thread::sleep(Duration::from_millis(200));
     match lock(dir).map_err(|e| e.to_string())? {

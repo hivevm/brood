@@ -2,8 +2,8 @@
 //! reported, and signals to its process group (G-7).
 //!
 //! As the terminal does, the command runs under `std::process` and its pipes are served by plain
-//! threads, so the server needs neither tokio's process driver nor its signal driver
-//! (API-server-outlives-its-tunnel §3).
+//! threads, so the service needs no process driver of tokio. A command with `session` is a
+//! Session (API-sessions-outlive-their-client); one without is bound to its call.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -163,7 +163,13 @@ fn keep_output(
     loop {
         match pipe.read(&mut buffer) {
             Ok(0) => break,
-            Ok(n) => session.output(wrap(buffer[..n].to_vec())),
+            // The exit waits for a chunk that waits for a slow client, as `pump` has it, so that
+            // no output comes after the exit.
+            Ok(n) => {
+                let _ = pipes.send(Pipe::Sending);
+                session.output(wrap(buffer[..n].to_vec()));
+                let _ = pipes.send(Pipe::Sent);
+            }
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(_) => break,
         }

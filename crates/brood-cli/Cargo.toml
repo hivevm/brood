@@ -21,6 +21,7 @@ rustix = { version = "1.1.6", features = ["termios", "process"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "signal", "time"] }
 
 [dev-dependencies]
+sha2 = "0.11.2"
 rustix = { version = "1.1.6", features = ["pty", "termios", "process", "fs"] }
 bollard = "0.21.1"
 futures-util = "0.3.34"

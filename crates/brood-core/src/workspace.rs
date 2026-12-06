@@ -835,7 +835,7 @@ pub fn current_file() -> Result<PathBuf, CoreError> {
 }
 
 /// The file that names the current Workspace, for the given `XDG_STATE_HOME` and `HOME`.
-fn current_file_in(
+pub fn current_file_in(
     state_home: Option<std::ffi::OsString>,
     home: Option<std::ffi::OsString>,
 ) -> Result<PathBuf, CoreError> {

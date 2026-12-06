@@ -210,7 +210,7 @@ pub enum CoreError {
     Engine(String),
     /// No Brood Server binary lies where Brood looked (OPS-server-binaries-beside-brood §3).
     NoServerBinary(PathBuf),
-    /// Brood carries no Brood Server for this architecture (SEC-brood-places-its-server §5).
+    /// Brood carries no Brood Server for this architecture (SEC-server-placed-by-digest §6).
     UnknownArchitecture(String),
     /// Reading a local file failed.
     Io(std::io::Error),

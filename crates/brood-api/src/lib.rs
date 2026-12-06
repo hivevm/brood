@@ -961,7 +961,11 @@ async fn remove<B: Backend>(
                 .into_response();
         }
     }
-    let file = match workspace::current_file() {
+    // The host's variables of the settings name the file, as they name every host path.
+    let file = match workspace::current_file_in(
+        (shared.env)("XDG_STATE_HOME").map(Into::into),
+        (shared.env)("HOME").map(Into::into),
+    ) {
         Ok(file) => file,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
@@ -999,6 +1003,27 @@ async fn process<B: Backend + 'static>(
         Err(refused) => return refused.into_response(),
     };
     upgrade.on_upgrade(move |socket| run_process(socket, shared, container, query.session))
+}
+
+/// The text of a stream's bytes, which holds back a character split across two chunks until its
+/// last byte came.
+#[derive(Default)]
+struct Utf8Carry(Vec<u8>);
+
+impl Utf8Carry {
+    fn text(&mut self, data: &[u8]) -> String {
+        self.0.extend_from_slice(data);
+        let whole = match std::str::from_utf8(&self.0) {
+            Ok(_) => self.0.len(),
+            // Only an incomplete character at the end waits; a wrong byte goes as U+FFFD.
+            Err(e) if e.error_len().is_none() => e.valid_up_to(),
+            Err(_) => self.0.len(),
+        };
+        let rest = self.0.split_off(whole);
+        let text = String::from_utf8_lossy(&self.0).into_owned();
+        self.0 = rest;
+        text
+    }
 }
 
 /// A message the client sends on a process WebSocket as text.
@@ -1044,6 +1069,7 @@ async fn run_process<B: Backend>(
         return;
     }
     let control = process.control();
+    let (mut out, mut err) = (Utf8Carry::default(), Utf8Carry::default());
     loop {
         tokio::select! {
             message = socket.recv() => match message {
@@ -1064,14 +1090,12 @@ async fn run_process<B: Backend>(
             },
             event = process.next() => {
                 let (message, last) = match event {
-                    Ok(Some(ProcessEvent::Stdout(data))) => (
-                        serde_json::json!({ "stdout": String::from_utf8_lossy(&data) }),
-                        false,
-                    ),
-                    Ok(Some(ProcessEvent::Stderr(data))) => (
-                        serde_json::json!({ "stderr": String::from_utf8_lossy(&data) }),
-                        false,
-                    ),
+                    Ok(Some(ProcessEvent::Stdout(data))) => {
+                        (serde_json::json!({ "stdout": out.text(&data) }), false)
+                    }
+                    Ok(Some(ProcessEvent::Stderr(data))) => {
+                        (serde_json::json!({ "stderr": err.text(&data) }), false)
+                    }
                     Ok(Some(ProcessEvent::Exit(status))) => (
                         serde_json::json!({
                             "exit": { "code": status.code, "signal": status.signal }
@@ -1243,4 +1267,20 @@ async fn run_terminal<B: Backend>(
         }
     }
     let _ = socket.send(Message::Close(None)).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Utf8Carry;
+
+    #[test]
+    fn a_character_split_across_chunks_comes_whole() {
+        let mut carry = Utf8Carry::default();
+        let bytes = "ä€".as_bytes();
+        assert_eq!(carry.text(&bytes[..1]), "");
+        assert_eq!(carry.text(&bytes[1..3]), "ä");
+        assert_eq!(carry.text(&bytes[3..]), "€");
+        // A byte that starts no character goes as U+FFFD at once.
+        assert_eq!(carry.text(&[b'a', 0xff, b'b']), "a\u{fffd}b");
+    }
 }

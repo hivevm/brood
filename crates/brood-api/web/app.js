@@ -161,25 +161,11 @@ function select(workspace) {
   $("workspace").hidden = false;
   $("title").textContent = workspace.name;
   status.textContent = workspace.source;
-  if (!session) resume(workspace);
+  // A new shell; a Session that runs on is opened from the Sessions tab, so that the page takes
+  // over no client's Session unasked.
+  if (!session) openTerminal({});
   if (current() === "files") browse(null);
   if (current() === "sessions") loadSessions();
-}
-
-// The Workspace's newest terminal that no client holds, or a new shell where none is left: a
-// page opened again finds the shell it left (API-sessions-outlive-their-client §9).
-async function resume(workspace) {
-  let free = null;
-  try {
-    const listed = await fetchSessions(workspace);
-    free = listed
-      .filter((s) => s.kind === "terminal" && !s.attached && !s.exit)
-      .sort((a, b) => b.id - a.id)[0];
-  } catch {
-    // A list that fails leaves the new shell.
-  }
-  if (!still(workspace) || session) return;
-  openTerminal(free ? { session: free.id } : {});
 }
 
 function current() {
@@ -244,7 +230,7 @@ function openTerminal({ claude = false, session: attach = null } = {}) {
     ended = true;
     if (message.exit) {
       const how = message.exit.signal ? `signal ${message.exit.signal}` : `status ${message.exit.code}`;
-      status.textContent = `${claude ? "Claude Code" : "the shell"} ended with ${how}`;
+      status.textContent = `${what} ended with ${how}`;
     } else if (message.taken_over) {
       status.textContent = `another client took Session ${id} over; it runs on there`;
     } else if (message.error) {

@@ -239,6 +239,7 @@ dependencies = [
  "futures-util",
  "rustix",
  "serde_json",
+ "sha2",
  "tar",
  "tokio",
  "tokio-util",

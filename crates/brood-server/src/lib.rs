@@ -21,7 +21,7 @@ pub mod sessions;
 mod terminal;
 
 /// The version of this server, the version of the client that placed it
-/// (SEC-brood-places-its-server §2).
+/// (SEC-server-placed-by-digest §2).
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The variable that names, comma-separated, the variables the server removes from its

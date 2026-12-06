@@ -70,7 +70,7 @@ The seven crates and the edges allowed between them are
   ([ARC-backends-start-containers](adr/ARC-backends-start-containers.md)), and `open_tunnel`,
   which places the Brood Server, starts it where none runs, and opens a tunnel through its relay,
   and `restart_server`, which ends it
-  ([SEC-brood-places-its-server](adr/SEC-brood-places-its-server.md),
+  ([SEC-server-placed-by-digest](adr/SEC-server-placed-by-digest.md),
   [OPS-server-binaries-beside-brood](adr/OPS-server-binaries-beside-brood.md)). Its module
   `workspace` names Workspaces, starts each from its Definition, and finds them by their labels
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
@@ -114,12 +114,13 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
    that carries `brood.workspace`, since another tool may leave variables in it unresolved.
 2. It takes a lock of the host's user for the container, `brood-<uid>/place-<container>.lock` in
    the temporary directory, so that the CLI and the UI place and start one after the other. After
-   ten seconds it goes on without it. It reads the Brood Server for
-   that architecture from the server directory. It asks the engine for the size of the binary at
-   `/opt/brood/<version>/brood-server`, and downloads it to compare the bytes only where the size
-   matches. Where the container holds no binary of the same bytes, it packs the binary into a tar
-   at that path, with `opt/brood/`, `opt/brood/<version>/`, and `run/brood/` with the mode
-   `1777`, and uploads it into the container's root.
+   ten seconds it goes on without it. It reads the Brood Server for that architecture from the
+   server directory. Its path in the container names the version and the first 16 hexadecimal
+   digits of its SHA-256: `/opt/brood/<version>-<digest>/brood-server`. A stat of that path that
+   reports the binary's size says it is in place; only an engine without the stat makes it
+   download the binary to compare. Otherwise it packs the binary into a tar at that path, with
+   `opt/brood/`, its folder, and `run/brood/` with the mode `1777`, and uploads it into the
+   container's root.
 3. It starts `brood-server relay` by an exec with attached streams, as the remote user. The relay
    connects to `/run/brood/<uid>/server.sock` and writes one byte first: `1` where a server
    answered, `0` where none did. Then it carries bytes only. Its standard output and input form
@@ -263,9 +264,9 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    resizes to the terminal of the Brood Server. With `claude=true` the terminal runs Claude Code
    in the Workspace's folder, as `brood claude` does; with `session=<id>` it attaches to a
    terminal Session, as `brood attach` does. Its first message names the Session. Selecting a
-   Workspace attaches the page to its newest terminal no client holds, or opens a shell where
-   none is left. The tab Sessions lists them through `ListSessions` and opens a process Session
-   on a WebSocket of its own. Closing the page detaches.
+   Workspace opens a new shell. The tab Sessions lists the Sessions through `ListSessions`, and
+   opens a terminal there or a process Session on a WebSocket of its own. Closing the page
+   detaches.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
    forwards each `Phase` it reports as it begins. It then calls `after_start`, as `brood up` does,
    which places the server, installs Claude Code, and runs the lifecycle commands. The

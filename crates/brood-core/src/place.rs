@@ -1,5 +1,5 @@
 //! The placement of the Brood Server into a container and the start of its Exec Tunnel
-//! (SEC-brood-places-its-server, OPS-server-binaries-beside-brood).
+//! (SEC-server-placed-by-digest, OPS-server-binaries-beside-brood).
 
 use std::path::{Path, PathBuf};
 
@@ -29,7 +29,7 @@ pub async fn open_tunnel<B: Backend>(
     // so that neither execs the binary while the other rewrites it.
     let _placing = placement_lock(container).await;
     let placed = place(backend, container, server_dir).await?;
-    let relay = vec![placed_path(BROOD_VERSION), "relay".into()];
+    let relay = vec![placed.path.clone(), "relay".into()];
     let tunnel = backend
         .exec(&placed.id, relay.clone(), placed.user.clone(), Vec::new())
         .await?;
@@ -39,7 +39,7 @@ pub async fn open_tunnel<B: Backend>(
     backend
         .exec_detached(
             &placed.id,
-            vec![placed_path(BROOD_VERSION), "serve".into()],
+            vec![placed.path.clone(), "serve".into()],
             placed.user.clone(),
             placed.env,
         )
@@ -127,7 +127,7 @@ pub async fn restart_server<B: Backend>(
     let (code, output) = backend
         .run(
             &placed.id,
-            vec![placed_path(BROOD_VERSION), "stop".into()],
+            vec![placed.path.clone(), "stop".into()],
             placed.user,
         )
         .await?;
@@ -142,6 +142,8 @@ pub async fn restart_server<B: Backend>(
 
 /// A container with the Brood Server of this version placed in it.
 struct Placed {
+    /// The path of the binary in the container.
+    path: String,
     id: String,
     user: Option<String>,
     /// The remote environment, as `NAME=value` pairs, with the names to unset in one variable.
@@ -161,26 +163,24 @@ async fn place<B: Backend>(
         std::io::ErrorKind::NotFound => CoreError::NoServerBinary(binary.clone()),
         _ => CoreError::Io(e),
     })?;
-    // A binary of the same bytes stays, so that no exec of it meets a rewrite
-    // (SEC-brood-places-its-server §3). Its size comes first, from a stat; only a binary of the
-    // same size is downloaded and compared. An engine without the stat is asked for the bytes.
-    let path = placed_path(BROOD_VERSION);
-    let same_size = match backend.file_size(&info.id, &path).await {
+    // The path names the binary's digest, so a binary of its size there is this binary, and it
+    // stays, so that no exec of it meets a rewrite (SEC-server-placed-by-digest §2, §3). An engine
+    // without the stat is asked for the bytes (§4).
+    let path = placed_path(BROOD_VERSION, &digest(&bytes));
+    let same = match backend.file_size(&info.id, &path).await {
         Ok(size) => size == Some(bytes.len() as u64),
-        Err(_) => true,
+        Err(_) => {
+            backend
+                .download(&info.id, &path)
+                .await?
+                .as_deref()
+                .and_then(file_in_archive)
+                .as_deref()
+                == Some(&bytes[..])
+        }
     };
-    let same = same_size
-        && backend
-            .download(&info.id, &path)
-            .await?
-            .as_deref()
-            .and_then(file_in_archive)
-            .as_deref()
-            == Some(&bytes[..]);
     if !same {
-        backend
-            .upload(&info.id, archive(BROOD_VERSION, &bytes)?)
-            .await?;
+        backend.upload(&info.id, archive(&path, &bytes)?).await?;
     }
     let mut env = Vec::new();
     let mut unset = Vec::new();
@@ -196,6 +196,7 @@ async fn place<B: Backend>(
         env.push(format!("{UNSET_VARIABLE}={}", unset.join(",")));
     }
     Ok(Placed {
+        path,
         id: info.id,
         user: info.remote_user,
         env,
@@ -226,9 +227,20 @@ pub(crate) fn server_binary(server_dir: &Path, target: &str) -> PathBuf {
     server_dir.join(target).join("brood-server")
 }
 
-/// Where the Brood Server of `version` lies in a container (SEC-brood-places-its-server §2).
-fn placed_path(version: &str) -> String {
-    format!("/opt/brood/{version}/brood-server")
+/// The first 16 hexadecimal digits of the SHA-256 of `binary`.
+fn digest(binary: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(binary)
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Where the Brood Server of `version` and `digest` lies in a container
+/// (SEC-server-placed-by-digest §2).
+fn placed_path(version: &str, digest: &str) -> String {
+    format!("/opt/brood/{version}-{digest}/brood-server")
 }
 
 /// The directory in which each user's Brood Server makes the directory of its socket:
@@ -248,15 +260,15 @@ pub(crate) fn file_in_archive(archive: &[u8]) -> Option<Vec<u8>> {
 
 /// A tar archive that holds the binary at its placed path, relative to the root, executable, and
 /// the directory of the sockets, owned by root with the mode `1777`.
-fn archive(version: &str, binary: &[u8]) -> Result<Vec<u8>, CoreError> {
+fn archive(placed: &str, binary: &[u8]) -> Result<Vec<u8>, CoreError> {
     let mut builder = tar::Builder::new(Vec::new());
     directory(&mut builder, RUN_DIR, 0o1777)?;
     // The directories above the binary that Brood owns, each named: an engine need not make the
     // parents of an entry, as Kiri does not. `/opt` itself is the image's, and keeps its mode.
-    let path = placed_path(version);
-    let path = path.trim_start_matches('/');
+    let path = placed.trim_start_matches('/');
+    let folder = path.trim_end_matches("brood-server");
     directory(&mut builder, "opt/brood/", 0o755)?;
-    directory(&mut builder, &format!("opt/brood/{version}/"), 0o755)?;
+    directory(&mut builder, folder, 0o755)?;
     // Every numeric field is set: a header left empty in one, as a new header leaves the owner,
     // is no number to a strict reader.
     let mut header = tar::Header::new_gnu();
@@ -289,7 +301,7 @@ fn directory(builder: &mut tar::Builder<Vec<u8>>, path: &str, mode: u32) -> Resu
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-brood-places-its-server OPS-server-binaries-beside-brood ARC-backends-start-containers
+    //! Verifies: SEC-server-placed-by-digest OPS-server-binaries-beside-brood ARC-backends-start-containers
     //! Verifies: API-server-outlives-its-tunnel
     //! Verifies: API-devcontainer-json-subset-with-features
     use super::*;
@@ -340,7 +352,12 @@ mod tests {
                 (path, e.header().mode().unwrap(), e.header().uid().unwrap())
             })
             .collect();
-        let expected = format!("opt/brood/{BROOD_VERSION}/brood-server");
+        // The folder names the version and the first 16 hexadecimal digits of the binary's
+        // SHA-256 (SEC-server-placed-by-digest §2).
+        let digest = "05067a1051ea4cc8";
+        assert_eq!(super::digest(b"\x7fELF fake"), digest);
+        let folder = format!("opt/brood/{BROOD_VERSION}-{digest}/");
+        let expected = format!("{folder}brood-server");
         // The directory of the sockets, then each directory above the binary that Brood owns,
         // then the binary; `/opt` itself stays the image's.
         assert_eq!(
@@ -348,7 +365,7 @@ mod tests {
             [
                 ("run/brood/".to_string(), 0o1777, 0),
                 ("opt/brood/".to_string(), 0o755, 0),
-                (format!("opt/brood/{BROOD_VERSION}/"), 0o755, 0),
+                (folder, 0o755, 0),
                 (expected.clone(), 0o755, 0),
             ]
         );
@@ -416,29 +433,72 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_placed_binary_of_the_same_bytes_is_not_uploaded_again() {
+    async fn a_placed_binary_of_the_size_at_its_digests_path_stays_without_a_download() {
         let backend = backend("amd64", None);
         let dir = server_dir_with_binary("same");
-        let path = placed_path(BROOD_VERSION);
-        // The engine's archive of one file holds that file alone.
-        let mut one = tar::Builder::new(Vec::new());
-        let mut header = tar::Header::new_gnu();
-        header.set_size(9);
-        header.set_cksum();
-        one.append_data(&mut header, "brood-server", &b"\x7fELF fake"[..])
-            .unwrap();
+        let path = placed_path(BROOD_VERSION, &digest(b"\x7fELF fake"));
         backend
             .files
             .lock()
             .unwrap()
-            .insert(path.clone(), one.into_inner().unwrap());
+            .insert(path.clone(), one_file(b"\x7fELF fake"));
         open_tunnel(&backend, "c", &dir).await.expect("tunnel");
         assert!(backend.uploads.lock().unwrap().is_empty(), "uploaded again");
+        assert!(
+            backend.downloads.lock().unwrap().is_empty(),
+            "downloaded it"
+        );
 
-        // Other bytes are uploaded.
-        backend.files.lock().unwrap().insert(path, Vec::new());
+        // Another size at that path is uploaded over, without a download.
+        backend
+            .files
+            .lock()
+            .unwrap()
+            .insert(path, one_file(b"short"));
         open_tunnel(&backend, "c", &dir).await.expect("tunnel");
         assert_eq!(backend.uploads.lock().unwrap().len(), 1);
+        assert!(
+            backend.downloads.lock().unwrap().is_empty(),
+            "downloaded it"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_engine_without_the_stat_is_asked_for_the_bytes() {
+        let mut backend = backend("amd64", None);
+        backend.stat_fails = true;
+        let dir = server_dir_with_binary("no-stat");
+        let path = placed_path(BROOD_VERSION, &digest(b"\x7fELF fake"));
+        backend
+            .files
+            .lock()
+            .unwrap()
+            .insert(path.clone(), one_file(b"\x7fELF fake"));
+        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        assert_eq!(
+            *backend.downloads.lock().unwrap(),
+            std::slice::from_ref(&path)
+        );
+        assert!(backend.uploads.lock().unwrap().is_empty(), "uploaded again");
+
+        backend
+            .files
+            .lock()
+            .unwrap()
+            .insert(path, one_file(b"other bytes"));
+        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        assert_eq!(backend.uploads.lock().unwrap().len(), 1);
+    }
+
+    /// The engine's archive of one file, which holds that file alone.
+    fn one_file(content: &[u8]) -> Vec<u8> {
+        let mut one = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_cksum();
+        one.append_data(&mut header, "brood-server", content)
+            .unwrap();
+        one.into_inner().unwrap()
     }
 
     #[tokio::test]
@@ -451,7 +511,7 @@ mod tests {
         assert_eq!(
             stop.0,
             vec![
-                format!("/opt/brood/{BROOD_VERSION}/brood-server"),
+                placed_path(BROOD_VERSION, &digest(b"\x7fELF fake")),
                 "stop".into()
             ]
         );

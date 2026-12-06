@@ -396,9 +396,36 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         ("/vendor/xterm.mjs", vec![]),
         ("/api/v1/events", vec![]),
         ("/api/v1/workspaces/alpha/terminal", vec![]),
+        ("/api/v1/workspaces/alpha/sessions", vec![]),
+        ("/api/v1/workspaces/alpha/process?session=1", vec![]),
+        (
+            "/api/v1/workspaces/alpha/sessions",
+            vec![
+                ("Authorization", bearer.as_str()),
+                ("Origin", "http://evil.example"),
+            ],
+        ),
     ] {
         let (status, head, _) = served.get(path, &headers).await;
         assert_eq!(status, 401, "{path} {headers:?}: {head}");
+    }
+    // A removal without the token, or from a foreign origin, removes nothing (G-16).
+    for headers in [
+        String::new(),
+        format!("Authorization: {bearer}\r\nOrigin: http://evil.example\r\n"),
+    ] {
+        let mut stream = tokio::net::TcpStream::connect(served.address)
+            .await
+            .unwrap();
+        let request = format!(
+            "DELETE /api/v1/workspaces/alpha HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n{headers}\r\n",
+            served.address
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let head = String::from_utf8_lossy(&raw);
+        assert!(head.starts_with("HTTP/1.1 401"), "{head}");
     }
     let (status, _, _) = served
         .get(
@@ -1264,4 +1291,86 @@ async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
     let _ = std::process::Command::new("kill")
         .args(["-KILL", &pid.to_string()])
         .status();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_with_its_exit() {
+    //! Verifies: API-sessions-outlive-their-client G-12 G-15
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    // A tunnel makes the one server of the fake; a client of its own starts Sessions in it.
+    let (status, _, _) = served
+        .get(
+            "/api/v1/workspaces/alpha/sessions",
+            &[("Authorization", &served.bearer())],
+        )
+        .await;
+    assert_eq!(status, 200);
+    let server = Arc::clone(fake.server.get().expect("the fake's server"));
+    let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(brood_server::serve_shared(server_end, server));
+    let mut own = brood_client::Connection::connect(client_end).await.unwrap();
+    let argv = |script: &str| ["sh".to_string(), "-c".to_string(), script.to_string()];
+    let running = own
+        .run_session(
+            &argv("echo out; echo err >&2; read l; echo got=$l; exit 4"),
+            &[],
+            "",
+            false,
+        )
+        .await
+        .unwrap();
+    let id = running.id().unwrap();
+    running.detach().await;
+    let ended = own
+        .run_session(&argv("echo bye; exit 3"), &[], "", false)
+        .await
+        .unwrap();
+    let gone = ended.id().unwrap();
+    ended.detach().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    // A running command: its kept output, then what the page types reaches it, then its exit.
+    let mut socket = served
+        .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
+        .await
+        .unwrap();
+    let mut seen = Vec::new();
+    loop {
+        let message = match next_message(&mut socket).await {
+            Message::Text(text) => serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            other => panic!("expected text, got {other:?}"),
+        };
+        if message["stderr"] == "err\n" {
+            socket
+                .send(Message::Binary(b"typed\n".to_vec().into()))
+                .await
+                .unwrap();
+        }
+        let last = message.get("exit").is_some();
+        seen.push(message);
+        if last {
+            break;
+        }
+    }
+    let text = serde_json::Value::Array(seen.clone()).to_string();
+    assert_eq!(seen[0]["session"], id, "{text}");
+    assert!(text.contains(r#"{"stdout":"out\n"}"#), "{text}");
+    assert!(text.contains(r#"{"stdout":"got=typed\n"}"#), "{text}");
+    assert_eq!(seen.last().unwrap()["exit"]["code"], 4, "{text}");
+
+    // An exited command, as the Sessions tab opens it: its output, its exit, then gone.
+    let mut socket = served
+        .socket(&format!("/api/v1/workspaces/alpha/process?session={gone}"))
+        .await
+        .unwrap();
+    // `next_text` passes the first message, the Session's id, as for a terminal.
+    assert_eq!(next_text(&mut socket).await["stdout"], "bye\n");
+    assert_eq!(next_text(&mut socket).await["exit"]["code"], 3);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let listed = own.sessions().await.unwrap();
+    assert!(
+        !listed.iter().any(|s| s.id == gone || s.id == id),
+        "{listed:?}"
+    );
 }

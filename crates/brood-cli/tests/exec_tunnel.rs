@@ -5,7 +5,7 @@
 //! Container; and the files and processes services with `brood exec`. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
 //! BROOD_MISMATCH_SERVER_DIR.
-//! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-outlives-its-tunnel SEC-brood-places-its-server
+//! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-outlives-its-tunnel SEC-server-placed-by-digest
 //! Verifies: API-sessions-outlive-their-client G-14 G-15
 //! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 
@@ -239,12 +239,27 @@ async fn ping_a_dev_container_prints_version_and_user_in_under_two_seconds() {
         .await;
     assert_eq!(dirs.trim(), "1777 root\n700 vscode", "{dirs}");
 
-    // The binary lies at the path of its version (SEC-brood-places-its-server §2).
-    let placed = format!("/opt/brood/{version}/brood-server");
+    // The binary lies at the path of its version and digest (SEC-server-placed-by-digest §2).
+    let target = target_for(std::env::consts::ARCH).expect("a target for this machine");
+    let bytes = std::fs::read(
+        std::path::Path::new(&env_dir("BROOD_SERVER_DIR"))
+            .join(target)
+            .join("brood-server"),
+    )
+    .expect("the server binary of this machine");
+    let digest: String = {
+        use sha2::Digest;
+        sha2::Sha256::digest(&bytes)
+            .iter()
+            .take(8)
+            .map(|b| format!("{b:02x}"))
+            .collect()
+    };
+    let placed = format!("/opt/brood/{version}-{digest}/brood-server");
     let found = container
         .run(&["sh", "-c", &format!("test -x {placed} && echo placed")])
         .await;
-    assert_eq!(found.trim(), "placed");
+    assert_eq!(found.trim(), "placed", "no binary at {placed}");
 }
 
 #[tokio::test]
@@ -958,7 +973,8 @@ async fn brood_exec_detaches_on_sigterm_and_brood_attach_collects_the_output_and
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(stdout, "early\n", "stderr: {stderr}");
-    assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+    // A detach by a signal ends brood with 128 and its number, never 0 (§8).
+    assert_eq!(output.status.code(), Some(143), "stderr: {stderr}");
     let id: String = stderr
         .split("detached from Session ")
         .nth(1)
@@ -996,4 +1012,25 @@ async fn ctrl_c_on_brood_exec_reaches_the_command() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(stdout, "ready\ninterrupted\n", "stderr: {stderr}");
     assert_eq!(output.status.code(), Some(9), "stderr: {stderr}");
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn a_reader_that_goes_away_ends_the_command_of_brood_exec() {
+    use std::io::BufRead;
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "exec-pipe").await;
+    // `brood exec -- yes | head -1`: the reader goes after one line.
+    let mut child = brood_exec(&container.id, "yes");
+    let mut line = String::new();
+    std::io::BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    assert_eq!(line, "y\n");
+    let status = child.wait().expect("brood exec ends");
+    assert_eq!(status.code(), Some(141), "brood exec ended with {status}");
+    // The command got SIGPIPE and its Session went with it.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (_, listed, _, _) = brood(&["sessions", &container.id], &env_dir("BROOD_SERVER_DIR"));
+    assert!(!listed.contains("running"), "{listed}");
 }

@@ -2,8 +2,9 @@
 //! streamed both ways to the client attached to it (G-6, API-sessions-outlive-their-client).
 //!
 //! The shell is started by `std::process` and its pseudo-terminal is served by plain threads, so
-//! the server needs neither tokio's process driver nor its signal driver, which opens a socket
-//! (API-server-outlives-its-tunnel §3; CONVENTIONS.md, "A test of a binary keeps its features").
+//! the service needs no process driver of tokio. Only `serve` brings the signal driver, for its
+//! own SIGTERM; the binary without an argument holds no socket (API-server-outlives-its-tunnel
+//! §3; CONVENTIONS.md, "A test of a binary keeps its features").
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -121,9 +122,15 @@ pub(crate) async fn open(
         Some(TerminalInput {
             input: Some(Input::Attach(attach)),
         }) => {
-            let session = sessions.get(attach.session).ok_or_else(|| {
-                Status::not_found(format!("no Session {} in this server", attach.session))
-            })?;
+            let session = sessions
+                .get(attach.session)
+                .filter(|session| session.is_terminal())
+                .ok_or_else(|| {
+                    Status::not_found(format!(
+                        "no terminal Session {} in this server",
+                        attach.session
+                    ))
+                })?;
             (session, attach.size)
         }
         _ => {
