@@ -51,7 +51,10 @@ pub async fn run(
                             Err(format!("the {name} ended with {status}"))
                         };
                     }
-                    Ok(None) => return Err(format!("the {name} ended without a status")),
+                    // A bound process is no Session, which another client could take over.
+                    Ok(Some(ProcessEvent::TakenOver)) | Ok(None) => {
+                        return Err(format!("the {name} ended without a status"));
+                    }
                     Err(e) => return Err(format!("the {name} failed: {e}")),
                 }
             }

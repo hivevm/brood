@@ -670,8 +670,11 @@ async fn claude<B: Backend>(
     let mut args = vec!["-p".to_string(), request.prompt];
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);
+    // A Session, which runs on when the request goes, as when the page closes
+    // (API-sessions-outlive-their-client §9).
     let ran = async {
-        let mut process = connection.run_in_login_shell(&argv, &[], &folder).await?;
+        let mut process = connection.run_session(&argv, &[], &folder, true).await?;
+        let session = process.id();
         // Claude Code reads a piped input up to its end; it gets none.
         process.control().close_stdin().await?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -686,14 +689,19 @@ async fn claude<B: Backend>(
             match process.next().await? {
                 Some(ProcessEvent::Stdout(data)) => keep(&mut stdout, data),
                 Some(ProcessEvent::Stderr(data)) => keep(&mut stderr, data),
-                Some(ProcessEvent::Exit(status)) => break Ok((stdout, stderr, status, truncated)),
-                None => break Err(brood_client::ClientError::Closed),
+                Some(ProcessEvent::Exit(status)) => {
+                    break Ok((session, stdout, stderr, status, truncated));
+                }
+                Some(ProcessEvent::TakenOver) | None => {
+                    break Err(brood_client::ClientError::Closed);
+                }
             }
         }
     }
     .await;
     match ran {
-        Ok((stdout, stderr, status, truncated)) => axum::Json(serde_json::json!({
+        Ok((session, stdout, stderr, status, truncated)) => axum::Json(serde_json::json!({
+            "session": session,
             "stdout": String::from_utf8_lossy(&stdout),
             "stderr": String::from_utf8_lossy(&stderr),
             "truncated": truncated,

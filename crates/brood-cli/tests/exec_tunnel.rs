@@ -863,6 +863,7 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
             Some(ProcessEvent::Stdout(d)) => out.extend(d),
             Some(ProcessEvent::Stderr(d)) => err.extend(d),
             Some(ProcessEvent::Exit(status)) => break status,
+            Some(ProcessEvent::TakenOver) => panic!("taken over"),
             None => panic!("no exit"),
         }
     };
@@ -921,4 +922,78 @@ async fn brood_exec_passes_the_streams_and_ends_with_the_commands_status() {
     assert_eq!(stdout, "got typed\n", "stderr: {stderr}");
     assert!(stderr.ends_with("err\n"), "stderr: {stderr}");
     assert_eq!(output.status.code(), Some(4), "stderr: {stderr}");
+}
+
+/// Starts `brood exec <container> -- sh -c <script>` with its streams piped.
+fn brood_exec(container: &str, script: &str) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_brood"))
+        .args(["exec", container, "--", "sh", "-c", script])
+        .env("BROOD_SERVER_DIR", env_dir("BROOD_SERVER_DIR"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run brood exec")
+}
+
+/// Sends `signal` to the process `pid` on this host.
+fn signal(pid: u32, signal: &str) {
+    let sent = Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .status()
+        .expect("kill");
+    assert!(sent.success(), "kill {signal} {pid}");
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn brood_exec_detaches_on_sigterm_and_brood_attach_collects_the_output_and_exit() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "exec-detach").await;
+    let child = brood_exec(&container.id, "echo early; sleep 3; echo late; exit 4");
+    // The Session runs once `early` came; the detach follows SIGTERM (G-14).
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    signal(child.id(), "-TERM");
+    let output = child.wait_with_output().expect("brood exec ends");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stdout, "early\n", "stderr: {stderr}");
+    assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+    let id: String = stderr
+        .split("detached from Session ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .unwrap_or_else(|| panic!("no Session id in: {stderr}"))
+        .to_string();
+
+    // Once the command ended, an attach prints all it kept and ends with its status (G-15).
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let (_, listed, _, _) = brood(&["sessions", &container.id], &env_dir("BROOD_SERVER_DIR"));
+    assert!(listed.contains("exited 4"), "{listed}");
+    let (ok, stdout, stderr, _) = brood(
+        &["attach", &id, &container.id],
+        &env_dir("BROOD_SERVER_DIR"),
+    );
+    assert!(!ok, "brood attach ended with 0: {stderr}");
+    assert_eq!(stdout, "early\nlate\n", "stderr: {stderr}");
+    let (_, listed, _, _) = brood(&["sessions", &container.id], &env_dir("BROOD_SERVER_DIR"));
+    assert!(!listed.contains("exited 4"), "the Session stays: {listed}");
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn ctrl_c_on_brood_exec_reaches_the_command() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "exec-int").await;
+    let child = brood_exec(
+        &container.id,
+        "trap 'echo interrupted; exit 9' INT; echo ready; while :; do sleep 0.1; done",
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    signal(child.id(), "-INT");
+    let output = child.wait_with_output().expect("brood exec ends");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(stdout, "ready\ninterrupted\n", "stderr: {stderr}");
+    assert_eq!(output.status.code(), Some(9), "stderr: {stderr}");
 }

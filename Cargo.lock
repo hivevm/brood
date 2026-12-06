@@ -300,6 +300,7 @@ dependencies = [
  "brood-proto",
  "hyper",
  "hyper-util",
+ "libc",
  "rustix",
  "tokio",
  "tokio-stream",

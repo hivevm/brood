@@ -332,7 +332,7 @@ impl Connection {
         env: &[(String, String)],
         cwd: &str,
     ) -> Result<Process, ClientError> {
-        self.start(argv, env, cwd, false).await
+        self.start(argv, env, cwd, false, false).await
     }
 
     /// Starts `argv` as [`Connection::run`] does, through the user's login shell, so that it is
@@ -344,7 +344,28 @@ impl Connection {
         env: &[(String, String)],
         cwd: &str,
     ) -> Result<Process, ClientError> {
-        self.start(argv, env, cwd, true).await
+        self.start(argv, env, cwd, true, false).await
+    }
+
+    /// Starts `argv` as a process Session, through the user's login shell where `login_shell`
+    /// asks for it. The Session outlives this call, and [`Connection::attach_process`] attaches
+    /// to it again (API-sessions-outlive-their-client §1).
+    pub async fn run_session(
+        &mut self,
+        argv: &[String],
+        env: &[(String, String)],
+        cwd: &str,
+        login_shell: bool,
+    ) -> Result<Process, ClientError> {
+        self.start(argv, env, cwd, login_shell, true).await
+    }
+
+    /// Attaches to the process Session `id`: its kept output first, then its output as it comes.
+    pub async fn attach_process(&mut self, id: u64) -> Result<Process, ClientError> {
+        let (input, sent) = mpsc::channel(64);
+        let control = Control(input);
+        control.send(ProcessIn::Attach(id)).await?;
+        self.process_call(control, sent, true).await
     }
 
     async fn start(
@@ -353,6 +374,7 @@ impl Connection {
         env: &[(String, String)],
         cwd: &str,
         login_shell: bool,
+        session: bool,
     ) -> Result<Process, ClientError> {
         let (input, sent) = mpsc::channel(64);
         let control = Control(input);
@@ -362,15 +384,41 @@ impl Connection {
                 env: env.iter().cloned().collect(),
                 cwd: cwd.to_string(),
                 login_shell,
+                session,
             }))
             .await?;
-        let output = self
+        self.process_call(control, sent, session).await
+    }
+
+    /// Starts the call `Run` with what `control` sent, and reads the Session's id first where
+    /// the call is one.
+    async fn process_call(
+        &mut self,
+        control: Control,
+        sent: mpsc::Receiver<ProcessInput>,
+        session: bool,
+    ) -> Result<Process, ClientError> {
+        let mut output = self
             .client
             .run(tokio_stream::wrappers::ReceiverStream::new(sent))
             .await
             .map_err(ClientError::Call)?
             .into_inner();
-        Ok(Process { control, output })
+        let id = if session {
+            match output.message().await.map_err(ClientError::Call)? {
+                Some(ProcessOutput {
+                    output: Some(ProcessOut::Session(id)),
+                }) => Some(id),
+                _ => return Err(ClientError::Closed),
+            }
+        } else {
+            None
+        };
+        Ok(Process {
+            id,
+            control,
+            output,
+        })
     }
 }
 
@@ -399,9 +447,14 @@ pub enum EntryKind {
 /// A running command: its control, which may be cloned and used from several tasks, and its
 /// output.
 pub struct Process {
+    /// The id of the Session, where the command is one.
+    id: Option<u64>,
     control: Control,
     output: tonic::Streaming<ProcessOutput>,
 }
+
+/// How long a detach waits for the server to say that everything sent before went in.
+const DETACH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The sending side of a command: its standard input and its signals.
 #[derive(Clone)]
@@ -414,6 +467,8 @@ pub enum ProcessEvent {
     Stderr(Vec<u8>),
     /// The command ended; the last event of a command.
     Exit(ExitStatus),
+    /// Another client attached to the Session; the last event of this attach.
+    TakenOver,
 }
 
 impl Control {
@@ -441,12 +496,19 @@ impl Control {
 }
 
 impl Process {
+    /// The id of the Session, where the command is one.
+    pub fn id(&self) -> Option<u64> {
+        self.id
+    }
+
     /// The control of the command.
     pub fn control(&self) -> Control {
         self.control.clone()
     }
 
-    /// The next event, or `None` once the stream ended without one.
+    /// The next event, or `None` once the stream ended without one. An exit of a Session is
+    /// confirmed to the server, which lets the Session go then (API-sessions-outlive-their-client
+    /// §6).
     pub async fn next(&mut self) -> Result<Option<ProcessEvent>, ClientError> {
         loop {
             let Some(message) = self.output.message().await.map_err(ClientError::Call)? else {
@@ -456,14 +518,34 @@ impl Process {
                 Some(ProcessOut::Stdout(data)) => return Ok(Some(ProcessEvent::Stdout(data))),
                 Some(ProcessOut::Stderr(data)) => return Ok(Some(ProcessEvent::Stderr(data))),
                 Some(ProcessOut::Exit(exit)) => {
+                    if self.id.is_some() {
+                        let _ = self.control.send(ProcessIn::ExitReceived(true)).await;
+                    }
                     return Ok(Some(ProcessEvent::Exit(ExitStatus {
                         code: exit.code,
                         signal: exit.signal,
                     })));
                 }
-                None => continue,
+                Some(ProcessOut::TakenOver(_)) => return Ok(Some(ProcessEvent::TakenOver)),
+                Some(ProcessOut::Session(_) | ProcessOut::Detached(_)) | None => continue,
             }
         }
+    }
+
+    /// Detaches from the Session once everything sent before reached it, and waits up to two
+    /// seconds for the server to say so (§8). The command runs on.
+    pub async fn detach(mut self) {
+        if self.control.send(ProcessIn::Detach(true)).await.is_err() {
+            return;
+        }
+        let _ = tokio::time::timeout(DETACH_WAIT, async {
+            while let Ok(Some(message)) = self.output.message().await {
+                if matches!(message.output, Some(ProcessOut::Detached(_))) {
+                    return;
+                }
+            }
+        })
+        .await;
     }
 }
 
@@ -561,6 +643,23 @@ impl Keys {
 }
 
 impl Terminal {
+    /// Detaches from the Session once every key typed before reached it, and waits up to two
+    /// seconds for the server to say so (API-sessions-outlive-their-client §8). The shell runs
+    /// on.
+    pub async fn detach(mut self) {
+        if self.keys.send(Input::Detach(true)).await.is_err() {
+            return;
+        }
+        let _ = tokio::time::timeout(DETACH_WAIT, async {
+            while let Ok(Some(message)) = self.output.message().await {
+                if matches!(message.output, Some(Output::Detached(_))) {
+                    return;
+                }
+            }
+        })
+        .await;
+    }
+
     /// The id of the Session.
     pub fn id(&self) -> u64 {
         self.id
@@ -580,13 +679,14 @@ impl Terminal {
             match message.output {
                 Some(Output::Data(data)) => return Ok(Some(Event::Output(data))),
                 Some(Output::Exit(exit)) => {
+                    let _ = self.keys.send(Input::ExitReceived(true)).await;
                     return Ok(Some(Event::Exit(ExitStatus {
                         code: exit.code,
                         signal: exit.signal,
                     })));
                 }
                 Some(Output::TakenOver(_)) => return Ok(Some(Event::TakenOver)),
-                Some(Output::Session(_)) | None => continue,
+                Some(Output::Session(_) | Output::Detached(_)) | None => continue,
             }
         }
     }

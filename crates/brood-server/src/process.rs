@@ -20,6 +20,8 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::sync::mpsc;
 use tonic::{Status, Streaming};
 
+use crate::sessions::{Chunk, Client, Exit, Kind, Session, Sessions};
+
 /// How long the exit of a command waits for more of its output once it ended, before it is sent
 /// without it: a background job may hold the pipes open long after the command ended.
 const DRAIN: Duration = Duration::from_millis(250);
@@ -40,13 +42,136 @@ enum Pipe {
 }
 
 /// Starts the command of the client's first message and returns the stream of its output.
-pub(crate) async fn run(mut input: Streaming<ProcessInput>) -> Result<RunStream, Status> {
-    let start = match input.message().await? {
+pub(crate) async fn run(
+    mut input: Streaming<ProcessInput>,
+    sessions: Arc<Sessions>,
+) -> Result<RunStream, Status> {
+    let session = match input.message().await? {
         Some(ProcessInput {
             input: Some(Input::Start(start)),
-        }) => start,
-        _ => return Err(Status::invalid_argument("a process starts with `start`")),
+        }) if start.session => start_session(&start, &sessions)?,
+        Some(ProcessInput {
+            input: Some(Input::Start(start)),
+        }) => return bound(input, start),
+        Some(ProcessInput {
+            input: Some(Input::Attach(id)),
+        }) => sessions
+            .get(id)
+            .filter(|session| !session.is_terminal())
+            .ok_or_else(|| Status::not_found(format!("no process Session {id} in this server")))?,
+        _ => {
+            return Err(Status::invalid_argument(
+                "a process starts with `start` or `attach`",
+            ));
+        }
     };
+    let (output, stream) = mpsc::channel(64);
+    let token = session.attach(Client::Process(output.clone()), None);
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                message = input.message() => match message {
+                    Ok(Some(ProcessInput { input: Some(Input::Stdin(data)) })) => {
+                        session.type_keys(token, data);
+                    }
+                    Ok(Some(ProcessInput { input: Some(Input::CloseStdin(true)) })) => {
+                        session.close_input(token);
+                    }
+                    Ok(Some(ProcessInput { input: Some(Input::Signal(number)) })) => {
+                        if let Some(signal) = Signal::from_named_raw(number) {
+                            session.signal(token, signal);
+                        }
+                    }
+                    // Everything the client sent before went in by now (§8).
+                    Ok(Some(ProcessInput { input: Some(Input::Detach(true)) })) => {
+                        session.detach_on_request(token).await;
+                        break;
+                    }
+                    Ok(Some(ProcessInput { input: Some(Input::ExitReceived(true)) })) => {
+                        session.exit_received(token, &sessions);
+                    }
+                    Ok(Some(_)) => {}
+                    // The client sends no more; it stays attached while it reads.
+                    Ok(None) => {
+                        output.closed().await;
+                        break;
+                    }
+                    Err(_) => break,
+                },
+                () = output.closed() => break,
+            }
+        }
+        // A detach sends the Session no signal (API-sessions-outlive-their-client §2).
+        session.detach(token);
+    });
+    Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
+}
+
+/// Starts a command as a Session, with the threads that keep its output, feed its input, and
+/// wait for its end.
+fn start_session(start: &ProcessStart, sessions: &Arc<Sessions>) -> Result<Arc<Session>, Status> {
+    let mut child = spawn(start)?;
+    let group = Pid::from_child(&child);
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let stdin = child.stdin.take().expect("stdin is piped");
+    let (typed, keys) = sync::channel::<Vec<u8>>();
+    std::thread::spawn(move || feed(stdin, keys));
+    let session = sessions.insert(Kind::Process, group, typed, start.argv.clone());
+    let (pipes, piped) = sync::channel();
+    for (pipe, wrap) in [
+        (
+            Box::new(stdout) as Box<dyn Read + Send>,
+            Chunk::Stdout as fn(Vec<u8>) -> Chunk,
+        ),
+        (Box::new(stderr), Chunk::Stderr),
+    ] {
+        let (session, pipes) = (Arc::clone(&session), pipes.clone());
+        std::thread::spawn(move || keep_output(pipe, wrap, &session, pipes));
+    }
+    drop(pipes);
+    std::thread::spawn({
+        let session = Arc::clone(&session);
+        move || {
+            let status = child.wait();
+            drain(&piped, 2, DRAIN);
+            session.exited(match status {
+                Ok(status) => Exit {
+                    code: status.code().unwrap_or(0),
+                    signal: status.signal().unwrap_or(0),
+                },
+                Err(_) => Exit {
+                    code: -1,
+                    signal: 0,
+                },
+            });
+        }
+    });
+    Ok(session)
+}
+
+/// Keeps what a pipe of a Session's command writes, until it closes.
+fn keep_output(
+    mut pipe: Box<dyn Read + Send>,
+    wrap: fn(Vec<u8>) -> Chunk,
+    session: &Session,
+    pipes: sync::Sender<Pipe>,
+) {
+    let mut buffer = vec![0u8; 16 * 1024];
+    loop {
+        match pipe.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => session.output(wrap(buffer[..n].to_vec())),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    let _ = pipes.send(Pipe::Closed);
+}
+
+/// Runs a command bound to its call: a dropped call sends it `SIGHUP`, as Brood's own steps
+/// after a start want it (API-sessions-outlive-their-client §2).
+fn bound(mut input: Streaming<ProcessInput>, start: ProcessStart) -> Result<RunStream, Status> {
     let mut child = spawn(&start)?;
     let group = Pid::from_child(&child);
     let (output, stream) = mpsc::channel(64);
@@ -144,6 +269,13 @@ fn spawn(start: &ProcessStart) -> Result<Child, Status> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // SAFETY: the closure calls only `signal`, which is async-signal-safe, and allocates nothing.
+    unsafe {
+        command.pre_exec(|| {
+            crate::terminal::default_signals();
+            Ok(())
+        });
+    }
     if !start.cwd.is_empty() {
         command.current_dir(crate::files::checked(&start.cwd)?);
     }

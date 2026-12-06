@@ -115,10 +115,11 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 2. It takes a lock of the host's user for the container, `brood-<uid>/place-<container>.lock` in
    the temporary directory, so that the CLI and the UI place and start one after the other. After
    ten seconds it goes on without it. It reads the Brood Server for
-   that architecture from the server directory. Where the container holds no binary of the same
-   bytes at `/opt/brood/<version>/brood-server`, it packs the binary into a tar at that path,
-   beside the directory `run/brood/` with the mode `1777`, and uploads it into the container's
-   root.
+   that architecture from the server directory. It asks the engine for the size of the binary at
+   `/opt/brood/<version>/brood-server`, and downloads it to compare the bytes only where the size
+   matches. Where the container holds no binary of the same bytes, it packs the binary into a tar
+   at that path, with `opt/brood/`, `opt/brood/<version>/`, and `run/brood/` with the mode
+   `1777`, and uploads it into the container's root.
 3. It starts `brood-server relay` by an exec with attached streams, as the remote user. The relay
    connects to `/run/brood/<uid>/server.sock` and writes one byte first: `1` where a server
    answered, `0` where none did. Then it carries bytes only. Its standard output and input form
@@ -135,15 +136,17 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
    drops the connection and reports both versions, the server's Sessions, and
    `brood restart-server`; otherwise `brood` prints what `Hello` reported, the server's process id
    among it.
-6. When the client drops the session, the relay's connection closes and the relay exits. The
+6. When the client drops the connection, the relay's connection closes and the relay exits. The
    Brood Server runs on until the container stops.
 
 `brood restart-server [<name>]` names the running server and its Sessions, places the binary as
 above, and runs `brood-server stop` as the remote user. It sends `SIGTERM` to the process
-`server.pid` names, once its command line shows a `brood-server serve`, after `SIGHUP` to the
-process group of each of its children, the Sessions. It sends `SIGKILL` where the
-lock is still held after five seconds. A server that does not answer is restarted all the same.
-The next tunnel starts the server of this `brood`.
+`server.pid` names, once its command line shows a `brood-server serve`. On `SIGTERM` the server
+sends `SIGHUP` to each Session's process group, `SIGKILL` to those still running after two
+seconds, and ends. Where the lock is still held after five seconds, `stop` hangs up the process
+groups of the server's children itself, as for a server of an older release, and sends `SIGKILL`.
+A server that does not answer is restarted all the same. The next tunnel starts the server of this
+`brood`.
 
 `brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way.
 The terminal is a Session, which the module `sessions` of `brood-server` holds in a table that
@@ -170,8 +173,13 @@ every connection shares
    sends the id, the kept output, and then the output as it comes. It sets the size and sends
    `SIGWINCH` to the terminal's foreground process group, so that a full-screen program redraws.
    A client that was attached is sent `taken_over` and detached first. `brood sessions` calls
-   `ListSessions`.
-7. An `open` with a command makes the login shell run it in place of an interactive session,
+   `ListSessions`. Output that comes while the kept output still goes out waits behind it: the
+   attach is live only once no older output is left.
+7. A `detach` from the client, such as Ctrl-P Ctrl-Q, goes behind every key typed before it.
+   The server answers `detached` once they went in, and the client ends the call then.
+8. A client confirms an exit it received with `exit_received`; only then is the Session gone. An
+   exit whose client vanished first waits for the next attach.
+9. An `open` with a command makes the login shell run it in place of an interactive session,
    by `-c 'exec "$0" "$@"'`, in the working directory the client names. `brood claude` opens
    Claude Code so, in the Workspace's folder, which the engine reports as the container's
    working directory.
@@ -185,8 +193,13 @@ The files and processes services ride the same tunnel (G-7):
    Plain threads forward its output and write its input, as for the terminal.
 3. Once the command ended, the server forwards the rest of its output while it keeps coming, up
    to 250 ms of silence, and sends its exit status last. A signal from the client goes to the
-   command's process group; a dropped call sends that group `SIGHUP`.
-4. `brood exec` joins a command to `brood`'s own standard streams and ends with its status.
+   command's process group.
+4. A `start` with `session` makes the command a Session, as a terminal is: its standard output
+   and error are kept apart, and an `attach` with its id brings them back. Without it, the
+   command is bound to its call, and a dropped call sends its group `SIGHUP`; Brood's own steps
+   after a start run so. `brood exec` starts a Session, joins it to `brood`'s own standard
+   streams, and ends with its status. Ctrl-C sends `SIGINT`; `SIGTERM`, `SIGHUP`, `SIGQUIT`, and a
+   lost tunnel detach. The UI's Claude Code with a prompt is a Session too.
 5. A `start` with `login_shell` runs the command through the login shell, as the terminal does.
    `brood claude -p` runs Claude Code so, and closes its input at once where `brood`'s own is a
    terminal, since Claude Code reads a piped input up to its end.

@@ -157,7 +157,7 @@ async fn main() -> ExitCode {
         }
         Command::Sessions { container } => sessions(container.as_deref()).await,
         Command::Attach { id, container } => {
-            let status = match terminal(container.as_deref(), Attach::Session(id)).await {
+            let status = match attach(container.as_deref(), id).await {
                 Ok(status) => status,
                 Err(error) => {
                     eprintln!("brood: {error}");
@@ -466,10 +466,11 @@ async fn claude(
     Ok(status)
 }
 
-/// Runs `command` in the container given, or in the current Workspace's, through the login
-/// shell where `login` asks for it and in `cwd` where it is not empty, and returns its exit
-/// status as a shell reports it. brood's standard input goes to it where `input` asks for it;
-/// otherwise its input is closed at once.
+/// Runs `command` in the container given, or in the current Workspace's, as a process Session,
+/// through the login shell where `login` asks for it and in `cwd` where it is not empty, and
+/// returns its exit status as a shell reports it, or 0 once brood detached. brood's standard
+/// input goes to it where `input` asks for it; otherwise its input is closed at once
+/// (API-sessions-outlive-their-client §8).
 async fn exec(
     given: Option<&str>,
     command: &[String],
@@ -477,18 +478,29 @@ async fn exec(
     cwd: &str,
     input: bool,
 ) -> Result<i32, Box<dyn std::error::Error>> {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let mut connection = Connection::connect(tunnel).await?;
-    let mut process = if login {
-        connection.run_in_login_shell(command, &[], cwd).await?
-    } else {
-        connection.run(command, &[], cwd).await?
-    };
+    let process = connection.run_session(command, &[], cwd, login).await?;
+    attached_process(process, input).await
+}
 
+/// Joins brood's standard streams to a process Session until it ends, another client takes it
+/// over, or brood detaches. Ctrl-C, `SIGINT`, goes to the command; `SIGTERM`, `SIGHUP`, `SIGQUIT`,
+/// and a lost tunnel detach.
+async fn attached_process(
+    mut process: brood_client::Process,
+    input: bool,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let id = process.id().unwrap_or_default();
+    let mut interrupted = signal(SignalKind::interrupt())?;
+    let mut terminated = signal(SignalKind::terminate())?;
+    let mut hung_up = signal(SignalKind::hangup())?;
+    let mut quit = signal(SignalKind::quit())?;
     let control = process.control();
     tokio::spawn(async move {
         let mut stdin = tokio::io::stdin();
@@ -508,30 +520,53 @@ async fn exec(
         let _ = control.close_stdin().await;
     });
     let (mut stdout, mut stderr) = (tokio::io::stdout(), tokio::io::stderr());
-    loop {
-        match process.next().await? {
-            Some(ProcessEvent::Stdout(data)) => {
-                let written = match stdout.write_all(&data).await {
-                    Ok(()) => stdout.flush().await,
-                    Err(e) => Err(e),
-                };
-                // A reader that went away, as `head` does: end as a shell's pipeline does, and
-                // the dropped call hangs the command up.
-                if let Err(e) = written {
-                    if e.kind() == std::io::ErrorKind::BrokenPipe {
-                        return Ok(128 + 13);
+    let lost = loop {
+        tokio::select! {
+            event = process.next() => match event {
+                Ok(Some(ProcessEvent::Stdout(data))) => {
+                    let written = match stdout.write_all(&data).await {
+                        Ok(()) => stdout.flush().await,
+                        Err(e) => Err(e),
+                    };
+                    // A reader that went away, as `head` does: the command gets SIGPIPE, and
+                    // brood ends as a shell's pipeline does.
+                    if let Err(e) = written {
+                        if e.kind() == std::io::ErrorKind::BrokenPipe {
+                            let _ = process.control().signal(13).await;
+                            return Ok(128 + 13);
+                        }
+                        return Err(e.into());
                     }
-                    return Err(e.into());
                 }
+                Ok(Some(ProcessEvent::Stderr(data))) => {
+                    stderr.write_all(&data).await?;
+                    stderr.flush().await?;
+                }
+                Ok(Some(ProcessEvent::Exit(status))) => return Ok(status.as_shell_status()),
+                Ok(Some(ProcessEvent::TakenOver)) => {
+                    eprintln!(
+                        "another client took Session {id} over; it runs on there, and \
+                         `brood attach {id}` attaches to it again"
+                    );
+                    return Ok(0);
+                }
+                // A lost tunnel detaches too; the command runs on in the container.
+                Ok(None) | Err(_) => break Some("the connection to the Brood Server ended"),
+            },
+            _ = interrupted.recv() => {
+                let _ = process.control().signal(2).await;
             }
-            Some(ProcessEvent::Stderr(data)) => {
-                stderr.write_all(&data).await?;
-                stderr.flush().await?;
-            }
-            Some(ProcessEvent::Exit(status)) => return Ok(status.as_shell_status()),
-            None => return Err("the Brood Server ended the command without its exit status".into()),
+            _ = terminated.recv() => break None,
+            _ = hung_up.recv() => break None,
+            _ = quit.recv() => break None,
         }
+    };
+    match lost {
+        Some(cause) => eprintln!("{cause}"),
+        None => process.detach().await,
     }
+    eprintln!("detached from Session {id}; `brood attach {id}` attaches to it again");
+    Ok(0)
 }
 
 /// Starts a terminal Session in the container given, or in the current Workspace's, and connects
@@ -544,6 +579,31 @@ async fn shell(
     cwd: &str,
 ) -> Result<i32, Box<dyn std::error::Error>> {
     terminal(given, Attach::Open { command, cwd }).await
+}
+
+/// Attaches to the Session `id` of the container given, or of the current Workspace's: a terminal
+/// to the local terminal, a process to brood's standard streams.
+async fn attach(given: Option<&str>, id: u64) -> Result<i32, Box<dyn std::error::Error>> {
+    let backend = DockerBackend::connect()?;
+    let container = target(&backend, given).await?;
+    let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
+    let mut connection = Connection::connect(tunnel).await?;
+    let kind = connection
+        .sessions()
+        .await?
+        .into_iter()
+        .find(|info| info.id == id)
+        .map(|info| info.kind)
+        .ok_or_else(|| format!("no Session {id}; `brood sessions` lists them"))?;
+    if kind == "process" {
+        let process = connection.attach_process(id).await?;
+        // A terminal on brood's input stays brood's: the command reads what is piped in.
+        let input = !rustix::termios::isatty(std::io::stdin());
+        attached_process(process, input).await
+    } else {
+        drop(connection);
+        terminal(Some(&container), Attach::Session(id)).await
+    }
 }
 
 /// What a terminal connects to: a new Session, or one that runs.
@@ -650,8 +710,10 @@ async fn terminal(
         }
     };
     drop(_raw);
-    if let Some(cause) = lost {
-        eprintln!("\r\n{cause}");
+    match lost {
+        Some(cause) => eprintln!("\r\n{cause}"),
+        // The keys typed before the detach reach the shell first.
+        None => terminal.detach().await,
     }
     eprintln!("\r\ndetached from Session {id}; `brood attach {id}` attaches to it again");
     Ok(0)

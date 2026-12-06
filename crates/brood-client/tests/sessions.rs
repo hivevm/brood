@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use brood_client::{Connection, Event, Size, Terminal};
+use brood_client::{Connection, Event, ExitStatus, Process, ProcessEvent, Size, Terminal};
 use brood_server::{BroodService, Identity, serve_shared};
 
 const SIZE: Size = Size { rows: 24, cols: 80 };
@@ -259,9 +259,185 @@ async fn an_exit_while_no_client_is_attached_reaches_the_next_attach_once() {
     };
     assert!(kept.contains("bye"), "{kept}");
     assert_eq!(status.as_shell_status(), 5);
-    assert!(connection.sessions().await.unwrap().is_empty());
+    // The receipt of the exit lets the Session go (§6).
+    gone(&mut connection, id).await;
     assert!(
         connection.attach(id, SIZE).await.is_err(),
         "attached to a gone Session"
     );
+}
+
+/// Waits up to five seconds until the Session `id` is gone from the list.
+async fn gone(connection: &mut Connection, id: u64) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while connection
+        .sessions()
+        .await
+        .unwrap()
+        .iter()
+        .any(|info| info.id == id)
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the Session {id} stays"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A process Session of `script`, through `sh`.
+async fn process(connection: &mut Connection, script: &str) -> Process {
+    let argv = ["sh".to_string(), "-c".to_string(), script.to_string()];
+    connection
+        .run_session(&argv, &[], "", false)
+        .await
+        .expect("process")
+}
+
+/// Reads a process until it ends, and returns its standard output, error, and exit.
+async fn collect(process: &mut Process) -> (String, String, ExitStatus) {
+    let read = async {
+        let (mut out, mut err) = (String::new(), String::new());
+        loop {
+            match process.next().await.expect("process output") {
+                Some(ProcessEvent::Stdout(d)) => out.push_str(&String::from_utf8_lossy(&d)),
+                Some(ProcessEvent::Stderr(d)) => err.push_str(&String::from_utf8_lossy(&d)),
+                Some(ProcessEvent::Exit(status)) => return (out, err, status),
+                other => panic!("expected output, got {other:?} after {out:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), read)
+        .await
+        .expect("the process ended within 10 s")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_attached_process_session_passes_its_streams_and_its_exit() {
+    let server = server();
+    let mut connection = connect(&server).await;
+    let mut ran = process(&mut connection, "echo out; echo err >&2; exit 3").await;
+    let id = ran.id().expect("a Session");
+    let (out, err, status) = collect(&mut ran).await;
+    assert_eq!((out.as_str(), err.as_str()), ("out\n", "err\n"));
+    assert_eq!(status.as_shell_status(), 3);
+    gone(&mut connection, id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_process_runs_on_and_an_attach_collects_its_output_and_exit() {
+    let server = server();
+    let mut connection = connect(&server).await;
+    let ran = process(
+        &mut connection,
+        "sleep 0.5; echo late; echo oops >&2; exit 4",
+    )
+    .await;
+    let id = ran.id().expect("a Session");
+    ran.detach().await;
+    let listed = connection.sessions().await.unwrap();
+    assert_eq!(listed[0].kind, "process");
+    assert!(!listed[0].attached);
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let mut again = connect(&server).await;
+    let mut ran = again.attach_process(id).await.expect("attach");
+    let (out, err, status) = collect(&mut ran).await;
+    assert_eq!((out.as_str(), err.as_str()), ("late\n", "oops\n"));
+    assert_eq!(status.as_shell_status(), 4);
+    gone(&mut again, id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_signal_reaches_the_process_group_and_input_reaches_the_command() {
+    let server = server();
+    let mut connection = connect(&server).await;
+    let mut ran = process(
+        &mut connection,
+        "trap 'echo got-int; exit 9' INT; read line; echo \"read=$line\"; \
+         while :; do sleep 0.1; done",
+    )
+    .await;
+    let id = ran.id().expect("a Session");
+    ran.control().write(b"typed\n").await.unwrap();
+    let mut seen = String::new();
+    while !seen.contains("read=typed") {
+        match ran.next().await.expect("output") {
+            Some(ProcessEvent::Stdout(d)) => seen.push_str(&String::from_utf8_lossy(&d)),
+            other => panic!("expected output, got {other:?}"),
+        }
+    }
+    ran.control().signal(2).await.unwrap();
+    let (out, _, status) = collect(&mut ran).await;
+    assert!(out.contains("got-int"), "{out}");
+    assert_eq!(status.as_shell_status(), 9);
+    gone(&mut connection, id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn keys_typed_before_a_detach_reach_the_shell() {
+    let server = server();
+    let mut connection = connect(&server).await;
+    let mut terminal = connection.terminal("", SIZE).await.expect("terminal");
+    let id = terminal.id();
+    read_until(&mut terminal, "$").await;
+    // Typed and detached at once: the detach waits for the keys (§8).
+    terminal
+        .keys()
+        .write(b"echo ty''ped-before\n")
+        .await
+        .unwrap();
+    terminal.detach().await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let mut again = connect(&server).await;
+    let mut terminal = again.attach(id, SIZE).await.expect("attach");
+    read_until(&mut terminal, "typed-before").await;
+    terminal.keys().write(b"exit\n").await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exit_no_client_confirmed_stays_for_the_next_attach() {
+    let server = server();
+    let mut connection = connect(&server).await;
+    // The call ends before its client reads the exit, as a connection that dies does.
+    let ran = process(&mut connection, "echo gone; exit 6").await;
+    let id = ran.id().expect("a Session");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(ran);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let listed = connection.sessions().await.unwrap();
+    let info = listed
+        .iter()
+        .find(|i| i.id == id)
+        .expect("the Session stays");
+    assert_eq!(info.exit.map(|e| e.as_shell_status()), Some(6));
+
+    let mut ran = connection.attach_process(id).await.expect("attach");
+    let (out, _, status) = collect(&mut ran).await;
+    assert_eq!(out, "gone\n");
+    assert_eq!(status.as_shell_status(), 6);
+    gone(&mut connection, id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_the_server_ends_its_sessions() {
+    let server = server();
+    let mut connection = connect(&server).await;
+    let ran = process(&mut connection, "while :; do sleep 0.1; done").await;
+    let id = ran.id().expect("a Session");
+    ran.detach().await;
+    let terminal = connection.terminal("", SIZE).await.expect("terminal");
+    let shell = terminal.id();
+    drop(terminal);
+
+    let sessions = server.sessions();
+    tokio::task::spawn_blocking(move || sessions.end_all())
+        .await
+        .unwrap();
+    let listed = connection.sessions().await.unwrap();
+    for wanted in [id, shell] {
+        let info = listed.iter().find(|i| i.id == wanted).expect("the Session");
+        assert!(info.exit.is_some(), "Session {wanted} runs on: {info:?}");
+    }
 }

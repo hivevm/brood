@@ -101,8 +101,11 @@ its user, and answers once it ended. Claude Code gets no input.
 `400` with an error. The answer:
 
 ```json
-{ "stdout": "…", "stderr": "", "truncated": false, "exit": { "code": 0, "signal": 0 } }
+{ "session": 7, "stdout": "…", "stderr": "", "truncated": false, "exit": { "code": 0, "signal": 0 } }
 ```
+
+Claude Code runs as a Session with the id `session`. When the request goes before it ended, as
+when the page closes, it runs on, and the Workspace's Sessions list it.
 
 Each of `stdout` and `stderr` keeps the first 4 MiB of what Claude Code printed; `truncated`
 says that more was dropped. The request stays open until Claude Code ends, with no time limit.

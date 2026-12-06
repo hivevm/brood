@@ -76,9 +76,9 @@ fn unset_variables() {
 }
 
 /// A runtime on one thread with no timer. The standard streams are read on blocking threads; the
-/// socket of `serve` needs the I/O driver. Where another crate of the build enables tokio's
-/// `signal` feature, the I/O driver brings the signal driver and its socket pair with it; the
-/// build of scripts/build-server.sh builds this crate alone, without that feature.
+/// socket of `serve` and its handler of `SIGTERM` need the I/O driver, which brings tokio's signal
+/// driver and its socket pair, a pair that listens on nothing. Without an argument, the binary
+/// builds no driver at all, and holds no socket.
 fn runtime(io: bool) -> tokio::runtime::Runtime {
     let mut builder = tokio::runtime::Builder::new_current_thread();
     if io {

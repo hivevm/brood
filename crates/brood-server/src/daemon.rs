@@ -92,18 +92,29 @@ pub async fn run(dir: &Path, service: BroodService) -> Result<(), String> {
     }
     let listener = tokio::net::UnixListener::bind(&socket)
         .map_err(|e| format!("cannot listen on {}: {e}", socket.display()))?;
+    // SIGTERM, from `stop`, ends the Sessions with the server (API-server-outlives-its-tunnel §9).
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|e| format!("cannot catch SIGTERM: {e}"))?;
+    let sessions = service.sessions();
     let service = Arc::new(service);
     loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                let service = Arc::clone(&service);
-                tokio::spawn(async move {
-                    if let Err(error) = serve_shared(stream, service).await {
-                        eprintln!("brood-server: a connection failed: {error}");
-                    }
-                });
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    let service = Arc::clone(&service);
+                    tokio::spawn(async move {
+                        if let Err(error) = serve_shared(stream, service).await {
+                            eprintln!("brood-server: a connection failed: {error}");
+                        }
+                    });
+                }
+                Err(error) => eprintln!("brood-server: accept failed: {error}"),
+            },
+            _ = terminate.recv() => {
+                let _ = tokio::task::spawn_blocking(move || sessions.end_all()).await;
+                let _ = std::fs::remove_file(&socket);
+                return Ok(());
             }
-            Err(error) => eprintln!("brood-server: accept failed: {error}"),
         }
     }
 }
@@ -224,13 +235,7 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
             dir.join(PID).display()
         ));
     }
-    // Each Session leads a process group of its own; ending the server ends them with it
-    // (API-server-outlives-its-tunnel §9).
-    for child in children(pid.as_raw_nonzero().get()) {
-        if let Some(group) = rustix::process::Pid::from_raw(child) {
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::HUP);
-        }
-    }
+    // The server ends its Sessions on SIGTERM and lets go of the lock.
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
     let started = Instant::now();
     while started.elapsed() < STOP_WAIT {
@@ -238,6 +243,13 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
             return Ok(true);
         }
         std::thread::sleep(Duration::from_millis(50));
+    }
+    // A server that does not end, or one of an older release that ends no Session: each Session
+    // leads a process group of its own, which is hung up before the server is killed.
+    for child in children(pid.as_raw_nonzero().get()) {
+        if let Some(group) = rustix::process::Pid::from_raw(child) {
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::HUP);
+        }
     }
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
     std::thread::sleep(Duration::from_millis(200));

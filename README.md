@@ -221,6 +221,10 @@ $ echo $?
 3
 ```
 
+The command is a Session too, and runs on when `brood` ends. Ctrl-C reaches it as `SIGINT`.
+`SIGTERM`, `SIGHUP`, or a lost connection detach `brood` from it, and `brood attach <id>` prints
+later what it printed meanwhile and ends with its status. `brood claude -p` is such a command.
+
 `brood up` installs Claude Code natively, without Node.js, where the Workspace's user lacks it. It
 runs Anthropic's own installer (`https://claude.ai/install.sh`, channel `stable`) as that user,
 which needs `bash` and `curl` or `wget` in the image. Where the image lacks them, `brood up` names

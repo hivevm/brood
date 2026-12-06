@@ -60,6 +60,13 @@ impl BroodService {
     }
 }
 
+impl BroodService {
+    /// The Sessions every connection of this service shares.
+    pub fn sessions(&self) -> std::sync::Arc<sessions::Sessions> {
+        std::sync::Arc::clone(&self.sessions)
+    }
+}
+
 #[tonic::async_trait]
 impl Brood for BroodService {
     async fn hello(&self, _request: Request<HelloRequest>) -> Result<Response<HelloReply>, Status> {
@@ -132,7 +139,9 @@ impl Brood for BroodService {
         &self,
         request: Request<Streaming<ProcessInput>>,
     ) -> Result<Response<Self::RunStream>, Status> {
-        process::run(request.into_inner()).await.map(Response::new)
+        process::run(request.into_inner(), std::sync::Arc::clone(&self.sessions))
+            .await
+            .map(Response::new)
     }
 
     type ConnectStream = forward::ConnectStream;
