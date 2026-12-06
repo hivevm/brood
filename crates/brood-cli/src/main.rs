@@ -585,14 +585,28 @@ async fn exec(
     cwd: &str,
     input: bool,
 ) -> Result<i32, Box<dyn std::error::Error>> {
-    let (_, mut connection) = session::connect(given).await?;
+    let (container, mut connection) = session::connect(given).await?;
     let process = connection.run_session(command, &[], cwd, login).await?;
-    drive_command(process, false, input, true).await
+    drive_command(&container, process, false, input, true).await
+}
+
+/// Opens a new tunnel to the Brood Server of `container`, as a Session's loop does after its
+/// tunnel broke (API-sessions-with-watchers §9).
+fn reconnect(container: &str) -> session::Reattach {
+    let container = container.to_string();
+    session::Reattach::by(
+        Box::new(move || {
+            let container = container.clone();
+            Box::pin(async move { Ok(session::connect(Some(&container)).await?.1) })
+        }),
+        session::REATTACH_WITHIN,
+    )
 }
 
 /// Joins brood's own streams to a process Session. Ctrl-C reaches the command; `SIGTERM`,
 /// `SIGHUP`, and `SIGQUIT` leave it.
 async fn drive_command(
+    container: &str,
     process: brood_client::Process,
     watch: bool,
     input: bool,
@@ -611,6 +625,7 @@ async fn drive_command(
             notes: std::io::stderr(),
         },
         signals,
+        reconnect(container),
     )
     .await
 }
@@ -645,12 +660,12 @@ async fn attach(
     if kind == "process" {
         if watch {
             let process = connection.watch_process(id).await?;
-            return drive_command(process, true, false, false).await;
+            return drive_command(&container, process, true, false, false).await;
         }
         let process = connection.attach_process(id).await?;
         // brood's input goes to the command, as for `brood exec`; its end leaves the command's
         // input open, so that `< /dev/null` closes it for no later client.
-        drive_command(process, false, true, false).await
+        drive_command(&container, process, false, true, false).await
     } else {
         drop(connection);
         let to = if watch {
@@ -682,7 +697,7 @@ async fn terminal(
     let keys = session::DetachKeys::chosen(DETACH_KEYS.get().and_then(|k| k.as_deref()))?;
     // Registered first, so that no resize between here and the open terminal is lost.
     let mut resized = signal(SignalKind::window_change())?;
-    let (_, mut connection) = session::connect(given).await?;
+    let (container, mut connection) = session::connect(given).await?;
     let terminal = match attach {
         Attach::Open { command, cwd } => {
             let term = std::env::var("TERM").unwrap_or_default();
@@ -709,6 +724,7 @@ async fn terminal(
         terminal,
         session::Local {
             watch,
+            size: local_size(),
             input: tokio::io::stdin(),
             keys,
             output: tokio::io::stdout(),
@@ -717,6 +733,7 @@ async fn terminal(
         },
         signals,
         resizes,
+        reconnect(&container),
     )
     .await
 }

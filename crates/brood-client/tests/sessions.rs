@@ -553,3 +553,39 @@ async fn a_watcher_that_falls_behind_loses_its_attach_and_the_writer_goes_on() {
         "the watcher kept up with {seen} bytes"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reattach_receives_the_kept_output_without_the_bytes_it_had() {
+    //! Verifies: API-sessions-with-watchers G-19
+    let server = server();
+    let mut connection = connect(&server).await;
+    // Of 3,000,000 bytes the server keeps the last 1 MiB. A client that had 2,500,000 receives
+    // the rest; one that had 1,500,000 receives all that was kept.
+    for (had, expected) in [(2_500_000, 500_000), (1_500_000, 1024 * 1024)] {
+        let ran = process(&mut connection, "head -c 3000000 /dev/zero | tr '\\0' x").await;
+        let id = ran.id().expect("a Session");
+        ran.detach().await;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !connection
+            .sessions()
+            .await
+            .unwrap()
+            .iter()
+            .any(|s| s.id == id && s.exit.is_some())
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the command did not end"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut again = connection
+            .reattach_process(id, false, had)
+            .await
+            .expect("reattach");
+        let (out, _, status) = collect(&mut again).await;
+        assert_eq!(status.as_shell_status(), 0);
+        assert_eq!(out.len(), expected, "after {had} bytes");
+        assert_eq!(again.received(), had + expected as u64);
+    }
+}

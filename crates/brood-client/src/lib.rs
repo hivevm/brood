@@ -19,8 +19,8 @@ use brood_proto::v1::terminal_output::Output;
 use brood_proto::v1::write_file_input::Input as WriteIn;
 use brood_proto::v1::{
     HelloReply, HelloRequest, KillSessionRequest, ListDirRequest, ListSessionsRequest, PingRequest,
-    ProcessInput, ProcessOutput, ProcessStart, ReadFileRequest, TerminalAttach, TerminalInput,
-    TerminalOpen, TerminalOutput, TerminalSize, WriteFileInput, WriteFileOpen,
+    ProcessAttach, ProcessInput, ProcessOutput, ProcessStart, ReadFileRequest, TerminalAttach,
+    TerminalInput, TerminalOpen, TerminalOutput, TerminalSize, WriteFileInput, WriteFileOpen,
 };
 use hyper::body::Incoming;
 use hyper::client::conn::http2::SendRequest;
@@ -79,6 +79,13 @@ impl fmt::Display for ClientError {
 }
 
 impl std::error::Error for ClientError {}
+
+impl ClientError {
+    /// Whether the server answered that it holds no such thing, as a Session that is gone.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Call(status) if status.code() == tonic::Code::NotFound)
+    }
+}
 
 impl Connection {
     /// Opens a connection over `io` and runs the Handshake. On a protocol mismatch it closes the
@@ -167,29 +174,36 @@ impl Connection {
     /// Attaches to the Session `id` with the local terminal's `size`: its kept output comes
     /// first, then its output as it comes (API-sessions-with-watchers §3, §4).
     pub async fn attach(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
-        self.attach_terminal(id, size, false).await
+        self.reattach(id, size, false, 0).await
     }
 
     /// Watches the terminal Session `id`: its output as an attach receives it, without input,
     /// resize, or takeover (API-sessions-with-watchers §3). A watcher that falls behind loses its
     /// attach, and its stream ends.
     pub async fn watch(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
-        self.attach_terminal(id, size, true).await
+        self.reattach(id, size, true, 0).await
     }
 
-    async fn attach_terminal(
+    /// Attaches to the terminal Session `id` again, to write or to watch, as a client whose
+    /// tunnel broke does: the kept output comes without the first `after` bytes, which the client
+    /// received before ([`Terminal::received`]) (API-sessions-with-watchers §9).
+    pub async fn reattach(
         &mut self,
         id: u64,
         size: Size,
         watch: bool,
+        after: u64,
     ) -> Result<Terminal, ClientError> {
         let (input, typed) = mpsc::channel(64);
         let attach = Input::Attach(TerminalAttach {
             session: id,
             size: Some(size.into()),
             watch,
+            after,
         });
-        self.terminal_call(input, typed, attach).await
+        let mut terminal = self.terminal_call(input, typed, attach).await?;
+        terminal.received = after;
+        Ok(terminal)
     }
 
     /// Starts the call `Terminal` with `first`, and reads the Session's id the server answers.
@@ -218,6 +232,7 @@ impl Connection {
             keys,
             output,
             exit: None,
+            received: 0,
         })
     }
 
@@ -398,18 +413,34 @@ impl Connection {
 
     /// Attaches to the process Session `id`: its kept output first, then its output as it comes.
     pub async fn attach_process(&mut self, id: u64) -> Result<Process, ClientError> {
-        let (input, sent) = mpsc::channel(64);
-        let control = Control(input);
-        control.send(ProcessIn::Attach(id)).await?;
-        self.process_call(control, sent, true).await
+        self.reattach_process(id, false, 0).await
     }
 
     /// Watches the process Session `id`, as [`Connection::watch`] watches a terminal.
     pub async fn watch_process(&mut self, id: u64) -> Result<Process, ClientError> {
+        self.reattach_process(id, true, 0).await
+    }
+
+    /// Attaches to the process Session `id` again, as [`Connection::reattach`] does to a
+    /// terminal: `after` counts the bytes of standard output and error received before.
+    pub async fn reattach_process(
+        &mut self,
+        id: u64,
+        watch: bool,
+        after: u64,
+    ) -> Result<Process, ClientError> {
         let (input, sent) = mpsc::channel(64);
         let control = Control(input);
-        control.send(ProcessIn::Watch(id)).await?;
-        self.process_call(control, sent, true).await
+        control
+            .send(ProcessIn::Attach(ProcessAttach {
+                session: id,
+                watch,
+                after,
+            }))
+            .await?;
+        let mut process = self.process_call(control, sent, true).await?;
+        process.received = after;
+        Ok(process)
     }
 
     async fn start(
@@ -463,6 +494,7 @@ impl Connection {
             control,
             output,
             exit: None,
+            received: 0,
         })
     }
 }
@@ -498,6 +530,8 @@ pub struct Process {
     output: tonic::Streaming<ProcessOutput>,
     /// An exit received whose receipt was still going out when a caller stopped waiting.
     exit: Option<ExitStatus>,
+    /// The bytes of output received, as a reattach names them.
+    received: u64,
 }
 
 /// How long a detach waits for the server to say that everything sent before went in.
@@ -548,6 +582,11 @@ impl Process {
         self.id
     }
 
+    /// The bytes of standard output and error received, which a reattach names.
+    pub fn received(&self) -> u64 {
+        self.received
+    }
+
     /// The control of the command.
     pub fn control(&self) -> Control {
         self.control.clone()
@@ -572,8 +611,14 @@ impl Process {
                 return Ok(None);
             };
             match message.output {
-                Some(ProcessOut::Stdout(data)) => return Ok(Some(ProcessEvent::Stdout(data))),
-                Some(ProcessOut::Stderr(data)) => return Ok(Some(ProcessEvent::Stderr(data))),
+                Some(ProcessOut::Stdout(data)) => {
+                    self.received += data.len() as u64;
+                    return Ok(Some(ProcessEvent::Stdout(data)));
+                }
+                Some(ProcessOut::Stderr(data)) => {
+                    self.received += data.len() as u64;
+                    return Ok(Some(ProcessEvent::Stderr(data)));
+                }
                 Some(ProcessOut::Exit(exit)) => {
                     let status = ExitStatus {
                         code: exit.code,
@@ -649,6 +694,8 @@ pub struct Terminal {
     output: tonic::Streaming<TerminalOutput>,
     /// An exit received whose receipt was still going out when a caller stopped waiting.
     exit: Option<ExitStatus>,
+    /// The bytes of output received, as a reattach names them.
+    received: u64,
 }
 
 /// A Session as the server lists it.
@@ -762,6 +809,11 @@ impl Terminal {
         self.keys.clone()
     }
 
+    /// The bytes of output received from the Session, which a reattach names.
+    pub fn received(&self) -> u64 {
+        self.received
+    }
+
     /// The next event, or `None` once the stream ended without one. An exit is confirmed to the
     /// server, which lets the Session go then (API-sessions-with-watchers §6). It is
     /// cancel safe: an exit whose receipt a caller stopped waiting for comes from the next call.
@@ -776,7 +828,10 @@ impl Terminal {
                 return Ok(None);
             };
             match message.output {
-                Some(Output::Data(data)) => return Ok(Some(Event::Output(data))),
+                Some(Output::Data(data)) => {
+                    self.received += data.len() as u64;
+                    return Ok(Some(Event::Output(data)));
+                }
                 Some(Output::Exit(exit)) => {
                     let status = ExitStatus {
                         code: exit.code,

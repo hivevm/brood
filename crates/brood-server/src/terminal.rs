@@ -103,6 +103,7 @@ pub(crate) async fn open(
     sessions: Arc<Sessions>,
 ) -> Result<TerminalStream, Status> {
     let mut watch = false;
+    let mut after = 0;
     let (session, size) = match input.message().await? {
         Some(TerminalInput {
             input: Some(Input::Open(open)),
@@ -133,6 +134,7 @@ pub(crate) async fn open(
                     ))
                 })?;
             watch = attach.watch;
+            after = attach.after;
             (session, attach.size)
         }
         _ => {
@@ -143,7 +145,7 @@ pub(crate) async fn open(
     };
 
     let (output, stream) = mpsc::channel(64);
-    let (token, ended) = session.attach(Client::Terminal(output.clone()), size, watch);
+    let (token, ended) = session.attach(Client::Terminal(output.clone()), size, watch, after);
     tokio::spawn(async move {
         loop {
             tokio::select! {

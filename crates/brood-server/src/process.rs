@@ -47,6 +47,7 @@ pub(crate) async fn run(
     sessions: Arc<Sessions>,
 ) -> Result<RunStream, Status> {
     let mut watch = false;
+    let mut after = 0;
     let session = match input.message().await? {
         Some(ProcessInput {
             input: Some(Input::Start(start)),
@@ -55,16 +56,11 @@ pub(crate) async fn run(
             input: Some(Input::Start(start)),
         }) => return bound(input, start),
         Some(ProcessInput {
-            input: Some(first @ (Input::Attach(_) | Input::Watch(_))),
+            input: Some(Input::Attach(attach)),
         }) => {
-            let id = match first {
-                Input::Watch(id) => {
-                    watch = true;
-                    id
-                }
-                Input::Attach(id) => id,
-                _ => unreachable!("the pattern takes only these"),
-            };
+            let id = attach.session;
+            watch = attach.watch;
+            after = attach.after;
             sessions
                 .get(id)
                 .filter(|session| !session.is_terminal())
@@ -79,7 +75,7 @@ pub(crate) async fn run(
         }
     };
     let (output, stream) = mpsc::channel(64);
-    let (token, ended) = session.attach(Client::Process(output.clone()), None, watch);
+    let (token, ended) = session.attach(Client::Process(output.clone()), None, watch, after);
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -417,7 +413,7 @@ mod tests {
         let session = start_session(&start, &sessions).expect("a Session");
         // Room for the id and `a`; `b` waits for a client that does not read.
         let (output, mut read) = mpsc::channel(2);
-        session.attach(Client::Process(output), None, false);
+        session.attach(Client::Process(output), None, false, 0);
         tokio::time::sleep(Duration::from_millis(900)).await;
         assert!(
             sessions.list()[0].exit.is_none(),

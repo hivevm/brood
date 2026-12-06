@@ -198,12 +198,14 @@ of the container's user, on a pseudo-terminal that follows the size of the local
 ends with the shell's exit status.
 
 The terminal is a Session, which runs on when `brood` ends. Ctrl-P Ctrl-Q detaches on purpose,
-and so does a closed terminal or a lost connection. `brood sessions` lists the Sessions of the
-container, and `brood attach <id>` brings one back, with the last 1 MiB of what it printed
-meanwhile and its screen redrawn. One client at a time is attached; a second attach takes the
-Session over, and the first is told so. `brood kill <id> [--signal <name>]` ends a Session
-without attaching to it, with SIGTERM unless another signal is named. `--detach-keys`, or the
-variable `BROOD_DETACH_KEYS`, sets other detach keys in `docker`'s form, such as `ctrl-x,x`
+and so does a closed terminal. A lost connection is opened again for up to 30 seconds, and the
+output that came meanwhile follows; after that, `brood` detaches. `brood sessions` lists the
+Sessions of the container, and `brood attach <id>` brings one back, with the last 1 MiB of what it
+printed meanwhile and its screen redrawn. One client at a time writes; a second attach takes the
+Session over, and the first is told so. `brood attach --watch <id>` watches a Session without
+typing into it, and any number of clients may watch. `brood kill <id> [--signal <name>]` ends a
+Session without attaching to it, with SIGTERM unless another signal is named. `--detach-keys`, or
+the variable `BROOD_DETACH_KEYS`, sets other detach keys in `docker`'s form, such as `ctrl-x,x`
 ([API-sessions-with-watchers](docs/adr/API-sessions-with-watchers.md)):
 
 ```console
@@ -229,8 +231,9 @@ $ echo $?
 ```
 
 The command is a Session too, and runs on when `brood` ends. Ctrl-C reaches it as `SIGINT`.
-`SIGTERM`, `SIGHUP`, or a lost connection detach `brood` from it, and `brood attach <id>` prints
-later what it printed meanwhile and ends with its status. `brood claude -p` is such a command.
+`SIGTERM`, `SIGHUP`, or a connection lost for 30 seconds detach `brood` from it, and
+`brood attach <id>` prints later what it printed meanwhile and ends with its status.
+`brood claude -p` is such a command.
 
 A `brood` that did not see its Session end never ends with 0, so that a script does not take it
 for success: a signal ends it with 128 and the signal's number, a lost connection or a takeover

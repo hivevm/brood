@@ -98,9 +98,9 @@ The seven crates and the edges allowed between them are
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
-  its loops take their streams and signals as parameters, so that its tests run over an
-  in-process server. Its tests hold the structural test of the crate graph and most integration
-  tests against a real engine.
+  its loops take their streams, signals, and the connector that opens a broken tunnel again as
+  parameters, so that its tests run over an in-process server. Its tests hold the structural test
+  of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
   `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
   `brood-cli`. A new call takes the same four steps.
@@ -189,7 +189,11 @@ every connection shares
    delay it. Where no client is attached, the Session keeps the status until the next attach
    receives it, and is gone then.
 5. When the client drops the call, or the connection ends, the client is detached. The server
-   sends the shell no signal.
+   sends the shell no signal. `brood` opens a broken tunnel again, with a pause that doubles from
+   250 ms up to 4 s, for up to 30 seconds, and attaches as before, to write or to watch. Its
+   `attach` names in `after` the bytes of output it received, and the server leaves so many of
+   the kept output's first bytes out, so that nothing comes twice. What is typed meanwhile waits
+   for the new tunnel; a signal or the detach keys end the tries.
 6. `brood attach <id>` sends `attach` with the id and its size in place of `open`. The server
    sends the id, the kept output, and then the output as it comes. It sets the size and sends
    `SIGWINCH` to the terminal's foreground process group, so that a full-screen program redraws.

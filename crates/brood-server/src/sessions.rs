@@ -180,6 +180,8 @@ struct State {
     kept_len: usize,
     /// The number of the last chunk of output.
     seq: u64,
+    /// The bytes of output the Session ever wrote, the kept and the dropped.
+    written: u64,
     /// The client that writes, where one is attached.
     attached: Option<Attached>,
     /// The clients that watch (API-sessions-with-watchers §3).
@@ -363,11 +365,15 @@ impl Session {
     ///
     /// A client that watches takes nothing over, and its input, resizes, and signals go nowhere.
     /// The `Notify` it gets back wakes when it fell behind and lost its attach.
+    ///
+    /// A client that received `after` bytes of the output before, as one that reattaches, is sent
+    /// the kept output without them (API-sessions-with-watchers §9).
     pub(crate) fn attach(
         self: &Arc<Self>,
         client: Client,
         size: Option<TerminalSize>,
         watch: bool,
+        after: u64,
     ) -> (u64, Arc<tokio::sync::Notify>) {
         let ended = Arc::new(tokio::sync::Notify::new());
         let token = {
@@ -397,12 +403,17 @@ impl Session {
         tokio::spawn(async move {
             client.send(Message::Session(session.id)).await;
             let mut sent = 0;
+            // The bytes the client has of the kept output: those it received before, past what
+            // the kept output dropped. Only the first round holds them; later output is newer.
+            let mut had = None;
             loop {
-                let (chunks, exit) = {
+                let (mut chunks, exit) = {
                     let mut state = session.state.lock().unwrap();
                     if !state.is_client(token) {
                         return;
                     }
+                    let first = state.written - state.kept_len as u64;
+                    had.get_or_insert(after.min(state.written).saturating_sub(first));
                     let chunks: Vec<(u64, Chunk)> = state
                         .kept
                         .iter()
@@ -423,6 +434,13 @@ impl Session {
                     return;
                 }
                 sent = chunks.last().map_or(sent, |(seq, _)| *seq);
+                let mut skip = had.replace(0).unwrap_or(0);
+                for (_, chunk) in &mut chunks {
+                    let n = skip.min(chunk.len() as u64);
+                    chunk.skip(n as usize);
+                    skip -= n;
+                }
+                chunks.retain(|(_, chunk)| chunk.len() > 0);
                 for chunk in coalesce(chunks.into_iter().map(|(_, chunk)| chunk)) {
                     client.send(Message::Chunk(chunk)).await;
                 }
@@ -611,6 +629,7 @@ fn keep(state: &mut State, mut chunk: Chunk) {
     let over = chunk.len().saturating_sub(KEPT);
     chunk.skip(over);
     state.seq += 1;
+    state.written += chunk.len() as u64 + over as u64;
     state.kept_len += chunk.len();
     state.kept.push_back((state.seq, chunk));
     while state.kept_len > KEPT {

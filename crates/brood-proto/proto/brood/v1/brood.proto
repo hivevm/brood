@@ -88,6 +88,9 @@ message TerminalAttach {
   TerminalSize size = 2;
   // Watches in place of writing: no input, no resize, no takeover (API-sessions-with-watchers §3).
   bool watch = 3;
+  // The bytes of output the client received from the Session before, as on a reattach: so many
+  // of the kept output's first bytes are not sent again (API-sessions-with-watchers §9).
+  uint64 after = 4;
 }
 
 message TerminalOpen {
@@ -219,14 +222,20 @@ message ProcessInput {
     bool close_stdin = 3;
     // A signal number to send to the command's process group.
     int32 signal = 4;
-    // Attaches to a process Session by its id.
-    uint64 attach = 5;
-    // Watches a process Session by its id (API-sessions-with-watchers §3).
-    uint64 watch = 8;
+    // Attaches to a process Session, or watches it.
+    ProcessAttach attach = 9;
     // As for a terminal.
     bool detach = 6;
     bool exit_received = 7;
   }
+  reserved 5, 8;
+}
+
+// Attaches to a process Session by its id, as `TerminalAttach` does to a terminal.
+message ProcessAttach {
+  uint64 session = 1;
+  bool watch = 2;
+  uint64 after = 3;
 }
 
 message ProcessStart {

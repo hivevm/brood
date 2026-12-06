@@ -3,9 +3,14 @@
 //! brood receives as parameters, so that a test drives them over an in-process server
 //! (API-sessions-with-watchers §9).
 
+use std::future::Future;
+use std::pin::Pin;
 use std::time::Duration;
 
-use brood_client::{Connection, Event, Process, ProcessEvent, SessionInfo, Size, Terminal};
+use brood_client::{
+    ClientError, Connection, Control, Event, Keys, Process, ProcessEvent, SessionInfo, Size,
+    Terminal,
+};
 use brood_core::{DockerBackend, open_tunnel, server_dir, workspace};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
@@ -144,6 +149,8 @@ pub(crate) struct Outputs<O, E, N> {
 pub(crate) struct Local<I, O, G, N> {
     /// Whether the client watches: what is typed goes nowhere but to the detach keys.
     pub(crate) watch: bool,
+    /// The local terminal's size, which an attach after a broken tunnel sets.
+    pub(crate) size: Size,
     pub(crate) input: I,
     /// The keys that detach.
     pub(crate) keys: DetachKeys,
@@ -152,10 +159,108 @@ pub(crate) struct Local<I, O, G, N> {
     pub(crate) notes: N,
 }
 
+/// Opens a new connection to the Brood Server of a Session, as after a broken tunnel.
+pub(crate) type Connector =
+    Box<dyn FnMut() -> Pin<Box<dyn Future<Output = Result<Connection>> + Send>> + Send>;
+
+/// What a call that attaches again returns: the new connection, and the Session attached.
+type Attaching<T> =
+    Pin<Box<dyn Future<Output = std::result::Result<(Connection, T), ClientError>> + Send>>;
+
+/// How long brood tries to attach again after its tunnel broke (API-sessions-with-watchers §9).
+pub(crate) const REATTACH_WITHIN: Duration = Duration::from_secs(30);
+
+/// The first pause between two tries to attach again, which doubles up to `LONGEST_PAUSE`.
+const FIRST_PAUSE: Duration = Duration::from_millis(250);
+const LONGEST_PAUSE: Duration = Duration::from_secs(4);
+
+/// How a loop attaches to its Session again after a broken tunnel: by `connect`, for up to
+/// `within`. Without a connector, a broken tunnel leaves at once.
+pub(crate) struct Reattach {
+    connect: Option<Connector>,
+    within: Duration,
+}
+
+impl Reattach {
+    /// A broken tunnel leaves at once.
+    #[cfg(test)]
+    pub(crate) fn never() -> Self {
+        Self {
+            connect: None,
+            within: Duration::ZERO,
+        }
+    }
+
+    /// A broken tunnel is opened again by `connect`, for up to `within`.
+    pub(crate) fn by(connect: Connector, within: Duration) -> Self {
+        Self {
+            connect: Some(connect),
+            within,
+        }
+    }
+
+    /// Tries to attach to the Session `id` again by `attach` over a new connection, with a
+    /// growing pause between tries, until it attached or `within` passed. A signal to brood, or
+    /// the detach keys on `detached`, end the tries, as does a Session the server no longer
+    /// holds. `line` ends brood's own lines, `\r\n` on a raw terminal.
+    async fn again<T>(
+        &mut self,
+        id: u64,
+        signals: &mut mpsc::Receiver<i32>,
+        detached: &mut mpsc::Receiver<()>,
+        (notes, line): (&mut impl std::io::Write, &str),
+        mut attach: impl FnMut(Connection) -> Attaching<T>,
+    ) -> std::result::Result<(Connection, T), Left> {
+        let Some(connect) = self.connect.as_mut() else {
+            return Err(Left::Lost);
+        };
+        let _ = write!(
+            notes,
+            "{line}the connection to the Brood Server ended; attaching to Session {id} again …{line}"
+        );
+        let _ = notes.flush();
+        let deadline = tokio::time::Instant::now() + self.within;
+        let mut pause = FIRST_PAUSE;
+        loop {
+            let tried = async {
+                let connection = connect().await.ok()?;
+                Some(attach(connection).await)
+            };
+            let tried = tokio::select! {
+                tried = tokio::time::timeout_at(deadline, tried) => tried,
+                Some(number) = signals.recv() => return Err(Left::Signal(number)),
+                Some(()) = detached.recv() => return Err(Left::Keys),
+            };
+            match tried {
+                Err(_) => return Err(Left::Lost),
+                Ok(Some(Ok(attached))) => {
+                    let _ = write!(notes, "attached to Session {id} again{line}");
+                    let _ = notes.flush();
+                    return Ok(attached);
+                }
+                // The server holds no such Session any more: no try can attach to it.
+                Ok(Some(Err(e))) if e.is_not_found() => return Err(Left::Lost),
+                Ok(_) => {}
+            }
+            let wait = pause.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+            if wait.is_zero() {
+                return Err(Left::Lost);
+            }
+            pause = (pause * 2).min(LONGEST_PAUSE);
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                Some(number) = signals.recv() => return Err(Left::Signal(number)),
+                Some(()) = detached.recv() => return Err(Left::Keys),
+            }
+        }
+    }
+}
+
 /// Joins a process Session to brood's streams until it ends, another client takes it over, or
-/// brood leaves it. `SIGINT` goes to the command; another signal and a lost tunnel leave. `input`
-/// goes to the command where given, and its end closes the command's input where `close` asks
-/// for it: an attach leaves the input open, for the next client.
+/// brood leaves it. `SIGINT` goes to the command; another signal leaves. A broken tunnel attaches
+/// again by `reattach`, and leaves once that fails. `input` goes to the command where given, and
+/// its end closes the command's input where `close` asks for it: an attach leaves the input open,
+/// for the next client.
 pub(crate) async fn drive_process<I, O, E, N>(
     mut process: Process,
     watch: bool,
@@ -163,6 +268,7 @@ pub(crate) async fn drive_process<I, O, E, N>(
     close: bool,
     outputs: Outputs<O, E, N>,
     mut signals: mpsc::Receiver<i32>,
+    mut reattach: Reattach,
 ) -> Result<i32>
 where
     I: AsyncRead + Unpin + Send + 'static,
@@ -176,25 +282,15 @@ where
         mut notes,
     } = outputs;
     let id = process.id().unwrap_or_default();
-    let control = process.control();
-    tokio::spawn(async move {
-        let mut buffer = vec![0u8; 16 * 1024];
-        if let Some(mut input) = input {
-            loop {
-                match input.read(&mut buffer).await {
-                    Ok(n) if n > 0 => {
-                        if control.write(&buffer[..n]).await.is_err() {
-                            return;
-                        }
-                    }
-                    _ => break,
-                }
-            }
-        }
-        if close {
-            let _ = control.close_stdin().await;
-        }
-    });
+    // The input goes to the control of the current tunnel. What a broken tunnel did not take
+    // goes to the next.
+    let (control, current) = tokio::sync::watch::channel(process.control());
+    tokio::spawn(forward_input(input, close, current));
+    // A process has no detach keys; the sender stays, so that the channel stays empty.
+    let (_no_keys, mut no_detach) = mpsc::channel::<()>(1);
+    // The connection a reattach opened, held while the Session is attached through it.
+    let mut _held = None;
+    let mut gone = false;
     let left = loop {
         tokio::select! {
             event = process.next() => match event {
@@ -220,8 +316,29 @@ where
                 }
                 Ok(Some(ProcessEvent::Exit(status))) => return Ok(status.as_shell_status()),
                 Ok(Some(ProcessEvent::TakenOver)) => break Left::TakenOver,
-                // A lost tunnel leaves too; the command runs on in the container.
-                Ok(None) | Err(_) => break Left::Lost,
+                // A broken tunnel attaches again; the command runs on in the container.
+                Ok(None) | Err(_) => {
+                    let after = process.received();
+                    let tried = reattach
+                        .again(id, &mut signals, &mut no_detach, (&mut notes, "\n"), |mut c| {
+                            Box::pin(async move {
+                                let p = c.reattach_process(id, watch, after).await?;
+                                Ok((c, p))
+                            })
+                        })
+                        .await;
+                    match tried {
+                        Ok((connection, attached)) => {
+                            _held = Some(connection);
+                            process = attached;
+                            let _ = control.send(process.control());
+                        }
+                        Err(left) => {
+                            gone = true;
+                            break left;
+                        }
+                    }
+                }
             },
             Some(number) = signals.recv() => {
                 // A watcher's Ctrl-C leaves, since it signals nothing (API-sessions-with-watchers §3).
@@ -233,11 +350,46 @@ where
             }
         }
     };
-    if left.detaches() {
+    if left.detaches() && !gone {
         process.detach().await;
     }
     report(left, id, false, &mut notes);
     Ok(left.status())
+}
+
+/// Sends `input` to the command through the control `current` names, and closes the command's
+/// input at its end where `close` asks for it. What a control refuses, as a broken tunnel's does,
+/// waits for the next control.
+async fn forward_input<I: AsyncRead + Unpin>(
+    input: Option<I>,
+    close: bool,
+    mut current: tokio::sync::watch::Receiver<Control>,
+) {
+    let mut buffer = vec![0u8; 16 * 1024];
+    if let Some(mut input) = input {
+        loop {
+            match input.read(&mut buffer).await {
+                Ok(n) if n > 0 => loop {
+                    let control = current.borrow_and_update().clone();
+                    if control.write(&buffer[..n]).await.is_ok() {
+                        break;
+                    }
+                    if current.changed().await.is_err() {
+                        return;
+                    }
+                },
+                _ => break,
+            }
+        }
+    }
+    if close {
+        loop {
+            let control = current.borrow_and_update().clone();
+            if control.close_stdin().await.is_ok() || current.changed().await.is_err() {
+                return;
+            }
+        }
+    }
 }
 
 /// A reader of the command's output that went away, as `head` does: the command gets SIGPIPE,
@@ -262,15 +414,16 @@ async fn reader_gone(process: &mut Process) -> i32 {
 }
 
 /// Joins a terminal Session to the local terminal until the shell ends, another client takes it
-/// over, or brood leaves it: on the detach keys, a signal, a lost tunnel, or a closed local
-/// terminal. The end of `input` leaves the Session attached until it ends. `guard` drops before
-/// brood writes its own lines to `notes`, so that a guard of the local terminal's raw mode gives
-/// the lines their line ends back.
+/// over, or brood leaves it: on the detach keys, a signal, or a closed local terminal. A broken
+/// tunnel attaches again by `reattach`, and leaves once that fails. The end of `input` leaves the
+/// Session attached until it ends. `guard` drops before brood writes its own lines to `notes`, so
+/// that a guard of the local terminal's raw mode gives the lines their line ends back.
 pub(crate) async fn drive_terminal<I, O, G, N>(
     mut terminal: Terminal,
     local: Local<I, O, G, N>,
     mut signals: mpsc::Receiver<i32>,
     mut resizes: mpsc::Receiver<Size>,
+    mut reattach: Reattach,
 ) -> Result<i32>
 where
     I: AsyncRead + Unpin + Send + 'static,
@@ -279,7 +432,8 @@ where
 {
     let Local {
         watch,
-        mut input,
+        size: mut last_size,
+        input,
         keys: detach_keys,
         mut output,
         guard,
@@ -288,32 +442,13 @@ where
     let id = terminal.id();
     // A channel, not a oneshot: the loop below polls it again after its sender is gone.
     let (detach, mut detached) = mpsc::channel::<()>(1);
-    let keys = terminal.keys();
-    tokio::spawn(async move {
-        let mut buffer = vec![0u8; 4096];
-        let mut filter = detach_keys;
-        while let Ok(n) = input.read(&mut buffer).await {
-            if n == 0 {
-                break;
-            }
-            let (typed, leave) = filter.feed(&buffer[..n]);
-            if !watch && !typed.is_empty() && keys.write(&typed).await.is_err() {
-                break;
-            }
-            if leave {
-                let _ = detach.send(()).await;
-                break;
-            }
-        }
-    });
-    let keys = terminal.keys();
-    tokio::spawn(async move {
-        while let Some(size) = resizes.recv().await {
-            if keys.resize(size).await.is_err() {
-                break;
-            }
-        }
-    });
+    // What is typed goes to the keys of the current tunnel; what a broken tunnel did not take
+    // goes to the next.
+    let (keys, current) = tokio::sync::watch::channel(terminal.keys());
+    tokio::spawn(forward_keys(input, detach_keys, watch, current, detach));
+    // The connection a reattach opened, held while the Session is attached through it.
+    let mut _held = None;
+    let mut gone = false;
     let left = loop {
         tokio::select! {
             event = terminal.next() => match event {
@@ -331,9 +466,34 @@ where
                     return Ok(status.as_shell_status());
                 }
                 Ok(Some(Event::TakenOver)) => break Left::TakenOver,
-                // A lost tunnel leaves too; the Session runs on in the container.
-                Ok(None) | Err(_) => break Left::Lost,
+                // A broken tunnel attaches again; the Session runs on in the container.
+                Ok(None) | Err(_) => {
+                    let after = terminal.received();
+                    let tried = reattach
+                        .again(id, &mut signals, &mut detached, (&mut notes, "\r\n"), |mut c| {
+                            Box::pin(async move {
+                                let t = c.reattach(id, last_size, watch, after).await?;
+                                Ok((c, t))
+                            })
+                        })
+                        .await;
+                    match tried {
+                        Ok((connection, attached)) => {
+                            _held = Some(connection);
+                            terminal = attached;
+                            let _ = keys.send(terminal.keys());
+                        }
+                        Err(left) => {
+                            gone = true;
+                            break left;
+                        }
+                    }
+                }
             },
+            Some(size) = resizes.recv() => {
+                last_size = size;
+                let _ = terminal.keys().resize(size).await;
+            }
             // Only the detach keys detach; the end of the input, which drops the sender, leaves
             // the Session attached until it ends.
             Some(()) = detached.recv() => break Left::Keys,
@@ -341,12 +501,78 @@ where
         }
     };
     // The keys typed before the detach reach the shell first.
-    if left.detaches() {
+    if left.detaches() && !gone {
         terminal.detach().await;
     }
     drop(guard);
     report(left, id, true, &mut notes);
     Ok(left.status())
+}
+
+/// Sends what is typed on `input` to the terminal whose keys `current` names, and on `detach`
+/// once the detach keys came, after every key before them went. A watcher's keys go nowhere but
+/// to the detach keys. What keys refuse, as a broken tunnel's do, waits for the next keys while
+/// the input is still read for the detach keys.
+async fn forward_keys<I: AsyncRead + Unpin>(
+    mut input: I,
+    mut filter: DetachKeys,
+    watch: bool,
+    mut current: tokio::sync::watch::Receiver<Keys>,
+    detach: mpsc::Sender<()>,
+) {
+    let mut buffer = vec![0u8; 4096];
+    let mut pending: Vec<u8> = Vec::new();
+    let mut ended = false;
+    loop {
+        if !pending.is_empty() {
+            let keys = current.borrow_and_update().clone();
+            if keys.write(&pending).await.is_ok() {
+                pending.clear();
+                continue;
+            }
+            // No tunnel takes them: wait for the next, and watch for the detach keys meanwhile.
+            tokio::select! {
+                changed = current.changed() => if changed.is_err() {
+                    return;
+                },
+                read = input.read(&mut buffer), if !ended => match read {
+                    Ok(n) if n > 0 => {
+                        let (typed, leave) = filter.feed(&buffer[..n]);
+                        if leave {
+                            let _ = detach.send(()).await;
+                            return;
+                        }
+                        if !watch {
+                            pending.extend_from_slice(&typed);
+                        }
+                    }
+                    _ => ended = true,
+                },
+            }
+            continue;
+        }
+        if ended {
+            return;
+        }
+        match input.read(&mut buffer).await {
+            Ok(n) if n > 0 => {
+                let (typed, leave) = filter.feed(&buffer[..n]);
+                if !watch {
+                    pending.extend_from_slice(&typed);
+                }
+                if leave {
+                    // The keys before the detach keys go first.
+                    if !pending.is_empty() {
+                        let keys = current.borrow_and_update().clone();
+                        let _ = keys.write(&pending).await;
+                    }
+                    let _ = detach.send(()).await;
+                    return;
+                }
+            }
+            _ => ended = true,
+        }
+    }
 }
 
 /// The keys that detach from a terminal Session, Ctrl-P Ctrl-Q unless the user names others, as
@@ -517,6 +743,7 @@ mod tests {
                 notes: &mut notes,
             },
             signals,
+            Reattach::never(),
         )
         .await
         .unwrap();
@@ -550,6 +777,7 @@ mod tests {
                     notes: Vec::new(),
                 },
                 signals,
+                Reattach::never(),
             )
             .await
             .map_err(|e| e.to_string())
@@ -585,6 +813,7 @@ mod tests {
                 notes: &mut notes,
             },
             signals,
+            Reattach::never(),
         )
         .await
         .unwrap();
@@ -627,6 +856,7 @@ mod tests {
                     notes: &mut notes,
                 },
                 signals,
+                Reattach::never(),
             )
             .await
             .unwrap();
@@ -646,6 +876,230 @@ mod tests {
         // The second client holds the Session. A detach of the first could not be seen here: the
         // server ignores a detach from a client no longer attached.
         until(&mut second, id, |s| s.attached).await;
+        end(server).await;
+    }
+
+    /// A connector to `server` that counts its tries, and fails while `refuse` says so.
+    fn connector(
+        server: &Arc<BroodService>,
+        refuse: Arc<std::sync::atomic::AtomicBool>,
+        tries: Arc<std::sync::atomic::AtomicUsize>,
+    ) -> Connector {
+        let server = Arc::clone(server);
+        Box::new(move || {
+            let server = Arc::clone(&server);
+            let refuse = Arc::clone(&refuse);
+            tries.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async move {
+                if refuse.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err("no tunnel".into());
+                }
+                Ok(connect_to(&server).await.0)
+            })
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_broken_tunnel_attaches_again_and_the_output_comes_once() {
+        //! Verifies: API-sessions-with-watchers G-19
+        let server = server();
+        let (mut connection, served) = connect_to(&server).await;
+        let process = connection
+            .run_session(&sh("echo one; sleep 1.5; echo two; exit 4"), &[], "", false)
+            .await
+            .unwrap();
+        let id = process.id().unwrap();
+        // The tunnel breaks after `one`, and opens again on the second try.
+        let refuse = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reattach = Reattach::by(
+            connector(&server, Arc::clone(&refuse), Arc::clone(&tries)),
+            REATTACH_WITHIN,
+        );
+        tokio::spawn({
+            let refuse = Arc::clone(&refuse);
+            async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                served.abort();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                refuse.store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        let (_signal, signals) = quiet();
+        let mut out = Vec::new();
+        let mut notes = Vec::new();
+        let status = drive_process(
+            process,
+            false,
+            None::<&[u8]>,
+            true,
+            Outputs {
+                output: &mut out,
+                errors: tokio::io::sink(),
+                notes: &mut notes,
+            },
+            signals,
+            reattach,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 4);
+        assert_eq!(String::from_utf8_lossy(&out), "one\ntwo\n");
+        assert!(tries.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+        assert_eq!(
+            String::from_utf8_lossy(&notes),
+            format!(
+                "\nthe connection to the Brood Server ended; attaching to Session {id} again …\n\
+                 attached to Session {id} again\n"
+            )
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_terminal_attaches_again_after_a_broken_tunnel() {
+        //! Verifies: API-sessions-with-watchers G-19
+        let server = server();
+        let (mut connection, served) = connect_to(&server).await;
+        let terminal = connection
+            .terminal_running("", SIZE, &sh("sleep 1; echo late; exit 3"), "")
+            .await
+            .unwrap();
+        let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reattach = Reattach::by(
+            connector(&server, Arc::default(), Arc::clone(&tries)),
+            REATTACH_WITHIN,
+        );
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            served.abort();
+        });
+        let (_signal, signals) = quiet();
+        let (_resize, resizes) = quiet();
+        let mut out = Vec::new();
+        let status = drive_terminal(
+            terminal,
+            Local {
+                watch: false,
+                size: SIZE,
+                keys: DetachKeys::default(),
+                input: tokio::io::empty(),
+                output: &mut out,
+                guard: (),
+                notes: Vec::new(),
+            },
+            signals,
+            resizes,
+            reattach,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 3);
+        assert_eq!(String::from_utf8_lossy(&out).matches("late").count(), 1);
+        assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tunnel_that_does_not_open_again_leaves_with_1_once_the_time_is_up() {
+        //! Verifies: API-sessions-with-watchers G-19
+        let server = server();
+        let (mut connection, served) = connect_to(&server).await;
+        let process = connection
+            .run_session(&sh("while :; do sleep 0.1; done"), &[], "", false)
+            .await
+            .unwrap();
+        let id = process.id().unwrap();
+        let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let refuse = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        // A second stands in for the 30 seconds.
+        let reattach = Reattach::by(
+            connector(&server, refuse, Arc::clone(&tries)),
+            Duration::from_secs(1),
+        );
+        served.abort();
+        let (_signal, signals) = quiet();
+        let mut notes = Vec::new();
+        let started = std::time::Instant::now();
+        let status = drive_process(
+            process,
+            false,
+            None::<&[u8]>,
+            true,
+            Outputs {
+                output: tokio::io::sink(),
+                errors: tokio::io::sink(),
+                notes: &mut notes,
+            },
+            signals,
+            reattach,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, LEFT);
+        assert!(
+            started.elapsed() >= Duration::from_secs(1),
+            "{:?}",
+            started.elapsed()
+        );
+        // 250, 500 ms, then the rest of the second: three tries at least.
+        assert!(tries.load(std::sync::atomic::Ordering::SeqCst) >= 3);
+        assert_eq!(
+            String::from_utf8_lossy(&notes),
+            format!(
+                "\nthe connection to the Brood Server ended; attaching to Session {id} again …\n\
+                 the connection to the Brood Server ended\ndetached from Session {id}; `brood \
+                 attach {id}` attaches to it again\n"
+            )
+        );
+        end(server).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sigterm_ends_the_tries_with_143() {
+        //! Verifies: API-sessions-with-watchers G-19
+        let server = server();
+        let (mut connection, served) = connect_to(&server).await;
+        let process = connection
+            .run_session(&sh("while :; do sleep 0.1; done"), &[], "", false)
+            .await
+            .unwrap();
+        let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let refuse = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let reattach = Reattach::by(
+            connector(&server, refuse, Arc::clone(&tries)),
+            REATTACH_WITHIN,
+        );
+        served.abort();
+        let (signal, signals) = mpsc::channel(1);
+        // SIGTERM once the tries began.
+        tokio::spawn({
+            let tries = Arc::clone(&tries);
+            async move {
+                while tries.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let _ = signal.send(SIGTERM).await;
+            }
+        });
+        let status = tokio::time::timeout(
+            Duration::from_secs(10),
+            drive_process(
+                process,
+                false,
+                None::<&[u8]>,
+                true,
+                Outputs {
+                    output: tokio::io::sink(),
+                    errors: tokio::io::sink(),
+                    notes: Vec::new(),
+                },
+                signals,
+                reattach,
+            ),
+        )
+        .await
+        .expect("SIGTERM ended the tries")
+        .unwrap();
+        assert_eq!(status, 143);
         end(server).await;
     }
 
@@ -672,6 +1126,7 @@ mod tests {
                 notes: &mut notes,
             },
             signals,
+            Reattach::never(),
         )
         .await
         .unwrap();
@@ -699,6 +1154,7 @@ mod tests {
             terminal,
             Local {
                 watch: false,
+                size: SIZE,
                 keys: DetachKeys::default(),
                 input: &b""[..],
                 output: tokio::io::sink(),
@@ -707,6 +1163,7 @@ mod tests {
             },
             signals,
             resizes,
+            Reattach::never(),
         )
         .await
         .unwrap();
@@ -740,6 +1197,7 @@ mod tests {
             terminal,
             Local {
                 watch: false,
+                size: SIZE,
                 keys: DetachKeys::default(),
                 input: &b"typed\n\x10\x11"[..],
                 output: tokio::io::sink(),
@@ -748,6 +1206,7 @@ mod tests {
             },
             signals,
             resizes,
+            Reattach::never(),
         )
         .await
         .unwrap();
@@ -788,6 +1247,7 @@ mod tests {
             watcher,
             Local {
                 watch: true,
+                size: SIZE,
                 keys: DetachKeys::default(),
                 input: &b"typed\n\x10\x11"[..],
                 output: tokio::io::sink(),
@@ -796,6 +1256,7 @@ mod tests {
             },
             signals,
             resizes,
+            Reattach::never(),
         )
         .await
         .unwrap();
