@@ -29,6 +29,9 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Handshake** — the first call on a new Exec Tunnel. The client and the Brood Server exchange
   their protocol version in the `Hello` call, and the client goes on only when they match.
   _Avoid:_ negotiation.
+- **Session** — a terminal or a process that the Brood Server runs in a Workspace on a client's
+  behalf. It outlives the client: one client at a time attaches to it and detaches from it.
+  _Avoid:_ job.
 - **Ticket Workspace** — a Workspace that holds the checkout of one ticket of a NUC project, at
   `/workspaces/<repo>--<ticket>` on the ticket's branch.
 - **Workspace** — one Dev Container that Brood started or found, with its source, a local folder
