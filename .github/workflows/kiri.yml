@@ -7,9 +7,11 @@ name: Kiri
 #
 # kiri-lite, the engine alone, comes from Kiri's GitHub release as a .deb, pinned by its version
 # and SHA-256 (SHA256SUMS of that release). Its systemd unit serves the Docker Engine API on
-# /run/kiri/docker.sock for the group 'kiri'. The socket is opened to the runner's user with
-# 'chmod a+rw', which a runner that lives for one job allows. DOCKER_HOST names it, so the docker
-# CLI of the check and bollard both reach Kiri, not the runner's Docker.
+# /run/kiri/docker.sock for the group 'kiri'. 'kiri host-access' gives the runner's user access
+# and starts the engine, as the package asks. The socket is opened to that user with 'chmod a+rw'
+# as well, since a group joined now counts only for later logins; a runner that lives for one job
+# allows it. DOCKER_HOST names the socket, so the docker CLI of the check and bollard both reach
+# Kiri, not the runner's Docker.
 #
 # The job is bounded by a timeout, and the checkout runs with 'persist-credentials: false', as in
 # checks.yml.
@@ -41,11 +43,26 @@ jobs:
             "https://github.com/libracoder/kiri/releases/download/v${KIRI_VERSION}/kiri-lite_${KIRI_VERSION}_amd64.deb"
           echo "$KIRI_SHA256  $deb" | sha256sum -c -
           sudo apt-get install -y "$deb"
+          # The package says the engine starts once a user is given access to it.
+          sudo kiri host-access "$USER"
           sudo systemctl start kiri
           socket=/run/kiri/docker.sock
-          for _ in $(seq 30); do [ -S "$socket" ] && break; sleep 1; done
-          [ -S "$socket" ] || { sudo journalctl -u kiri --no-pager | tail -50; echo "Kiri's socket never appeared" >&2; exit 1; }
-          sudo chmod a+rw "$socket"
+          # The runner's user joined the group 'kiri' only for later logins, so the socket is
+          # opened to it as well, again until the engine answers: the daemon may make the socket
+          # anew as it starts.
+          for _ in $(seq 30); do
+            if [ -S "$socket" ]; then
+              sudo chmod a+rw "$socket"
+              DOCKER_HOST="unix://$socket" docker version >/dev/null 2>&1 && break
+            fi
+            sleep 1
+          done
+          ls -la /run/kiri || true
+          DOCKER_HOST="unix://$socket" docker version >/dev/null 2>&1 || {
+            sudo journalctl -u kiri --no-pager | tail -50
+            echo "Kiri's API never answered on $socket" >&2
+            exit 1
+          }
           echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
       - name: Show the engine
         run: docker version
