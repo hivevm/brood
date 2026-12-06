@@ -2,7 +2,7 @@
 //! the container (API-ports-forwarded-through-tunnel §3, §4).
 //!
 //! As the processes service does, the socket is served by plain threads, and it listens on no
-//! port (API-server-outlives-its-tunnel §3).
+//! port (API-server-relay-and-stop-byte §3).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};

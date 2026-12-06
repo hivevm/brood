@@ -1,6 +1,6 @@
 # API-server-relay-and-stop-byte: The Brood Server runs as long as its Workspace, a relay says whether it answers, and one byte on its socket stops it
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-06
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`

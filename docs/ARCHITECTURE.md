@@ -29,7 +29,7 @@ than anywhere else, and none beats one that has stopped being true.
 
 `brood` runs on the host and alone holds the engine's API. The Brood Server runs in the Workspace
 as long as the container does. Each Exec Tunnel reaches it through a relay on a Unix socket that
-only its user enters ([API-server-outlives-its-tunnel](adr/API-server-outlives-its-tunnel.md)).
+only its user enters ([API-server-relay-and-stop-byte](adr/API-server-relay-and-stop-byte.md)).
 The trust boundary between host and Workspace is the specification's *Threats*.
 
 Three more crossings sit beside the diagram. `brood serve` offers the local API on the host's
@@ -95,8 +95,12 @@ The seven crates and the edges allowed between them are
   API's start and for `brood up` alike: it places the server, installs Claude Code, and runs the
   lifecycle commands through a `Connection`
   ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)).
-- **brood-cli** — the `brood` binary, which joins core, client, and API. Its tests hold the
-  structural test of the crate graph and most integration tests against a real engine.
+- **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
+  drives a Session from brood's own streams: a command's from standard input, output, and error,
+  a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
+  its loops take their streams and signals as parameters, so that its tests run over an
+  in-process server. Its tests hold the structural test of the crate graph and most integration
+  tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
   `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
   `brood-cli`. A new call takes the same four steps.

@@ -126,7 +126,7 @@ pub trait Backend: Send + Sync {
     ) -> impl Future<Output = Result<Tunnel, CoreError>> + Send;
 
     /// Starts a command in a running container as `user` with `env`, detached: the engine owns
-    /// the process, which outlives every client's exec (API-server-outlives-its-tunnel §1).
+    /// the process, which outlives every client's exec (API-server-relay-and-stop-byte §1).
     fn exec_detached(
         &self,
         container: &str,

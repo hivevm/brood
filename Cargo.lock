@@ -235,6 +235,7 @@ dependencies = [
  "brood-api",
  "brood-client",
  "brood-core",
+ "brood-server",
  "clap",
  "futures-util",
  "rustix",

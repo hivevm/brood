@@ -1,6 +1,6 @@
 # API-server-outlives-its-tunnel: The Brood Server runs as long as its Workspace, and each Exec Tunnel reaches it through a relay on a Unix socket
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md)
 - **Date:** 2026-12-06
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`

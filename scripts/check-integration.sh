@@ -8,7 +8,10 @@
 # through BROOD_SERVER_DIR (OPS-server-binaries-beside-brood §2) and BROOD_MISMATCH_SERVER_DIR, and
 # runs the tests marked #[ignore], all but the idle test of the Exec Tunnel:
 #
-#   cargo test --workspace --locked -- --ignored --skip idle_tunnel
+#   cargo test --workspace --locked --no-fail-fast -- --ignored --skip idle_tunnel
+#
+# --no-fail-fast runs every test binary, so that a failure in one hides no failure in another
+# until the next round of CI.
 #
 # With --idle it runs that test alone, which idles ten minutes (Q-3). The workflow idle-tunnel.yml
 # runs it weekly; it needs no server of another protocol version.
@@ -16,7 +19,7 @@
 # With --checklist it runs Q-4's checklist alone: a Workspace with a Feature, whose derived image
 # keeps its base's config, and whose remote user writes into the folder as the host user; and a
 # Brood Server that a detached exec starts and that outlives brood
-# (API-server-outlives-its-tunnel §1); and a terminal and a process Session that outlive their
+# (API-server-relay-and-stop-byte §1); and a terminal and a process Session that outlive their
 # client (API-sessions-outlive-their-client). Its output shows the checklist's lines. The
 # workflow podman.yml runs it on rootful and on rootless Podman, which DOCKER_HOST names
 # (ARC-host-ids-under-every-engine §8); it needs no server of another protocol version.
@@ -71,7 +74,8 @@ if ((idle)); then
   exit 0
 fi
 if ((checklist)); then
-  cargo test -p brood-cli --test workspaces --test exec_tunnel --locked -- --ignored --exact \
+  cargo test -p brood-cli --test workspaces --test exec_tunnel --locked --no-fail-fast -- \
+    --ignored --exact \
     a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_user \
     the_server_outlives_brood_and_two_pings_reach_the_same_process \
     a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it \
@@ -83,5 +87,5 @@ fi
 bash scripts/build-server.sh --protocol-mismatch || server_failed --protocol-mismatch
 BROOD_MISMATCH_SERVER_DIR="$ROOT/target/brood-server-mismatch"
 export BROOD_MISMATCH_SERVER_DIR
-cargo test --workspace --locked -- --ignored --skip idle_tunnel || { echo "Integration FAILED: cargo test -- --ignored [integration/tests:failed]" >&2; exit 1; }
+cargo test --workspace --locked --no-fail-fast -- --ignored --skip idle_tunnel || { echo "Integration FAILED: cargo test -- --ignored [integration/tests:failed]" >&2; exit 1; }
 echo "Integration: the tests against a real engine passed. [integration/check:passed]"

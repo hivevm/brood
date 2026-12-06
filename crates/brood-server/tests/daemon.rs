@@ -1,7 +1,7 @@
 //! The Brood Server of `serve` in one process with its clients: it listens on the socket of its
 //! user's directory, serves several connections at once, reports its process id to each, and a
 //! second server of the same directory gives way to the first.
-//! Verifies: API-server-outlives-its-tunnel Q-3
+//! Verifies: API-server-relay-and-stop-byte Q-3
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -99,7 +99,7 @@ async fn a_socket_left_by_a_killed_server_is_replaced() {
 
 #[tokio::test]
 async fn stop_asks_on_the_socket_and_the_server_ends_with_its_sessions() {
-    //! Verifies: API-server-outlives-its-tunnel
+    //! Verifies: API-server-relay-and-stop-byte
     let dir = user_dir("stop");
     let service = service();
     let sessions = service.sessions();

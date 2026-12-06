@@ -1,4 +1,4 @@
-// The protocol between the client and the Brood Server (API-server-outlives-its-tunnel). A change
+// The protocol between the client and the Brood Server (API-server-relay-and-stop-byte). A change
 // that breaks a call an older peer makes raises PROTOCOL_VERSION in this crate (clause 10).
 syntax = "proto3";
 

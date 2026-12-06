@@ -13,11 +13,11 @@ const UNSET_VARIABLE: &str = "BROOD_UNSET";
 pub const BROOD_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The byte a relay writes first: a Brood Server answered on its socket. Any other first byte, or
-/// none, says that none did (API-server-outlives-its-tunnel §1, §4).
+/// none, says that none did (API-server-relay-and-stop-byte §1, §4).
 const RELAY_CONNECTED: u8 = 1;
 
 /// Places the Brood Server of this version into `container`, starts it where none answers, and
-/// returns an Exec Tunnel to it through a relay (API-server-outlives-its-tunnel §1, §4). The server
+/// returns an Exec Tunnel to it through a relay (API-server-relay-and-stop-byte §1, §4). The server
 /// runs as the container's remote user and with its remote environment where its metadata names
 /// them, and outlives the tunnel.
 pub async fn open_tunnel<B: Backend>(
@@ -116,7 +116,7 @@ async fn placement_lock(container: &str) -> Option<std::fs::File> {
 
 /// Ends the Brood Server that runs in `container`, whatever its version, with every Session it
 /// holds. The next tunnel starts the Brood Server of this version
-/// (API-server-outlives-its-tunnel §9).
+/// (API-server-relay-and-stop-byte §9).
 pub async fn restart_server<B: Backend>(
     backend: &B,
     container: &str,
@@ -245,7 +245,7 @@ fn placed_path(version: &str, digest: &str) -> String {
 
 /// The directory in which each user's Brood Server makes the directory of its socket:
 /// `brood_server::daemon::RUN_DIR`, open to every user as `/tmp` is
-/// (API-server-outlives-its-tunnel §2).
+/// (API-server-relay-and-stop-byte §2).
 const RUN_DIR: &str = "run/brood/";
 
 /// The content of the first file in a tar archive, as the engine's archive API sends one file.
@@ -302,7 +302,7 @@ fn directory(builder: &mut tar::Builder<Vec<u8>>, path: &str, mode: u32) -> Resu
 #[cfg(test)]
 mod tests {
     //! Verifies: SEC-server-placed-by-digest OPS-server-binaries-beside-brood ARC-backends-start-containers
-    //! Verifies: API-server-outlives-its-tunnel
+    //! Verifies: API-server-relay-and-stop-byte
     //! Verifies: API-devcontainer-json-subset-with-features
     use super::*;
     use crate::ContainerInfo;
@@ -371,7 +371,7 @@ mod tests {
         );
 
         // The relay finds no server, so the server starts detached, as the remote user, and a
-        // relay that waits for it is the tunnel (API-server-outlives-its-tunnel §1, §4).
+        // relay that waits for it is the tunnel (API-server-relay-and-stop-byte §1, §4).
         let detached = backend.detached.lock().unwrap();
         assert_eq!(detached[0].0, vec![format!("/{expected}"), "serve".into()]);
         assert_eq!(detached[0].1.as_deref(), Some("vscode"));

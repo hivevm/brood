@@ -1,4 +1,4 @@
-//! `brood-server`, in one of its modes (API-server-outlives-its-tunnel):
+//! `brood-server`, in one of its modes (API-server-relay-and-stop-byte):
 //!
 //! - `serve`: the Brood Server, which listens on its Unix socket and runs until the container
 //!   stops; it returns at once where another one runs (§1, §2);
@@ -17,7 +17,7 @@ use brood_server::{BroodService, Identity, UNSET_VARIABLE, names_to_unset, serve
 
 /// The protocol version this binary speaks. The feature `protocol-mismatch` exists only so that
 /// the integration tests can place a server that speaks another one
-/// (API-server-outlives-its-tunnel §8).
+/// (API-server-relay-and-stop-byte §8).
 const PROTOCOL_VERSION: u32 = if cfg!(feature = "protocol-mismatch") {
     brood_proto::PROTOCOL_VERSION + 1
 } else {
@@ -51,7 +51,7 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-/// The socket directory of this process's user, checked (API-server-outlives-its-tunnel §2).
+/// The socket directory of this process's user, checked (API-server-relay-and-stop-byte §2).
 fn user_dir() -> Result<std::path::PathBuf, String> {
     daemon::socket_dir(Path::new(RUN_DIR), rustix::process::getuid().as_raw())
 }

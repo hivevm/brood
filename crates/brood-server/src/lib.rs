@@ -1,5 +1,5 @@
 //! The Brood Server: answers the client's calls over HTTP/2 connections on any byte stream, in
-//! production each connection a relay makes on its Unix socket (API-server-outlives-its-tunnel §1,
+//! production each connection a relay makes on its Unix socket (API-server-relay-and-stop-byte §1,
 //! §5).
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
