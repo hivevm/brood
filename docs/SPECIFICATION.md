@@ -83,6 +83,15 @@ Only a normalization renumbers them
 13. **G-13** — When a `devcontainer.json` uses a property Brood does not interpret, `brood up`
     shall refuse to start it and name each such property. A property an accepted ADR lists as
     accepted and not acted on shall start, and `brood up` shall name it.
+14. **G-14** — When a client detaches from a Session, or its Exec Tunnel ends, the system shall
+    keep the Session's terminal or process running in its Workspace and send it no signal.
+15. **G-15** — When a user runs `brood sessions`, the system shall list each Session of the current
+    Workspace with its id, command, and state. When the user attaches to one, by `brood attach` or
+    in the UI, the system shall send its output since the last attach, up to the bound an ADR
+    sets, and let the user drive it as before.
+16. **G-16** — When a user runs `brood rm <name>` or removes a Workspace in the UI, the system shall
+    remove its container with every Session and keep its clone. Where Sessions run, it shall ask
+    first, unless the user passes `--force`.
 
 ## Quality Goals
 
@@ -103,8 +112,9 @@ from the threats below.
   against Linux containers on x86_64 and aarch64. Measured by the CI matrix and, where CI cannot
   reach, a checklist in the pull request.
 - **Q-5** — Simplicity of the container side: the Brood Server is one static binary with no
-  runtime dependency in the container and no network port. Measured by a test that runs it in a
-  `scratch`-based image and finds no listening socket.
+  runtime dependency in the container and no network port. It listens only on one Unix socket, in
+  a directory that only its user enters. Measured by a test that runs it in a `scratch`-based
+  image and finds no TCP listener and no Unix listener but that socket.
 
 ## Non-Goals
 
@@ -153,8 +163,8 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
   - One Workspace is not trusted with another's files or credentials beyond what the user
     configured to share.
 - The system shall never mount the host's container daemon socket into a Workspace (Q-1).
-- The system shall never open a network port for the Brood Server; it speaks only through the
-  Exec Tunnel (Q-5).
+- The system shall never open a network port for the Brood Server; it speaks to the host only
+  through the Exec Tunnel (Q-5).
 - The system shall never place a Brood Server binary in a Workspace that does not match the
   version of the client that placed it.
 - The system shall never push a branch or act on GitHub for a Workspace without the user's
