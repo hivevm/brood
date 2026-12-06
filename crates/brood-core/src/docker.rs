@@ -171,6 +171,11 @@ impl Backend for DockerBackend {
             .await
             .map_err(engine)?;
         let id = inspect.id.unwrap_or_else(|| container.to_string());
+        let host_network = inspect
+            .host_config
+            .as_ref()
+            .and_then(|h| h.network_mode.as_deref())
+            == Some("host");
         let image = inspect.image.unwrap_or_default();
         let architecture = self
             .docker
@@ -198,6 +203,7 @@ impl Backend for DockerBackend {
             working_dir,
             forward_ports,
             ports_attributes,
+            host_network,
         })
     }
 

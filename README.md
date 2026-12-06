@@ -121,7 +121,10 @@ acted on. It refuses a definition with any other property, such as `appPort`, by
   taken falls back to the next free one, unless `requireLocalPort` is set. `portsAttributes`
   gives a port a `label` and a `protocol`, or `onAutoForward: ignore` keeps it closed and
   `silent` serves it unannounced. A UDP port a process binds is served as UDP, and so is a port
-  of `forwardPorts` whose `protocol` is `udp`, a value Brood adds to the specification's.
+  of `forwardPorts` whose `protocol` is `udp`, a value Brood adds to the specification's. A UDP
+  port in the container's ephemeral range, 32768 to 60999 by default, is taken for a client's
+  and found by no holder; name it in `forwardPorts` to forward it. A container on the host's own
+  network gets no found port forwarded, since its ports are the host's already.
 - The forwards outlive `brood`: `brood up` and `brood forward` start a `brood daemon` in the
   background where none runs, which holds the forwards of every running Workspace until
   `brood daemon stop` or the host's restart. `brood forward` then shows the daemon's forwards of

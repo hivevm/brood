@@ -44,6 +44,9 @@ pub(crate) enum Left {
     TakenOver,
     /// The server holds the Session no more, as after another client received its exit.
     Gone,
+    /// Through every try after a broken tunnel, a client wrote to the Session: another one, or
+    /// this one's old connection, which the server had not let go.
+    Held,
     /// The watcher fell behind the Session's output, and the server ended its attach.
     Behind,
 }
@@ -55,7 +58,12 @@ impl Left {
         match self {
             Self::Keys => 0,
             Self::Signal(number) => 128 + number,
-            Self::Lost | Self::Closed | Self::TakenOver | Self::Gone | Self::Behind => LEFT,
+            Self::Lost
+            | Self::Closed
+            | Self::TakenOver
+            | Self::Gone
+            | Self::Held
+            | Self::Behind => LEFT,
         }
     }
 
@@ -65,7 +73,7 @@ impl Left {
             Self::Lost => Some("the connection to the Brood Server ended".into()),
             Self::Closed => Some("the local terminal closed".into()),
             Self::Behind => Some("this watcher fell behind the Session's output".into()),
-            Self::Keys | Self::Signal(_) | Self::TakenOver | Self::Gone => None,
+            Self::Keys | Self::Signal(_) | Self::TakenOver | Self::Gone | Self::Held => None,
         }
     }
 
@@ -73,7 +81,7 @@ impl Left {
     fn detaches(self) -> bool {
         !matches!(
             self,
-            Self::Lost | Self::TakenOver | Self::Gone | Self::Behind
+            Self::Lost | Self::TakenOver | Self::Gone | Self::Held | Self::Behind
         )
     }
 }
@@ -84,6 +92,12 @@ fn report(left: Left, id: u64, fresh: bool, notes: &mut impl std::io::Write) {
     let start = if fresh { "\n" } else { "" };
     let _ = if left == Left::Gone {
         writeln!(notes, "{start}Session {id} is gone from the Brood Server")
+    } else if left == Left::Held {
+        writeln!(
+            notes,
+            "{start}a client still writes to Session {id}: another one, or this one's old \
+             connection, which the Brood Server has not let go; `brood attach {id}` takes it over"
+        )
     } else if left == Left::TakenOver {
         writeln!(
             notes,
@@ -232,9 +246,9 @@ impl Reattach {
         let _ = notes.flush();
         let deadline = tokio::time::Instant::now() + self.within;
         let mut pause = FIRST_PAUSE;
-        // Whether the last try found another client writing to the Session: one that took it
-        // over while the tunnel was broken, or this client's old attach, which the server has
-        // not let go yet. A writer waits for it to go, and takes nothing back.
+        // Whether the last try found a client writing to the Session: one that took it over
+        // while the tunnel was broken, or this client's old attach, which the server has not let
+        // go yet. A writer waits for it to go, and takes nothing back.
         let mut taken = false;
         loop {
             let tried = async {
@@ -260,7 +274,7 @@ impl Reattach {
                 Some(number) = signals.recv() => return Err(Left::Signal(number)),
                 Some(()) = detached.recv() => return Err(Left::Keys),
             };
-            let given_up = if taken { Left::TakenOver } else { Left::Lost };
+            let given_up = if taken { Left::Held } else { Left::Lost };
             match tried {
                 Err(_) => return Err(given_up),
                 Ok(Ok(attached)) => {
@@ -272,7 +286,7 @@ impl Reattach {
                 Ok(Err(Left::Gone)) => return Err(Left::Gone),
                 Ok(Err(left)) => taken = left == Left::TakenOver,
             }
-            let given_up = if taken { Left::TakenOver } else { Left::Lost };
+            let given_up = if taken { Left::Held } else { Left::Lost };
             let wait = pause.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
             if wait.is_zero() {
                 return Err(given_up);
@@ -1114,7 +1128,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_client_that_took_the_session_over_during_the_tries_keeps_it() {
+    async fn a_client_that_writes_during_the_tries_keeps_the_session() {
         //! Verifies: API-sessions-with-watchers G-19
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
@@ -1129,7 +1143,10 @@ mod tests {
         let mut kept = other.attach_process(id).await.unwrap();
         let (status, notes) = driven_after_a_break(&server, process).await;
         assert_eq!(status, LEFT);
-        assert!(notes.contains("another client took Session"), "{notes}");
+        assert!(
+            notes.contains("a client still writes to Session"),
+            "{notes}"
+        );
         // The other client was not taken over.
         let still = tokio::time::timeout(Duration::from_millis(300), kept.next()).await;
         assert!(still.is_err(), "the other client heard {still:?}");
@@ -1473,6 +1490,7 @@ mod tests {
             Left::Closed,
             Left::TakenOver,
             Left::Gone,
+            Left::Held,
             Left::Behind,
         ] {
             assert_eq!(left.status(), LEFT);

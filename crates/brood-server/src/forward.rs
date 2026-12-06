@@ -160,8 +160,11 @@ pub(crate) async fn datagrams_call(
     let (output, stream) = mpsc::channel(256);
     tokio::spawn(async move {
         // A task per source, which the set ends with the call.
-        let mut peers: std::collections::HashMap<String, mpsc::Sender<Vec<u8>>> =
+        // Each source's peer, with the number it was made with, so that an old peer that ends
+        // removes no newer one of the same source.
+        let mut peers: std::collections::HashMap<String, (u64, mpsc::Sender<Vec<u8>>)> =
             std::collections::HashMap::new();
+        let mut made = 0u64;
         let mut serving = tokio::task::JoinSet::new();
         loop {
             let message = tokio::select! {
@@ -169,7 +172,9 @@ pub(crate) async fn datagrams_call(
                 // A peer that went idle, or whose socket failed, goes; its source's next datagram
                 // makes a new one.
                 Some(ended) = serving.join_next(), if !serving.is_empty() => {
-                    if let Ok(source) = ended {
+                    if let Ok((source, number)) = ended
+                        && peers.get(&source).is_some_and(|(n, _)| *n == number)
+                    {
                         peers.remove(&source);
                     }
                     continue;
@@ -181,15 +186,12 @@ pub(crate) async fn datagrams_call(
             else {
                 return;
             };
-            let peer = peers.entry(datagram.source.clone()).or_insert_with(|| {
+            let (_, peer) = peers.entry(datagram.source.clone()).or_insert_with(|| {
+                made += 1;
                 let (sent, received) = mpsc::channel(64);
-                serving.spawn(peer(
-                    port,
-                    datagram.source.clone(),
-                    received,
-                    output.clone(),
-                ));
-                sent
+                let (source, number, output) = (datagram.source.clone(), made, output.clone());
+                serving.spawn(async move { (peer(port, source, received, output).await, number) });
+                (made, sent)
             });
             // A peer that fell behind drops the datagram, as a network would.
             if let Err(mpsc::error::TrySendError::Closed(_)) = peer.try_send(datagram.data) {

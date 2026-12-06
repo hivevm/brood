@@ -477,7 +477,8 @@ async fn forward(given: Option<&str>) -> Done {
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let connection = Connection::connect(tunnel).await?;
     let attributes = info.ports_attributes.clone();
-    let rule = move |port| brood_api::forward_rule(&attributes.of(port));
+    let host_network = info.host_network;
+    let rule = move |port| brood_api::found_rule(&attributes, host_network, port);
     let report = |notice: Notice| match notice {
         Notice::Opened { forward, notify } => {
             if forward.error.is_some() {

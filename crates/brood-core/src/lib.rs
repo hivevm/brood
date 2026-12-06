@@ -157,6 +157,9 @@ pub struct ContainerInfo {
     pub forward_ports: Vec<u16>,
     /// Its `portsAttributes` and `otherPortsAttributes` (API-ports-found-and-forwarded §2).
     pub ports_attributes: brood_devcontainer::PortsAttributes,
+    /// Whether it shares the host's network, where its ports are the host's already and none is
+    /// forwarded as found.
+    pub host_network: bool,
 }
 
 /// An image's id and the configuration a container of it starts with.

@@ -342,6 +342,7 @@ mod tests {
                 working_dir: String::new(),
                 forward_ports: Vec::new(),
                 ports_attributes: Default::default(),
+                host_network: false,
             },
             ..Default::default()
         }

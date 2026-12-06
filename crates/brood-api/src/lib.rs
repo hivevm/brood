@@ -30,8 +30,6 @@ use tokio::net::TcpListener;
 /// How often the stream of the Workspaces asks the engine for their state.
 const POLL: Duration = Duration::from_secs(1);
 
-/// How many polls in a row a source of forwards gives none before `serve` holds them itself.
-const SOURCE_GONE: u32 = 5;
 /// The `$TERM` of a terminal in the web UI, which xterm.js emulates.
 const TERM: &str = "xterm-256color";
 /// The name of the cookie that carries the token after the first page, followed by the port: a
@@ -162,8 +160,8 @@ pub async fn serve<B: Backend + 'static>(
 pub type ForwardSource =
     Box<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Option<Forwards>> + Send>> + Send + Sync>;
 
-/// `serve`, showing the forwards `source` gives while it gives them. Where it gives none for a
-/// while, `serve` holds them itself, and leaves them to `source` again once it gives some
+/// `serve`, showing the forwards `source` gives, asked once a second, and none while it gives
+/// none. It holds none itself, so that a daemon that starts again finds its ports free
 /// (API-ports-found-and-forwarded §8).
 pub async fn serve_showing<B: Backend + 'static>(
     listener: TcpListener,
@@ -173,30 +171,8 @@ pub async fn serve_showing<B: Backend + 'static>(
 ) -> std::io::Result<()> {
     let (app, shared) = router_with(&listener, backend, settings)?;
     tokio::spawn(async move {
-        // Its own holding, while the source gives nothing; a daemon that restarts for a new
-        // version gives nothing for a moment, which takes several polls to count.
-        let mut holding: Option<AbortOnDrop> = None;
-        let mut silent = 0;
         loop {
-            match source().await {
-                Some(forwards) => {
-                    silent = 0;
-                    if holding.take().is_some() {
-                        // The holding's listeners close before the source's are shown.
-                        tokio::time::sleep(POLL).await;
-                    }
-                    *shared.forwards.lock().unwrap() = forwards;
-                }
-                None => {
-                    silent += 1;
-                    if silent >= SOURCE_GONE && holding.is_none() {
-                        shared.forwards.lock().unwrap().clear();
-                        holding = Some(AbortOnDrop(tokio::spawn(hold_forwards(Arc::clone(
-                            &shared,
-                        )))));
-                    }
-                }
-            }
+            *shared.forwards.lock().unwrap() = source().await.unwrap_or_default();
             tokio::time::sleep(POLL).await;
         }
     });
@@ -621,9 +597,24 @@ async fn hold_workspace<H: Holds>(shared: Arc<H>, w: Workspace) {
             forward::Notice::Failed(e) => eprintln!("{}: {}: {e}", shared.who(), w.name),
         }
     };
-    let rule = move |port| forward_rule(&attributes.of(port));
+    let host_network = info.host_network;
+    let rule = move |port| found_rule(&attributes, host_network, port);
     let _ = forward::hold(&connection, &info.forward_ports, rule, POLL * 2, report).await;
     shared.forwards().lock().unwrap().remove(&w.name);
+}
+
+/// The rule a holder forwards `port` of a Workspace by. Under the host's own network no found port
+/// is forwarded: it is the host's already, and the holder's own listeners would be found next.
+pub fn found_rule(
+    attributes: &brood_core::PortsAttributes,
+    host_network: bool,
+    port: u16,
+) -> forward::Rule {
+    let mut rule = forward_rule(&attributes.of(port));
+    if host_network {
+        rule.auto = forward::Auto::Ignore;
+    }
+    rule
 }
 
 /// The rule a holder forwards `port` by, from its attributes (API-ports-found-and-forwarded §5,
@@ -1548,6 +1539,20 @@ async fn run_terminal<B: Backend>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn under_the_hosts_own_network_no_found_port_is_forwarded() {
+        //! Verifies: API-ports-found-and-forwarded G-20
+        let attributes = brood_core::PortsAttributes::default();
+        assert_eq!(
+            crate::found_rule(&attributes, false, 3000).auto,
+            brood_client::forward::Auto::Notify
+        );
+        assert_eq!(
+            crate::found_rule(&attributes, true, 3000).auto,
+            brood_client::forward::Auto::Ignore
+        );
+    }
+
     use super::Utf8Carry;
 
     #[test]

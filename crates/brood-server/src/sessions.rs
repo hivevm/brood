@@ -419,7 +419,7 @@ impl Session {
             // the output stays true (API-sessions-with-watchers §9).
             let mut told: Option<u64> = None;
             loop {
-                let (chunks, start, exit) = {
+                let (chunks, start, exit, live) = {
                     let mut state = session.state.lock().unwrap();
                     if !state.is_client(token) {
                         return;
@@ -448,19 +448,20 @@ impl Session {
                     let start = start
                         .or(told)
                         .unwrap_or_else(|| after.max(first).min(state.written));
-                    if chunks.is_empty()
-                        && let Some(attached) = state.client_mut(token)
-                    {
+                    // Live only once the client heard where its output stands: a chunk that
+                    // came live before `from` would be counted twice.
+                    let live = chunks.is_empty() && told == Some(start);
+                    if live && let Some(attached) = state.client_mut(token) {
                         attached.live = true;
                     }
-                    (chunks, start, state.exit)
+                    (chunks, start, state.exit, live)
                 };
                 if told != Some(start) {
                     client.send(Message::From(start)).await;
                 }
                 let length: u64 = chunks.iter().map(|c| c.len() as u64).sum();
                 told = Some(start + length);
-                if chunks.is_empty() {
+                if live {
                     if let Some(exit) = exit {
                         client.send(Message::Exit(exit)).await;
                     }
@@ -619,33 +620,44 @@ impl Session {
 
     /// Records how the process ended, and sends it to the client attached. The Session stays
     /// until a client says it received the exit (§6).
-    pub(crate) fn exited(&self, exit: Exit) {
+    pub(crate) fn exited(self: &Arc<Self>, exit: Exit) {
         let (attached, watchers) = {
             let mut state = self.state.lock().unwrap();
             state.exit = Some(exit);
             (state.live(), state.live_watchers())
         };
+        // Every client attached receives the exit, a watcher behind too: its queue gets a while
+        // to make room before it loses its attach. The watchers get it beside the writer, which
+        // may stall (§6).
+        let session = Arc::clone(self);
+        let watching = std::thread::spawn(move || {
+            for (token, client) in watchers {
+                session.exit_to_watcher(token, &client, exit);
+            }
+        });
         if let Some((token, client)) = attached {
             self.deliver(token, &client, Message::Exit(exit));
         }
-        // Every client attached receives the exit, a watcher behind too: its queue gets a while
-        // to make room before it loses its attach (§6).
-        for (token, client) in watchers {
-            let deadline = std::time::Instant::now() + EXIT_TO_WATCHER;
-            let mut message = Message::Exit(exit);
-            loop {
-                match client.try_send(message) {
-                    Ok(()) => break,
-                    Err(Unsent::Full(back)) if std::time::Instant::now() < deadline => {
-                        message = back;
-                        std::thread::sleep(Duration::from_millis(5));
+        let _ = watching.join();
+    }
+
+    /// Sends the exit to the watcher of `token`, waiting up to `EXIT_TO_WATCHER` for room, and
+    /// takes its attach away where none came.
+    fn exit_to_watcher(&self, token: u64, client: &Client, exit: Exit) {
+        let deadline = std::time::Instant::now() + EXIT_TO_WATCHER;
+        let mut message = Message::Exit(exit);
+        loop {
+            match client.try_send(message) {
+                Ok(()) => return,
+                Err(Unsent::Full(back)) if std::time::Instant::now() < deadline => {
+                    message = back;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => {
+                    if let Some(watcher) = self.state.lock().unwrap().take(token) {
+                        watcher.ended.notify_one();
                     }
-                    Err(_) => {
-                        if let Some(watcher) = self.state.lock().unwrap().take(token) {
-                            watcher.ended.notify_one();
-                        }
-                        break;
-                    }
+                    return;
                 }
             }
         }

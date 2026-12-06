@@ -330,7 +330,7 @@ fn pump_output(mut master: File, session: &Session, drained: std::sync::mpsc::Se
 }
 
 /// Waits for the shell, gives its last output up to `DRAIN` to arrive, and records how it ended.
-fn report_exit(mut child: Child, drained: std::sync::mpsc::Receiver<()>, session: &Session) {
+fn report_exit(mut child: Child, drained: std::sync::mpsc::Receiver<()>, session: &Arc<Session>) {
     let status = child.wait();
     let _ = drained.recv_timeout(DRAIN);
     let exit = match status {

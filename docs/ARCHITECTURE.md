@@ -311,9 +311,9 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    in a session of its own, its output in `daemon.log`. They wait up to ten seconds for its
    answer. A daemon of another version is stopped first. `brood forward` then prints the
    daemon's forwards of its Workspace as they come and go, until the Workspace stopped.
-5. `brood serve` starts the daemon too, and shows its forwards, asked once a second. Where none
-   answers for five seconds, it holds them itself, and leaves them to the daemon once one answers
-   again.
+5. `brood serve` starts the daemon too, and shows its forwards, asked once a second, and none
+   while no daemon answers, as after `brood daemon stop`. Only where the daemon does not start
+   does `brood serve` hold the forwards itself.
 6. The daemon answers each client on a task of its own.
 
 `brood serve`:
@@ -360,7 +360,8 @@ current Workspace where it names this one. The API's `DELETE` does the same with
    a taken port stays closed, named.
 3. It calls `WatchPorts`. The Brood Server reads `/proc/net/tcp`, `tcp6`, `udp`, and `udp6`
    once a second, and sends each port that starts or stops listening, or is bound for UDP outside
-   the ephemeral range of `ip_local_port_range`, where a client's socket lies. The
+   the ephemeral range of `ip_local_port_range`, where a client's socket lies. A container on
+   the host's own network gets no found port forwarded. The
    holder serves a new port as in step 2, unless its `onAutoForward` is `ignore`, and prints it
    unless that is `silent`. It closes the host port of a found port that no longer listens.
 4. A UDP port, found or named with the protocol `udp`, is bound on the host's `127.0.0.1` and
