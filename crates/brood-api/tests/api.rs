@@ -155,7 +155,11 @@ impl Backend for Fake {
         {
             return Err(CoreError::Engine("the exec failed".into()));
         }
-        let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+        let (client_end, mut server_end) = tokio::io::duplex(64 * 1024);
+        // The relay's first byte: a server answered (API-server-outlives-its-tunnel §4).
+        tokio::io::AsyncWriteExt::write_all(&mut server_end, &[1])
+            .await
+            .map_err(CoreError::Io)?;
         let service = brood_server::BroodService::new(
             brood_proto_version(),
             brood_server::Identity::of_this_process(),

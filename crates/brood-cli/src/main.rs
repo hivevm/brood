@@ -1,7 +1,7 @@
 //! `brood`: runs many Dev Containers side by side and drives each through its Brood Server.
 
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Event, ProcessEvent, Session, Size};
@@ -348,7 +348,10 @@ async fn restart(given: Option<&str>) -> Done {
     let container = target(&backend, given).await?;
     let server_dir = server_dir()?;
     let tunnel = open_tunnel(&backend, &container, &server_dir).await?;
-    let (version, protocol, sessions) = match Session::connect(tunnel).await {
+    let hello = tokio::time::timeout(Duration::from_secs(10), Session::connect(tunnel))
+        .await
+        .unwrap_or(Err(ClientError::Closed));
+    let (version, protocol, sessions) = match hello {
         Ok(session) => {
             let hello = session.hello();
             (
@@ -363,11 +366,22 @@ async fn restart(given: Option<&str>) -> Done {
             sessions,
             ..
         }) => (server_version, server, sessions),
-        Err(e) => return Err(e.into()),
+        // A server that does not answer is the one a user restarts most.
+        Err(e) => {
+            eprintln!("brood restart-server: the running Brood Server does not answer: {e}");
+            println!("ending the Brood Server that does not answer, and its Sessions");
+            restart_server(&backend, &container, &server_dir).await?;
+            return started(&backend, &container, &server_dir).await;
+        }
     };
     println!("ending brood-server {version} (protocol {protocol}) and its {sessions} Session(s)");
     restart_server(&backend, &container, &server_dir).await?;
-    let tunnel = open_tunnel(&backend, &container, &server_dir).await?;
+    started(&backend, &container, &server_dir).await
+}
+
+/// Starts the Brood Server of this brood by a tunnel, and names it.
+async fn started(backend: &DockerBackend, container: &str, server_dir: &std::path::Path) -> Done {
+    let tunnel = open_tunnel(backend, container, server_dir).await?;
     let session = Session::connect(tunnel).await?;
     let hello = session.hello();
     println!(

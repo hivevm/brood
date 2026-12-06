@@ -112,19 +112,24 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 1. `brood-core` inspects the container: its id, its image's architecture, and the `remoteUser`
    of its `devcontainer.metadata` label. It reads that label's `remoteEnv` only on a container
    that carries `brood.workspace`, since another tool may leave variables in it unresolved.
-2. It reads the Brood Server for that architecture from the server directory, packs it into a tar
-   at `opt/brood/<version>/brood-server`, beside the directory `run/brood/` with the mode `1777`,
-   and uploads it into the container's root.
-3. It starts `brood-server serve` by a detached exec, as the remote user and with the remote
-   environment. A variable the remote environment unsets goes by name in `BROOD_UNSET`, and the
-   server removes it from its own environment before it starts anything. The server makes
-   `/run/brood/<uid>/` with the mode `0700`, or refuses one of another owner or mode. It takes the
-   lock `server.lock` there, or returns at once where another server holds it. It writes its
-   process id to `server.pid` and listens on `server.sock`.
-4. It starts `brood-server relay` by an exec with attached streams. The relay connects to the
-   socket, waiting up to five seconds for a server that is still starting, and carries bytes
-   only. Its standard output and input form the Exec Tunnel; standard error goes to `brood`'s
-   standard error.
+2. It takes a lock of the host's user, `place.lock` beside the file of the current Workspace, so
+   that the CLI and the UI place and start one after the other. It reads the Brood Server for
+   that architecture from the server directory. Where the container holds no binary of the same
+   bytes at `/opt/brood/<version>/brood-server`, it packs the binary into a tar at that path,
+   beside the directory `run/brood/` with the mode `1777`, and uploads it into the container's
+   root.
+3. It starts `brood-server relay` by an exec with attached streams, as the remote user. The relay
+   connects to `/run/brood/<uid>/server.sock` and writes one byte first: `1` where a server
+   answered, `0` where none did. Then it carries bytes only. Its standard output and input form
+   the Exec Tunnel; standard error goes to `brood`'s standard error.
+4. Where none answered, it starts `brood-server serve` by a detached exec, as the remote user and
+   with the remote environment, and opens a tunnel through `brood-server relay --wait`, which
+   waits up to five seconds for the socket. A variable the remote environment unsets goes by
+   name in `BROOD_UNSET`, and the server removes it from its own environment before it starts
+   anything. The server makes `/run/brood/<uid>/` with the mode `0700`, or refuses one that is a
+   link or has another owner or mode. It takes the lock `server.lock` there, or returns at once
+   where another server holds it. It writes its process id to `server.pid` and listens on
+   `server.sock`.
 5. `brood-client` opens HTTP/2 on the tunnel and calls `Hello`. On another protocol version it
    drops the connection and reports both versions, the server's Sessions, and
    `brood restart-server`; otherwise `brood` prints what `Hello` reported, the server's process id
@@ -134,8 +139,9 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 
 `brood restart-server [<name>]` names the running server and its Sessions, places the binary as
 above, and runs `brood-server stop` as the remote user. It sends `SIGTERM` to the process
-`server.pid` names, and `SIGKILL` where the lock is still held after five seconds. The next tunnel
-starts the server of this `brood`.
+`server.pid` names, once its command line shows a `brood-server serve`, and `SIGKILL` where the
+lock is still held after five seconds. A server that does not answer is restarted all the same.
+The next tunnel starts the server of this `brood`.
 
 `brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way:
 

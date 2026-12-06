@@ -17,15 +17,14 @@ use bollard::container::LogOutput;
 use bollard::exec::StartExecResults;
 use bollard::models::{ContainerCreateBody, ExecConfig};
 use bollard::query_parameters::{
-    AttachContainerOptionsBuilder, CreateContainerOptionsBuilder, CreateImageOptionsBuilder,
-    RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder,
+    CreateContainerOptionsBuilder, CreateImageOptionsBuilder, RemoveContainerOptionsBuilder,
+    RemoveImageOptionsBuilder,
 };
 use brood_client::{
     ClientError, EntryKind, Event, ExitStatus, ProcessEvent, Session, Size, Terminal,
 };
 use brood_core::{DockerBackend, open_tunnel, target_for};
 use futures_util::StreamExt;
-use tokio_util::io::StreamReader;
 
 /// A Dev Container image with a `devcontainer.metadata` label whose remote user is `vscode`, the
 /// base of the NUC template.
@@ -169,8 +168,22 @@ fn pid_of(stdout: &str) -> u32 {
         .unwrap_or_else(|| panic!("no pid in: {stdout}"))
 }
 
-/// The process ids of the Brood Servers that run in `serve` mode in the container.
+/// The process ids of the Brood Servers that run in `serve` mode in the container, once a `serve`
+/// that lost the lock to a running one has ended: up to two seconds.
 async fn serving(container: &Container) -> Vec<u32> {
+    let mut pids = serve_processes(container).await;
+    for _ in 0..20 {
+        if pids.len() <= 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        pids = serve_processes(container).await;
+    }
+    pids
+}
+
+/// The process ids of the processes that run `brood-server serve` in the container.
+async fn serve_processes(container: &Container) -> Vec<u32> {
     let out = container
         .run(&[
             "sh",
@@ -213,6 +226,17 @@ async fn ping_a_dev_container_prints_version_and_user_in_under_two_seconds() {
     );
     assert!(stdout.contains("user:     vscode"), "{stdout}");
     assert!(took < Duration::from_secs(2), "brood ping took {took:?}");
+
+    // The server of the remote user made its own socket directory, under the one brood-core
+    // placed for every user (API-server-outlives-its-tunnel §2).
+    let dirs = container
+        .run(&[
+            "sh",
+            "-c",
+            "stat -c '%a %U' /run/brood /run/brood/$(id -u vscode)",
+        ])
+        .await;
+    assert_eq!(dirs.trim(), "1777 root\n700 vscode", "{dirs}");
 
     // The binary lies at the path of its version (SEC-brood-places-its-server §2).
     let placed = format!("/opt/brood/{version}/brood-server");
@@ -418,16 +442,26 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_its_socke
 async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
     let _serial = SERIAL.lock().await;
     let docker = docker();
+    let server_dir = env_dir("BROOD_SERVER_DIR");
     let target = target_for(std::env::consts::ARCH).expect("a target for this machine");
-    let binary = std::path::Path::new(&env_dir("BROOD_SERVER_DIR"))
+    let binary = std::path::Path::new(&server_dir)
         .join(target)
         .join("brood-server");
     let bytes = std::fs::read(&binary).expect("the server binary of this machine");
+    // The image holds the binary alone, and the directory brood-core places for the sockets.
+    let mut archive = tar::Builder::new(Vec::new());
+    let mut dir = tar::Header::new_gnu();
+    dir.set_entry_type(tar::EntryType::Directory);
+    dir.set_size(0);
+    dir.set_mode(0o1777);
+    dir.set_cksum();
+    archive
+        .append_data(&mut dir, "run/brood/", std::io::empty())
+        .expect("tar");
     let mut header = tar::Header::new_gnu();
     header.set_size(bytes.len() as u64);
     header.set_mode(0o755);
     header.set_cksum();
-    let mut archive = tar::Builder::new(Vec::new());
     archive
         .append_data(&mut header, "brood-server", &bytes[..])
         .expect("tar");
@@ -452,54 +486,28 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
         name: format!("brood-test-scratch:{tag}"),
     };
 
+    // The Brood Server in `serve` mode is the container's process, and keeps it running; the
+    // tunnel reaches it through a relay, as every tunnel does (Q-5).
     let body = ContainerCreateBody {
         image: Some(format!("brood-test-scratch:{tag}")),
-        cmd: Some(vec!["/brood-server".into()]),
-        open_stdin: Some(true),
-        stdin_once: Some(true),
-        attach_stdin: Some(true),
-        attach_stdout: Some(true),
-        attach_stderr: Some(true),
+        cmd: Some(vec!["/brood-server".into(), "serve".into()]),
         ..Default::default()
     };
-    let name = format!("brood-test-scratch-{tag}");
-    let options = CreateContainerOptionsBuilder::new().name(&name).build();
-    let id = docker
-        .create_container(Some(options), body)
+    let container =
+        Container::create(docker.clone(), &format!("brood-test-scratch-{tag}"), body).await;
+    let backend = DockerBackend::connect().expect("engine");
+    let tunnel = open_tunnel(&backend, &container.id, std::path::Path::new(&server_dir))
         .await
-        .expect("create")
-        .id;
-    let container = Container {
-        docker: docker.clone(),
-        id,
-    };
-    let attach = AttachContainerOptionsBuilder::new()
-        .stream(true)
-        .stdin(true)
-        .stdout(true)
-        .build();
-    let attached = docker
-        .attach_container(&container.id, Some(attach))
+        .expect("a tunnel into the scratch container");
+    let mut session = Session::connect(tunnel)
         .await
-        .expect("attach");
-    docker
-        .start_container(&container.id, None)
-        .await
-        .expect("start");
-
-    let stdout = attached.output.filter_map(|frame| async move {
-        match frame {
-            Ok(LogOutput::StdOut { message } | LogOutput::Console { message }) => Some(Ok(message)),
-            Ok(_) => None,
-            Err(e) => Some(Err(std::io::Error::other(e))),
-        }
-    });
-    let io = tokio::io::join(StreamReader::new(Box::pin(stdout)), attached.input);
-    let session = Session::connect(io).await.expect("handshake in scratch");
+        .expect("handshake in scratch");
     assert_eq!(
         session.hello().os,
         format!("Linux ({})", std::env::consts::ARCH)
     );
+    assert_eq!(session.hello().pid, 1, "the container's own server answers");
+    assert_eq!(session.ping(3).await.expect("ping"), 3);
 }
 
 /// Reads the terminal until its output so far contains `needle`.

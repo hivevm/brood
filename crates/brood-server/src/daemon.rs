@@ -108,12 +108,45 @@ pub async fn run(dir: &Path, service: BroodService) -> Result<(), String> {
     }
 }
 
-/// Joins standard input and output to one connection on the socket of `dir`, waiting for a Brood
-/// Server that is still starting, and returns when either side closes. Carries bytes only
-/// (API-server-outlives-its-tunnel §4).
-pub fn relay(dir: &Path) -> Result<(), String> {
+/// The byte a relay writes first when a Brood Server answered; any other says none did.
+pub const RELAY_CONNECTED: u8 = 1;
+/// The byte a relay writes first when no Brood Server answered.
+pub const RELAY_NONE: u8 = 0;
+
+/// Joins standard input and output to one connection on the socket of `dir`, and returns when
+/// either side closes. Carries bytes only, after one byte of its own: `RELAY_CONNECTED`, or
+/// `RELAY_NONE` where no server answers, so that `brood-core` starts one only then
+/// (API-server-outlives-its-tunnel §1, §4). With `wait`, it waits for a server that is still
+/// starting.
+pub fn relay(dir: &Path, wait: bool) -> Result<(), String> {
+    // Standard output unbuffered: `Stdout` buffers by lines, which would hold back frames of
+    // HTTP/2.
+    let mut output = std::fs::File::from(
+        std::os::fd::AsFd::as_fd(&io::stdout())
+            .try_clone_to_owned()
+            .map_err(|e| format!("no standard output: {e}"))?,
+    );
     let socket = dir.join(SOCKET);
-    let stream = connect_waiting(&socket)?;
+    let stream = match connect(&socket, if wait { CONNECT_WAIT } else { Duration::ZERO }) {
+        Ok(stream) => stream,
+        Err(error) => {
+            let _ = output.write_all(&[RELAY_NONE]);
+            return if wait {
+                Err(format!(
+                    "{error}; the server writes why it ended to its standard error, which a \
+                     detached exec discards: run '{} serve' in the container to see it",
+                    std::env::args()
+                        .next()
+                        .unwrap_or_else(|| "brood-server".into())
+                ))
+            } else {
+                Ok(())
+            };
+        }
+    };
+    output
+        .write_all(&[RELAY_CONNECTED])
+        .map_err(|e| format!("the relay failed: {e}"))?;
     let mut to_server = stream
         .try_clone()
         .map_err(|e| format!("cannot share the connection: {e}"))?;
@@ -125,18 +158,11 @@ pub fn relay(dir: &Path) -> Result<(), String> {
         let _ = pump(&mut input, &mut to_server);
         let _ = to_server.shutdown(std::net::Shutdown::Write);
     });
-    // The server to standard output, unbuffered: `Stdout` buffers by lines, which would hold
-    // back frames of HTTP/2.
-    let mut output = std::fs::File::from(
-        std::os::fd::AsFd::as_fd(&io::stdout())
-            .try_clone_to_owned()
-            .map_err(|e| format!("no standard output: {e}"))?,
-    );
     pump(&mut from_server, &mut output).map_err(|e| format!("the relay failed: {e}"))
 }
 
-/// Connects to `socket`, trying again while no server listens there yet.
-fn connect_waiting(socket: &Path) -> Result<UnixStream, String> {
+/// Connects to `socket`, trying again for up to `wait` while no server listens there yet.
+fn connect(socket: &Path, wait: Duration) -> Result<UnixStream, String> {
     let started = Instant::now();
     loop {
         match UnixStream::connect(socket) {
@@ -145,7 +171,7 @@ fn connect_waiting(socket: &Path) -> Result<UnixStream, String> {
                 if matches!(
                     e.kind(),
                     io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                ) && started.elapsed() < CONNECT_WAIT =>
+                ) && started.elapsed() < wait =>
             {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -189,6 +215,15 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
         .ok()
         .and_then(rustix::process::Pid::from_raw)
         .ok_or_else(|| format!("no process id in {}", dir.join(PID).display()))?;
+    // The file may name a server that has ended and whose id another process took since: a new
+    // server takes the lock before it writes its own id.
+    if !is_server(pid.as_raw_nonzero().get()) {
+        return Err(format!(
+            "the process {} that {} names is no Brood Server; try again",
+            pid.as_raw_nonzero(),
+            dir.join(PID).display()
+        ));
+    }
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
     let started = Instant::now();
     while started.elapsed() < STOP_WAIT {
@@ -206,6 +241,16 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
             pid.as_raw_nonzero()
         )),
     }
+}
+
+/// Whether the process `pid` runs `brood-server serve`, by its command line.
+fn is_server(pid: i32) -> bool {
+    let Ok(cmdline) = std::fs::read(format!("/proc/{pid}/cmdline")) else {
+        return false;
+    };
+    let mut args = cmdline.split(|b| *b == 0);
+    let program = args.next().unwrap_or_default();
+    program.ends_with(b"brood-server") && args.next() == Some(b"serve".as_slice())
 }
 
 #[cfg(test)]
@@ -281,6 +326,12 @@ mod tests {
             lock(&dir).unwrap().is_some(),
             "the lock after the first let go"
         );
+    }
+
+    #[test]
+    fn only_a_process_of_brood_server_serve_is_a_server() {
+        assert!(!is_server(std::process::id() as i32), "the test binary");
+        assert!(!is_server(i32::MAX), "no process");
     }
 
     #[test]

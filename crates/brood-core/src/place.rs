@@ -12,7 +12,11 @@ const UNSET_VARIABLE: &str = "BROOD_UNSET";
 /// The version of this `brood`, which names the directory its Brood Server lies in.
 pub const BROOD_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Places the Brood Server of this version into `container`, starts it where none runs, and
+/// The byte a relay writes first: a Brood Server answered on its socket. Any other first byte, or
+/// none, says that none did (API-server-outlives-its-tunnel §1, §4).
+const RELAY_CONNECTED: u8 = 1;
+
+/// Places the Brood Server of this version into `container`, starts it where none answers, and
 /// returns an Exec Tunnel to it through a relay (API-server-outlives-its-tunnel §1, §4). The server
 /// runs as the container's remote user and with its remote environment where its metadata names
 /// them, and outlives the tunnel.
@@ -21,8 +25,17 @@ pub async fn open_tunnel<B: Backend>(
     container: &str,
     server_dir: &Path,
 ) -> Result<Tunnel, CoreError> {
+    // Two clients on this host, such as the CLI and the UI, place and start one after the other,
+    // so that neither execs the binary while the other rewrites it.
+    let _placing = placement_lock().await;
     let placed = place(backend, container, server_dir).await?;
-    // A server that runs already holds its lock, and this one returns at once.
+    let relay = vec![placed_path(BROOD_VERSION), "relay".into()];
+    let tunnel = backend
+        .exec(&placed.id, relay.clone(), placed.user.clone(), Vec::new())
+        .await?;
+    if let Some(tunnel) = connected(tunnel).await {
+        return Ok(tunnel);
+    }
     backend
         .exec_detached(
             &placed.id,
@@ -31,14 +44,50 @@ pub async fn open_tunnel<B: Backend>(
             placed.env,
         )
         .await?;
-    backend
-        .exec(
-            &placed.id,
-            vec![placed_path(BROOD_VERSION), "relay".into()],
-            placed.user,
-            Vec::new(),
+    let mut waiting = relay;
+    waiting.push("--wait".into());
+    let tunnel = backend
+        .exec(&placed.id, waiting, placed.user, Vec::new())
+        .await?;
+    connected(tunnel).await.ok_or_else(|| {
+        CoreError::Workspace(
+            "the Brood Server did not start in the container; its relay names why on standard \
+             error"
+                .into(),
         )
-        .await
+    })
+}
+
+/// The tunnel after the relay's first byte, where that byte says a server answered.
+async fn connected(mut tunnel: Tunnel) -> Option<Tunnel> {
+    use tokio::io::AsyncReadExt;
+    let mut first = [0u8; 1];
+    match tunnel.read_exact(&mut first).await {
+        Ok(_) if first[0] == RELAY_CONNECTED => Some(tunnel),
+        _ => None,
+    }
+}
+
+/// An exclusive lock of this host's user on placing a Brood Server, held until it drops. Where
+/// the lock file cannot be opened, placing goes on without it.
+async fn placement_lock() -> Option<std::fs::File> {
+    let dir = crate::workspace::current_file()
+        .ok()?
+        .parent()?
+        .to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir).ok()?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("place.lock"))
+            .ok()?;
+        file.lock().ok()?;
+        Some(file)
+    })
+    .await
+    .ok()?
 }
 
 /// Ends the Brood Server that runs in `container`, whatever its version, with every Session it
@@ -87,9 +136,16 @@ async fn place<B: Backend>(
         std::io::ErrorKind::NotFound => CoreError::NoServerBinary(binary.clone()),
         _ => CoreError::Io(e),
     })?;
-    backend
-        .upload(&info.id, archive(BROOD_VERSION, &bytes)?)
+    // A binary of the same bytes stays, so that no exec of it meets a rewrite
+    // (SEC-brood-places-its-server §3).
+    let placed = backend
+        .download(&info.id, &placed_path(BROOD_VERSION))
         .await?;
+    if placed.as_deref().and_then(file_in_archive).as_deref() != Some(&bytes[..]) {
+        backend
+            .upload(&info.id, archive(BROOD_VERSION, &bytes)?)
+            .await?;
+    }
     let mut env = Vec::new();
     let mut unset = Vec::new();
     for (name, value) in info.remote_env {
@@ -143,6 +199,16 @@ fn placed_path(version: &str) -> String {
 /// `brood_server::daemon::RUN_DIR`, open to every user as `/tmp` is
 /// (API-server-outlives-its-tunnel §2).
 const RUN_DIR: &str = "run/brood/";
+
+/// The content of the first file in a tar archive, as the engine's archive API sends one file.
+fn file_in_archive(archive: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut archive = tar::Archive::new(archive);
+    let mut entry = archive.entries().ok()?.next()?.ok()?;
+    let mut content = Vec::new();
+    entry.read_to_end(&mut content).ok()?;
+    Some(content)
+}
 
 /// A tar archive that holds the binary at its placed path, relative to the root, executable, and
 /// the directory of the sockets, owned by root with the mode `1777`.
@@ -205,6 +271,7 @@ mod tests {
     #[tokio::test]
     async fn places_the_binary_of_this_version_and_starts_it_as_the_remote_user() {
         let backend = backend("amd64", Some("vscode"));
+        backend.relay_answers.lock().unwrap().push_back(0);
         let dir = server_dir_with_binary("place");
         open_tunnel(&backend, "my-container", &dir)
             .await
@@ -222,14 +289,73 @@ mod tests {
         assert_eq!(entry.path().unwrap().to_str().unwrap(), expected);
         assert_eq!(entry.header().mode().unwrap(), 0o755);
 
-        // The server starts detached, as the remote user, and the tunnel is its relay
-        // (API-server-outlives-its-tunnel §1, §4).
+        // The relay finds no server, so the server starts detached, as the remote user, and a
+        // relay that waits for it is the tunnel (API-server-outlives-its-tunnel §1, §4).
         let detached = backend.detached.lock().unwrap();
         assert_eq!(detached[0].0, vec![format!("/{expected}"), "serve".into()]);
         assert_eq!(detached[0].1.as_deref(), Some("vscode"));
         let execs = backend.execs.lock().unwrap();
         assert_eq!(execs[0].0, vec![format!("/{expected}"), "relay".into()]);
         assert_eq!(execs[0].1.as_deref(), Some("vscode"));
+        assert_eq!(
+            execs[1].0,
+            vec![format!("/{expected}"), "relay".into(), "--wait".into()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_running_server_is_reached_without_a_start() {
+        let backend = backend("amd64", None);
+        backend
+            .relay_answers
+            .lock()
+            .unwrap()
+            .push_back(RELAY_CONNECTED);
+        let dir = server_dir_with_binary("running");
+        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        assert!(
+            backend.detached.lock().unwrap().is_empty(),
+            "started a server"
+        );
+        assert_eq!(backend.execs.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_does_not_start_is_named() {
+        let backend = backend("amd64", None);
+        backend.relay_answers.lock().unwrap().extend([0, 0]);
+        let dir = server_dir_with_binary("no-start");
+        let error = match open_tunnel(&backend, "c", &dir).await {
+            Ok(_) => panic!("a tunnel without a server"),
+            Err(e) => e,
+        };
+        assert!(error.to_string().contains("did not start"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_placed_binary_of_the_same_bytes_is_not_uploaded_again() {
+        let backend = backend("amd64", None);
+        let dir = server_dir_with_binary("same");
+        let path = placed_path(BROOD_VERSION);
+        // The engine's archive of one file holds that file alone.
+        let mut one = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_size(9);
+        header.set_cksum();
+        one.append_data(&mut header, "brood-server", &b"\x7fELF fake"[..])
+            .unwrap();
+        backend
+            .files
+            .lock()
+            .unwrap()
+            .insert(path.clone(), one.into_inner().unwrap());
+        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        assert!(backend.uploads.lock().unwrap().is_empty(), "uploaded again");
+
+        // Other bytes are uploaded.
+        backend.files.lock().unwrap().insert(path, Vec::new());
+        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        assert_eq!(backend.uploads.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -261,6 +387,7 @@ mod tests {
             ("B".into(), None),
             ("C".into(), None),
         ];
+        backend.relay_answers.lock().unwrap().push_back(0);
         let dir = server_dir_with_binary("env");
         open_tunnel(&backend, "c", &dir).await.expect("tunnel");
         assert_eq!(

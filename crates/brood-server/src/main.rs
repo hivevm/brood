@@ -2,10 +2,11 @@
 //!
 //! - `serve`: the Brood Server, which listens on its Unix socket and runs until the container
 //!   stops; it returns at once where another one runs (§1, §2);
-//! - `relay`: joins standard input and output to the socket, for one Exec Tunnel (§4);
+//! - `relay [--wait]`: joins standard input and output to the socket, for one Exec Tunnel, after
+//!   one byte that says whether a server answered; `--wait` waits for one that starts (§4);
 //! - `stop`: ends the running Brood Server (§9);
-//! - no argument: serves one connection on standard input and output, as an image built from
-//!   `scratch` runs it in the tests (Q-5).
+//! - no argument: serves one connection on standard input and output, without a socket. Only the
+//!   test of the binary runs it, which needs no `/run/brood` of root's.
 //!
 //! Logs go to standard error only (§5).
 
@@ -26,7 +27,10 @@ const PROTOCOL_VERSION: u32 = if cfg!(feature = "protocol-mismatch") {
 fn main() -> std::process::ExitCode {
     let mode = std::env::args().nth(1).unwrap_or_default();
     let result = match mode.as_str() {
-        "relay" => user_dir().and_then(|dir| daemon::relay(&dir)),
+        "relay" => {
+            let wait = std::env::args().nth(2).as_deref() == Some("--wait");
+            user_dir().and_then(|dir| daemon::relay(&dir, wait))
+        }
         "stop" => user_dir().and_then(|dir| daemon::stop(&dir)).map(|_| ()),
         "serve" => {
             unset_variables();
@@ -72,9 +76,9 @@ fn unset_variables() {
 }
 
 /// A runtime on one thread with no timer. The standard streams are read on blocking threads; the
-/// socket of `serve` needs the I/O driver. A runtime with all drivers, as #[tokio::main] builds
-/// it, would also start the signal driver wherever another crate of the build enables tokio's
-/// `signal` feature.
+/// socket of `serve` needs the I/O driver. Where another crate of the build enables tokio's
+/// `signal` feature, the I/O driver brings the signal driver and its socket pair with it; the
+/// build of scripts/build-server.sh builds this crate alone, without that feature.
 fn runtime(io: bool) -> tokio::runtime::Runtime {
     let mut builder = tokio::runtime::Builder::new_current_thread();
     if io {

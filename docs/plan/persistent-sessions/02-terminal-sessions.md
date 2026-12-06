@@ -33,6 +33,8 @@ attached Session takes it over and tells the earlier client. First, the type `Se
 - [ ] Given a running Session, when the user runs `brood restart-server`, then `brood` names the
   Session, and its process ends with the old server. The `stop` mode of ticket 01 sends `SIGTERM`
   to the server alone, so the server ends its Sessions' process groups on `SIGTERM`.
+- [ ] Given a shell whose process the server has reaped, when its client detaches, then the server
+  sends no signal to its former process group, whose id another process may have taken.
 
 ## Read first
 
