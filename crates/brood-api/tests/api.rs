@@ -124,7 +124,11 @@ impl Backend for Fake {
     async fn logs(&self, _: &str) -> Result<String, CoreError> {
         Ok(self.helper.lock().unwrap().1.clone())
     }
-    async fn remove(&self, _: &str) -> Result<(), CoreError> {
+    async fn remove(&self, container: &str) -> Result<(), CoreError> {
+        self.containers
+            .lock()
+            .unwrap()
+            .retain(|c| c.id != container);
         Ok(())
     }
     async fn file_size(&self, _: &str, _: &str) -> Result<Option<u64>, CoreError> {
@@ -257,6 +261,26 @@ impl Served {
             self.address,
             self.bearer(),
             json.len()
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let split = raw
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .expect("a head");
+        let head = String::from_utf8_lossy(&raw[..split]).into_owned();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (status, raw[split + 4..].to_vec())
+    }
+
+    /// Sends a DELETE with the token, and returns the status and the body.
+    async fn delete(&self, path: &str) -> (u16, Vec<u8>) {
+        let mut stream = tokio::net::TcpStream::connect(self.address).await.unwrap();
+        let request = format!(
+            "DELETE {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: {}\r\n\r\n",
+            self.address,
+            self.bearer()
         );
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut raw = Vec::new();
@@ -1181,4 +1205,63 @@ async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_ar
             .contains(&id.to_string()),
         "{message}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
+    //! Verifies: G-16
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    // A shell runs in alpha once its terminal opened.
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal")
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"echo \"pid=[$$]\"\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "]\r\n").await;
+    let pid: i32 = seen
+        .split("pid=[")
+        .filter_map(|rest| rest.split(']').next()?.parse().ok())
+        .next()
+        .unwrap_or_else(|| panic!("no pid in {seen:?}"));
+    socket.close(None).await.unwrap();
+
+    let (status, body) = served.delete("/api/v1/workspaces/alpha").await;
+    assert_eq!(status, 409, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(answer["sessions"][0]["kind"], "terminal", "{answer}");
+    assert!(
+        fake.containers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.id == "id-alpha")
+    );
+
+    let (status, body) = served.delete("/api/v1/workspaces/alpha?force=true").await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(answer["removed"], "alpha");
+    assert_eq!(answer["source"], "/src/alpha");
+    assert!(
+        !fake
+            .containers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.id == "id-alpha")
+    );
+
+    // A Workspace that is not running has no Session to ask about; an unknown one is named.
+    let (status, _) = served.delete("/api/v1/workspaces/beta").await;
+    assert_eq!(status, 200);
+    let (status, body) = served.delete("/api/v1/workspaces/gamma").await;
+    assert_eq!(status, 404);
+    assert!(String::from_utf8_lossy(&body).contains("gamma"));
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
 }

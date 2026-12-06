@@ -423,6 +423,39 @@ function showProcess(id) {
   };
 }
 
+// The removal of a Workspace: its container goes with what runs in it; its source stays.
+
+$("remove-workspace").addEventListener("click", async () => {
+  const workspace = selected;
+  if (!workspace) return;
+  if (!confirm(`Remove ${workspace.name}? Its container goes; ${workspace.source} stays.`)) return;
+  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
+  let response = await fetch(path, { method: "DELETE" });
+  if (response.status === 409) {
+    const answer = await response.json();
+    const running = answer.sessions
+      .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
+      .join("\n");
+    if (!confirm(`Sessions run in ${workspace.name}:\n${running}\n\nRemove it with them?`)) return;
+    response = await fetch(`${path}?force=true`, { method: "DELETE" });
+  }
+  if (!response.ok) {
+    const answer = await response.json().catch(() => ({}));
+    status.textContent = answer.error ?? `the removal was refused with ${response.status}`;
+    return;
+  }
+  if (!still(workspace)) return;
+  session?.close();
+  session = null;
+  processView?.close();
+  processView = null;
+  selected = null;
+  $("workspace").hidden = true;
+  $("placeholder").hidden = false;
+  $("placeholder").textContent = `${workspace.name} is removed; \`brood up ${workspace.source}\` brings it back.`;
+  render();
+});
+
 // The files, read-only.
 
 async function browse(path) {

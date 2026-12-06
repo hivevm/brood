@@ -864,6 +864,27 @@ pub async fn use_workspace<B: Backend>(
     Ok(workspace)
 }
 
+/// Removes the container of the Workspace `name` with all it runs, and keeps what lies outside it:
+/// its clone in `dc-projects` or its host folder, and its derived image (G-16). A Workspace that
+/// was current is no longer. Returns the Workspace removed.
+pub async fn remove<B: Backend>(
+    backend: &B,
+    name: &str,
+    file: &Path,
+) -> Result<Workspace, CoreError> {
+    let workspace = find(backend, name).await?;
+    backend.remove(&workspace.container).await?;
+    match std::fs::read_to_string(file) {
+        Ok(current) if current.trim() == name => {
+            std::fs::remove_file(file).map_err(CoreError::Io)?;
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(CoreError::Io(e)),
+    }
+    Ok(workspace)
+}
+
 /// The container a command acts on: the one given, or the current Workspace's (§5).
 pub async fn resolve<B: Backend>(
     backend: &B,
@@ -1459,6 +1480,47 @@ mod tests {
             .map(|w| w.name)
             .collect();
         assert_eq!(names, ["alpha", "beta"]);
+    }
+
+    #[tokio::test]
+    async fn remove_takes_the_container_and_the_current_workspace_with_it() {
+        //! Verifies: G-16
+        let backend =
+            FakeBackend::with(&[("1", "alpha", "/src/alpha"), ("2", "beta", "/src/beta")]);
+        let file = folder("remove", "state", "{}")
+            .join("brood")
+            .join("current");
+        use_workspace(&backend, "beta", &file).await.unwrap();
+
+        // Another Workspace leaves the current one alone.
+        let removed = remove(&backend, "alpha", &file).await.unwrap();
+        assert_eq!(removed.container, "1");
+        assert_eq!(resolve(&backend, None, &file).await.unwrap(), "2");
+        assert!(
+            backend
+                .calls
+                .lock()
+                .unwrap()
+                .contains(&"remove 1".to_string())
+        );
+
+        // The current one is current no more.
+        remove(&backend, "beta", &file).await.unwrap();
+        let none = resolve(&backend, None, &file)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(none.contains("no current Workspace"), "{none}");
+        assert!(list(&backend).await.unwrap().is_empty());
+
+        // An unknown name is named, and nothing goes.
+        let calls = backend.calls.lock().unwrap().len();
+        let error = remove(&backend, "gamma", &file)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("'gamma'"), "{error}");
+        assert_eq!(backend.calls.lock().unwrap().len(), calls);
     }
 
     #[tokio::test]

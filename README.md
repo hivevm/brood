@@ -136,6 +136,11 @@ $ brood use brood
 current workspace: brood (running)
 ```
 
+`brood rm <name>` removes a Workspace's container with all it runs. Its clone in `dc-projects`
+or its host folder stays, so that `brood up` brings it back. Where Sessions run in it, `brood rm`
+lists them and asks on a terminal, and refuses elsewhere; `--force` removes it all the same. A
+Workspace that was current is no longer.
+
 `brood up` reports each step on standard error as it begins: cloning, pulling the image,
 creating and starting the container.
 

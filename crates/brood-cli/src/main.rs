@@ -47,6 +47,16 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         port: u16,
     },
+    /// Remove a Workspace's container with all it runs. Its clone or host folder stays, so that
+    /// `brood up` brings it back. Where Sessions run, brood asks first on a terminal and refuses
+    /// elsewhere, unless --force is given.
+    Rm {
+        /// The name of the Workspace.
+        name: String,
+        /// Remove it although Sessions run in it.
+        #[arg(long)]
+        force: bool,
+    },
     /// Make a Workspace current for the commands given no container.
     Use {
         /// The name of the Workspace.
@@ -126,6 +136,7 @@ async fn main() -> ExitCode {
         Command::Ls => ls().await,
         Command::Serve { port } => serve(port).await,
         Command::Use { name } => use_workspace(&name).await,
+        Command::Rm { name, force } => rm(&name, force).await,
         Command::Ping { container } => ping(container.as_deref()).await,
         Command::RestartServer { container } => restart(container.as_deref()).await,
         Command::Forward { container } => forward(container.as_deref()).await,
@@ -334,6 +345,67 @@ async fn forward(given: Option<&str>) -> Done {
             Err(format!("brood forward: a port stopped listening: {e}").into())
         }
     }
+}
+
+/// Removes the Workspace `name`, after asking where Sessions run in it (G-16).
+async fn rm(name: &str, force: bool) -> Done {
+    let backend = DockerBackend::connect()?;
+    let found = workspace::find(&backend, name).await?;
+    if !force && found.state == "running" {
+        let running = running_sessions(&backend, &found.container)
+            .await
+            .map_err(|e| {
+                format!("cannot list the Sessions of '{name}': {e}; `--force` removes it anyway")
+            })?;
+        if !running.is_empty() {
+            eprintln!("Sessions run in '{name}':");
+            for info in &running {
+                let command = if info.command.is_empty() {
+                    "(login shell)".to_string()
+                } else {
+                    info.command.join(" ")
+                };
+                eprintln!("  {}  {}  {command}", info.id, info.kind);
+            }
+            if !rustix::termios::isatty(std::io::stdin()) {
+                return Err(format!(
+                    "'{name}' keeps running; `brood rm {name} --force` removes it with them"
+                )
+                .into());
+            }
+            eprint!("Remove '{name}' with them? [y/N] ");
+            let answer = tokio::task::spawn_blocking(|| {
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line).map(|_| line)
+            })
+            .await??;
+            if !matches!(answer.trim(), "y" | "Y" | "yes") {
+                return Err(format!("'{name}' keeps running").into());
+            }
+        }
+    }
+    let removed = workspace::remove(&backend, name, &workspace::current_file()?).await?;
+    println!(
+        "removed workspace {name} (container {}); {} stays",
+        workspace::short(&removed.container),
+        removed.source
+    );
+    Ok(())
+}
+
+/// The Sessions that run in `container`: those with no exit.
+async fn running_sessions(
+    backend: &DockerBackend,
+    container: &str,
+) -> Result<Vec<brood_client::SessionInfo>, Box<dyn std::error::Error>> {
+    let tunnel = open_tunnel(backend, container, &server_dir()?).await?;
+    let mut connection = Connection::connect(tunnel).await?;
+    Ok(connection
+        .sessions()
+        .await?
+        .into_iter()
+        .filter(|info| info.exit.is_none())
+        .collect())
 }
 
 async fn use_workspace(name: &str) -> Done {

@@ -276,6 +276,12 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    and the list of the Workspaces shows each forward or its error. A tunnel that fails to open is
    tried again.
 
+`brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
+the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,
+where any runs. `workspace::remove` of `brood-core` then removes the container through the
+Backend, which keeps the volume `dc-projects` and the derived images, and clears the file of the
+current Workspace where it names this one. The API's `DELETE` does the same with `force`.
+
 `brood forward [<name>]`
 ([API-ports-forwarded-through-tunnel](adr/API-ports-forwarded-through-tunnel.md)):
 

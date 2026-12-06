@@ -3,7 +3,7 @@
 //! busybox container, so that the test needs neither the internet nor someone else's
 //! repository. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-4 ARC-git-urls-cloned-by-helper ARC-workspace-paths-and-clone-targets
+//! Verifies: G-4 G-16 ARC-git-urls-cloned-by-helper ARC-workspace-paths-and-clone-targets
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -320,19 +320,6 @@ fn volume_holds(name: &str) -> bool {
     })
 }
 
-/// Removes the container of the Workspace from `source`.
-fn remove_workspace(source: &str) {
-    runtime().block_on(async {
-        let docker = Docker::connect_with_defaults().expect("engine");
-        for (id, s) in workspaces(&docker).await {
-            if s == source {
-                let options = RemoveContainerOptionsBuilder::new().force(true).build();
-                docker.remove_container(&id, Some(options)).await.unwrap();
-            }
-        }
-    });
-}
-
 #[test]
 #[ignore = "needs a container engine"]
 fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
@@ -369,9 +356,47 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
     );
     assert!(stdout.trim_end().ends_with("nobody"), "{stdout}");
 
+    // `brood rm` refuses while a Session runs, removes with --force, and keeps the clone (G-16).
+    let mut running = std::process::Command::new(env!("CARGO_BIN_EXE_brood"))
+        .args(["exec", "--", "sleep", "300"])
+        .env("XDG_STATE_HOME", fixture.root.join("state"))
+        .env("HOME", fixture.root.join("home"))
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("GH_CONFIG_DIR")
+        .env_remove("XDG_CONFIG_HOME")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("brood exec");
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    std::process::Command::new("kill")
+        .args(["-TERM", &running.id().to_string()])
+        .status()
+        .unwrap();
+    running.wait().unwrap();
+    let (ok, _, stderr) = fixture.brood(&["rm", &demo]);
+    assert!(!ok, "brood rm removed a Workspace with a running Session");
+    assert!(stderr.contains("sleep 300"), "{stderr}");
+    assert!(stderr.contains("--force"), "{stderr}");
+    let (ok, stdout, stderr) = fixture.brood(&["rm", &demo, "--force"]);
+    assert!(ok, "brood rm --force failed: {stderr}");
+    assert!(
+        stdout.contains(&format!("removed workspace {demo}")),
+        "{stdout}"
+    );
+    let (_, listed, _) = fixture.brood(&["ls"]);
+    assert!(!listed.contains(&demo), "{listed}");
+    assert!(volume_holds(&demo), "the clone went with the container");
+    let (ok, _, stderr) = fixture.brood(&["exec", "--", "true"]);
+    assert!(!ok);
+    assert!(stderr.contains("no current Workspace"), "{stderr}");
+    let (ok, _, stderr) = fixture.brood(&["rm", &format!("gone-{demo}")]);
+    assert!(!ok);
+    assert!(stderr.contains(&format!("gone-{demo}")), "{stderr}");
+
     // Again, after its container is gone and the repository moved on: the clone is reused.
     fixture.commit(&demo, "LATER");
-    remove_workspace(&url);
     let (ok, stdout, stderr) = fixture.brood(&["up", "--no-claude", &url]);
     assert!(ok, "brood up {url} again failed: {stderr}");
     assert!(stdout.contains("(created)"), "{stdout}");

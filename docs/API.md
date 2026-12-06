@@ -247,6 +247,25 @@ The terminal is a Session of the Brood Server. Closing the socket detaches from 
 runs on until it ends
 ([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)).
 
+### `DELETE /api/v1/workspaces/{name}?force=<bool>`
+
+Removes the Workspace's container with all it runs. Its clone or host folder stays. Where
+Sessions run in a running Workspace and `force` is not `true`, the server answers `409` and
+removes nothing:
+
+```json
+{ "error": "Sessions run in 'app'; force=true removes it with them", "sessions": [{ "id": 1, "kind": "terminal", "command": [] }] }
+```
+
+Otherwise it answers what it removed:
+
+```json
+{ "removed": "app", "container": "3f2a9c81d0e4…", "source": "/home/me/src/app" }
+```
+
+`404` answers a name no Workspace has, and `502` an engine that failed. The events stream reports
+the Workspace gone. The web UI asks before it removes, and again where Sessions run.
+
 ### `GET /api/v1/workspaces/{name}/sessions`
 
 The Sessions of the running Workspace: its terminals and commands that run on without a client,

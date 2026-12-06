@@ -19,7 +19,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size};
 use brood_core::workspace::{self, Workspace};
 use brood_core::{Backend, open_tunnel};
@@ -199,6 +199,7 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces", get(list::<B>))
         .route("/api/v1/events", get(events::<B>))
         .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
+        .route("/api/v1/workspaces/{name}", delete(remove::<B>))
         .route("/api/v1/workspaces/{name}/sessions", get(sessions::<B>))
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
@@ -912,6 +913,66 @@ async fn sessions<B: Backend>(
         )
         .into_response(),
         Err(e) => client_error(e),
+    }
+}
+
+/// Whether a removal goes on although Sessions run.
+#[derive(Deserialize)]
+struct Removal {
+    force: Option<bool>,
+}
+
+/// `DELETE /api/v1/workspaces/{name}?force=<bool>`: removes the Workspace's container with all it
+/// runs, and keeps its clone or host folder (G-16). Where Sessions run in it and `force` is not
+/// `true`, it answers `409` with them and removes nothing.
+async fn remove<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    Query(removal): Query<Removal>,
+) -> Response {
+    let found = match workspace::find(&shared.backend, &name).await {
+        Ok(found) => found,
+        Err(e @ brood_core::CoreError::Workspace(_)) => {
+            return error(StatusCode::NOT_FOUND, e.to_string());
+        }
+        Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
+    };
+    if removal.force != Some(true) && found.state == "running" {
+        let (mut connection, _) = match connection(&shared, &name).await {
+            Ok(opened) => opened,
+            Err(refused) => return refused.into_response(),
+        };
+        let running: Vec<_> = match connection.sessions().await {
+            Ok(list) => list.into_iter().filter(|s| s.exit.is_none()).collect(),
+            Err(e) => return client_error(e),
+        };
+        if !running.is_empty() {
+            let sessions: Vec<_> = running
+                .iter()
+                .map(|s| serde_json::json!({ "id": s.id, "kind": s.kind, "command": s.command }))
+                .collect();
+            return (
+                StatusCode::CONFLICT,
+                axum::Json(serde_json::json!({
+                    "error": format!("Sessions run in '{name}'; force=true removes it with them"),
+                    "sessions": sessions,
+                })),
+            )
+                .into_response();
+        }
+    }
+    let file = match workspace::current_file() {
+        Ok(file) => file,
+        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    match workspace::remove(&shared.backend, &name, &file).await {
+        Ok(removed) => axum::Json(serde_json::json!({
+            "removed": name,
+            "container": removed.container,
+            "source": removed.source,
+        }))
+        .into_response(),
+        Err(e) => error(StatusCode::BAD_GATEWAY, e.to_string()),
     }
 }
 
