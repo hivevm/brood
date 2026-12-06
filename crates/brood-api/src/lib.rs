@@ -20,7 +20,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use brood_client::{EntryKind, Event, ProcessEvent, Session, Size};
+use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size};
 use brood_core::workspace::{self, Workspace};
 use brood_core::{Backend, open_tunnel};
 use serde::{Deserialize, Serialize};
@@ -415,13 +415,14 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
     };
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
-    let session = loop {
-        let session = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await {
-            Ok(tunnel) => Session::connect(tunnel).await.map_err(|e| e.to_string()),
+    let connection = loop {
+        let connection = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await
+        {
+            Ok(tunnel) => Connection::connect(tunnel).await.map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
         };
-        match session {
-            Ok(session) => break session,
+        match connection {
+            Ok(connection) => break connection,
             Err(e) => {
                 record(
                     info.forward_ports
@@ -450,7 +451,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
             .collect(),
     );
     let failed = |e: String| eprintln!("brood serve: {e}");
-    let _ = opened.hold(&session, POLL * 2, failed).await;
+    let _ = opened.hold(&connection, POLL * 2, failed).await;
     shared.forwards.lock().unwrap().remove(&w.name);
 }
 
@@ -621,7 +622,7 @@ async fn run_start_steps<B: Backend>(
         }
         Some(state) => serde_json::json!({ "state": state.key() }),
     };
-    let hello = ready.session.hello();
+    let hello = ready.connection.hello();
     Ok(serde_json::json!({ "done": {
         "claude": claude,
         "name": up.name,
@@ -662,7 +663,7 @@ async fn claude<B: Backend>(
             );
         }
     };
-    let (mut session, folder) = match session(&shared, &name).await {
+    let (mut connection, folder) = match connection(&shared, &name).await {
         Ok(opened) => opened,
         Err(refused) => return refused.into_response(),
     };
@@ -670,7 +671,7 @@ async fn claude<B: Backend>(
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);
     let ran = async {
-        let mut process = session.run_in_login_shell(&argv, &[], &folder).await?;
+        let mut process = connection.run_in_login_shell(&argv, &[], &folder).await?;
         // Claude Code reads a piped input up to its end; it gets none.
         process.control().close_stdin().await?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -742,12 +743,12 @@ async fn files<B: Backend>(
     Path(name): Path<String>,
     Query(query): Query<FileQuery>,
 ) -> Response {
-    let (mut session, folder) = match session(&shared, &name).await {
+    let (mut connection, folder) = match connection(&shared, &name).await {
         Ok(opened) => opened,
         Err(refused) => return refused.into_response(),
     };
     let path = query.path.filter(|p| !p.is_empty()).unwrap_or(folder);
-    match session.list_dir(&path).await {
+    match connection.list_dir(&path).await {
         Ok(entries) => {
             let entries: Vec<serde_json::Value> = entries
                 .into_iter()
@@ -782,13 +783,13 @@ async fn read_file<B: Backend>(
     let Some(path) = query.path.filter(|p| !p.is_empty()) else {
         return error(StatusCode::BAD_REQUEST, "the query names no path");
     };
-    let (mut session, _) = match session(&shared, &name).await {
+    let (mut connection, _) = match connection(&shared, &name).await {
         Ok(opened) => opened,
         Err(refused) => return refused.into_response(),
     };
     // The file is read up to the limit, and no further: a link to a large file, or a device
     // without end, costs no more than the limit.
-    match session.read_file_up_to(&path, MAX_FILE).await {
+    match connection.read_file_up_to(&path, MAX_FILE).await {
         Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,
             format!("{path} is larger than {MAX_FILE} bytes, which the API sends at most"),
@@ -883,8 +884,11 @@ impl IntoResponse for Refusal {
     }
 }
 
-/// A session with the Brood Server of the running Workspace `name`, and its folder.
-async fn session<B: Backend>(shared: &Shared<B>, name: &str) -> Result<(Session, String), Refusal> {
+/// A connection with the Brood Server of the running Workspace `name`, and its folder.
+async fn connection<B: Backend>(
+    shared: &Shared<B>,
+    name: &str,
+) -> Result<(Connection, String), Refusal> {
     let container = running(shared, name).await?;
     let bad = |e: &dyn std::fmt::Display| Refusal(StatusCode::BAD_GATEWAY, e.to_string());
     let folder = shared
@@ -896,8 +900,8 @@ async fn session<B: Backend>(shared: &Shared<B>, name: &str) -> Result<(Session,
     let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
         .await
         .map_err(|e| bad(&e))?;
-    let session = Session::connect(tunnel).await.map_err(|e| bad(&e))?;
-    Ok((session, folder))
+    let connection = Connection::connect(tunnel).await.map_err(|e| bad(&e))?;
+    Ok((connection, folder))
 }
 
 async fn run_terminal<B: Backend>(
@@ -912,15 +916,17 @@ async fn run_terminal<B: Backend>(
         let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
             .await
             .map_err(|e| e.to_string())?;
-        let mut session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
-        let terminal = session
+        let mut connection = Connection::connect(tunnel)
+            .await
+            .map_err(|e| e.to_string())?;
+        let terminal = connection
             .terminal_running(TERM, size, &command, &cwd)
             .await
             .map_err(|e| e.to_string())?;
-        Ok::<_, String>((session, terminal))
+        Ok::<_, String>((connection, terminal))
     }
     .await;
-    // The session holds the connection to the Brood Server while the terminal runs.
+    // The connection holds the tunnel to the Brood Server while the terminal runs.
     let (_session, mut terminal) = match opened {
         Ok(opened) => opened,
         Err(e) => {
@@ -977,6 +983,13 @@ async fn run_terminal<B: Backend>(
                         "exit": { "code": status.code, "signal": status.signal }
                     });
                     let _ = socket.send(Message::Text(exit.to_string().into())).await;
+                    break;
+                }
+                // Another client attached to the Session, which runs on there
+                // (API-sessions-outlive-their-client §3).
+                Ok(Some(Event::TakenOver)) => {
+                    let notice = serde_json::json!({ "taken_over": true });
+                    let _ = socket.send(Message::Text(notice.to_string().into())).await;
                     break;
                 }
                 Ok(None) | Err(_) => break,

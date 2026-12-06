@@ -6,6 +6,7 @@
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
 //! BROOD_MISMATCH_SERVER_DIR.
 //! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-outlives-its-tunnel SEC-brood-places-its-server
+//! Verifies: API-sessions-outlive-their-client G-14 G-15
 //! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 
 use std::io::Write;
@@ -21,7 +22,7 @@ use bollard::query_parameters::{
     RemoveImageOptionsBuilder,
 };
 use brood_client::{
-    ClientError, EntryKind, Event, ExitStatus, ProcessEvent, Session, Size, Terminal,
+    ClientError, Connection, EntryKind, Event, ExitStatus, ProcessEvent, Size, Terminal,
 };
 use brood_core::{DockerBackend, open_tunnel, target_for};
 use futures_util::StreamExt;
@@ -363,9 +364,9 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_its_socke
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
-    let mut session = Session::connect(tunnel).await.expect("handshake");
+    let mut connection = Connection::connect(tunnel).await.expect("handshake");
     for sequence in 0..1_000 {
-        assert_eq!(session.ping(sequence).await.expect("ping"), sequence);
+        assert_eq!(connection.ping(sequence).await.expect("ping"), sequence);
     }
 
     // While the server runs, no TCP socket in the container listens, a line in state 0A, and one
@@ -435,7 +436,7 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_its_socke
         assert!(!environ.contains(variable), "{variable} in: {environ}");
     }
     assert_eq!(
-        session.ping(1_000).await.expect("ping after the check"),
+        connection.ping(1_000).await.expect("ping after the check"),
         1_000
     );
 }
@@ -502,18 +503,18 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
     let tunnel = open_tunnel(&backend, &container.id, std::path::Path::new(&server_dir))
         .await
         .expect("a tunnel into the scratch container");
-    let mut session = Session::connect(tunnel)
+    let mut connection = Connection::connect(tunnel)
         .await
         .expect("handshake in scratch");
     assert_eq!(
-        session.hello().os,
+        connection.hello().os,
         format!("Linux ({})", std::env::consts::ARCH)
     );
-    assert_eq!(session.ping(3).await.expect("ping"), 3);
+    assert_eq!(connection.ping(3).await.expect("ping"), 3);
 }
 
-/// Reads the terminal until its output so far contains `needle`.
-async fn read_until(terminal: &mut Terminal, needle: &str) {
+/// Reads the terminal until its output so far contains `needle`, and returns that output.
+async fn read_until(terminal: &mut Terminal, needle: &str) -> String {
     let mut seen = String::new();
     let read = async {
         while !seen.contains(needle) {
@@ -529,6 +530,89 @@ async fn read_until(terminal: &mut Terminal, needle: &str) {
     {
         panic!("no {needle:?} within 20 s; the terminal showed {seen:?}");
     }
+    seen
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(DEV_CONTAINER_IMAGE, "attach").await;
+    let backend = DockerBackend::connect().expect("engine");
+    let server_dir = std::path::PathBuf::from(env_dir("BROOD_SERVER_DIR"));
+    let size = Size { rows: 24, cols: 80 };
+    let tunnel = open_tunnel(&backend, &container.id, &server_dir)
+        .await
+        .expect("tunnel");
+    let mut connection = Connection::connect(tunnel).await.expect("handshake");
+    let mut terminal = connection.terminal("", size).await.expect("terminal");
+    let id = terminal.id();
+    terminal.keys().write(b"echo \"pid=[$$]\"\n").await.unwrap();
+    let seen = read_until(&mut terminal, "]\r\n").await;
+    let pid = seen
+        .split("pid=[")
+        .filter_map(|rest| rest.split(']').next()?.parse::<u32>().ok())
+        .next()
+        .unwrap_or_else(|| panic!("no pid in {seen:?}"));
+    // A job that prints while no client is attached.
+    terminal
+        .keys()
+        .write(b"(sleep 1; echo whi''le-away) &\n")
+        .await
+        .unwrap();
+    // The keys reach the shell before the detach: dropping the call drops what it has not sent.
+    read_until(&mut terminal, "le-away) &").await;
+    drop(terminal);
+    drop(connection);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    // `brood sessions` lists the shell, not attached (G-15).
+    let (ok, listed, stderr, _) = brood(&["sessions", &container.id], &env_dir("BROOD_SERVER_DIR"));
+    assert!(ok, "brood sessions failed: {stderr}");
+    let row = listed
+        .lines()
+        .find(|l| l.trim_start().starts_with(&format!("{id} ")))
+        .unwrap_or_else(|| panic!("no Session {id} in:\n{listed}"));
+    assert!(row.contains("terminal") && row.contains("running"), "{row}");
+    assert!(row.contains(" no "), "{row}");
+
+    // The same shell, with what it printed meanwhile (G-14, G-15).
+    let tunnel = open_tunnel(&backend, &container.id, &server_dir)
+        .await
+        .expect("tunnel");
+    let mut connection = Connection::connect(tunnel).await.expect("handshake");
+    let mut terminal = connection.attach(id, size).await.expect("attach");
+    read_until(&mut terminal, "while-away").await;
+    terminal
+        .keys()
+        .write(b"echo \"again=[$$]\"\n")
+        .await
+        .unwrap();
+    read_until(&mut terminal, &format!("again=[{pid}]")).await;
+
+    // A restart names the Session and ends it with the server (API-server-outlives-its-tunnel §9).
+    drop(terminal);
+    let (ok, stdout, stderr, _) = brood(
+        &["restart-server", &container.id],
+        &env_dir("BROOD_SERVER_DIR"),
+    );
+    assert!(ok, "brood restart-server failed: {stderr}");
+    assert!(
+        stdout.contains(&format!("ending Session {id} (terminal)")),
+        "{stdout}"
+    );
+    // A shell that ended stays a zombie under a PID 1 that reaps nothing, such as `sleep`. It may
+    // still be handling its SIGHUP for a moment.
+    let check = format!("grep -q '^State:.*[^Z] ' /proc/{pid}/status 2>/dev/null && echo alive");
+    let mut alive = String::new();
+    for _ in 0..50 {
+        alive = container.run(&["sh", "-c", &check]).await;
+        if alive.trim().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert_eq!(alive.trim(), "", "the shell {pid} outlived the restart");
 }
 
 #[tokio::test]
@@ -541,8 +625,8 @@ async fn the_terminal_service_runs_the_users_shell_and_follows_a_resize() {
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
-    let mut session = Session::connect(tunnel).await.expect("handshake");
-    let mut terminal = session
+    let mut connection = Connection::connect(tunnel).await.expect("handshake");
+    let mut terminal = connection
         .terminal("xterm-brood", Size { rows: 24, cols: 80 })
         .await
         .expect("terminal");
@@ -568,6 +652,7 @@ async fn the_terminal_service_runs_the_users_shell_and_follows_a_resize() {
                 assert_eq!(status.as_shell_status(), 4);
                 break;
             }
+            Some(Event::TakenOver) => panic!("another client took the terminal over"),
             None => panic!("the terminal ended without an exit"),
         }
     }
@@ -733,21 +818,21 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
-    let mut session = Session::connect(tunnel).await.expect("handshake");
+    let mut connection = Connection::connect(tunnel).await.expect("handshake");
 
     // A file written and read back, and listed in its directory; the container sees it too.
-    session
+    connection
         .write_file("/tmp/brood/note.txt", b"from the client\n", 0, true)
         .await
         .expect("write");
     assert_eq!(
-        session
+        connection
             .read_file("/tmp/brood/note.txt")
             .await
             .expect("read"),
         b"from the client\n"
     );
-    let entries = session.list_dir("/tmp/brood").await.expect("list");
+    let entries = connection.list_dir("/tmp/brood").await.expect("list");
     assert_eq!(entries.len(), 1);
     assert_eq!(
         (entries[0].name.as_str(), entries[0].kind, entries[0].mode),
@@ -759,7 +844,7 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
     );
 
     // A path that climbs above the root is refused, not read on the host.
-    match session.read_file("/../../etc/hostname").await {
+    match connection.read_file("/../../etc/hostname").await {
         Err(error @ ClientError::Call(_)) => {
             assert!(error.to_string().contains("holds '..'"), "{error}")
         }
@@ -771,7 +856,7 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let mut process = session.run(&argv, &[], "").await.expect("run");
+    let mut process = connection.run(&argv, &[], "").await.expect("run");
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = loop {
         match process.next().await.expect("output") {
@@ -789,7 +874,7 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
 
     // A stopped command ends, and its status comes back.
     let argv: Vec<String> = ["sleep", "300"].iter().map(|s| s.to_string()).collect();
-    let mut process = session.run(&argv, &[], "").await.expect("run sleep");
+    let mut process = connection.run(&argv, &[], "").await.expect("run sleep");
     process.control().signal(15).await.expect("signal");
     let status = tokio::time::timeout(Duration::from_secs(10), async {
         loop {

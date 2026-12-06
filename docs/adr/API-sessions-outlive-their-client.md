@@ -1,6 +1,6 @@
 # API-sessions-outlive-their-client: Every terminal and process is a Session of the Brood Server, which one client at a time attaches to and detaches from
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-06
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood shell`, `brood exec`, `brood claude`, `brood sessions`, and `brood attach`, and every UI

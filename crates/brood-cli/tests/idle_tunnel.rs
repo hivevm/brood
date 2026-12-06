@@ -9,7 +9,7 @@ use std::time::Duration;
 use bollard::Docker;
 use bollard::models::ContainerCreateBody;
 use bollard::query_parameters::RemoveContainerOptionsBuilder;
-use brood_client::Session;
+use brood_client::Connection;
 use brood_core::{DockerBackend, open_tunnel};
 
 /// A plain image without NUC or Dev Container metadata.
@@ -74,16 +74,19 @@ async fn idle_tunnel_carries_a_ping_after_ten_minutes() {
     let tunnel = open_tunnel(&backend, &container.id, server_dir.as_ref())
         .await
         .expect("tunnel");
-    let mut session = Session::connect(tunnel).await.expect("handshake");
+    let mut connection = Connection::connect(tunnel).await.expect("handshake");
     assert_eq!(
-        session.ping(0).await.expect("ping before the idle period"),
+        connection
+            .ping(0)
+            .await
+            .expect("ping before the idle period"),
         0
     );
 
     tokio::time::sleep(idle).await;
 
-    // The same session, so the same tunnel: no reconnect stands between the two calls.
-    let answer = tokio::time::timeout(Duration::from_secs(10), session.ping(1)).await;
+    // The same connection, so the same tunnel: no reconnect stands between the two calls.
+    let answer = tokio::time::timeout(Duration::from_secs(10), connection.ping(1)).await;
     match answer {
         Ok(Ok(sequence)) => assert_eq!(sequence, 1),
         Ok(Err(e)) => panic!("the ping after {} s idle failed: {e}", idle.as_secs()),

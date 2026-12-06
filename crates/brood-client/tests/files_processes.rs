@@ -6,14 +6,14 @@
 
 use std::time::Duration;
 
-use brood_client::{ClientError, EntryKind, ExitStatus, Process, ProcessEvent, Session};
+use brood_client::{ClientError, Connection, EntryKind, ExitStatus, Process, ProcessEvent};
 use brood_server::{BroodService, Identity, serve};
 
-async fn session() -> Session {
+async fn connection() -> Connection {
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     tokio::spawn(serve(server_end, service));
-    Session::connect(client_end).await.expect("handshake")
+    Connection::connect(client_end).await.expect("handshake")
 }
 
 /// A fresh directory for one test, as an absolute path without `..`.
@@ -56,48 +56,51 @@ fn code(error: ClientError) -> tonic::Code {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_written_file_reads_back_and_its_directory_lists_it() {
     let dir = scratch("write");
-    let mut session = session().await;
+    let mut connection = connection().await;
     // Larger than one chunk, so the content crosses several messages each way.
     let content: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
     let path = format!("{dir}/sub/data.bin");
-    let written = session
+    let written = connection
         .write_file(&path, &content, 0o600, true)
         .await
         .expect("write");
     assert_eq!(written, content.len() as u64);
-    assert_eq!(session.read_file(&path).await.expect("read"), content);
+    assert_eq!(connection.read_file(&path).await.expect("read"), content);
 
-    let entries = session.list_dir(&format!("{dir}/sub")).await.expect("list");
+    let entries = connection
+        .list_dir(&format!("{dir}/sub"))
+        .await
+        .expect("list");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "data.bin");
     assert_eq!(entries[0].kind, EntryKind::File);
     assert_eq!(entries[0].size, content.len() as u64);
     assert_eq!(entries[0].mode, 0o600);
-    let parent = session.list_dir(&dir).await.expect("list the parent");
+    let parent = connection.list_dir(&dir).await.expect("list the parent");
     assert_eq!(parent[0].kind, EntryKind::Directory);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_path_outside_the_root_or_relative_is_refused_not_read() {
-    let mut session = session().await;
+    let mut connection = connection().await;
     for path in [
         "/../../etc/hostname",
         "/tmp/../etc/hostname",
         "etc/hostname",
     ] {
-        let error = session.read_file(path).await.unwrap_err();
+        let error = connection.read_file(path).await.unwrap_err();
         assert_eq!(code(error), tonic::Code::InvalidArgument, "{path}");
     }
-    let missing = session.read_file("/no/such/file").await.unwrap_err();
+    let missing = connection.read_file("/no/such/file").await.unwrap_err();
     assert_eq!(code(missing), tonic::Code::NotFound);
-    let directory = session.read_file("/").await.unwrap_err();
+    let directory = connection.read_file("/").await.unwrap_err();
     assert_eq!(code(directory), tonic::Code::FailedPrecondition);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_reports_both_streams_and_its_exit_status() {
-    let mut session = session().await;
-    let mut process = session
+    let mut connection = connection().await;
+    let mut process = connection
         .run(
             &argv(&["sh", "-c", "echo out; echo err >&2; exit 3"]),
             &[],
@@ -114,9 +117,9 @@ async fn a_command_reports_both_streams_and_its_exit_status() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_reads_its_input_and_runs_with_env_and_cwd() {
     let dir = scratch("cwd");
-    let mut session = session().await;
+    let mut connection = connection().await;
     let env = [("BROOD_X".to_string(), "x".to_string())];
-    let mut process = session
+    let mut process = connection
         .run(
             &argv(&["sh", "-c", "read line; echo \"$line $BROOD_X $(pwd)\""]),
             &env,
@@ -134,8 +137,8 @@ async fn a_command_reads_its_input_and_runs_with_env_and_cwd() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stopped_command_ends_and_reports_its_signal() {
-    let mut session = session().await;
-    let mut process = session
+    let mut connection = connection().await;
+    let mut process = connection
         .run(&argv(&["sh", "-c", "echo started; exec sleep 30"]), &[], "")
         .await
         .expect("run");
@@ -156,8 +159,8 @@ async fn a_stopped_command_ends_and_reports_its_signal() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unknown_program_is_refused() {
-    let mut session = session().await;
-    let error = match session
+    let mut connection = connection().await;
+    let error = match connection
         .run(&argv(&["brood-no-such-program"]), &[], "")
         .await
     {
@@ -171,10 +174,10 @@ async fn an_unknown_program_is_refused() {
 async fn a_link_lists_as_a_link_and_a_missing_parent_is_not_made_unasked() {
     let dir = scratch("link");
     std::os::unix::fs::symlink("/etc", format!("{dir}/to-etc")).unwrap();
-    let mut session = session().await;
-    let entries = session.list_dir(&dir).await.expect("list");
+    let mut connection = connection().await;
+    let entries = connection.list_dir(&dir).await.expect("list");
     assert_eq!(entries[0].kind, EntryKind::Symlink);
-    let error = session
+    let error = connection
         .write_file(&format!("{dir}/no/such/file"), b"x", 0, false)
         .await
         .unwrap_err();
@@ -183,8 +186,8 @@ async fn a_link_lists_as_a_link_and_a_missing_parent_is_not_made_unasked() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_through_the_login_shell_keeps_its_arguments() {
-    let mut session = session().await;
-    let mut process = session
+    let mut connection = connection().await;
+    let mut process = connection
         .run_in_login_shell(&argv(&["printf", "[%s]", "a b", "$HOME", "'c'"]), &[], "")
         .await
         .expect("run");
@@ -192,7 +195,7 @@ async fn a_command_through_the_login_shell_keeps_its_arguments() {
     assert_eq!(out, "[a b][$HOME]['c']");
     assert_eq!(status.code, 0);
 
-    let mut missing = session
+    let mut missing = connection
         .run_in_login_shell(&argv(&["brood-no-such-program"]), &[], "")
         .await
         .expect("run");

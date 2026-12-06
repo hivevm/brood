@@ -235,8 +235,11 @@ Once open:
 | server → client | binary | Bytes the terminal printed. |
 | server → client | text `{"exit":{"code":0,"signal":0}}` | The shell, or Claude Code, ended with its exit code or the signal that ended it; the server then closes. |
 | server → client | text `{"error":"…"}` | The terminal could not open; the server then closes. |
+| server → client | text `{"taken_over":true}` | Another client attached to the Session, which runs on there; the server then closes. |
 
-Closing the socket hangs up the shell, as closing a terminal window does.
+The terminal is a Session of the Brood Server. Closing the socket detaches from it, and the shell
+runs on until it ends
+([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)).
 
 ## The web UI
 

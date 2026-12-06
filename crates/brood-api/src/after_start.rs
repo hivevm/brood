@@ -4,17 +4,17 @@
 
 use std::path::Path;
 
-use brood_client::Session;
+use brood_client::Connection;
 use brood_client::claude::{self, ClaudeState};
 use brood_core::workspace::{self, Phase, Up};
 use brood_core::{Backend, open_tunnel};
 
 use crate::lifecycle;
 
-/// A Workspace ready for its user: its open session, and what became of Claude Code, `None`
+/// A Workspace ready for its user: its open connection, and what became of Claude Code, `None`
 /// where the caller skipped it.
 pub struct Ready {
-    pub session: Session,
+    pub connection: Connection,
     pub claude: Option<ClaudeState>,
 }
 
@@ -35,22 +35,24 @@ pub async fn run<B: Backend>(
     let tunnel = open_tunnel(backend, &up.container, server_dir)
         .await
         .map_err(|e| e.to_string())?;
-    let mut session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
+    let mut connection = Connection::connect(tunnel)
+        .await
+        .map_err(|e| e.to_string())?;
     let claude = if with_claude {
         Some(
-            session
+            connection
                 .ensure_claude(claude::INSTALLER, || notice("installing-claude"))
                 .await,
         )
     } else {
         None
     };
-    lifecycle::run(&mut session, &up.create_commands, &up.folder, progress).await?;
+    lifecycle::run(&mut connection, &up.create_commands, &up.folder, progress).await?;
     if !up.create_commands.is_empty() {
         workspace::mark_created(backend, &up.container)
             .await
             .map_err(|e| e.to_string())?;
     }
-    lifecycle::run(&mut session, &up.start_commands, &up.folder, progress).await?;
-    Ok(Ready { session, claude })
+    lifecycle::run(&mut connection, &up.start_commands, &up.folder, progress).await?;
+    Ok(Ready { connection, claude })
 }

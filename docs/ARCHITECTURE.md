@@ -76,9 +76,9 @@ The seven crates and the edges allowed between them are
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). It speaks no gRPC.
-- **brood-client** — `Session`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
+- **brood-client** — `Connection`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
-  `Session::terminal`. Its module `forward` opens a Workspace's host ports, a result per port,
+  `Connection::terminal`. Its module `forward` opens a Workspace's host ports, a result per port,
   and holds them until the tunnel's ping fails, carrying each connection as a call `Connect`.
   `brood forward` and `brood serve` both hold forwards through it. It knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
@@ -87,12 +87,12 @@ The seven crates and the edges allowed between them are
   alone ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints
   are in [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the
   API's start and for `brood up` alike: it places the server, installs Claude Code, and runs the
-  lifecycle commands through a `Session`
+  lifecycle commands through a `Connection`
   ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)).
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its tests hold the
   structural test of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
-  `BroodService` in `brood-server`, to `Session::ping` in `brood-client`, and `brood ping` in
+  `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
   `brood-cli`. A new call takes the same four steps.
 - **The test pattern** — `crates/brood-client/tests/handshake.rs`: the client and the server's
   service in one process, joined by `tokio::io::duplex` in place of the Exec Tunnel. What
@@ -140,25 +140,38 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 
 `brood restart-server [<name>]` names the running server and its Sessions, places the binary as
 above, and runs `brood-server stop` as the remote user. It sends `SIGTERM` to the process
-`server.pid` names, once its command line shows a `brood-server serve`, and `SIGKILL` where the
+`server.pid` names, once its command line shows a `brood-server serve`, after `SIGHUP` to the
+process group of each of its children, the Sessions. It sends `SIGKILL` where the
 lock is still held after five seconds. A server that does not answer is restarted all the same.
 The next tunnel starts the server of this `brood`.
 
-`brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way:
+`brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way.
+The terminal is a Session, which the module `sessions` of `brood-server` holds in a table that
+every connection shares
+([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)):
 
 1. The client sends `open` with its `$TERM` and size. The server opens a pseudo-terminal of that
    size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`. The shell leads
    a new session whose controlling terminal it is. The server opens the terminal with
    `O_NOCTTY`, since under runc the server leads a session of its own.
-2. A thread forwards the terminal's output; another writes what the client sends. A resize sets
-   the pseudo-terminal's size, and the kernel signals the shell.
+   It holds the shell as a Session with the next id, and answers with that id first.
+2. A thread reads the terminal's output, keeps its last 1 MiB, and forwards it to the client
+   attached; another writes what that client sends. A resize sets the pseudo-terminal's size,
+   and the kernel signals the shell.
 3. `brood` puts the local terminal in raw mode where it is one, and sends a resize on `SIGWINCH`.
+   It reads Ctrl-P Ctrl-Q as a detach, and detaches on `SIGTERM` and `SIGHUP` too.
 4. When the shell ends, the server waits up to 250 ms for its last output and sends its exit
    status last; `brood` exits with it. A background job that still holds the terminal does not
-   delay it.
-5. When the client drops the call, or the connection ends, the server sends `SIGHUP` to the
-   shell's process group, as a closed terminal window does.
-6. An `open` with a command makes the login shell run it in place of an interactive session,
+   delay it. Where no client is attached, the Session keeps the status until the next attach
+   receives it, and is gone then.
+5. When the client drops the call, or the connection ends, the client is detached. The server
+   sends the shell no signal.
+6. `brood attach <id>` sends `attach` with the id and its size in place of `open`. The server
+   sends the id, the kept output, and then the output as it comes. It sets the size and sends
+   `SIGWINCH` to the terminal's foreground process group, so that a full-screen program redraws.
+   A client that was attached is sent `taken_over` and detached first. `brood sessions` calls
+   `ListSessions`.
+7. An `open` with a command makes the login shell run it in place of an interactive session,
    by `-c 'exec "$0" "$@"'`, in the working directory the client names. `brood claude` opens
    Claude Code so, in the Workspace's folder, which the engine reports as the container's
    working directory.

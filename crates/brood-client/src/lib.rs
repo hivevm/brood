@@ -18,9 +18,9 @@ use brood_proto::v1::terminal_input::Input;
 use brood_proto::v1::terminal_output::Output;
 use brood_proto::v1::write_file_input::Input as WriteIn;
 use brood_proto::v1::{
-    HelloReply, HelloRequest, ListDirRequest, PingRequest, ProcessInput, ProcessOutput,
-    ProcessStart, ReadFileRequest, TerminalInput, TerminalOpen, TerminalOutput, TerminalSize,
-    WriteFileInput, WriteFileOpen,
+    HelloReply, HelloRequest, ListDirRequest, ListSessionsRequest, PingRequest, ProcessInput,
+    ProcessOutput, ProcessStart, ReadFileRequest, TerminalAttach, TerminalInput, TerminalOpen,
+    TerminalOutput, TerminalSize, WriteFileInput, WriteFileOpen,
 };
 use hyper::body::Incoming;
 use hyper::client::conn::http2::SendRequest;
@@ -32,12 +32,12 @@ use tokio::sync::mpsc;
 pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A connection to a Brood Server whose Handshake succeeded.
-pub struct Session {
+pub struct Connection {
     client: BroodClient<Http2>,
     hello: HelloReply,
 }
 
-/// Why a session could not be opened or a call failed.
+/// Why a connection could not be opened or a call failed.
 #[derive(Debug)]
 pub enum ClientError {
     /// The HTTP/2 connection over the Exec Tunnel failed.
@@ -80,8 +80,8 @@ impl fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
-impl Session {
-    /// Opens a session over `io` and runs the Handshake. On a protocol mismatch it closes the
+impl Connection {
+    /// Opens a connection over `io` and runs the Handshake. On a protocol mismatch it closes the
     /// tunnel before any other call and returns `ClientError::ProtocolMismatch`.
     pub async fn connect<IO>(io: IO) -> Result<Self, ClientError>
     where
@@ -115,8 +115,8 @@ impl Session {
 
     /// A second handle on the same connection, for a call that runs beside the others, such as a
     /// forwarded connection.
-    pub fn clone_handle(&self) -> Session {
-        Session {
+    pub fn clone_handle(&self) -> Connection {
+        Connection {
             client: self.client.clone(),
             hello: self.hello.clone(),
         }
@@ -144,8 +144,8 @@ impl Session {
         self.terminal_running(term, size, &[], "").await
     }
 
-    /// Opens a terminal as [`Session::terminal`] does, in which the login shell runs `command`
-    /// in `cwd` instead of an interactive session. An empty `command` is the interactive shell,
+    /// Opens a terminal as [`Connection::terminal`] does, in which the login shell runs `command`
+    /// in `cwd` instead of an interactive shell. An empty `command` is the interactive shell,
     /// an empty `cwd` the user's home. A program the shell does not find ends with status 127.
     pub async fn terminal_running(
         &mut self,
@@ -161,19 +161,71 @@ impl Session {
             command: command.to_vec(),
             cwd: cwd.to_string(),
         });
+        self.terminal_call(input, typed, open).await
+    }
+
+    /// Attaches to the Session `id` with the local terminal's `size`: its kept output comes
+    /// first, then its output as it comes (API-sessions-outlive-their-client §3, §4).
+    pub async fn attach(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
+        let (input, typed) = mpsc::channel(64);
+        let attach = Input::Attach(TerminalAttach {
+            session: id,
+            size: Some(size.into()),
+        });
+        self.terminal_call(input, typed, attach).await
+    }
+
+    /// Starts the call `Terminal` with `first`, and reads the Session's id the server answers.
+    async fn terminal_call(
+        &mut self,
+        input: mpsc::Sender<TerminalInput>,
+        typed: mpsc::Receiver<TerminalInput>,
+        first: Input,
+    ) -> Result<Terminal, ClientError> {
         let keys = Keys(input);
-        keys.send(open).await?;
-        let output = self
+        keys.send(first).await?;
+        let mut output = self
             .client
             .terminal(tokio_stream::wrappers::ReceiverStream::new(typed))
             .await
             .map_err(ClientError::Call)?
             .into_inner();
-        Ok(Terminal { keys, output })
+        let id = match output.message().await.map_err(ClientError::Call)? {
+            Some(TerminalOutput {
+                output: Some(Output::Session(id)),
+            }) => id,
+            _ => return Err(ClientError::Closed),
+        };
+        Ok(Terminal { id, keys, output })
+    }
+
+    /// The Sessions of the server, by id.
+    pub async fn sessions(&mut self) -> Result<Vec<SessionInfo>, ClientError> {
+        let reply = self
+            .client
+            .list_sessions(ListSessionsRequest {})
+            .await
+            .map_err(ClientError::Call)?;
+        Ok(reply
+            .into_inner()
+            .sessions
+            .into_iter()
+            .map(|info| SessionInfo {
+                id: info.id,
+                kind: info.kind,
+                command: info.command,
+                started: info.started,
+                attached: info.attached,
+                exit: info.exit.map(|exit| ExitStatus {
+                    code: exit.code,
+                    signal: exit.signal,
+                }),
+            })
+            .collect())
     }
 }
 
-impl Session {
+impl Connection {
     /// The content of the file at `path`, an absolute path in the container.
     pub async fn read_file(&mut self, path: &str) -> Result<Vec<u8>, ClientError> {
         let mut chunks = self
@@ -283,7 +335,7 @@ impl Session {
         self.start(argv, env, cwd, false).await
     }
 
-    /// Starts `argv` as [`Session::run`] does, through the user's login shell, so that it is
+    /// Starts `argv` as [`Connection::run`] does, through the user's login shell, so that it is
     /// looked up in the PATH a login sets. A program the shell does not find ends with status
     /// 127 instead of a refused call.
     pub async fn run_in_login_shell(
@@ -431,10 +483,27 @@ impl From<Size> for TerminalSize {
     }
 }
 
-/// An open terminal: its input, which may be cloned and sent from several tasks, and its output.
+/// A terminal Session the client is attached to: its id, its input, which may be cloned and
+/// sent from several tasks, and its output. Dropping it detaches.
 pub struct Terminal {
+    id: u64,
     keys: Keys,
     output: tonic::Streaming<TerminalOutput>,
+}
+
+/// A Session as the server lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionInfo {
+    pub id: u64,
+    /// `terminal` or `process`.
+    pub kind: String,
+    /// The command; empty for the login shell.
+    pub command: Vec<String>,
+    /// Seconds since the Unix epoch.
+    pub started: u64,
+    pub attached: bool,
+    /// How the process ended, once it did.
+    pub exit: Option<ExitStatus>,
 }
 
 /// The sending side of a terminal.
@@ -448,6 +517,8 @@ pub enum Event {
     Output(Vec<u8>),
     /// The shell ended; the last event of a terminal.
     Exit(ExitStatus),
+    /// Another client attached to the Session; the last event of this attach.
+    TakenOver,
 }
 
 /// How a shell ended.
@@ -490,6 +561,11 @@ impl Keys {
 }
 
 impl Terminal {
+    /// The id of the Session.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
     /// The input of the terminal.
     pub fn keys(&self) -> Keys {
         self.keys.clone()
@@ -509,7 +585,8 @@ impl Terminal {
                         signal: exit.signal,
                     })));
                 }
-                None => continue,
+                Some(Output::TakenOver(_)) => return Ok(Some(Event::TakenOver)),
+                Some(Output::Session(_)) | None => continue,
             }
         }
     }

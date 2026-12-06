@@ -587,7 +587,7 @@ async fn an_engine_that_fails_is_a_bad_gateway_not_a_missing_workspace() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn closing_the_terminal_hangs_up_its_shell() {
+async fn closing_the_terminal_detaches_and_its_shell_runs_on() {
     let served = Served::start(Fake::with(TWO)).await;
     let mut socket = served
         .socket("/api/v1/workspaces/alpha/terminal")
@@ -605,14 +605,16 @@ async fn closing_the_terminal_hangs_up_its_shell() {
         .next()
         .unwrap_or_else(|| panic!("no pid in {seen:?}"));
     socket.close(None).await.unwrap();
-    let gone = async {
-        while std::path::Path::new(&format!("/proc/{pid}")).exists() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(5), gone)
-        .await
-        .unwrap_or_else(|_| panic!("the shell {pid} still runs after the socket closed"));
+    // A closed view detaches; the Session runs on (API-sessions-outlive-their-client §9).
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+    assert!(
+        !stat.is_empty() && !stat.contains(") Z "),
+        "the shell {pid} ended after the socket closed"
+    );
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
 }
 
 #[tokio::test(flavor = "multi_thread")]
