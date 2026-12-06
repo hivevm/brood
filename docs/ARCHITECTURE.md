@@ -6,7 +6,7 @@
 > is updated in the same change as the structure it describes
 > ([NUC-documents-are-fixed](adr/NUC-documents-are-fixed.md)).
 >
-> **Last design revision:** 2026-11-13, due after 50 changes. The revision that took the count
+> **Last design revision:** 2026-12-06, due after 50 changes. The revision that took the count
 > moves the date; the number is this project's to set; a sensor counts the changes outside
 > `docs/` since the commit that set the date and says when the next is due
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
@@ -29,6 +29,13 @@ than anywhere else, and none beats one that has stopped being true.
 and speaks only through the standard streams of the exec that started it
 ([API-grpc-over-exec-tunnel](adr/API-grpc-over-exec-tunnel.md)). The trust boundary between them
 is the specification's *Threats*.
+
+Three more crossings sit beside the diagram. `brood serve` offers the local API on the host's
+loopback, where a browser or another UI drives Brood
+([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). The engine pulls images
+from their registries, and short-lived helper containers fetch Features from a registry and clone
+Git URLs from their remotes. In a Workspace without Claude Code, Anthropic's installer downloads
+it.
 
 ## Building blocks
 
@@ -155,8 +162,9 @@ The files and processes services ride the same tunnel (G-7):
 3. For a new Workspace it pulls the image where the engine lacks it, and installs the
    Definition's Features into a derived image through the module `features`
    ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)). For a
-   host folder under a rootful engine on Linux, the remote user first takes the host user's IDs
-   there, by the script of the module `ids`
+   host folder on Linux, under a rootful engine or rootless Podman, the remote user first takes
+   the host user's IDs there, by the script of the module `ids`; under rootless Podman the
+   Workspace then runs in the user namespace `keep-id`
    ([ARC-host-ids-under-every-engine](adr/ARC-host-ids-under-every-engine.md)). Before it
    creates or starts the container, it runs `initializeCommand` on the host, for a Git URL only on
    request ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). It
@@ -186,8 +194,8 @@ The files and processes services ride the same tunnel (G-7):
 4. The Workspace mounts the volume with the subpath `<name>`. After the first start of a fresh
    clone, an exec as root gives the clone to the remote user.
 
-With `--into <folder>` the helper mounts that host folder and runs as the host's user. The clone
-then starts as a local folder.
+With `--into <folder>` the helper mounts that host folder and runs as the host's user, or as root
+under a rootless engine, whose root is the host's user. The clone then starts as a local folder.
 
 `brood serve`:
 

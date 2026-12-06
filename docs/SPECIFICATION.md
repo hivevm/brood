@@ -11,8 +11,8 @@
 Teams that build software with coding agents work in Dev Containers, one per repository, as
 [NUC](https://github.com/hivevm/nuc) prescribes. To work several tickets at once, one agent per
 ticket and each in isolation, a team member opens one VS Code window per container, clones a
-repository or creates a worktree by hand, and attaches to each container to start a terminal, a
-Claude Code session, or the `nuc` checks. Nothing starts, lists, switches between, and drives these
+repository or creates a worktree by hand, and attaches to each container to start a terminal or a
+Claude Code session. Nothing starts, lists, switches between, and drives these
 containers from one place:
 
 - the `devcontainer` CLI starts a container and stops there;
@@ -34,9 +34,9 @@ it, from one CLI and UI.
 
 ## Vision
 
-A team member, or a dispatching agent, opens Brood, sees the container of every ticket, and moves
-between them as easily as between tabs: a terminal, the files, the running agent, and the state of
-its `nuc` checks. Starting work on a ticket is one command.
+A team member, or a dispatching agent, opens Brood, sees every Workspace, and moves between them as
+easily as between tabs: a terminal, the files, and the running agent. Starting a Workspace is one
+command.
 
 The same model runs on a laptop with Docker or Podman, on a remote host, and later on Kubernetes,
 without changing how a team works.
@@ -76,10 +76,6 @@ Only a normalization renumbers them
    or stop a process, the server shall do so in its Workspace and report the result.
 8. **G-8** — When a user starts Claude Code in a Workspace, the system shall run it interactively
    in a terminal or headless with a prompt, and report the headless result.
-9. **G-9** — When a user names a ticket of a NUC project, the system shall start a Ticket
-   Workspace for it at `/workspaces/<repo>--<ticket>` on the ticket's branch.
-10. **G-10** — When a user asks for the checks of a Ticket Workspace, the system shall run `nuc`
-    there and report the result of each check.
 11. **G-11** — When the source is a Dev Container without NUC, the system shall provide G-1 to G-8
     all the same.
 12. **G-12** — When a user opens the UI, it shall show every Workspace and let the user switch
