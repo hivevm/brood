@@ -19,7 +19,7 @@
 - [ ] Given a running daemon, `brood daemon status` lists each Workspace's forwards, and
   `brood daemon stop` ends it and closes them.
 - [ ] Given a Workspace that stops, then the daemon closes its host ports.
-- [ ] Given the maintainer's acceptance, ARC-host-daemon-holds-forwards is accepted.
+- [ ] ARC-host-daemon-holds-forwards, which the maintainer accepted on 2026-12-06, is accepted.
 
 ## Read first
 

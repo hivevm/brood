@@ -23,8 +23,8 @@ The tracer bullet of API-ports-found-and-forwarded, for TCP.
 - [ ] Given a host port that is taken, then the next free one serves it and both are named; with
   `requireLocalPort`, none serves it and the port is named.
 - [ ] Given the process stops listening, then the host port closes.
-- [ ] Given the maintainer's acceptance, API-ports-found-and-forwarded is accepted and its
-  predecessor superseded, with the citations moved.
+- [ ] API-ports-found-and-forwarded, which the maintainer accepted on 2026-12-06, is accepted and
+  its predecessor superseded, with the citations moved.
 
 ## Read first
 

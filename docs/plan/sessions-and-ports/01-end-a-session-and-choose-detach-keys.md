@@ -21,8 +21,9 @@ The tracer bullet of API-sessions-with-watchers.
 - [ ] Given `--detach-keys ctrl-a,d`, then it wins over the variable. Given an unreadable value,
   then brood fails before it opens the Session.
 - [ ] The UI's Sessions tab ends a Session by its button, and `docs/API.md` describes the endpoint.
-- [ ] Given the maintainer's acceptance, API-sessions-with-watchers is accepted, its predecessor is
-  superseded, and the citations move by the steps of `propose-adr` for a superseding ADR.
+- [ ] API-sessions-with-watchers, which the maintainer accepted on 2026-12-06, is accepted, its
+  predecessor is superseded, and the citations move by the steps of `propose-adr` for a superseding
+  ADR.
 
 ## Read first
 

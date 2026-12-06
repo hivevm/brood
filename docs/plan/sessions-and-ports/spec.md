@@ -104,10 +104,11 @@ Folders of old Brood Servers pile up under `/opt/brood/`.
 
 ## ADR impact
 
-New, proposed with this plan:
-- API-sessions-with-watchers, superseding API-sessions-outlive-their-client;
-- API-ports-found-and-forwarded, superseding API-ports-forwarded-through-tunnel;
-- ARC-host-daemon-holds-forwards.
+New, proposed with this plan, and accepted by the maintainer on 2026-12-06. Each status line flips
+with the tests that cite it: an accepted ADR no test cites fails the traceability check.
+- API-sessions-with-watchers, superseding API-sessions-outlive-their-client; it flips in ticket 01;
+- API-ports-found-and-forwarded, superseding API-ports-forwarded-through-tunnel; ticket 04;
+- ARC-host-daemon-holds-forwards; ticket 06.
 
 Binding:
 - API-server-relay-and-stop-byte;
