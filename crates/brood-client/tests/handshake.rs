@@ -2,11 +2,11 @@
 //! joined by an in-memory duplex stream in place of the Exec Tunnel.
 //! Verifies: API-server-outlives-its-tunnel G-1 G-2
 
-use brood_client::{ClientError, Session};
+use brood_client::{ClientError, Connection};
 use brood_server::{BroodService, Identity, SERVER_VERSION, serve};
 
 /// A session to an in-process server that speaks `protocol_version`.
-async fn session(protocol_version: u32) -> Result<Session, ClientError> {
+async fn session(protocol_version: u32) -> Result<Connection, ClientError> {
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let identity = Identity {
         os: "Testix (x86_64)".into(),
@@ -16,7 +16,7 @@ async fn session(protocol_version: u32) -> Result<Session, ClientError> {
         server_end,
         BroodService::new(protocol_version, identity),
     ));
-    Session::connect(client_end).await
+    Connection::connect(client_end).await
 }
 
 #[tokio::test]

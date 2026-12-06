@@ -20,7 +20,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use brood_client::{EntryKind, Event, ProcessEvent, Session, Size};
+use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size};
 use brood_core::workspace::{self, Workspace};
 use brood_core::{Backend, open_tunnel};
 use serde::{Deserialize, Serialize};
@@ -417,7 +417,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
     // again later, its error shown meanwhile.
     let session = loop {
         let session = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await {
-            Ok(tunnel) => Session::connect(tunnel).await.map_err(|e| e.to_string()),
+            Ok(tunnel) => Connection::connect(tunnel).await.map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
         };
         match session {
@@ -884,7 +884,10 @@ impl IntoResponse for Refusal {
 }
 
 /// A session with the Brood Server of the running Workspace `name`, and its folder.
-async fn session<B: Backend>(shared: &Shared<B>, name: &str) -> Result<(Session, String), Refusal> {
+async fn session<B: Backend>(
+    shared: &Shared<B>,
+    name: &str,
+) -> Result<(Connection, String), Refusal> {
     let container = running(shared, name).await?;
     let bad = |e: &dyn std::fmt::Display| Refusal(StatusCode::BAD_GATEWAY, e.to_string());
     let folder = shared
@@ -896,7 +899,7 @@ async fn session<B: Backend>(shared: &Shared<B>, name: &str) -> Result<(Session,
     let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
         .await
         .map_err(|e| bad(&e))?;
-    let session = Session::connect(tunnel).await.map_err(|e| bad(&e))?;
+    let session = Connection::connect(tunnel).await.map_err(|e| bad(&e))?;
     Ok((session, folder))
 }
 
@@ -912,7 +915,9 @@ async fn run_terminal<B: Backend>(
         let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
             .await
             .map_err(|e| e.to_string())?;
-        let mut session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
+        let mut session = Connection::connect(tunnel)
+            .await
+            .map_err(|e| e.to_string())?;
         let terminal = session
             .terminal_running(TERM, size, &command, &cwd)
             .await

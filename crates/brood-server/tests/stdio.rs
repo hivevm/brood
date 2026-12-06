@@ -12,7 +12,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use brood_client::{Event, Session, Size};
+use brood_client::{Connection, Event, Size};
 
 /// Kills the child when the test ends early.
 struct Server(Child);
@@ -44,7 +44,7 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
     let stdin = tokio::fs::File::from_std(File::from(std::os::fd::OwnedFd::from(
         server.0.stdin.take().unwrap(),
     )));
-    let mut session = Session::connect(tokio::io::join(stdout, stdin))
+    let mut session = Connection::connect(tokio::io::join(stdout, stdin))
         .await
         .expect("handshake");
     assert_eq!(

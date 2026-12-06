@@ -1,7 +1,7 @@
 //! The lifecycle commands that run in a Workspace through the Brood Server, for `brood up` and
 //! the API's start alike (SEC-lifecycle-and-host-commands §2, §3, §5).
 
-use brood_client::{ProcessEvent, Session};
+use brood_client::{Connection, ProcessEvent};
 use brood_core::Command;
 use brood_core::workspace::Phase;
 
@@ -9,7 +9,7 @@ use brood_core::workspace::Phase;
 /// and the output as it comes. The entries of an object run in parallel. The first command that
 /// fails ends the run with an error naming it and its status.
 pub async fn run(
-    session: &mut Session,
+    session: &mut Connection,
     commands: &[(String, Command)],
     folder: &str,
     progress: &(dyn Fn(Phase) + Send + Sync),

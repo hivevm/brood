@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use brood_client::claude::{self, ClaudeState};
-use brood_client::{ClientError, Event, ProcessEvent, Session, Size};
+use brood_client::{ClientError, Connection, Event, ProcessEvent, Size};
 use brood_core::workspace::{self, Outcome};
 use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir};
 use clap::{Parser, Subcommand};
@@ -283,7 +283,7 @@ async fn forward(given: Option<&str>) -> Done {
         );
     }
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
-    let session = Session::connect(tunnel).await?;
+    let session = Connection::connect(tunnel).await?;
     // Every port opens before any is served: a taken one ends the command, naming it (§5).
     let mut opened = brood_client::forward::open(&ports).await;
     if let Some(taken) = opened.first_taken() {
@@ -329,7 +329,7 @@ async fn ping(given: Option<&str>) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
-    let session = Session::connect(tunnel).await?;
+    let session = Connection::connect(tunnel).await?;
     let hello = session.hello();
     println!("server:   brood-server {}", hello.server_version);
     println!("protocol: {}", hello.protocol_version);
@@ -348,7 +348,7 @@ async fn restart(given: Option<&str>) -> Done {
     let container = target(&backend, given).await?;
     let server_dir = server_dir()?;
     let tunnel = open_tunnel(&backend, &container, &server_dir).await?;
-    let hello = tokio::time::timeout(Duration::from_secs(10), Session::connect(tunnel))
+    let hello = tokio::time::timeout(Duration::from_secs(10), Connection::connect(tunnel))
         .await
         .unwrap_or(Err(ClientError::Closed));
     let (version, protocol, sessions) = match hello {
@@ -382,7 +382,7 @@ async fn restart(given: Option<&str>) -> Done {
 /// Starts the Brood Server of this brood by a tunnel, and names it.
 async fn started(backend: &DockerBackend, container: &str, server_dir: &std::path::Path) -> Done {
     let tunnel = open_tunnel(backend, container, server_dir).await?;
-    let session = Session::connect(tunnel).await?;
+    let session = Connection::connect(tunnel).await?;
     let hello = session.hello();
     println!(
         "started brood-server {} (protocol {}, pid {})",
@@ -441,7 +441,7 @@ async fn exec(
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
-    let mut session = Session::connect(tunnel).await?;
+    let mut session = Connection::connect(tunnel).await?;
     let mut process = if login {
         session.run_in_login_shell(command, &[], cwd).await?
     } else {
@@ -509,7 +509,7 @@ async fn shell(
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
-    let mut session = Session::connect(tunnel).await?;
+    let mut session = Connection::connect(tunnel).await?;
     let term = std::env::var("TERM").unwrap_or_default();
     let mut terminal = session
         .terminal_running(&term, local_size(), command, cwd)

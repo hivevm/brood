@@ -32,7 +32,7 @@ use tokio::sync::mpsc;
 pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// A connection to a Brood Server whose Handshake succeeded.
-pub struct Session {
+pub struct Connection {
     client: BroodClient<Http2>,
     hello: HelloReply,
 }
@@ -80,7 +80,7 @@ impl fmt::Display for ClientError {
 
 impl std::error::Error for ClientError {}
 
-impl Session {
+impl Connection {
     /// Opens a session over `io` and runs the Handshake. On a protocol mismatch it closes the
     /// tunnel before any other call and returns `ClientError::ProtocolMismatch`.
     pub async fn connect<IO>(io: IO) -> Result<Self, ClientError>
@@ -115,8 +115,8 @@ impl Session {
 
     /// A second handle on the same connection, for a call that runs beside the others, such as a
     /// forwarded connection.
-    pub fn clone_handle(&self) -> Session {
-        Session {
+    pub fn clone_handle(&self) -> Connection {
+        Connection {
             client: self.client.clone(),
             hello: self.hello.clone(),
         }
@@ -144,7 +144,7 @@ impl Session {
         self.terminal_running(term, size, &[], "").await
     }
 
-    /// Opens a terminal as [`Session::terminal`] does, in which the login shell runs `command`
+    /// Opens a terminal as [`Connection::terminal`] does, in which the login shell runs `command`
     /// in `cwd` instead of an interactive session. An empty `command` is the interactive shell,
     /// an empty `cwd` the user's home. A program the shell does not find ends with status 127.
     pub async fn terminal_running(
@@ -173,7 +173,7 @@ impl Session {
     }
 }
 
-impl Session {
+impl Connection {
     /// The content of the file at `path`, an absolute path in the container.
     pub async fn read_file(&mut self, path: &str) -> Result<Vec<u8>, ClientError> {
         let mut chunks = self
@@ -283,7 +283,7 @@ impl Session {
         self.start(argv, env, cwd, false).await
     }
 
-    /// Starts `argv` as [`Session::run`] does, through the user's login shell, so that it is
+    /// Starts `argv` as [`Connection::run`] does, through the user's login shell, so that it is
     /// looked up in the PATH a login sets. A program the shell does not find ends with status
     /// 127 instead of a refused call.
     pub async fn run_in_login_shell(

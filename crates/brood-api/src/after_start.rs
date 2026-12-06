@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use brood_client::Session;
+use brood_client::Connection;
 use brood_client::claude::{self, ClaudeState};
 use brood_core::workspace::{self, Phase, Up};
 use brood_core::{Backend, open_tunnel};
@@ -14,7 +14,7 @@ use crate::lifecycle;
 /// A Workspace ready for its user: its open session, and what became of Claude Code, `None`
 /// where the caller skipped it.
 pub struct Ready {
-    pub session: Session,
+    pub session: Connection,
     pub claude: Option<ClaudeState>,
 }
 
@@ -35,7 +35,9 @@ pub async fn run<B: Backend>(
     let tunnel = open_tunnel(backend, &up.container, server_dir)
         .await
         .map_err(|e| e.to_string())?;
-    let mut session = Session::connect(tunnel).await.map_err(|e| e.to_string())?;
+    let mut session = Connection::connect(tunnel)
+        .await
+        .map_err(|e| e.to_string())?;
     let claude = if with_claude {
         Some(
             session

@@ -1,7 +1,7 @@
 //! Claude Code in a Workspace: whether its user has it, its install with Anthropic's own installer,
 //! and the command that runs it (OPS-claude-installed-by-official-installer).
 
-use crate::{ClientError, ProcessEvent, Session};
+use crate::{ClientError, Connection, ProcessEvent};
 
 /// Anthropic's installer of the native Claude Code (§2).
 pub const INSTALLER: &str = "https://claude.ai/install.sh";
@@ -115,7 +115,7 @@ pub fn command(args: &[String]) -> Vec<String> {
     argv
 }
 
-impl Session {
+impl Connection {
     /// Whether the Workspace's user has Claude Code, as its login shell finds it.
     pub async fn has_claude(&mut self) -> Result<bool, ClientError> {
         let argv = ["sh", "-c", HAS].map(String::from).to_vec();

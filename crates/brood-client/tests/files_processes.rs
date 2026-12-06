@@ -6,14 +6,14 @@
 
 use std::time::Duration;
 
-use brood_client::{ClientError, EntryKind, ExitStatus, Process, ProcessEvent, Session};
+use brood_client::{ClientError, Connection, EntryKind, ExitStatus, Process, ProcessEvent};
 use brood_server::{BroodService, Identity, serve};
 
-async fn session() -> Session {
+async fn session() -> Connection {
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     tokio::spawn(serve(server_end, service));
-    Session::connect(client_end).await.expect("handshake")
+    Connection::connect(client_end).await.expect("handshake")
 }
 
 /// A fresh directory for one test, as an absolute path without `..`.

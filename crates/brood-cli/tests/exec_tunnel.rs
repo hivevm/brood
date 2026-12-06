@@ -21,7 +21,7 @@ use bollard::query_parameters::{
     RemoveImageOptionsBuilder,
 };
 use brood_client::{
-    ClientError, EntryKind, Event, ExitStatus, ProcessEvent, Session, Size, Terminal,
+    ClientError, Connection, EntryKind, Event, ExitStatus, ProcessEvent, Size, Terminal,
 };
 use brood_core::{DockerBackend, open_tunnel, target_for};
 use futures_util::StreamExt;
@@ -363,7 +363,7 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_its_socke
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
-    let mut session = Session::connect(tunnel).await.expect("handshake");
+    let mut session = Connection::connect(tunnel).await.expect("handshake");
     for sequence in 0..1_000 {
         assert_eq!(session.ping(sequence).await.expect("ping"), sequence);
     }
@@ -502,7 +502,7 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
     let tunnel = open_tunnel(&backend, &container.id, std::path::Path::new(&server_dir))
         .await
         .expect("a tunnel into the scratch container");
-    let mut session = Session::connect(tunnel)
+    let mut session = Connection::connect(tunnel)
         .await
         .expect("handshake in scratch");
     assert_eq!(
@@ -541,7 +541,7 @@ async fn the_terminal_service_runs_the_users_shell_and_follows_a_resize() {
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
-    let mut session = Session::connect(tunnel).await.expect("handshake");
+    let mut session = Connection::connect(tunnel).await.expect("handshake");
     let mut terminal = session
         .terminal("xterm-brood", Size { rows: 24, cols: 80 })
         .await
@@ -733,7 +733,7 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
-    let mut session = Session::connect(tunnel).await.expect("handshake");
+    let mut session = Connection::connect(tunnel).await.expect("handshake");
 
     // A file written and read back, and listed in its directory; the container sees it too.
     session

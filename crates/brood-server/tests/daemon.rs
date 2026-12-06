@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use brood_client::Session;
+use brood_client::Connection;
 use brood_server::daemon::{self, SOCKET};
 use brood_server::{BroodService, Identity};
 
@@ -29,11 +29,11 @@ fn user_dir(name: &str) -> PathBuf {
 }
 
 /// A session on a new connection to the socket of `dir`, once the server listens.
-async fn connect(dir: &std::path::Path) -> Session {
+async fn connect(dir: &std::path::Path) -> Connection {
     let socket = dir.join(SOCKET);
     for _ in 0..250 {
         if let Ok(stream) = tokio::net::UnixStream::connect(&socket).await {
-            return Session::connect(stream).await.expect("handshake");
+            return Connection::connect(stream).await.expect("handshake");
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 
-use crate::Session;
+use crate::Connection;
 
 /// A host port that could not be opened, by its number (§5).
 #[derive(Debug)]
@@ -96,7 +96,7 @@ impl Opened {
     /// the future is dropped (§7). `failed` hears of each connection the Workspace refused.
     pub async fn hold(
         self,
-        session: &Session,
+        session: &Connection,
         every: std::time::Duration,
         failed: impl Fn(String) + Clone + Send + 'static,
     ) -> Ended {
@@ -131,7 +131,7 @@ impl Opened {
 /// listener fails or the future is dropped, which closes the listener and its connections.
 /// `failed` hears of each connection the Workspace refused.
 pub async fn serve(
-    session: &Session,
+    session: &Connection,
     listener: TcpListener,
     port: u16,
     failed: impl Fn(String) + Clone + Send + 'static,
@@ -157,7 +157,7 @@ pub async fn serve(
 }
 
 /// Carries one connection both ways until both sides closed.
-async fn carry(session: Session, port: u16, socket: TcpStream) -> Result<(), String> {
+async fn carry(session: Connection, port: u16, socket: TcpStream) -> Result<(), String> {
     let (mut from_host, mut to_host) = socket.into_split();
     let (sent, received) = mpsc::channel(64);
     sent.send(ConnectInput {

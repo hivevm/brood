@@ -5,17 +5,17 @@
 
 use std::time::Duration;
 
-use brood_client::Session;
+use brood_client::Connection;
 use brood_client::forward::{listen, serve};
 use brood_server::{BroodService, Identity};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-async fn session() -> Session {
+async fn session() -> Connection {
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     tokio::spawn(brood_server::serve(server_end, service));
-    Session::connect(client_end).await.expect("handshake")
+    Connection::connect(client_end).await.expect("handshake")
 }
 
 /// A server on 127.0.0.1 that answers each line with the line in upper case, then closes.
@@ -100,7 +100,7 @@ async fn the_holder_gives_a_result_per_port_and_closes_every_listener_when_the_t
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     let server = tokio::spawn(brood_server::serve(server_end, service));
-    let session = Session::connect(client_end).await.expect("handshake");
+    let session = Connection::connect(client_end).await.expect("handshake");
 
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();

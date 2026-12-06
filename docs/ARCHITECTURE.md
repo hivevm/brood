@@ -76,9 +76,9 @@ The seven crates and the edges allowed between them are
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). It speaks no gRPC.
-- **brood-client** — `Session`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
+- **brood-client** — `Connection`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
-  `Session::terminal`. Its module `forward` opens a Workspace's host ports, a result per port,
+  `Connection::terminal`. Its module `forward` opens a Workspace's host ports, a result per port,
   and holds them until the tunnel's ping fails, carrying each connection as a call `Connect`.
   `brood forward` and `brood serve` both hold forwards through it. It knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
@@ -87,12 +87,12 @@ The seven crates and the edges allowed between them are
   alone ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints
   are in [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the
   API's start and for `brood up` alike: it places the server, installs Claude Code, and runs the
-  lifecycle commands through a `Session`
+  lifecycle commands through a `Connection`
   ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)).
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its tests hold the
   structural test of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
-  `BroodService` in `brood-server`, to `Session::ping` in `brood-client`, and `brood ping` in
+  `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
   `brood-cli`. A new call takes the same four steps.
 - **The test pattern** — `crates/brood-client/tests/handshake.rs`: the client and the server's
   service in one process, joined by `tokio::io::duplex` in place of the Exec Tunnel. What
