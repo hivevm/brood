@@ -51,14 +51,11 @@ impl Left {
     }
 
     /// What brood says before it names the Session to attach to again, where anything.
-    fn cause(self, id: u64) -> Option<String> {
+    fn cause(self) -> Option<String> {
         match self {
             Self::Lost => Some("the connection to the Brood Server ended".into()),
             Self::Closed => Some("the local terminal closed".into()),
-            Self::TakenOver => Some(format!(
-                "another client took Session {id} over; it runs on there"
-            )),
-            Self::Keys | Self::Signal(_) => None,
+            Self::Keys | Self::Signal(_) | Self::TakenOver => None,
         }
     }
 
@@ -68,24 +65,37 @@ impl Left {
     }
 }
 
-/// Says why brood left the Session `id`, and how to attach to it again. On a terminal in raw
-/// mode, each line starts at its left edge.
-fn report(left: Left, id: u64, raw: bool) {
-    let start = if raw { "\r\n" } else { "" };
-    if let Some(cause) = left.cause(id) {
-        eprintln!("{start}{cause}");
-    }
-    eprintln!("{start}detached from Session {id}; `brood attach {id}` attaches to it again");
+/// Says to `notes` why brood left the Session `id`, and how to attach to it again. Where
+/// `fresh` asks for it, the first line starts on a line of its own, below the terminal's last.
+fn report(left: Left, id: u64, fresh: bool, notes: &mut impl std::io::Write) {
+    let start = if fresh { "\n" } else { "" };
+    let _ = if left == Left::TakenOver {
+        writeln!(
+            notes,
+            "{start}another client took Session {id} over; it runs on there, and \
+             `brood attach {id}` attaches to it again"
+        )
+    } else {
+        let cause = left
+            .cause()
+            .map(|c| format!("{start}{c}\n"))
+            .unwrap_or_default();
+        let start = if cause.is_empty() { start } else { "" };
+        writeln!(
+            notes,
+            "{cause}{start}detached from Session {id}; `brood attach {id}` attaches to it again"
+        )
+    };
 }
 
 /// The container `given` names, or the current Workspace's, and a connection to its Brood
 /// Server.
-pub(crate) async fn connect(given: Option<&str>) -> Result<(DockerBackend, String, Connection)> {
+pub(crate) async fn connect(given: Option<&str>) -> Result<(String, Connection)> {
     let backend = DockerBackend::connect()?;
     let container = workspace::resolve(&backend, given, &workspace::current_file()?).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let connection = Connection::connect(tunnel).await?;
-    Ok((backend, container, connection))
+    Ok((container, connection))
 }
 
 /// The command of a Session as a listing shows it.
@@ -119,18 +129,21 @@ pub(crate) fn signals(numbers: &[i32]) -> Result<mpsc::Receiver<i32>> {
 /// brood leaves it. `SIGINT` goes to the command; another signal and a lost tunnel leave. `input`
 /// goes to the command where given, and its end closes the command's input where `close` asks
 /// for it: an attach leaves the input open, for the next client.
-pub(crate) async fn drive_process<I, O, E>(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn drive_process<I, O, E, N>(
     mut process: Process,
     input: Option<I>,
     close: bool,
     mut output: O,
     mut errors: E,
+    mut notes: N,
     mut signals: mpsc::Receiver<i32>,
 ) -> Result<i32>
 where
     I: AsyncRead + Unpin + Send + 'static,
     O: AsyncWrite + Unpin,
     E: AsyncWrite + Unpin,
+    N: std::io::Write,
 {
     let id = process.id().unwrap_or_default();
     let control = process.control();
@@ -188,7 +201,7 @@ where
     if left.detaches() {
         process.detach().await;
     }
-    report(left, id, false);
+    report(left, id, false, &mut notes);
     Ok(left.status())
 }
 
@@ -215,19 +228,23 @@ async fn reader_gone(process: &mut Process) -> i32 {
 
 /// Joins a terminal Session to the local terminal until the shell ends, another client takes it
 /// over, or brood leaves it: on the detach keys, a signal, a lost tunnel, or a closed local
-/// terminal. The end of `input` leaves the Session attached until it ends. `raw` says that the
-/// local terminal is in raw mode, for brood's own lines.
-pub(crate) async fn drive_terminal<I, O>(
+/// terminal. The end of `input` leaves the Session attached until it ends. `guard` drops before
+/// brood writes its own lines to `notes`, so that a guard of the local terminal's raw mode gives
+/// the lines their line ends back.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn drive_terminal<I, O, G, N>(
     mut terminal: Terminal,
     mut input: I,
     mut output: O,
     mut signals: mpsc::Receiver<i32>,
     mut resizes: mpsc::Receiver<Size>,
-    raw: bool,
+    guard: G,
+    mut notes: N,
 ) -> Result<i32>
 where
     I: AsyncRead + Unpin + Send + 'static,
     O: AsyncWrite + Unpin,
+    N: std::io::Write,
 {
     let id = terminal.id();
     // A channel, not a oneshot: the loop below polls it again after its sender is gone.
@@ -270,7 +287,10 @@ where
                         break Left::Closed;
                     }
                 }
-                Ok(Some(Event::Exit(status))) => return Ok(status.as_shell_status()),
+                Ok(Some(Event::Exit(status))) => {
+                    drop(guard);
+                    return Ok(status.as_shell_status());
+                }
                 Ok(Some(Event::TakenOver)) => break Left::TakenOver,
                 // A lost tunnel leaves too; the Session runs on in the container.
                 Ok(None) | Err(_) => break Left::Lost,
@@ -285,7 +305,8 @@ where
     if left.detaches() {
         terminal.detach().await;
     }
-    report(left, id, raw);
+    drop(guard);
+    report(left, id, true, &mut notes);
     Ok(left.status())
 }
 
@@ -336,28 +357,53 @@ mod tests {
     use super::*;
     use brood_server::{BroodService, Identity, serve_shared};
 
-    async fn connection() -> Connection {
-        let service = Arc::new(BroodService::new(
-            brood_proto::PROTOCOL_VERSION,
+    fn server() -> Arc<BroodService> {
+        Arc::new(BroodService::new(
+            brood_client::PROTOCOL_VERSION,
             Identity::of_this_process(),
-        ));
+        ))
+    }
+
+    /// A connection to `server`, and the task that serves it, to abort as a lost tunnel.
+    async fn connect_to(server: &Arc<BroodService>) -> (Connection, tokio::task::JoinHandle<()>) {
         let (client_end, server_end) = tokio::io::duplex(1024 * 1024);
-        tokio::spawn(serve_shared(server_end, service));
-        Connection::connect(client_end).await.expect("handshake")
+        let served = tokio::spawn({
+            let server = Arc::clone(server);
+            async move {
+                let _ = serve_shared(server_end, server).await;
+            }
+        });
+        let connection = Connection::connect(client_end).await.expect("handshake");
+        (connection, served)
     }
 
     fn sh(script: &str) -> Vec<String> {
         vec!["sh".into(), "-c".into(), script.into()]
     }
 
+    const SIZE: Size = Size { rows: 24, cols: 80 };
+
     /// No signals, and no resizes: the channels stay open and empty.
     fn quiet<T>() -> (mpsc::Sender<T>, mpsc::Receiver<T>) {
         mpsc::channel(1)
     }
 
+    /// Waits up to five seconds for the Session `id` to show `wanted` in the list.
+    async fn until(connection: &mut Connection, id: u64, wanted: impl Fn(&SessionInfo) -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let listed = connection.sessions().await.unwrap();
+            if listed.iter().any(|s| s.id == id && wanted(s)) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "{listed:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_command_passes_its_streams_and_its_status() {
-        let mut connection = connection().await;
+        let (mut connection, _served) = connect_to(&server()).await;
         let process = connection
             .run_session(
                 &sh("read l; echo \"got $l\"; echo err >&2; exit 4"),
@@ -367,7 +413,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let (mut out, mut err, mut notes) = (Vec::new(), Vec::new(), Vec::new());
         let (_signal, signals) = quiet();
         let status = drive_process(
             process,
@@ -375,6 +421,7 @@ mod tests {
             true,
             &mut out,
             &mut err,
+            &mut notes,
             signals,
         )
         .await
@@ -382,36 +429,45 @@ mod tests {
         assert_eq!(status, 4);
         assert_eq!(String::from_utf8_lossy(&out), "got typed\n");
         assert_eq!(String::from_utf8_lossy(&err), "err\n");
+        assert!(notes.is_empty(), "{}", String::from_utf8_lossy(&notes));
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn sigint_reaches_the_command_and_sigterm_leaves_it_with_143() {
-        let mut connection = connection().await;
+        let server = server();
+        let (mut connection, _served) = connect_to(&server).await;
         let script = "trap 'echo int; exit 9' INT; echo ready; while :; do sleep 0.1; done";
         let process = connection
             .run_session(&sh(script), &[], "", false)
             .await
             .unwrap();
         let (signal, signals) = quiet();
-        let mut out = Vec::new();
+        // The output arrives through a pipe, so that SIGINT goes only once the trap is set.
+        let (output, mut shown) = tokio::io::duplex(1024);
         let driven = tokio::spawn(async move {
-            let status = drive_process(
+            drive_process(
                 process,
                 None::<&[u8]>,
                 true,
-                &mut out,
+                output,
                 tokio::io::sink(),
+                Vec::new(),
                 signals,
             )
             .await
-            .unwrap();
-            (status, out)
+            .map_err(|e| e.to_string())
         });
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        let mut seen = Vec::new();
+        while !seen.ends_with(b"ready\n") {
+            let mut byte = [0u8; 1];
+            shown.read_exact(&mut byte).await.unwrap();
+            seen.push(byte[0]);
+        }
         signal.send(SIGINT).await.unwrap();
-        let (status, out) = driven.await.unwrap();
-        assert_eq!(status, 9);
-        assert_eq!(String::from_utf8_lossy(&out), "ready\nint\n");
+        assert_eq!(driven.await.unwrap().unwrap(), 9);
+        let mut rest = String::new();
+        shown.read_to_string(&mut rest).await.unwrap();
+        assert_eq!(rest, "int\n");
 
         let process = connection
             .run_session(&sh("while :; do sleep 0.1; done"), &[], "", false)
@@ -420,35 +476,114 @@ mod tests {
         let id = process.id().unwrap();
         let (signal, signals) = quiet();
         signal.send(SIGTERM).await.unwrap();
+        let mut notes = Vec::new();
         let status = drive_process(
             process,
             None::<&[u8]>,
             true,
             tokio::io::sink(),
             tokio::io::sink(),
+            &mut notes,
             signals,
         )
         .await
         .unwrap();
         assert_eq!(status, 143);
-        let listed = connection.sessions().await.unwrap();
-        let info = listed
-            .iter()
-            .find(|s| s.id == id)
-            .expect("the Session runs on");
-        assert!(info.exit.is_none() && !info.attached, "{info:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&notes),
+            format!("detached from Session {id}; `brood attach {id}` attaches to it again\n")
+        );
+        until(&mut connection, id, |s| s.exit.is_none() && !s.attached).await;
+        end(server).await;
+    }
+
+    /// Ends the Sessions a test left running, as the end of the server does.
+    async fn end(server: Arc<BroodService>) {
+        tokio::task::spawn_blocking(move || server.sessions().end_all())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_takeover_leaves_with_1_and_sends_no_detach() {
+        let server = server();
+        let (mut first, _served) = connect_to(&server).await;
+        let process = first
+            .run_session(&sh("while :; do sleep 0.1; done"), &[], "", false)
+            .await
+            .unwrap();
+        let id = process.id().unwrap();
+        let (_signal, signals) = quiet();
+        let mut notes = Vec::new();
+        let driven = tokio::spawn(async move {
+            let status = drive_process(
+                process,
+                None::<&[u8]>,
+                false,
+                tokio::io::sink(),
+                tokio::io::sink(),
+                &mut notes,
+                signals,
+            )
+            .await
+            .unwrap();
+            (status, notes)
+        });
+        let (mut second, _served) = connect_to(&server).await;
+        let _held = second.attach_process(id).await.unwrap();
+        let (status, notes) = driven.await.unwrap();
+        assert_eq!(status, LEFT);
+        assert_eq!(
+            String::from_utf8_lossy(&notes),
+            format!(
+                "another client took Session {id} over; it runs on there, and `brood attach \
+                 {id}` attaches to it again\n"
+            )
+        );
+        // The second client holds the Session still: the first sent no detach.
+        until(&mut second, id, |s| s.attached).await;
+        end(server).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_tunnel_leaves_with_1_and_names_it() {
+        let server = server();
+        let (mut connection, served) = connect_to(&server).await;
+        let process = connection
+            .run_session(&sh("while :; do sleep 0.1; done"), &[], "", false)
+            .await
+            .unwrap();
+        let id = process.id().unwrap();
+        served.abort();
+        let (_signal, signals) = quiet();
+        let mut notes = Vec::new();
+        let status = drive_process(
+            process,
+            None::<&[u8]>,
+            true,
+            tokio::io::sink(),
+            tokio::io::sink(),
+            &mut notes,
+            signals,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, LEFT);
+        assert_eq!(
+            String::from_utf8_lossy(&notes),
+            format!(
+                "the connection to the Brood Server ended\ndetached from Session {id}; `brood \
+                 attach {id}` attaches to it again\n"
+            )
+        );
+        end(server).await;
     }
 
     #[tokio::test(flavor = "multi_thread")]
     async fn the_end_of_piped_input_leaves_a_terminal_attached_until_its_shell_ends() {
-        let mut connection = connection().await;
+        let (mut connection, _served) = connect_to(&server()).await;
         let terminal = connection
-            .terminal_running(
-                "",
-                Size { rows: 24, cols: 80 },
-                &sh("sleep 0.5; exit 3"),
-                "",
-            )
+            .terminal_running("", SIZE, &sh("sleep 0.5; exit 3"), "")
             .await
             .unwrap();
         let (_signal, signals) = quiet();
@@ -459,7 +594,8 @@ mod tests {
             tokio::io::sink(),
             signals,
             resizes,
-            false,
+            (),
+            Vec::new(),
         )
         .await
         .unwrap();
@@ -467,32 +603,47 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_detach_keys_leave_a_terminal_with_0_and_the_keys_before_them_reach_it() {
-        let mut connection = connection().await;
-        let script = "read l; echo \"got=$l\" > /dev/null; while :; do sleep 0.1; done";
+    async fn the_detach_keys_leave_with_0_after_the_keys_before_them_reached_the_shell() {
+        let (mut connection, _served) = connect_to(&server()).await;
+        // The shell ends with 5 once the line typed before the detach keys reached it.
+        let script = "read l; [ \"$l\" = typed ] && exit 5; while :; do sleep 0.1; done";
         let terminal = connection
-            .terminal_running("", Size { rows: 24, cols: 80 }, &sh(script), "")
+            .terminal_running("", SIZE, &sh(script), "")
             .await
             .unwrap();
         let id = terminal.id();
         let (_signal, signals) = quiet();
         let (_resize, resizes) = quiet();
+        // The guard drops before brood's own lines, as the raw mode of a local terminal does.
+        let (dropped, mut guard_gone) = mpsc::channel::<()>(1);
+        struct Guard(mpsc::Sender<()>);
+        impl Drop for Guard {
+            fn drop(&mut self) {
+                let _ = self.0.try_send(());
+            }
+        }
+        let mut notes = Vec::new();
         let status = drive_terminal(
             terminal,
             &b"typed\n\x10\x11"[..],
             tokio::io::sink(),
             signals,
             resizes,
-            false,
+            Guard(dropped),
+            &mut notes,
         )
         .await
         .unwrap();
         assert_eq!(status, 0);
-        let listed = connection.sessions().await.unwrap();
-        assert!(
-            listed.iter().any(|s| s.id == id && !s.attached),
-            "{listed:?}"
+        assert!(guard_gone.try_recv().is_ok(), "the guard stayed");
+        assert_eq!(
+            String::from_utf8_lossy(&notes),
+            format!("\ndetached from Session {id}; `brood attach {id}` attaches to it again\n")
         );
+        until(&mut connection, id, |s| {
+            s.exit.map(|e| e.as_shell_status()) == Some(5)
+        })
+        .await;
     }
 
     #[test]

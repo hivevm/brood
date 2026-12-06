@@ -396,7 +396,7 @@ async fn rm(name: &str, force: bool) -> Done {
 async fn running_sessions(
     container: &str,
 ) -> Result<Vec<brood_client::SessionInfo>, Box<dyn std::error::Error>> {
-    let (_, _, mut connection) = session::connect(Some(container)).await?;
+    let (_, mut connection) = session::connect(Some(container)).await?;
     Ok(connection
         .sessions()
         .await?
@@ -422,7 +422,7 @@ async fn target(
 
 async fn ping(given: Option<&str>) -> Done {
     let started = Instant::now();
-    let (_, _, connection) = session::connect(given).await?;
+    let (_, connection) = session::connect(given).await?;
     let hello = connection.hello();
     println!("server:   brood-server {}", hello.server_version);
     println!("protocol: {}", hello.protocol_version);
@@ -544,7 +544,7 @@ async fn exec(
     cwd: &str,
     input: bool,
 ) -> Result<i32, Box<dyn std::error::Error>> {
-    let (_, _, mut connection) = session::connect(given).await?;
+    let (_, mut connection) = session::connect(given).await?;
     let process = connection.run_session(command, &[], cwd, login).await?;
     drive_command(process, input, true).await
 }
@@ -564,6 +564,7 @@ async fn drive_command(
         close,
         tokio::io::stdout(),
         tokio::io::stderr(),
+        std::io::stderr(),
         signals,
     )
     .await
@@ -584,7 +585,7 @@ async fn shell(
 /// Attaches to the Session `id` of the container given, or of the current Workspace's: a terminal
 /// to the local terminal, a process to brood's standard streams.
 async fn attach(given: Option<&str>, id: u64) -> Result<i32, Box<dyn std::error::Error>> {
-    let (_, container, mut connection) = session::connect(given).await?;
+    let (container, mut connection) = session::connect(given).await?;
     let kind = connection
         .sessions()
         .await?
@@ -620,7 +621,7 @@ async fn terminal(
 
     // Registered first, so that no resize between here and the open terminal is lost.
     let mut resized = signal(SignalKind::window_change())?;
-    let (_, _, mut connection) = session::connect(given).await?;
+    let (_, mut connection) = session::connect(given).await?;
     let terminal = match attach {
         Attach::Open { command, cwd } => {
             let term = std::env::var("TERM").unwrap_or_default();
@@ -641,21 +642,21 @@ async fn terminal(
             }
         }
     });
-    let _raw = RawMode::enter();
     session::drive_terminal(
         terminal,
         tokio::io::stdin(),
         tokio::io::stdout(),
         signals,
         resizes,
-        true,
+        RawMode::enter(),
+        std::io::stderr(),
     )
     .await
 }
 
 /// Prints the Sessions of the container given, or of the current Workspace's.
 async fn sessions(given: Option<&str>) -> Done {
-    let (_, _, mut connection) = session::connect(given).await?;
+    let (_, mut connection) = session::connect(given).await?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
