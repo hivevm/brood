@@ -162,11 +162,22 @@ async fn place<B: Backend>(
         _ => CoreError::Io(e),
     })?;
     // A binary of the same bytes stays, so that no exec of it meets a rewrite
-    // (SEC-brood-places-its-server §3).
-    let placed = backend
-        .download(&info.id, &placed_path(BROOD_VERSION))
-        .await?;
-    if placed.as_deref().and_then(file_in_archive).as_deref() != Some(&bytes[..]) {
+    // (SEC-brood-places-its-server §3). Its size comes first, from a stat; only a binary of the
+    // same size is downloaded and compared. An engine without the stat is asked for the bytes.
+    let path = placed_path(BROOD_VERSION);
+    let same_size = match backend.file_size(&info.id, &path).await {
+        Ok(size) => size == Some(bytes.len() as u64),
+        Err(_) => true,
+    };
+    let same = same_size
+        && backend
+            .download(&info.id, &path)
+            .await?
+            .as_deref()
+            .and_then(file_in_archive)
+            .as_deref()
+            == Some(&bytes[..]);
+    if !same {
         backend
             .upload(&info.id, archive(BROOD_VERSION, &bytes)?)
             .await?;
@@ -226,7 +237,7 @@ fn placed_path(version: &str) -> String {
 const RUN_DIR: &str = "run/brood/";
 
 /// The content of the first file in a tar archive, as the engine's archive API sends one file.
-fn file_in_archive(archive: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn file_in_archive(archive: &[u8]) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut archive = tar::Archive::new(archive);
     let mut entry = archive.entries().ok()?.next()?.ok()?;

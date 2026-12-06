@@ -160,6 +160,15 @@ impl Backend for FakeBackend {
         Ok(())
     }
 
+    async fn file_size(&self, container: &str, path: &str) -> Result<Option<u64>, CoreError> {
+        self.call(format!("stat {path}"));
+        Ok(self
+            .download(container, path)
+            .await?
+            .and_then(|archive| crate::place::file_in_archive(&archive))
+            .map(|content| content.len() as u64))
+    }
+
     async fn download(&self, _container: &str, path: &str) -> Result<Option<Vec<u8>>, CoreError> {
         Ok(self.files.lock().unwrap().get(path).cloned())
     }

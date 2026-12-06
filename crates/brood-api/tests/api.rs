@@ -125,6 +125,9 @@ impl Backend for Fake {
     async fn remove(&self, _: &str) -> Result<(), CoreError> {
         Ok(())
     }
+    async fn file_size(&self, _: &str, _: &str) -> Result<Option<u64>, CoreError> {
+        Ok(None)
+    }
     async fn download(&self, _: &str, _: &str) -> Result<Option<Vec<u8>>, CoreError> {
         Ok(None)
     }
