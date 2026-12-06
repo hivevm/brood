@@ -289,7 +289,7 @@ pub async fn hold(
     let mut tick = tokio::time::interval(every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     tick.tick().await;
-    loop {
+    let ended = loop {
         tokio::select! {
             event = async { events.as_mut()?.message().await.ok().flatten() }, if events.is_some() => {
                 let Some(event) = event else {
@@ -325,17 +325,20 @@ pub async fn hold(
             Some(failure) = failures.recv() => report(Notice::Failed(failure)),
             Some(done) = serving.join_next(), if !serving.is_empty() => {
                 if let Ok(Err(e)) = done {
-                    return Ended::Listener(e);
+                    break Ended::Listener(e);
                 }
             }
             _ = tick.tick() => {
                 sequence += 1;
                 if pinging.ping(sequence).await.is_err() {
-                    return Ended::Stopped;
+                    break Ended::Stopped;
                 }
             }
         }
-    }
+    };
+    // Every listener is closed once this returns.
+    serving.shutdown().await;
+    ended
 }
 
 /// Carries each connection `listener` accepts to `port` in the Workspace of `connection`, until the

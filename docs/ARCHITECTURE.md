@@ -89,7 +89,8 @@ The seven crates and the edges allowed between them are
   `forward` holds a Workspace's host ports: those its Definition names, and those `WatchPorts`
   finds, each at the same host port or the next free one. It carries each connection as a call
   `Connect`, and closes them all when the tunnel's ping fails.
-  `brood forward` and `brood serve` both hold forwards through it. It knows no engine.
+  `brood daemon`, `brood forward`, and `brood serve` hold forwards through it. It knows no
+  engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API
@@ -283,6 +284,25 @@ The files and processes services ride the same tunnel (G-7):
 With `--into <folder>` the helper mounts that host folder and runs as the host's user, or as root
 under a rootless engine, whose root is the host's user. The clone then starts as a local folder.
 
+`brood daemon`
+([ARC-host-daemon-holds-forwards](adr/ARC-host-daemon-holds-forwards.md)):
+
+1. The module `daemon` of `brood-cli` makes its directory, `$XDG_RUNTIME_DIR/brood/` or
+   `/tmp/brood-<uid>/`, with the mode `0700`, and refuses one of another owner or mode. It takes
+   the lock `daemon.lock` there, so that a second start ends at once, and listens on
+   `daemon.sock`.
+2. The `Holder` of `brood-api` finds the running Workspaces every three seconds and holds the
+   forwards of each, as `brood serve` does, through the holder of `brood-client`.
+3. A client sends one line, `status` or `stop`, and reads the daemon's process id, version, and
+   forwards as one line of JSON. On `stop`, the daemon answers and ends, which closes every host
+   port.
+4. `brood up` and `brood forward` start it where none of their version answers: `brood daemon`
+   in a session of its own, its output in `daemon.log`. They wait up to ten seconds for its
+   answer. A daemon of another version is stopped first. `brood forward` then prints the
+   daemon's forwards of its Workspace as they come and go, until the Workspace stopped.
+5. `brood serve` shows the daemon's forwards, asked once a second, where a daemon answers when it
+   starts, and holds them itself once none answers.
+
 `brood serve`:
 
 1. `brood-api` binds `127.0.0.1` on the port given or a free one, makes a token of 128 random
@@ -349,6 +369,8 @@ places:
   user kept its own UID or GID in place of the host user's, and the Features fetched into the
   volume `brood-features`;
 - the clones in the volume `dc-projects`;
-- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`.
+- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`;
+- the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
+  `/tmp/brood-<uid>/`.
 
 The logins stay in the host's own folders.

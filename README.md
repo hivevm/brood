@@ -122,7 +122,13 @@ acted on. It refuses a definition with any other property, such as `appPort`, by
   gives a port a `label` and a `protocol`, or `onAutoForward: ignore` keeps it closed and
   `silent` serves it unannounced. A UDP port a process binds is served as UDP, and so is a port
   of `forwardPorts` whose `protocol` is `udp`, a value Brood adds to the specification's.
-  `brood serve` does so for every running Workspace.
+- The forwards outlive `brood`: `brood up` and `brood forward` start a `brood daemon` in the
+  background where none runs, which holds the forwards of every running Workspace until
+  `brood daemon stop` or the host's restart. `brood forward` then shows the daemon's forwards of
+  its Workspace, and Ctrl-C leaves them held. `brood daemon status` lists them all, and
+  `brood serve` shows them. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
+  `/tmp/brood-<uid>/`. Without a daemon, `brood forward` and `brood serve` hold the forwards
+  themselves while they run.
 
 The Workspace is named after the folder and lies at `/workspaces/<name>`. `brood ls` lists the
 Workspaces, and `brood use <name>` makes one current:

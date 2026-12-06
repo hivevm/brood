@@ -618,6 +618,67 @@ fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
 
 #[test]
 #[ignore = "needs a container engine"]
+fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
+    //! Verifies: ARC-host-daemon-holds-forwards G-21
+    use std::io::{Read, Write};
+    const PORT: u16 = 18767;
+    let scratch = Scratch::new("daemon");
+    let name = format!("brood-it-daemon-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        &format!(
+            r#"{{
+                "image": "python:3.12-slim",
+                "forwardPorts": [{PORT}],
+                "postStartCommand": "cd /tmp && echo held-by-the-daemon > index.html && setsid python3 -m http.server {PORT} > /dev/null 2>&1 < /dev/null &"
+            }}"#
+        ),
+    );
+    // brood up starts the daemon where none runs, and ends.
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up failed: {stderr}");
+
+    let mut page = String::new();
+    for _ in 0..60 {
+        page.clear();
+        if let Ok(mut socket) = std::net::TcpStream::connect(("127.0.0.1", PORT)) {
+            socket
+                .write_all(b"GET /index.html HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            let _ = socket.read_to_string(&mut page);
+            if page.contains("held-by-the-daemon") {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    assert!(page.contains("held-by-the-daemon"), "{page}");
+    let (ok, status, stderr) = scratch.brood(&["daemon", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(
+        status.contains(&format!("{name}: forwarding http://127.0.0.1:{PORT}")),
+        "{status}"
+    );
+
+    // The Workspace stops: the daemon closes its host port.
+    stop(&name);
+    let mut freed = false;
+    for _ in 0..60 {
+        if std::net::TcpListener::bind(("127.0.0.1", PORT)).is_ok() {
+            freed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    assert!(
+        freed,
+        "the daemon kept the host port of a stopped Workspace"
+    );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
 fn brood_forward_finds_a_port_a_process_opens_and_serves_it_under_its_label() {
     //! Verifies: API-ports-found-and-forwarded G-20
     use std::io::{BufRead, BufReader, Read, Write};

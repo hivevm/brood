@@ -9,6 +9,7 @@ use brood_core::workspace::{self, Outcome};
 use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir};
 use clap::{Parser, Subcommand};
 
+mod daemon;
 mod session;
 
 #[derive(Parser)]
@@ -93,8 +94,9 @@ enum Command {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
     },
-    /// Serve the Workspace's forwardPorts on 127.0.0.1 of this host, each carried through the
-    /// Exec Tunnel, until stopped or until the Workspace stops.
+    /// Show the forwards of a Workspace as brood daemon holds them, starting the daemon where none
+    /// runs, until stopped or until the Workspace stops: its forwardPorts and the ports its
+    /// processes open, on 127.0.0.1 of this host. Without a daemon, it holds them itself.
     Forward {
         /// The Workspace's name, or a running container's name or id; the current Workspace's
         /// where none is given.
@@ -142,6 +144,12 @@ enum Command {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
     },
+    /// Hold the forwards of every running Workspace in the foreground, until stopped; `brood up`
+    /// and `brood forward` start it in the background where none runs.
+    Daemon {
+        #[command(subcommand)]
+        action: Option<DaemonAction>,
+    },
     /// Open an interactive terminal: the container user's login shell, as a Session that runs on
     /// when brood ends. brood ends with the shell's exit status. Ctrl-P Ctrl-Q detaches with 0; a
     /// signal detaches with 128 and its number, and a lost connection or a takeover with 1.
@@ -149,6 +157,15 @@ enum Command {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
     },
+}
+
+/// What `brood daemon` does with the daemon that runs.
+#[derive(Subcommand)]
+enum DaemonAction {
+    /// List the forwards it holds, by Workspace.
+    Status,
+    /// End it, which closes every forward it holds.
+    Stop,
 }
 
 #[tokio::main]
@@ -174,6 +191,7 @@ async fn main() -> ExitCode {
         Command::Ping { container } => ping(container.as_deref()).await,
         Command::RestartServer { container } => restart(container.as_deref()).await,
         Command::Forward { container } => forward(container.as_deref()).await,
+        Command::Daemon { action } => daemon_command(action).await,
         Command::Claude {
             container,
             prompt,
@@ -308,7 +326,83 @@ async fn up(
     println!("user:      {}", hello.user);
     println!("server:    brood-server {}", hello.server_version);
     println!("claude:    {claude}");
+    start_daemon().await;
     Ok(())
+}
+
+/// Starts `brood daemon` where none runs, so that the forwards outlive brood; a daemon that does
+/// not start is named, and fails nothing (ARC-host-daemon-holds-forwards §2).
+async fn start_daemon() -> Option<daemon::Status> {
+    let started = match daemon::dir() {
+        Ok(dir) => daemon::ensure(&dir).await,
+        Err(e) => Err(e),
+    };
+    match started {
+        Ok((status, true)) => {
+            eprintln!(
+                "brood: brood daemon (pid {}) holds the forwards; `brood daemon status` lists them",
+                status.pid
+            );
+            Some(status)
+        }
+        Ok((status, false)) => Some(status),
+        Err(e) => {
+            eprintln!("brood: {e}");
+            None
+        }
+    }
+}
+
+/// `brood daemon`: holds the forwards in the foreground, or tells of the daemon that runs, or
+/// stops it (ARC-host-daemon-holds-forwards §2, §5).
+async fn daemon_command(action: Option<DaemonAction>) -> Done {
+    let dir = daemon::dir()?;
+    match action {
+        None => {
+            let holder = brood_api::Holder::new(DockerBackend::connect()?, server_dir()?);
+            eprintln!(
+                "brood daemon: pid {}, socket {}",
+                std::process::id(),
+                dir.join(daemon::SOCKET).display()
+            );
+            if !daemon::run(&dir, holder).await? {
+                let pid = daemon::status(&dir).await.map(|s| s.pid.to_string());
+                return Err(format!(
+                    "another brood daemon runs (pid {}); `brood daemon stop` ends it",
+                    pid.as_deref().unwrap_or("unknown")
+                )
+                .into());
+            }
+            eprintln!("brood daemon: stopped; its forwards are closed");
+            Ok(())
+        }
+        Some(DaemonAction::Status) => {
+            let status = daemon::status(&dir)
+                .await
+                .ok_or("no brood daemon runs; `brood up` or `brood forward` starts one")?;
+            println!(
+                "brood daemon {}: pid {}, socket {}",
+                status.version,
+                status.pid,
+                dir.join(daemon::SOCKET).display()
+            );
+            let mut names: Vec<&String> = status.forwards.keys().collect();
+            names.sort();
+            for name in names {
+                for forward in &status.forwards[name] {
+                    println!("{name}: {}", brood_api::describe(forward));
+                }
+            }
+            Ok(())
+        }
+        Some(DaemonAction::Stop) => {
+            match daemon::stop(&dir).await {
+                Some(status) => println!("stopped brood daemon (pid {})", status.pid),
+                None => println!("no brood daemon runs"),
+            }
+            Ok(())
+        }
+    }
 }
 
 async fn ls() -> Done {
@@ -335,12 +429,20 @@ async fn serve(port: u16) -> Done {
     let token = brood_api::new_token()?;
     println!("brood serve: open {}", brood_api::url(&listener, &token)?);
     println!("brood serve: the token is new at each start; stop with Ctrl-C");
-    brood_api::serve(
-        listener,
-        backend,
-        brood_api::Settings::new(server_dir()?, token),
-    )
-    .await?;
+    let settings = brood_api::Settings::new(server_dir()?, token);
+    // A daemon that runs holds the forwards; serve shows them (API-ports-found-and-forwarded §8).
+    if let Ok(dir) = daemon::dir()
+        && daemon::status(&dir).await.is_some()
+    {
+        println!("brood serve: brood daemon holds the forwards");
+        let source: brood_api::ForwardSource = Box::new(move || {
+            let dir = dir.clone();
+            Box::pin(async move { daemon::status(&dir).await.map(|s| s.forwards) })
+        });
+        brood_api::serve_showing(listener, backend, settings, source).await?;
+    } else {
+        brood_api::serve(listener, backend, settings).await?;
+    }
     Ok(())
 }
 
@@ -355,6 +457,22 @@ async fn forward(given: Option<&str>) -> Done {
         None => target(&backend, None).await?,
     };
     let info = backend.inspect(&container).await?;
+    // A Workspace's forwards are the daemon's to hold, started where none runs
+    // (ARC-host-daemon-holds-forwards §2); brood forward shows them.
+    let workspace = workspace::list(&backend)
+        .await?
+        .into_iter()
+        .find(|w| w.container.starts_with(&container) || given == Some(w.name.as_str()));
+    if let Some(workspace) = &workspace
+        && workspace.state != "running"
+    {
+        return Err(format!("'{}' is not running; `brood up` starts it", workspace.name).into());
+    }
+    if let Some(workspace) = workspace
+        && start_daemon().await.is_some()
+    {
+        return show_forwards(&backend, &workspace.name, &info.ports_attributes).await;
+    }
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let connection = Connection::connect(tunnel).await?;
     let attributes = info.ports_attributes.clone();
@@ -362,9 +480,12 @@ async fn forward(given: Option<&str>) -> Done {
     let report = |notice: Notice| match notice {
         Notice::Opened { forward, notify } => {
             if forward.error.is_some() {
-                eprintln!("brood forward: {}", brood_api::describe(&forward));
+                eprintln!(
+                    "brood forward: {}",
+                    brood_api::describe(&forward.clone().into())
+                );
             } else if notify {
-                println!("{}", brood_api::describe(&forward));
+                println!("{}", brood_api::describe(&forward.clone().into()));
             }
         }
         Notice::Closed { port, udp } => {
@@ -389,6 +510,56 @@ async fn forward(given: Option<&str>) -> Done {
             Ok(())
         }
         Ended::Listener(e) => Err(format!("brood forward: a port stopped listening: {e}").into()),
+    }
+}
+
+/// Prints the forwards of the Workspace `name` as the daemon holds them, each once, and each found
+/// port that closes, until the Workspace stopped and the daemon closed its ports
+/// (ARC-host-daemon-holds-forwards §5).
+async fn show_forwards(
+    backend: &DockerBackend,
+    name: &str,
+    attributes: &brood_core::PortsAttributes,
+) -> Done {
+    let dir = daemon::dir()?;
+    eprintln!("brood forward: brood daemon holds the forwards, and keeps them after Ctrl-C");
+    let mut shown: Vec<brood_api::ForwardView> = Vec::new();
+    loop {
+        let status = daemon::status(&dir)
+            .await
+            .ok_or("brood daemon ended; the forwards it held are closed")?;
+        let now = status.forwards.get(name).cloned().unwrap_or_default();
+        for forward in now.iter().filter(|f| !shown.contains(f)) {
+            let silent = forward.found
+                && brood_api::forward_rule(&attributes.of(forward.port)).auto
+                    == brood_client::forward::Auto::Silent;
+            if forward.error.is_some() {
+                eprintln!("brood forward: {}", brood_api::describe(forward));
+            } else if !silent {
+                println!("{}", brood_api::describe(forward));
+            }
+        }
+        for gone in shown.iter().filter(|f| {
+            f.found
+                && !now
+                    .iter()
+                    .any(|n| n.port == f.port && n.protocol == f.protocol)
+        }) {
+            println!(
+                "port {} no longer listens in the Workspace; its forward closed",
+                gone.port
+            );
+        }
+        shown = now;
+        let running = workspace::list(backend)
+            .await?
+            .iter()
+            .any(|w| w.name == name && w.state == "running");
+        if !running && shown.is_empty() {
+            println!("brood forward: the Workspace stopped; its ports are closed");
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
     }
 }
 
