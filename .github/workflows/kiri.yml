@@ -1,0 +1,56 @@
+name: Kiri
+
+# Runs Q-4's checklist against Kiri through scripts/check-integration.sh --checklist, as podman.yml
+# does against Podman. Kiri is the third engine with a Docker-compatible API that the
+# specification's Constraints name, and its Assumptions take its API to cover what Brood calls.
+# This job is the measure of that assumption. It is no required check, since Kiri is young.
+#
+# kiri-lite, the engine alone, comes from Kiri's GitHub release as a .deb, pinned by its version
+# and SHA-256 (SHA256SUMS of that release). Its systemd unit serves the Docker Engine API on
+# /run/kiri/docker.sock for the group 'kiri'. The socket is opened to the runner's user with
+# 'chmod a+rw', which a runner that lives for one job allows. DOCKER_HOST names it, so the docker
+# CLI of the check and bollard both reach Kiri, not the runner's Docker.
+#
+# The job is bounded by a timeout, and the checkout runs with 'persist-credentials: false', as in
+# checks.yml.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kiri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KIRI_VERSION: 0.3.0
+      KIRI_SHA256: fe65b5fedbe368a5c050054e40f1186c51f4f39f2ca6ddec570d9abfb81d664e
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Install Kiri and serve its API
+        run: |
+          deb="$RUNNER_TEMP/kiri-lite_${KIRI_VERSION}_amd64.deb"
+          curl -fsSL -o "$deb" \
+            "https://github.com/libracoder/kiri/releases/download/v${KIRI_VERSION}/kiri-lite_${KIRI_VERSION}_amd64.deb"
+          echo "$KIRI_SHA256  $deb" | sha256sum -c -
+          sudo apt-get install -y "$deb"
+          sudo systemctl start kiri
+          socket=/run/kiri/docker.sock
+          for _ in $(seq 30); do [ -S "$socket" ] && break; sleep 1; done
+          [ -S "$socket" ] || { sudo journalctl -u kiri --no-pager | tail -50; echo "Kiri's socket never appeared" >&2; exit 1; }
+          sudo chmod a+rw "$socket"
+          echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
+      - name: Show the engine
+        run: docker version
+      - name: Run Q-4's checklist against Kiri
+        run: bash scripts/check-integration.sh --require-engine --checklist
+      - name: Kiri's log, after a failure
+        if: failure()
+        run: sudo journalctl -u kiri --no-pager | tail -200
