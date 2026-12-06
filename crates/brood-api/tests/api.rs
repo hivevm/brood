@@ -165,7 +165,7 @@ impl Backend for Fake {
             return Err(CoreError::Engine("the exec failed".into()));
         }
         let (client_end, mut server_end) = tokio::io::duplex(64 * 1024);
-        // The relay's first byte: a server answered (API-server-outlives-its-tunnel §4).
+        // The relay's first byte: a server answered (API-server-relay-and-stop-byte §4).
         tokio::io::AsyncWriteExt::write_all(&mut server_end, &[1])
             .await
             .map_err(CoreError::Io)?;

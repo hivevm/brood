@@ -445,7 +445,7 @@ async fn ping(given: Option<&str>) -> Done {
 }
 
 /// Names the Brood Server that runs in the container and the Sessions it ends, ends it, and
-/// starts the one of this brood (API-server-outlives-its-tunnel §9).
+/// starts the one of this brood (API-server-relay-and-stop-byte §9).
 async fn restart(given: Option<&str>) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
@@ -456,7 +456,7 @@ async fn restart(given: Option<&str>) -> Done {
         .unwrap_or(Err(ClientError::Closed));
     let (version, protocol, sessions) = match hello {
         Ok(mut connection) => {
-            // The Sessions this ends, by name (API-server-outlives-its-tunnel §9).
+            // The Sessions this ends, by name (API-server-relay-and-stop-byte §9).
             let listed = tokio::time::timeout(Duration::from_secs(10), connection.sessions())
                 .await
                 .ok()

@@ -185,7 +185,7 @@ enters. It opens no network port. When an upgraded `brood` meets a running serve
 protocol, it names both versions and refuses. `brood restart-server [<container>]` then ends that
 server, with its Sessions, which it names where the server speaks this protocol, and starts the
 one of this `brood`
-([API-server-outlives-its-tunnel](docs/adr/API-server-outlives-its-tunnel.md)):
+([API-server-relay-and-stop-byte](docs/adr/API-server-relay-and-stop-byte.md)):
 
 ```console
 $ brood restart-server my-dev-container

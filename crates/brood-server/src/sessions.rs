@@ -282,7 +282,7 @@ impl Sessions {
 
     /// Ends every Session: `SIGHUP` to each process group, then `SIGKILL` to those still running
     /// after `END_WAIT`. Returns once each process has ended or been killed, as the end of the
-    /// server needs it (API-server-outlives-its-tunnel §9).
+    /// server needs it (API-server-relay-and-stop-byte §9).
     pub fn end_all(&self) {
         let sessions: Vec<Arc<Session>> = self
             .table

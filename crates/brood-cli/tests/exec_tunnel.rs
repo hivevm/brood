@@ -5,7 +5,7 @@
 //! Container; and the files and processes services with `brood exec`. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
 //! BROOD_MISMATCH_SERVER_DIR.
-//! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-outlives-its-tunnel SEC-server-placed-by-digest
+//! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-relay-and-stop-byte SEC-server-placed-by-digest
 //! Verifies: API-sessions-outlive-their-client G-14 G-15
 //! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 
@@ -229,7 +229,7 @@ async fn ping_a_dev_container_prints_version_and_user_in_under_two_seconds() {
     assert!(took < Duration::from_secs(2), "brood ping took {took:?}");
 
     // The server of the remote user made its own socket directory, under the one brood-core
-    // placed for every user (API-server-outlives-its-tunnel §2).
+    // placed for every user (API-server-relay-and-stop-byte §2).
     let dirs = container
         .run(&[
             "sh",
@@ -298,7 +298,7 @@ async fn a_server_of_another_protocol_version_is_refused_with_both_versions() {
         "{stderr}"
     );
     // The error names the Sessions and the command that restarts the server
-    // (API-server-outlives-its-tunnel §8).
+    // (API-server-relay-and-stop-byte §8).
     assert!(stderr.contains("0 Session(s)"), "{stderr}");
     assert!(stderr.contains("brood restart-server"), "{stderr}");
     let old = serving(&container).await;
@@ -335,7 +335,7 @@ async fn the_server_outlives_brood_and_two_pings_reach_the_same_process() {
     let server_dir = env_dir("BROOD_SERVER_DIR");
     let (ok, first, stderr, _) = brood_ping(&container.id, &server_dir);
     assert!(ok, "the first brood ping failed: {stderr}");
-    // brood has ended; its server still runs (API-server-outlives-its-tunnel §1).
+    // brood has ended; its server still runs (API-server-relay-and-stop-byte §1).
     let pid = pid_of(&first);
     assert_eq!(serving(&container).await, vec![pid]);
     let (ok, second, stderr, _) = brood_ping(&container.id, &server_dir);
@@ -386,7 +386,7 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_its_socke
 
     // While the server runs, no TCP socket in the container listens, a line in state 0A, and one
     // Unix socket does, a line with the flag __SO_ACCEPTCON, 00010000: the server's own, in a
-    // directory of its user's with the mode 0700 (Q-5, API-server-outlives-its-tunnel §2, §3).
+    // directory of its user's with the mode 0700 (Q-5, API-server-relay-and-stop-byte §2, §3).
     let tables = container
         .run(&[
             "sh",
@@ -605,7 +605,7 @@ async fn a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it() {
         .unwrap();
     read_until(&mut terminal, &format!("again=[{pid}]")).await;
 
-    // A restart names the Session and ends it with the server (API-server-outlives-its-tunnel §9).
+    // A restart names the Session and ends it with the server (API-server-relay-and-stop-byte §9).
     drop(terminal);
     let (ok, stdout, stderr, _) = brood(
         &["restart-server", &container.id],

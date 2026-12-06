@@ -29,7 +29,7 @@ than anywhere else, and none beats one that has stopped being true.
 
 `brood` runs on the host and alone holds the engine's API. The Brood Server runs in the Workspace
 as long as the container does. Each Exec Tunnel reaches it through a relay on a Unix socket that
-only its user enters ([API-server-outlives-its-tunnel](adr/API-server-outlives-its-tunnel.md)).
+only its user enters ([API-server-relay-and-stop-byte](adr/API-server-relay-and-stop-byte.md)).
 The trust boundary between host and Workspace is the specification's *Threats*.
 
 Three more crossings sit beside the diagram. `brood serve` offers the local API on the host's

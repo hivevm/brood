@@ -1,5 +1,5 @@
 //! The Brood Server as a process of its own that outlives every Exec Tunnel, its Unix socket, and
-//! the relay that joins a tunnel to it (API-server-outlives-its-tunnel §1, §2, §4).
+//! the relay that joins a tunnel to it (API-server-relay-and-stop-byte §1, §2, §4).
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -14,7 +14,7 @@ use rustix::fs::{FlockOperation, flock};
 use crate::{BroodService, serve_shared};
 
 /// The directory under which each user's Brood Server keeps its socket, one directory per UID
-/// (API-server-outlives-its-tunnel §2). `brood-core` places it with the mode `1777`, as `/tmp`
+/// (API-server-relay-and-stop-byte §2). `brood-core` places it with the mode `1777`, as `/tmp`
 /// has it, so that each user creates its own directory in it.
 pub const RUN_DIR: &str = "/run/brood";
 
@@ -92,7 +92,7 @@ pub async fn run(dir: &Path, service: BroodService) -> Result<(), String> {
     }
     let listener = tokio::net::UnixListener::bind(&socket)
         .map_err(|e| format!("cannot listen on {}: {e}", socket.display()))?;
-    // SIGTERM, from `stop`, ends the Sessions with the server (API-server-outlives-its-tunnel §9).
+    // SIGTERM, from `stop`, ends the Sessions with the server (API-server-relay-and-stop-byte §9).
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| format!("cannot catch SIGTERM: {e}"))?;
     let sessions = service.sessions();
@@ -156,7 +156,7 @@ pub const RELAY_NONE: u8 = 0;
 /// Joins standard input and output to one connection on the socket of `dir`, and returns when
 /// either side closes. Carries bytes only, after one byte of its own: `RELAY_CONNECTED`, or
 /// `RELAY_NONE` where no server answers, so that `brood-core` starts one only then
-/// (API-server-outlives-its-tunnel §1, §4). With `wait`, it waits for a server that is still
+/// (API-server-relay-and-stop-byte §1, §4). With `wait`, it waits for a server that is still
 /// starting.
 pub fn relay(dir: &Path, wait: bool) -> Result<(), String> {
     // Standard output unbuffered: `Stdout` buffers by lines, which would hold back frames of
@@ -242,7 +242,7 @@ fn pump(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
 
 /// Ends the Brood Server of `dir`: `SIGTERM` to the process that holds the lock, then `SIGKILL`
 /// where it still holds it after a while. Returns whether a server ran
-/// (API-server-outlives-its-tunnel §9).
+/// (API-server-relay-and-stop-byte §9).
 pub fn stop(dir: &Path) -> Result<bool, String> {
     if let Some(_free) = lock(dir).map_err(|e| format!("cannot lock {}: {e}", dir.display()))? {
         return Ok(false);
@@ -376,7 +376,7 @@ fn is_server(pid: i32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-server-outlives-its-tunnel
+    //! Verifies: API-server-relay-and-stop-byte
     use super::*;
 
     fn base(name: &str) -> PathBuf {
