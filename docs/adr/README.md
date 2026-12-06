@@ -123,7 +123,7 @@ is the table a session reads.
 | [OPS-claude-installed-by-official-installer](OPS-claude-installed-by-official-installer.md) | brood up installs Claude Code natively with Anthropic's own installer, where a Workspace lacks it | `brood up`, the start of a Workspace through the API, `brood claude`, and the Claude Code endpoints of the API | 🟢 |
 | [OPS-server-linked-static-musl](OPS-server-linked-static-musl.md) | The Brood Server is linked static for musl by rust-lld, without a C toolchain | `crates/brood-server/`, `.cargo/config.toml`, `scripts/build-server.sh` | 🟢 |
 | [SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md) | Workflows reference actions by major tag, the release workflow by commit SHA | `.github/workflows/`, `.github/dependabot.yml`, `scripts/check-action-refs.sh` | 🟢 |
-| [SEC-brood-places-its-server](SEC-brood-places-its-server.md) | Brood places the Brood Server into a Workspace itself, never through a Feature | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | 🟢 |
+| [SEC-server-placed-by-digest](SEC-server-placed-by-digest.md) | Brood places the Brood Server itself, at a path that names its version and digest | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | 🟢 |
 | [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Every Workspace shares the host's Claude Code and gh logins, never isolated | `crates/brood-core/`, `crates/brood-cli/`, every command that creates a Workspace or starts Claude Code | 🟢 |
 | [SEC-lifecycle-and-host-commands](SEC-lifecycle-and-host-commands.md) | Lifecycle commands run in the Workspace through the Brood Server, the host command only for a local folder or on request | `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, every command that starts a Workspace | 🟢 |
 
@@ -135,6 +135,7 @@ flips its status.
 
 | ADR | Title | Applies to | Status |
 |-----|-------|------------|--------|
+| [SEC-brood-places-its-server](SEC-brood-places-its-server.md) | Brood places the Brood Server into a Workspace itself, never through a Feature | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | ⚪ |
 | [API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md) | Client and Brood Server speak gRPC over the Exec Tunnel, opened by a Handshake | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/` | ⚪ |
 | [ARC-remote-user-takes-host-ids](ARC-remote-user-takes-host-ids.md) | The remote user of a Workspace bound from a host folder takes the host user's UID and GID in the derived image | `crates/brood-core/`, every command that creates a Workspace from a host folder| ⚪ |
 | [API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md) | Brood interprets devcontainer.json itself, a named subset that grows, and refuses the rest | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | ⚪ |

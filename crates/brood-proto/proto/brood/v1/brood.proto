@@ -27,9 +27,11 @@ service Brood {
   // The entries of a directory, sorted by name, without `.` and `..`.
   rpc ListDir(ListDirRequest) returns (ListDirReply);
 
-  // Processes. A command without a terminal: the client sends `start` first and once; the
-  // server streams its output and ends with exactly one `exit`. A signal goes to the command's
-  // process group; a dropped call sends it SIGHUP.
+  // Processes. A command without a terminal: the client sends `start` or `attach` first and once;
+  // the server streams its output and ends with exactly one `exit`, or with `taken_over` or
+  // `detached`. A signal goes to the command's process group. A `start` with `session` makes the
+  // command a Session, which outlives the call as a terminal does; without it, the command is
+  // bound to the call, and a dropped call sends it SIGHUP.
   rpc Run(stream ProcessInput) returns (stream ProcessOutput);
 
   // A forwarded port (API-ports-forwarded-through-tunnel). The client sends `port` first and
@@ -69,6 +71,11 @@ message TerminalInput {
     bytes data = 2;
     TerminalSize resize = 3;
     TerminalAttach attach = 4;
+    // Detaches once everything sent before it reached the terminal; the server answers
+    // `detached` and ends the call.
+    bool detach = 5;
+    // The client received the exit; the Session is gone then (API-sessions-outlive-their-client §6).
+    bool exit_received = 6;
   }
 }
 
@@ -102,10 +109,14 @@ message TerminalOutput {
     uint64 session = 3;
     // Another client attached to the Session; the last message of the call.
     TakenOver taken_over = 4;
+    // The answer to `detach`; the last message of the call.
+    Detached detached = 5;
   }
 }
 
 message TakenOver {}
+
+message Detached {}
 
 message ListSessionsRequest {}
 
@@ -193,6 +204,11 @@ message ProcessInput {
     bool close_stdin = 3;
     // A signal number to send to the command's process group.
     int32 signal = 4;
+    // Attaches to a process Session by its id.
+    uint64 attach = 5;
+    // As for a terminal.
+    bool detach = 6;
+    bool exit_received = 7;
   }
 }
 
@@ -206,6 +222,8 @@ message ProcessStart {
   // Runs `argv` through the user's login shell, so that it is looked up in the PATH and with the
   // environment a login sets.
   bool login_shell = 4;
+  // Makes the command a Session (API-sessions-outlive-their-client §1, §2).
+  bool session = 5;
 }
 
 message ProcessOutput {
@@ -213,6 +231,10 @@ message ProcessOutput {
     bytes stdout = 1;
     bytes stderr = 2;
     ProcessExit exit = 3;
+    // The id of the Session, the first message of a call that started or attached to one.
+    uint64 session = 4;
+    TakenOver taken_over = 5;
+    Detached detached = 6;
   }
 }
 

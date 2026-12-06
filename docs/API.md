@@ -101,8 +101,11 @@ its user, and answers once it ended. Claude Code gets no input.
 `400` with an error. The answer:
 
 ```json
-{ "stdout": "…", "stderr": "", "truncated": false, "exit": { "code": 0, "signal": 0 } }
+{ "session": 7, "stdout": "…", "stderr": "", "truncated": false, "exit": { "code": 0, "signal": 0 } }
 ```
+
+Claude Code runs as a Session with the id `session`. When the request goes before it ended, as
+when the page closes, it runs on, and the Workspace's Sessions list it.
 
 Each of `stdout` and `stderr` keeps the first 4 MiB of what Claude Code printed; `truncated`
 says that more was dropped. The request stays open until Claude Code ends, with no time limit.
@@ -212,11 +215,13 @@ that runs already reports only `placing`, and `installing-claude` where it lacks
 start goes on to its end when the client closes the socket early, so that no container is left
 half made. An install of Claude Code ends within 15 minutes; past that, it is `unavailable`.
 
-### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>`
+### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>`
 
 An interactive terminal: the login shell of the Workspace's user, on a pseudo-terminal of the
 size given (24 by 80 where none is given). With `claude=true`, the login shell runs Claude Code in
-the Workspace's folder in place of an interactive session. The Workspace must be running.
+the Workspace's folder in place of an interactive shell. With `session=<id>`, the socket attaches
+to that terminal Session instead, takes it over from a client attached to it, and receives what
+it kept first. The Workspace must be running.
 
 Before the upgrade, the server refuses:
 
@@ -232,6 +237,7 @@ Once open:
 |-----------|---------|---------|
 | client → server | binary | Bytes typed into the terminal. |
 | client → server | text `{"resize":{"rows":40,"cols":120}}` | The terminal's new size. |
+| server → client | text `{"session":1}` | The id of the terminal's Session; the first message. |
 | server → client | binary | Bytes the terminal printed. |
 | server → client | text `{"exit":{"code":0,"signal":0}}` | The shell, or Claude Code, ended with its exit code or the signal that ended it; the server then closes. |
 | server → client | text `{"error":"…"}` | The terminal could not open; the server then closes. |
@@ -241,9 +247,60 @@ The terminal is a Session of the Brood Server. Closing the socket detaches from 
 runs on until it ends
 ([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)).
 
+### `DELETE /api/v1/workspaces/{name}?force=<bool>`
+
+Removes the Workspace's container with all it runs. Its clone or host folder stays. Where
+Sessions run in a running Workspace and `force` is not `true`, the server answers `409` and
+removes nothing:
+
+```json
+{ "error": "Sessions run in 'app'; force=true removes it with them", "sessions": [{ "id": 1, "kind": "terminal", "command": [] }] }
+```
+
+Otherwise it answers what it removed:
+
+```json
+{ "removed": "app", "container": "3f2a9c81d0e4…", "source": "/home/me/src/app" }
+```
+
+`404` answers a name no Workspace has, and `502` an engine that failed. The events stream reports
+the Workspace gone. The web UI asks before it removes, and again where Sessions run.
+
+### `GET /api/v1/workspaces/{name}/sessions`
+
+The Sessions of the running Workspace: its terminals and commands that run on without a client,
+and those that ended and whose exit no client received yet. The answer, by id:
+
+```json
+[
+  { "id": 1, "kind": "terminal", "command": [], "started": 1796580047, "attached": false, "exit": null },
+  { "id": 2, "kind": "process", "command": ["sh", "-c", "make"], "started": 1796580101, "attached": true, "exit": { "code": 0, "signal": 0 } }
+]
+```
+
+`command` is empty for the login shell; `started` counts seconds since the Unix epoch. It
+refuses as the terminal does: `404`, `409`, or `502`.
+
+### `GET /api/v1/workspaces/{name}/process?session=<id>`
+
+A WebSocket attached to a process Session, such as one `brood exec` or Claude Code with a prompt
+started. It takes the Session over from a client attached to it. It refuses as the terminal does.
+
+| Direction | Message | Meaning |
+|-----------|---------|---------|
+| client → server | binary | Bytes for the command's standard input. |
+| client → server | text `{"signal":2}` | A signal for the command's process group. |
+| server → client | text `{"session":2}` | The id of the Session; the first message. |
+| server → client | text `{"stdout":"…"}`, `{"stderr":"…"}` | What the command printed, the kept output first. |
+| server → client | text `{"exit":{"code":0,"signal":0}}` | The command ended; the Session is gone, and the server closes. |
+| server → client | text `{"taken_over":true}` | Another client attached; the server closes. |
+| server → client | text `{"error":"…"}` | No such process Session, or the tunnel failed; the server closes. |
+
+Closing the socket detaches; the command runs on.
+
 ## The web UI
 
 `GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored scripts under
 `/vendor/`. It is plain HTML and JavaScript without a build step. It lists the Workspaces, starts
-new ones, and opens a terminal, Claude Code, and the files of the one selected. It uses the
-endpoints and streams above, and nothing else.
+new ones, and opens a terminal, Claude Code, the files, and the Sessions of the one selected. It
+uses the endpoints and streams above, and nothing else.

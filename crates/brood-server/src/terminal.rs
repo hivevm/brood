@@ -2,8 +2,9 @@
 //! streamed both ways to the client attached to it (G-6, API-sessions-outlive-their-client).
 //!
 //! The shell is started by `std::process` and its pseudo-terminal is served by plain threads, so
-//! the server needs neither tokio's process driver nor its signal driver, which opens a socket
-//! (API-server-outlives-its-tunnel §3; CONVENTIONS.md, "A test of a binary keeps its features").
+//! the service needs no process driver of tokio. Only `serve` brings the signal driver, for its
+//! own SIGTERM; the binary without an argument holds no socket (API-server-outlives-its-tunnel
+//! §3; CONVENTIONS.md, "A test of a binary keeps its features").
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -16,9 +17,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use brood_proto::v1::terminal_input::Input;
-use brood_proto::v1::{TerminalExit, TerminalInput, TerminalOpen, TerminalOutput, TerminalSize};
+use brood_proto::v1::{TerminalInput, TerminalOpen, TerminalOutput, TerminalSize};
 
-use crate::sessions::{Session, Sessions};
+use crate::sessions::{Chunk, Client, Exit, Kind, Session, Sessions};
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
@@ -121,9 +122,15 @@ pub(crate) async fn open(
         Some(TerminalInput {
             input: Some(Input::Attach(attach)),
         }) => {
-            let session = sessions.get(attach.session).ok_or_else(|| {
-                Status::not_found(format!("no Session {} in this server", attach.session))
-            })?;
+            let session = sessions
+                .get(attach.session)
+                .filter(|session| session.is_terminal())
+                .ok_or_else(|| {
+                    Status::not_found(format!(
+                        "no terminal Session {} in this server",
+                        attach.session
+                    ))
+                })?;
             (session, attach.size)
         }
         _ => {
@@ -134,7 +141,7 @@ pub(crate) async fn open(
     };
 
     let (output, stream) = mpsc::channel(64);
-    let token = session.attach(output.clone(), size, &sessions);
+    let token = session.attach(Client::Terminal(output.clone()), size);
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -144,6 +151,16 @@ pub(crate) async fn open(
                     }
                     Ok(Some(TerminalInput { input: Some(Input::Resize(size)) })) => {
                         session.resize(token, size);
+                    }
+                    // Everything the client sent before went in by now (§8).
+                    Ok(Some(TerminalInput { input: Some(Input::Detach(true)) })) => {
+                        session.detach_on_request(token).await;
+                        break;
+                    }
+                    // The call ends with the receipt, which tells the client it arrived.
+                    Ok(Some(TerminalInput { input: Some(Input::ExitReceived(true)) })) => {
+                        session.exit_received(token, &sessions);
+                        break;
                     }
                     Ok(Some(_)) => {}
                     // The client is done typing, or gone: either detaches.
@@ -166,15 +183,17 @@ fn start(pty: Pty, command: Vec<String>, sessions: &Arc<Sessions>) -> Result<Arc
     let reader = master.try_clone().map_err(io_status)?;
     let writer = master.try_clone().map_err(io_status)?;
     let (keys, typed) = std::sync::mpsc::channel::<Vec<u8>>();
-    let session = sessions.insert(master, keys, command);
+    // The shell leads its own session and process group, whose id is its pid.
+    let group = rustix::process::Pid::from_child(&pty.child);
+    let session = sessions.insert(Kind::Terminal(master), group, keys, command);
     let (drained, done) = std::sync::mpsc::channel();
     std::thread::spawn({
         let session = Arc::clone(&session);
         move || pump_output(reader, &session, drained)
     });
     std::thread::spawn({
-        let (session, sessions) = (Arc::clone(&session), Arc::clone(sessions));
-        move || report_exit(pty.child, done, &session, &sessions)
+        let session = Arc::clone(&session);
+        move || report_exit(pty.child, done, &session)
     });
     std::thread::spawn(move || pump_input(writer, typed));
     Ok(session)
@@ -234,10 +253,11 @@ impl Pty {
             .stdin(Stdio::from(subordinate.try_clone()?))
             .stdout(Stdio::from(subordinate.try_clone()?))
             .stderr(Stdio::from(subordinate));
-        // SAFETY: between fork and exec the closure calls only setsid and ioctl, which are
-        // async-signal-safe, and allocates nothing.
+        // SAFETY: between fork and exec the closure calls only signal, setsid, and ioctl, which
+        // are async-signal-safe, and allocates nothing.
         unsafe {
             command.pre_exec(|| {
+                default_signals();
                 rustix::process::setsid()?;
                 // Standard input is the subordinate side by now.
                 let stdin = std::os::fd::BorrowedFd::borrow_raw(0);
@@ -250,6 +270,22 @@ impl Pty {
             master: File::from(master),
             child,
         })
+    }
+}
+
+/// Gives the interrupt and quit signals their default action again in a child about to exec. The
+/// server may have inherited them ignored, as a process started in the background does, and a
+/// shell cannot trap a signal ignored when it started: Ctrl-C would not reach the command
+/// (API-sessions-outlive-their-client §5).
+///
+/// # Safety
+///
+/// Only between fork and exec, where it calls `signal`, which is async-signal-safe.
+pub(crate) unsafe fn default_signals() {
+    // SAFETY: the caller is between fork and exec; `signal` is async-signal-safe.
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_DFL);
+        libc::signal(libc::SIGQUIT, libc::SIG_DFL);
     }
 }
 
@@ -270,7 +306,7 @@ fn pump_output(mut master: File, session: &Session, drained: std::sync::mpsc::Se
     loop {
         match master.read(&mut buffer) {
             Ok(0) => break,
-            Ok(n) => session.output(&buffer[..n]),
+            Ok(n) => session.output(Chunk::Terminal(buffer[..n].to_vec())),
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             // Linux answers EIO once no process holds the subordinate side open.
             Err(_) => break,
@@ -280,25 +316,20 @@ fn pump_output(mut master: File, session: &Session, drained: std::sync::mpsc::Se
 }
 
 /// Waits for the shell, gives its last output up to `DRAIN` to arrive, and records how it ended.
-fn report_exit(
-    mut child: Child,
-    drained: std::sync::mpsc::Receiver<()>,
-    session: &Session,
-    sessions: &Sessions,
-) {
+fn report_exit(mut child: Child, drained: std::sync::mpsc::Receiver<()>, session: &Session) {
     let status = child.wait();
     let _ = drained.recv_timeout(DRAIN);
     let exit = match status {
-        Ok(status) => TerminalExit {
+        Ok(status) => Exit {
             code: status.code().unwrap_or(0),
             signal: status.signal().unwrap_or(0),
         },
-        Err(_) => TerminalExit {
+        Err(_) => Exit {
             code: -1,
             signal: 0,
         },
     };
-    session.exited(exit, sessions);
+    session.exited(exit);
 }
 
 /// Writes what the user types into the terminal, on a thread of its own, so a shell that does

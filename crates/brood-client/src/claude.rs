@@ -172,7 +172,8 @@ impl Connection {
                     };
                     return Ok((code, String::from_utf8_lossy(&stderr).into_owned()));
                 }
-                None => return Err(ClientError::Closed),
+                // A bound process is no Session, which another client could take over.
+                Some(ProcessEvent::TakenOver) | None => return Err(ClientError::Closed),
             }
         }
     }

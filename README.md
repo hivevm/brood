@@ -136,6 +136,11 @@ $ brood use brood
 current workspace: brood (running)
 ```
 
+`brood rm <name>` removes a Workspace's container with all it runs. Its clone in `dc-projects`
+or its host folder stays, so that `brood up` brings it back. Where Sessions run in it, `brood rm`
+lists them and asks on a terminal, and refuses elsewhere; `--force` removes it all the same. A
+Workspace that was current is no longer.
+
 `brood up` reports each step on standard error as it begins: cloning, pulling the image,
 creating and starting the container.
 
@@ -221,6 +226,14 @@ $ echo $?
 3
 ```
 
+The command is a Session too, and runs on when `brood` ends. Ctrl-C reaches it as `SIGINT`.
+`SIGTERM`, `SIGHUP`, or a lost connection detach `brood` from it, and `brood attach <id>` prints
+later what it printed meanwhile and ends with its status. `brood claude -p` is such a command.
+
+A `brood` that did not see its Session end never ends with 0, so that a script does not take it
+for success: a signal ends it with 128 and the signal's number, a lost connection or a takeover
+with 1. Only Ctrl-P Ctrl-Q, a detach on purpose from a terminal, ends it with 0.
+
 `brood up` installs Claude Code natively, without Node.js, where the Workspace's user lacks it. It
 runs Anthropic's own installer (`https://claude.ai/install.sh`, channel `stable`) as that user,
 which needs `bash` and `curl` or `wget` in the image. Where the image lacks them, `brood up` names
@@ -234,8 +247,8 @@ Arguments after `--` go to Claude Code. `brood` starts it through the user's log
 
 `brood serve` starts the web UI on `127.0.0.1` and prints its URL with a one-time token. It lists
 every Workspace with its state, kept live, and starts new ones from a folder or a Git URL. For
-the one selected it opens a terminal, runs Claude Code interactively or with a prompt, and shows
-its files read-only. The UI uses
+the one selected it opens a terminal, runs Claude Code interactively or with a prompt, shows
+its files read-only, and lists its Sessions to open again. The UI uses
 only the local API of `brood serve`, which any other client can use too, as
 [`docs/API.md`](docs/API.md) describes:
 

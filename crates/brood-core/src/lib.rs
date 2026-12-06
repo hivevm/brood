@@ -89,6 +89,14 @@ pub trait Backend: Send + Sync {
     /// Removes the container, running or not.
     fn remove(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    /// The size of the file at `path` in the container, from the engine's stat of it; `None`
+    /// where nothing lies there.
+    fn file_size(
+        &self,
+        container: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<u64>, CoreError>> + Send;
+
     /// The tar archive of the file or folder at `path` in the container, its volumes included;
     /// `None` where nothing lies there. The container need not run.
     fn download(
@@ -202,7 +210,7 @@ pub enum CoreError {
     Engine(String),
     /// No Brood Server binary lies where Brood looked (OPS-server-binaries-beside-brood §3).
     NoServerBinary(PathBuf),
-    /// Brood carries no Brood Server for this architecture (SEC-brood-places-its-server §5).
+    /// Brood carries no Brood Server for this architecture (SEC-server-placed-by-digest §6).
     UnknownArchitecture(String),
     /// Reading a local file failed.
     Io(std::io::Error),

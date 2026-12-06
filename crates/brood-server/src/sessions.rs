@@ -1,22 +1,25 @@
-//! The Sessions of a Brood Server: terminals that outlive the call that started them, which one
-//! client at a time attaches to (API-sessions-outlive-their-client).
+//! The Sessions of a Brood Server: terminals and processes that outlive the call that started
+//! them, which one client at a time attaches to (API-sessions-outlive-their-client).
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::os::fd::AsFd;
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use brood_proto::v1::terminal_output::Output;
-use brood_proto::v1::{SessionInfo, TakenOver, TerminalExit, TerminalOutput, TerminalSize};
+use brood_proto::v1::{
+    Detached, ProcessExit, ProcessOutput, SessionInfo, TakenOver, TerminalExit, TerminalOutput,
+    TerminalSize, process_output, terminal_output,
+};
+use rustix::process::{Pid, Signal};
 use tokio::sync::mpsc;
 use tonic::Status;
 
 /// How much output a Session keeps for the next attach (API-sessions-outlive-their-client §4).
 pub const KEPT: usize = 1024 * 1024;
 
-/// Where the output of a call goes.
-type Sender = mpsc::Sender<Result<TerminalOutput, Status>>;
+/// How long the end of the server gives its Sessions after `SIGHUP`, before `SIGKILL`.
+const END_WAIT: Duration = Duration::from_secs(2);
 
 /// The Sessions of one Brood Server, shared by every connection.
 #[derive(Default)]
@@ -30,22 +33,178 @@ struct Table {
     sessions: HashMap<u64, Arc<Session>>,
 }
 
-/// A terminal Session: a shell on a pseudo-terminal, its kept output, and the client attached.
+/// What a Session runs.
+pub(crate) enum Kind {
+    /// A shell on a pseudo-terminal, whose controlling side this is.
+    Terminal(File),
+    /// A command with its standard streams piped.
+    Process,
+}
+
+/// A piece of a Session's output.
+#[derive(Clone)]
+pub(crate) enum Chunk {
+    Terminal(Vec<u8>),
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
+}
+
+impl Chunk {
+    fn len(&self) -> usize {
+        match self {
+            Self::Terminal(d) | Self::Stdout(d) | Self::Stderr(d) => d.len(),
+        }
+    }
+
+    /// Drops the first `n` bytes.
+    fn skip(&mut self, n: usize) {
+        match self {
+            Self::Terminal(d) | Self::Stdout(d) | Self::Stderr(d) => {
+                d.drain(..n.min(d.len()));
+            }
+        }
+    }
+}
+
+/// How a Session's process ended: its exit code, or the signal that ended it with code 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Exit {
+    pub(crate) code: i32,
+    pub(crate) signal: i32,
+}
+
+/// What the server tells the client attached.
+enum Message {
+    Session(u64),
+    Chunk(Chunk),
+    Exit(Exit),
+    TakenOver,
+    Detached,
+}
+
+/// The output of a call attached to a Session, by the kind of the call.
+#[derive(Clone)]
+pub(crate) enum Client {
+    Terminal(mpsc::Sender<Result<TerminalOutput, Status>>),
+    Process(mpsc::Sender<Result<ProcessOutput, Status>>),
+}
+
+/// Why a message did not go to a client.
+enum Unsent {
+    Full(Message),
+    Closed,
+}
+
+impl Client {
+    fn try_send(&self, message: Message) -> Result<(), Unsent> {
+        use mpsc::error::TrySendError;
+        match self {
+            Self::Terminal(output) => match output.try_send(Ok(terminal(&message))) {
+                Ok(()) => Ok(()),
+                Err(TrySendError::Full(_)) => Err(Unsent::Full(message)),
+                Err(TrySendError::Closed(_)) => Err(Unsent::Closed),
+            },
+            Self::Process(output) => match output.try_send(Ok(process(&message))) {
+                Ok(()) => Ok(()),
+                Err(TrySendError::Full(_)) => Err(Unsent::Full(message)),
+                Err(TrySendError::Closed(_)) => Err(Unsent::Closed),
+            },
+        }
+    }
+
+    async fn send(&self, message: Message) {
+        match self {
+            Self::Terminal(output) => {
+                let _ = output.send(Ok(terminal(&message))).await;
+            }
+            Self::Process(output) => {
+                let _ = output.send(Ok(process(&message))).await;
+            }
+        }
+    }
+}
+
+fn terminal(message: &Message) -> TerminalOutput {
+    use terminal_output::Output;
+    let output = match message {
+        Message::Session(id) => Output::Session(*id),
+        Message::Chunk(Chunk::Terminal(d) | Chunk::Stdout(d) | Chunk::Stderr(d)) => {
+            Output::Data(d.clone())
+        }
+        Message::Exit(exit) => Output::Exit(TerminalExit {
+            code: exit.code,
+            signal: exit.signal,
+        }),
+        Message::TakenOver => Output::TakenOver(TakenOver {}),
+        Message::Detached => Output::Detached(Detached {}),
+    };
+    TerminalOutput {
+        output: Some(output),
+    }
+}
+
+fn process(message: &Message) -> ProcessOutput {
+    use process_output::Output;
+    let output = match message {
+        Message::Session(id) => Output::Session(*id),
+        Message::Chunk(Chunk::Stdout(d) | Chunk::Terminal(d)) => Output::Stdout(d.clone()),
+        Message::Chunk(Chunk::Stderr(d)) => Output::Stderr(d.clone()),
+        Message::Exit(exit) => Output::Exit(ProcessExit {
+            code: exit.code,
+            signal: exit.signal,
+        }),
+        Message::TakenOver => Output::TakenOver(TakenOver {}),
+        Message::Detached => Output::Detached(Detached {}),
+    };
+    ProcessOutput {
+        output: Some(output),
+    }
+}
+
+/// A Session: a process, its kept output, and the client attached.
 pub(crate) struct Session {
     id: u64,
+    kind: Kind,
+    /// The process group, which the shell or the command leads.
+    group: Pid,
     command: Vec<String>,
     started: u64,
-    master: File,
-    keys: Mutex<std::sync::mpsc::Sender<Vec<u8>>>,
+    keys: Mutex<Option<std::sync::mpsc::Sender<Vec<u8>>>>,
     state: Mutex<State>,
 }
 
 #[derive(Default)]
 struct State {
-    kept: VecDeque<u8>,
-    attached: Option<(u64, Sender)>,
+    /// The kept output, each chunk with its number in the order of all output.
+    kept: VecDeque<(u64, Chunk)>,
+    kept_len: usize,
+    /// The number of the last chunk of output.
+    seq: u64,
+    attached: Option<Attached>,
     next_token: u64,
-    exit: Option<TerminalExit>,
+    exit: Option<Exit>,
+}
+
+/// The client attached. It is live once the output kept for it went out: until then, new output
+/// waits in the kept output, so that it comes after the older.
+struct Attached {
+    token: u64,
+    client: Client,
+    live: bool,
+}
+
+impl State {
+    fn is_attached(&self, token: u64) -> bool {
+        self.attached.as_ref().is_some_and(|a| a.token == token)
+    }
+
+    /// The client of the live attach.
+    fn live(&self) -> Option<(u64, Client)> {
+        self.attached
+            .as_ref()
+            .filter(|a| a.live)
+            .map(|a| (a.token, a.client.clone()))
+    }
 }
 
 impl Sessions {
@@ -69,11 +228,17 @@ impl Sessions {
                 let state = session.state.lock().unwrap();
                 SessionInfo {
                     id: session.id,
-                    kind: "terminal".into(),
+                    kind: match session.kind {
+                        Kind::Terminal(_) => "terminal".into(),
+                        Kind::Process => "process".into(),
+                    },
                     command: session.command.clone(),
                     started: session.started,
                     attached: state.attached.is_some(),
-                    exit: state.exit,
+                    exit: state.exit.map(|exit| TerminalExit {
+                        code: exit.code,
+                        signal: exit.signal,
+                    }),
                 }
             })
             .collect();
@@ -85,10 +250,11 @@ impl Sessions {
         self.table.lock().unwrap().sessions.get(&id).cloned()
     }
 
-    /// Holds a new terminal Session, whose input goes to `keys`.
+    /// Holds a new Session of the process group `group`, whose input goes to `keys`.
     pub(crate) fn insert(
         &self,
-        master: File,
+        kind: Kind,
+        group: Pid,
         keys: std::sync::mpsc::Sender<Vec<u8>>,
         command: Vec<String>,
     ) -> Arc<Session> {
@@ -96,13 +262,14 @@ impl Sessions {
         table.next += 1;
         let session = Arc::new(Session {
             id: table.next,
+            kind,
+            group,
             command,
             started: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0),
-            master,
-            keys: Mutex::new(keys),
+            keys: Mutex::new(Some(keys)),
             state: Mutex::new(State::default()),
         });
         table.sessions.insert(session.id, Arc::clone(&session));
@@ -112,148 +279,280 @@ impl Sessions {
     fn remove(&self, id: u64) {
         self.table.lock().unwrap().sessions.remove(&id);
     }
+
+    /// Ends every Session: `SIGHUP` to each process group, then `SIGKILL` to those still running
+    /// after `END_WAIT`. Returns once each process has ended or been killed, as the end of the
+    /// server needs it (API-server-outlives-its-tunnel §9).
+    pub fn end_all(&self) {
+        let sessions: Vec<Arc<Session>> = self
+            .table
+            .lock()
+            .unwrap()
+            .sessions
+            .values()
+            .cloned()
+            .collect();
+        for session in &sessions {
+            if !session.has_exited() {
+                let _ = rustix::process::kill_process_group(session.group, Signal::HUP);
+            }
+        }
+        let deadline = Instant::now() + END_WAIT;
+        while Instant::now() < deadline && sessions.iter().any(|s| !s.has_exited()) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for session in sessions.iter().filter(|s| !s.has_exited()) {
+            let _ = rustix::process::kill_process_group(session.group, Signal::KILL);
+        }
+    }
 }
 
 impl Session {
-    /// Attaches the client whose output goes to `output`, and returns its token.
+    pub(crate) fn is_terminal(&self) -> bool {
+        matches!(self.kind, Kind::Terminal(_))
+    }
+
+    fn has_exited(&self) -> bool {
+        self.state.lock().unwrap().exit.is_some()
+    }
+
+    /// Attaches the client whose output goes to `client`, and returns its token.
     ///
     /// The client receives the Session's id, then what the Session kept, then the output as it
     /// comes. An earlier client is told it was taken over. A terminal takes `size` where given,
     /// and its foreground process group gets `SIGWINCH` to redraw. An exited Session sends its
-    /// exit and is gone (API-sessions-outlive-their-client §3, §4, §6).
-    pub(crate) fn attach(
-        &self,
-        output: Sender,
-        size: Option<TerminalSize>,
-        sessions: &Sessions,
-    ) -> u64 {
-        let mut state = self.state.lock().unwrap();
-        if let Some((_, earlier)) = state.attached.take() {
-            // The earlier client may lag behind; its notice waits for room off this lock.
-            tokio::spawn(async move {
-                let _ = earlier
-                    .send(Ok(message(Output::TakenOver(TakenOver {}))))
-                    .await;
+    /// exit, and is gone once the client says it received it
+    /// (API-sessions-outlive-their-client §3, §4, §6).
+    pub(crate) fn attach(self: &Arc<Self>, client: Client, size: Option<TerminalSize>) -> u64 {
+        let token = {
+            let mut state = self.state.lock().unwrap();
+            if let Some(earlier) = state.attached.take() {
+                // The earlier client may lag behind; its notice waits for room off this lock.
+                tokio::spawn(async move { earlier.client.send(Message::TakenOver).await });
+            }
+            state.next_token += 1;
+            let token = state.next_token;
+            state.attached = Some(Attached {
+                token,
+                client: client.clone(),
+                live: false,
             });
+            token
+        };
+        // The kept output may outnumber the room of the channel, so it goes out off the lock, in
+        // rounds, until no newer output is left; the attach is live from then on.
+        let session = Arc::clone(self);
+        tokio::spawn(async move {
+            client.send(Message::Session(session.id)).await;
+            let mut sent = 0;
+            loop {
+                let (chunks, exit) = {
+                    let mut state = session.state.lock().unwrap();
+                    if !state.is_attached(token) {
+                        return;
+                    }
+                    let chunks: Vec<(u64, Chunk)> = state
+                        .kept
+                        .iter()
+                        .filter(|(seq, _)| *seq > sent)
+                        .cloned()
+                        .collect();
+                    if chunks.is_empty()
+                        && let Some(attached) = state.attached.as_mut()
+                    {
+                        attached.live = true;
+                    }
+                    (chunks, state.exit)
+                };
+                if chunks.is_empty() {
+                    if let Some(exit) = exit {
+                        client.send(Message::Exit(exit)).await;
+                    }
+                    return;
+                }
+                sent = chunks.last().map_or(sent, |(seq, _)| *seq);
+                for chunk in coalesce(chunks.into_iter().map(|(_, chunk)| chunk)) {
+                    client.send(Message::Chunk(chunk)).await;
+                }
+            }
+        });
+        if !self.has_exited()
+            && let Kind::Terminal(master) = &self.kind
+        {
+            if let Some(size) = size {
+                let _ = rustix::termios::tcsetwinsize(
+                    master.as_fd(),
+                    crate::terminal::winsize(Some(size)),
+                );
+            }
+            self.redraw();
         }
-        state.next_token += 1;
-        let token = state.next_token;
-        // A fresh channel has room for these three, so no send waits under the lock.
-        let _ = output.try_send(Ok(message(Output::Session(self.id))));
-        if !state.kept.is_empty() {
-            let kept: Vec<u8> = state.kept.iter().copied().collect();
-            let _ = output.try_send(Ok(message(Output::Data(kept))));
-        }
-        if let Some(exit) = state.exit {
-            let _ = output.try_send(Ok(message(Output::Exit(exit))));
-            drop(state);
-            sessions.remove(self.id);
-            return token;
-        }
-        state.attached = Some((token, output));
-        drop(state);
-        if let Some(size) = size {
-            let _ = rustix::termios::tcsetwinsize(
-                self.master.as_fd(),
-                crate::terminal::winsize(Some(size)),
-            );
-        }
-        self.redraw();
         token
     }
 
     /// Asks the program in the foreground of the terminal to redraw its screen.
     fn redraw(&self) {
-        if let Ok(group) = rustix::termios::tcgetpgrp(self.master.as_fd()) {
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::WINCH);
+        if let Kind::Terminal(master) = &self.kind
+            && let Ok(group) = rustix::termios::tcgetpgrp(master.as_fd())
+        {
+            let _ = rustix::process::kill_process_group(group, Signal::WINCH);
         }
     }
 
     /// Detaches the client of `token`, where it is still the one attached. Sends no signal.
     pub(crate) fn detach(&self, token: u64) {
         let mut state = self.state.lock().unwrap();
-        if state.attached.as_ref().is_some_and(|(t, _)| *t == token) {
+        if state.is_attached(token) {
             state.attached = None;
         }
     }
 
+    /// Detaches the client of `token` on its request, once its earlier input went in, and
+    /// answers it so (§8).
+    pub(crate) async fn detach_on_request(&self, token: u64) {
+        let client = {
+            let mut state = self.state.lock().unwrap();
+            if state.is_attached(token) {
+                state.attached.take().map(|a| a.client)
+            } else {
+                None
+            }
+        };
+        if let Some(client) = client {
+            client.send(Message::Detached).await;
+        }
+    }
+
     fn is_attached(&self, token: u64) -> bool {
-        let state = self.state.lock().unwrap();
-        state.attached.as_ref().is_some_and(|(t, _)| *t == token)
+        self.state.lock().unwrap().is_attached(token)
     }
 
     /// Types `data`, where the client of `token` is still the one attached.
     pub(crate) fn type_keys(&self, token: u64, data: Vec<u8>) {
+        if self.is_attached(token)
+            && let Some(keys) = self.keys.lock().unwrap().as_ref()
+        {
+            let _ = keys.send(data);
+        }
+    }
+
+    /// Closes the input of a process, where the client of `token` is still the one attached.
+    pub(crate) fn close_input(&self, token: u64) {
         if self.is_attached(token) {
-            let _ = self.keys.lock().unwrap().send(data);
+            self.keys.lock().unwrap().take();
+        }
+    }
+
+    /// Sends `signal` to the process group, where the client of `token` is still attached and
+    /// the process runs (§5).
+    pub(crate) fn signal(&self, token: u64, signal: Signal) {
+        if self.is_attached(token) && !self.has_exited() {
+            let _ = rustix::process::kill_process_group(self.group, signal);
         }
     }
 
     /// Resizes the terminal, where the client of `token` is still the one attached.
     pub(crate) fn resize(&self, token: u64, size: TerminalSize) {
-        if self.is_attached(token) {
-            let _ = rustix::termios::tcsetwinsize(
-                self.master.as_fd(),
-                crate::terminal::winsize(Some(size)),
-            );
+        if self.is_attached(token)
+            && let Kind::Terminal(master) = &self.kind
+        {
+            let _ =
+                rustix::termios::tcsetwinsize(master.as_fd(), crate::terminal::winsize(Some(size)));
         }
     }
 
-    /// Keeps `data`, at most the last `KEPT` bytes, and sends it to the client attached.
-    pub(crate) fn output(&self, data: &[u8]) {
+    /// Removes the Session once the client of `token` received its exit (§6).
+    pub(crate) fn exit_received(&self, token: u64, sessions: &Sessions) {
+        let received = {
+            let state = self.state.lock().unwrap();
+            state.exit.is_some() && state.is_attached(token)
+        };
+        if received {
+            sessions.remove(self.id);
+        }
+    }
+
+    /// Keeps `chunk`, at most the last `KEPT` bytes of output, and sends it to the client
+    /// attached. A client that reads slowly holds the reader back only while it is the one
+    /// attached; a takeover frees the reader for the next.
+    pub(crate) fn output(&self, chunk: Chunk) {
         let attached = {
             let mut state = self.state.lock().unwrap();
-            keep(&mut state.kept, data);
-            state.attached.clone()
+            keep(&mut state, chunk.clone());
+            state.live()
         };
-        let Some((token, output)) = attached else {
-            return;
-        };
-        // A client that reads slowly holds the reader back only while it is the one attached; a
-        // takeover frees the reader for the next.
-        let mut pending = Ok(message(Output::Data(data.to_vec())));
+        if let Some((token, client)) = attached {
+            self.deliver(token, &client, Message::Chunk(chunk));
+        }
+    }
+
+    /// Sends `message` to the client of `token` from a thread, waiting for room while it is
+    /// still the one attached.
+    fn deliver(&self, token: u64, client: &Client, mut message: Message) {
         loop {
-            match output.try_send(pending) {
+            match client.try_send(message) {
                 Ok(()) => return,
-                Err(mpsc::error::TrySendError::Closed(_)) => {
+                Err(Unsent::Closed) => {
                     self.detach(token);
                     return;
                 }
-                Err(mpsc::error::TrySendError::Full(back)) => {
+                Err(Unsent::Full(back)) => {
                     if !self.is_attached(token) {
                         return;
                     }
-                    pending = back;
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    message = back;
+                    std::thread::sleep(Duration::from_millis(5));
                 }
             }
         }
     }
 
-    /// Records how the process ended. With a client attached, it receives the exit and the
-    /// Session is gone; otherwise the Session keeps the exit for the next attach (§6).
-    pub(crate) fn exited(&self, exit: TerminalExit, sessions: &Sessions) {
-        let mut state = self.state.lock().unwrap();
-        state.exit = Some(exit);
-        if let Some((_, output)) = state.attached.take() {
-            drop(state);
-            let _ = output.blocking_send(Ok(message(Output::Exit(exit))));
-            sessions.remove(self.id);
+    /// Records how the process ended, and sends it to the client attached. The Session stays
+    /// until a client says it received the exit (§6).
+    pub(crate) fn exited(&self, exit: Exit) {
+        let attached = {
+            let mut state = self.state.lock().unwrap();
+            state.exit = Some(exit);
+            state.live()
+        };
+        if let Some((token, client)) = attached {
+            self.deliver(token, &client, Message::Exit(exit));
         }
     }
 }
 
-/// Appends `data` to `kept` and drops the oldest bytes beyond `KEPT`.
-fn keep(kept: &mut VecDeque<u8>, data: &[u8]) {
-    let data = &data[data.len().saturating_sub(KEPT)..];
-    let over = (kept.len() + data.len()).saturating_sub(KEPT);
-    kept.drain(..over);
-    kept.extend(data);
+/// Joins neighbouring chunks of the same stream, so that the kept output goes out in few
+/// messages.
+fn coalesce(chunks: impl Iterator<Item = Chunk>) -> Vec<Chunk> {
+    let mut joined: Vec<Chunk> = Vec::new();
+    for chunk in chunks {
+        match (joined.last_mut(), chunk) {
+            (Some(Chunk::Terminal(into)), Chunk::Terminal(data))
+            | (Some(Chunk::Stdout(into)), Chunk::Stdout(data))
+            | (Some(Chunk::Stderr(into)), Chunk::Stderr(data)) => into.extend(data),
+            (_, chunk) => joined.push(chunk),
+        }
+    }
+    joined
 }
 
-fn message(output: Output) -> TerminalOutput {
-    TerminalOutput {
-        output: Some(output),
+/// Appends `chunk` to the kept output and drops the oldest bytes beyond `KEPT`.
+fn keep(state: &mut State, mut chunk: Chunk) {
+    let over = chunk.len().saturating_sub(KEPT);
+    chunk.skip(over);
+    state.seq += 1;
+    state.kept_len += chunk.len();
+    state.kept.push_back((state.seq, chunk));
+    while state.kept_len > KEPT {
+        let excess = state.kept_len - KEPT;
+        let (_, front) = state.kept.front_mut().expect("kept output over the bound");
+        if front.len() <= excess {
+            state.kept_len -= front.len();
+            state.kept.pop_front();
+        } else {
+            front.skip(excess);
+            state.kept_len -= excess;
+        }
     }
 }
 
@@ -262,22 +561,71 @@ mod tests {
     //! Verifies: API-sessions-outlive-their-client
     use super::*;
 
+    fn bytes(state: &State) -> Vec<u8> {
+        state
+            .kept
+            .iter()
+            .flat_map(|(_, c)| match c {
+                Chunk::Terminal(d) | Chunk::Stdout(d) | Chunk::Stderr(d) => d.clone(),
+            })
+            .collect()
+    }
+
     #[test]
     fn the_kept_output_is_the_last_mebibyte() {
-        let mut kept = VecDeque::new();
-        keep(&mut kept, &vec![b'a'; KEPT - 10]);
-        keep(&mut kept, b"0123456789ABCDEF");
+        let mut state = State::default();
+        keep(&mut state, Chunk::Terminal(vec![b'a'; KEPT - 10]));
+        keep(&mut state, Chunk::Terminal(b"0123456789ABCDEF".to_vec()));
+        let kept = bytes(&state);
         assert_eq!(kept.len(), KEPT);
-        let tail: Vec<u8> = kept.iter().rev().take(16).rev().copied().collect();
-        assert_eq!(tail, b"0123456789ABCDEF");
+        assert!(kept.ends_with(b"0123456789ABCDEF"));
         assert_eq!(kept[0], b'a');
 
         // A chunk larger than the bound leaves its own tail alone.
         let mut big: Vec<u8> = vec![b'x'; KEPT];
         big.extend_from_slice(b"end");
-        keep(&mut kept, &big);
+        keep(&mut state, Chunk::Terminal(big));
+        let kept = bytes(&state);
         assert_eq!(kept.len(), KEPT);
-        let tail: Vec<u8> = kept.iter().rev().take(3).rev().copied().collect();
-        assert_eq!(tail, b"end");
+        assert!(kept.ends_with(b"end"));
+    }
+
+    #[test]
+    fn neighbouring_chunks_of_one_stream_go_out_as_one() {
+        let joined = coalesce(
+            [
+                Chunk::Stdout(b"a".to_vec()),
+                Chunk::Stdout(b"b".to_vec()),
+                Chunk::Stderr(b"c".to_vec()),
+                Chunk::Stdout(b"d".to_vec()),
+            ]
+            .into_iter(),
+        );
+        let shown: Vec<String> = joined
+            .iter()
+            .map(|c| match c {
+                Chunk::Stdout(d) => format!("out:{}", String::from_utf8_lossy(d)),
+                Chunk::Stderr(d) => format!("err:{}", String::from_utf8_lossy(d)),
+                Chunk::Terminal(d) => format!("terminal:{}", String::from_utf8_lossy(d)),
+            })
+            .collect();
+        assert_eq!(shown, ["out:ab", "err:c", "out:d"]);
+    }
+
+    #[test]
+    fn standard_output_and_error_are_kept_apart_and_in_order() {
+        let mut state = State::default();
+        keep(&mut state, Chunk::Stdout(b"out".to_vec()));
+        keep(&mut state, Chunk::Stderr(b"err".to_vec()));
+        let kinds: Vec<&str> = state
+            .kept
+            .iter()
+            .map(|(_, c)| match c {
+                Chunk::Stdout(_) => "out",
+                Chunk::Stderr(_) => "err",
+                Chunk::Terminal(_) => "terminal",
+            })
+            .collect();
+        assert_eq!(kinds, ["out", "err"]);
     }
 }

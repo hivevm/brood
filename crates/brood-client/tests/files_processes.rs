@@ -33,6 +33,7 @@ async fn collect(process: &mut Process) -> (String, String, ExitStatus) {
                 Some(ProcessEvent::Stdout(d)) => out.push_str(&String::from_utf8_lossy(&d)),
                 Some(ProcessEvent::Stderr(d)) => err.push_str(&String::from_utf8_lossy(&d)),
                 Some(ProcessEvent::Exit(status)) => return (out, err, status),
+                Some(ProcessEvent::TakenOver) => panic!("another client took the process over"),
                 None => panic!("the process ended without an exit; out {out:?}, err {err:?}"),
             }
         }

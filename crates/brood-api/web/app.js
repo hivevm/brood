@@ -14,7 +14,9 @@ const status = $("status");
 const wsBase = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
 let workspaces = [];
 let selected = null;
+// The terminal on the page, and the process Session shown in the Sessions tab.
 let session = null;
+let processView = null;
 
 // The token leaves the address bar, so that it is not copied by accident. The browser's history
 // may still hold the first address; the token is new at each start of `brood serve`.
@@ -143,6 +145,10 @@ function select(workspace) {
   if (selected?.name !== workspace.name) {
     session?.close();
     session = null;
+    processView?.close();
+    processView = null;
+    $("process-out").replaceChildren();
+    $("process-status").textContent = "";
     $("claude-out").textContent = "";
     $("claude-status").textContent = "";
     $("content").textContent = "";
@@ -155,8 +161,11 @@ function select(workspace) {
   $("workspace").hidden = false;
   $("title").textContent = workspace.name;
   status.textContent = workspace.source;
-  if (!session) openTerminal(false);
+  // A new shell; a Session that runs on is opened from the Sessions tab, so that the page takes
+  // over no client's Session unasked.
+  if (!session) openTerminal({});
   if (current() === "files") browse(null);
+  if (current() === "sessions") loadSessions();
 }
 
 function current() {
@@ -170,19 +179,22 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
       $(`tab-${other.dataset.tab}`).hidden = other !== tab;
     }
     if (tab.dataset.tab === "files" && !$("entries").childElementCount) browse(null);
+    if (tab.dataset.tab === "sessions") loadSessions();
   });
 }
 
-$("open-shell").addEventListener("click", () => openTerminal(false));
-$("open-claude").addEventListener("click", () => openTerminal(true));
+$("open-shell").addEventListener("click", () => openTerminal({}));
+$("open-claude").addEventListener("click", () => openTerminal({ claude: true }));
 
-// A terminal: the login shell, or Claude Code in the Workspace's folder.
+// A terminal: the login shell, Claude Code in the Workspace's folder, or a terminal Session that
+// runs. Closing it, or the page, detaches; the Session runs on.
 
-function openTerminal(claude) {
+function openTerminal({ claude = false, session: attach = null } = {}) {
   const workspace = selected;
   session?.close();
   pane.replaceChildren();
-  status.textContent = `${claude ? "Claude Code" : "shell"} · connecting`;
+  const what = attach ? `Session ${attach}` : claude ? "Claude Code" : "shell";
+  status.textContent = `${what} · connecting`;
 
   const terminal = new Terminal({ cursorBlink: true, fontSize: 14 });
   const fit = new FitAddon();
@@ -191,7 +203,9 @@ function openTerminal(claude) {
   fit.fit();
 
   const url = `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal`
-    + `?rows=${terminal.rows}&cols=${terminal.cols}${claude ? "&claude=true" : ""}`;
+    + `?rows=${terminal.rows}&cols=${terminal.cols}${claude ? "&claude=true" : ""}`
+    + `${attach ? `&session=${attach}` : ""}`;
+  let id = attach;
   const socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
   let ended = false;
@@ -200,7 +214,6 @@ function openTerminal(claude) {
   observer.observe(pane);
 
   socket.addEventListener("open", () => {
-    status.textContent = `${claude ? "Claude Code" : "shell"} · ${workspace.source}`;
     terminal.focus();
   });
   socket.addEventListener("message", (event) => {
@@ -209,10 +222,17 @@ function openTerminal(claude) {
       return;
     }
     const message = JSON.parse(event.data);
+    if (message.session !== undefined) {
+      id = message.session;
+      status.textContent = `${what === `Session ${id}` ? what : `${what}, Session ${id}`} · ${workspace.source}`;
+      return;
+    }
     ended = true;
     if (message.exit) {
       const how = message.exit.signal ? `signal ${message.exit.signal}` : `status ${message.exit.code}`;
-      status.textContent = `${claude ? "Claude Code" : "the shell"} ended with ${how}`;
+      status.textContent = `${what} ended with ${how}`;
+    } else if (message.taken_over) {
+      status.textContent = `another client took Session ${id} over; it runs on there`;
     } else if (message.error) {
       status.textContent = message.error;
     }
@@ -275,7 +295,7 @@ $("prompt").addEventListener("submit", async (event) => {
     const how = answer.exit.signal ? `signal ${answer.exit.signal}` : `status ${answer.exit.code}`;
     $("claude-status").textContent = answer.exit.code === 127
       ? "Claude Code did not start; is it installed in the Workspace?"
-      : `Claude Code ended with ${how}`;
+      : `Claude Code, Session ${answer.session}, ended with ${how}`;
     $("claude-out").textContent = answer.stdout + (answer.stderr ? `\n${answer.stderr}` : "")
       + (answer.truncated ? "\n[the output was cut at 4 MiB per stream]" : "");
   } catch (e) {
@@ -283,6 +303,143 @@ $("prompt").addEventListener("submit", async (event) => {
   } finally {
     button.disabled = false;
   }
+});
+
+// The Sessions of the Workspace: terminals and commands that run on without a client.
+
+async function fetchSessions(workspace) {
+  const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/sessions`);
+  const answer = await response.json();
+  if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
+  return answer;
+}
+
+function ago(seconds) {
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+  return `${Math.floor(seconds / 86400)}d`;
+}
+
+async function loadSessions() {
+  const workspace = selected;
+  if (!workspace) return;
+  $("sessions-status").textContent = "loading …";
+  let listed;
+  try {
+    listed = await fetchSessions(workspace);
+  } catch (e) {
+    if (still(workspace)) $("sessions-status").textContent = String(e);
+    return;
+  }
+  if (!still(workspace)) return;
+  $("sessions-status").textContent = listed.length ? "" : "No Session runs.";
+  const now = Math.floor(Date.now() / 1000);
+  const rows = listed.map((s) => {
+    const state = s.exit
+      ? `exited ${s.exit.signal ? 128 + s.exit.signal : s.exit.code}`
+      : "running";
+    const open = element("button", { type: "button", textContent: "Open" });
+    open.addEventListener("click", () => openSession(s));
+    return element("tr", {},
+      element("td", { textContent: String(s.id) }),
+      element("td", { textContent: s.kind }),
+      element("td", { textContent: state }),
+      element("td", { textContent: s.attached ? "yes" : "no" }),
+      element("td", { textContent: ago(Math.max(0, now - s.started)) }),
+      element("td", { className: "command", textContent: s.command.length ? s.command.join(" ") : "(login shell)" }),
+      element("td", {}, open));
+  });
+  $("sessions").tBodies[0].replaceChildren(...rows);
+}
+
+$("refresh-sessions").addEventListener("click", () => loadSessions());
+setInterval(() => {
+  if (selected && current() === "sessions" && !document.hidden) loadSessions();
+}, 3000);
+
+function openSession(info) {
+  if (info.kind === "terminal") {
+    document.querySelector('[role="tab"][data-tab="terminal"]').click();
+    openTerminal({ session: info.id });
+  } else {
+    showProcess(info.id);
+  }
+}
+
+// A process Session in the Sessions tab: its kept output, then what it prints, then its exit.
+function showProcess(id) {
+  const workspace = selected;
+  processView?.close();
+  const out = $("process-out");
+  out.replaceChildren();
+  $("process-status").textContent = `Session ${id} · connecting`;
+  const socket = new WebSocket(
+    `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/process?session=${id}`);
+  let ended = false;
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (message.session !== undefined) {
+      $("process-status").textContent = `Session ${id} · attached`;
+    } else if (message.stdout !== undefined) {
+      out.append(message.stdout);
+    } else if (message.stderr !== undefined) {
+      out.append(element("span", { className: "stderr", textContent: message.stderr }));
+    } else if (message.exit) {
+      ended = true;
+      const how = message.exit.signal ? `signal ${message.exit.signal}` : `status ${message.exit.code}`;
+      $("process-status").textContent = `Session ${id} ended with ${how}`;
+      loadSessions();
+    } else if (message.taken_over) {
+      ended = true;
+      $("process-status").textContent = `another client took Session ${id} over; it runs on there`;
+    } else if (message.error) {
+      ended = true;
+      $("process-status").textContent = message.error;
+    }
+  });
+  socket.addEventListener("close", () => {
+    if (!ended && still(workspace)) $("process-status").textContent = `Session ${id} · detached`;
+  });
+  processView = {
+    close() {
+      ended = true;
+      socket.close();
+    },
+  };
+}
+
+// The removal of a Workspace: its container goes with what runs in it; its source stays.
+
+$("remove-workspace").addEventListener("click", async () => {
+  const workspace = selected;
+  if (!workspace) return;
+  if (!confirm(`Remove ${workspace.name}? Its container goes; ${workspace.source} stays.`)) return;
+  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
+  let response = await fetch(path, { method: "DELETE" });
+  if (response.status === 409) {
+    const answer = await response.json();
+    const running = answer.sessions
+      .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
+      .join("\n");
+    if (!confirm(`Sessions run in ${workspace.name}:\n${running}\n\nRemove it with them?`)) return;
+    response = await fetch(`${path}?force=true`, { method: "DELETE" });
+  }
+  if (!response.ok) {
+    const answer = await response.json().catch(() => ({}));
+    status.textContent = answer.error ?? `the removal was refused with ${response.status}`;
+    return;
+  }
+  if (!still(workspace)) return;
+  session?.close();
+  session = null;
+  processView?.close();
+  processView = null;
+  selected = null;
+  $("workspace").hidden = true;
+  $("placeholder").hidden = false;
+  $("placeholder").textContent = `${workspace.name} is removed; \`brood up ${workspace.source}\` brings it back.`;
+  render();
 });
 
 // The files, read-only.

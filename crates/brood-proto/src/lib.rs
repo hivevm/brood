@@ -2,7 +2,7 @@
 
 /// The version of the protocol. The Handshake compares it, and a change that breaks a call an
 /// older peer makes raises it (API-server-outlives-its-tunnel §10).
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// The generated messages, client, and server of `brood.v1`.
 pub mod v1 {

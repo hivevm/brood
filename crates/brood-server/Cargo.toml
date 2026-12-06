@@ -11,8 +11,9 @@ publish.workspace = true
 brood-proto = { path = "../brood-proto" }
 hyper = { version = "1.13.0", features = ["server", "http2"] }
 hyper-util = { version = "0.1.21", features = ["tokio", "service"] }
+libc = "0.2.191"
 rustix = { version = "1.1.6", features = ["pty", "termios", "process", "fs"] }
-tokio = { version = "1.54.1", features = ["rt", "io-std", "io-util", "macros", "net", "sync"] }
+tokio = { version = "1.54.1", features = ["rt", "io-std", "io-util", "macros", "net", "signal", "sync"] }
 tokio-stream = { version = "0.1.19", default-features = false }
 tonic = { version = "0.14.9", default-features = false, features = ["codegen", "server"] }
 

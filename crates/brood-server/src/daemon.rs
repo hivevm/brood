@@ -92,20 +92,60 @@ pub async fn run(dir: &Path, service: BroodService) -> Result<(), String> {
     }
     let listener = tokio::net::UnixListener::bind(&socket)
         .map_err(|e| format!("cannot listen on {}: {e}", socket.display()))?;
+    // SIGTERM, from `stop`, ends the Sessions with the server (API-server-outlives-its-tunnel §9).
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .map_err(|e| format!("cannot catch SIGTERM: {e}"))?;
+    let sessions = service.sessions();
     let service = Arc::new(service);
+    // `stop` asks on the socket too, where an engine keeps its execs from signalling each other,
+    // as Kiri does.
+    let (stop, mut stopped) = tokio::sync::mpsc::channel::<()>(1);
     loop {
-        match listener.accept().await {
-            Ok((stream, _)) => {
-                let service = Arc::clone(&service);
-                tokio::spawn(async move {
-                    if let Err(error) = serve_shared(stream, service).await {
-                        eprintln!("brood-server: a connection failed: {error}");
-                    }
-                });
-            }
-            Err(error) => eprintln!("brood-server: accept failed: {error}"),
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => {
+                    let (service, stop) = (Arc::clone(&service), stop.clone());
+                    tokio::spawn(async move {
+                        if let Err(error) = connection(stream, service, stop).await {
+                            eprintln!("brood-server: a connection failed: {error}");
+                        }
+                    });
+                }
+                Err(error) => eprintln!("brood-server: accept failed: {error}"),
+            },
+            _ = terminate.recv() => break,
+            Some(()) = stopped.recv() => break,
         }
     }
+    let _ = tokio::task::spawn_blocking(move || sessions.end_all()).await;
+    let _ = std::fs::remove_file(&socket);
+    Ok(())
+}
+
+/// The first byte of a connection that asks the server to end with its Sessions. A relay's
+/// connection starts with the HTTP/2 preface, `PRI`, never with it.
+pub const STOP: u8 = 0;
+
+/// Serves one connection on the socket, or ends the server where its first byte is `STOP`.
+async fn connection(
+    stream: tokio::net::UnixStream,
+    service: Arc<BroodService>,
+    stop: tokio::sync::mpsc::Sender<()>,
+) -> Result<(), String> {
+    use tokio::io::AsyncReadExt;
+    let (mut read, write) = stream.into_split();
+    let mut first = [0u8; 1];
+    if read.read(&mut first).await.map_err(|e| e.to_string())? == 0 {
+        return Ok(());
+    }
+    if first[0] == STOP {
+        let _ = stop.send(()).await;
+        return Ok(());
+    }
+    let read = AsyncReadExt::chain(std::io::Cursor::new(first), read);
+    serve_shared(tokio::io::join(read, write), service)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// The byte a relay writes first when a Brood Server answered; any other says none did.
@@ -216,37 +256,91 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
         .and_then(rustix::process::Pid::from_raw)
         .ok_or_else(|| format!("no process id in {}", dir.join(PID).display()))?;
     // The file may name a server that has ended and whose id another process took since: a new
-    // server takes the lock before it writes its own id.
-    if !is_server(pid.as_raw_nonzero().get()) {
+    // server takes the lock before it writes its own id. Only a process that is a Brood Server
+    // gets a signal, and only its children a hang-up.
+    let server = is_server(pid.as_raw_nonzero().get());
+    // The server's children lead process groups of their own: its Sessions, and the commands
+    // bound to a call. They are named now, since they lose their parent with the server.
+    let groups: Vec<rustix::process::Pid> = if server {
+        children(pid.as_raw_nonzero().get())
+            .into_iter()
+            .filter_map(rustix::process::Pid::from_raw)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let hang_up = || {
+        for group in &groups {
+            let _ = rustix::process::kill_process_group(*group, rustix::process::Signal::HUP);
+        }
+    };
+    // The server ends its Sessions on `STOP` from its socket, or on SIGTERM, and lets go of the
+    // lock. The socket serves where the engine keeps execs from signalling each other; a server
+    // of an older release knows only SIGTERM, ends at once, and leaves its children, and none
+    // ends a command bound to a call: what of them is left is hung up after it. A group whose
+    // leader the server reaped may hold background jobs still, which the hang-up reaches; its id
+    // may also have gone to another group meanwhile, a small risk a restart takes.
+    let asked = UnixStream::connect(dir.join(SOCKET))
+        .and_then(|mut stream| stream.write_all(&[STOP]))
+        .is_ok();
+    let ended = |wait: Duration| -> Result<bool, String> {
+        let started = Instant::now();
+        while started.elapsed() < wait {
+            if lock(dir).map_err(|e| e.to_string())?.is_some() {
+                return Ok(true);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        Ok(false)
+    };
+    if asked && ended(STOP_WAIT)? {
+        hang_up();
+        return Ok(true);
+    }
+    if !server {
         return Err(format!(
             "the process {} that {} names is no Brood Server; try again",
             pid.as_raw_nonzero(),
             dir.join(PID).display()
         ));
     }
-    // Each Session leads a process group of its own; ending the server ends them with it
-    // (API-server-outlives-its-tunnel §9).
-    for child in children(pid.as_raw_nonzero().get()) {
-        if let Some(group) = rustix::process::Pid::from_raw(child) {
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::HUP);
-        }
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).map_err(|e| {
+        format!(
+            "the Brood Server {} did not end when asked on its socket, and SIGTERM cannot reach \
+             it: {e}",
+            pid.as_raw_nonzero()
+        )
+    })?;
+    if ended(STOP_WAIT)? {
+        hang_up();
+        return Ok(true);
     }
-    let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-    let started = Instant::now();
-    while started.elapsed() < STOP_WAIT {
-        if lock(dir).map_err(|e| e.to_string())?.is_some() {
-            return Ok(true);
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-    std::thread::sleep(Duration::from_millis(200));
+    // A server that does not end is hung up with its children, and killed.
+    hang_up();
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).map_err(|e| {
+        format!(
+            "cannot send SIGKILL to the Brood Server {}: {e}",
+            pid.as_raw_nonzero()
+        )
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
     match lock(dir).map_err(|e| e.to_string())? {
         Some(_) => Ok(true),
-        None => Err(format!(
-            "the Brood Server {} does not end",
-            pid.as_raw_nonzero()
-        )),
+        None => {
+            let state = std::fs::read_to_string(format!("/proc/{}/status", pid.as_raw_nonzero()))
+                .ok()
+                .and_then(|status| {
+                    status
+                        .lines()
+                        .find(|l| l.starts_with("State:"))
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| "no process".into());
+            Err(format!(
+                "the Brood Server {} does not end and holds its lock ({state})",
+                pid.as_raw_nonzero()
+            ))
+        }
     }
 }
 

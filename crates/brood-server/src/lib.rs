@@ -21,7 +21,7 @@ pub mod sessions;
 mod terminal;
 
 /// The version of this server, the version of the client that placed it
-/// (SEC-brood-places-its-server §2).
+/// (SEC-server-placed-by-digest §2).
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The variable that names, comma-separated, the variables the server removes from its
@@ -57,6 +57,13 @@ impl BroodService {
             identity,
             sessions: Default::default(),
         }
+    }
+}
+
+impl BroodService {
+    /// The Sessions every connection of this service shares.
+    pub fn sessions(&self) -> std::sync::Arc<sessions::Sessions> {
+        std::sync::Arc::clone(&self.sessions)
     }
 }
 
@@ -132,7 +139,9 @@ impl Brood for BroodService {
         &self,
         request: Request<Streaming<ProcessInput>>,
     ) -> Result<Response<Self::RunStream>, Status> {
-        process::run(request.into_inner()).await.map(Response::new)
+        process::run(request.into_inner(), std::sync::Arc::clone(&self.sessions))
+            .await
+            .map(Response::new)
     }
 
     type ConnectStream = forward::ConnectStream;

@@ -9,9 +9,9 @@ use bollard::models::{
 };
 use bollard::models::{MountVolumeOptions, VolumeCreateRequest};
 use bollard::query_parameters::{
-    CommitContainerOptionsBuilder, CreateImageOptionsBuilder, DownloadFromContainerOptionsBuilder,
-    ListContainersOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-    UploadToContainerOptionsBuilder,
+    CommitContainerOptionsBuilder, ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder,
+    DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder, LogsOptionsBuilder,
+    RemoveContainerOptionsBuilder, UploadToContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
@@ -271,6 +271,21 @@ impl Backend for DockerBackend {
             .remove_container(container, Some(options))
             .await
             .map_err(engine)
+    }
+
+    async fn file_size(&self, container: &str, path: &str) -> Result<Option<u64>, CoreError> {
+        let options = ContainerArchiveInfoOptionsBuilder::new().path(path).build();
+        match self
+            .docker
+            .get_container_archive_info(container, Some(options))
+            .await
+        {
+            Ok(stat) => Ok(u64::try_from(stat.size).ok()),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(None),
+            Err(e) => Err(engine(e)),
+        }
     }
 
     async fn download(&self, container: &str, path: &str) -> Result<Option<Vec<u8>>, CoreError> {
