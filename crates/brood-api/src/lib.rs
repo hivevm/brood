@@ -473,11 +473,13 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
                 if notify {
                     eprintln!("brood serve: {}: {}", w.name, describe(&forward));
                 }
-                views.retain(|v| v.port != forward.port);
+                views.retain(|v| v.port != forward.port || v.protocol != forward.protocol);
                 views.push(forward.into());
                 views.sort_by_key(|v| v.port);
             }
-            forward::Notice::Closed { port } => views.retain(|v| v.port != port),
+            forward::Notice::Closed { port, udp } => {
+                views.retain(|v| v.port != port || (v.protocol.as_deref() == Some("udp")) != udp)
+            }
             forward::Notice::Failed(e) => eprintln!("brood serve: {}: {e}", w.name),
         }
     };

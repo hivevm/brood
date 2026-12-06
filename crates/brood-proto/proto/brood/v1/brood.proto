@@ -47,6 +47,12 @@ service Brood {
   // (API-ports-found-and-forwarded §3). The server reads them at most once a second; its first
   // messages name each port that listens already.
   rpc WatchPorts(WatchPortsRequest) returns (stream PortEvent);
+
+  // The datagrams of one forwarded UDP port, both ways (API-ports-found-and-forwarded §3, §4).
+  // The client sends `port` first and once, then each datagram a host client sent, named by its
+  // source. The server sends each to the port inside from a socket of that source's own, and
+  // answers with what comes back to it, named by the same source. It listens on no port.
+  rpc Datagrams(stream DatagramInput) returns (stream Datagram);
 }
 
 message HelloRequest {
@@ -287,6 +293,19 @@ message ConnectOutput {
 }
 
 message WatchPortsRequest {}
+
+message DatagramInput {
+  oneof input {
+    uint32 port = 1;
+    Datagram datagram = 2;
+  }
+}
+
+// A datagram, and the host's source it came from or goes back to, such as `127.0.0.1:50123`.
+message Datagram {
+  string source = 1;
+  bytes data = 2;
+}
 
 enum Transport {
   TCP = 0;

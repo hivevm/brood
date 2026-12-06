@@ -367,8 +367,9 @@ async fn forward(given: Option<&str>) -> Done {
                 println!("{}", brood_api::describe(&forward));
             }
         }
-        Notice::Closed { port } => {
-            println!("port {port} no longer listens in the Workspace; its forward closed");
+        Notice::Closed { port, udp } => {
+            let what = if udp { "UDP port" } else { "port" };
+            println!("{what} {port} no longer listens in the Workspace; its forward closed");
         }
         Notice::Failed(e) => eprintln!("brood forward: {e}"),
     };

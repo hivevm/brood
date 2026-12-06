@@ -325,14 +325,18 @@ current Workspace where it names this one. The API's `DELETE` does the same with
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
    port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
    a taken port stays closed, named.
-3. It calls `WatchPorts`. The Brood Server reads `/proc/net/tcp` and `tcp6` once a second, and
-   sends each port that starts or stops listening. The holder serves a new port as in step 2,
-   unless its `onAutoForward` is `ignore`, and prints it unless that is `silent`. It closes the
-   host port of a found port that no longer listens.
-4. Each connection a host port accepts becomes a call `Connect`. The Brood Server connects to
+3. It calls `WatchPorts`. The Brood Server reads `/proc/net/tcp`, `tcp6`, `udp`, and `udp6`
+   once a second, and sends each port that starts or stops listening, or is bound for UDP. The
+   holder serves a new port as in step 2, unless its `onAutoForward` is `ignore`, and prints it
+   unless that is `silent`. It closes the host port of a found port that no longer listens.
+4. A UDP port, found or named with the protocol `udp`, is bound on the host's `127.0.0.1` and
+   carried by one call `Datagrams`. Each datagram names its host source; the Brood Server sends
+   it from a socket of that source's own, and its answers come back named by the source, which the
+   holder sends them to.
+5. Each connection a host port accepts becomes a call `Connect`. The Brood Server connects to
    `127.0.0.1`, then `::1`, at the port inside the container, and pumps the bytes each way on
    plain threads. It listens on no port.
-5. A ping every two seconds tells when the tunnel ended with the Workspace; the listeners close
+6. A ping every two seconds tells when the tunnel ended with the Workspace; the listeners close
    then, or on Ctrl-C.
 
 The Workspaces live only as labels on their containers. Between two runs, state lives in these

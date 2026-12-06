@@ -4,9 +4,10 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    ConnectInput, HelloReply, HelloRequest, KillSessionReply, KillSessionRequest, ListDirReply,
-    ListDirRequest, ListSessionsReply, ListSessionsRequest, PingReply, PingRequest, ProcessInput,
-    ReadFileRequest, TerminalInput, WatchPortsRequest, WriteFileInput, WriteFileReply,
+    ConnectInput, DatagramInput, HelloReply, HelloRequest, KillSessionReply, KillSessionRequest,
+    ListDirReply, ListDirRequest, ListSessionsReply, ListSessionsRequest, PingReply, PingRequest,
+    ProcessInput, ReadFileRequest, TerminalInput, WatchPortsRequest, WriteFileInput,
+    WriteFileReply,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
@@ -176,6 +177,17 @@ impl Brood for BroodService {
         request: Request<Streaming<ConnectInput>>,
     ) -> Result<Response<Self::ConnectStream>, Status> {
         forward::connect_call(request.into_inner())
+            .await
+            .map(Response::new)
+    }
+
+    type DatagramsStream = forward::DatagramsStream;
+
+    async fn datagrams(
+        &self,
+        request: Request<Streaming<DatagramInput>>,
+    ) -> Result<Response<Self::DatagramsStream>, Status> {
+        forward::datagrams_call(request.into_inner())
             .await
             .map(Response::new)
     }

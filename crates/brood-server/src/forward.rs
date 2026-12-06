@@ -10,7 +10,7 @@ use std::sync::mpsc as sync;
 use std::time::Duration;
 
 use brood_proto::v1::connect_input::Input;
-use brood_proto::v1::{ConnectInput, ConnectOutput};
+use brood_proto::v1::{ConnectInput, ConnectOutput, Datagram, DatagramInput, datagram_input};
 use tokio::sync::mpsc;
 use tonic::{Status, Streaming};
 
@@ -116,6 +116,120 @@ fn pump(mut socket: TcpStream, output: mpsc::Sender<Result<ConnectOutput, Status
                 let _ = output.blocking_send(Err(Status::aborted(e.to_string())));
                 return;
             }
+        }
+    }
+}
+
+/// The stream of datagrams the servers inside answer, as the generated service returns it.
+pub type DatagramsStream = tokio_stream::wrappers::ReceiverStream<Result<Datagram, Status>>;
+
+/// A socket inside the container for one host source, sending to `127.0.0.1` at the port, or to
+/// `::1` where the first answer says nothing listens there (§4).
+async fn datagram_socket(port: u16, v6: bool) -> std::io::Result<tokio::net::UdpSocket> {
+    let (local, target): (SocketAddr, SocketAddr) = if v6 {
+        (
+            (Ipv6Addr::LOCALHOST, 0).into(),
+            (Ipv6Addr::LOCALHOST, port).into(),
+        )
+    } else {
+        (
+            (Ipv4Addr::LOCALHOST, 0).into(),
+            (Ipv4Addr::LOCALHOST, port).into(),
+        )
+    };
+    let socket = tokio::net::UdpSocket::bind(local).await?;
+    socket.connect(target).await?;
+    Ok(socket)
+}
+
+/// Carries the datagrams of the port of the client's first message: each host source gets a
+/// socket of its own inside, whose answers go back named by that source. The sockets close when
+/// the call ends.
+pub(crate) async fn datagrams_call(
+    mut input: Streaming<DatagramInput>,
+) -> Result<DatagramsStream, Status> {
+    let port = match input.message().await? {
+        Some(DatagramInput {
+            input: Some(datagram_input::Input::Port(port)),
+        }) => u16::try_from(port)
+            .ok()
+            .filter(|p| *p != 0)
+            .ok_or_else(|| Status::invalid_argument(format!("{port} is no port")))?,
+        _ => return Err(Status::invalid_argument("datagrams start with `port`")),
+    };
+    let (output, stream) = mpsc::channel(256);
+    tokio::spawn(async move {
+        // A task per source, which the set ends with the call.
+        let mut peers: std::collections::HashMap<String, mpsc::Sender<Vec<u8>>> =
+            std::collections::HashMap::new();
+        let mut serving = tokio::task::JoinSet::new();
+        loop {
+            let message = tokio::select! {
+                message = input.message() => message,
+                Some(_) = serving.join_next(), if !serving.is_empty() => continue,
+            };
+            let Ok(Some(DatagramInput {
+                input: Some(datagram_input::Input::Datagram(datagram)),
+            })) = message
+            else {
+                return;
+            };
+            let peer = peers.entry(datagram.source.clone()).or_insert_with(|| {
+                let (sent, received) = mpsc::channel(64);
+                serving.spawn(peer(
+                    port,
+                    datagram.source.clone(),
+                    received,
+                    output.clone(),
+                ));
+                sent
+            });
+            // A peer that fell behind drops the datagram, as a network would.
+            let _ = peer.try_send(datagram.data);
+        }
+    });
+    Ok(DatagramsStream::new(stream))
+}
+
+/// Sends the datagrams of one host `source` to the port inside, and its answers back named by
+/// that source. Where nothing listens on the port of `127.0.0.1`, it sends to `::1` from then on.
+async fn peer(
+    port: u16,
+    source: String,
+    mut datagrams: mpsc::Receiver<Vec<u8>>,
+    output: mpsc::Sender<Result<Datagram, Status>>,
+) {
+    let Ok(mut socket) = datagram_socket(port, false).await else {
+        return;
+    };
+    let mut on_v6 = false;
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        tokio::select! {
+            data = datagrams.recv() => match data {
+                Some(data) => {
+                    let _ = socket.send(&data).await;
+                }
+                None => return,
+            },
+            received = socket.recv(&mut buffer) => match received {
+                Ok(n) => {
+                    let datagram = Datagram {
+                        source: source.clone(),
+                        data: buffer[..n].to_vec(),
+                    };
+                    if output.send(Ok(datagram)).await.is_err() {
+                        return;
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::ConnectionRefused => {
+                    if !on_v6 && let Ok(v6) = datagram_socket(port, true).await {
+                        socket = v6;
+                        on_v6 = true;
+                    }
+                }
+                Err(_) => return,
+            },
         }
     }
 }

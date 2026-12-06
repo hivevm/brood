@@ -120,7 +120,9 @@ acted on. It refuses a definition with any other property, such as `appPort`, by
   to listen on too, within a second or two, and closes it when it stops. A host port that is
   taken falls back to the next free one, unless `requireLocalPort` is set. `portsAttributes`
   gives a port a `label` and a `protocol`, or `onAutoForward: ignore` keeps it closed and
-  `silent` serves it unannounced. `brood serve` does so for every running Workspace.
+  `silent` serves it unannounced. A UDP port a process binds is served as UDP, and so is a port
+  of `forwardPorts` whose `protocol` is `udp`, a value Brood adds to the specification's.
+  `brood serve` does so for every running Workspace.
 
 The Workspace is named after the folder and lies at `/workspaces/<name>`. `brood ls` lists the
 Workspaces, and `brood use <name>` makes one current:

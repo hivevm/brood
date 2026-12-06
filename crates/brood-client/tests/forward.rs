@@ -276,11 +276,123 @@ async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_n
     serving.abort();
     let _ = serving.await;
     let closed = next_notice(&mut notices, |n| matches!(n, Notice::Closed { .. })).await;
-    assert_eq!(closed, Notice::Closed { port });
+    assert_eq!(closed, Notice::Closed { port, udp: false });
     assert!(
         std::net::TcpListener::bind(("127.0.0.1", host)).is_ok(),
         "the host port stayed open"
     );
     holding.abort();
     drop(ignored);
+}
+
+/// A UDP echo on 127.0.0.1 that answers each datagram with it in upper case, to its sender.
+async fn udp_echo() -> (u16, tokio::task::JoinHandle<()>) {
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let echo = tokio::spawn(async move {
+        let mut buffer = [0u8; 2048];
+        loop {
+            let (n, from) = socket.recv_from(&mut buffer).await.unwrap();
+            let _ = socket
+                .send_to(&buffer[..n].to_ascii_uppercase(), from)
+                .await;
+        }
+    });
+    (port, echo)
+}
+
+/// Sends `text` from `client` to `host` until the answer comes, as UDP may lose the first.
+async fn ask(client: &tokio::net::UdpSocket, host: u16, text: &str) -> String {
+    let mut buffer = [0u8; 2048];
+    for _ in 0..20 {
+        client
+            .send_to(text.as_bytes(), ("127.0.0.1", host))
+            .await
+            .unwrap();
+        if let Ok(Ok(n)) =
+            tokio::time::timeout(Duration::from_millis(250), client.recv(&mut buffer)).await
+        {
+            return String::from_utf8_lossy(&buffer[..n]).into_owned();
+        }
+    }
+    panic!("no answer to {text:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_udp_port_carries_each_host_clients_datagrams_and_answers_to_it() {
+    //! Verifies: API-ports-found-and-forwarded G-20
+    let connection = connection().await;
+    let (port, _echo) = udp_echo().await;
+    let rule = move |p: u16| Rule {
+        auto: Auto::Ignore,
+        protocol: (p == port).then(|| "udp".to_string()),
+        ..Rule::default()
+    };
+    let (report, mut notices) = notices();
+    let holding = tokio::spawn(async move {
+        hold(
+            &connection,
+            &[port],
+            rule,
+            Duration::from_millis(200),
+            report,
+        )
+        .await
+    });
+    let Notice::Opened { forward, .. } =
+        next_notice(&mut notices, |n| matches!(n, Notice::Opened { .. })).await
+    else {
+        unreachable!()
+    };
+    assert_eq!(forward.protocol.as_deref(), Some("udp"));
+    // The echo holds the port on this machine: the next free one serves it.
+    let host = forward.host_port.expect("served");
+    assert_ne!(host, port);
+
+    // Two clients at once, each answered on its own.
+    let first = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let second = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let (a, b) = tokio::join!(ask(&first, host, "first"), ask(&second, host, "second"));
+    assert_eq!(a, "FIRST");
+    assert_eq!(b, "SECOND");
+    assert_eq!(ask(&first, host, "again").await, "AGAIN");
+    holding.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_udp_port_a_process_binds_is_found_and_served() {
+    //! Verifies: API-ports-found-and-forwarded G-20
+    let connection = connection().await;
+    let (port, _echo) = udp_echo().await;
+    let rule = move |p: u16| Rule {
+        auto: if p == port {
+            Auto::Silent
+        } else {
+            Auto::Ignore
+        },
+        ..Rule::default()
+    };
+    let (report, mut notices) = notices();
+    let holding = tokio::spawn(async move {
+        hold(&connection, &[], rule, Duration::from_millis(200), report).await
+    });
+    let Notice::Opened { forward, notify } = next_notice(
+        &mut notices,
+        |n| matches!(n, Notice::Opened { forward, .. } if forward.port == port),
+    )
+    .await
+    else {
+        unreachable!()
+    };
+    assert!(
+        forward.found && !notify,
+        "a silent port is served without a notice"
+    );
+    assert_eq!(forward.protocol.as_deref(), Some("udp"));
+    let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    assert_eq!(
+        ask(&client, forward.host_port.unwrap(), "found").await,
+        "FOUND"
+    );
+    holding.abort();
 }
