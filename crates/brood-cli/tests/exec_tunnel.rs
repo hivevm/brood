@@ -364,9 +364,9 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_its_socke
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
-    let mut session = Connection::connect(tunnel).await.expect("handshake");
+    let mut connection = Connection::connect(tunnel).await.expect("handshake");
     for sequence in 0..1_000 {
-        assert_eq!(session.ping(sequence).await.expect("ping"), sequence);
+        assert_eq!(connection.ping(sequence).await.expect("ping"), sequence);
     }
 
     // While the server runs, no TCP socket in the container listens, a line in state 0A, and one
@@ -436,7 +436,7 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_its_socke
         assert!(!environ.contains(variable), "{variable} in: {environ}");
     }
     assert_eq!(
-        session.ping(1_000).await.expect("ping after the check"),
+        connection.ping(1_000).await.expect("ping after the check"),
         1_000
     );
 }
@@ -503,14 +503,14 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
     let tunnel = open_tunnel(&backend, &container.id, std::path::Path::new(&server_dir))
         .await
         .expect("a tunnel into the scratch container");
-    let mut session = Connection::connect(tunnel)
+    let mut connection = Connection::connect(tunnel)
         .await
         .expect("handshake in scratch");
     assert_eq!(
-        session.hello().os,
+        connection.hello().os,
         format!("Linux ({})", std::env::consts::ARCH)
     );
-    assert_eq!(session.ping(3).await.expect("ping"), 3);
+    assert_eq!(connection.ping(3).await.expect("ping"), 3);
 }
 
 /// Reads the terminal until its output so far contains `needle`, and returns that output.
@@ -615,8 +615,8 @@ async fn the_terminal_service_runs_the_users_shell_and_follows_a_resize() {
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
-    let mut session = Connection::connect(tunnel).await.expect("handshake");
-    let mut terminal = session
+    let mut connection = Connection::connect(tunnel).await.expect("handshake");
+    let mut terminal = connection
         .terminal("xterm-brood", Size { rows: 24, cols: 80 })
         .await
         .expect("terminal");
@@ -808,21 +808,21 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
-    let mut session = Connection::connect(tunnel).await.expect("handshake");
+    let mut connection = Connection::connect(tunnel).await.expect("handshake");
 
     // A file written and read back, and listed in its directory; the container sees it too.
-    session
+    connection
         .write_file("/tmp/brood/note.txt", b"from the client\n", 0, true)
         .await
         .expect("write");
     assert_eq!(
-        session
+        connection
             .read_file("/tmp/brood/note.txt")
             .await
             .expect("read"),
         b"from the client\n"
     );
-    let entries = session.list_dir("/tmp/brood").await.expect("list");
+    let entries = connection.list_dir("/tmp/brood").await.expect("list");
     assert_eq!(entries.len(), 1);
     assert_eq!(
         (entries[0].name.as_str(), entries[0].kind, entries[0].mode),
@@ -834,7 +834,7 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
     );
 
     // A path that climbs above the root is refused, not read on the host.
-    match session.read_file("/../../etc/hostname").await {
+    match connection.read_file("/../../etc/hostname").await {
         Err(error @ ClientError::Call(_)) => {
             assert!(error.to_string().contains("holds '..'"), "{error}")
         }
@@ -846,7 +846,7 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
         .iter()
         .map(|s| s.to_string())
         .collect();
-    let mut process = session.run(&argv, &[], "").await.expect("run");
+    let mut process = connection.run(&argv, &[], "").await.expect("run");
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let status = loop {
         match process.next().await.expect("output") {
@@ -864,7 +864,7 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
 
     // A stopped command ends, and its status comes back.
     let argv: Vec<String> = ["sleep", "300"].iter().map(|s| s.to_string()).collect();
-    let mut process = session.run(&argv, &[], "").await.expect("run sleep");
+    let mut process = connection.run(&argv, &[], "").await.expect("run sleep");
     process.control().signal(15).await.expect("signal");
     let status = tokio::time::timeout(Duration::from_secs(10), async {
         loop {

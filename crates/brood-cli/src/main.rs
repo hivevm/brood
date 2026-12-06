@@ -243,7 +243,7 @@ async fn up(
         Some(ClaudeState::Unavailable(reason)) => format!("unavailable ({reason})"),
         Some(state) => state.key().to_string(),
     };
-    let hello = ready.session.hello();
+    let hello = ready.connection.hello();
     println!("workspace: {}", up.name);
     println!("source:    {}", up.source);
     println!(
@@ -310,7 +310,7 @@ async fn forward(given: Option<&str>) -> Done {
         );
     }
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
-    let session = Connection::connect(tunnel).await?;
+    let connection = Connection::connect(tunnel).await?;
     // Every port opens before any is served: a taken one ends the command, naming it (§5).
     let mut opened = brood_client::forward::open(&ports).await;
     if let Some(taken) = opened.first_taken() {
@@ -323,7 +323,7 @@ async fn forward(given: Option<&str>) -> Done {
     let failed = |e: String| eprintln!("brood forward: {e}");
     // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§7).
     match opened
-        .hold(&session, std::time::Duration::from_secs(2), failed)
+        .hold(&connection, std::time::Duration::from_secs(2), failed)
         .await
     {
         brood_client::forward::Ended::Stopped => {
@@ -356,8 +356,8 @@ async fn ping(given: Option<&str>) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
-    let session = Connection::connect(tunnel).await?;
-    let hello = session.hello();
+    let connection = Connection::connect(tunnel).await?;
+    let hello = connection.hello();
     println!("server:   brood-server {}", hello.server_version);
     println!("protocol: {}", hello.protocol_version);
     println!("os:       {}", hello.os);
@@ -418,8 +418,8 @@ async fn restart(given: Option<&str>) -> Done {
 /// Starts the Brood Server of this brood by a tunnel, and names it.
 async fn started(backend: &DockerBackend, container: &str, server_dir: &std::path::Path) -> Done {
     let tunnel = open_tunnel(backend, container, server_dir).await?;
-    let session = Connection::connect(tunnel).await?;
-    let hello = session.hello();
+    let connection = Connection::connect(tunnel).await?;
+    let hello = connection.hello();
     println!(
         "started brood-server {} (protocol {}, pid {})",
         hello.server_version, hello.protocol_version, hello.pid
@@ -477,11 +477,11 @@ async fn exec(
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
-    let mut session = Connection::connect(tunnel).await?;
+    let mut connection = Connection::connect(tunnel).await?;
     let mut process = if login {
-        session.run_in_login_shell(command, &[], cwd).await?
+        connection.run_in_login_shell(command, &[], cwd).await?
     } else {
-        session.run(command, &[], cwd).await?
+        connection.run(command, &[], cwd).await?
     };
 
     let control = process.control();
@@ -532,7 +532,7 @@ async fn exec(
 /// Starts a terminal Session in the container given, or in the current Workspace's, and connects
 /// the local terminal to it. Returns the shell's exit status, or 0 once the user detached
 /// (API-sessions-outlive-their-client §8). A `command` runs in the login shell in place of an
-/// interactive session, in `cwd` where it is not empty.
+/// interactive shell, in `cwd` where it is not empty.
 async fn shell(
     given: Option<&str>,
     command: &[String],

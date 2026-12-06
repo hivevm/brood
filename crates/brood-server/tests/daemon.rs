@@ -28,7 +28,7 @@ fn user_dir(name: &str) -> PathBuf {
     daemon::socket_dir(&base, rustix::process::getuid().as_raw()).expect("a socket directory")
 }
 
-/// A session on a new connection to the socket of `dir`, once the server listens.
+/// A Connection over a new stream to the socket of `dir`, once the server listens.
 async fn connect(dir: &std::path::Path) -> Connection {
     let socket = dir.join(SOCKET);
     for _ in 0..250 {
@@ -93,6 +93,6 @@ async fn a_socket_left_by_a_killed_server_is_replaced() {
         let dir = dir.clone();
         async move { daemon::run(&dir, service()).await }
     });
-    let mut session = connect(&dir).await;
-    assert_eq!(session.ping(1).await.expect("ping"), 1);
+    let mut connection = connect(&dir).await;
+    assert_eq!(connection.ping(1).await.expect("ping"), 1);
 }

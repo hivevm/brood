@@ -9,7 +9,7 @@ use std::time::Duration;
 use brood_client::{Connection, Event, ExitStatus, Size, Terminal};
 use brood_server::{BroodService, Identity, serve};
 
-async fn session() -> Connection {
+async fn connection() -> Connection {
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     tokio::spawn(serve(server_end, service));
@@ -56,8 +56,8 @@ async fn read_exit(terminal: &mut Terminal) -> ExitStatus {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_shell_runs_as_the_user_with_the_clients_term() {
     let user = Identity::of_this_process().user;
-    let mut session = session().await;
-    let mut terminal = session
+    let mut connection = connection().await;
+    let mut terminal = connection
         .terminal("xterm-brood", Size { rows: 24, cols: 80 })
         .await
         .expect("terminal");
@@ -74,8 +74,8 @@ async fn the_shell_runs_as_the_user_with_the_clients_term() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_resize_reaches_the_shell() {
-    let mut session = session().await;
-    let mut terminal = session
+    let mut connection = connection().await;
+    let mut terminal = connection
         .terminal("", Size { rows: 24, cols: 80 })
         .await
         .expect("terminal");
@@ -96,8 +96,8 @@ async fn a_resize_reaches_the_shell() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_terminal_ends_with_the_shells_exit_status() {
-    let mut session = session().await;
-    let mut terminal = session
+    let mut connection = connection().await;
+    let mut terminal = connection
         .terminal("", Size { rows: 24, cols: 80 })
         .await
         .expect("terminal");
@@ -110,8 +110,8 @@ async fn the_terminal_ends_with_the_shells_exit_status() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shell_killed_by_a_signal_reports_128_plus_it() {
-    let mut session = session().await;
-    let mut terminal = session
+    let mut connection = connection().await;
+    let mut terminal = connection
         .terminal("", Size { rows: 24, cols: 80 })
         .await
         .expect("terminal");
@@ -123,8 +123,8 @@ async fn a_shell_killed_by_a_signal_reports_128_plus_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_exit_comes_although_a_background_job_holds_the_terminal() {
-    let mut session = session().await;
-    let mut terminal = session
+    let mut connection = connection().await;
+    let mut terminal = connection
         .terminal("", Size { rows: 24, cols: 80 })
         .await
         .expect("terminal");
@@ -136,7 +136,7 @@ async fn the_exit_comes_although_a_background_job_holds_the_terminal() {
 async fn a_command_runs_in_the_terminal_in_place_of_the_shell() {
     let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
     let dir = dir.display().to_string();
-    let mut session = session().await;
+    let mut connection = connection().await;
     // Each argument arrives as it was given, spaces and quotes included.
     let command: Vec<String> = [
         "sh",
@@ -148,7 +148,7 @@ async fn a_command_runs_in_the_terminal_in_place_of_the_shell() {
     .iter()
     .map(|w| w.to_string())
     .collect();
-    let mut terminal = session
+    let mut terminal = connection
         .terminal_running("", Size { rows: 24, cols: 80 }, &command, &dir)
         .await
         .expect("terminal");
@@ -162,9 +162,9 @@ async fn a_command_runs_in_the_terminal_in_place_of_the_shell() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_the_shell_does_not_find_ends_with_127() {
-    let mut session = session().await;
+    let mut connection = connection().await;
     let command = vec!["brood-no-such-program".to_string()];
-    let mut terminal = session
+    let mut terminal = connection
         .terminal_running("", Size { rows: 24, cols: 80 }, &command, "")
         .await
         .expect("terminal");

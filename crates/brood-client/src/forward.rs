@@ -91,23 +91,23 @@ impl Opened {
         (!self.taken.is_empty()).then(|| self.taken.remove(0))
     }
 
-    /// Serves the open ports through `session` and pings its tunnel every `every`, until a ping
+    /// Serves the open ports through `connection` and pings its tunnel every `every`, until a ping
     /// fails or a listener fails. Every listener and connection closes when it returns, or when
     /// the future is dropped (§7). `failed` hears of each connection the Workspace refused.
     pub async fn hold(
         self,
-        session: &Connection,
+        connection: &Connection,
         every: std::time::Duration,
         failed: impl Fn(String) + Clone + Send + 'static,
     ) -> Ended {
         // A `JoinSet` aborts its tasks when it is dropped, and so closes their listeners.
         let mut serving = tokio::task::JoinSet::new();
         for (port, listener) in self.listeners {
-            let handle = session.clone_handle();
+            let handle = connection.clone_handle();
             let failed = failed.clone();
             serving.spawn(async move { serve(&handle, listener, port, failed).await });
         }
-        let mut pinging = session.clone_handle();
+        let mut pinging = connection.clone_handle();
         let mut sequence = 0;
         loop {
             tokio::select! {
@@ -127,11 +127,11 @@ impl Opened {
     }
 }
 
-/// Carries each connection `listener` accepts to `port` in the Workspace of `session`, until the
+/// Carries each connection `listener` accepts to `port` in the Workspace of `connection`, until the
 /// listener fails or the future is dropped, which closes the listener and its connections.
 /// `failed` hears of each connection the Workspace refused.
 pub async fn serve(
-    session: &Connection,
+    connection: &Connection,
     listener: TcpListener,
     port: u16,
     failed: impl Fn(String) + Clone + Send + 'static,
@@ -142,10 +142,10 @@ pub async fn serve(
         tokio::select! {
             accepted = listener.accept() => {
                 let (socket, _) = accepted?;
-                let session = session.clone_handle();
+                let connection = connection.clone_handle();
                 let failed = failed.clone();
                 connections.spawn(async move {
-                    if let Err(e) = carry(session, port, socket).await {
+                    if let Err(e) = carry(connection, port, socket).await {
                         failed(e);
                     }
                 });
@@ -157,7 +157,7 @@ pub async fn serve(
 }
 
 /// Carries one connection both ways until both sides closed.
-async fn carry(session: Connection, port: u16, socket: TcpStream) -> Result<(), String> {
+async fn carry(connection: Connection, port: u16, socket: TcpStream) -> Result<(), String> {
     let (mut from_host, mut to_host) = socket.into_split();
     let (sent, received) = mpsc::channel(64);
     sent.send(ConnectInput {
@@ -165,7 +165,7 @@ async fn carry(session: Connection, port: u16, socket: TcpStream) -> Result<(), 
     })
     .await
     .map_err(|e| e.to_string())?;
-    let mut client = session.client;
+    let mut client = connection.client;
     let mut output = client
         .connect(tokio_stream::wrappers::ReceiverStream::new(received))
         .await

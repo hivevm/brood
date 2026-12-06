@@ -37,7 +37,7 @@ pub struct Connection {
     hello: HelloReply,
 }
 
-/// Why a session could not be opened or a call failed.
+/// Why a connection could not be opened or a call failed.
 #[derive(Debug)]
 pub enum ClientError {
     /// The HTTP/2 connection over the Exec Tunnel failed.
@@ -81,7 +81,7 @@ impl fmt::Display for ClientError {
 impl std::error::Error for ClientError {}
 
 impl Connection {
-    /// Opens a session over `io` and runs the Handshake. On a protocol mismatch it closes the
+    /// Opens a connection over `io` and runs the Handshake. On a protocol mismatch it closes the
     /// tunnel before any other call and returns `ClientError::ProtocolMismatch`.
     pub async fn connect<IO>(io: IO) -> Result<Self, ClientError>
     where
@@ -145,7 +145,7 @@ impl Connection {
     }
 
     /// Opens a terminal as [`Connection::terminal`] does, in which the login shell runs `command`
-    /// in `cwd` instead of an interactive session. An empty `command` is the interactive shell,
+    /// in `cwd` instead of an interactive shell. An empty `command` is the interactive shell,
     /// an empty `cwd` the user's home. A program the shell does not find ends with status 127.
     pub async fn terminal_running(
         &mut self,

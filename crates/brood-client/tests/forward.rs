@@ -11,7 +11,7 @@ use brood_server::{BroodService, Identity};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-async fn session() -> Connection {
+async fn connection() -> Connection {
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     tokio::spawn(brood_server::serve(server_end, service));
@@ -40,12 +40,12 @@ async fn upper_server() -> u16 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn bytes_cross_both_ways_and_each_side_closes_the_other() {
-    let session = session().await;
+    let connection = connection().await;
     let target = upper_server().await;
     // The host side listens elsewhere here, since the target holds its port on this machine.
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap().port();
-    tokio::spawn(async move { serve(&session, listener, target, |_| {}).await });
+    tokio::spawn(async move { serve(&connection, listener, target, |_| {}).await });
 
     for round in 0..3 {
         let mut socket = TcpStream::connect(("127.0.0.1", host)).await.unwrap();
@@ -64,7 +64,7 @@ async fn bytes_cross_both_ways_and_each_side_closes_the_other() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_port_is_named_and_a_taken_host_port_too() {
-    let session = session().await;
+    let connection = connection().await;
     // A port nothing listens on: bound, then given up.
     let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let nothing = free.local_addr().unwrap().port();
@@ -73,7 +73,7 @@ async fn a_refused_port_is_named_and_a_taken_host_port_too() {
     let host = listener.local_addr().unwrap().port();
     let (failed, mut failures) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
-        serve(&session, listener, nothing, move |e| {
+        serve(&connection, listener, nothing, move |e| {
             let _ = failed.send(e);
         })
         .await
@@ -100,7 +100,7 @@ async fn the_holder_gives_a_result_per_port_and_closes_every_listener_when_the_t
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     let server = tokio::spawn(brood_server::serve(server_end, service));
-    let session = Connection::connect(client_end).await.expect("handshake");
+    let connection = Connection::connect(client_end).await.expect("handshake");
 
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -128,7 +128,7 @@ async fn the_holder_gives_a_result_per_port_and_closes_every_listener_when_the_t
 
     let holding = tokio::spawn(async move {
         opened
-            .hold(&session, Duration::from_millis(100), |_| {})
+            .hold(&connection, Duration::from_millis(100), |_| {})
             .await
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
