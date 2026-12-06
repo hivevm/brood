@@ -248,7 +248,9 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
     };
     // The server ends its Sessions on SIGTERM and lets go of the lock. A server of an older
     // release ends at once and leaves its children, and none ends a command bound to a call:
-    // what of them is left is hung up after it.
+    // what of them is left is hung up after it. A group whose leader the server reaped may hold
+    // background jobs still, which the hang-up reaches; its id may also have gone to another
+    // group meanwhile, a small risk a restart takes.
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
     let started = Instant::now();
     while started.elapsed() < STOP_WAIT {

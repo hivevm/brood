@@ -386,6 +386,44 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
+    #[tokio::test]
+    async fn the_exit_of_a_session_waits_for_a_chunk_a_slow_client_has_not_taken() {
+        //! Verifies: API-sessions-outlive-their-client
+        let sessions = Arc::new(Sessions::default());
+        let start = ProcessStart {
+            argv: vec![
+                "sh".into(),
+                "-c".into(),
+                "sleep 0.2; printf a; sleep 0.05; printf b".into(),
+            ],
+            session: true,
+            ..Default::default()
+        };
+        let session = start_session(&start, &sessions).expect("a Session");
+        // Room for the id and `a`; `b` waits for a client that does not read.
+        let (output, mut read) = mpsc::channel(2);
+        session.attach(Client::Process(output), None);
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        assert!(
+            sessions.list()[0].exit.is_none(),
+            "the exit came while `b` still waited"
+        );
+        let mut seen = Vec::new();
+        while let Some(Ok(message)) = read.recv().await {
+            let last = matches!(message.output, Some(Output::Exit(_)));
+            seen.push(match message.output {
+                Some(Output::Session(_)) => "id".to_string(),
+                Some(Output::Stdout(data)) => String::from_utf8_lossy(&data).into_owned(),
+                Some(Output::Exit(_)) => "exit".to_string(),
+                other => format!("{other:?}"),
+            });
+            if last {
+                break;
+            }
+        }
+        assert_eq!(seen, ["id", "a", "b", "exit"]);
+    }
+
     #[test]
     fn the_drain_waits_for_a_chunk_a_slow_client_has_not_taken() {
         let (pipes, piped) = sync::channel();

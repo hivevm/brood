@@ -615,15 +615,22 @@ async fn attached_process(
                         if e.kind() == std::io::ErrorKind::BrokenPipe {
                             // The signal goes out before brood ends, and the command's end with
                             // it, within a bound: a Session gets no SIGHUP from a dropped call.
-                            let _ = process.control().signal(13).await;
-                            let _ = tokio::time::timeout(Duration::from_secs(2), async {
-                                while let Ok(Some(event)) = process.next().await {
-                                    if matches!(event, ProcessEvent::Exit(_)) {
-                                        return;
+                            // A command that ignores SIGPIPE, as Python does, gets SIGHUP after
+                            // two seconds, as a dropped call gave it before it was a Session.
+                            for signal in [13, 1] {
+                                let _ = process.control().signal(signal).await;
+                                let ended = tokio::time::timeout(Duration::from_secs(2), async {
+                                    while let Ok(Some(event)) = process.next().await {
+                                        if matches!(event, ProcessEvent::Exit(_)) {
+                                            return;
+                                        }
                                     }
+                                })
+                                .await;
+                                if ended.is_ok() {
+                                    break;
                                 }
-                            })
-                            .await;
+                            }
                             return Ok(128 + 13);
                         }
                         return Err(e.into());
@@ -661,7 +668,8 @@ async fn attached_process(
             process.detach().await;
             128 + number
         }
-        Left::Keys => 0,
+        // A command has no detach keys, and brood's own output fails in its own arm.
+        Left::Keys | Left::Closed => LEFT,
     };
     eprintln!("detached from Session {id}; `brood attach {id}` attaches to it again");
     Ok(status)
@@ -675,6 +683,8 @@ enum Left {
     Signal(i32),
     /// The tunnel ended: it ends with `LEFT`.
     Lost,
+    /// The local terminal took no more output: it ends with `LEFT`.
+    Closed,
 }
 
 /// The status brood ends with when it left a Session without its exit, for a lost tunnel or a
@@ -797,7 +807,7 @@ async fn terminal(
                         stdout.flush().await
                     };
                     if written.await.is_err() {
-                        break Left::Lost;
+                        break Left::Closed;
                     }
                 }
                 Ok(Some(Event::Exit(status))) => return Ok(status.as_shell_status()),
@@ -825,6 +835,11 @@ async fn terminal(
     let status = match left {
         Left::Lost => {
             eprintln!("\r\nthe connection to the Brood Server ended");
+            LEFT
+        }
+        Left::Closed => {
+            eprintln!("\r\nthe local terminal closed");
+            terminal.detach().await;
             LEFT
         }
         Left::Signal(number) => {

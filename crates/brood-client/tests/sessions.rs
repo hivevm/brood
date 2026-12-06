@@ -441,20 +441,3 @@ async fn the_end_of_the_server_ends_its_sessions() {
         assert!(info.exit.is_some(), "Session {wanted} runs on: {info:?}");
     }
 }
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_slow_client_gets_all_the_output_before_the_exit() {
-    let server = server();
-    let mut connection = connect(&server).await;
-    // More output than the channel holds, from a command that ends soon: no chunk comes after the
-    // exit. The race this guards against is rare, and this test does not force it.
-    for size in [300_000, 1_300_000] {
-        let script = format!("head -c {size} /dev/zero | tr '\\0' x");
-        let mut ran = process(&mut connection, &script).await;
-        // The client reads nothing for longer than the server waits for silence after the exit.
-        tokio::time::sleep(Duration::from_millis(800)).await;
-        let (out, _, status) = collect(&mut ran).await;
-        assert_eq!(out.len(), size, "of {size}");
-        assert_eq!(status.as_shell_status(), 0);
-    }
-}
