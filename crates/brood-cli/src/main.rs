@@ -639,7 +639,9 @@ async fn terminal(
                 // A lost tunnel detaches too; the Session runs on in the container.
                 Ok(None) | Err(_) => break Some("the connection to the Brood Server ended"),
             },
-            _ = &mut detached => break None,
+            // Only the detach keys detach; the end of standard input, which drops the sender,
+            // leaves the Session attached until it ends, as before.
+            Ok(()) = &mut detached => break None,
             _ = terminated.recv() => break None,
             _ = hung_up.recv() => break None,
             _ = interrupted.recv() => break None,
