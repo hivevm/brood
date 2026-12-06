@@ -14,8 +14,9 @@
 # runs it weekly; it needs no server of another protocol version.
 #
 # With --checklist it runs Q-4's checklist alone: a Workspace with a Feature, whose derived image
-# keeps its base's config, and whose remote user writes into the folder as the host user; its
-# output shows the checklist's lines. The
+# keeps its base's config, and whose remote user writes into the folder as the host user; and a
+# Brood Server that a detached exec starts and that outlives brood
+# (API-server-outlives-its-tunnel §1). Its output shows the checklist's lines. The
 # workflow podman.yml runs it on rootful and on rootless Podman, which DOCKER_HOST names
 # (ARC-host-ids-under-every-engine §8); it needs no server of another protocol version.
 #
@@ -69,8 +70,9 @@ if ((idle)); then
   exit 0
 fi
 if ((checklist)); then
-  cargo test -p brood-cli --test workspaces --locked -- --ignored --exact \
-    a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_user --nocapture \
+  cargo test -p brood-cli --test workspaces --test exec_tunnel --locked -- --ignored --exact \
+    a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_user \
+    the_server_outlives_brood_and_two_pings_reach_the_same_process --nocapture \
     || { echo "Integration FAILED: Q-4's checklist against the engine DOCKER_HOST names [integration/checklist:failed]" >&2; exit 1; }
   echo "Integration: Q-4's checklist passed against the engine DOCKER_HOST names. [integration/checklist:passed]"
   exit 0

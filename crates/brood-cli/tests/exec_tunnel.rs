@@ -1,10 +1,11 @@
 //! The tracer bullet against a real container engine: `brood ping`, the Handshake and its
-//! mismatch, 1,000 calls on one tunnel, no listening socket, no daemon in reach, and the Brood
-//! Server in an image built from `scratch`; `brood shell`, the terminal service, in a Dev
+//! mismatch, `brood restart-server`, a Brood Server that outlives `brood` and serves every tunnel,
+//! 1,000 calls on one tunnel, one Unix socket and no network port, no daemon in reach, and the
+//! Brood Server in an image built from `scratch`; `brood shell`, the terminal service, in a Dev
 //! Container; and the files and processes services with `brood exec`. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
 //! BROOD_MISMATCH_SERVER_DIR.
-//! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-grpc-over-exec-tunnel SEC-brood-places-its-server
+//! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-outlives-its-tunnel SEC-brood-places-its-server
 //! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 
 use std::io::Write;
@@ -156,9 +157,37 @@ impl Drop for Image {
 /// Runs `brood ping <container>` with the server directory given, and returns its exit status,
 /// standard output, standard error, and the time it took.
 fn brood_ping(container: &str, server_dir: &str) -> (bool, String, String, Duration) {
+    brood(&["ping", container], server_dir)
+}
+
+/// The process id `brood ping` printed.
+fn pid_of(stdout: &str) -> u32 {
+    stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("pid:"))
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no pid in: {stdout}"))
+}
+
+/// The process ids of the Brood Servers that run in `serve` mode in the container.
+async fn serving(container: &Container) -> Vec<u32> {
+    let out = container
+        .run(&[
+            "sh",
+            "-c",
+            "for p in /proc/[0-9]*; do case \"$(tr '\\0' ' ' < $p/cmdline 2>/dev/null)\" in \
+             */brood-server\\ serve*) echo ${p#/proc/};; esac; done",
+        ])
+        .await;
+    out.lines().filter_map(|l| l.trim().parse().ok()).collect()
+}
+
+/// Runs `brood` with `args` and the server directory given, and returns its exit status, standard
+/// output, standard error, and the time it took.
+fn brood(args: &[&str], server_dir: &str) -> (bool, String, String, Duration) {
     let started = Instant::now();
     let output = Command::new(env!("CARGO_BIN_EXE_brood"))
-        .args(["ping", container])
+        .args(args)
         .env("BROOD_SERVER_DIR", server_dir)
         .output()
         .expect("run brood");
@@ -228,11 +257,78 @@ async fn a_server_of_another_protocol_version_is_refused_with_both_versions() {
         stderr.contains(&format!("protocol {}", ours + 1)),
         "{stderr}"
     );
+    // The error names the Sessions and the command that restarts the server
+    // (API-server-outlives-its-tunnel §8).
+    assert!(stderr.contains("0 Session(s)"), "{stderr}");
+    assert!(stderr.contains("brood restart-server"), "{stderr}");
+    let old = serving(&container).await;
+    assert_eq!(old.len(), 1, "servers: {old:?}");
+
+    // `brood restart-server` names what it ends, ends it, and starts the server of this brood
+    // (§9).
+    let server_dir = env_dir("BROOD_SERVER_DIR");
+    let (ok, stdout, stderr, _) = brood(&["restart-server", &container.id], &server_dir);
+    assert!(ok, "brood restart-server failed: {stderr}");
+    assert!(
+        stdout.contains(&format!("(protocol {}) and its 0 Session(s)", ours + 1)),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "started brood-server {}",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{stdout}"
+    );
+    let (ok, stdout, stderr, _) = brood_ping(&container.id, &server_dir);
+    assert!(ok, "brood ping after the restart failed: {stderr}");
+    let now = serving(&container).await;
+    assert_eq!(now, vec![pid_of(&stdout)]);
+    assert_ne!(now, old, "the old server still runs");
 }
 
 #[tokio::test]
 #[ignore = "needs a container engine"]
-async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_nothing() {
+async fn the_server_outlives_brood_and_two_pings_reach_the_same_process() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "outlives").await;
+    let server_dir = env_dir("BROOD_SERVER_DIR");
+    let (ok, first, stderr, _) = brood_ping(&container.id, &server_dir);
+    assert!(ok, "the first brood ping failed: {stderr}");
+    // brood has ended; its server still runs (API-server-outlives-its-tunnel §1).
+    let pid = pid_of(&first);
+    assert_eq!(serving(&container).await, vec![pid]);
+    let (ok, second, stderr, _) = brood_ping(&container.id, &server_dir);
+    assert!(ok, "the second brood ping failed: {stderr}");
+    assert_eq!(pid_of(&second), pid, "{first}\n{second}");
+    assert_eq!(serving(&container).await, vec![pid]);
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn two_clients_at_once_start_one_server() {
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "at-once").await;
+    let server_dir = env_dir("BROOD_SERVER_DIR");
+    let pings: Vec<_> = (0..2)
+        .map(|_| {
+            let (id, dir) = (container.id.clone(), server_dir.clone());
+            std::thread::spawn(move || brood_ping(&id, &dir))
+        })
+        .collect();
+    let mut pids = Vec::new();
+    for ping in pings {
+        let (ok, stdout, stderr, _) = ping.join().expect("a ping thread");
+        assert!(ok, "a brood ping failed: {stderr}");
+        pids.push(pid_of(&stdout));
+    }
+    assert_eq!(pids[0], pids[1]);
+    assert_eq!(serving(&container).await, vec![pids[0]]);
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_its_socket_alone() {
     let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "thousand").await;
     let backend = DockerBackend::connect().expect("engine");
@@ -245,8 +341,9 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_nothing()
         assert_eq!(session.ping(sequence).await.expect("ping"), sequence);
     }
 
-    // While the server runs, no socket in the container listens (Q-5): a TCP line in state 0A,
-    // or a Unix line with the flag __SO_ACCEPTCON, 00010000.
+    // While the server runs, no TCP socket in the container listens, a line in state 0A, and one
+    // Unix socket does, a line with the flag __SO_ACCEPTCON, 00010000: the server's own, in a
+    // directory of its user's with the mode 0700 (Q-5, API-server-outlives-its-tunnel §2, §3).
     let tables = container
         .run(&[
             "sh",
@@ -254,14 +351,31 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_nothing()
             "cat /proc/net/tcp /proc/net/tcp6 /proc/net/unix 2>/dev/null",
         ])
         .await;
-    let listening: Vec<&str> = tables
+    let tcp: Vec<&str> = tables
         .lines()
         .filter(|l| {
             let f: Vec<&str> = l.split_whitespace().collect();
-            (f.len() > 3 && f[3] == "0A") || (f.len() > 3 && f[3] == "00010000")
+            f.len() > 3 && f[3] == "0A" && f[0].ends_with(':')
         })
         .collect();
-    assert!(listening.is_empty(), "listening sockets: {listening:?}");
+    assert!(tcp.is_empty(), "listening TCP sockets: {tcp:?}");
+    let unix: Vec<&str> = tables
+        .lines()
+        .filter(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            f.len() > 3 && f[3] == "00010000"
+        })
+        .collect();
+    assert_eq!(unix.len(), 1, "listening Unix sockets: {unix:?}");
+    assert!(
+        unix[0].ends_with(" /run/brood/0/server.sock"),
+        "{}",
+        unix[0]
+    );
+    let dir = container
+        .run(&["stat", "-c", "%u %a", "/run/brood/0"])
+        .await;
+    assert_eq!(dir.trim(), "0 700");
 
     // No daemon socket among the container's mounts, and no daemon address in the environment
     // of the running Brood Server, which is all Brood gives it (Q-1).

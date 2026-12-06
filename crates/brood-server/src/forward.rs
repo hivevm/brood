@@ -1,8 +1,8 @@
 //! Forwarded ports: a connection of the host, carried by the call `Connect`, to a server inside
 //! the container (API-ports-forwarded-through-tunnel §3, §4).
 //!
-//! As the processes service does, the socket is served by plain threads, so the server needs no
-//! I/O driver of tokio, and it listens on no port (API-grpc-over-exec-tunnel §2).
+//! As the processes service does, the socket is served by plain threads, and it listens on no
+//! port (API-server-outlives-its-tunnel §3).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};

@@ -1,0 +1,291 @@
+//! The Brood Server as a process of its own that outlives every Exec Tunnel, its Unix socket, and
+//! the relay that joins a tunnel to it (API-server-outlives-its-tunnel §1, §2, §4).
+
+use std::fs::{File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use rustix::fs::{FlockOperation, flock};
+
+use crate::{BroodService, serve_shared};
+
+/// The directory under which each user's Brood Server keeps its socket, one directory per UID
+/// (API-server-outlives-its-tunnel §2). `brood-core` places it with the mode `1777`, as `/tmp`
+/// has it, so that each user creates its own directory in it.
+pub const RUN_DIR: &str = "/run/brood";
+
+/// The name of the socket in a user's directory.
+pub const SOCKET: &str = "server.sock";
+/// The lock the one Brood Server of a user holds while it runs.
+const LOCK: &str = "server.lock";
+/// The process id of the Brood Server that holds the lock.
+const PID: &str = "server.pid";
+
+/// How long a relay waits for a Brood Server that is still starting.
+const CONNECT_WAIT: Duration = Duration::from_secs(5);
+/// How long `stop` waits for a Brood Server to end before it kills it.
+const STOP_WAIT: Duration = Duration::from_secs(5);
+
+/// The directory of the user `uid` under `base`, created with the mode `0700` where it is
+/// missing. Refuses one that is no directory, belongs to another user, or has another mode, since
+/// another user could have made it to reach the socket.
+pub fn socket_dir(base: &Path, uid: u32) -> Result<PathBuf, String> {
+    let dir = base.join(uid.to_string());
+    match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("cannot create {}: {e}", dir.display())),
+    }
+    let meta = std::fs::symlink_metadata(&dir)
+        .map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    if !meta.file_type().is_dir() {
+        return Err(format!("{} is no directory", dir.display()));
+    }
+    if meta.uid() != uid {
+        return Err(format!(
+            "{} belongs to the user {}, not to {uid}",
+            dir.display(),
+            meta.uid()
+        ));
+    }
+    let mode = meta.mode() & 0o7777;
+    if mode != 0o700 {
+        return Err(format!("{} has the mode {mode:o}, not 700", dir.display()));
+    }
+    Ok(dir)
+}
+
+/// The lock of the Brood Server in `dir`, or `None` where another process holds it. The lock
+/// lasts as long as the file stays open.
+pub fn lock(dir: &Path) -> io::Result<Option<File>> {
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(dir.join(LOCK))?;
+    match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(Some(file)),
+        Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Runs the Brood Server of `dir`: takes its lock, listens on its socket, and serves each
+/// connection until the process ends. Returns at once where another Brood Server holds the lock.
+pub async fn run(dir: &Path, service: BroodService) -> Result<(), String> {
+    let Some(_lock) = lock(dir).map_err(|e| format!("cannot lock {}: {e}", dir.display()))? else {
+        return Ok(());
+    };
+    std::fs::write(dir.join(PID), std::process::id().to_string())
+        .map_err(|e| format!("cannot write the process id: {e}"))?;
+    let socket = dir.join(SOCKET);
+    // A server that was killed leaves its socket behind; the lock says no one serves it.
+    match std::fs::remove_file(&socket) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("cannot remove {}: {e}", socket.display())),
+    }
+    let listener = tokio::net::UnixListener::bind(&socket)
+        .map_err(|e| format!("cannot listen on {}: {e}", socket.display()))?;
+    let service = Arc::new(service);
+    loop {
+        match listener.accept().await {
+            Ok((stream, _)) => {
+                let service = Arc::clone(&service);
+                tokio::spawn(async move {
+                    if let Err(error) = serve_shared(stream, service).await {
+                        eprintln!("brood-server: a connection failed: {error}");
+                    }
+                });
+            }
+            Err(error) => eprintln!("brood-server: accept failed: {error}"),
+        }
+    }
+}
+
+/// Joins standard input and output to one connection on the socket of `dir`, waiting for a Brood
+/// Server that is still starting, and returns when either side closes. Carries bytes only
+/// (API-server-outlives-its-tunnel §4).
+pub fn relay(dir: &Path) -> Result<(), String> {
+    let socket = dir.join(SOCKET);
+    let stream = connect_waiting(&socket)?;
+    let mut to_server = stream
+        .try_clone()
+        .map_err(|e| format!("cannot share the connection: {e}"))?;
+    let mut from_server = stream;
+    // Standard input to the server. Its end closes the server's side for writing, so that the
+    // server ends the connection, and the copy below ends.
+    std::thread::spawn(move || {
+        let mut input = io::stdin().lock();
+        let _ = pump(&mut input, &mut to_server);
+        let _ = to_server.shutdown(std::net::Shutdown::Write);
+    });
+    // The server to standard output, unbuffered: `Stdout` buffers by lines, which would hold
+    // back frames of HTTP/2.
+    let mut output = std::fs::File::from(
+        std::os::fd::AsFd::as_fd(&io::stdout())
+            .try_clone_to_owned()
+            .map_err(|e| format!("no standard output: {e}"))?,
+    );
+    pump(&mut from_server, &mut output).map_err(|e| format!("the relay failed: {e}"))
+}
+
+/// Connects to `socket`, trying again while no server listens there yet.
+fn connect_waiting(socket: &Path) -> Result<UnixStream, String> {
+    let started = Instant::now();
+    loop {
+        match UnixStream::connect(socket) {
+            Ok(stream) => return Ok(stream),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) && started.elapsed() < CONNECT_WAIT =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            Err(e) => {
+                return Err(format!(
+                    "no Brood Server answers on {}: {e}",
+                    socket.display()
+                ));
+            }
+        }
+    }
+}
+
+/// Copies `from` to `to` until `from` ends, flushing each chunk.
+fn pump(from: &mut impl Read, to: &mut impl Write) -> io::Result<()> {
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = match from.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => read,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        to.write_all(&buffer[..read])?;
+        to.flush()?;
+    }
+}
+
+/// Ends the Brood Server of `dir`: `SIGTERM` to the process that holds the lock, then `SIGKILL`
+/// where it still holds it after a while. Returns whether a server ran
+/// (API-server-outlives-its-tunnel §9).
+pub fn stop(dir: &Path) -> Result<bool, String> {
+    if let Some(_free) = lock(dir).map_err(|e| format!("cannot lock {}: {e}", dir.display()))? {
+        return Ok(false);
+    }
+    let pid = std::fs::read_to_string(dir.join(PID))
+        .map_err(|e| format!("cannot read the process id: {e}"))?;
+    let pid = pid
+        .trim()
+        .parse::<i32>()
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .ok_or_else(|| format!("no process id in {}", dir.join(PID).display()))?;
+    let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+    let started = Instant::now();
+    while started.elapsed() < STOP_WAIT {
+        if lock(dir).map_err(|e| e.to_string())?.is_some() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    std::thread::sleep(Duration::from_millis(200));
+    match lock(dir).map_err(|e| e.to_string())? {
+        Some(_) => Ok(true),
+        None => Err(format!(
+            "the Brood Server {} does not end",
+            pid.as_raw_nonzero()
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Verifies: API-server-outlives-its-tunnel
+    use super::*;
+
+    fn base(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("brood-server-daemon-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn uid() -> u32 {
+        rustix::process::getuid().as_raw()
+    }
+
+    #[test]
+    fn the_directory_of_a_user_is_made_with_the_mode_700() {
+        let base = base("made");
+        let dir = socket_dir(&base, uid()).expect("a directory");
+        let meta = std::fs::metadata(&dir).unwrap();
+        assert_eq!(meta.mode() & 0o7777, 0o700);
+        assert_eq!(dir, base.join(uid().to_string()));
+        // A second start finds it as it is.
+        assert_eq!(socket_dir(&base, uid()).expect("again"), dir);
+    }
+
+    #[test]
+    fn a_directory_of_another_mode_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = base("mode");
+        let dir = base.join(uid().to_string());
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = socket_dir(&base, uid()).unwrap_err();
+        assert!(error.contains("755"), "{error}");
+    }
+
+    #[test]
+    fn a_directory_of_another_user_is_refused() {
+        let base = base("owner");
+        let error = socket_dir(&base, uid() + 1).unwrap_err();
+        assert!(error.contains("belongs to the user"), "{error}");
+    }
+
+    #[test]
+    fn a_symbolic_link_in_place_of_the_directory_is_refused() {
+        let base = base("link");
+        let target = base.join("elsewhere");
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&target)
+            .unwrap();
+        std::os::unix::fs::symlink(&target, base.join(uid().to_string())).unwrap();
+        let error = socket_dir(&base, uid()).unwrap_err();
+        assert!(error.contains("no directory"), "{error}");
+    }
+
+    #[test]
+    fn one_lock_at_a_time() {
+        let dir = socket_dir(&base("lock"), uid()).unwrap();
+        let first = lock(&dir).unwrap();
+        assert!(first.is_some());
+        assert!(
+            lock(&dir).unwrap().is_none(),
+            "a second lock while the first holds"
+        );
+        drop(first);
+        assert!(
+            lock(&dir).unwrap().is_some(),
+            "the lock after the first let go"
+        );
+    }
+
+    #[test]
+    fn stop_without_a_server_says_none_ran() {
+        let dir = socket_dir(&base("stop"), uid()).unwrap();
+        assert_eq!(stop(&dir), Ok(false));
+    }
+}

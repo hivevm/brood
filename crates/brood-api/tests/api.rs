@@ -163,6 +163,16 @@ impl Backend for Fake {
         tokio::spawn(brood_server::serve(server_end, service));
         Ok(Box::pin(client_end))
     }
+    /// The start of the Brood Server, which `exec` stands in for.
+    async fn exec_detached(
+        &self,
+        _: &str,
+        _: Vec<String>,
+        _: Option<String>,
+        _: Vec<String>,
+    ) -> Result<(), CoreError> {
+        Ok(())
+    }
 }
 
 fn brood_proto_version() -> u32 {

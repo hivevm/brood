@@ -1,7 +1,7 @@
-//! The gRPC protocol between `brood` and the Brood Server (API-grpc-over-exec-tunnel).
+//! The gRPC protocol between `brood` and the Brood Server (API-server-outlives-its-tunnel).
 
 /// The version of the protocol. The Handshake compares it, and a change that breaks a call an
-/// older peer makes raises it (API-grpc-over-exec-tunnel §6).
+/// older peer makes raises it (API-server-outlives-its-tunnel §10).
 pub const PROTOCOL_VERSION: u32 = 3;
 
 /// The generated messages, client, and server of `brood.v1`.

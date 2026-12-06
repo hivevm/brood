@@ -2,7 +2,7 @@
 //!
 //! The shell is started by `std::process` and its pseudo-terminal is served by plain threads, so
 //! the server needs neither tokio's process driver nor its signal driver, which opens a socket
-//! (API-grpc-over-exec-tunnel §2; CONVENTIONS.md, "A test of a binary keeps its features").
+//! (API-server-outlives-its-tunnel §3; CONVENTIONS.md, "A test of a binary keeps its features").
 
 use std::ffi::OsString;
 use std::fs::File;

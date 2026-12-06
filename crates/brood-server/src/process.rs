@@ -3,7 +3,7 @@
 //!
 //! As the terminal does, the command runs under `std::process` and its pipes are served by plain
 //! threads, so the server needs neither tokio's process driver nor its signal driver
-//! (API-grpc-over-exec-tunnel §2).
+//! (API-server-outlives-its-tunnel §3).
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};

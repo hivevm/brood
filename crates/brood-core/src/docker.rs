@@ -3,7 +3,7 @@
 
 use bollard::Docker;
 use bollard::container::LogOutput;
-use bollard::exec::StartExecResults;
+use bollard::exec::{StartExecOptions, StartExecResults};
 use bollard::models::{
     ContainerConfig, ContainerCreateBody, ExecConfig, HostConfig, Mount as EngineMount, MountType,
 };
@@ -387,6 +387,39 @@ impl Backend for DockerBackend {
                 Err(CoreError::Engine("the exec started detached".into()))
             }
         }
+    }
+
+    async fn exec_detached(
+        &self,
+        container: &str,
+        command: Vec<String>,
+        user: Option<String>,
+        env: Vec<String>,
+    ) -> Result<(), CoreError> {
+        let config = ExecConfig {
+            attach_stdin: Some(false),
+            attach_stdout: Some(false),
+            attach_stderr: Some(false),
+            tty: Some(false),
+            cmd: Some(command),
+            user,
+            env: Some(env),
+            ..Default::default()
+        };
+        let exec = self
+            .docker
+            .create_exec(container, config)
+            .await
+            .map_err(engine)?;
+        let options = StartExecOptions {
+            detach: true,
+            ..Default::default()
+        };
+        self.docker
+            .start_exec(&exec.id, Some(options))
+            .await
+            .map_err(engine)?;
+        Ok(())
     }
 }
 

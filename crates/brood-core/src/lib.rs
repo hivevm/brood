@@ -13,7 +13,7 @@ pub mod workspace;
 
 pub use brood_devcontainer::{Command, Mount, MountKind};
 pub use docker::DockerBackend;
-pub use place::{BROOD_VERSION, open_tunnel, server_dir, target_for};
+pub use place::{BROOD_VERSION, open_tunnel, restart_server, server_dir, target_for};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -116,6 +116,16 @@ pub trait Backend: Send + Sync {
         user: Option<String>,
         env: Vec<String>,
     ) -> impl Future<Output = Result<Tunnel, CoreError>> + Send;
+
+    /// Starts a command in a running container as `user` with `env`, detached: the engine owns
+    /// the process, which outlives every client's exec (API-server-outlives-its-tunnel §1).
+    fn exec_detached(
+        &self,
+        container: &str,
+        command: Vec<String>,
+        user: Option<String>,
+        env: Vec<String>,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
 }
 
 /// What Brood knows of a running container.

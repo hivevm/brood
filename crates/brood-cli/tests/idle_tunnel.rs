@@ -2,7 +2,7 @@
 //! integration job, it runs in .github/workflows/idle-tunnel.yml, through
 //! `scripts/check-integration.sh --idle`, which builds the server binaries and sets
 //! BROOD_SERVER_DIR.
-//! Verifies: Q-3 API-grpc-over-exec-tunnel
+//! Verifies: Q-3 API-server-outlives-its-tunnel
 
 use std::time::Duration;
 

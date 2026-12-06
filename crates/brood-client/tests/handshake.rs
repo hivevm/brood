@@ -1,6 +1,6 @@
 //! The test pattern of the golden path: the client and the Brood Server's service in one process,
 //! joined by an in-memory duplex stream in place of the Exec Tunnel.
-//! Verifies: API-grpc-over-exec-tunnel G-1 G-2
+//! Verifies: API-server-outlives-its-tunnel G-1 G-2
 
 use brood_client::{ClientError, Session};
 use brood_server::{BroodService, Identity, SERVER_VERSION, serve};
@@ -39,10 +39,15 @@ async fn handshake_refuses_another_protocol_version_and_names_both() {
         Err(error) => error,
     };
     assert!(
-        matches!(error, ClientError::ProtocolMismatch { client, server }
+        matches!(error, ClientError::ProtocolMismatch { client, server, sessions: 0, .. }
         if client == brood_proto::PROTOCOL_VERSION && server == other)
     );
+    // The message names both versions, the Sessions, and the command that restarts the server
+    // (API-server-outlives-its-tunnel §8).
     let message = error.to_string();
+    assert!(message.contains("0 Session(s)"), "{message}");
+    assert!(message.contains("brood restart-server"), "{message}");
+    assert!(message.contains(SERVER_VERSION), "{message}");
     assert!(
         message.contains(&format!("protocol {}", brood_proto::PROTOCOL_VERSION)),
         "{message}"

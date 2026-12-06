@@ -12,14 +12,74 @@ const UNSET_VARIABLE: &str = "BROOD_UNSET";
 /// The version of this `brood`, which names the directory its Brood Server lies in.
 pub const BROOD_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Places the Brood Server of this version into `container` and starts it, as the container's
-/// remote user and with its remote environment where its metadata names them. Returns the Exec
-/// Tunnel to it.
+/// Places the Brood Server of this version into `container`, starts it where none runs, and
+/// returns an Exec Tunnel to it through a relay (API-server-outlives-its-tunnel §1, §4). The server
+/// runs as the container's remote user and with its remote environment where its metadata names
+/// them, and outlives the tunnel.
 pub async fn open_tunnel<B: Backend>(
     backend: &B,
     container: &str,
     server_dir: &Path,
 ) -> Result<Tunnel, CoreError> {
+    let placed = place(backend, container, server_dir).await?;
+    // A server that runs already holds its lock, and this one returns at once.
+    backend
+        .exec_detached(
+            &placed.id,
+            vec![placed_path(BROOD_VERSION), "serve".into()],
+            placed.user.clone(),
+            placed.env,
+        )
+        .await?;
+    backend
+        .exec(
+            &placed.id,
+            vec![placed_path(BROOD_VERSION), "relay".into()],
+            placed.user,
+            Vec::new(),
+        )
+        .await
+}
+
+/// Ends the Brood Server that runs in `container`, whatever its version, with every Session it
+/// holds. The next tunnel starts the Brood Server of this version
+/// (API-server-outlives-its-tunnel §9).
+pub async fn restart_server<B: Backend>(
+    backend: &B,
+    container: &str,
+    server_dir: &Path,
+) -> Result<(), CoreError> {
+    let placed = place(backend, container, server_dir).await?;
+    let (code, output) = backend
+        .run(
+            &placed.id,
+            vec![placed_path(BROOD_VERSION), "stop".into()],
+            placed.user,
+        )
+        .await?;
+    if code != 0 {
+        return Err(CoreError::Workspace(format!(
+            "the Brood Server could not be stopped: {}",
+            output.trim()
+        )));
+    }
+    Ok(())
+}
+
+/// A container with the Brood Server of this version placed in it.
+struct Placed {
+    id: String,
+    user: Option<String>,
+    /// The remote environment, as `NAME=value` pairs, with the names to unset in one variable.
+    env: Vec<String>,
+}
+
+/// Uploads the Brood Server of this version and the directory of its sockets into `container`.
+async fn place<B: Backend>(
+    backend: &B,
+    container: &str,
+    server_dir: &Path,
+) -> Result<Placed, CoreError> {
     let info = backend.inspect(container).await?;
     let target = target_for(&info.architecture)?;
     let binary = server_binary(server_dir, target);
@@ -43,14 +103,11 @@ pub async fn open_tunnel<B: Backend>(
     if !unset.is_empty() {
         env.push(format!("{UNSET_VARIABLE}={}", unset.join(",")));
     }
-    backend
-        .exec(
-            &info.id,
-            vec![placed_path(BROOD_VERSION)],
-            info.remote_user,
-            env,
-        )
-        .await
+    Ok(Placed {
+        id: info.id,
+        user: info.remote_user,
+        env,
+    })
 }
 
 /// The Rust target of the Brood Server for an architecture as the engine names it.
@@ -82,13 +139,29 @@ fn placed_path(version: &str) -> String {
     format!("/opt/brood/{version}/brood-server")
 }
 
-/// A tar archive that holds the binary at its placed path, relative to the root, executable.
+/// The directory in which each user's Brood Server makes the directory of its socket:
+/// `brood_server::daemon::RUN_DIR`, open to every user as `/tmp` is
+/// (API-server-outlives-its-tunnel §2).
+const RUN_DIR: &str = "run/brood/";
+
+/// A tar archive that holds the binary at its placed path, relative to the root, executable, and
+/// the directory of the sockets, owned by root with the mode `1777`.
 fn archive(version: &str, binary: &[u8]) -> Result<Vec<u8>, CoreError> {
+    let mut builder = tar::Builder::new(Vec::new());
+    let mut dir = tar::Header::new_gnu();
+    dir.set_entry_type(tar::EntryType::Directory);
+    dir.set_size(0);
+    dir.set_mode(0o1777);
+    dir.set_uid(0);
+    dir.set_gid(0);
+    dir.set_cksum();
+    builder
+        .append_data(&mut dir, RUN_DIR, std::io::empty())
+        .map_err(CoreError::Io)?;
     let mut header = tar::Header::new_gnu();
     header.set_size(binary.len() as u64);
     header.set_mode(0o755);
     header.set_cksum();
-    let mut builder = tar::Builder::new(Vec::new());
     let path = placed_path(version);
     builder
         .append_data(&mut header, path.trim_start_matches('/'), binary)
@@ -99,6 +172,7 @@ fn archive(version: &str, binary: &[u8]) -> Result<Vec<u8>, CoreError> {
 #[cfg(test)]
 mod tests {
     //! Verifies: SEC-brood-places-its-server OPS-server-binaries-beside-brood ARC-backends-start-containers
+    //! Verifies: API-server-outlives-its-tunnel
     //! Verifies: API-devcontainer-json-subset-with-features
     use super::*;
     use crate::ContainerInfo;
@@ -137,15 +211,46 @@ mod tests {
             .expect("tunnel");
 
         let uploads = backend.uploads.lock().unwrap();
-        let mut entries = tar::Archive::new(&uploads[0][..]);
-        let entry = entries.entries().unwrap().next().unwrap().unwrap();
+        let mut archive = tar::Archive::new(&uploads[0][..]);
+        let mut entries = archive.entries().unwrap();
+        let run_dir = entries.next().unwrap().unwrap();
+        assert_eq!(run_dir.path().unwrap().to_str().unwrap(), "run/brood/");
+        assert_eq!(run_dir.header().mode().unwrap(), 0o1777);
+        assert_eq!(run_dir.header().uid().unwrap(), 0);
+        let entry = entries.next().unwrap().unwrap();
         let expected = format!("opt/brood/{BROOD_VERSION}/brood-server");
         assert_eq!(entry.path().unwrap().to_str().unwrap(), expected);
         assert_eq!(entry.header().mode().unwrap(), 0o755);
 
+        // The server starts detached, as the remote user, and the tunnel is its relay
+        // (API-server-outlives-its-tunnel §1, §4).
+        let detached = backend.detached.lock().unwrap();
+        assert_eq!(detached[0].0, vec![format!("/{expected}"), "serve".into()]);
+        assert_eq!(detached[0].1.as_deref(), Some("vscode"));
         let execs = backend.execs.lock().unwrap();
-        assert_eq!(execs[0].0, vec![format!("/{expected}")]);
+        assert_eq!(execs[0].0, vec![format!("/{expected}"), "relay".into()]);
         assert_eq!(execs[0].1.as_deref(), Some("vscode"));
+    }
+
+    #[tokio::test]
+    async fn a_restart_stops_the_running_server_by_the_binary_of_this_version() {
+        let backend = backend("amd64", Some("vscode"));
+        let dir = server_dir_with_binary("restart");
+        restart_server(&backend, "c", &dir).await.expect("restart");
+        let runs = backend.runs.lock().unwrap();
+        let stop = runs.last().expect("a run");
+        assert_eq!(
+            stop.0,
+            vec![
+                format!("/opt/brood/{BROOD_VERSION}/brood-server"),
+                "stop".into()
+            ]
+        );
+        assert_eq!(stop.1.as_deref(), Some("vscode"));
+        assert!(
+            backend.detached.lock().unwrap().is_empty(),
+            "started a server"
+        );
     }
 
     #[tokio::test]
@@ -159,7 +264,7 @@ mod tests {
         let dir = server_dir_with_binary("env");
         open_tunnel(&backend, "c", &dir).await.expect("tunnel");
         assert_eq!(
-            backend.execs.lock().unwrap()[0].2,
+            backend.detached.lock().unwrap()[0].2,
             ["A=1", "BROOD_UNSET=B,C"]
         );
     }

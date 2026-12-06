@@ -4,9 +4,9 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use brood_client::claude::{self, ClaudeState};
-use brood_client::{Event, ProcessEvent, Session, Size};
+use brood_client::{ClientError, Event, ProcessEvent, Session, Size};
 use brood_core::workspace::{self, Outcome};
-use brood_core::{Backend, DockerBackend, open_tunnel, server_dir};
+use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -54,6 +54,12 @@ enum Command {
     },
     /// Place the Brood Server into a running container and print what its Handshake reports.
     Ping {
+        /// The name or id of a running container; the current Workspace's where none is given.
+        container: Option<String>,
+    },
+    /// End the Brood Server that runs in the container, with every Session it holds, and start
+    /// the Brood Server of this brood. Needed when the running one speaks another protocol.
+    RestartServer {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
     },
@@ -106,6 +112,7 @@ async fn main() -> ExitCode {
         Command::Serve { port } => serve(port).await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Ping { container } => ping(container.as_deref()).await,
+        Command::RestartServer { container } => restart(container.as_deref()).await,
         Command::Forward { container } => forward(container.as_deref()).await,
         Command::Claude {
             container,
@@ -328,7 +335,45 @@ async fn ping(given: Option<&str>) -> Done {
     println!("protocol: {}", hello.protocol_version);
     println!("os:       {}", hello.os);
     println!("user:     {}", hello.user);
+    println!("pid:      {}", hello.pid);
+    println!("sessions: {}", hello.sessions);
     println!("time:     {} ms", started.elapsed().as_millis());
+    Ok(())
+}
+
+/// Names the Brood Server that runs in the container and the Sessions it ends, ends it, and
+/// starts the one of this brood (API-server-outlives-its-tunnel §9).
+async fn restart(given: Option<&str>) -> Done {
+    let backend = DockerBackend::connect()?;
+    let container = target(&backend, given).await?;
+    let server_dir = server_dir()?;
+    let tunnel = open_tunnel(&backend, &container, &server_dir).await?;
+    let (version, protocol, sessions) = match Session::connect(tunnel).await {
+        Ok(session) => {
+            let hello = session.hello();
+            (
+                hello.server_version.clone(),
+                hello.protocol_version,
+                hello.sessions,
+            )
+        }
+        Err(ClientError::ProtocolMismatch {
+            server,
+            server_version,
+            sessions,
+            ..
+        }) => (server_version, server, sessions),
+        Err(e) => return Err(e.into()),
+    };
+    println!("ending brood-server {version} (protocol {protocol}) and its {sessions} Session(s)");
+    restart_server(&backend, &container, &server_dir).await?;
+    let tunnel = open_tunnel(&backend, &container, &server_dir).await?;
+    let session = Session::connect(tunnel).await?;
+    let hello = session.hello();
+    println!(
+        "started brood-server {} (protocol {}, pid {})",
+        hello.server_version, hello.protocol_version, hello.pid
+    );
     Ok(())
 }
 

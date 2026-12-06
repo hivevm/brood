@@ -157,8 +157,8 @@ every Workspace can read these credentials
 ([SEC-claude-config-shared-by-default](docs/adr/SEC-claude-config-shared-by-default.md)). A
 Workspace created before gets the mounts once its container is removed and brought up again.
 
-Given no container, `brood ping`, `brood shell`, `brood exec`, and `brood claude` act on the
-current Workspace.
+Given no container, `brood ping`, `brood restart-server`, `brood shell`, `brood exec`, and
+`brood claude` act on the current Workspace.
 
 `brood ping <container>` places the Brood Server into a running container and prints what its
 Handshake reports, for example:
@@ -166,10 +166,25 @@ Handshake reports, for example:
 ```console
 $ brood ping my-dev-container
 server:   brood-server 0.1.0
-protocol: 2
+protocol: 3
 os:       Debian GNU/Linux 12 (bookworm) (x86_64)
 user:     vscode
+pid:      214
+sessions: 0
 time:     412 ms
+```
+
+The Brood Server keeps running in the container after `brood` ends, and every later command
+reaches the same one, through a relay on a Unix socket under `/run/brood/` that only its user
+enters. It opens no network port. When an upgraded `brood` meets a running server of another
+protocol, it names both versions and refuses. `brood restart-server [<container>]` then ends that
+server, with whatever it runs, and starts the one of this `brood`
+([API-server-outlives-its-tunnel](docs/adr/API-server-outlives-its-tunnel.md)):
+
+```console
+$ brood restart-server my-dev-container
+ending brood-server 0.1.0 (protocol 3) and its 0 Session(s)
+started brood-server 0.2.0 (protocol 4, pid 388)
 ```
 
 `brood shell <container>` opens an interactive terminal in a running container: the login shell
