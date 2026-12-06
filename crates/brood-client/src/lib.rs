@@ -1,5 +1,5 @@
 //! The client of the Brood Server: gRPC over one HTTP/2 connection on an Exec Tunnel, opened by
-//! the Handshake (API-grpc-over-exec-tunnel §4, §5).
+//! the Handshake (API-server-outlives-its-tunnel §7, §8).
 
 pub mod claude;
 pub mod forward;
@@ -44,8 +44,14 @@ pub enum ClientError {
     Transport(hyper::Error),
     /// The Brood Server answered a call with an error.
     Call(tonic::Status),
-    /// The Handshake found another protocol version on the server.
-    ProtocolMismatch { client: u32, server: u32 },
+    /// The Handshake found another protocol version on the running server, which holds
+    /// `sessions` Sessions.
+    ProtocolMismatch {
+        client: u32,
+        server: u32,
+        server_version: String,
+        sessions: u32,
+    },
     /// The stream of a call ended before the client was done with it.
     Closed,
 }
@@ -55,10 +61,17 @@ impl fmt::Display for ClientError {
         match self {
             Self::Transport(e) => write!(f, "the connection to the Brood Server failed: {e}"),
             Self::Call(s) => write!(f, "the Brood Server refused the call: {}", s.message()),
-            Self::ProtocolMismatch { client, server } => write!(
+            Self::ProtocolMismatch {
+                client,
+                server,
+                server_version,
+                sessions,
+            } => write!(
                 f,
-                "protocol version mismatch: this brood speaks protocol {client}, the Brood Server \
-                 speaks protocol {server}; use a brood and a Brood Server of the same release"
+                "protocol version mismatch: this brood speaks protocol {client}, the running \
+                 Brood Server {server_version} speaks protocol {server} and holds {sessions} \
+                 Session(s); `brood restart-server` ends them and starts the Brood Server of \
+                 this brood"
             ),
             Self::Closed => write!(f, "the Brood Server closed the stream"),
         }
@@ -93,6 +106,8 @@ impl Session {
             return Err(ClientError::ProtocolMismatch {
                 client: PROTOCOL_VERSION,
                 server: hello.protocol_version,
+                server_version: hello.server_version,
+                sessions: hello.sessions,
             });
         }
         Ok(Self { client, hello })

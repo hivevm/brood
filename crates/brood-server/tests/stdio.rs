@@ -1,7 +1,7 @@
 //! The Brood Server binary over the pipes of a child process, as an exec gives them: it answers
 //! the Handshake on its standard streams, runs a terminal on its runtime without drivers, and
 //! holds no socket.
-//! Verifies: API-grpc-over-exec-tunnel Q-5 G-6
+//! Verifies: API-server-outlives-its-tunnel Q-5 G-6
 //!
 //! The child is started with std, not tokio::process: tokio's process feature brings its signal
 //! driver. The binary builds its runtime without drivers, so it holds no socket pair even then;

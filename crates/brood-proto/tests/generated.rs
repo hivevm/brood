@@ -91,8 +91,11 @@ fn the_handshake_messages_carry_their_fields() {
         server_version: "0.1.0".into(),
         os: "Debian".into(),
         user: "vscode".into(),
+        pid: 42,
+        sessions: 3,
     };
     assert_eq!(reply.protocol_version, brood_proto::PROTOCOL_VERSION);
+    assert_eq!((reply.pid, reply.sessions), (42, 3));
 }
 
 #[test]

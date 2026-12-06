@@ -1,5 +1,6 @@
-//! The Brood Server: answers the client's calls over one HTTP/2 connection on any byte stream,
-//! in production its own standard input and output (API-grpc-over-exec-tunnel §1).
+//! The Brood Server: answers the client's calls over HTTP/2 connections on any byte stream, in
+//! production each connection a relay makes on its Unix socket (API-server-outlives-its-tunnel §1,
+//! §5).
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
@@ -11,6 +12,7 @@ use hyper_util::service::TowerToHyperService;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tonic::{Request, Response, Status, Streaming};
 
+pub mod daemon;
 mod files;
 mod forward;
 mod process;
@@ -62,6 +64,9 @@ impl Brood for BroodService {
             server_version: SERVER_VERSION.to_string(),
             os: self.identity.os.clone(),
             user: self.identity.user.clone(),
+            pid: std::process::id(),
+            // Terminals and processes end with their call until they become Sessions.
+            sessions: 0,
         }))
     }
 
@@ -135,7 +140,18 @@ pub async fn serve<IO>(io: IO, service: BroodService) -> Result<(), hyper::Error
 where
     IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
-    let service = TowerToHyperService::new(BroodServer::new(service));
+    serve_shared(io, std::sync::Arc::new(service)).await
+}
+
+/// Serves one connection over `io` with a service that other connections share.
+pub async fn serve_shared<IO>(
+    io: IO,
+    service: std::sync::Arc<BroodService>,
+) -> Result<(), hyper::Error>
+where
+    IO: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let service = TowerToHyperService::new(BroodServer::from_arc(service));
     hyper::server::conn::http2::Builder::new(TokioExecutor::new())
         .serve_connection(TokioIo::new(io), service)
         .await

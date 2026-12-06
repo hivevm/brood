@@ -20,6 +20,11 @@ pub(crate) struct FakeBackend {
     pub created: Mutex<Vec<ContainerSpec>>,
     pub uploads: Mutex<Vec<Vec<u8>>>,
     pub execs: Mutex<Vec<Exec>>,
+    /// The detached execs, as `execs` records them.
+    pub detached: Mutex<Vec<Exec>>,
+    /// The first byte each exec's tunnel carries, in order: a relay's answer; 1, a server
+    /// answered, once none is left.
+    pub relay_answers: Mutex<VecDeque<u8>>,
     /// The archives `download` answers, by path; any other path holds nothing.
     pub files: Mutex<HashMap<String, Vec<u8>>>,
     /// The exit codes `wait` answers, in order; 0 once none is left.
@@ -194,6 +199,22 @@ impl Backend for FakeBackend {
         env: Vec<String>,
     ) -> Result<Tunnel, CoreError> {
         self.execs.lock().unwrap().push((command, user, env));
-        Ok(Box::pin(tokio::io::duplex(16).0))
+        let first = self.relay_answers.lock().unwrap().pop_front().unwrap_or(1);
+        let (ours, mut theirs) = tokio::io::duplex(16);
+        tokio::io::AsyncWriteExt::write_all(&mut theirs, &[first])
+            .await
+            .map_err(CoreError::Io)?;
+        Ok(Box::pin(ours))
+    }
+
+    async fn exec_detached(
+        &self,
+        _container: &str,
+        command: Vec<String>,
+        user: Option<String>,
+        env: Vec<String>,
+    ) -> Result<(), CoreError> {
+        self.detached.lock().unwrap().push((command, user, env));
+        Ok(())
     }
 }

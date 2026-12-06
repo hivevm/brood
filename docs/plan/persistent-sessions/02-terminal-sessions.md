@@ -30,12 +30,18 @@ attached Session takes it over and tells the earlier client. First, the type `Se
 - [ ] Given a real container, when the user detaches from `brood shell`, runs `brood attach <id>`,
   and types `echo $$`, then the shell's process id is the one from before.
 - [ ] Brood's own steps after a start run as bound processes and end with their call, as before.
+- [ ] Given a running Session, when the user runs `brood restart-server`, then `brood` names the
+  Session, and its process ends with the old server. The `stop` mode of ticket 01 sends `SIGTERM`
+  to the server alone, so the server ends its Sessions' process groups on `SIGTERM`.
+- [ ] Given a shell whose process the server has reaped, when its client detaches, then the server
+  sends no signal to its former process group, whose id another process may have taken.
 
 ## Read first
 
 - Touches: `crates/brood-proto/`, `crates/brood-server/src/terminal.rs`,
-  `crates/brood-server/src/lib.rs`, `crates/brood-client/`, `crates/brood-api/src/after_start.rs`,
-  `crates/brood-api/src/lib.rs`, `crates/brood-cli/src/main.rs`,
+  `crates/brood-server/src/lib.rs`, `crates/brood-server/src/daemon.rs`, `crates/brood-client/`,
+  `crates/brood-api/src/after_start.rs`, `crates/brood-api/src/lib.rs`,
+  `crates/brood-cli/src/main.rs`,
   `crates/brood-client/tests/terminal.rs`, `docs/ARCHITECTURE.md`, `docs/API.md`, `README.md`
 - API-sessions-outlive-their-client, all of it; API-server-outlives-its-tunnel.
 - G-6, G-8, G-14, G-15 of the specification. Glossary: Session.
