@@ -92,6 +92,20 @@ Only a normalization renumbers them
 16. **G-16** — When a user runs `brood rm <name>` or removes a Workspace in the UI, the system shall
     remove its container with every Session and keep its clone. Where Sessions run, it shall ask
     first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
+17. **G-17** — When a user runs `brood kill <id>` or ends a Session in the UI, the system shall send
+    its process group a signal, `SIGTERM` unless the user names another, without attaching to it.
+18. **G-18** — When a client watches a Session, the system shall send it the Session's output as it
+    comes, without its input reaching the Session and without taking the Session over from the
+    client that writes.
+19. **G-19** — When the Exec Tunnel of a client attached to a Session breaks, the client shall
+    attach to the same Session again within 30 seconds, or detach with a status of its own.
+20. **G-20** — When a process in a running Workspace listens on a TCP or UDP port, the system shall
+    serve it on the host's loopback, under the attributes `portsAttributes` gives it, unless its
+    `onAutoForward` is `ignore`.
+21. **G-21** — When `brood` ends, the forwards of every running Workspace shall stay served by a
+    `brood daemon` until the Workspace stops or the daemon is stopped.
+22. **G-22** — When Brood places the Brood Server of a version, the system shall remove the folders
+    of other versions under `/opt/brood/` that no running Brood Server uses.
 
 ## Quality Goals
 
