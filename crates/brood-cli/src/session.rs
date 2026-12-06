@@ -1,0 +1,529 @@
+//! Driving a Session from brood's own streams: a command's from standard input, output, and
+//! error, a terminal's from the local terminal. Both loops take their streams and the signals
+//! brood receives as parameters, so that a test drives them over an in-process server
+//! (API-sessions-outlive-their-client §8).
+
+use std::time::Duration;
+
+use brood_client::{Connection, Event, Process, ProcessEvent, SessionInfo, Size, Terminal};
+use brood_core::{DockerBackend, open_tunnel, server_dir, workspace};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::sync::mpsc;
+
+/// The result of a command, as `main` reads it.
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+/// The status brood ends with when it left a Session without its exit, for a lost tunnel, a
+/// closed local terminal, or a takeover: never 0, so that a script does not take it for success.
+pub(crate) const LEFT: i32 = 1;
+
+/// Signal numbers as brood receives them.
+pub(crate) const SIGHUP: i32 = 1;
+pub(crate) const SIGINT: i32 = 2;
+pub(crate) const SIGQUIT: i32 = 3;
+pub(crate) const SIGPIPE: i32 = 13;
+pub(crate) const SIGTERM: i32 = 15;
+
+/// Why brood left a Session it did not see end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Left {
+    /// The detach keys of a terminal: the user left on purpose.
+    Keys,
+    /// A signal to brood.
+    Signal(i32),
+    /// The tunnel ended.
+    Lost,
+    /// The local terminal took no more output.
+    Closed,
+    /// Another client attached to the Session.
+    TakenOver,
+}
+
+impl Left {
+    /// The status brood ends with: 0 for the detach keys, 128 and the signal's number for a
+    /// signal, as a shell reports it, and `LEFT` otherwise.
+    pub(crate) fn status(self) -> i32 {
+        match self {
+            Self::Keys => 0,
+            Self::Signal(number) => 128 + number,
+            Self::Lost | Self::Closed | Self::TakenOver => LEFT,
+        }
+    }
+
+    /// What brood says before it names the Session to attach to again, where anything.
+    fn cause(self, id: u64) -> Option<String> {
+        match self {
+            Self::Lost => Some("the connection to the Brood Server ended".into()),
+            Self::Closed => Some("the local terminal closed".into()),
+            Self::TakenOver => Some(format!(
+                "another client took Session {id} over; it runs on there"
+            )),
+            Self::Keys | Self::Signal(_) => None,
+        }
+    }
+
+    /// Whether the Session hears of the detach: not where it went, or another client holds it.
+    fn detaches(self) -> bool {
+        !matches!(self, Self::Lost | Self::TakenOver)
+    }
+}
+
+/// Says why brood left the Session `id`, and how to attach to it again. On a terminal in raw
+/// mode, each line starts at its left edge.
+fn report(left: Left, id: u64, raw: bool) {
+    let start = if raw { "\r\n" } else { "" };
+    if let Some(cause) = left.cause(id) {
+        eprintln!("{start}{cause}");
+    }
+    eprintln!("{start}detached from Session {id}; `brood attach {id}` attaches to it again");
+}
+
+/// The container `given` names, or the current Workspace's, and a connection to its Brood
+/// Server.
+pub(crate) async fn connect(given: Option<&str>) -> Result<(DockerBackend, String, Connection)> {
+    let backend = DockerBackend::connect()?;
+    let container = workspace::resolve(&backend, given, &workspace::current_file()?).await?;
+    let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
+    let connection = Connection::connect(tunnel).await?;
+    Ok((backend, container, connection))
+}
+
+/// The command of a Session as a listing shows it.
+pub(crate) fn command(info: &SessionInfo) -> String {
+    if info.command.is_empty() {
+        "(login shell)".to_string()
+    } else {
+        info.command.join(" ")
+    }
+}
+
+/// The signals brood leaves a Session on, or passes to it, by their numbers.
+pub(crate) fn signals(numbers: &[i32]) -> Result<mpsc::Receiver<i32>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let (sender, receiver) = mpsc::channel(4);
+    for &number in numbers {
+        let mut caught = signal(SignalKind::from_raw(number))?;
+        let sender = sender.clone();
+        tokio::spawn(async move {
+            while caught.recv().await.is_some() {
+                if sender.send(number).await.is_err() {
+                    return;
+                }
+            }
+        });
+    }
+    Ok(receiver)
+}
+
+/// Joins a process Session to brood's streams until it ends, another client takes it over, or
+/// brood leaves it. `SIGINT` goes to the command; another signal and a lost tunnel leave. `input`
+/// goes to the command where given, and its end closes the command's input where `close` asks
+/// for it: an attach leaves the input open, for the next client.
+pub(crate) async fn drive_process<I, O, E>(
+    mut process: Process,
+    input: Option<I>,
+    close: bool,
+    mut output: O,
+    mut errors: E,
+    mut signals: mpsc::Receiver<i32>,
+) -> Result<i32>
+where
+    I: AsyncRead + Unpin + Send + 'static,
+    O: AsyncWrite + Unpin,
+    E: AsyncWrite + Unpin,
+{
+    let id = process.id().unwrap_or_default();
+    let control = process.control();
+    tokio::spawn(async move {
+        let mut buffer = vec![0u8; 16 * 1024];
+        if let Some(mut input) = input {
+            loop {
+                match input.read(&mut buffer).await {
+                    Ok(n) if n > 0 => {
+                        if control.write(&buffer[..n]).await.is_err() {
+                            return;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        }
+        if close {
+            let _ = control.close_stdin().await;
+        }
+    });
+    let left = loop {
+        tokio::select! {
+            event = process.next() => match event {
+                Ok(Some(ProcessEvent::Stdout(data))) => {
+                    let written = match output.write_all(&data).await {
+                        Ok(()) => output.flush().await,
+                        Err(e) => Err(e),
+                    };
+                    if let Err(e) = written {
+                        if e.kind() == std::io::ErrorKind::BrokenPipe {
+                            return Ok(reader_gone(&mut process).await);
+                        }
+                        return Err(e.into());
+                    }
+                }
+                Ok(Some(ProcessEvent::Stderr(data))) => {
+                    errors.write_all(&data).await?;
+                    errors.flush().await?;
+                }
+                Ok(Some(ProcessEvent::Exit(status))) => return Ok(status.as_shell_status()),
+                Ok(Some(ProcessEvent::TakenOver)) => break Left::TakenOver,
+                // A lost tunnel leaves too; the command runs on in the container.
+                Ok(None) | Err(_) => break Left::Lost,
+            },
+            Some(number) = signals.recv() => {
+                if number == SIGINT {
+                    let _ = process.control().signal(SIGINT).await;
+                } else {
+                    break Left::Signal(number);
+                }
+            }
+        }
+    };
+    if left.detaches() {
+        process.detach().await;
+    }
+    report(left, id, false);
+    Ok(left.status())
+}
+
+/// A reader of the command's output that went away, as `head` does: the command gets SIGPIPE,
+/// and SIGHUP two seconds later where it ignores it, as Python does, and brood ends as a shell's
+/// pipeline does. A Session gets no SIGHUP from a dropped call.
+async fn reader_gone(process: &mut Process) -> i32 {
+    for signal in [SIGPIPE, SIGHUP] {
+        let _ = process.control().signal(signal).await;
+        let ended = tokio::time::timeout(Duration::from_secs(2), async {
+            while let Ok(Some(event)) = process.next().await {
+                if matches!(event, ProcessEvent::Exit(_)) {
+                    return;
+                }
+            }
+        })
+        .await;
+        if ended.is_ok() {
+            break;
+        }
+    }
+    128 + SIGPIPE
+}
+
+/// Joins a terminal Session to the local terminal until the shell ends, another client takes it
+/// over, or brood leaves it: on the detach keys, a signal, a lost tunnel, or a closed local
+/// terminal. The end of `input` leaves the Session attached until it ends. `raw` says that the
+/// local terminal is in raw mode, for brood's own lines.
+pub(crate) async fn drive_terminal<I, O>(
+    mut terminal: Terminal,
+    mut input: I,
+    mut output: O,
+    mut signals: mpsc::Receiver<i32>,
+    mut resizes: mpsc::Receiver<Size>,
+    raw: bool,
+) -> Result<i32>
+where
+    I: AsyncRead + Unpin + Send + 'static,
+    O: AsyncWrite + Unpin,
+{
+    let id = terminal.id();
+    // A channel, not a oneshot: the loop below polls it again after its sender is gone.
+    let (detach, mut detached) = mpsc::channel::<()>(1);
+    let keys = terminal.keys();
+    tokio::spawn(async move {
+        let mut buffer = vec![0u8; 4096];
+        let mut filter = DetachKeys::default();
+        while let Ok(n) = input.read(&mut buffer).await {
+            if n == 0 {
+                break;
+            }
+            let (typed, leave) = filter.feed(&buffer[..n]);
+            if !typed.is_empty() && keys.write(&typed).await.is_err() {
+                break;
+            }
+            if leave {
+                let _ = detach.send(()).await;
+                break;
+            }
+        }
+    });
+    let keys = terminal.keys();
+    tokio::spawn(async move {
+        while let Some(size) = resizes.recv().await {
+            if keys.resize(size).await.is_err() {
+                break;
+            }
+        }
+    });
+    let left = loop {
+        tokio::select! {
+            event = terminal.next() => match event {
+                Ok(Some(Event::Output(data))) => {
+                    let written = async {
+                        output.write_all(&data).await?;
+                        output.flush().await
+                    };
+                    if written.await.is_err() {
+                        break Left::Closed;
+                    }
+                }
+                Ok(Some(Event::Exit(status))) => return Ok(status.as_shell_status()),
+                Ok(Some(Event::TakenOver)) => break Left::TakenOver,
+                // A lost tunnel leaves too; the Session runs on in the container.
+                Ok(None) | Err(_) => break Left::Lost,
+            },
+            // Only the detach keys detach; the end of the input, which drops the sender, leaves
+            // the Session attached until it ends.
+            Some(()) = detached.recv() => break Left::Keys,
+            Some(number) = signals.recv() => break Left::Signal(number),
+        }
+    };
+    // The keys typed before the detach reach the shell first.
+    if left.detaches() {
+        terminal.detach().await;
+    }
+    report(left, id, raw);
+    Ok(left.status())
+}
+
+/// The keys Ctrl-P Ctrl-Q, which detach from a terminal Session, as `docker attach` reads them.
+/// Ctrl-P followed by another key passes on as both (API-sessions-outlive-their-client §8).
+#[derive(Default)]
+pub(crate) struct DetachKeys {
+    /// A Ctrl-P that ended the last input, held back until the next key.
+    held: bool,
+}
+
+impl DetachKeys {
+    const CTRL_P: u8 = 0x10;
+    const CTRL_Q: u8 = 0x11;
+
+    /// The bytes to type for `input`, and whether the user asked to detach. The bytes before the
+    /// detach keys are typed; those after them are dropped.
+    pub(crate) fn feed(&mut self, input: &[u8]) -> (Vec<u8>, bool) {
+        let mut typed = Vec::with_capacity(input.len() + 1);
+        for &byte in input {
+            if self.held {
+                self.held = false;
+                if byte == Self::CTRL_Q {
+                    return (typed, true);
+                }
+                typed.push(Self::CTRL_P);
+                if byte == Self::CTRL_P {
+                    self.held = true;
+                    continue;
+                }
+                typed.push(byte);
+            } else if byte == Self::CTRL_P {
+                self.held = true;
+            } else {
+                typed.push(byte);
+            }
+        }
+        (typed, false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The loops over an in-process server, in the pattern of the client's tests of Sessions.
+    //! Verifies: API-sessions-outlive-their-client
+    use std::sync::Arc;
+
+    use super::*;
+    use brood_server::{BroodService, Identity, serve_shared};
+
+    async fn connection() -> Connection {
+        let service = Arc::new(BroodService::new(
+            brood_proto::PROTOCOL_VERSION,
+            Identity::of_this_process(),
+        ));
+        let (client_end, server_end) = tokio::io::duplex(1024 * 1024);
+        tokio::spawn(serve_shared(server_end, service));
+        Connection::connect(client_end).await.expect("handshake")
+    }
+
+    fn sh(script: &str) -> Vec<String> {
+        vec!["sh".into(), "-c".into(), script.into()]
+    }
+
+    /// No signals, and no resizes: the channels stay open and empty.
+    fn quiet<T>() -> (mpsc::Sender<T>, mpsc::Receiver<T>) {
+        mpsc::channel(1)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_passes_its_streams_and_its_status() {
+        let mut connection = connection().await;
+        let process = connection
+            .run_session(
+                &sh("read l; echo \"got $l\"; echo err >&2; exit 4"),
+                &[],
+                "",
+                false,
+            )
+            .await
+            .unwrap();
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let (_signal, signals) = quiet();
+        let status = drive_process(
+            process,
+            Some(&b"typed\n"[..]),
+            true,
+            &mut out,
+            &mut err,
+            signals,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 4);
+        assert_eq!(String::from_utf8_lossy(&out), "got typed\n");
+        assert_eq!(String::from_utf8_lossy(&err), "err\n");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sigint_reaches_the_command_and_sigterm_leaves_it_with_143() {
+        let mut connection = connection().await;
+        let script = "trap 'echo int; exit 9' INT; echo ready; while :; do sleep 0.1; done";
+        let process = connection
+            .run_session(&sh(script), &[], "", false)
+            .await
+            .unwrap();
+        let (signal, signals) = quiet();
+        let mut out = Vec::new();
+        let driven = tokio::spawn(async move {
+            let status = drive_process(
+                process,
+                None::<&[u8]>,
+                true,
+                &mut out,
+                tokio::io::sink(),
+                signals,
+            )
+            .await
+            .unwrap();
+            (status, out)
+        });
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        signal.send(SIGINT).await.unwrap();
+        let (status, out) = driven.await.unwrap();
+        assert_eq!(status, 9);
+        assert_eq!(String::from_utf8_lossy(&out), "ready\nint\n");
+
+        let process = connection
+            .run_session(&sh("while :; do sleep 0.1; done"), &[], "", false)
+            .await
+            .unwrap();
+        let id = process.id().unwrap();
+        let (signal, signals) = quiet();
+        signal.send(SIGTERM).await.unwrap();
+        let status = drive_process(
+            process,
+            None::<&[u8]>,
+            true,
+            tokio::io::sink(),
+            tokio::io::sink(),
+            signals,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 143);
+        let listed = connection.sessions().await.unwrap();
+        let info = listed
+            .iter()
+            .find(|s| s.id == id)
+            .expect("the Session runs on");
+        assert!(info.exit.is_none() && !info.attached, "{info:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_end_of_piped_input_leaves_a_terminal_attached_until_its_shell_ends() {
+        let mut connection = connection().await;
+        let terminal = connection
+            .terminal_running(
+                "",
+                Size { rows: 24, cols: 80 },
+                &sh("sleep 0.5; exit 3"),
+                "",
+            )
+            .await
+            .unwrap();
+        let (_signal, signals) = quiet();
+        let (_resize, resizes) = quiet();
+        let status = drive_terminal(
+            terminal,
+            &b""[..],
+            tokio::io::sink(),
+            signals,
+            resizes,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 3);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_detach_keys_leave_a_terminal_with_0_and_the_keys_before_them_reach_it() {
+        let mut connection = connection().await;
+        let script = "read l; echo \"got=$l\" > /dev/null; while :; do sleep 0.1; done";
+        let terminal = connection
+            .terminal_running("", Size { rows: 24, cols: 80 }, &sh(script), "")
+            .await
+            .unwrap();
+        let id = terminal.id();
+        let (_signal, signals) = quiet();
+        let (_resize, resizes) = quiet();
+        let status = drive_terminal(
+            terminal,
+            &b"typed\n\x10\x11"[..],
+            tokio::io::sink(),
+            signals,
+            resizes,
+            false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 0);
+        let listed = connection.sessions().await.unwrap();
+        assert!(
+            listed.iter().any(|s| s.id == id && !s.attached),
+            "{listed:?}"
+        );
+    }
+
+    #[test]
+    fn ctrl_p_ctrl_q_detaches_and_types_what_came_before() {
+        let mut keys = DetachKeys::default();
+        assert_eq!(keys.feed(b"ls\x10\x11rest"), (b"ls".to_vec(), true));
+    }
+
+    #[test]
+    fn ctrl_p_and_another_key_pass_on_as_both() {
+        let mut keys = DetachKeys::default();
+        assert_eq!(keys.feed(b"a\x10b"), (b"a\x10b".to_vec(), false));
+        assert_eq!(keys.feed(b"\x10\x10x"), (b"\x10\x10x".to_vec(), false));
+    }
+
+    #[test]
+    fn a_ctrl_p_at_the_end_of_an_input_waits_for_the_next() {
+        let mut keys = DetachKeys::default();
+        assert_eq!(keys.feed(b"x\x10"), (b"x".to_vec(), false));
+        assert_eq!(keys.feed(b"\x11"), (Vec::new(), true));
+        let mut keys = DetachKeys::default();
+        assert_eq!(keys.feed(b"\x10"), (Vec::new(), false));
+        assert_eq!(keys.feed(b"y"), (b"\x10y".to_vec(), false));
+    }
+
+    #[test]
+    fn every_way_of_leaving_has_its_status() {
+        assert_eq!(Left::Keys.status(), 0);
+        assert_eq!(Left::Signal(SIGTERM).status(), 143);
+        for left in [Left::Lost, Left::Closed, Left::TakenOver] {
+            assert_eq!(left.status(), LEFT);
+        }
+    }
+}
