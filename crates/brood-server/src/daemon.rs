@@ -251,7 +251,12 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
     // what of them is left is hung up after it. A group whose leader the server reaped may hold
     // background jobs still, which the hang-up reaches; its id may also have gone to another
     // group meanwhile, a small risk a restart takes.
-    let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).map_err(|e| {
+        format!(
+            "cannot send SIGTERM to the Brood Server {}: {e}",
+            pid.as_raw_nonzero()
+        )
+    })?;
     let started = Instant::now();
     while started.elapsed() < STOP_WAIT {
         if lock(dir).map_err(|e| e.to_string())?.is_some() {
@@ -262,14 +267,30 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
     }
     // A server that does not end is hung up with its children, and killed.
     hang_up();
-    let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
-    std::thread::sleep(Duration::from_millis(200));
+    rustix::process::kill_process(pid, rustix::process::Signal::KILL).map_err(|e| {
+        format!(
+            "cannot send SIGKILL to the Brood Server {}: {e}",
+            pid.as_raw_nonzero()
+        )
+    })?;
+    std::thread::sleep(Duration::from_millis(500));
     match lock(dir).map_err(|e| e.to_string())? {
         Some(_) => Ok(true),
-        None => Err(format!(
-            "the Brood Server {} does not end",
-            pid.as_raw_nonzero()
-        )),
+        None => {
+            let state = std::fs::read_to_string(format!("/proc/{}/status", pid.as_raw_nonzero()))
+                .ok()
+                .and_then(|status| {
+                    status
+                        .lines()
+                        .find(|l| l.starts_with("State:"))
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| "no process".into());
+            Err(format!(
+                "the Brood Server {} does not end and holds its lock ({state})",
+                pid.as_raw_nonzero()
+            ))
+        }
     }
 }
 

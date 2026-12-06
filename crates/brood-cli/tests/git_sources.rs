@@ -400,8 +400,11 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
     let (ok, stdout, stderr) = fixture.brood(&["up", "--no-claude", &url]);
     assert!(ok, "brood up {url} again failed: {stderr}");
     assert!(stdout.contains("(created)"), "{stdout}");
-    let (ok, stdout, _) = fixture.brood(&["exec", "--", "ls", &format!("/workspaces/{demo}")]);
-    assert!(ok);
+    // The removal left no Workspace current.
+    let (ok, _, stderr) = fixture.brood(&["use", &demo]);
+    assert!(ok, "{stderr}");
+    let (ok, stdout, stderr) = fixture.brood(&["exec", "--", "ls", &format!("/workspaces/{demo}")]);
+    assert!(ok, "{stderr}");
     assert!(
         !stdout.contains("LATER"),
         "the clone was fetched or made again: {stdout}"
