@@ -59,7 +59,7 @@ The seven crates and the edges allowed between them are
   makes and checks the socket's directory and holds the lock that keeps one server per user. Its
   module `sessions` holds the Sessions every connection shares: each terminal and each command
   started as one, with its kept output, the client attached, and its exit until a client
-  confirms it ([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)). Its
+  confirms it ([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)). Its
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
   module `forward` connects a forwarded port's call to a server inside the container. Built static
   for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
@@ -172,7 +172,7 @@ A server that does not answer is restarted all the same. The next tunnel starts 
 `brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way.
 The terminal is a Session, which the module `sessions` of `brood-server` holds in a table that
 every connection shares
-([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)):
+([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)):
 
 1. The client sends `open` with its `$TERM` and size. The server opens a pseudo-terminal of that
    size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`. The shell leads
@@ -193,9 +193,13 @@ every connection shares
 6. `brood attach <id>` sends `attach` with the id and its size in place of `open`. The server
    sends the id, the kept output, and then the output as it comes. It sets the size and sends
    `SIGWINCH` to the terminal's foreground process group, so that a full-screen program redraws.
-   A client that was attached is sent `taken_over` and detached first. `brood sessions` calls
-   `ListSessions`. Output that comes while the kept output still goes out waits behind it: the
-   attach is live only once no older output is left.
+   A client that was attached is sent `taken_over` and detached first. `brood attach --watch`
+   sends `attach` with `watch`: the Session lists it among its watchers, sends it what it sends
+   the writer, and takes nothing over. It sets no size. Output goes to a watcher by a bounded
+   queue; a watcher whose queue is full is dropped, so that it never holds back the writer.
+   `brood sessions` calls `ListSessions`, which counts the watchers. Output that comes while the
+   kept output still goes out waits behind it: the attach is live only once no older output is
+   left.
 7. A `detach` from the client, such as Ctrl-P Ctrl-Q, goes behind every key typed before it.
    The server answers `detached` once they went in, and the client ends the call then.
 8. A client confirms an exit it received with `exit_received`; only then is the Session gone. An
@@ -283,7 +287,8 @@ under a rootless engine, whose root is the host's user. The clone then starts as
 4. A terminal's WebSocket opens the Exec Tunnel as `brood shell` does, and joins its bytes and
    resizes to the terminal of the Brood Server. With `claude=true` the terminal runs Claude Code
    in the Workspace's folder, as `brood claude` does; with `session=<id>` it attaches to a
-   terminal Session, as `brood attach` does. Its first message names the Session. Selecting a
+   terminal Session, as `brood attach` does, and with `watch=true` too it watches one. Its first
+   message names the Session. Selecting a
    Workspace opens a new shell. The tab Sessions lists the Sessions through `ListSessions`, and
    opens a terminal there or a process Session on a WebSocket of its own. Closing the page
    detaches.

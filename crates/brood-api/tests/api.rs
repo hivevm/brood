@@ -663,7 +663,7 @@ async fn closing_the_terminal_detaches_and_its_shell_runs_on() {
         .next()
         .unwrap_or_else(|| panic!("no pid in {seen:?}"));
     socket.close(None).await.unwrap();
-    // A closed view detaches; the Session runs on (API-sessions-outlive-their-client §9).
+    // A closed view detaches; the Session runs on (API-sessions-with-watchers §10).
     tokio::time::sleep(Duration::from_millis(500)).await;
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     assert!(
@@ -1140,7 +1140,7 @@ async fn serve_serves_the_free_ports_and_shows_the_error_of_a_taken_one() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output() {
-    //! Verifies: API-sessions-outlive-their-client G-12 G-15
+    //! Verifies: API-sessions-with-watchers G-12 G-15
     let served = Served::start(Fake::with(TWO)).await;
     let mut socket = served
         .socket("/api/v1/workspaces/alpha/terminal")
@@ -1198,7 +1198,7 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_arrived() {
-    //! Verifies: API-sessions-outlive-their-client G-15
+    //! Verifies: API-sessions-with-watchers G-15
     let served = Served::start(Fake::with(TWO)).await;
     // A Session that the request outlives: its kept output stays until a client took its exit.
     let (status, body) = served
@@ -1295,7 +1295,7 @@ async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_with_its_exit() {
-    //! Verifies: API-sessions-outlive-their-client G-12 G-15
+    //! Verifies: API-sessions-with-watchers G-12 G-15
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     // A tunnel makes the one server of the fake; a client of its own starts Sessions in it.
@@ -1373,4 +1373,57 @@ async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_w
         !listed.iter().any(|s| s.id == gone || s.id == id),
         "{listed:?}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_ends_through_the_api_by_its_id() {
+    //! Verifies: G-17
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    let (status, _, _) = served
+        .get(
+            "/api/v1/workspaces/alpha/sessions",
+            &[("Authorization", &served.bearer())],
+        )
+        .await;
+    assert_eq!(status, 200);
+    let server = Arc::clone(fake.server.get().expect("the fake's server"));
+    let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(brood_server::serve_shared(server_end, server));
+    let mut own = brood_client::Connection::connect(client_end).await.unwrap();
+    let argv = [
+        "sh".to_string(),
+        "-c".to_string(),
+        "trap 'exit 7' TERM; while :; do sleep 0.1; done".to_string(),
+    ];
+    let running = own.run_session(&argv, &[], "", false).await.unwrap();
+    let id = running.id().unwrap();
+    running.detach().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let (status, body) = served
+        .post(&format!("/api/v1/workspaces/alpha/sessions/{id}/kill"), "")
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while own
+        .sessions()
+        .await
+        .unwrap()
+        .iter()
+        .find(|s| s.id == id)
+        .and_then(|s| s.exit)
+        .is_none()
+    {
+        assert!(std::time::Instant::now() < deadline, "the Session runs on");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let (status, body) = served
+        .post(
+            &format!("/api/v1/workspaces/alpha/sessions/{id}/kill"),
+            r#"{ "signal": "NOPE" }"#,
+        )
+        .await;
+    assert_eq!(status, 400);
+    assert!(String::from_utf8_lossy(&body).contains("NOPE"));
 }

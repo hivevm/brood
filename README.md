@@ -201,16 +201,18 @@ The terminal is a Session, which runs on when `brood` ends. Ctrl-P Ctrl-Q detach
 and so does a closed terminal or a lost connection. `brood sessions` lists the Sessions of the
 container, and `brood attach <id>` brings one back, with the last 1 MiB of what it printed
 meanwhile and its screen redrawn. One client at a time is attached; a second attach takes the
-Session over, and the first is told so
-([API-sessions-outlive-their-client](docs/adr/API-sessions-outlive-their-client.md)):
+Session over, and the first is told so. `brood kill <id> [--signal <name>]` ends a Session
+without attaching to it, with SIGTERM unless another signal is named. `--detach-keys`, or the
+variable `BROOD_DETACH_KEYS`, sets other detach keys in `docker`'s form, such as `ctrl-x,x`
+([API-sessions-with-watchers](docs/adr/API-sessions-with-watchers.md)):
 
 ```console
 $ brood shell
 … Ctrl-P Ctrl-Q
 detached from Session 1; `brood attach 1` attaches to it again
 $ brood sessions
-  ID  KIND      STATE       ATTACHED  STARTED  COMMAND
-   1  terminal  running     no             4m  (login shell)
+  ID  KIND      STATE       ATTACHED  WATCHERS  STARTED  COMMAND
+   1  terminal  running     no               0       4m  (login shell)
 $ brood attach 1
 ```
 

@@ -10,13 +10,16 @@ service Brood {
   // A round trip that does nothing, to measure and to keep the tunnel busy.
   rpc Ping(PingRequest) returns (PingReply);
   // An interactive terminal: the user's login shell on a pseudo-terminal, or a command it runs,
-  // streamed both ways. It is a Session that outlives the call (API-sessions-outlive-their-client).
+  // streamed both ways. It is a Session that outlives the call (API-sessions-with-watchers).
   // The client sends `open` or `attach` first and once. The server answers with the Session's id
   // first, then the output it kept, then the output as it comes. It ends with exactly one `exit`,
   // or with `taken_over` where another client attached. The end of the call detaches.
   rpc Terminal(stream TerminalInput) returns (stream TerminalOutput);
   // The Sessions the server holds.
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsReply);
+  // Sends a signal to a Session's process group by its id, without an attach
+  // (API-sessions-with-watchers §7).
+  rpc KillSession(KillSessionRequest) returns (KillSessionReply);
 
   // Files. A path is absolute and holds no `..`; the server refuses any other.
   // The content of a file, in chunks.
@@ -74,7 +77,7 @@ message TerminalInput {
     // Detaches once everything sent before it reached the terminal; the server answers
     // `detached` and ends the call.
     bool detach = 5;
-    // The client received the exit; the Session is gone then (API-sessions-outlive-their-client §6).
+    // The client received the exit; the Session is gone then (API-sessions-with-watchers §6).
     bool exit_received = 6;
   }
 }
@@ -83,6 +86,8 @@ message TerminalInput {
 message TerminalAttach {
   uint64 session = 1;
   TerminalSize size = 2;
+  // Watches in place of writing: no input, no resize, no takeover (API-sessions-with-watchers §3).
+  bool watch = 3;
 }
 
 message TerminalOpen {
@@ -120,6 +125,14 @@ message Detached {}
 
 message ListSessionsRequest {}
 
+message KillSessionRequest {
+  uint64 session = 1;
+  // The signal's number; 0 means SIGTERM.
+  int32 signal = 2;
+}
+
+message KillSessionReply {}
+
 message ListSessionsReply {
   repeated SessionInfo sessions = 1;
 }
@@ -135,6 +148,8 @@ message SessionInfo {
   bool attached = 5;
   // Set once the process exited.
   TerminalExit exit = 6;
+  // How many clients watch.
+  uint32 watchers = 7;
 }
 
 // How the shell ended: its exit code, or the signal that killed it with code 0.
@@ -206,6 +221,8 @@ message ProcessInput {
     int32 signal = 4;
     // Attaches to a process Session by its id.
     uint64 attach = 5;
+    // Watches a process Session by its id (API-sessions-with-watchers §3).
+    uint64 watch = 8;
     // As for a terminal.
     bool detach = 6;
     bool exit_received = 7;
@@ -222,7 +239,7 @@ message ProcessStart {
   // Runs `argv` through the user's login shell, so that it is looked up in the PATH and with the
   // environment a login sets.
   bool login_shell = 4;
-  // Makes the command a Session (API-sessions-outlive-their-client §1, §2).
+  // Makes the command a Session (API-sessions-with-watchers §1, §2).
   bool session = 5;
 }
 

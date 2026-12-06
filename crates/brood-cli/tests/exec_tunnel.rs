@@ -6,7 +6,7 @@
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
 //! BROOD_MISMATCH_SERVER_DIR.
 //! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-relay-and-stop-byte SEC-server-placed-by-digest
-//! Verifies: API-sessions-outlive-their-client G-14 G-15
+//! Verifies: API-sessions-with-watchers G-14 G-15
 //! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 
 use std::io::Write;
@@ -1033,4 +1033,66 @@ async fn a_reader_that_goes_away_ends_the_command_of_brood_exec() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let (_, listed, _, _) = brood(&["sessions", &container.id], &env_dir("BROOD_SERVER_DIR"));
     assert!(!listed.contains("running"), "{listed}");
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn brood_kill_ends_a_detached_session_by_its_id_while_a_client_watches_it() {
+    //! Verifies: API-sessions-with-watchers G-17 G-18
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "kill").await;
+    let child = brood_exec(
+        &container.id,
+        "trap 'exit 7' TERM; echo ready; while :; do sleep 0.1; done",
+    );
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    signal(child.id(), "-HUP");
+    let output = child.wait_with_output().expect("brood exec ends");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let id: String = stderr
+        .split("detached from Session ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .unwrap_or_else(|| panic!("no Session id in: {stderr}"))
+        .to_string();
+    let server_dir = env_dir("BROOD_SERVER_DIR");
+    // A watcher sees what the Session kept, and is counted.
+    let watcher = Command::new(env!("CARGO_BIN_EXE_brood"))
+        .args(["attach", "--watch", &id, &container.id])
+        .env("BROOD_SERVER_DIR", &server_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run brood attach --watch");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let (_, listed, _, _) = brood(&["sessions", &container.id], &server_dir);
+    let row = listed
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some(id.as_str()))
+        .unwrap_or_else(|| panic!("no row of Session {id}: {listed}"));
+    // ID KIND STATE ATTACHED WATCHERS: a running Session's state is one word.
+    assert_eq!(
+        row.split_whitespace().nth(4),
+        Some("1"),
+        "one watcher: {listed}"
+    );
+
+    let (ok, stdout, stderr, _) = brood(&["kill", &id, &container.id], &server_dir);
+    assert!(ok, "brood kill failed: {stderr}");
+    assert!(stdout.contains(&format!("Session {id}")), "{stdout}");
+    // The watcher receives the exit and ends with its status; its receipt removes the Session.
+    let output = watcher
+        .wait_with_output()
+        .expect("brood attach --watch ends");
+    let watched = String::from_utf8_lossy(&output.stdout);
+    assert!(watched.contains("ready"), "{watched}");
+    assert_eq!(
+        output.status.code(),
+        Some(7),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (_, listed, _, _) = brood(&["sessions", &container.id], &server_dir);
+    assert!(!listed.contains("exited 7"), "{listed}");
 }

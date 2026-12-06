@@ -1,7 +1,7 @@
 //! Driving a Session from brood's own streams: a command's from standard input, output, and
 //! error, a terminal's from the local terminal. Both loops take their streams and the signals
 //! brood receives as parameters, so that a test drives them over an in-process server
-//! (API-sessions-outlive-their-client §8).
+//! (API-sessions-with-watchers §9).
 
 use std::time::Duration;
 
@@ -98,6 +98,12 @@ pub(crate) async fn connect(given: Option<&str>) -> Result<(String, Connection)>
     Ok((container, connection))
 }
 
+/// The number of a signal given by name, with or without `SIG`, or by number, as the Linux of a
+/// Workspace numbers it.
+pub(crate) fn signal_number(name: &str) -> std::result::Result<i32, String> {
+    brood_client::signal_number(name)
+}
+
 /// The command of a Session as a listing shows it.
 pub(crate) fn command(info: &SessionInfo) -> String {
     if info.command.is_empty() {
@@ -136,7 +142,11 @@ pub(crate) struct Outputs<O, E, N> {
 /// The local side of a terminal Session: what is typed, where the terminal's output goes, a guard
 /// of the local terminal's mode, and brood's own lines.
 pub(crate) struct Local<I, O, G, N> {
+    /// Whether the client watches: what is typed goes nowhere but to the detach keys.
+    pub(crate) watch: bool,
     pub(crate) input: I,
+    /// The keys that detach.
+    pub(crate) keys: DetachKeys,
     pub(crate) output: O,
     pub(crate) guard: G,
     pub(crate) notes: N,
@@ -148,6 +158,7 @@ pub(crate) struct Local<I, O, G, N> {
 /// for it: an attach leaves the input open, for the next client.
 pub(crate) async fn drive_process<I, O, E, N>(
     mut process: Process,
+    watch: bool,
     input: Option<I>,
     close: bool,
     outputs: Outputs<O, E, N>,
@@ -194,6 +205,10 @@ where
                     };
                     if let Err(e) = written {
                         if e.kind() == std::io::ErrorKind::BrokenPipe {
+                            // A watcher signals nothing; it leaves (API-sessions-with-watchers §3).
+                            if watch {
+                                break Left::Closed;
+                            }
                             return Ok(reader_gone(&mut process).await);
                         }
                         return Err(e.into());
@@ -209,7 +224,8 @@ where
                 Ok(None) | Err(_) => break Left::Lost,
             },
             Some(number) = signals.recv() => {
-                if number == SIGINT {
+                // A watcher's Ctrl-C leaves, since it signals nothing (API-sessions-with-watchers §3).
+                if number == SIGINT && !watch {
                     let _ = process.control().signal(SIGINT).await;
                 } else {
                     break Left::Signal(number);
@@ -262,7 +278,9 @@ where
     N: std::io::Write,
 {
     let Local {
+        watch,
         mut input,
+        keys: detach_keys,
         mut output,
         guard,
         mut notes,
@@ -273,13 +291,13 @@ where
     let keys = terminal.keys();
     tokio::spawn(async move {
         let mut buffer = vec![0u8; 4096];
-        let mut filter = DetachKeys::default();
+        let mut filter = detach_keys;
         while let Ok(n) = input.read(&mut buffer).await {
             if n == 0 {
                 break;
             }
             let (typed, leave) = filter.feed(&buffer[..n]);
-            if !typed.is_empty() && keys.write(&typed).await.is_err() {
+            if !watch && !typed.is_empty() && keys.write(&typed).await.is_err() {
                 break;
             }
             if leave {
@@ -331,36 +349,88 @@ where
     Ok(left.status())
 }
 
-/// The keys Ctrl-P Ctrl-Q, which detach from a terminal Session, as `docker attach` reads them.
-/// Ctrl-P followed by another key passes on as both (API-sessions-outlive-their-client §8).
-#[derive(Default)]
+/// The keys that detach from a terminal Session, Ctrl-P Ctrl-Q unless the user names others, as
+/// `docker attach` reads them. A first key followed by another passes on as both
+/// (API-sessions-with-watchers §9).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DetachKeys {
-    /// A Ctrl-P that ended the last input, held back until the next key.
-    held: bool,
+    keys: Vec<u8>,
+    /// How many of the keys the last input ended with, held back until the next.
+    matched: usize,
 }
 
+impl Default for DetachKeys {
+    fn default() -> Self {
+        Self {
+            keys: vec![0x10, 0x11],
+            matched: 0,
+        }
+    }
+}
+
+/// The variable that names the detach keys where `--detach-keys` does not.
+pub(crate) const DETACH_KEYS_VARIABLE: &str = "BROOD_DETACH_KEYS";
+
 impl DetachKeys {
-    const CTRL_P: u8 = 0x10;
-    const CTRL_Q: u8 = 0x11;
+    /// The keys of `docker`'s form: `ctrl-<letter>` or `ctrl-@`, `ctrl-[`, `ctrl-\\`, `ctrl-]`,
+    /// `ctrl-^`, `ctrl-_`, and single characters, joined by commas.
+    pub(crate) fn parse(text: &str) -> std::result::Result<Self, String> {
+        let mut keys = Vec::new();
+        for item in text.split(',') {
+            let item = item.trim();
+            let key = match item.strip_prefix("ctrl-") {
+                Some(rest) if rest.len() == 1 => {
+                    let c = rest.as_bytes()[0].to_ascii_uppercase();
+                    if !(b'@'..=b'_').contains(&c) {
+                        return Err(format!("no control key '{item}'"));
+                    }
+                    c & 0x1f
+                }
+                Some(_) => return Err(format!("no control key '{item}'")),
+                None if item.len() == 1 && item.is_ascii() => item.as_bytes()[0],
+                None => {
+                    return Err(format!(
+                        "no key '{item}'; a key is one character or ctrl-<x>"
+                    ));
+                }
+            };
+            keys.push(key);
+        }
+        Ok(Self { keys, matched: 0 })
+    }
+
+    /// The keys `--detach-keys` names, else the variable's, else Ctrl-P Ctrl-Q.
+    pub(crate) fn chosen(flag: Option<&str>) -> std::result::Result<Self, String> {
+        let env = std::env::var(DETACH_KEYS_VARIABLE).ok();
+        match flag.or(env.as_deref()) {
+            Some(text) => Self::parse(text)
+                .map_err(|e| format!("the detach keys '{text}' cannot be read: {e}")),
+            None => Ok(Self::default()),
+        }
+    }
 
     /// The bytes to type for `input`, and whether the user asked to detach. The bytes before the
     /// detach keys are typed; those after them are dropped.
     pub(crate) fn feed(&mut self, input: &[u8]) -> (Vec<u8>, bool) {
-        let mut typed = Vec::with_capacity(input.len() + 1);
+        let mut typed = Vec::with_capacity(input.len() + self.keys.len());
         for &byte in input {
-            if self.held {
-                self.held = false;
-                if byte == Self::CTRL_Q {
+            if byte == self.keys[self.matched] {
+                self.matched += 1;
+                if self.matched == self.keys.len() {
+                    self.matched = 0;
                     return (typed, true);
                 }
-                typed.push(Self::CTRL_P);
-                if byte == Self::CTRL_P {
-                    self.held = true;
-                    continue;
+                continue;
+            }
+            // The keys held back were no detach: they go as typed, and this byte may start one.
+            typed.extend_from_slice(&self.keys[..self.matched]);
+            self.matched = 0;
+            if byte == self.keys[0] {
+                self.matched = 1;
+                if self.keys.len() == 1 {
+                    self.matched = 0;
+                    return (typed, true);
                 }
-                typed.push(byte);
-            } else if byte == Self::CTRL_P {
-                self.held = true;
             } else {
                 typed.push(byte);
             }
@@ -372,7 +442,7 @@ impl DetachKeys {
 #[cfg(test)]
 mod tests {
     //! The loops over an in-process server, in the pattern of the client's tests of Sessions.
-    //! Verifies: API-sessions-outlive-their-client
+    //! Verifies: API-sessions-with-watchers
     use std::sync::Arc;
 
     use super::*;
@@ -438,6 +508,7 @@ mod tests {
         let (_signal, signals) = quiet();
         let status = drive_process(
             process,
+            false,
             Some(&b"typed\n"[..]),
             true,
             Outputs {
@@ -470,6 +541,7 @@ mod tests {
         let driven = tokio::spawn(async move {
             drive_process(
                 process,
+                false,
                 None::<&[u8]>,
                 true,
                 Outputs {
@@ -504,6 +576,7 @@ mod tests {
         let mut notes = Vec::new();
         let status = drive_process(
             process,
+            false,
             None::<&[u8]>,
             true,
             Outputs {
@@ -545,6 +618,7 @@ mod tests {
         let driven = tokio::spawn(async move {
             let status = drive_process(
                 process,
+                false,
                 None::<&[u8]>,
                 false,
                 Outputs {
@@ -589,6 +663,7 @@ mod tests {
         let mut notes = Vec::new();
         let status = drive_process(
             process,
+            false,
             None::<&[u8]>,
             true,
             Outputs {
@@ -623,6 +698,8 @@ mod tests {
         let status = drive_terminal(
             terminal,
             Local {
+                watch: false,
+                keys: DetachKeys::default(),
                 input: &b""[..],
                 output: tokio::io::sink(),
                 guard: (),
@@ -662,6 +739,8 @@ mod tests {
         let status = drive_terminal(
             terminal,
             Local {
+                watch: false,
+                keys: DetachKeys::default(),
                 input: &b"typed\n\x10\x11"[..],
                 output: tokio::io::sink(),
                 guard,
@@ -684,6 +763,51 @@ mod tests {
         );
         until(&mut connection, id, |s| {
             s.exit.map(|e| e.as_shell_status()) == Some(5)
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_watcher_types_nothing_and_its_detach_keys_leave_with_0() {
+        //! Verifies: API-sessions-with-watchers G-18
+        let server = server();
+        let (mut connection, _served) = connect_to(&server).await;
+        // The shell's first line decides its status: 5 if the watcher's line reached it.
+        let script = "read l; [ \"$l\" = typed ] && exit 5; exit 7";
+        let writer = connection
+            .terminal_running("", SIZE, &sh(script), "")
+            .await
+            .unwrap();
+        let id = writer.id();
+        let (mut watching, _watched) = connect_to(&server).await;
+        let watcher = watching.watch(id, SIZE).await.unwrap();
+        let (_signal, signals) = quiet();
+        let (_resize, resizes) = quiet();
+        let notes = Notes::default();
+        let status = drive_terminal(
+            watcher,
+            Local {
+                watch: true,
+                keys: DetachKeys::default(),
+                input: &b"typed\n\x10\x11"[..],
+                output: tokio::io::sink(),
+                guard: (),
+                notes: notes.clone(),
+            },
+            signals,
+            resizes,
+        )
+        .await
+        .unwrap();
+        assert_eq!(status, 0);
+        assert!(
+            String::from_utf8_lossy(&notes.0.lock().unwrap()).contains("detached from Session"),
+            "no detach line"
+        );
+        // Anything the watcher sent went before its detach, so before this line.
+        writer.keys().write(b"other\n").await.unwrap();
+        until(&mut connection, id, |s| {
+            s.exit.map(|e| e.as_shell_status()) == Some(7)
         })
         .await;
     }
@@ -724,6 +848,36 @@ mod tests {
         let mut keys = DetachKeys::default();
         assert_eq!(keys.feed(b"\x10"), (Vec::new(), false));
         assert_eq!(keys.feed(b"y"), (b"\x10y".to_vec(), false));
+    }
+
+    #[test]
+    fn detach_keys_of_dockers_form_are_read() {
+        let keys = DetachKeys::parse("ctrl-x,x").unwrap();
+        let mut feed = keys.clone();
+        assert_eq!(feed.feed(b"ab\x18x"), (b"ab".to_vec(), true));
+        // Ctrl-P is a key like any other now.
+        let mut feed = keys.clone();
+        assert_eq!(feed.feed(b"\x10\x18y"), (b"\x10\x18y".to_vec(), false));
+        assert_eq!(DetachKeys::parse("ctrl-a,d").unwrap().keys, [0x01, b'd']);
+        assert_eq!(DetachKeys::parse("ctrl-[").unwrap().keys, [0x1b]);
+        for wrong in ["ctrl-", "ctrl-1", "ab", "", "ctrl-x,"] {
+            assert!(DetachKeys::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn signals_are_read_by_name_and_number() {
+        assert_eq!(signal_number("TERM"), Ok(SIGTERM));
+        assert_eq!(signal_number("sigkill"), Ok(9));
+        assert_eq!(signal_number("2"), Ok(SIGINT));
+        assert!(signal_number("NOPE").unwrap_err().contains("NOPE"));
+        assert!(signal_number("99").is_err());
+    }
+
+    #[test]
+    fn a_single_detach_key_detaches_at_once() {
+        let mut keys = DetachKeys::parse("ctrl-]").unwrap();
+        assert_eq!(keys.feed(b"a\x1db"), (b"a".to_vec(), true));
     }
 
     #[test]

@@ -201,6 +201,10 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
         .route("/api/v1/workspaces/{name}", delete(remove::<B>))
         .route("/api/v1/workspaces/{name}/sessions", get(sessions::<B>))
+        .route(
+            "/api/v1/workspaces/{name}/sessions/{id}/kill",
+            post(kill::<B>),
+        )
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
@@ -674,7 +678,7 @@ async fn claude<B: Backend>(
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);
     // A Session, which runs on when the request goes, as when the page closes
-    // (API-sessions-outlive-their-client §9).
+    // (API-sessions-with-watchers §10).
     let ran = async {
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
@@ -829,6 +833,8 @@ struct Opening {
     claude: Option<bool>,
     /// Attach to this terminal Session in place of a new one.
     session: Option<u64>,
+    /// Watch that Session: no input, no resize, no takeover.
+    watch: Option<bool>,
 }
 
 /// A message the client sends on a terminal's WebSocket as text.
@@ -845,7 +851,7 @@ struct Resize {
 
 /// `GET /api/v1/workspaces/{name}/terminal?rows=&cols=&claude=&session=`: a WebSocket to the
 /// login shell of the running Workspace `name`, to Claude Code in its folder where `claude=true`,
-/// or to the terminal Session `session` (API-sessions-outlive-their-client §9). Binary messages
+/// or to the terminal Session `session` (API-sessions-with-watchers §10). Binary messages
 /// carry the terminal's bytes both ways. Text messages carry JSON: `{"resize":{"rows":..,"cols":..}}`
 /// from the client; `{"session":<id>}` first from the server, and last `{"exit":{..}}`,
 /// `{"taken_over":true}`, or `{"error":..}`, after which it closes.
@@ -871,9 +877,10 @@ async fn terminal<B: Backend + 'static>(
     } else {
         (Vec::new(), String::new())
     };
-    let start = match opening.session {
-        Some(id) => Start::Attach(id),
-        None => Start::Open(command, cwd),
+    let start = match (opening.session, opening.watch == Some(true)) {
+        (Some(id), true) => Start::Watch(id),
+        (Some(id), false) => Start::Attach(id),
+        (None, _) => Start::Open(command, cwd),
     };
     upgrade.on_upgrade(move |socket| run_terminal(socket, shared, container, size, start))
 }
@@ -882,10 +889,11 @@ async fn terminal<B: Backend + 'static>(
 enum Start {
     Open(Vec<String>, String),
     Attach(u64),
+    Watch(u64),
 }
 
 /// `GET /api/v1/workspaces/{name}/sessions`: the Sessions of the running Workspace `name`, by id
-/// (API-sessions-outlive-their-client §7, §9).
+/// (API-sessions-with-watchers §8, §9).
 async fn sessions<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -904,6 +912,7 @@ async fn sessions<B: Backend>(
                         "command": info.command,
                         "started": info.started,
                         "attached": info.attached,
+                        "watchers": info.watchers,
                         "exit": info.exit.map(|e| serde_json::json!({
                             "code": e.code, "signal": e.signal
                         })),
@@ -980,10 +989,56 @@ async fn remove<B: Backend>(
     }
 }
 
+/// The signal that ends a Session, by name or number; `TERM` where none is given.
+#[derive(Deserialize, Default)]
+struct Kill {
+    signal: Option<String>,
+}
+
+/// `POST /api/v1/workspaces/{name}/sessions/{id}/kill`, with an optional body
+/// `{"signal":"KILL"}`: sends a signal to the process group of a Session, `SIGTERM` by default,
+/// without an attach (API-sessions-with-watchers §7, §10).
+async fn kill<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path((name, id)): Path<(String, u64)>,
+    body: axum::body::Bytes,
+) -> Response {
+    let request: Kill = if body.is_empty() {
+        Kill::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(request) => request,
+            Err(e) => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    format!("not a signal request: {e}"),
+                );
+            }
+        }
+    };
+    let name_of = request.signal.as_deref().unwrap_or("TERM");
+    let number = match brood_client::signal_number(name_of) {
+        Ok(number) => number,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let (mut connection, _) = match connection(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    match connection.kill(id, number).await {
+        Ok(()) => {
+            axum::Json(serde_json::json!({ "session": id, "signal": number })).into_response()
+        }
+        Err(e) => client_error(e),
+    }
+}
+
 /// Which process Session a process WebSocket attaches to.
 #[derive(Deserialize)]
 struct ProcessQuery {
     session: u64,
+    /// Watch the Session in place of attaching to it.
+    watch: Option<bool>,
 }
 
 /// `GET /api/v1/workspaces/{name}/process?session=<id>`: a WebSocket attached to a process Session
@@ -1002,7 +1057,8 @@ async fn process<B: Backend + 'static>(
         Ok(container) => container,
         Err(refused) => return refused.into_response(),
     };
-    upgrade.on_upgrade(move |socket| run_process(socket, shared, container, query.session))
+    let watch = query.watch == Some(true);
+    upgrade.on_upgrade(move |socket| run_process(socket, shared, container, query.session, watch))
 }
 
 /// The text of a stream's bytes, which holds back a character split across two chunks until its
@@ -1037,6 +1093,7 @@ async fn run_process<B: Backend>(
     shared: Arc<Shared<B>>,
     container: String,
     id: u64,
+    watch: bool,
 ) {
     let text = |value: serde_json::Value| Message::Text(value.to_string().into());
     let opened = async {
@@ -1046,10 +1103,12 @@ async fn run_process<B: Backend>(
         let mut connection = Connection::connect(tunnel)
             .await
             .map_err(|e| e.to_string())?;
-        let process = connection
-            .attach_process(id)
-            .await
-            .map_err(|e| e.to_string())?;
+        let process = if watch {
+            connection.watch_process(id).await
+        } else {
+            connection.attach_process(id).await
+        }
+        .map_err(|e| e.to_string())?;
         Ok::<_, String>((connection, process))
     }
     .await;
@@ -1182,6 +1241,7 @@ async fn run_terminal<B: Backend>(
                     .await
             }
             Start::Attach(id) => connection.attach(id, size).await,
+            Start::Watch(id) => connection.watch(id, size).await,
         }
         .map_err(|e| e.to_string())?;
         Ok::<_, String>((connection, terminal))
@@ -1256,7 +1316,7 @@ async fn run_terminal<B: Backend>(
                     break;
                 }
                 // Another client attached to the Session, which runs on there
-                // (API-sessions-outlive-their-client §3).
+                // (API-sessions-with-watchers §3).
                 Ok(Some(Event::TakenOver)) => {
                     let notice = serde_json::json!({ "taken_over": true });
                     let _ = socket.send(Message::Text(notice.to_string().into())).await;

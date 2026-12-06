@@ -4,9 +4,9 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    ConnectInput, HelloReply, HelloRequest, ListDirReply, ListDirRequest, ListSessionsReply,
-    ListSessionsRequest, PingReply, PingRequest, ProcessInput, ReadFileRequest, TerminalInput,
-    WriteFileInput, WriteFileReply,
+    ConnectInput, HelloReply, HelloRequest, KillSessionReply, KillSessionRequest, ListDirReply,
+    ListDirRequest, ListSessionsReply, ListSessionsRequest, PingReply, PingRequest, ProcessInput,
+    ReadFileRequest, TerminalInput, WriteFileInput, WriteFileReply,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
@@ -95,6 +95,30 @@ impl Brood for BroodService {
         terminal::open(request.into_inner(), std::sync::Arc::clone(&self.sessions))
             .await
             .map(Response::new)
+    }
+
+    async fn kill_session(
+        &self,
+        request: Request<KillSessionRequest>,
+    ) -> Result<Response<KillSessionReply>, Status> {
+        let request = request.into_inner();
+        let number = if request.signal == 0 {
+            rustix::process::Signal::TERM.as_raw()
+        } else {
+            request.signal
+        };
+        let signal = rustix::process::Signal::from_named_raw(number)
+            .ok_or_else(|| Status::invalid_argument(format!("no signal {number}")))?;
+        let session = self.sessions.get(request.session).ok_or_else(|| {
+            Status::not_found(format!("no Session {} in this server", request.session))
+        })?;
+        if !session.kill(signal) {
+            return Err(Status::failed_precondition(format!(
+                "Session {} has ended",
+                request.session
+            )));
+        }
+        Ok(Response::new(KillSessionReply {}))
     }
 
     async fn list_sessions(

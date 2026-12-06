@@ -20,7 +20,7 @@
 # keeps its base's config, and whose remote user writes into the folder as the host user; and a
 # Brood Server that a detached exec starts and that outlives brood
 # (API-server-relay-and-stop-byte §1); and a terminal and a process Session that outlive their
-# client (API-sessions-outlive-their-client). Its output shows the checklist's lines. The
+# client (API-sessions-with-watchers). Its output shows the checklist's lines. The
 # workflow podman.yml runs it on rootful and on rootless Podman, which DOCKER_HOST names
 # (ARC-host-ids-under-every-engine §8); it needs no server of another protocol version.
 #

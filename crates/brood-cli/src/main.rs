@@ -18,9 +18,16 @@ mod session;
     about = "Drive many Dev Containers from one CLI"
 )]
 struct Cli {
+    /// The keys that detach from a terminal Session, in `docker`'s form, such as `ctrl-x,x`;
+    /// BROOD_DETACH_KEYS where not given, Ctrl-P Ctrl-Q where neither is.
+    #[arg(long, global = true, value_name = "KEYS")]
+    detach_keys: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
+
+/// The detach keys of this run, from `--detach-keys`; read once `main` parsed the arguments.
+static DETACH_KEYS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
 #[derive(Subcommand)]
 enum Command {
@@ -58,6 +65,17 @@ enum Command {
         /// Remove it although Sessions run in it.
         #[arg(long)]
         force: bool,
+    },
+    /// End a Session by its id, without attaching to it: a signal to its process group, SIGTERM
+    /// unless --signal names another.
+    Kill {
+        /// The id `brood sessions` lists.
+        id: u64,
+        /// The name or id of a running container; the current Workspace's where none is given.
+        container: Option<String>,
+        /// The signal, by name, as TERM or SIGKILL, or by number.
+        #[arg(long, default_value = "TERM")]
+        signal: String,
     },
     /// Make a Workspace current for the commands given no container.
     Use {
@@ -118,6 +136,9 @@ enum Command {
     Attach {
         /// The id `brood sessions` lists.
         id: u64,
+        /// Watch it: see its output without typing into it or taking it over.
+        #[arg(long)]
+        watch: bool,
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
     },
@@ -132,7 +153,9 @@ enum Command {
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let done = match Cli::parse().command {
+    let cli = Cli::parse();
+    let _ = DETACH_KEYS.set(cli.detach_keys);
+    let done = match cli.command {
         Command::Up {
             source,
             into,
@@ -143,6 +166,11 @@ async fn main() -> ExitCode {
         Command::Serve { port } => serve(port).await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Rm { name, force } => rm(&name, force).await,
+        Command::Kill {
+            id,
+            container,
+            signal,
+        } => kill(id, container.as_deref(), &signal).await,
         Command::Ping { container } => ping(container.as_deref()).await,
         Command::RestartServer { container } => restart(container.as_deref()).await,
         Command::Forward { container } => forward(container.as_deref()).await,
@@ -173,8 +201,12 @@ async fn main() -> ExitCode {
             std::process::exit(status);
         }
         Command::Sessions { container } => sessions(container.as_deref()).await,
-        Command::Attach { id, container } => {
-            let status = match attach(container.as_deref(), id).await {
+        Command::Attach {
+            id,
+            watch,
+            container,
+        } => {
+            let status = match attach(container.as_deref(), id, watch).await {
                 Ok(status) => status,
                 Err(error) => {
                     eprintln!("brood: {error}");
@@ -351,6 +383,15 @@ async fn forward(given: Option<&str>) -> Done {
             Err(format!("brood forward: a port stopped listening: {e}").into())
         }
     }
+}
+
+/// Ends the Session `id` by a signal to its process group (G-17).
+async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
+    let number = session::signal_number(signal)?;
+    let (_, mut connection) = session::connect(given).await?;
+    connection.kill(id, number).await?;
+    println!("sent {} to Session {id}", signal.to_uppercase());
+    Ok(())
 }
 
 /// Removes the Workspace `name`, after asking where Sessions run in it (G-16).
@@ -536,7 +577,7 @@ async fn claude(
 /// through the login shell where `login` asks for it and in `cwd` where it is not empty. Returns
 /// its exit status as a shell reports it, or a status of brood's own once brood left it. brood's
 /// standard input goes to it where `input` asks for it; otherwise its input is closed at once
-/// (API-sessions-outlive-their-client §8).
+/// (API-sessions-with-watchers §9).
 async fn exec(
     given: Option<&str>,
     command: &[String],
@@ -546,13 +587,14 @@ async fn exec(
 ) -> Result<i32, Box<dyn std::error::Error>> {
     let (_, mut connection) = session::connect(given).await?;
     let process = connection.run_session(command, &[], cwd, login).await?;
-    drive_command(process, input, true).await
+    drive_command(process, false, input, true).await
 }
 
 /// Joins brood's own streams to a process Session. Ctrl-C reaches the command; `SIGTERM`,
 /// `SIGHUP`, and `SIGQUIT` leave it.
 async fn drive_command(
     process: brood_client::Process,
+    watch: bool,
     input: bool,
     close: bool,
 ) -> Result<i32, Box<dyn std::error::Error>> {
@@ -560,6 +602,7 @@ async fn drive_command(
     let signals = session::signals(&[SIGINT, SIGTERM, SIGHUP, SIGQUIT])?;
     session::drive_process(
         process,
+        watch,
         input.then(tokio::io::stdin),
         close,
         session::Outputs {
@@ -574,7 +617,7 @@ async fn drive_command(
 
 /// Starts a terminal Session in the container given, or in the current Workspace's, and connects
 /// the local terminal to it. Returns the shell's exit status, or a status of brood's own once
-/// brood left it (API-sessions-outlive-their-client §8). A `command` runs in the login shell in
+/// brood left it (API-sessions-with-watchers §9). A `command` runs in the login shell in
 /// place of an interactive shell, in `cwd` where it is not empty.
 async fn shell(
     given: Option<&str>,
@@ -586,7 +629,11 @@ async fn shell(
 
 /// Attaches to the Session `id` of the container given, or of the current Workspace's: a terminal
 /// to the local terminal, a process to brood's standard streams.
-async fn attach(given: Option<&str>, id: u64) -> Result<i32, Box<dyn std::error::Error>> {
+async fn attach(
+    given: Option<&str>,
+    id: u64,
+    watch: bool,
+) -> Result<i32, Box<dyn std::error::Error>> {
     let (container, mut connection) = session::connect(given).await?;
     let kind = connection
         .sessions()
@@ -596,13 +643,22 @@ async fn attach(given: Option<&str>, id: u64) -> Result<i32, Box<dyn std::error:
         .map(|info| info.kind)
         .ok_or_else(|| format!("no Session {id}; `brood sessions` lists them"))?;
     if kind == "process" {
+        if watch {
+            let process = connection.watch_process(id).await?;
+            return drive_command(process, true, false, false).await;
+        }
         let process = connection.attach_process(id).await?;
         // brood's input goes to the command, as for `brood exec`; its end leaves the command's
         // input open, so that `< /dev/null` closes it for no later client.
-        drive_command(process, true, false).await
+        drive_command(process, false, true, false).await
     } else {
         drop(connection);
-        terminal(Some(&container), Attach::Session(id)).await
+        let to = if watch {
+            Attach::Watch(id)
+        } else {
+            Attach::Session(id)
+        };
+        terminal(Some(&container), to).await
     }
 }
 
@@ -610,6 +666,7 @@ async fn attach(given: Option<&str>, id: u64) -> Result<i32, Box<dyn std::error:
 enum Attach<'a> {
     Open { command: &'a [String], cwd: &'a str },
     Session(u64),
+    Watch(u64),
 }
 
 /// Connects the local terminal to a terminal Session, until the shell ends, the user detaches,
@@ -621,6 +678,8 @@ async fn terminal(
     use session::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
     use tokio::signal::unix::{SignalKind, signal};
 
+    // Keys that cannot be read end brood before a Session opens.
+    let keys = session::DetachKeys::chosen(DETACH_KEYS.get().and_then(|k| k.as_deref()))?;
     // Registered first, so that no resize between here and the open terminal is lost.
     let mut resized = signal(SignalKind::window_change())?;
     let (_, mut connection) = session::connect(given).await?;
@@ -632,7 +691,9 @@ async fn terminal(
                 .await?
         }
         Attach::Session(id) => connection.attach(id, local_size()).await?,
+        Attach::Watch(id) => connection.watch(id, local_size()).await?,
     };
+    let watch = matches!(attach, Attach::Watch(_));
     // Any end of brood but the shell's own leaves the Session, once one runs; before, a signal
     // ends brood as it would end any program.
     let signals = session::signals(&[SIGTERM, SIGHUP, SIGINT, SIGQUIT])?;
@@ -647,7 +708,9 @@ async fn terminal(
     session::drive_terminal(
         terminal,
         session::Local {
+            watch,
             input: tokio::io::stdin(),
+            keys,
             output: tokio::io::stdout(),
             guard: RawMode::enter(),
             notes: std::io::stderr(),
@@ -665,7 +728,7 @@ async fn sessions(given: Option<&str>) -> Done {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    println!("  ID  KIND      STATE       ATTACHED  STARTED  COMMAND");
+    println!("  ID  KIND      STATE       ATTACHED  WATCHERS  STARTED  COMMAND");
     for info in connection.sessions().await? {
         let state = match info.exit {
             Some(exit) => format!("exited {}", exit.as_shell_status()),
@@ -673,11 +736,12 @@ async fn sessions(given: Option<&str>) -> Done {
         };
         let command = session::command(&info);
         println!(
-            "{:>4}  {:<8}  {:<10}  {:<8}  {:>7}  {command}",
+            "{:>4}  {:<8}  {:<10}  {:<8}  {:>8}  {:>7}  {command}",
             info.id,
             info.kind,
             state,
             if info.attached { "yes" } else { "no" },
+            info.watchers,
             ago(now.saturating_sub(info.started)),
         );
     }

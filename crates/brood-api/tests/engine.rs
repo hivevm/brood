@@ -106,7 +106,7 @@ async fn the_api_opens_a_terminal_of_a_real_workspace() {
         loop {
             match socket.next().await {
                 Some(Ok(Message::Binary(data))) => seen.push_str(&String::from_utf8_lossy(&data)),
-                // The terminal names its Session first (API-sessions-outlive-their-client §9).
+                // The terminal names its Session first (API-sessions-with-watchers §10).
                 Some(Ok(Message::Text(text))) if text.starts_with(r#"{"session":"#) => {}
                 Some(Ok(Message::Text(text))) => return text.to_string(),
                 other => panic!("the terminal ended without its exit: {other:?}; seen {seen:?}"),
