@@ -91,7 +91,7 @@ Only a normalization renumbers them
     sets, and let the user drive it as before.
 16. **G-16** — When a user runs `brood rm <name>` or removes a Workspace in the UI, the system shall
     remove its container with every Session and keep its clone. Where Sessions run, it shall ask
-    first, unless the user passes `--force`.
+    first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
 
 ## Quality Goals
 
