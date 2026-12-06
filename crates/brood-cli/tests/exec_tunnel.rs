@@ -560,6 +560,8 @@ async fn a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it() {
         .write(b"(sleep 1; echo whi''le-away) &\n")
         .await
         .unwrap();
+    // The keys reach the shell before the detach: dropping the call drops what it has not sent.
+    read_until(&mut terminal, "le-away) &").await;
     drop(terminal);
     drop(connection);
     tokio::time::sleep(Duration::from_secs(2)).await;
