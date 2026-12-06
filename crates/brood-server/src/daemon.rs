@@ -374,6 +374,75 @@ fn is_server(pid: i32) -> bool {
     program.ends_with(b"brood-server") && args.next() == Some(b"serve".as_slice())
 }
 
+/// The folder the Brood Servers are placed in, one folder per version and digest
+/// (SEC-server-placed-by-digest §2).
+pub const PLACED_DIR: &str = "/opt/brood";
+
+/// Whether `name` is the name of a placed folder: a version, a dash, and 16 hexadecimal digits.
+fn is_placed_folder(name: &str) -> bool {
+    name.rsplit_once('-').is_some_and(|(version, digest)| {
+        !version.is_empty() && digest.len() == 16 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// The folders under `root` that a process of `proc_dir` runs from: the folder of its program, as
+/// its first argument or its executable names it.
+fn folders_in_use(root: &Path, proc_dir: &Path) -> std::collections::BTreeSet<PathBuf> {
+    let mut used = std::collections::BTreeSet::new();
+    let Ok(entries) = std::fs::read_dir(proc_dir) else {
+        return used;
+    };
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+        {
+            continue;
+        }
+        let mut programs = Vec::new();
+        if let Ok(cmdline) = std::fs::read(entry.path().join("cmdline"))
+            && let Some(first) = cmdline.split(|b| *b == 0).next()
+        {
+            programs.push(PathBuf::from(String::from_utf8_lossy(first).into_owned()));
+        }
+        if let Ok(exe) = std::fs::read_link(entry.path().join("exe")) {
+            programs.push(exe);
+        }
+        for program in programs {
+            if let Some(folder) = program.parent()
+                && folder.parent() == Some(root)
+            {
+                used.insert(folder.to_path_buf());
+            }
+        }
+    }
+    used
+}
+
+/// Removes each placed folder under `root` that no process of `proc_dir` runs from, `own` excepted,
+/// and returns those it removed (G-22). A folder of another name stays.
+pub fn prune(root: &Path, proc_dir: &Path, own: &Path) -> Result<Vec<PathBuf>, String> {
+    let used = folders_in_use(root, proc_dir);
+    let entries =
+        std::fs::read_dir(root).map_err(|e| format!("cannot read {}: {e}", root.display()))?;
+    let mut removed = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let placed = is_placed_folder(&entry.file_name().to_string_lossy());
+        let folder = entry.file_type().is_ok_and(|t| t.is_dir());
+        if !placed || !folder || path == own || used.contains(&path) {
+            continue;
+        }
+        std::fs::remove_dir_all(&path)
+            .map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
+        removed.push(path);
+    }
+    removed.sort();
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     //! Verifies: API-server-relay-and-stop-byte
@@ -484,5 +553,40 @@ mod tests {
     fn stop_without_a_server_says_none_ran() {
         let dir = socket_dir(&base("stop"), uid()).unwrap();
         assert_eq!(stop(&dir), Ok(false));
+    }
+
+    #[test]
+    fn prune_removes_the_placed_folders_no_process_runs_from() {
+        let base = base("prune");
+        let root = base.join("opt-brood");
+        let folder = |name: &str| {
+            let path = root.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("brood-server"), b"").unwrap();
+            path
+        };
+        let own = folder("0.2.0-cccccccccccccccc");
+        let running = folder("0.1.0-aaaaaaaaaaaaaaaa");
+        let old = folder("0.0.9-bbbbbbbbbbbbbbbb");
+        let other = folder("notes");
+        // A process runs the older server; another runs something else.
+        let proc_dir = base.join("proc");
+        for (pid, program) in [
+            ("17", running.join("brood-server")),
+            ("23", PathBuf::from("/usr/bin/sleep")),
+        ] {
+            std::fs::create_dir_all(proc_dir.join(pid)).unwrap();
+            let mut cmdline = program.display().to_string().into_bytes();
+            cmdline.extend_from_slice(b"\0serve\0");
+            std::fs::write(proc_dir.join(pid).join("cmdline"), cmdline).unwrap();
+        }
+        std::fs::create_dir_all(proc_dir.join("self")).unwrap();
+
+        let removed = prune(&root, &proc_dir, &own).unwrap();
+        assert_eq!(removed, std::slice::from_ref(&old));
+        assert!(own.exists() && running.exists() && other.exists());
+        assert!(!old.exists());
+        let error = prune(&base.join("missing"), &proc_dir, &own).unwrap_err();
+        assert!(error.contains("cannot read"), "{error}");
     }
 }

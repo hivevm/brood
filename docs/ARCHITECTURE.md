@@ -149,6 +149,11 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
    link or has another owner or mode. It takes the lock `server.lock` there, or returns at once
    where another server holds it. It writes its process id to `server.pid` and listens on
    `server.sock`.
+   Once a tunnel answers after an upload or a start, `brood-core` runs `brood-server prune` as
+   root. It removes each folder under `/opt/brood/` of the form `<version>-<digest>` that no
+   process runs from, as `/proc/<pid>/cmdline` and `exe` name them, its own excepted. A prune that
+   fails, as where a rootless engine keeps the image's root out of reach, is named on standard
+   error and fails nothing.
 5. `brood-client` opens HTTP/2 on the tunnel and calls `Hello`. On another protocol version it
    drops the connection and reports both versions, the server's Sessions, and
    `brood restart-server`; otherwise `brood` prints what `Hello` reported, the server's process id
