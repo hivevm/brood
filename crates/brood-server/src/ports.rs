@@ -12,6 +12,9 @@ use tonic::Status;
 /// Where the kernel lists the sockets of the container's network namespace.
 pub(crate) const PROC_NET: &str = "/proc/net";
 
+/// The ports the kernel hands to sockets bound to none, as a client's.
+pub(crate) const EPHEMERAL: &str = "/proc/sys/net/ipv4/ip_local_port_range";
+
 /// How often the lists are read: at most once a second (§3).
 pub(crate) const EVERY: Duration = Duration::from_secs(1);
 
@@ -41,9 +44,19 @@ fn ports(table: &str, state: &str) -> BTreeSet<u16> {
         .collect()
 }
 
-/// The ports that listen now, TCP and UDP, over IPv4 and IPv6. A table that cannot be read, as
-/// one of IPv6 in a kernel without it, lists none.
-fn listening(dir: &Path) -> BTreeSet<(i32, u16)> {
+/// The range of `ip_local_port_range`, two numbers.
+fn ephemeral(text: &str) -> Option<std::ops::RangeInclusive<u16>> {
+    let mut numbers = text.split_whitespace().map(str::parse::<u16>);
+    let (Some(Ok(from)), Some(Ok(to))) = (numbers.next(), numbers.next()) else {
+        return None;
+    };
+    Some(from..=to)
+}
+
+/// The ports that listen now, TCP and UDP, over IPv4 and IPv6. A UDP port in `clients`, the
+/// ephemeral range, is a client's socket, such as a resolver's, and no server's. A table that
+/// cannot be read, as one of IPv6 in a kernel without it, lists none.
+fn listening(dir: &Path, clients: Option<&std::ops::RangeInclusive<u16>>) -> BTreeSet<(i32, u16)> {
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_default();
     let mut found = BTreeSet::new();
     for (transport, names, state) in [
@@ -52,6 +65,9 @@ fn listening(dir: &Path) -> BTreeSet<(i32, u16)> {
     ] {
         for name in names {
             for port in ports(&read(name), state) {
+                if transport == Transport::Udp && clients.is_some_and(|c| c.contains(&port)) {
+                    continue;
+                }
                 found.insert((transport as i32, port));
             }
         }
@@ -63,6 +79,9 @@ fn listening(dir: &Path) -> BTreeSet<(i32, u16)> {
 /// `every`, until the client drops the call. The first round names every port that listens.
 pub(crate) fn watch(dir: impl Into<PathBuf>, every: Duration) -> WatchPortsStream {
     let dir = dir.into();
+    let clients = std::fs::read_to_string(EPHEMERAL)
+        .ok()
+        .and_then(|text| ephemeral(&text));
     let (events, stream) = mpsc::channel(64);
     tokio::spawn(async move {
         let mut known = BTreeSet::new();
@@ -71,7 +90,10 @@ pub(crate) fn watch(dir: impl Into<PathBuf>, every: Duration) -> WatchPortsStrea
         loop {
             tick.tick().await;
             let read = dir.clone();
-            let Ok(now) = tokio::task::spawn_blocking(move || listening(&read)).await else {
+            let range = clients.clone();
+            let Ok(now) =
+                tokio::task::spawn_blocking(move || listening(&read, range.as_ref())).await
+            else {
                 return;
             };
             let stopped = known.difference(&now).map(|p| (*p, false));
@@ -125,7 +147,7 @@ mod tests {
         std::fs::write(dir.join("tcp"), TCP).unwrap();
         std::fs::write(dir.join("tcp6"), TCP6).unwrap();
         std::fs::write(dir.join("udp"), UDP).unwrap();
-        let found = listening(&dir);
+        let found = listening(&dir, None);
         assert_eq!(
             found,
             BTreeSet::from([
@@ -134,6 +156,13 @@ mod tests {
                 (Transport::Udp as i32, 5353),
             ])
         );
+        // A UDP port in the ephemeral range is a client's.
+        let clients = ephemeral("32768\t60999\n").unwrap();
+        assert_eq!(clients, 32768..=60999);
+        assert!(ephemeral("nonsense").is_none());
+        let without = listening(&dir, Some(&(5000..=6000)));
+        assert!(!without.contains(&(Transport::Udp as i32, 5353)));
+        assert!(without.contains(&(Transport::Tcp as i32, 3000)));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

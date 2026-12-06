@@ -542,16 +542,19 @@ async fn a_watcher_that_falls_behind_loses_its_attach_and_the_writer_goes_on() {
             match watcher.next().await {
                 Ok(Some(ProcessEvent::Stdout(data))) => seen += data.len(),
                 Ok(Some(ProcessEvent::Exit(_))) => return true,
-                _ => return false,
+                // The server says why it ended the attach.
+                Err(e) => {
+                    assert!(e.fell_behind(), "{e}");
+                    return false;
+                }
+                other => panic!("expected the end of the attach, got {other:?}"),
             }
         }
     })
     .await
     .expect("the watcher's stream ended");
-    assert!(
-        !ended || seen < 3_000_000,
-        "the watcher kept up with {seen} bytes"
-    );
+    assert!(!ended, "the watcher kept up with {seen} bytes");
+    assert!(seen < 3_000_000, "the watcher kept up with {seen} bytes");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -586,6 +589,48 @@ async fn a_reattach_receives_the_kept_output_without_the_bytes_it_had() {
         let (out, _, status) = collect(&mut again).await;
         assert_eq!(status.as_shell_status(), 0);
         assert_eq!(out.len(), expected, "after {had} bytes");
-        assert_eq!(again.received(), had + expected as u64);
+        assert_eq!(again.received(), 3_000_000);
     }
+
+    // A client that attached later counts from where its kept output began, not from 0: a
+    // reattach with its count sends nothing twice.
+    let ran = process(
+        &mut connection,
+        "head -c 3000000 /dev/zero | tr '\\0' x; read l; printf done",
+    )
+    .await;
+    let id = ran.id().expect("a Session");
+    // The first client reads all of it, so that the later one attaches to what was kept.
+    let mut ran = ran;
+    while ran.received() < 3_000_000 {
+        ran.next().await.unwrap().expect("output");
+    }
+    ran.detach().await;
+    let mut late = connect(&server).await;
+    let mut attached = late.attach_process(id).await.expect("attach");
+    // It received at most the kept 1 MiB and what came after, yet counts to the end of all
+    // 3,000,000 bytes.
+    let mut seen = 0;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while attached.received() < 3_000_000 {
+            match attached.next().await.unwrap() {
+                Some(ProcessEvent::Stdout(data)) => seen += data.len(),
+                other => panic!("expected output, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the count reached the end of the output");
+    assert!(seen < 3_000_000, "{seen}");
+    assert_eq!(attached.received(), 3_000_000);
+    let after = attached.received();
+    drop(attached);
+    drop(late);
+    let mut again = connection
+        .reattach_process(id, false, after)
+        .await
+        .expect("reattach");
+    again.control().write(b"\n").await.unwrap();
+    let (out, _, _) = collect(&mut again).await;
+    assert_eq!(out, "done");
 }

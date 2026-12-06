@@ -68,7 +68,8 @@ fn prune() -> Result<(), String> {
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    for removed in daemon::prune(Path::new(daemon::PLACED_DIR), Path::new("/proc"), &own)? {
+    let placed = Path::new(daemon::PLACED_DIR);
+    for removed in daemon::prune(placed, Path::new("/proc"), &own, daemon::PRUNE_GRACE)? {
         eprintln!("brood-server: removed {}", removed.display());
     }
     Ok(())
@@ -93,12 +94,13 @@ fn unset_variables() {
     }
 }
 
-/// A runtime on one thread with no timer. The standard streams are read on blocking threads; the
-/// socket of `serve` and its handler of `SIGTERM` need the I/O driver, which brings tokio's signal
-/// driver and its socket pair, a pair that listens on nothing. Without an argument, the binary
-/// builds no driver at all, and holds no socket.
+/// A runtime on one thread. The standard streams are read on blocking threads; the socket of
+/// `serve` and its handler of `SIGTERM` need the I/O driver, which brings tokio's signal driver and
+/// its socket pair, a pair that listens on nothing. The timer paces `WatchPorts` and lets an idle
+/// UDP peer go (API-ports-found-and-forwarded §3); it holds no thread or socket of its own.
 fn runtime(io: bool) -> tokio::runtime::Runtime {
     let mut builder = tokio::runtime::Builder::new_current_thread();
+    builder.enable_time();
     if io {
         builder.enable_io();
     }

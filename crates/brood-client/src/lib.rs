@@ -85,6 +85,12 @@ impl ClientError {
     pub fn is_not_found(&self) -> bool {
         matches!(self, Self::Call(status) if status.code() == tonic::Code::NotFound)
     }
+
+    /// Whether the server ended the call of a watcher that fell behind the Session's output
+    /// (API-sessions-with-watchers §4).
+    pub fn fell_behind(&self) -> bool {
+        matches!(self, Self::Call(status) if status.code() == tonic::Code::ResourceExhausted)
+    }
 }
 
 impl Connection {
@@ -201,9 +207,7 @@ impl Connection {
             watch,
             after,
         });
-        let mut terminal = self.terminal_call(input, typed, attach).await?;
-        terminal.received = after;
-        Ok(terminal)
+        self.terminal_call(input, typed, attach).await
     }
 
     /// Starts the call `Terminal` with `first`, and reads the Session's id the server answers.
@@ -438,9 +442,7 @@ impl Connection {
                 after,
             }))
             .await?;
-        let mut process = self.process_call(control, sent, true).await?;
-        process.received = after;
-        Ok(process)
+        self.process_call(control, sent, true).await
     }
 
     async fn start(
@@ -530,7 +532,7 @@ pub struct Process {
     output: tonic::Streaming<ProcessOutput>,
     /// An exit received whose receipt was still going out when a caller stopped waiting.
     exit: Option<ExitStatus>,
-    /// The bytes of output received, as a reattach names them.
+    /// Where in all the Session's output the output received ends, as a reattach names it.
     received: u64,
 }
 
@@ -582,7 +584,8 @@ impl Process {
         self.id
     }
 
-    /// The bytes of standard output and error received, which a reattach names.
+    /// Where in all the Session's standard output and error the output received ends, which a
+    /// reattach names.
     pub fn received(&self) -> u64 {
         self.received
     }
@@ -632,6 +635,8 @@ impl Process {
                     return Ok(Some(ProcessEvent::Exit(status)));
                 }
                 Some(ProcessOut::TakenOver(_)) => return Ok(Some(ProcessEvent::TakenOver)),
+                // Where the output that follows starts, as a reattach names it.
+                Some(ProcessOut::From(offset)) => self.received = offset,
                 Some(ProcessOut::Session(_) | ProcessOut::Detached(_)) | None => continue,
             }
         }
@@ -694,7 +699,7 @@ pub struct Terminal {
     output: tonic::Streaming<TerminalOutput>,
     /// An exit received whose receipt was still going out when a caller stopped waiting.
     exit: Option<ExitStatus>,
-    /// The bytes of output received, as a reattach names them.
+    /// Where in all the Session's output the output received ends, as a reattach names it.
     received: u64,
 }
 
@@ -809,7 +814,7 @@ impl Terminal {
         self.keys.clone()
     }
 
-    /// The bytes of output received from the Session, which a reattach names.
+    /// Where in all the Session's output the output received ends, which a reattach names.
     pub fn received(&self) -> u64 {
         self.received
     }
@@ -843,6 +848,7 @@ impl Terminal {
                     return Ok(Some(Event::Exit(status)));
                 }
                 Some(Output::TakenOver(_)) => return Ok(Some(Event::TakenOver)),
+                Some(Output::From(offset)) => self.received = offset,
                 Some(Output::Session(_) | Output::Detached(_)) | None => continue,
             }
         }

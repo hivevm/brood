@@ -99,8 +99,9 @@ message TerminalAttach {
   TerminalSize size = 2;
   // Watches in place of writing: no input, no resize, no takeover (API-sessions-with-watchers §3).
   bool watch = 3;
-  // The bytes of output the client received from the Session before, as on a reattach: so many
-  // of the kept output's first bytes are not sent again (API-sessions-with-watchers §9).
+  // Where in all the Session's output the client's received output ends, as the server's `from`
+  // and the bytes since tell it on a reattach: the kept output before it is not sent again
+  // (API-sessions-with-watchers §9).
   uint64 after = 4;
 }
 
@@ -130,6 +131,9 @@ message TerminalOutput {
     TakenOver taken_over = 4;
     // The answer to `detach`; the last message of the call.
     Detached detached = 5;
+    // Where in all the Session's output the bytes that follow start, as a reattach names them
+    // in `after`; sent once, before the output (API-sessions-with-watchers §9).
+    uint64 from = 6;
   }
 }
 
@@ -272,6 +276,8 @@ message ProcessOutput {
     uint64 session = 4;
     TakenOver taken_over = 5;
     Detached detached = 6;
+    // As for a terminal.
+    uint64 from = 7;
   }
 }
 

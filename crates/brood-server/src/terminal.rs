@@ -19,7 +19,7 @@ use std::time::Duration;
 use brood_proto::v1::terminal_input::Input;
 use brood_proto::v1::{TerminalInput, TerminalOpen, TerminalOutput, TerminalSize};
 
-use crate::sessions::{Chunk, Client, Exit, Kind, Session, Sessions};
+use crate::sessions::{Chunk, Client, Exit, FELL_BEHIND, Kind, Session, Sessions};
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
@@ -171,8 +171,16 @@ pub(crate) async fn open(
                     Ok(None) | Err(_) => break,
                 },
                 // Nobody reads the output any more: the client detached.
-                // A watcher that fell behind lost its attach; its call ends.
-                () = ended.notified() => break,
+                // A watcher that fell behind lost its attach; its call ends, and says why
+                // (API-sessions-with-watchers §4).
+                () = ended.notified() => {
+                    // Its queue is full: the status waits behind what it holds.
+                    let output = output.clone();
+                    tokio::spawn(async move {
+                        let _ = output.send(Err(Status::resource_exhausted(FELL_BEHIND))).await;
+                    });
+                    break;
+                }
                 () = output.closed() => break,
             }
         }

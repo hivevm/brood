@@ -29,6 +29,9 @@ use tokio::net::TcpListener;
 
 /// How often the stream of the Workspaces asks the engine for their state.
 const POLL: Duration = Duration::from_secs(1);
+
+/// How many polls in a row a source of forwards gives none before `serve` holds them itself.
+const SOURCE_GONE: u32 = 5;
 /// The `$TERM` of a terminal in the web UI, which xterm.js emulates.
 const TERM: &str = "xterm-256color";
 /// The name of the cookie that carries the token after the first page, followed by the port: a
@@ -159,8 +162,9 @@ pub async fn serve<B: Backend + 'static>(
 pub type ForwardSource =
     Box<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Option<Forwards>> + Send>> + Send + Sync>;
 
-/// `serve`, showing the forwards `source` gives while it gives them, and holding them itself
-/// after (API-ports-found-and-forwarded §8).
+/// `serve`, showing the forwards `source` gives while it gives them. Where it gives none for a
+/// while, `serve` holds them itself, and leaves them to `source` again once it gives some
+/// (API-ports-found-and-forwarded §8).
 pub async fn serve_showing<B: Backend + 'static>(
     listener: TcpListener,
     backend: B,
@@ -169,15 +173,32 @@ pub async fn serve_showing<B: Backend + 'static>(
 ) -> std::io::Result<()> {
     let (app, shared) = router_with(&listener, backend, settings)?;
     tokio::spawn(async move {
+        // Its own holding, while the source gives nothing; a daemon that restarts for a new
+        // version gives nothing for a moment, which takes several polls to count.
+        let mut holding: Option<AbortOnDrop> = None;
+        let mut silent = 0;
         loop {
-            let Some(forwards) = source().await else {
-                break;
-            };
-            *shared.forwards.lock().unwrap() = forwards;
+            match source().await {
+                Some(forwards) => {
+                    silent = 0;
+                    if holding.take().is_some() {
+                        // The holding's listeners close before the source's are shown.
+                        tokio::time::sleep(POLL).await;
+                    }
+                    *shared.forwards.lock().unwrap() = forwards;
+                }
+                None => {
+                    silent += 1;
+                    if silent >= SOURCE_GONE && holding.is_none() {
+                        shared.forwards.lock().unwrap().clear();
+                        holding = Some(AbortOnDrop(tokio::spawn(hold_forwards(Arc::clone(
+                            &shared,
+                        )))));
+                    }
+                }
+            }
             tokio::time::sleep(POLL).await;
         }
-        shared.forwards.lock().unwrap().clear();
-        hold_forwards(shared).await;
     });
     axum::serve(listener, app).await
 }
@@ -499,8 +520,8 @@ impl<B: Backend + 'static> Holds for Holder<B> {
 /// Holds the forwards of each running Workspace while `serve` or `brood daemon` runs, and closes a
 /// Workspace's once it stops (API-ports-found-and-forwarded §8, §7).
 async fn hold_forwards<H: Holds>(shared: Arc<H>) {
-    let mut held: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
-        Default::default();
+    // The task of each Workspace, aborted with this future, which closes its host ports.
+    let mut held: std::collections::HashMap<String, AbortOnDrop> = Default::default();
     let mut tick = tokio::time::interval(POLL * 3);
     loop {
         tick.tick().await;
@@ -509,9 +530,8 @@ async fn hold_forwards<H: Holds>(shared: Arc<H>) {
         };
         let running: Vec<Workspace> = list.into_iter().filter(|w| w.state == "running").collect();
         held.retain(|name, task| {
-            let keep = !task.is_finished() && running.iter().any(|w| &w.name == name);
+            let keep = !task.0.is_finished() && running.iter().any(|w| &w.name == name);
             if !keep {
-                task.abort();
                 shared.forwards().lock().unwrap().remove(name);
             }
             keep
@@ -521,8 +541,17 @@ async fn hold_forwards<H: Holds>(shared: Arc<H>) {
                 continue;
             }
             let task = tokio::spawn(hold_workspace(shared.clone(), w.clone()));
-            held.insert(w.name, task);
+            held.insert(w.name, AbortOnDrop(task));
         }
+    }
+}
+
+/// A task that is aborted when this drops.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

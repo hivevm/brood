@@ -166,7 +166,14 @@ pub(crate) async fn datagrams_call(
         loop {
             let message = tokio::select! {
                 message = input.message() => message,
-                Some(_) = serving.join_next(), if !serving.is_empty() => continue,
+                // A peer that went idle, or whose socket failed, goes; its source's next datagram
+                // makes a new one.
+                Some(ended) = serving.join_next(), if !serving.is_empty() => {
+                    if let Ok(source) = ended {
+                        peers.remove(&source);
+                    }
+                    continue;
+                }
             };
             let Ok(Some(DatagramInput {
                 input: Some(datagram_input::Input::Datagram(datagram)),
@@ -185,41 +192,52 @@ pub(crate) async fn datagrams_call(
                 sent
             });
             // A peer that fell behind drops the datagram, as a network would.
-            let _ = peer.try_send(datagram.data);
+            if let Err(mpsc::error::TrySendError::Closed(_)) = peer.try_send(datagram.data) {
+                peers.remove(&datagram.source);
+            }
         }
     });
     Ok(DatagramsStream::new(stream))
 }
 
+/// How long a UDP peer without a datagram either way keeps its socket.
+const PEER_IDLE: Duration = Duration::from_secs(120);
+
 /// Sends the datagrams of one host `source` to the port inside, and its answers back named by
 /// that source. Where nothing listens on the port of `127.0.0.1`, it sends to `::1` from then on.
+/// It ends after `PEER_IDLE` without a datagram, and returns its source.
 async fn peer(
     port: u16,
     source: String,
     mut datagrams: mpsc::Receiver<Vec<u8>>,
     output: mpsc::Sender<Result<Datagram, Status>>,
-) {
+) -> String {
     let Ok(mut socket) = datagram_socket(port, false).await else {
-        return;
+        return source;
     };
     let mut on_v6 = false;
     let mut buffer = vec![0u8; 64 * 1024];
+    let idle = tokio::time::sleep(PEER_IDLE);
+    tokio::pin!(idle);
     loop {
         tokio::select! {
+            () = &mut idle => return source,
             data = datagrams.recv() => match data {
                 Some(data) => {
+                    idle.as_mut().reset(tokio::time::Instant::now() + PEER_IDLE);
                     let _ = socket.send(&data).await;
                 }
-                None => return,
+                None => return source,
             },
             received = socket.recv(&mut buffer) => match received {
                 Ok(n) => {
+                    idle.as_mut().reset(tokio::time::Instant::now() + PEER_IDLE);
                     let datagram = Datagram {
                         source: source.clone(),
                         data: buffer[..n].to_vec(),
                     };
                     if output.send(Ok(datagram)).await.is_err() {
-                        return;
+                        return source;
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::ConnectionRefused => {
@@ -228,7 +246,7 @@ async fn peer(
                         on_v6 = true;
                     }
                 }
-                Err(_) => return,
+                Err(_) => return source,
             },
         }
     }

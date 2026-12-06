@@ -303,11 +303,6 @@ pub async fn hold(
                 if named.contains(&key) {
                     continue;
                 }
-                // A port this holder serves on the same host, as under a network the host and
-                // the Workspace share, is not found again.
-                if held.iter().any(|((u, _), (host_port, _))| *u == udp && *host_port == port) {
-                    continue;
-                }
                 if event.listening {
                     if held.contains_key(&key) || rule(port).auto == Auto::Ignore {
                         continue;

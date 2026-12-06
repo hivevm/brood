@@ -285,9 +285,19 @@ async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_n
     drop(ignored);
 }
 
-/// A UDP echo on 127.0.0.1 that answers each datagram with it in upper case, to its sender.
+/// A UDP echo on 127.0.0.1 that answers each datagram with it in upper case, to its sender. It
+/// binds a port below the ephemeral range, as a server does: a UDP port in that range is taken
+/// for a client's.
 async fn udp_echo() -> (u16, tokio::task::JoinHandle<()>) {
-    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let first = 20000 + (std::process::id() % 5000) as u16;
+    let mut socket = None;
+    for port in first..30000 {
+        if let Ok(bound) = tokio::net::UdpSocket::bind(("127.0.0.1", port)).await {
+            socket = Some(bound);
+            break;
+        }
+    }
+    let socket = socket.expect("a free UDP port below the ephemeral range");
     let port = socket.local_addr().unwrap().port();
     let echo = tokio::spawn(async move {
         let mut buffer = [0u8; 2048];

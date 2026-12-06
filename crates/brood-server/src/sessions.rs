@@ -73,9 +73,17 @@ pub(crate) struct Exit {
     pub(crate) signal: i32,
 }
 
+/// How long the exit waits for room in the queue of a watcher behind.
+const EXIT_TO_WATCHER: Duration = Duration::from_secs(2);
+
+/// Why the call of a watcher that fell behind ends.
+pub(crate) const FELL_BEHIND: &str = "this watcher fell behind the Session's output";
+
 /// What the server tells the client attached.
 enum Message {
     Session(u64),
+    /// Where in all the output the chunks that follow start.
+    From(u64),
     Chunk(Chunk),
     Exit(Exit),
     TakenOver,
@@ -128,6 +136,7 @@ fn terminal(message: &Message) -> TerminalOutput {
     use terminal_output::Output;
     let output = match message {
         Message::Session(id) => Output::Session(*id),
+        Message::From(offset) => Output::From(*offset),
         Message::Chunk(Chunk::Terminal(d) | Chunk::Stdout(d) | Chunk::Stderr(d)) => {
             Output::Data(d.clone())
         }
@@ -147,6 +156,7 @@ fn process(message: &Message) -> ProcessOutput {
     use process_output::Output;
     let output = match message {
         Message::Session(id) => Output::Session(*id),
+        Message::From(offset) => Output::From(*offset),
         Message::Chunk(Chunk::Stdout(d) | Chunk::Terminal(d)) => Output::Stdout(d.clone()),
         Message::Chunk(Chunk::Stderr(d)) => Output::Stderr(d.clone()),
         Message::Exit(exit) => Output::Exit(ProcessExit {
@@ -403,45 +413,60 @@ impl Session {
         tokio::spawn(async move {
             client.send(Message::Session(session.id)).await;
             let mut sent = 0;
-            // The bytes the client has of the kept output: those it received before, past what
-            // the kept output dropped. Only the first round holds them; later output is newer.
-            let mut had = None;
+            // Where in all the output the client's bytes end: first where it said, or where the
+            // kept output begins if that dropped more. The client hears of it first, and again
+            // wherever the kept output dropped bytes before it sent them, so that its count of
+            // the output stays true (API-sessions-with-watchers §9).
+            let mut told: Option<u64> = None;
             loop {
-                let (mut chunks, exit) = {
+                let (chunks, start, exit) = {
                     let mut state = session.state.lock().unwrap();
                     if !state.is_client(token) {
                         return;
                     }
                     let first = state.written - state.kept_len as u64;
-                    had.get_or_insert(after.min(state.written).saturating_sub(first));
-                    let chunks: Vec<(u64, Chunk)> = state
-                        .kept
-                        .iter()
-                        .filter(|(seq, _)| *seq > sent)
-                        .cloned()
-                        .collect();
+                    // Each newer chunk with where it starts in all the output, without the bytes
+                    // before `after`, which the client has.
+                    let mut at = first;
+                    let mut chunks = Vec::new();
+                    let mut start = None;
+                    for (seq, chunk) in &state.kept {
+                        let len = chunk.len() as u64;
+                        if *seq > sent {
+                            let skip = after.saturating_sub(at).min(len);
+                            if skip < len {
+                                let mut chunk = chunk.clone();
+                                chunk.skip(skip as usize);
+                                start.get_or_insert(at + skip);
+                                chunks.push(chunk);
+                            }
+                            sent = *seq;
+                        }
+                        at += len;
+                    }
+                    // Without newer chunks, the client's bytes end where they ended.
+                    let start = start
+                        .or(told)
+                        .unwrap_or_else(|| after.max(first).min(state.written));
                     if chunks.is_empty()
                         && let Some(attached) = state.client_mut(token)
                     {
                         attached.live = true;
                     }
-                    (chunks, state.exit)
+                    (chunks, start, state.exit)
                 };
+                if told != Some(start) {
+                    client.send(Message::From(start)).await;
+                }
+                let length: u64 = chunks.iter().map(|c| c.len() as u64).sum();
+                told = Some(start + length);
                 if chunks.is_empty() {
                     if let Some(exit) = exit {
                         client.send(Message::Exit(exit)).await;
                     }
                     return;
                 }
-                sent = chunks.last().map_or(sent, |(seq, _)| *seq);
-                let mut skip = had.replace(0).unwrap_or(0);
-                for (_, chunk) in &mut chunks {
-                    let n = skip.min(chunk.len() as u64);
-                    chunk.skip(n as usize);
-                    skip -= n;
-                }
-                chunks.retain(|(_, chunk)| chunk.len() > 0);
-                for chunk in coalesce(chunks.into_iter().map(|(_, chunk)| chunk)) {
+                for chunk in coalesce(chunks.into_iter()) {
                     client.send(Message::Chunk(chunk)).await;
                 }
             }
@@ -600,11 +625,29 @@ impl Session {
             state.exit = Some(exit);
             (state.live(), state.live_watchers())
         };
-        for (token, client) in watchers {
-            self.offer(token, &client, Message::Exit(exit));
-        }
         if let Some((token, client)) = attached {
             self.deliver(token, &client, Message::Exit(exit));
+        }
+        // Every client attached receives the exit, a watcher behind too: its queue gets a while
+        // to make room before it loses its attach (§6).
+        for (token, client) in watchers {
+            let deadline = std::time::Instant::now() + EXIT_TO_WATCHER;
+            let mut message = Message::Exit(exit);
+            loop {
+                match client.try_send(message) {
+                    Ok(()) => break,
+                    Err(Unsent::Full(back)) if std::time::Instant::now() < deadline => {
+                        message = back;
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => {
+                        if let Some(watcher) = self.state.lock().unwrap().take(token) {
+                            watcher.ended.notify_one();
+                        }
+                        break;
+                    }
+                }
+            }
         }
     }
 }

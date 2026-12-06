@@ -114,16 +114,29 @@ pub async fn run<B: Backend + 'static>(dir: &Path, holder: Arc<Holder<B>>) -> Re
     }
     let listener = UnixListener::bind(&socket)
         .map_err(|e| format!("cannot listen on {}: {e}", socket.display()))?;
-    // The holding ends with this function: aborting its task drops every listener it opened.
+    // The holding ends with this function: aborting its task aborts the task of each Workspace,
+    // which closes its listeners.
     let holding = tokio::spawn(Arc::clone(&holder).hold());
     let _abort = AbortOnDrop(holding);
+    // Each client is answered on a task of its own, so that a silent one holds up no other; a
+    // `stop` ends the loop.
+    let (stopping, mut stopped) = tokio::sync::mpsc::channel::<()>(1);
     loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            continue;
-        };
-        if answer(stream, &holder).await {
-            let _ = std::fs::remove_file(&socket);
-            return Ok(true);
+        tokio::select! {
+            accepted = listener.accept() => {
+                let Ok((stream, _)) = accepted else { continue };
+                let holder = Arc::clone(&holder);
+                let stopping = stopping.clone();
+                tokio::spawn(async move {
+                    if answer(stream, &holder).await {
+                        let _ = stopping.send(()).await;
+                    }
+                });
+            }
+            Some(()) = stopped.recv() => {
+                let _ = std::fs::remove_file(&socket);
+                return Ok(true);
+            }
         }
     }
 }

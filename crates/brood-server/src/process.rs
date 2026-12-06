@@ -20,7 +20,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::sync::mpsc;
 use tonic::{Status, Streaming};
 
-use crate::sessions::{Chunk, Client, Exit, Kind, Session, Sessions};
+use crate::sessions::{Chunk, Client, Exit, FELL_BEHIND, Kind, Session, Sessions};
 
 /// How long the exit of a command waits for more of its output once it ended, before it is sent
 /// without it: a background job may hold the pipes open long after the command ended.
@@ -109,8 +109,16 @@ pub(crate) async fn run(
                     }
                     Err(_) => break,
                 },
-                // A watcher that fell behind lost its attach; its call ends.
-                () = ended.notified() => break,
+                // A watcher that fell behind lost its attach; its call ends, and says why
+                // (API-sessions-with-watchers §4).
+                () = ended.notified() => {
+                    // Its queue is full: the status waits behind what it holds.
+                    let output = output.clone();
+                    tokio::spawn(async move {
+                        let _ = output.send(Err(Status::resource_exhausted(FELL_BEHIND))).await;
+                    });
+                    break;
+                }
                 () = output.closed() => break,
             }
         }
@@ -424,6 +432,7 @@ mod tests {
             let last = matches!(message.output, Some(Output::Exit(_)));
             seen.push(match message.output {
                 Some(Output::Session(_)) => "id".to_string(),
+                Some(Output::From(offset)) => format!("from {offset}"),
                 Some(Output::Stdout(data)) => String::from_utf8_lossy(&data).into_owned(),
                 Some(Output::Exit(_)) => "exit".to_string(),
                 other => format!("{other:?}"),
@@ -432,7 +441,7 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(seen, ["id", "a", "b", "exit"]);
+        assert_eq!(seen, ["id", "from 0", "a", "b", "exit"]);
     }
 
     #[test]

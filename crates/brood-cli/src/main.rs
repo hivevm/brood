@@ -430,9 +430,10 @@ async fn serve(port: u16) -> Done {
     println!("brood serve: open {}", brood_api::url(&listener, &token)?);
     println!("brood serve: the token is new at each start; stop with Ctrl-C");
     let settings = brood_api::Settings::new(server_dir()?, token);
-    // A daemon that runs holds the forwards; serve shows them (API-ports-found-and-forwarded §8).
-    if let Ok(dir) = daemon::dir()
-        && daemon::status(&dir).await.is_some()
+    // The daemon holds the forwards, started where none runs, and serve shows them; without one,
+    // serve holds them itself (API-ports-found-and-forwarded §8).
+    if start_daemon().await.is_some()
+        && let Ok(dir) = daemon::dir()
     {
         println!("brood serve: brood daemon holds the forwards");
         let source: brood_api::ForwardSource = Box::new(move || {

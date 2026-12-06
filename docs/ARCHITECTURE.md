@@ -151,9 +151,10 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
    `server.sock`.
    Once a tunnel answers after an upload or a start, `brood-core` runs `brood-server prune` as
    root. It removes each folder under `/opt/brood/` of the form `<version>-<digest>` that no
-   process runs from, as `/proc/<pid>/cmdline` and `exe` name them, its own excepted. A prune that
-   fails, as where a rootless engine keeps the image's root out of reach, is named on standard
-   error and fails nothing.
+   process runs from, as `/proc/<pid>/cmdline` and `exe` name them, its own excepted, and keeps
+   one whose binary arrived in the last ten minutes, by its change time. A prune that fails, as
+   where a rootless engine keeps the image's root out of reach, is named on standard error and
+   fails nothing.
 5. `brood-client` opens HTTP/2 on the tunnel and calls `Hello`. On another protocol version it
    drops the connection and reports both versions, the server's Sessions, and
    `brood restart-server`; otherwise `brood` prints what `Hello` reported, the server's process id
@@ -199,10 +200,15 @@ every connection shares
    receives it, and is gone then.
 5. When the client drops the call, or the connection ends, the client is detached. The server
    sends the shell no signal. `brood` opens a broken tunnel again, with a pause that doubles from
-   250 ms up to 4 s, for up to 30 seconds, and attaches as before, to write or to watch. Its
-   `attach` names in `after` the bytes of output it received, and the server leaves so many of
-   the kept output's first bytes out, so that nothing comes twice. What is typed meanwhile waits
-   for the new tunnel; a signal or the detach keys end the tries.
+   250 ms up to 4 s, for up to 30 seconds, and attaches as before, to write or to watch. The
+   server tells each client `from`, where in all the Session's output the bytes it sends start,
+   and again wherever the kept output dropped bytes before they went out. The client counts on
+   from there; its `attach` names that count in `after`, and the server leaves the kept output
+   before it out, so that nothing comes twice. A writer that finds another client writing waits,
+   and leaves after 30 seconds as taken over; it takes nothing back. A Session the server no
+   longer holds ends the tries. What is typed meanwhile waits for the new tunnel; a signal or the
+   detach keys end the tries. A watcher that fell behind ends with its own status, and attaches
+   no more.
 6. `brood attach <id>` sends `attach` with the id and its size in place of `open`. The server
    sends the id, the kept output, and then the output as it comes. It sets the size and sends
    `SIGWINCH` to the terminal's foreground process group, so that a full-screen program redraws.
@@ -305,8 +311,10 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    in a session of its own, its output in `daemon.log`. They wait up to ten seconds for its
    answer. A daemon of another version is stopped first. `brood forward` then prints the
    daemon's forwards of its Workspace as they come and go, until the Workspace stopped.
-5. `brood serve` shows the daemon's forwards, asked once a second, where a daemon answers when it
-   starts, and holds them itself once none answers.
+5. `brood serve` starts the daemon too, and shows its forwards, asked once a second. Where none
+   answers for five seconds, it holds them itself, and leaves them to the daemon once one answers
+   again.
+6. The daemon answers each client on a task of its own.
 
 `brood serve`:
 
@@ -351,13 +359,14 @@ current Workspace where it names this one. The API's `DELETE` does the same with
    port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
    a taken port stays closed, named.
 3. It calls `WatchPorts`. The Brood Server reads `/proc/net/tcp`, `tcp6`, `udp`, and `udp6`
-   once a second, and sends each port that starts or stops listening, or is bound for UDP. The
+   once a second, and sends each port that starts or stops listening, or is bound for UDP outside
+   the ephemeral range of `ip_local_port_range`, where a client's socket lies. The
    holder serves a new port as in step 2, unless its `onAutoForward` is `ignore`, and prints it
    unless that is `silent`. It closes the host port of a found port that no longer listens.
 4. A UDP port, found or named with the protocol `udp`, is bound on the host's `127.0.0.1` and
    carried by one call `Datagrams`. Each datagram names its host source; the Brood Server sends
    it from a socket of that source's own, and its answers come back named by the source, which the
-   holder sends them to.
+   holder sends them to. A source's socket goes after two minutes without a datagram.
 5. Each connection a host port accepts becomes a call `Connect`. The Brood Server connects to
    `127.0.0.1`, then `::1`, at the port inside the container, and pumps the bytes each way on
    plain threads. It listens on no port.

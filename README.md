@@ -126,7 +126,7 @@ acted on. It refuses a definition with any other property, such as `appPort`, by
   background where none runs, which holds the forwards of every running Workspace until
   `brood daemon stop` or the host's restart. `brood forward` then shows the daemon's forwards of
   its Workspace, and Ctrl-C leaves them held. `brood daemon status` lists them all, and
-  `brood serve` shows them. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
+  `brood serve` starts it too and shows them. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
   `/tmp/brood-<uid>/`. Without a daemon, `brood forward` and `brood serve` hold the forwards
   themselves while they run.
 

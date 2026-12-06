@@ -421,9 +421,32 @@ fn folders_in_use(root: &Path, proc_dir: &Path) -> std::collections::BTreeSet<Pa
     used
 }
 
-/// Removes each placed folder under `root` that no process of `proc_dir` runs from, `own` excepted,
-/// and returns those it removed (G-22). A folder of another name stays.
-pub fn prune(root: &Path, proc_dir: &Path, own: &Path) -> Result<Vec<PathBuf>, String> {
+/// How long a placed folder stays after its binary arrived, whether a process runs from it or
+/// not: another client may have placed it and not yet started its relay.
+pub const PRUNE_GRACE: Duration = Duration::from_secs(600);
+
+/// Whether the folder `path` or its binary changed within `grace`. The change time counts: an
+/// upload sets it, and no archive can set it back.
+fn changed_within(path: &Path, grace: Duration) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    [path.to_path_buf(), path.join("brood-server")]
+        .iter()
+        .filter_map(|p| std::fs::symlink_metadata(p).ok())
+        .any(|meta| now.saturating_sub(meta.ctime()) < grace.as_secs() as i64)
+}
+
+/// Removes each placed folder under `root` that no process of `proc_dir` runs from and that
+/// changed no sooner than `grace` ago, `own` excepted, and returns those it removed (G-22). A
+/// folder of another name stays.
+pub fn prune(
+    root: &Path,
+    proc_dir: &Path,
+    own: &Path,
+    grace: Duration,
+) -> Result<Vec<PathBuf>, String> {
     let used = folders_in_use(root, proc_dir);
     let entries =
         std::fs::read_dir(root).map_err(|e| format!("cannot read {}: {e}", root.display()))?;
@@ -432,7 +455,8 @@ pub fn prune(root: &Path, proc_dir: &Path, own: &Path) -> Result<Vec<PathBuf>, S
         let path = entry.path();
         let placed = is_placed_folder(&entry.file_name().to_string_lossy());
         let folder = entry.file_type().is_ok_and(|t| t.is_dir());
-        if !placed || !folder || path == own || used.contains(&path) {
+        if !placed || !folder || path == own || used.contains(&path) || changed_within(&path, grace)
+        {
             continue;
         }
         std::fs::remove_dir_all(&path)
@@ -582,11 +606,17 @@ mod tests {
         }
         std::fs::create_dir_all(proc_dir.join("self")).unwrap();
 
-        let removed = prune(&root, &proc_dir, &own).unwrap();
+        // Within the grace, a folder that arrived just now stays.
+        assert!(
+            prune(&root, &proc_dir, &own, PRUNE_GRACE)
+                .unwrap()
+                .is_empty()
+        );
+        let removed = prune(&root, &proc_dir, &own, Duration::ZERO).unwrap();
         assert_eq!(removed, std::slice::from_ref(&old));
         assert!(own.exists() && running.exists() && other.exists());
         assert!(!old.exists());
-        let error = prune(&base.join("missing"), &proc_dir, &own).unwrap_err();
+        let error = prune(&base.join("missing"), &proc_dir, &own, Duration::ZERO).unwrap_err();
         assert!(error.contains("cannot read"), "{error}");
     }
 }

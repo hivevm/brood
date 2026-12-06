@@ -42,6 +42,10 @@ pub(crate) enum Left {
     Closed,
     /// Another client attached to the Session.
     TakenOver,
+    /// The server holds the Session no more, as after another client received its exit.
+    Gone,
+    /// The watcher fell behind the Session's output, and the server ended its attach.
+    Behind,
 }
 
 impl Left {
@@ -51,7 +55,7 @@ impl Left {
         match self {
             Self::Keys => 0,
             Self::Signal(number) => 128 + number,
-            Self::Lost | Self::Closed | Self::TakenOver => LEFT,
+            Self::Lost | Self::Closed | Self::TakenOver | Self::Gone | Self::Behind => LEFT,
         }
     }
 
@@ -60,13 +64,17 @@ impl Left {
         match self {
             Self::Lost => Some("the connection to the Brood Server ended".into()),
             Self::Closed => Some("the local terminal closed".into()),
-            Self::Keys | Self::Signal(_) | Self::TakenOver => None,
+            Self::Behind => Some("this watcher fell behind the Session's output".into()),
+            Self::Keys | Self::Signal(_) | Self::TakenOver | Self::Gone => None,
         }
     }
 
     /// Whether the Session hears of the detach: not where it went, or another client holds it.
     fn detaches(self) -> bool {
-        !matches!(self, Self::Lost | Self::TakenOver)
+        !matches!(
+            self,
+            Self::Lost | Self::TakenOver | Self::Gone | Self::Behind
+        )
     }
 }
 
@@ -74,7 +82,9 @@ impl Left {
 /// `fresh` asks for it, the first line starts on a line of its own, below the terminal's last.
 fn report(left: Left, id: u64, fresh: bool, notes: &mut impl std::io::Write) {
     let start = if fresh { "\n" } else { "" };
-    let _ = if left == Left::TakenOver {
+    let _ = if left == Left::Gone {
+        writeln!(notes, "{start}Session {id} is gone from the Brood Server")
+    } else if left == Left::TakenOver {
         writeln!(
             notes,
             "{start}another client took Session {id} over; it runs on there, and \
@@ -206,6 +216,7 @@ impl Reattach {
     async fn again<T>(
         &mut self,
         id: u64,
+        writer: bool,
         signals: &mut mpsc::Receiver<i32>,
         detached: &mut mpsc::Receiver<()>,
         (notes, line): (&mut impl std::io::Write, &str),
@@ -221,30 +232,50 @@ impl Reattach {
         let _ = notes.flush();
         let deadline = tokio::time::Instant::now() + self.within;
         let mut pause = FIRST_PAUSE;
+        // Whether the last try found another client writing to the Session: one that took it
+        // over while the tunnel was broken, or this client's old attach, which the server has
+        // not let go yet. A writer waits for it to go, and takes nothing back.
+        let mut taken = false;
         loop {
             let tried = async {
-                let connection = connect().await.ok()?;
-                Some(attach(connection).await)
+                let Ok(mut connection) = connect().await else {
+                    return Err(Left::Lost);
+                };
+                let listed = connection.sessions().await.map_err(|_| Left::Lost)?;
+                match listed.iter().find(|s| s.id == id) {
+                    None => return Err(Left::Gone),
+                    Some(info) if writer && info.attached => return Err(Left::TakenOver),
+                    Some(_) => {}
+                }
+                attach(connection).await.map_err(|e| {
+                    if e.is_not_found() {
+                        Left::Gone
+                    } else {
+                        Left::Lost
+                    }
+                })
             };
             let tried = tokio::select! {
                 tried = tokio::time::timeout_at(deadline, tried) => tried,
                 Some(number) = signals.recv() => return Err(Left::Signal(number)),
                 Some(()) = detached.recv() => return Err(Left::Keys),
             };
+            let given_up = if taken { Left::TakenOver } else { Left::Lost };
             match tried {
-                Err(_) => return Err(Left::Lost),
-                Ok(Some(Ok(attached))) => {
+                Err(_) => return Err(given_up),
+                Ok(Ok(attached)) => {
                     let _ = write!(notes, "attached to Session {id} again{line}");
                     let _ = notes.flush();
                     return Ok(attached);
                 }
                 // The server holds no such Session any more: no try can attach to it.
-                Ok(Some(Err(e))) if e.is_not_found() => return Err(Left::Lost),
-                Ok(_) => {}
+                Ok(Err(Left::Gone)) => return Err(Left::Gone),
+                Ok(Err(left)) => taken = left == Left::TakenOver,
             }
+            let given_up = if taken { Left::TakenOver } else { Left::Lost };
             let wait = pause.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
             if wait.is_zero() {
-                return Err(Left::Lost);
+                return Err(given_up);
             }
             pause = (pause * 2).min(LONGEST_PAUSE);
             tokio::select! {
@@ -316,11 +347,12 @@ where
                 }
                 Ok(Some(ProcessEvent::Exit(status))) => return Ok(status.as_shell_status()),
                 Ok(Some(ProcessEvent::TakenOver)) => break Left::TakenOver,
+                Err(e) if e.fell_behind() => break Left::Behind,
                 // A broken tunnel attaches again; the command runs on in the container.
                 Ok(None) | Err(_) => {
                     let after = process.received();
                     let tried = reattach
-                        .again(id, &mut signals, &mut no_detach, (&mut notes, "\n"), |mut c| {
+                        .again(id, !watch, &mut signals, &mut no_detach, (&mut notes, "\n"), |mut c| {
                             Box::pin(async move {
                                 let p = c.reattach_process(id, watch, after).await?;
                                 Ok((c, p))
@@ -466,11 +498,12 @@ where
                     return Ok(status.as_shell_status());
                 }
                 Ok(Some(Event::TakenOver)) => break Left::TakenOver,
+                Err(e) if e.fell_behind() => break Left::Behind,
                 // A broken tunnel attaches again; the Session runs on in the container.
                 Ok(None) | Err(_) => {
                     let after = terminal.received();
                     let tried = reattach
-                        .again(id, &mut signals, &mut detached, (&mut notes, "\r\n"), |mut c| {
+                        .again(id, !watch, &mut signals, &mut detached, (&mut notes, "\r\n"), |mut c| {
                             Box::pin(async move {
                                 let t = c.reattach(id, last_size, watch, after).await?;
                                 Ok((c, t))
@@ -1053,6 +1086,96 @@ mod tests {
         end(server).await;
     }
 
+    /// Drives the process Session of `process` with a tunnel that broke, attaching again to
+    /// `server` for up to a second, and returns brood's status and lines.
+    async fn driven_after_a_break(server: &Arc<BroodService>, process: Process) -> (i32, String) {
+        let reattach = Reattach::by(
+            connector(server, Arc::default(), Arc::default()),
+            Duration::from_secs(1),
+        );
+        let (_signal, signals) = quiet();
+        let mut notes = Vec::new();
+        let status = drive_process(
+            process,
+            false,
+            None::<&[u8]>,
+            false,
+            Outputs {
+                output: tokio::io::sink(),
+                errors: tokio::io::sink(),
+                notes: &mut notes,
+            },
+            signals,
+            reattach,
+        )
+        .await
+        .unwrap();
+        (status, String::from_utf8_lossy(&notes).into_owned())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_client_that_took_the_session_over_during_the_tries_keeps_it() {
+        //! Verifies: API-sessions-with-watchers G-19
+        let server = server();
+        let (mut connection, served) = connect_to(&server).await;
+        let process = connection
+            .run_session(&sh("while :; do sleep 0.1; done"), &[], "", false)
+            .await
+            .unwrap();
+        let id = process.id().unwrap();
+        served.abort();
+        // Another client attaches to write while the tunnel is broken.
+        let (mut other, _other_served) = connect_to(&server).await;
+        let mut kept = other.attach_process(id).await.unwrap();
+        let (status, notes) = driven_after_a_break(&server, process).await;
+        assert_eq!(status, LEFT);
+        assert!(notes.contains("another client took Session"), "{notes}");
+        // The other client was not taken over.
+        let still = tokio::time::timeout(Duration::from_millis(300), kept.next()).await;
+        assert!(still.is_err(), "the other client heard {still:?}");
+        end(server).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_gone_during_the_tries_is_named_so() {
+        //! Verifies: API-sessions-with-watchers G-19
+        let server = server();
+        let (mut connection, served) = connect_to(&server).await;
+        let process = connection
+            .run_session(&sh("read l; exit 3"), &[], "", false)
+            .await
+            .unwrap();
+        let id = process.id().unwrap();
+        served.abort();
+        // Another client ends it and receives its exit: the server lets it go.
+        let (mut other, _other_served) = connect_to(&server).await;
+        let ended = other.attach_process(id).await.unwrap();
+        ended.control().write(b"\n").await.unwrap();
+        let mut ended = ended;
+        while !matches!(ended.next().await.unwrap(), Some(ProcessEvent::Exit(_))) {}
+        until_gone(&mut other, id).await;
+        let (status, notes) = driven_after_a_break(&server, process).await;
+        assert_eq!(status, LEFT);
+        assert!(
+            notes.ends_with(&format!("Session {id} is gone from the Brood Server\n")),
+            "{notes}"
+        );
+    }
+
+    async fn until_gone(connection: &mut Connection, id: u64) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while connection
+            .sessions()
+            .await
+            .unwrap()
+            .iter()
+            .any(|s| s.id == id)
+        {
+            assert!(std::time::Instant::now() < deadline, "the Session stayed");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn sigterm_ends_the_tries_with_143() {
         //! Verifies: API-sessions-with-watchers G-19
@@ -1345,7 +1468,13 @@ mod tests {
     fn every_way_of_leaving_has_its_status() {
         assert_eq!(Left::Keys.status(), 0);
         assert_eq!(Left::Signal(SIGTERM).status(), 143);
-        for left in [Left::Lost, Left::Closed, Left::TakenOver] {
+        for left in [
+            Left::Lost,
+            Left::Closed,
+            Left::TakenOver,
+            Left::Gone,
+            Left::Behind,
+        ] {
             assert_eq!(left.status(), LEFT);
         }
     }
