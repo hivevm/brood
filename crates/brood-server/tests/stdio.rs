@@ -64,6 +64,7 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
             match terminal.next().await.expect("terminal output") {
                 Some(Event::Output(_)) => continue,
                 Some(Event::Exit(status)) => return status,
+                Some(Event::TakenOver) => panic!("another client took the terminal over"),
                 None => panic!("the terminal ended without an exit"),
             }
         }

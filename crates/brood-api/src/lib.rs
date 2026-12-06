@@ -984,6 +984,13 @@ async fn run_terminal<B: Backend>(
                     let _ = socket.send(Message::Text(exit.to_string().into())).await;
                     break;
                 }
+                // Another client attached to the Session, which runs on there
+                // (API-sessions-outlive-their-client §3).
+                Ok(Some(Event::TakenOver)) => {
+                    let notice = serde_json::json!({ "taken_over": true });
+                    let _ = socket.send(Message::Text(notice.to_string().into())).await;
+                    break;
+                }
                 Ok(None) | Err(_) => break,
             },
         }

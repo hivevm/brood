@@ -4,8 +4,9 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    ConnectInput, HelloReply, HelloRequest, ListDirReply, ListDirRequest, PingReply, PingRequest,
-    ProcessInput, ReadFileRequest, TerminalInput, WriteFileInput, WriteFileReply,
+    ConnectInput, HelloReply, HelloRequest, ListDirReply, ListDirRequest, ListSessionsReply,
+    ListSessionsRequest, PingReply, PingRequest, ProcessInput, ReadFileRequest, TerminalInput,
+    WriteFileInput, WriteFileReply,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
@@ -16,6 +17,7 @@ pub mod daemon;
 mod files;
 mod forward;
 mod process;
+pub mod sessions;
 mod terminal;
 
 /// The version of this server, the version of the client that placed it
@@ -32,10 +34,11 @@ pub fn names_to_unset(value: &str) -> impl Iterator<Item = &str> {
     value.split(',').filter(|name| !name.is_empty())
 }
 
-/// The service behind the Brood Server's gRPC connection.
+/// The service behind the Brood Server's gRPC connections, with the Sessions they share.
 pub struct BroodService {
     protocol_version: u32,
     identity: Identity,
+    sessions: std::sync::Arc<sessions::Sessions>,
 }
 
 /// What the Handshake reports about the server's side.
@@ -52,6 +55,7 @@ impl BroodService {
         Self {
             protocol_version,
             identity,
+            sessions: Default::default(),
         }
     }
 }
@@ -65,8 +69,7 @@ impl Brood for BroodService {
             os: self.identity.os.clone(),
             user: self.identity.user.clone(),
             pid: std::process::id(),
-            // Terminals and processes end with their call until they become Sessions.
-            sessions: 0,
+            sessions: self.sessions.len() as u32,
         }))
     }
 
@@ -82,9 +85,18 @@ impl Brood for BroodService {
         &self,
         request: Request<Streaming<TerminalInput>>,
     ) -> Result<Response<Self::TerminalStream>, Status> {
-        terminal::open(request.into_inner())
+        terminal::open(request.into_inner(), std::sync::Arc::clone(&self.sessions))
             .await
             .map(Response::new)
+    }
+
+    async fn list_sessions(
+        &self,
+        _request: Request<ListSessionsRequest>,
+    ) -> Result<Response<ListSessionsReply>, Status> {
+        Ok(Response::new(ListSessionsReply {
+            sessions: self.sessions.list(),
+        }))
     }
 
     type ReadFileStream = files::ReadFileStream;

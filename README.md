@@ -166,7 +166,7 @@ Handshake reports, for example:
 ```console
 $ brood ping my-dev-container
 server:   brood-server 0.1.0
-protocol: 3
+protocol: 4
 os:       Debian GNU/Linux 12 (bookworm) (x86_64)
 user:     vscode
 pid:      214
@@ -178,18 +178,36 @@ The Brood Server keeps running in the container after `brood` ends, and every la
 reaches the same one, through a relay on a Unix socket under `/run/brood/` that only its user
 enters. It opens no network port. When an upgraded `brood` meets a running server of another
 protocol, it names both versions and refuses. `brood restart-server [<container>]` then ends that
-server, with whatever it runs, and starts the one of this `brood`
+server, with its Sessions, which it names where the server speaks this protocol, and starts the
+one of this `brood`
 ([API-server-outlives-its-tunnel](docs/adr/API-server-outlives-its-tunnel.md)):
 
 ```console
 $ brood restart-server my-dev-container
-ending brood-server 0.1.0 (protocol 3) and its 0 Session(s)
-started brood-server 0.2.0 (protocol 4, pid 388)
+ending brood-server 0.1.0 (protocol 4) and its 1 Session(s)
+started brood-server 0.2.0 (protocol 5, pid 388)
 ```
 
 `brood shell <container>` opens an interactive terminal in a running container: the login shell
 of the container's user, on a pseudo-terminal that follows the size of the local one. `brood`
 ends with the shell's exit status.
+
+The terminal is a Session, which runs on when `brood` ends. Ctrl-P Ctrl-Q detaches on purpose,
+and so does a closed terminal or a lost connection. `brood sessions` lists the Sessions of the
+container, and `brood attach <id>` brings one back, with the last 1 MiB of what it printed
+meanwhile and its screen redrawn. One client at a time is attached; a second attach takes the
+Session over, and the first is told so
+([API-sessions-outlive-their-client](docs/adr/API-sessions-outlive-their-client.md)):
+
+```console
+$ brood shell
+… Ctrl-P Ctrl-Q
+detached from Session 1; `brood attach 1` attaches to it again
+$ brood sessions
+  ID  KIND      STATE       ATTACHED  STARTED  COMMAND
+   1  terminal  running     no             4m  (login shell)
+$ brood attach 1
+```
 
 `brood exec <container> -- <command>` runs a command in the container without a terminal. Its
 output goes to `brood`'s standard output and error, `brood`'s input to its input, and `brood` ends

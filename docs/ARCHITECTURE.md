@@ -140,25 +140,38 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 
 `brood restart-server [<name>]` names the running server and its Sessions, places the binary as
 above, and runs `brood-server stop` as the remote user. It sends `SIGTERM` to the process
-`server.pid` names, once its command line shows a `brood-server serve`, and `SIGKILL` where the
+`server.pid` names, once its command line shows a `brood-server serve`, after `SIGHUP` to the
+process group of each of its children, the Sessions. It sends `SIGKILL` where the
 lock is still held after five seconds. A server that does not answer is restarted all the same.
 The next tunnel starts the server of this `brood`.
 
-`brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way:
+`brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way.
+The terminal is a Session, which the module `sessions` of `brood-server` holds in a table that
+every connection shares
+([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)):
 
 1. The client sends `open` with its `$TERM` and size. The server opens a pseudo-terminal of that
    size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`. The shell leads
    a new session whose controlling terminal it is. The server opens the terminal with
    `O_NOCTTY`, since under runc the server leads a session of its own.
-2. A thread forwards the terminal's output; another writes what the client sends. A resize sets
-   the pseudo-terminal's size, and the kernel signals the shell.
+   It holds the shell as a Session with the next id, and answers with that id first.
+2. A thread reads the terminal's output, keeps its last 1 MiB, and forwards it to the client
+   attached; another writes what that client sends. A resize sets the pseudo-terminal's size,
+   and the kernel signals the shell.
 3. `brood` puts the local terminal in raw mode where it is one, and sends a resize on `SIGWINCH`.
+   It reads Ctrl-P Ctrl-Q as a detach, and detaches on `SIGTERM` and `SIGHUP` too.
 4. When the shell ends, the server waits up to 250 ms for its last output and sends its exit
    status last; `brood` exits with it. A background job that still holds the terminal does not
-   delay it.
-5. When the client drops the call, or the connection ends, the server sends `SIGHUP` to the
-   shell's process group, as a closed terminal window does.
-6. An `open` with a command makes the login shell run it in place of an interactive session,
+   delay it. Where no client is attached, the Session keeps the status until the next attach
+   receives it, and is gone then.
+5. When the client drops the call, or the connection ends, the client is detached. The server
+   sends the shell no signal.
+6. `brood attach <id>` sends `attach` with the id and its size in place of `open`. The server
+   sends the id, the kept output, and then the output as it comes. It sets the size and sends
+   `SIGWINCH` to the terminal's foreground process group, so that a full-screen program redraws.
+   A client that was attached is sent `taken_over` and detached first. `brood sessions` calls
+   `ListSessions`.
+7. An `open` with a command makes the login shell run it in place of an interactive session,
    by `-c 'exec "$0" "$@"'`, in the working directory the client names. `brood claude` opens
    Claude Code so, in the Workspace's folder, which the engine reports as the container's
    working directory.

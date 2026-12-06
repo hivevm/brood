@@ -5,8 +5,8 @@
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
     ConnectInput, ConnectOutput, FileChunk, HelloReply, HelloRequest, ListDirReply, ListDirRequest,
-    PingReply, PingRequest, ProcessInput, ProcessOutput, ReadFileRequest, TerminalInput,
-    TerminalOutput, WriteFileInput, WriteFileReply,
+    ListSessionsReply, ListSessionsRequest, PingReply, PingRequest, ProcessInput, ProcessOutput,
+    ReadFileRequest, TerminalInput, TerminalOutput, WriteFileInput, WriteFileReply,
 };
 use tonic::codegen::tokio_stream::{self, Empty};
 use tonic::server::NamedService;
@@ -25,6 +25,13 @@ impl Brood for Every {
         Ok(Response::new(PingReply {
             sequence: request.into_inner().sequence,
         }))
+    }
+
+    async fn list_sessions(
+        &self,
+        _: Request<ListSessionsRequest>,
+    ) -> Result<Response<ListSessionsReply>, Status> {
+        Ok(Response::new(ListSessionsReply::default()))
     }
 
     type TerminalStream = Empty<Result<TerminalOutput, Status>>;

@@ -224,6 +224,13 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
             dir.join(PID).display()
         ));
     }
+    // Each Session leads a process group of its own; ending the server ends them with it
+    // (API-server-outlives-its-tunnel §9).
+    for child in children(pid.as_raw_nonzero().get()) {
+        if let Some(group) = rustix::process::Pid::from_raw(child) {
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::HUP);
+        }
+    }
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
     let started = Instant::now();
     while started.elapsed() < STOP_WAIT {
@@ -241,6 +248,26 @@ pub fn stop(dir: &Path) -> Result<bool, String> {
             pid.as_raw_nonzero()
         )),
     }
+}
+
+/// The processes whose parent is `pid`, by `/proc/<pid>/stat`.
+fn children(pid: i32) -> Vec<i32> {
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<i32>().ok())
+        .filter(|child| {
+            parent_of(&std::fs::read_to_string(format!("/proc/{child}/stat")).unwrap_or_default())
+                == Some(pid)
+        })
+        .collect()
+}
+
+/// The parent's process id in a line of `/proc/<pid>/stat`, after the command in parentheses.
+fn parent_of(stat: &str) -> Option<i32> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Whether the process `pid` runs `brood-server serve`, by its command line.
@@ -332,6 +359,25 @@ mod tests {
     fn only_a_process_of_brood_server_serve_is_a_server() {
         assert!(!is_server(std::process::id() as i32), "the test binary");
         assert!(!is_server(i32::MAX), "no process");
+    }
+
+    #[test]
+    fn the_parent_follows_the_command_even_with_parentheses_in_it() {
+        assert_eq!(parent_of("42 (sh) S 7 42 42 0"), Some(7));
+        assert_eq!(parent_of("43 (a) b) R 9 43"), Some(9));
+        assert_eq!(parent_of(""), None);
+    }
+
+    #[test]
+    fn the_children_of_this_process_are_found() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let found = children(std::process::id() as i32);
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(found.contains(&(child.id() as i32)), "{found:?}");
     }
 
     #[test]

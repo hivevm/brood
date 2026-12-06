@@ -1,4 +1,5 @@
-//! The terminal service: the user's login shell on a pseudo-terminal, streamed both ways (G-6).
+//! The terminal service: the user's login shell on a pseudo-terminal, held as a Session and
+//! streamed both ways to the client attached to it (G-6, API-sessions-outlive-their-client).
 //!
 //! The shell is started by `std::process` and its pseudo-terminal is served by plain threads, so
 //! the server needs neither tokio's process driver nor its signal driver, which opens a socket
@@ -7,7 +8,6 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
-use std::os::fd::AsFd;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -16,8 +16,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use brood_proto::v1::terminal_input::Input;
-use brood_proto::v1::terminal_output::Output;
 use brood_proto::v1::{TerminalExit, TerminalInput, TerminalOpen, TerminalOutput, TerminalSize};
+
+use crate::sessions::{Session, Sessions};
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
@@ -94,64 +95,89 @@ impl Account {
     }
 }
 
-/// Opens a terminal from the client's first message and returns the stream of its output.
-pub(crate) async fn open(mut input: Streaming<TerminalInput>) -> Result<TerminalStream, Status> {
-    let open = match input.message().await? {
+/// Starts a terminal Session from the client's first message, `open`, or attaches to one by
+/// `attach`, and returns the stream of its output (API-sessions-outlive-their-client §1, §3).
+pub(crate) async fn open(
+    mut input: Streaming<TerminalInput>,
+    sessions: Arc<Sessions>,
+) -> Result<TerminalStream, Status> {
+    let (session, size) = match input.message().await? {
         Some(TerminalInput {
             input: Some(Input::Open(open)),
-        }) => open,
-        _ => return Err(Status::invalid_argument("a terminal starts with `open`")),
+        }) => {
+            if !open.cwd.is_empty() {
+                crate::files::checked(&open.cwd)?;
+            }
+            let account = Account::of_this_process();
+            let shell = account.login_shell().ok_or_else(|| {
+                Status::failed_precondition(
+                    "the container has neither the user's shell nor /bin/sh",
+                )
+            })?;
+            let pty = Pty::spawn(shell, &account, &open)
+                .map_err(|e| Status::internal(format!("the terminal did not start: {e}")))?;
+            (start(pty, open.command.clone(), &sessions)?, None)
+        }
+        Some(TerminalInput {
+            input: Some(Input::Attach(attach)),
+        }) => {
+            let session = sessions.get(attach.session).ok_or_else(|| {
+                Status::not_found(format!("no Session {} in this server", attach.session))
+            })?;
+            (session, attach.size)
+        }
+        _ => {
+            return Err(Status::invalid_argument(
+                "a terminal starts with `open` or `attach`",
+            ));
+        }
     };
-    if !open.cwd.is_empty() {
-        crate::files::checked(&open.cwd)?;
-    }
-    let account = Account::of_this_process();
-    let shell = account.login_shell().ok_or_else(|| {
-        Status::failed_precondition("the container has neither the user's shell nor /bin/sh")
-    })?;
-    let pty = Pty::spawn(shell, &account, &open)
-        .map_err(|e| Status::internal(format!("the terminal did not start: {e}")))?;
 
     let (output, stream) = mpsc::channel(64);
-    let session = rustix::process::Pid::from_child(&pty.child);
-    let master = Arc::new(pty.master);
-    let (drained, done) = std::sync::mpsc::channel();
-    let reader = master.try_clone().map_err(io_status)?;
-    let sender = output.clone();
-    std::thread::spawn(move || pump_output(reader, sender, drained));
-    let sender = output.clone();
-    std::thread::spawn(move || report_exit(pty.child, done, sender));
-
-    let (keys, typed) = std::sync::mpsc::channel::<Vec<u8>>();
-    let writer = master.try_clone().map_err(io_status)?;
-    std::thread::spawn(move || pump_input(writer, typed));
+    let token = session.attach(output.clone(), size, &sessions);
     tokio::spawn(async move {
-        let mut keys = Some(keys);
         loop {
             tokio::select! {
-                message = input.message(), if keys.is_some() => match message {
+                message = input.message() => match message {
                     Ok(Some(TerminalInput { input: Some(Input::Data(data)) })) => {
-                        if keys.as_ref().is_some_and(|k| k.send(data).is_err()) {
-                            keys = None;
-                        }
+                        session.type_keys(token, data);
                     }
                     Ok(Some(TerminalInput { input: Some(Input::Resize(size)) })) => {
-                        let _ = tcsetwinsize(master.as_fd(), winsize(Some(size)));
+                        session.resize(token, size);
                     }
                     Ok(Some(_)) => {}
-                    // The client is done typing; the shell runs on until it ends.
-                    Ok(None) => keys = None,
-                    // The client reset the call: hang up, as a closed terminal window does.
-                    Err(_) => break,
+                    // The client is done typing, or gone: either detaches.
+                    Ok(None) | Err(_) => break,
                 },
-                // Nobody reads the output any more: hang up.
+                // Nobody reads the output any more: the client detached.
                 () = output.closed() => break,
             }
         }
-        // The shell leads its own session and process group, whose id is its pid.
-        let _ = rustix::process::kill_process_group(session, rustix::process::Signal::HUP);
+        // A detach sends the Session no signal (API-sessions-outlive-their-client §2).
+        session.detach(token);
     });
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
+}
+
+/// Registers a shell that runs on its pseudo-terminal as a Session, with the threads that read
+/// its output, write its input, and wait for its end.
+fn start(pty: Pty, command: Vec<String>, sessions: &Arc<Sessions>) -> Result<Arc<Session>, Status> {
+    let master = pty.master;
+    let reader = master.try_clone().map_err(io_status)?;
+    let writer = master.try_clone().map_err(io_status)?;
+    let (keys, typed) = std::sync::mpsc::channel::<Vec<u8>>();
+    let session = sessions.insert(master, keys, command);
+    let (drained, done) = std::sync::mpsc::channel();
+    std::thread::spawn({
+        let session = Arc::clone(&session);
+        move || pump_output(reader, &session, drained)
+    });
+    std::thread::spawn({
+        let (session, sessions) = (Arc::clone(&session), Arc::clone(sessions));
+        move || report_exit(pty.child, done, &session, &sessions)
+    });
+    std::thread::spawn(move || pump_input(writer, typed));
+    Ok(session)
 }
 
 fn io_status(error: std::io::Error) -> Status {
@@ -227,7 +253,7 @@ impl Pty {
     }
 }
 
-fn winsize(size: Option<TerminalSize>) -> Winsize {
+pub(crate) fn winsize(size: Option<TerminalSize>) -> Winsize {
     let size = size.unwrap_or(TerminalSize { rows: 24, cols: 80 });
     Winsize {
         ws_row: size.rows.clamp(1, u16::MAX.into()) as u16,
@@ -237,23 +263,14 @@ fn winsize(size: Option<TerminalSize>) -> Winsize {
     }
 }
 
-/// Forwards the terminal's output until the last subordinate descriptor closes or nobody reads
-/// it, then says so on `drained`.
-fn pump_output(
-    mut master: File,
-    output: mpsc::Sender<Result<TerminalOutput, Status>>,
-    drained: std::sync::mpsc::Sender<()>,
-) {
+/// Keeps and forwards the terminal's output until the last subordinate descriptor closes, then
+/// says so on `drained`.
+fn pump_output(mut master: File, session: &Session, drained: std::sync::mpsc::Sender<()>) {
     let mut buffer = vec![0u8; 16 * 1024];
     loop {
         match master.read(&mut buffer) {
             Ok(0) => break,
-            Ok(n) => {
-                let data = Output::Data(buffer[..n].to_vec());
-                if output.blocking_send(Ok(message(data))).is_err() {
-                    break;
-                }
-            }
+            Ok(n) => session.output(&buffer[..n]),
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             // Linux answers EIO once no process holds the subordinate side open.
             Err(_) => break,
@@ -262,11 +279,12 @@ fn pump_output(
     let _ = drained.send(());
 }
 
-/// Waits for the shell, gives its last output up to `DRAIN` to arrive, and sends how it ended.
+/// Waits for the shell, gives its last output up to `DRAIN` to arrive, and records how it ended.
 fn report_exit(
     mut child: Child,
     drained: std::sync::mpsc::Receiver<()>,
-    output: mpsc::Sender<Result<TerminalOutput, Status>>,
+    session: &Session,
+    sessions: &Sessions,
 ) {
     let status = child.wait();
     let _ = drained.recv_timeout(DRAIN);
@@ -275,12 +293,12 @@ fn report_exit(
             code: status.code().unwrap_or(0),
             signal: status.signal().unwrap_or(0),
         },
-        Err(e) => {
-            let _ = output.blocking_send(Err(io_status(e)));
-            return;
-        }
+        Err(_) => TerminalExit {
+            code: -1,
+            signal: 0,
+        },
     };
-    let _ = output.blocking_send(Ok(message(Output::Exit(exit))));
+    session.exited(exit, sessions);
 }
 
 /// Writes what the user types into the terminal, on a thread of its own, so a shell that does
@@ -290,12 +308,6 @@ fn pump_input(mut master: File, typed: std::sync::mpsc::Receiver<Vec<u8>>) {
         if master.write_all(&data).is_err() {
             break;
         }
-    }
-}
-
-fn message(output: Output) -> TerminalOutput {
-    TerminalOutput {
-        output: Some(output),
     }
 }
 

@@ -10,9 +10,13 @@ service Brood {
   // A round trip that does nothing, to measure and to keep the tunnel busy.
   rpc Ping(PingRequest) returns (PingReply);
   // An interactive terminal: the user's login shell on a pseudo-terminal, or a command it runs,
-  // streamed both ways.
-  // The client sends `open` first and once; the server ends with exactly one `exit`.
+  // streamed both ways. It is a Session that outlives the call (API-sessions-outlive-their-client).
+  // The client sends `open` or `attach` first and once. The server answers with the Session's id
+  // first, then the output it kept, then the output as it comes. It ends with exactly one `exit`,
+  // or with `taken_over` where another client attached. The end of the call detaches.
   rpc Terminal(stream TerminalInput) returns (stream TerminalOutput);
+  // The Sessions the server holds.
+  rpc ListSessions(ListSessionsRequest) returns (ListSessionsReply);
 
   // Files. A path is absolute and holds no `..`; the server refuses any other.
   // The content of a file, in chunks.
@@ -64,7 +68,14 @@ message TerminalInput {
     TerminalOpen open = 1;
     bytes data = 2;
     TerminalSize resize = 3;
+    TerminalAttach attach = 4;
   }
+}
+
+// Attaches to a Session by its id, with the client's size.
+message TerminalAttach {
+  uint64 session = 1;
+  TerminalSize size = 2;
 }
 
 message TerminalOpen {
@@ -87,7 +98,32 @@ message TerminalOutput {
   oneof output {
     bytes data = 1;
     TerminalExit exit = 2;
+    // The id of the Session, the first message of the call.
+    uint64 session = 3;
+    // Another client attached to the Session; the last message of the call.
+    TakenOver taken_over = 4;
   }
+}
+
+message TakenOver {}
+
+message ListSessionsRequest {}
+
+message ListSessionsReply {
+  repeated SessionInfo sessions = 1;
+}
+
+message SessionInfo {
+  uint64 id = 1;
+  // "terminal" or "process".
+  string kind = 2;
+  // The command, or empty for the login shell.
+  repeated string command = 3;
+  // Seconds since the Unix epoch.
+  uint64 started = 4;
+  bool attached = 5;
+  // Set once the process exited.
+  TerminalExit exit = 6;
 }
 
 // How the shell ended: its exit code, or the signal that killed it with code 0.

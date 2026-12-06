@@ -43,6 +43,7 @@ async fn read_exit(terminal: &mut Terminal) -> ExitStatus {
             match terminal.next().await.expect("terminal output") {
                 Some(Event::Output(_)) => continue,
                 Some(Event::Exit(status)) => return status,
+                Some(Event::TakenOver) => panic!("another client took the terminal over"),
                 None => panic!("the terminal ended without an exit"),
             }
         }
@@ -129,39 +130,6 @@ async fn the_exit_comes_although_a_background_job_holds_the_terminal() {
         .expect("terminal");
     terminal.keys().write(b"sleep 30 & exit 2\n").await.unwrap();
     assert_eq!(read_exit(&mut terminal).await.as_shell_status(), 2);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_dropped_terminal_hangs_up_its_shell() {
-    let mut session = session().await;
-    let mut terminal = session
-        .terminal("", Size { rows: 24, cols: 80 })
-        .await
-        .expect("terminal");
-    terminal.keys().write(b"echo \"pid=$$.\"\n").await.unwrap();
-    let seen = read_until(&mut terminal, ".\r\n").await;
-    let pid: u32 = seen
-        .split("pid=")
-        .filter_map(|rest| rest.split('.').next()?.parse().ok())
-        .next()
-        .unwrap_or_else(|| panic!("no pid in {seen:?}"));
-    assert!(std::path::Path::new(&format!("/proc/{pid}")).exists());
-
-    // The session stays open; only the call goes.
-    drop(terminal);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while std::path::Path::new(&format!("/proc/{pid}/stat")).exists()
-        && !std::fs::read_to_string(format!("/proc/{pid}/stat"))
-            .unwrap_or_default()
-            .contains(") Z ")
-    {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the shell {pid} still runs 5 s after its terminal was dropped"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert_eq!(session.ping(1).await.expect("the session lives on"), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
