@@ -599,10 +599,18 @@ async fn a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it() {
         stdout.contains(&format!("ending Session {id} (terminal)")),
         "{stdout}"
     );
+    // A shell that ended stays a zombie under a PID 1 that reaps nothing, such as `sleep`.
     let alive = container
-        .run(&["sh", "-c", &format!("test -d /proc/{pid} && echo alive")])
+        .run(&[
+            "sh",
+            "-c",
+            &format!("grep -q '^State:.*[^Z] ' /proc/{pid}/status 2>/dev/null && grep '^State' /proc/{pid}/status"),
+        ])
         .await;
-    assert_eq!(alive.trim(), "", "the shell {pid} outlived the restart");
+    assert!(
+        alive.is_empty() || alive.contains('Z'),
+        "the shell {pid} outlived the restart: {alive}"
+    );
 }
 
 #[tokio::test]

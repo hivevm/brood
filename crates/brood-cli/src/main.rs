@@ -381,7 +381,12 @@ async fn restart(given: Option<&str>) -> Done {
     let (version, protocol, sessions) = match hello {
         Ok(mut connection) => {
             // The Sessions this ends, by name (API-server-outlives-its-tunnel §9).
-            for info in connection.sessions().await.unwrap_or_default() {
+            let listed = tokio::time::timeout(Duration::from_secs(10), connection.sessions())
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .unwrap_or_default();
+            for info in listed.into_iter().filter(|info| info.exit.is_none()) {
                 let command = if info.command.is_empty() {
                     "(login shell)".to_string()
                 } else {
@@ -561,6 +566,8 @@ async fn terminal(
     // Any end of brood but the shell's own detaches; these say so first.
     let mut terminated = signal(SignalKind::terminate())?;
     let mut hung_up = signal(SignalKind::hangup())?;
+    let mut interrupted = signal(SignalKind::interrupt())?;
+    let mut quit = signal(SignalKind::quit())?;
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
@@ -607,29 +614,41 @@ async fn terminal(
     });
 
     let mut stdout = tokio::io::stdout();
-    loop {
+    let lost = loop {
         tokio::select! {
-            event = terminal.next() => match event? {
-                Some(Event::Output(data)) => {
-                    stdout.write_all(&data).await?;
-                    stdout.flush().await?;
+            event = terminal.next() => match event {
+                Ok(Some(Event::Output(data))) => {
+                    let written = async {
+                        stdout.write_all(&data).await?;
+                        stdout.flush().await
+                    };
+                    if written.await.is_err() {
+                        break Some("the local terminal closed");
+                    }
                 }
-                Some(Event::Exit(status)) => return Ok(status.as_shell_status()),
-                Some(Event::TakenOver) => {
+                Ok(Some(Event::Exit(status))) => return Ok(status.as_shell_status()),
+                Ok(Some(Event::TakenOver)) => {
                     drop(_raw);
-                    eprintln!("\r\nanother client took Session {id} over; it runs on there");
+                    eprintln!(
+                        "\r\nanother client took Session {id} over; it runs on there, and \
+                         `brood attach {id}` attaches to it again"
+                    );
                     return Ok(0);
                 }
-                None => {
-                    return Err("the Brood Server ended the terminal without an exit status".into());
-                }
+                // A lost tunnel detaches too; the Session runs on in the container.
+                Ok(None) | Err(_) => break Some("the connection to the Brood Server ended"),
             },
-            _ = &mut detached => break,
-            _ = terminated.recv() => break,
-            _ = hung_up.recv() => break,
+            _ = &mut detached => break None,
+            _ = terminated.recv() => break None,
+            _ = hung_up.recv() => break None,
+            _ = interrupted.recv() => break None,
+            _ = quit.recv() => break None,
         }
-    }
+    };
     drop(_raw);
+    if let Some(cause) = lost {
+        eprintln!("\r\n{cause}");
+    }
     eprintln!("\r\ndetached from Session {id}; `brood attach {id}` attaches to it again");
     Ok(0)
 }

@@ -206,12 +206,27 @@ impl Session {
             keep(&mut state.kept, data);
             state.attached.clone()
         };
-        if let Some((token, output)) = attached
-            && output
-                .blocking_send(Ok(message(Output::Data(data.to_vec()))))
-                .is_err()
-        {
-            self.detach(token);
+        let Some((token, output)) = attached else {
+            return;
+        };
+        // A client that reads slowly holds the reader back only while it is the one attached; a
+        // takeover frees the reader for the next.
+        let mut pending = Ok(message(Output::Data(data.to_vec())));
+        loop {
+            match output.try_send(pending) {
+                Ok(()) => return,
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    self.detach(token);
+                    return;
+                }
+                Err(mpsc::error::TrySendError::Full(back)) => {
+                    if !self.is_attached(token) {
+                        return;
+                    }
+                    pending = back;
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
         }
     }
 

@@ -10,6 +10,10 @@ use brood_client::{Connection, Event, Size, Terminal};
 use brood_server::{BroodService, Identity, serve_shared};
 
 const SIZE: Size = Size { rows: 24, cols: 80 };
+const BIG: Size = Size {
+    rows: 33,
+    cols: 111,
+};
 
 /// One server's service, which every connection of a test shares.
 fn server() -> Arc<BroodService> {
@@ -68,12 +72,17 @@ async fn a_dropped_connection_sends_no_signal_and_the_shell_runs_on() {
     let mut first = connect(&server).await;
     let caught = scratch("hup");
     let script = format!(
-        "trap 'echo HUP > {}' HUP; echo ready; while :; do sleep 0.1; done",
+        "trap 'echo HUP > {}; exit' HUP; echo \"ready=[$$]\"; while :; do sleep 0.1; done",
         caught.display()
     );
     let mut terminal = running(&mut first, &script).await;
     let id = terminal.id();
-    read_until(&mut terminal, "ready").await;
+    let seen = read_until(&mut terminal, "]").await;
+    let pid: i32 = seen
+        .split("ready=[")
+        .filter_map(|rest| rest.split(']').next()?.parse().ok())
+        .next()
+        .unwrap_or_else(|| panic!("no pid in {seen:?}"));
     drop(terminal);
     drop(first);
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -89,8 +98,12 @@ async fn a_dropped_connection_sends_no_signal_and_the_shell_runs_on() {
     assert!(!listed[0].attached);
     assert_eq!(listed[0].exit, None);
     let again = second.attach(id, SIZE).await.expect("attach");
-    again.keys().write(b"\x03").await.unwrap();
     assert!(!caught.exists(), "the shell caught SIGHUP");
+    drop(again);
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status();
+    let _ = std::fs::remove_file(&caught);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -175,6 +188,17 @@ async fn an_attach_sets_its_size_and_the_program_redraws_on_sigwinch() {
         .await
         .expect("attach");
     read_until(&mut terminal, "33 111").await;
+    drop(terminal);
+
+    // The same size again: the kernel signals no change, so the redraw is the server's own.
+    let mut connection = connect(&server).await;
+    let mut terminal = connection.attach(id, BIG).await.expect("attach");
+    // The kept output comes first, in one piece, and holds the earlier redraws.
+    match terminal.next().await.expect("output") {
+        Some(Event::Output(kept)) => assert!(String::from_utf8_lossy(&kept).contains("33 111")),
+        other => panic!("expected the kept output, got {other:?}"),
+    }
+    read_until(&mut terminal, "redraw").await;
     terminal.keys().write(b"\x03").await.unwrap();
 }
 
