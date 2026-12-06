@@ -585,7 +585,8 @@ async fn terminal(
     let mut quit = signal(SignalKind::quit())?;
     let _raw = RawMode::enter();
 
-    let (detach, mut detached) = tokio::sync::oneshot::channel::<()>();
+    // A channel, not a oneshot: the loop below polls it again after its sender is gone.
+    let (detach, mut detached) = tokio::sync::mpsc::channel::<()>(1);
     let keys = terminal.keys();
     tokio::spawn(async move {
         let mut stdin = tokio::io::stdin();
@@ -600,7 +601,7 @@ async fn terminal(
                 break;
             }
             if leave {
-                let _ = detach.send(());
+                let _ = detach.send(()).await;
                 break;
             }
         }
@@ -641,7 +642,7 @@ async fn terminal(
             },
             // Only the detach keys detach; the end of standard input, which drops the sender,
             // leaves the Session attached until it ends, as before.
-            Ok(()) = &mut detached => break None,
+            Some(()) = detached.recv() => break None,
             _ = terminated.recv() => break None,
             _ = hung_up.recv() => break None,
             _ = interrupted.recv() => break None,
