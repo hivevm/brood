@@ -1,6 +1,6 @@
 # SEC-server-placed-by-digest: Brood places the Brood Server itself, at a path that names its version and digest
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-06
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts

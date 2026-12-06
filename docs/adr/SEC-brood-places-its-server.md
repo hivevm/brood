@@ -1,7 +1,7 @@
 # SEC-brood-places-its-server: Brood places the Brood Server into a Workspace itself, never through a Feature
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-11-28
+- **Status:** ⚪ superseded by [SEC-server-placed-by-digest](SEC-server-placed-by-digest.md)
+- **Date:** 2026-12-06
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts
 - **Extends:** NUC-container-hides-host-daemon §3
