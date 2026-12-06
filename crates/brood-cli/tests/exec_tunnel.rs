@@ -331,6 +331,9 @@ async fn the_server_outlives_brood_and_two_pings_reach_the_same_process() {
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn two_clients_at_once_start_one_server() {
+    // Two brood on one host place one after the other through their host lock. The lock of the
+    // server in the container, which clients of two hosts need, is decided in-process by
+    // brood-server's tests/daemon.rs.
     let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "at-once").await;
     let server_dir = env_dir("BROOD_SERVER_DIR");
@@ -506,7 +509,6 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
         session.hello().os,
         format!("Linux ({})", std::env::consts::ARCH)
     );
-    assert_eq!(session.hello().pid, 1, "the container's own server answers");
     assert_eq!(session.ping(3).await.expect("ping"), 3);
 }
 

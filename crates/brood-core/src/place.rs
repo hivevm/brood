@@ -27,7 +27,7 @@ pub async fn open_tunnel<B: Backend>(
 ) -> Result<Tunnel, CoreError> {
     // Two clients on this host, such as the CLI and the UI, place and start one after the other,
     // so that neither execs the binary while the other rewrites it.
-    let _placing = placement_lock().await;
+    let _placing = placement_lock(container).await;
     let placed = place(backend, container, server_dir).await?;
     let relay = vec![placed_path(BROOD_VERSION), "relay".into()];
     let tunnel = backend
@@ -68,23 +68,47 @@ async fn connected(mut tunnel: Tunnel) -> Option<Tunnel> {
     }
 }
 
-/// An exclusive lock of this host's user on placing a Brood Server, held until it drops. Where
-/// the lock file cannot be opened, placing goes on without it.
-async fn placement_lock() -> Option<std::fs::File> {
-    let dir = crate::workspace::current_file()
-        .ok()?
-        .parent()?
-        .to_path_buf();
+/// How long a client waits for another that places into the same container.
+const PLACEMENT_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// An exclusive lock of this host's user on placing a Brood Server into `container`, held until it
+/// drops. Where the lock file cannot be opened, or another client holds it past
+/// `PLACEMENT_WAIT`, placing goes on without it.
+async fn placement_lock(container: &str) -> Option<std::fs::File> {
+    use std::os::unix::fs::MetadataExt;
+    let uid = std::fs::metadata("/proc/self").ok()?.uid();
+    let name: String = container
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let path = std::env::temp_dir()
+        .join(format!("brood-{uid}"))
+        .join(format!("place-{name}.lock"));
     tokio::task::spawn_blocking(move || {
-        std::fs::create_dir_all(&dir).ok()?;
+        std::fs::create_dir_all(path.parent()?).ok()?;
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(dir.join("place.lock"))
+            .open(&path)
             .ok()?;
-        file.lock().ok()?;
-        Some(file)
+        let started = std::time::Instant::now();
+        while started.elapsed() < PLACEMENT_WAIT {
+            match file.try_lock() {
+                Ok(()) => return Some(file),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(std::fs::TryLockError::Error(_)) => return None,
+            }
+        }
+        None
     })
     .await
     .ok()?
@@ -98,6 +122,7 @@ pub async fn restart_server<B: Backend>(
     container: &str,
     server_dir: &Path,
 ) -> Result<(), CoreError> {
+    let _placing = placement_lock(container).await;
     let placed = place(backend, container, server_dir).await?;
     let (code, output) = backend
         .run(
@@ -301,6 +326,25 @@ mod tests {
             execs[1].0,
             vec![format!("/{expected}"), "relay".into(), "--wait".into()]
         );
+    }
+
+    #[tokio::test]
+    async fn a_second_client_waits_for_the_placement_of_the_first() {
+        let first = placement_lock("lock-test").await.expect("a lock");
+        let waited = tokio::spawn(async {
+            let started = std::time::Instant::now();
+            let _second = placement_lock("lock-test").await.expect("a lock");
+            started.elapsed()
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        drop(first);
+        let waited = waited.await.unwrap();
+        assert!(
+            waited >= std::time::Duration::from_millis(150),
+            "{waited:?}"
+        );
+        // Another container's lock is another file.
+        let _other = placement_lock("lock-test-other").await.expect("a lock");
     }
 
     #[tokio::test]
