@@ -317,6 +317,7 @@ definition with any other property by name, before it calls the engine
 | `onCreateCommand`, `postCreateCommand` | run once in a new container, as the Workspace's user |
 | `postStartCommand` | runs at each start |
 | `forwardPorts`, `portsAttributes`, `otherPortsAttributes` | ports forwarded to the host, see [chapter 7](#7-forwarded-ports) |
+| `appPort` | forwarded as `forwardPorts`; `"8080:80"` serves port 80 at the host's 8080 |
 | `runArgs` | eight flags of `docker run`, see below |
 | `hostRequirements` | `cpus` and `memory` checked against the engine; `storage` and `gpu` named as not acted on |
 | `shutdownAction` | accepted, named as not acted on |
@@ -326,7 +327,7 @@ Variables: `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`,
 `${containerWorkspaceFolder}`, and `${localEnv:NAME}` with an optional default after a colon.
 `${containerEnv:NAME}` stands only in `remoteEnv`
 ([API-container-env-in-remote-env](adr/API-container-env-in-remote-env.md)). Not supported yet:
-Docker Compose, `postAttachCommand`, `appPort`, and every property not in the table.
+Docker Compose, `postAttachCommand`, and every property not in the table.
 
 **`build`.** A definition with `build` in place of `image` builds from `dockerfile`. The folder
 `context`, the definition's own by default, goes to the engine, less what a `.dockerignore` at its
@@ -377,7 +378,12 @@ listen on, within a second or two.
 
 - A host port that is taken falls back to the next free one, unless `requireLocalPort` is set.
 - `portsAttributes` gives a port a `label` and a `protocol`. `onAutoForward: ignore` keeps it
-  closed, and `silent` serves it unannounced.
+  closed, and `silent` serves it unannounced. `openBrowser` and `openPreview` open
+  `http://localhost:<port>` in the host's browser once the port is served, once per start of the
+  container. The browser is the one `BROWSER` names, else `xdg-open`, or `open` on macOS
+  ([API-host-browser-opened-for-ports](adr/API-host-browser-opened-for-ports.md)).
+- `appPort` is forwarded as `forwardPorts` is. A pair `"<host>:<container>"` serves the port in
+  the container at that host port, or not at all.
 - A UDP port a process binds is served as UDP, and so is a port of `forwardPorts` whose
   `protocol` is `udp`. A UDP port in the ephemeral range, 32768 to 60999 by default, is found
   only when `forwardPorts` names it.
@@ -431,11 +437,11 @@ brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 ```
 
 `brood serve` serves the web UI on `127.0.0.1` with a one-time token, on a port the system picks
-unless `--port` names one. It lists every Workspace
-with its state, kept live, and starts new ones from a folder or a Git URL. For the one selected it
-opens a terminal, runs Claude Code interactively or with a prompt, shows its files read-only, and
-lists its Sessions to open again. The UI starts a Git URL without the host's logins and without
-its host command; use `brood up` with the options for those.
+unless `--port` names one. It lists every Workspace with its state and its forwarded ports, kept
+live; a port served over TCP is a link that opens it in a new tab. It starts new ones from a folder
+or a Git URL. For the one selected it opens a terminal, runs Claude Code interactively or with a
+prompt, shows its files read-only, and lists its Sessions to open again. The UI starts a Git URL
+without the host's logins and without its host command; use `brood up` with the options for those.
 
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.

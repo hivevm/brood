@@ -50,15 +50,25 @@ function render() {
           className: "usage",
           textContent: usage[w.name] ? usageLine(usage[w.name]) : "",
         })] : []),
-        ...(w.forwards ?? []).map((f) => element("div", {
-          className: f.error ? "forward error" : "forward",
-          textContent: forwardText(f),
-        })),
       );
       button.setAttribute("aria-current", String(w.name === selected?.name));
       button.dataset.name = w.name;
       button.addEventListener("click", () => select(w));
-      return element("li", {}, button);
+      // Each forward beside the button: one served over TCP is a link to its address on the host,
+      // opened in a new tab (API-host-browser-opened-for-ports §4).
+      const forwards = (w.forwards ?? []).map((f) => {
+        const served = !f.error && f.host_port != null && f.protocol !== "udp";
+        return served
+          ? element("a", {
+            className: "forward",
+            href: forwardUrl(f),
+            target: "_blank",
+            rel: "noopener noreferrer",
+            textContent: forwardText(f),
+          })
+          : element("div", { className: f.error ? "forward error" : "forward", textContent: forwardText(f) });
+      });
+      return element("li", {}, button, ...forwards);
     }),
   );
 }
@@ -392,6 +402,11 @@ setInterval(() => {
 
 // A forward in one line: its host port, the port in the Workspace, its label and protocol, or
 // the error that keeps it closed (API-forwards-held-by-daemon §11).
+// The address of a forward on the host, as the browser there opens it.
+function forwardUrl(f) {
+  return `${f.protocol === "https" ? "https" : "http"}://localhost:${f.host_port}`;
+}
+
 function forwardText(f) {
   const about = [f.label, f.found ? "found" : null].filter(Boolean).join(", ");
   const named = `port ${f.port}${about ? ` (${about})` : ""}`;

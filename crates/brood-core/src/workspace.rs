@@ -20,6 +20,27 @@ pub const SOURCE_LABEL: &str = "brood.source";
 /// The label that holds the resolved remote user and environment
 /// (API-devcontainer-json-subset-with-features §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
+/// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
+/// commas (API-host-browser-opened-for-ports §3).
+pub const APP_PORTS_LABEL: &str = "brood.app-ports";
+
+/// The pairs of `host:container` of `APP_PORTS_LABEL`; an entry it cannot read is passed by.
+pub fn app_ports_of(labels: &HashMap<String, String>) -> Vec<brood_devcontainer::AppPort> {
+    labels
+        .get(APP_PORTS_LABEL)
+        .map(|text| {
+            text.split(',')
+                .filter_map(|pair| {
+                    let (host, container) = pair.split_once(':')?;
+                    Some(brood_devcontainer::AppPort {
+                        host: host.trim().parse().ok()?,
+                        container: container.trim().parse().ok()?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
 /// The longest name a Workspace may have (ARC-workspace-paths-and-clone-targets §6).
 const MAX_NAME: usize = 63;
 
@@ -517,7 +538,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             .collect();
         metadata.insert("remoteEnv".into(), serde_json::Value::Object(env));
     }
-    let labels = HashMap::from([
+    let mut labels = HashMap::from([
         (NAME_LABEL.to_string(), plan.name.clone()),
         (SOURCE_LABEL.to_string(), plan.source.clone()),
         (
@@ -525,6 +546,14 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             serde_json::Value::Array(vec![metadata.into()]).to_string(),
         ),
     ]);
+    if !d.app_ports.is_empty() {
+        let pairs: Vec<String> = d
+            .app_ports
+            .iter()
+            .map(|p| format!("{}:{}", p.host, p.container))
+            .collect();
+        labels.insert(APP_PORTS_LABEL.to_string(), pairs.join(","));
+    }
     let mut mounts = vec![d.workspace_mount.clone()];
     mounts.extend(d.mounts.iter().cloned());
     mounts.extend(plan.logins.mounts.iter().cloned());

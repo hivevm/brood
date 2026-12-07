@@ -52,6 +52,9 @@ pub struct Rule {
     pub require_local_port: bool,
     /// The protocol shown with the port, such as `http`.
     pub protocol: Option<String>,
+    /// The host port that serves it, where it is not the same number: a pair of `appPort`
+    /// (API-host-browser-opened-for-ports §3).
+    pub host_port: Option<u16>,
 }
 
 /// What a holder does with a port it found listening.
@@ -222,7 +225,7 @@ pub async fn hold(
         };
         let handle = connection.clone_handle();
         let opened = if udp {
-            bind_near(port, rule.require_local_port)
+            bind_near(rule.host_port.unwrap_or(port), rule.require_local_port)
                 .await
                 .map(|(host_port, socket)| {
                     let broke = broke.clone();
@@ -234,7 +237,7 @@ pub async fn hold(
                     (host_port, task)
                 })
         } else {
-            listen_near(port, rule.require_local_port)
+            listen_near(rule.host_port.unwrap_or(port), rule.require_local_port)
                 .await
                 .map(|(host_port, listener)| {
                     let (failed, broke) = (failed.clone(), broke.clone());

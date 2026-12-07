@@ -153,6 +153,7 @@ async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with
         auto: Auto::Ignore,
         require_local_port: port == busy_required,
         protocol: (port == open).then(|| "https".to_string()),
+        host_port: None,
     };
     let (report, mut notices) = notices();
     let named = [open, busy, busy_required];

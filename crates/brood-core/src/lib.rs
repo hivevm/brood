@@ -9,6 +9,7 @@ mod fake;
 pub mod features;
 pub mod git;
 pub mod ids;
+pub mod opener;
 mod place;
 mod socket;
 pub mod workspace;
@@ -235,6 +236,9 @@ pub struct ContainerInfo {
     /// Whether it shares the host's network, where its ports are the host's already and none is
     /// forwarded as found.
     pub host_network: bool,
+    /// Its labels, as the engine names them: Brood's own records of what the holder of its
+    /// forwards reads, such as `appPort` (API-host-browser-opened-for-ports §3).
+    pub labels: std::collections::HashMap<String, String>,
 }
 
 /// An image's id and the configuration a container of it starts with.

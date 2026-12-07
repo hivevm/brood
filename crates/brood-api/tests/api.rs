@@ -26,6 +26,10 @@ struct Fake {
     helper: Arc<Mutex<(i64, String)>>,
     /// The `forwardPorts` every container's label records.
     ports: Arc<Mutex<Vec<u16>>>,
+    /// The ports' attributes every container records, in place of ignoring each found port.
+    attributes: Arc<Mutex<Option<brood_core::PortsAttributes>>>,
+    /// Labels every container carries beside its name and source, such as `brood.app-ports`.
+    labels: Arc<Mutex<HashMap<String, String>>>,
     /// How many Exec Tunnels fail to open before one opens.
     tunnel_failures: Arc<std::sync::atomic::AtomicU32>,
     /// The one Brood Server every tunnel reaches, with its Sessions, made by the first tunnel.
@@ -123,13 +127,16 @@ impl Backend for Fake {
             forward_ports: self.ports.lock().unwrap().clone(),
             // The test's own ports, and those of the tests beside it, listen on this machine,
             // where the in-process server finds them: only the named ports are forwarded.
-            ports_attributes: brood_core::PortsAttributes {
-                entries: Vec::new(),
-                other: Some(brood_core::PortAttributes {
-                    on_auto_forward: brood_core::OnAutoForward::Ignore,
-                    ..Default::default()
-                }),
-            },
+            ports_attributes: self.attributes.lock().unwrap().clone().unwrap_or(
+                brood_core::PortsAttributes {
+                    entries: Vec::new(),
+                    other: Some(brood_core::PortAttributes {
+                        on_auto_forward: brood_core::OnAutoForward::Ignore,
+                        ..Default::default()
+                    }),
+                },
+            ),
+            labels: self.labels.lock().unwrap().clone(),
             ..Default::default()
         })
     }
@@ -864,7 +871,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     std::fs::create_dir_all(refused.join(".devcontainer")).unwrap();
     std::fs::write(
         refused.join(".devcontainer/devcontainer.json"),
-        r#"{ "image": "debian", "appPort": [] }"#,
+        r#"{ "image": "debian", "postAttachCommand": "x" }"#,
     )
     .unwrap();
     let mut socket = served.socket("/api/v1/start").await.unwrap();
@@ -875,7 +882,10 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
         .unwrap();
     let message = next_text(&mut socket).await;
     assert!(
-        message["error"].as_str().unwrap().contains("appPort"),
+        message["error"]
+            .as_str()
+            .unwrap()
+            .contains("postAttachCommand"),
         "{message}"
     );
     assert_eq!(fake.containers.lock().unwrap().len(), 1);
@@ -1767,4 +1777,78 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
     tokio::time::timeout(std::time::Duration::from_secs(5), telemetry.shutdown())
         .await
         .expect("the shutdown returned within its bound");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_port_pair_at_its_host_port()
+ {
+    //! Verifies: API-host-browser-opened-for-ports
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    let (browse, notify, inside, host) = (free_port(), free_port(), free_port(), free_port());
+    *fake.ports.lock().unwrap() = vec![browse, notify];
+    let attributes = |on_auto_forward| brood_core::PortAttributes {
+        on_auto_forward,
+        ..Default::default()
+    };
+    *fake.attributes.lock().unwrap() = Some(brood_core::PortsAttributes {
+        entries: vec![
+            (
+                (browse, browse),
+                attributes(brood_core::OnAutoForward::OpenBrowser),
+            ),
+            (
+                (inside, inside),
+                attributes(brood_core::OnAutoForward::OpenPreview),
+            ),
+        ],
+        other: Some(attributes(brood_core::OnAutoForward::Ignore)),
+    });
+    fake.labels
+        .lock()
+        .unwrap()
+        .insert("brood.app-ports".into(), format!("{host}:{inside}"));
+    let opened: Arc<Mutex<Vec<String>>> = Arc::default();
+    let opener: brood_core::opener::Opener = {
+        let opened = opened.clone();
+        Arc::new(move |url| {
+            opened.lock().unwrap().push(url.to_string());
+            Ok(())
+        })
+    };
+    let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
+    std::fs::write(
+        dir.join("x86_64-unknown-linux-musl/brood-server"),
+        b"binary",
+    )
+    .unwrap();
+    let holder = brood_api::Holder::with_opener(fake.clone(), dir, opener);
+    tokio::spawn(Arc::clone(&holder).hold());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let held = holder.forwards_now();
+        let views = held.get("alpha").cloned().unwrap_or_default();
+        if views.len() == 3 && opened.lock().unwrap().len() == 2 {
+            // The pair of appPort serves the port inside at its host port.
+            let pair = views.iter().find(|v| v.port == inside).unwrap();
+            assert_eq!(pair.host_port, Some(host));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "held {views:?}, opened {:?}",
+            opened.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // Once each, and not for the port that only notifies.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let mut urls = opened.lock().unwrap().clone();
+    urls.sort();
+    let mut expected = vec![
+        format!("http://localhost:{browse}"),
+        format!("http://localhost:{host}"),
+    ];
+    expected.sort();
+    assert_eq!(urls, expected);
 }

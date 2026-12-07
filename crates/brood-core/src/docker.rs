@@ -257,6 +257,7 @@ impl Backend for DockerBackend {
             forward_ports,
             ports_attributes,
             host_network,
+            labels: labels.into_iter().collect(),
         })
     }
 

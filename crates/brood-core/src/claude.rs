@@ -369,6 +369,8 @@ mod tests {
             forward_ports: Vec::new(),
             ports_attributes: Default::default(),
             host_requirements: Default::default(),
+            app_ports: Vec::new(),
+            brood: Default::default(),
             not_acted_on: Vec::new(),
         }
     }

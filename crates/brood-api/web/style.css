@@ -187,7 +187,8 @@ pre {
 #entries button:hover, #entries button:focus-visible { background: var(--selected); }
 #entries .size { color: var(--muted); }
 
-.forward { font-size: 0.75rem; color: var(--muted); }
+.forward { display: block; font-size: 0.75rem; color: var(--muted); padding: 0 0.75rem 0.25rem; }
+a.forward { color: inherit; text-decoration: underline; }
 .forward.error { color: #b3261e; }
 .usage { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .usage.stale, .stale .usage { opacity: 0.5; }

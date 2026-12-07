@@ -3,6 +3,7 @@
 //! (API-devcontainer-json-subset-with-features). It knows no container engine
 //! (ARC-crates-with-local-api §4); `brood-core` starts the container from the model.
 
+mod brood;
 mod build;
 mod feature;
 mod host_requirements;
@@ -17,6 +18,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use brood::{AppPort, BroodCustomizations};
 pub use build::{Build, normal};
 pub use feature::{
     Feature, FeatureMetadata, FeatureRef, Lock, Version, install_order, is_digest, lock_path,
@@ -54,6 +56,7 @@ pub const SUBSET: &[&str] = &[
     "otherPortsAttributes",
     "runArgs",
     "hostRequirements",
+    "appPort",
 ];
 
 /// The properties Brood accepts and names as not acted on (§14); of `hostRequirements`, its
@@ -103,6 +106,11 @@ pub struct Definition {
     pub forward_ports: Vec<u16>,
     /// How each port is forwarded (API-forwards-held-by-daemon §1).
     pub ports_attributes: PortsAttributes,
+    /// The ports of `appPort`, forwarded as `forwardPorts` (API-host-browser-opened-for-ports §3).
+    pub app_ports: Vec<AppPort>,
+    /// What `customizations.brood` asks: the host's ports and display
+    /// (SEC-host-ports-reachable-from-workspace §3, SEC-host-display-for-workspace §1).
+    pub brood: BroodCustomizations,
     /// The CPUs and memory `hostRequirements` asks of the host
     /// (API-resource-limits-and-host-requirements).
     pub host_requirements: HostRequirements,
@@ -417,6 +425,8 @@ pub fn resolve_from(
         }
     }
     let ports_attributes = PortsAttributes::parse(&object)?;
+    let app_ports = brood::app_ports(object.get("appPort"))?;
+    let brood = brood::customizations(&object)?;
     let lifecycle = Lifecycle {
         initialize: lifecycle::parse("initializeCommand", object.get("initializeCommand"), &sub)?,
         on_create: lifecycle::parse("onCreateCommand", object.get("onCreateCommand"), &sub)?,
@@ -447,6 +457,8 @@ pub fn resolve_from(
         lifecycle,
         forward_ports,
         ports_attributes,
+        app_ports,
+        brood,
         host_requirements,
         not_acted_on: NOT_ACTED_ON
             .iter()

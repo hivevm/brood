@@ -775,14 +775,27 @@ pub struct Holder<B> {
     backend: B,
     server_dir: std::path::PathBuf,
     forwards: std::sync::Mutex<Forwards>,
+    /// Opens the host's browser where a port's attributes ask (API-host-browser-opened-for-ports
+    /// §2).
+    opener: brood_core::opener::Opener,
 }
 
 impl<B: Backend + 'static> Holder<B> {
     pub fn new(backend: B, server_dir: std::path::PathBuf) -> Arc<Self> {
+        Self::with_opener(backend, server_dir, brood_core::opener::host())
+    }
+
+    /// `new`, opening the browser through `opener`.
+    pub fn with_opener(
+        backend: B,
+        server_dir: std::path::PathBuf,
+        opener: brood_core::opener::Opener,
+    ) -> Arc<Self> {
         Arc::new(Self {
             backend,
             server_dir,
             forwards: Default::default(),
+            opener,
         })
     }
 
@@ -879,7 +892,27 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     };
     record(Vec::new());
     let attributes = info.ports_attributes.clone();
+    let app_ports = workspace::app_ports_of(&info.labels);
+    // The ports `appPort` names are forwarded as `forwardPorts` are, a pair at its host port
+    // (API-host-browser-opened-for-ports §3).
+    let mut named = info.forward_ports.clone();
+    for pair in &app_ports {
+        if !named.contains(&pair.container) {
+            named.push(pair.container);
+        }
+    }
+    // The ports whose browser opened while this container runs (API-host-browser-opened-for-ports
+    // §2).
+    let mut opened = std::collections::HashSet::new();
+    let open_attributes = attributes.clone();
     let report = |notice: forward::Notice| {
+        if let forward::Notice::Opened { forward, .. } = &notice
+            && let Some(url) = browser_url(&open_attributes, forward)
+            && opened.insert(forward.port)
+            && let Err(e) = (shared.opener)(&url)
+        {
+            eprintln!("brood daemon: {}: {e}", w.name);
+        }
         let mut forwards = shared.forwards.lock().unwrap();
         let views = forwards.entry(w.name.clone()).or_default();
         match notice {
@@ -902,9 +935,37 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
         }
     };
     let host_network = info.host_network;
-    let rule = move |port| found_rule(&attributes, host_network, port);
-    let _ = forward::hold(&connection, &info.forward_ports, rule, POLL * 2, report).await;
+    let rule = move |port| {
+        let mut rule = found_rule(&attributes, host_network, port);
+        if let Some(pair) = app_ports.iter().find(|p| p.container == port) {
+            rule.host_port = Some(pair.host);
+            rule.require_local_port = true;
+        }
+        rule
+    };
+    let _ = forward::hold(&connection, &named, rule, POLL * 2, report).await;
     shared.forwards.lock().unwrap().remove(&w.name);
+}
+
+/// The address the host's browser opens for `forward`, where its attributes ask for one: a TCP
+/// port served on the host whose `onAutoForward` is `openBrowser` or `openPreview`
+/// (API-host-browser-opened-for-ports §2).
+pub fn browser_url(
+    attributes: &brood_core::PortsAttributes,
+    forward: &forward::Forward,
+) -> Option<String> {
+    use brood_core::OnAutoForward;
+    let host_port = forward.host_port?;
+    let asks = matches!(
+        attributes.of(forward.port).on_auto_forward,
+        OnAutoForward::OpenBrowser | OnAutoForward::OpenPreview
+    );
+    let scheme = match forward.protocol.as_deref() {
+        Some("udp") => return None,
+        Some("https") => "https",
+        _ => "http",
+    };
+    asks.then(|| format!("{scheme}://localhost:{host_port}"))
 }
 
 /// The rule a holder forwards `port` of a Workspace by. Under the host's own network no found port
@@ -936,6 +997,7 @@ pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
         },
         require_local_port: attributes.require_local_port,
         protocol: attributes.protocol.map(|p| p.name().to_string()),
+        host_port: None,
     }
 }
 
