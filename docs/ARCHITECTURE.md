@@ -416,10 +416,16 @@ where any runs. `workspace::remove` of `brood-core` then removes the container t
 Backend, which keeps the volume `dc-projects` and the derived images, and clears the file of the
 current Workspace where it names this one. The API's `DELETE` does the same with `force`.
 
+Every command that acts in a Workspace's container finds it through `workspace::resolve` of
+`brood-core`, directly, through `session::connect`, or through `target` of `brood-cli`. Given an
+argument, it takes the container of the Workspace of that name, otherwise the argument as a
+container's name or id. Given none, it takes the current Workspace's
+([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+`brood stats` alone, given none, shows every running Workspace.
+
 `brood forward [<name>]`
-([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) takes the argument as a
-Workspace's name first, otherwise as its container's name or id; without an argument, it takes
-the current Workspace's. It refuses a container that is no Workspace, or one that is stopped,
+([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) takes its argument so. It
+refuses a container that is no Workspace, or one that is stopped,
 starts the daemon, and prints the daemon's forwards of the Workspace. It holds none itself. The
 daemon alone runs the holder, for each running Workspace; a tunnel that fails to open is tried
 again:

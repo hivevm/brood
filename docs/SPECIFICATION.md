@@ -127,9 +127,9 @@ from the threats below.
   CI on Linux.
 - **Q-3** — Robustness of the Exec Tunnel: one tunnel carries 1,000 sequential calls and a
   10-minute idle period without an error or a reconnect. Measured by an integration test.
-- **Q-4** — Portability: the same `brood` works with Docker and Podman on Linux and macOS hosts,
-  against Linux containers on x86_64 and aarch64. Measured by the CI matrix and, where CI cannot
-  reach, a checklist in the pull request.
+- **Q-4** — Portability: the same `brood` works with Docker, rootful and rootless Podman, and
+  Kiri on Linux hosts on x86_64, against Linux containers on x86_64. Measured by the CI matrix.
+  The Brood Server is also built for aarch64 containers, which no test measures.
 - **Q-5** — Simplicity of the container side: the Brood Server is one static binary with no
   runtime dependency in the container and no network port. It listens only on one Unix socket, in
   a directory that only its user enters. Measured by a test that runs it in a `scratch`-based

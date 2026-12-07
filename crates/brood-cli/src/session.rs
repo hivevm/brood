@@ -117,8 +117,8 @@ fn report(left: Left, id: u64, fresh: bool, notes: &mut impl std::io::Write) {
     };
 }
 
-/// The container `given` names, or the current Workspace's, and a connection to its Brood
-/// Server.
+/// The container `given` names, a Workspace's name first (`workspace::resolve`), or the current
+/// Workspace's, and a connection to its Brood Server.
 pub(crate) async fn connect(given: Option<&str>) -> Result<(String, Connection)> {
     let backend = DockerBackend::connect()?;
     let container = workspace::resolve(&backend, given, &workspace::current_file()?).await?;
