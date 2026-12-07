@@ -435,8 +435,8 @@ listen on, within a second or two.
 - A host port that is taken falls back to the next free one, unless `requireLocalPort` is set.
 - `portsAttributes` gives a port a `label` and a `protocol`. `onAutoForward: ignore` keeps it
   closed, and `silent` serves it unannounced. `openBrowser` and `openPreview` open
-  `http://localhost:<port>` in the host's browser once the port is served, once per start of the
-  container. The browser is the one `BROWSER` names, else `xdg-open`, or `open` on macOS
+  `http://localhost:<port>` in the host's browser once the port is served, once per port while
+  the container runs. The browser is the one `BROWSER` names, else `xdg-open`, or `open` on macOS
   ([API-host-browser-opened-for-ports](adr/API-host-browser-opened-for-ports.md)).
 - `appPort` is forwarded as `forwardPorts` is. A pair `"<host>:<container>"` serves the port in
   the container at that host port, or not at all.

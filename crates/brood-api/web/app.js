@@ -406,13 +406,13 @@ setInterval(() => {
   if (selected && current() === "sessions" && !document.hidden) loadSessions();
 }, 3000);
 
-// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-// the error that keeps it closed (API-forwards-held-by-daemon §11).
 // The address of a forward on the host, as the browser there opens it.
 function forwardUrl(f) {
   return `${f.protocol === "https" ? "https" : "http"}://localhost:${f.host_port}`;
 }
 
+// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
+// the error that keeps it closed (API-forwards-held-by-daemon §11).
 function forwardText(f) {
   // A port of the host the Workspace reaches (SEC-host-ports-reachable-from-workspace §5).
   if (f.toHost) {

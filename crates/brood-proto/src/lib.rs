@@ -2,7 +2,7 @@
 
 /// The version of the protocol. The Handshake compares it, and a change that breaks a call an
 /// older peer makes raises it (API-server-relay-and-stop-byte §10).
-pub const PROTOCOL_VERSION: u32 = 7;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// The message of the FAILED_PRECONDITION with which the server refuses a reattach that
 /// `reclaim`s, where a client of another identity writes (API-sessions-resume-where-stopped §9).

@@ -454,7 +454,16 @@ async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_clos
     // A second listener on the same port in the container fails at once, by name.
     let taken = brood_client::forward::reach_host(&connection, inside, || {}, |_| {}).await;
     assert!(taken.unwrap_err().contains(&inside.to_string()));
+    // The end of the call closes the listener in the container: its port is free again.
     held.abort();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::net::TcpListener::bind(("127.0.0.1", inside)).is_err() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the listener stayed open"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 
     // A host that refuses: the connection in the container closes without a byte.
     let refused = listen_free().await;

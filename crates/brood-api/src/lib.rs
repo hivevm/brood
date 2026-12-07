@@ -794,6 +794,9 @@ pub struct Holder<B> {
     /// Opens the host's browser where a port's attributes ask (API-host-browser-opened-for-ports
     /// §2).
     opener: brood_core::opener::Opener,
+    /// The ports whose browser opened, by container: once per port while the container runs,
+    /// across the tunnels the holder opens to it.
+    opened: std::sync::Mutex<std::collections::HashSet<(String, u16)>>,
 }
 
 impl<B: Backend + 'static> Holder<B> {
@@ -812,6 +815,7 @@ impl<B: Backend + 'static> Holder<B> {
             server_dir,
             forwards: Default::default(),
             opener,
+            opened: Default::default(),
         })
     }
 
@@ -878,6 +882,17 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             .unwrap()
             .insert(w.name.clone(), views);
     };
+    let app_ports = workspace::app_ports_of(&info.labels);
+    // The ports `appPort` names are forwarded as `forwardPorts` are, a pair at its host port
+    // (API-host-browser-opened-for-ports §3).
+    let mut named = info.forward_ports.clone();
+    for pair in &app_ports {
+        if !named.contains(&pair.container) {
+            named.push(pair.container);
+        }
+    }
+    // The host's ports the Workspace reaches (SEC-host-ports-reachable-from-workspace §3).
+    let reached = workspace::host_ports_of(&info.labels);
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
     let connection = loop {
@@ -890,7 +905,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             Ok(connection) => break connection,
             Err(e) => {
                 record(
-                    info.forward_ports
+                    named
                         .iter()
                         .map(|port| ForwardView {
                             port: *port,
@@ -909,23 +924,16 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     };
     record(Vec::new());
     let attributes = info.ports_attributes.clone();
-    let app_ports = workspace::app_ports_of(&info.labels);
-    // The ports `appPort` names are forwarded as `forwardPorts` are, a pair at its host port
-    // (API-host-browser-opened-for-ports §3).
-    let mut named = info.forward_ports.clone();
-    for pair in &app_ports {
-        if !named.contains(&pair.container) {
-            named.push(pair.container);
-        }
-    }
-    // The ports whose browser opened while this container runs (API-host-browser-opened-for-ports
-    // §2).
-    let mut opened = std::collections::HashSet::new();
     let open_attributes = attributes.clone();
     let report = |notice: forward::Notice| {
+        // Once per port while the container runs (API-host-browser-opened-for-ports §2).
         if let forward::Notice::Opened { forward, .. } = &notice
             && let Some(url) = browser_url(&open_attributes, forward)
-            && opened.insert(forward.port)
+            && shared
+                .opened
+                .lock()
+                .unwrap()
+                .insert((w.container.clone(), forward.port))
             && let Err(e) = (shared.opener)(&url)
         {
             eprintln!("brood daemon: {}: {e}", w.name);
@@ -941,34 +949,47 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
                         describe(&forward.clone().into())
                     );
                 }
-                views.retain(|v| v.port != forward.port || v.protocol != forward.protocol);
+                views.retain(|v| {
+                    v.to_host || v.port != forward.port || v.protocol != forward.protocol
+                });
                 views.push(forward.into());
                 views.sort_by_key(|v| v.port);
             }
-            forward::Notice::Closed { port, udp } => {
-                views.retain(|v| v.port != port || (v.protocol.as_deref() == Some("udp")) != udp)
-            }
+            forward::Notice::Closed { port, udp } => views.retain(|v| {
+                v.to_host || v.port != port || (v.protocol.as_deref() == Some("udp")) != udp
+            }),
             forward::Notice::Failed(e) => eprintln!("brood daemon: {}: {e}", w.name),
         }
     };
     let host_network = info.host_network;
+    let ignored = reached.clone();
     let rule = move |port| {
         let mut rule = found_rule(&attributes, host_network, port);
-        if let Some(pair) = app_ports.iter().find(|p| p.container == port) {
+        // A pair serves at its host port, or not at all; a port alone as `forwardPorts` does.
+        if let Some(pair) = app_ports.iter().find(|p| p.container == port)
+            && pair.host != pair.container
+        {
             rule.host_port = Some(pair.host);
             rule.require_local_port = true;
+        }
+        // A port the Workspace reaches on the host is the Brood Server's own listener there,
+        // which no forward serves back (SEC-host-ports-reachable-from-workspace §1).
+        if ignored.contains(&port) {
+            rule.auto = forward::Auto::Ignore;
         }
         rule
     };
     // The host's ports the Workspace reaches, held beside its forwards until the tunnel ends
-    // (SEC-host-ports-reachable-from-workspace §3).
+    // (SEC-host-ports-reachable-from-workspace §3). On the host's network they are the host's
+    // already.
     let mut reaching = tokio::task::JoinSet::new();
-    for port in workspace::host_ports_of(&info.labels) {
+    for port in reached {
         reaching.spawn(reach_host(
             shared.clone(),
             connection.clone_handle(),
             w.name.clone(),
             port,
+            host_network,
         ));
     }
     let _ = forward::hold(&connection, &named, rule, POLL * 2, report).await;
@@ -977,12 +998,14 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
 }
 
 /// Holds the host's `port` that the Workspace `name` reaches, and shows it beside the forwards,
-/// with the error that keeps it closed (SEC-host-ports-reachable-from-workspace §2, §5).
+/// with the error that keeps it closed; one that fails or ends is tried again a few seconds later
+/// (SEC-host-ports-reachable-from-workspace §2, §5).
 async fn reach_host<B: Backend + 'static>(
     shared: Arc<Holder<B>>,
     connection: Connection,
     name: String,
     port: u16,
+    host_network: bool,
 ) {
     let show = |error: Option<String>| {
         let mut forwards = shared.forwards.lock().unwrap();
@@ -999,13 +1022,30 @@ async fn reach_host<B: Backend + 'static>(
         });
         views.sort_by_key(|v| v.port);
     };
-    let failed = {
-        let name = name.clone();
-        move |e: String| eprintln!("brood daemon: {name}: {e}")
-    };
-    let ended = forward::reach_host(&connection, port, || show(None), failed).await;
-    if let Err(e) = ended {
-        show(Some(e));
+    if host_network {
+        show(Some(
+            "the Workspace shares the host's network, where it reaches the host's ports already"
+                .into(),
+        ));
+        return;
+    }
+    loop {
+        let failed = {
+            let name = name.clone();
+            move |e: String| eprintln!("brood daemon: {name}: {e}")
+        };
+        let ended = forward::reach_host(&connection, port, || show(None), failed).await;
+        let error = match ended {
+            Err(e) if e.contains("unimplemented") || e.contains("Unimplemented") => {
+                format!(
+                    "{e}; the Workspace's Brood Server predates it, `brood restart-server` starts the new one"
+                )
+            }
+            Err(e) => e,
+            Ok(()) => "the tunnel ended".into(),
+        };
+        show(Some(error));
+        tokio::time::sleep(POLL * 5).await;
     }
 }
 

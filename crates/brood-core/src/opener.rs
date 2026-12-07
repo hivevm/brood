@@ -8,7 +8,26 @@ pub type Opener = std::sync::Arc<dyn Fn(&str) -> Result<(), String> + Send + Syn
 /// The opener of the host: the program `BROWSER` names, else `xdg-open` on Linux and `open` on
 /// macOS, started detached with its output dropped.
 pub fn host() -> Opener {
-    std::sync::Arc::new(|url| open_with(&program(std::env::var("BROWSER").ok()), url))
+    std::sync::Arc::new(|url| {
+        checked(url)?;
+        open_with(&program(std::env::var("BROWSER").ok()), url)
+    })
+}
+
+/// Refuses any URL but one of `http` or `https`: a URL may come from a repository's files or from
+/// what a program in the Workspace prints, and the host's opener reads other schemes and flags
+/// (API-host-browser-opened-for-ports §1).
+pub fn checked(url: &str) -> Result<(), String> {
+    let lower = url.to_ascii_lowercase();
+    let web = (lower.starts_with("http://") || lower.starts_with("https://"))
+        && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    if web {
+        Ok(())
+    } else {
+        Err(format!(
+            "'{url}' is no http or https URL, so brood does not open it"
+        ))
+    }
 }
 
 /// The program that opens a URL, from `BROWSER` where it is set.
@@ -61,6 +80,21 @@ fn open_with(program: &str, url: &str) -> Result<(), String> {
 mod tests {
     //! Verifies: API-host-browser-opened-for-ports
     use super::*;
+
+    #[test]
+    fn only_a_web_url_is_opened() {
+        assert!(checked("http://localhost:5173").is_ok());
+        assert!(checked("HTTPS://example.org/a?b=c").is_ok());
+        for bad in [
+            "file:///etc/passwd",
+            "--new-window=x",
+            "vscode://x",
+            "http://a b",
+            "javascript:alert(1)",
+        ] {
+            assert!(checked(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn browser_names_the_program_and_its_first_entry_counts() {

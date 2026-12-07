@@ -1819,6 +1819,10 @@ async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_p
                 (inside, inside),
                 attributes(brood_core::OnAutoForward::OpenPreview),
             ),
+            (
+                (notify, notify),
+                attributes(brood_core::OnAutoForward::Notify),
+            ),
         ],
         other: Some(attributes(brood_core::OnAutoForward::Ignore)),
     });
@@ -2041,4 +2045,44 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
     assert_eq!(status, 400);
     assert!(String::from_utf8_lossy(&body).contains("${file}"));
     let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_the_forwards() {
+    //! Verifies: SEC-host-ports-reachable-from-workspace
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    let port = free_port();
+    fake.labels
+        .lock()
+        .unwrap()
+        .insert("brood.host-ports".into(), port.to_string());
+    let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
+    std::fs::write(
+        dir.join("x86_64-unknown-linux-musl/brood-server"),
+        b"binary",
+    )
+    .unwrap();
+    let holder = brood_api::Holder::with_opener(fake.clone(), dir, Arc::new(|_| Ok(())));
+    tokio::spawn(Arc::clone(&holder).hold());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let views = holder
+            .forwards_now()
+            .get("alpha")
+            .cloned()
+            .unwrap_or_default();
+        if let Some(view) = views.iter().find(|v| v.to_host) {
+            assert_eq!((view.port, view.host_port), (port, Some(port)), "{views:?}");
+            // The server's own listener is no found port served back to the host.
+            assert!(
+                !views.iter().any(|v| !v.to_host && v.port == port),
+                "{views:?}"
+            );
+            assert!(brood_api::describe(view).contains("reaches the host's"));
+            break;
+        }
+        assert!(Instant::now() < deadline, "no host port held: {views:?}");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }

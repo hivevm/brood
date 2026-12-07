@@ -80,6 +80,12 @@ pub(crate) fn app_ports(value: Option<&Value>) -> Result<Vec<AppPort>, Definitio
                 format!("names port {} of the container twice", read.container),
             ));
         }
+        if ports.iter().any(|p| p.host == read.host) {
+            return Err(invalid(
+                "appPort",
+                format!("names host port {} twice", read.host),
+            ));
+        }
         ports.push(read);
     }
     Ok(ports)
@@ -158,7 +164,13 @@ mod tests {
             app_ports(Some(&json!([3000, "4000", "9000:90"]))).unwrap(),
             [pair(3000, 3000), pair(4000, 4000), pair(9000, 90)]
         );
-        for bad in [json!(0), json!("x:1"), json!(true), json!([3000, "5:3000"])] {
+        for bad in [
+            json!(0),
+            json!("x:1"),
+            json!(true),
+            json!([3000, "5:3000"]),
+            json!(["8080:80", "8080:81"]),
+        ] {
             let error = app_ports(Some(&bad)).unwrap_err().to_string();
             assert!(error.starts_with("appPort:"), "{error}");
         }

@@ -645,9 +645,18 @@ async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
                 .map_err(|e| format!("host port {port}: {e}"))
         });
     }
+    // The first host port that cannot be reached ends the command with its error.
+    let failed = async {
+        while let Some(ended) = reaching.join_next().await {
+            if let Ok(Err(e)) = ended {
+                return e;
+            }
+        }
+        std::future::pending().await
+    };
     tokio::select! {
         shown = show_forwards(&backend, &workspace.name, &info.ports_attributes) => shown,
-        Some(Ok(Err(e))) = reaching.join_next() => Err(e.into()),
+        e = failed => Err(e.into()),
         _ = tokio::signal::ctrl_c() => Ok(()),
     }
 }

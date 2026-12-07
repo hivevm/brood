@@ -543,8 +543,6 @@ fn check_env_names(d: &Definition) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// The container a planned Workspace is created from: its Definition's image, mounts, user, and
-/// environment, with the labels that record it.
 /// The ports of the host's loopback the Workspace of `plan` reaches: its Definition's
 /// `hostPorts`, for a Git URL's only where the user allowed them
 /// (SEC-host-ports-reachable-from-workspace §4).
@@ -598,6 +596,8 @@ fn host_display(name: &str) -> Result<crate::display::Display, CoreError> {
     crate::display::of_host(name, &host).map_err(refuse)
 }
 
+/// The container a planned Workspace is created from: its Definition's image, mounts, user, and
+/// environment, with the labels that record it.
 pub fn spec(plan: &Plan) -> ContainerSpec {
     let d = &plan.definition;
     let mut metadata = serde_json::Map::new();
@@ -740,19 +740,27 @@ pub async fn up_with<B: Backend>(
                 .into(),
         ));
     }
-    if wants_display(&plan)
-        && let Step::Start(container) | Step::Running(container) = &decision.step
-        && !backend
-            .inspect(container)
-            .await?
-            .labels
-            .contains_key(crate::display::DISPLAY_LABEL)
+    // A container keeps what it was created with: the display and the host's ports it reaches
+    // are named where the start asks for others (SEC-host-display-for-workspace §5,
+    // SEC-host-ports-reachable-from-workspace §4).
+    if let Step::Start(container) | Step::Running(container) = &decision.step
+        && (wants_display(&plan) || !host_ports(&plan).is_empty())
     {
-        progress(Phase::NotApplied(format!(
-            "the display, which a container gets only when it is created; `brood rm {}` and \
-             `brood up --display` create it anew",
-            plan.name
-        )));
+        let labels = backend.inspect(container).await?.labels;
+        if wants_display(&plan) && !labels.contains_key(crate::display::DISPLAY_LABEL) {
+            progress(Phase::NotApplied(format!(
+                "the display, which a container gets only when it is created; `brood rm {}` and \
+                 `brood up --display` create it anew",
+                plan.name
+            )));
+        }
+        if host_ports_of(&labels) != host_ports(&plan) {
+            progress(Phase::NotApplied(format!(
+                "customizations.brood.hostPorts, which a container gets only when it is created; \
+                 `brood rm {}` and `brood up` create it anew",
+                plan.name
+            )));
+        }
     }
     for note in display.iter().flat_map(|d| d.notes.iter()) {
         progress(Phase::NotApplied(note.clone()));

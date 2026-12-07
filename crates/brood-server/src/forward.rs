@@ -125,11 +125,27 @@ fn join(socket: TcpStream) -> Result<(ConnectStream, Feed), Status> {
     ))
 }
 
-/// The connections `Listen` accepted that no `Accept` took yet, by their id.
+/// The connections `Listen` accepted that no `Accept` took yet, by their id, each with the
+/// `Listen` call it belongs to; and the ports those calls listen on.
 #[derive(Default)]
 pub struct Pending {
     next: std::sync::atomic::AtomicU64,
-    sockets: std::sync::Mutex<std::collections::HashMap<u64, TcpStream>>,
+    sockets: std::sync::Mutex<std::collections::HashMap<u64, (u64, TcpStream)>>,
+    listening: std::sync::Mutex<std::collections::HashMap<u16, usize>>,
+}
+
+impl Pending {
+    /// Whether a `Listen` call listens on `port`: `WatchPorts` passes it by, so that no holder
+    /// forwards the server's own listener back to the host (SEC-host-ports-reachable-from-workspace
+    /// §1).
+    pub(crate) fn listens(&self, port: u16) -> bool {
+        self.listening.lock().unwrap().contains_key(&port)
+    }
+
+    /// Records that a `Listen` call listens on `port`.
+    pub(crate) fn listen_on(&self, port: u16) {
+        *self.listening.lock().unwrap().entry(port).or_default() += 1;
+    }
 }
 
 /// The stream of the connections a `Listen` accepts, as the generated service returns it.
@@ -151,12 +167,23 @@ pub(crate) async fn listen_call(
             Status::already_exists(format!("port {port} in the Workspace cannot listen: {e}"))
         })?;
     // `::1` too, where the container has it, since `localhost` is `::1` first for some clients.
-    let v6 = tokio::net::TcpListener::bind((Ipv6Addr::LOCALHOST, port))
-        .await
-        .ok();
+    // A container without `::1` listens on `127.0.0.1` alone; a `::1` taken by another process
+    // fails the call, since a client that tries `::1` first would reach that process.
+    let v6 = match tokio::net::TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await {
+        Ok(listener) => Some(listener),
+        Err(e) if e.kind() == ErrorKind::AddrInUse => {
+            return Err(Status::already_exists(format!(
+                "port {port} in the Workspace cannot listen on ::1: {e}"
+            )));
+        }
+        Err(_) => None,
+    };
     let (output, stream) = mpsc::channel(16);
+    let call = pending
+        .next
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    pending.listen_on(port);
     tokio::spawn(async move {
-        let mut taken = Vec::new();
         let accept_v6 = async |listener: &Option<tokio::net::TcpListener>| match listener {
             Some(listener) => listener.accept().await,
             None => std::future::pending().await,
@@ -167,7 +194,11 @@ pub(crate) async fn listen_call(
                 accepted = accept_v6(&v6) => accepted,
                 () = output.closed() => break,
             };
-            let Ok((socket, _)) = accepted else { continue };
+            let Ok((socket, _)) = accepted else {
+                // Out of descriptors, for one: the next accept waits a moment.
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            };
             let Ok(socket) = socket.into_std().and_then(|s| {
                 s.set_nonblocking(false)?;
                 Ok(s)
@@ -177,8 +208,7 @@ pub(crate) async fn listen_call(
             let id = pending
                 .next
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            pending.sockets.lock().unwrap().insert(id, socket);
-            taken.push(id);
+            pending.sockets.lock().unwrap().insert(id, (call, socket));
             if output
                 .send(Ok(ListenEvent { connection: id }))
                 .await
@@ -189,10 +219,22 @@ pub(crate) async fn listen_call(
         }
         // The call ended: the listeners close as they drop, and so do the connections nobody
         // took.
-        let mut sockets = pending.sockets.lock().unwrap();
-        for id in taken {
-            if let Some(socket) = sockets.remove(&id) {
-                let _ = socket.shutdown(Shutdown::Both);
+        pending
+            .sockets
+            .lock()
+            .unwrap()
+            .retain(|_, (owner, socket)| {
+                let mine = *owner == call;
+                if mine {
+                    let _ = socket.shutdown(Shutdown::Both);
+                }
+                !mine
+            });
+        let mut listening = pending.listening.lock().unwrap();
+        if let Some(count) = listening.get_mut(&port) {
+            *count -= 1;
+            if *count == 0 {
+                listening.remove(&port);
             }
         }
     });
@@ -216,7 +258,7 @@ pub(crate) async fn accept_call(
             ));
         }
     };
-    let socket = pending
+    let (_, socket) = pending
         .sockets
         .lock()
         .unwrap()

@@ -226,7 +226,11 @@ impl Brood for BroodService {
         &self,
         _request: Request<WatchPortsRequest>,
     ) -> Result<Response<Self::WatchPortsStream>, Status> {
-        Ok(Response::new(ports::watch(ports::PROC_NET, ports::EVERY)))
+        Ok(Response::new(ports::watch(
+            ports::PROC_NET,
+            ports::EVERY,
+            Some(std::sync::Arc::clone(&self.pending)),
+        )))
     }
 }
 

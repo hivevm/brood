@@ -60,7 +60,8 @@ service Brood {
   // and then closes the connections nobody took. A port taken in the container fails the call.
   rpc Listen(ListenRequest) returns (stream ListenEvent);
   // Joins the connection a `Listen` accepted to this call, as `Connect` joins one it makes: the
-  // client sends `connection` first and once, then the bytes of the host's end.
+  // client sends `connection` first, then the bytes of the host's end. A second `connection`
+  // ends the joined connection both ways, as the client does where the host refused it.
   rpc Accept(stream AcceptInput) returns (stream ConnectOutput);
 }
 
