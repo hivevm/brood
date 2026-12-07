@@ -1,6 +1,6 @@
 # ARC-host-ids-gated-per-engine: The remote user takes the host user's IDs under a rootful engine and under rootless Podman, and a required check measures each engine
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, the jobs `integration`, `podman`, and `kiri` of `.github/workflows/checks.yml`, every command that creates a Workspace from a host folder

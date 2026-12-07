@@ -134,7 +134,7 @@ pub struct Plan {
     /// volume.
     pub host_folder: Option<PathBuf>,
     /// The host user's IDs, which the remote user takes where the source is bound from a host
-    /// folder (ARC-host-ids-under-every-engine §1); `None` off Linux and for root.
+    /// folder (ARC-host-ids-gated-per-engine §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
 }
 
@@ -871,7 +871,7 @@ pub async fn up_with<B: Backend>(
             // The image with the Definition's Features installed, built where the engine lacks
             // it (ARC-features-fetched-and-committed).
             // A bind of a host folder under a rootful engine, or under one that keeps the host
-            // user's ID in the container (ARC-host-ids-under-every-engine §1).
+            // user's ID in the container (ARC-host-ids-gated-per-engine §1).
             let bound = plan.definition.workspace_mount.kind == crate::MountKind::Bind;
             let keep_id = bound && plan.host_ids.is_some() && backend.keep_id().await?;
             let ids = match plan.host_ids {
@@ -890,7 +890,7 @@ pub async fn up_with<B: Backend>(
             let mut container_spec = spec(&plan);
             container_spec.image = derived.image;
             // The host user is the remote user's UID in the container, where it took the IDs
-            // (ARC-host-ids-under-every-engine §2).
+            // (ARC-host-ids-gated-per-engine §2).
             if keep_id && derived.ids.is_some() {
                 container_spec.userns = Some("keep-id".into());
             }
@@ -2026,7 +2026,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_a_bind_under_a_rootful_engine_or_rootless_podman_takes_the_host_ids() {
-        // Verifies: ARC-host-ids-under-every-engine
+        // Verifies: ARC-host-ids-gated-per-engine
         let ids = Some(crate::ids::HostIds {
             uid: 1001,
             gid: 1001,
@@ -2066,7 +2066,7 @@ mod tests {
         assert_eq!(image_of(&rootless), "debian");
 
         // Rootless Podman keeps the host user's ID: the remote user takes it, and the container
-        // runs in the user namespace `keep-id` (ARC-host-ids-under-every-engine).
+        // runs in the user namespace `keep-id` (ARC-host-ids-gated-per-engine).
         let podman = FakeBackend {
             rootless: true,
             keep_id: true,

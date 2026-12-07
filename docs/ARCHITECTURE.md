@@ -322,7 +322,7 @@ The files and processes services ride the same tunnel (G-7):
    host folder on Linux, under a rootful engine or rootless Podman, the remote user first takes
    the host user's IDs there, by the script of the module `ids`; under rootless Podman the
    Workspace then runs in the user namespace `keep-id`
-   ([ARC-host-ids-under-every-engine](adr/ARC-host-ids-under-every-engine.md)). Before it
+   ([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)). Before it
    creates or starts the container, it runs `initializeCommand` on the host, for a Git URL only on
    request ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). It
    creates a container with
