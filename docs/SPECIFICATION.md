@@ -108,6 +108,9 @@ Only a normalization renumbers them
 22. **G-22** — When Brood places or starts the Brood Server of a version, the system shall remove
     the folders of other builds under `/opt/brood/` that no running Brood Server uses and that
     arrived more than ten minutes before.
+23. **G-23** — When a `devcontainer.json` builds its image from a Dockerfile, or names run
+    arguments an accepted ADR lists, `brood up` shall build the image, start later Workspaces from
+    it while what it is built from is unchanged, and start the container with those arguments.
 
 ## Quality Goals
 
