@@ -11,7 +11,7 @@
 [API-ports-forwarded-through-tunnel](API-ports-forwarded-through-tunnel.md) serves the
 `forwardPorts` of a Workspace on the host's `127.0.0.1`, one TCP port to the same port, and
 carries each connection through the Exec Tunnel as a call `Connect`. It left out three things,
-which the maintainer asked for on 2026-12-06 (G-20):
+which the maintainer asked for on 2026-12-06 (G-18):
 
 - ports a process opens while the Workspace runs, as VS Code forwards them;
 - `portsAttributes` and `otherPortsAttributes`;
@@ -19,7 +19,7 @@ which the maintainer asked for on 2026-12-06 (G-20):
 
 The holder of the forwards, `brood forward` or `brood serve`, ends with `brood`; the maintainer
 chose a `brood daemon` on the host to hold them on
-([ARC-host-daemon-holds-forwards](ARC-host-daemon-holds-forwards.md), G-21).
+([ARC-host-daemon-holds-forwards](ARC-host-daemon-holds-forwards.md), G-19).
 
 ## Decision
 

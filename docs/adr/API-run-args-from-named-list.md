@@ -19,7 +19,7 @@ maintainer use it, with five flags:
 A seventh project mounts a tmpfs with the option `tmpfs-mode` in `mounts`. Brood refuses
 `runArgs` today, as every property outside the subset of
 [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md),
-and refuses a mount option it does not read (G-13).
+and refuses a mount option it does not read (G-11).
 
 `docker run` has more than a hundred flags. Some open the host to the Workspace:
 `--privileged`, `--volume /var/run/docker.sock:…`, `--pid=host`. Brood keeps the engine's socket

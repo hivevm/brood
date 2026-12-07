@@ -9,7 +9,7 @@
 
 [API-server-outlives-its-tunnel](API-server-outlives-its-tunnel.md) keeps the Brood Server
 running when its client goes. That alone keeps nothing: today a terminal or a process belongs to
-the call that started it, and the server sends `SIGHUP` when the call drops. G-14 and G-15 ask
+the call that started it, and the server sends `SIGHUP` when the call drops. G-12 and G-13 ask
 that every terminal, Claude Code session, and process survive, and that a later client attach
 to it again without losing anything.
 

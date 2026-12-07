@@ -181,7 +181,7 @@ mod tests {
         assert_eq!(vars(None).substitute("a ${b").unwrap(), "a ${b");
     }
 
-    // Verifies: API-container-env-in-remote-env
+    // Verifies: API-container-env-in-remote-env G-24
     #[test]
     fn container_env_stays_in_remote_env_and_is_refused_elsewhere() {
         let v = vars(Some("/w"));
@@ -203,7 +203,7 @@ mod tests {
         assert!(v.substitute("${containerEnv}").is_err());
     }
 
-    // Verifies: API-container-env-in-remote-env
+    // Verifies: API-container-env-in-remote-env G-24
     #[test]
     fn a_container_env_variable_a_local_env_value_holds_is_read_too() {
         let host = |name: &str| (name == "FOO").then(|| "${containerEnv:A}".to_string());
@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(container_substitute(&kept, &container), "a");
     }
 
-    // Verifies: API-container-env-in-remote-env
+    // Verifies: API-container-env-in-remote-env G-24
     #[test]
     fn container_env_takes_the_value_then_the_default_then_nothing() {
         let env = |name: &str| (name == "PATH").then(|| "/usr/bin".to_string());

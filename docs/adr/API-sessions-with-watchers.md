@@ -10,7 +10,7 @@
 
 [API-sessions-outlive-their-client](API-sessions-outlive-their-client.md) holds each terminal and
 process as a Session that one client at a time attaches to. It left four things out, which the
-maintainer asked for on 2026-12-06 (G-17, G-18, G-19):
+maintainer asked for on 2026-12-06 (G-15, G-16, G-17):
 
 - **Watchers.** Several clients see one Session. The maintainer chose one client that writes and
   any number that watch. An attach that writes still takes the Session over from the client that

@@ -44,11 +44,11 @@ without changing how a team works.
 ## Strategy
 
 Brood reads `devcontainer.json` itself and starts the container through the Docker API, without
-Node.js and without another implementation of the Dev Container specification. It interprets a small
-subset first, accepts by name the few properties an ADR lists as not acted on, and refuses the rest
-by name; the subset grows with need. It places a small Brood Server into each Workspace and
-drives it over gRPC through an Exec Tunnel. The tunnel is proven first. Terminal, files,
-processes, agents, and the UI then grow on it, one tracer-bullet slice at a time.
+Node.js and without another implementation of the Dev Container specification. It interprets a
+subset, accepts by name the few properties an ADR lists as not acted on, and refuses the rest by
+name; the subset grows with need. It places a small Brood Server into each Workspace and drives it
+over gRPC through an Exec Tunnel. Terminal, files, processes, agents, forwards, and the UI run over
+that tunnel, and each new capability grows on it as one tracer-bullet slice.
 
 ## Goals / Success Criteria
 
@@ -76,41 +76,68 @@ Only a normalization renumbers them
    or stop a process, the server shall do so in its Workspace and report the result.
 8. **G-8** — When a user starts Claude Code in a Workspace, the system shall run it interactively
    in a terminal or headless with a prompt, and report the headless result.
-11. **G-11** — When the source is a Dev Container without NUC, the system shall provide G-1 to G-8
-    all the same.
-12. **G-12** — When a user opens the UI, it shall show every Workspace and let the user switch
+9. **G-9** — When the source is a Dev Container without NUC, the system shall provide G-1 to G-8
+   all the same.
+10. **G-10** — When a user opens the UI, it shall show every Workspace and let the user switch
     between them and drive each as the CLI does.
-13. **G-13** — When a `devcontainer.json` uses a property Brood does not interpret, `brood up`
+11. **G-11** — When a `devcontainer.json` uses a property Brood does not interpret, `brood up`
     shall refuse to start it and name each such property. A property an accepted ADR lists as
     accepted and not acted on shall start, and `brood up` shall name it.
-14. **G-14** — When a client detaches from a Session, or its Exec Tunnel ends, the system shall
+12. **G-12** — When a client detaches from a Session, or its Exec Tunnel ends, the system shall
     keep the Session's terminal or process running in its Workspace and send it no signal.
-15. **G-15** — When a user runs `brood sessions`, the system shall list each Session of the current
+13. **G-13** — When a user runs `brood sessions`, the system shall list each Session of the current
     Workspace with its id, command, and state. When the user attaches to one, by `brood attach` or
     in the UI, the system shall send its output since the last attach, up to the bound an ADR
     sets, and let the user drive it as before.
-16. **G-16** — When a user runs `brood rm <name>` or removes a Workspace in the UI, the system shall
+14. **G-14** — When a user runs `brood rm <name>` or removes a Workspace in the UI, the system shall
     remove its container with every Session and keep its clone. Where Sessions run, it shall ask
     first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
-17. **G-17** — When a user runs `brood kill <id>` or ends a Session in the UI, the system shall send
+15. **G-15** — When a user runs `brood kill <id>` or ends a Session in the UI, the system shall send
     its process group a signal, `SIGTERM` unless the user names another, without attaching to it.
-18. **G-18** — When a client watches a Session, the system shall send it the Session's output as it
+16. **G-16** — When a client watches a Session, the system shall send it the Session's output as it
     comes, without its input reaching the Session and without taking the Session over from the
     client that writes.
-19. **G-19** — When the Exec Tunnel of a client attached to a Session breaks, the client shall
+17. **G-17** — When the Exec Tunnel of a client attached to a Session breaks, the client shall
     attach to the same Session again within 30 seconds, or detach with a status of its own.
-20. **G-20** — When a process in a running Workspace listens on a TCP port, or binds a UDP port
+18. **G-18** — When a process in a running Workspace listens on a TCP port, or binds a UDP port
     outside the container's ephemeral range, the system shall serve it on the host's loopback,
     under the attributes `portsAttributes` gives it, unless its `onAutoForward` is `ignore` or the
     Workspace runs on the host's network.
-21. **G-21** — When `brood` ends, the forwards of every running Workspace shall stay served by a
+19. **G-19** — When `brood` ends, the forwards of every running Workspace shall stay served by a
     `brood daemon` until the Workspace stops or the daemon is stopped.
-22. **G-22** — When Brood places or starts the Brood Server of a version, the system shall remove
+20. **G-20** — When Brood places or starts the Brood Server of a version, the system shall remove
     the folders of other builds under `/opt/brood/` that no running Brood Server uses and that
     arrived more than ten minutes before.
-23. **G-23** — When a `devcontainer.json` builds its image from a Dockerfile, or names run
+21. **G-21** — When a `devcontainer.json` builds its image from a Dockerfile, or names run
     arguments an accepted ADR lists, `brood up` shall build the image, start later Workspaces from
     it while what it is built from is unchanged, and start the container with those arguments.
+22. **G-22** — When a `devcontainer.json` names lifecycle commands, `brood up` shall run
+    `initializeCommand` on the host before the container is created or started, for a Git URL only
+    when the user allows it, `onCreateCommand` and `postCreateCommand` once per container, and
+    `postStartCommand` on each start, and report the output of each as it comes.
+23. **G-23** — When the run arguments of a `devcontainer.json` limit memory or CPUs, the system
+    shall start the container under those limits. When its `hostRequirements` ask for more CPUs
+    or memory than the engine offers, `brood up` shall name the shortfall and start the Workspace.
+24. **G-24** — When `remoteEnv` names `${containerEnv:<name>}`, the processes the Brood Server
+    starts shall see the value of that variable in the container's environment, or its default.
+25. **G-25** — When a local folder's `devcontainer.json`, or the user, names a port of the host's
+    loopback, a process in the Workspace shall reach it at the same port of the container's
+    loopback, through the Exec Tunnel.
+26. **G-26** — When the user, or a local folder's `devcontainer.json`, asks for the host's display
+    on a Linux host with Wayland or a local X11 display, a graphical program in the Workspace
+    shall show its windows there. Without that ask, the Workspace shall get no display.
+27. **G-27** — When a forwarded port's attributes ask to open a browser, or the output of a launch
+    configuration matches its `serverReadyAction`, the system shall open the URL in the host's
+    browser.
+28. **G-28** — When a user runs `brood task <label>` or `brood launch <name>`, or picks one in the
+    UI, the system shall run the Workspace's VS Code task or launch configuration in it as a
+    process Session, without a debugger.
+29. **G-29** — When a user runs `brood stats` or opens the UI, the system shall show each running
+    Workspace's use of CPU, memory, processes, and I/O, the peaks of one Workspace, and what
+    Brood's own processes use.
+30. **G-30** — When `brood serve` names a collector, it shall send its own and its Workspaces'
+    metrics, logs, and traces to it over OTLP/HTTP, and serve on without an error while the
+    collector is out of reach.
 
 ## Quality Goals
 
@@ -139,12 +166,13 @@ from the threats below.
 
 What this project explicitly does not try to do.
 
-- An editor of its own: Brood opens terminals, files, and agents, and leaves editing to the
-  editors a team already uses.
+- An editor or a debugger of its own: Brood opens terminals, files, and agents, runs tasks and
+  launch configurations without a debugger, and leaves editing and debugging to the tools a team
+  already uses.
 - Kubernetes, for now: the backend is kept open for it, and nothing is built for it yet.
 - A complete implementation of the Dev Container specification: Brood interprets the subset its
   Workspaces need, accepts by name the few an ADR lists as not acted on, and refuses every other
-  property by name (G-13).
+  property by name (G-11).
 - A container runtime or orchestrator: Brood drives the engine a host already runs.
 
 ## Constraints
@@ -176,7 +204,7 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
 - **Actors and trust boundaries:**
   - The boundary runs between the host and each Workspace. `brood` on the host holds the
     Docker API. The Brood Server in the Workspace holds nothing of the host but what the
-    Workspace mounts.
+    Workspace mounts and the ports of the host's loopback named for it.
   - A coding agent in a Workspace, or a repository cloned from a Git URL with its
     `devcontainer.json`, is not trusted with anything beyond its own Workspace.
   - One Workspace is not trusted with another's files or credentials beyond what the user
@@ -186,6 +214,9 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
   through the Exec Tunnel (Q-5).
 - The system shall never place a Brood Server binary in a Workspace that does not match the
   version of the client that placed it.
+- The system shall never run a command on the host, open a port of the host, or give the host's
+  display to a Workspace because the `devcontainer.json` of a Git URL asks for it, without the
+  user's instruction.
 - The system shall never push a branch or act on GitHub for a Workspace without the user's
   instruction.
 
@@ -203,5 +234,5 @@ maintained.
   the definitions teams use, and grows one property at a time.
 - The Docker-compatible APIs of Podman and Kiri cover the calls Brood needs: upload into a
   container, exec with attached standard streams, and container listing.
-- gRPC over the standard streams of `docker exec` carries a long-lived session reliably; the first
-  ticket exists to prove it.
+- gRPC over the standard streams of `docker exec` carries a long-lived session reliably, as Q-3
+  measures.

@@ -473,7 +473,7 @@ pub(crate) async fn image<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-images-built-from-dockerfile G-23 SEC-url-sources-read-within-clone
+    //! Verifies: ARC-images-built-from-dockerfile G-21 SEC-url-sources-read-within-clone
     use super::*;
     use crate::fake::FakeBackend;
     use crate::workspace::{Outcome, plan, up_with};

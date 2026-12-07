@@ -35,7 +35,7 @@ How a Feature is fetched and built is decided by
 [ARC-features-fetched-and-committed](ARC-features-fetched-and-committed.md).
 
 A Workspace that starts while silently ignoring part of its definition behaves unlike the same
-definition in VS Code. Its user finds out only when something is missing (G-13).
+definition in VS Code. Its user finds out only when something is missing (G-11).
 
 ## Decision
 

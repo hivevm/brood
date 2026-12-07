@@ -7,7 +7,7 @@
 
 ## Context
 
-A UI shows every Workspace and drives each as the CLI does (G-12): a list with live state, a
+A UI shows every Workspace and drives each as the CLI does (G-10): a list with live state, a
 terminal, starting a Workspace, Claude Code sessions, and the files. The maintainer chose a web
 UI that `brood` serves, and wants to be free to change the UI's technology at any time, to a
 desktop app, a mobile app, or a terminal UI. The project carries no Node.js

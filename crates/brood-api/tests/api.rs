@@ -2,7 +2,7 @@
 //! whose exec reaches a Brood Server in this process over an in-memory stream, so that a
 //! terminal runs the real login shell of the user who runs the test. The test against a real
 //! container is in `tests/engine.rs`.
-//! Verifies: G-12 API-ui-through-local-http-api
+//! Verifies: G-10 API-ui-through-local-http-api
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -516,7 +516,7 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         let (status, head, _) = served.get(path, &headers).await;
         assert_eq!(status, 401, "{path} {headers:?}: {head}");
     }
-    // A removal without the token, or from a foreign origin, removes nothing (G-16).
+    // A removal without the token, or from a foreign origin, removes nothing (G-14).
     for headers in [
         String::new(),
         format!("Authorization: {bearer}\r\nOrigin: http://evil.example\r\n"),
@@ -741,7 +741,7 @@ async fn every_response_refuses_framing_and_referrers_and_a_refusal_is_json() {
     }
 }
 
-// Verifies: API-workspace-usage
+// Verifies: API-workspace-usage G-29
 #[tokio::test(flavor = "multi_thread")]
 async fn the_usage_of_each_running_workspace_and_the_peaks_of_one_are_answered() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -1311,7 +1311,7 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
-    //! Verifies: API-forwards-held-by-daemon G-20
+    //! Verifies: API-forwards-held-by-daemon G-18
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -1345,7 +1345,7 @@ async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output() {
-    //! Verifies: API-sessions-resume-where-stopped G-12 G-15
+    //! Verifies: API-sessions-resume-where-stopped G-10 G-13
     let served = Served::start(Fake::with(TWO)).await;
     let mut socket = served
         .socket("/api/v1/workspaces/alpha/terminal")
@@ -1403,7 +1403,7 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_arrived() {
-    //! Verifies: API-sessions-resume-where-stopped G-15
+    //! Verifies: API-sessions-resume-where-stopped G-13
     let served = Served::start(Fake::with(TWO)).await;
     // A Session that the request outlives: its kept output stays until a client took its exit.
     let (status, body) = served
@@ -1441,7 +1441,7 @@ async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_ar
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
-    //! Verifies: G-16
+    //! Verifies: G-14
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     // A shell runs in alpha once its terminal opened.
@@ -1500,7 +1500,7 @@ async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_with_its_exit() {
-    //! Verifies: API-sessions-resume-where-stopped G-12 G-15
+    //! Verifies: API-sessions-resume-where-stopped G-10 G-13
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     // A tunnel makes the one server of the fake; a client of its own starts Sessions in it.
@@ -1582,7 +1582,7 @@ async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_w
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_ends_through_the_api_by_its_id() {
-    //! Verifies: G-17
+    //! Verifies: G-15
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     let (status, _, _) = served
@@ -1635,7 +1635,7 @@ async fn a_session_ends_through_the_api_by_its_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
-    //! Verifies: API-forwards-held-by-daemon G-21
+    //! Verifies: API-forwards-held-by-daemon G-19
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -1695,7 +1695,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp G-30
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let fake = Fake::with(TWO);
@@ -1767,7 +1767,7 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_collector_out_of_reach_leaves_every_request_answered() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp G-30
     let url = format!("http://127.0.0.1:{}", free_port());
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let served = Served::start_exporting(
@@ -1804,7 +1804,7 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_port_pair_at_its_host_port()
  {
-    //! Verifies: API-host-browser-opened-for-ports
+    //! Verifies: API-host-browser-opened-for-ports G-27
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let (browse, notify, inside, host) = (free_port(), free_port(), free_port(), free_port());
     *fake.ports.lock().unwrap() = vec![browse, notify];
@@ -1902,7 +1902,7 @@ async fn output_of(fake: &Fake, id: u64) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_the_hosts_browser() {
-    //! Verifies: API-vscode-tasks-and-launch-run
+    //! Verifies: API-vscode-tasks-and-launch-run G-28
     let folder = std::env::temp_dir().join(format!("brood-api-run-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -2059,7 +2059,7 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_the_forwards() {
-    //! Verifies: SEC-host-ports-reachable-from-workspace
+    //! Verifies: SEC-host-ports-reachable-from-workspace G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     fake.labels

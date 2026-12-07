@@ -13,7 +13,7 @@ Today the Brood Server lives as long as the exec that started it
 breaks, the server exits and every terminal and process it started gets `SIGHUP`. A Claude Code
 session at work on a ticket dies with the laptop's lid.
 
-The maintainers want the opposite (G-14, G-15): the user stops `brood`, the Workspace and all its
+The maintainers want the opposite (G-12, G-13): the user stops `brood`, the Workspace and all its
 terminals and processes keep running, and a later `brood` attaches to them again without losing
 anything. Something in the Workspace has to hold them while no client is there. That something
 has to be found again by the next client, which reaches the Workspace only through a new exec.
@@ -89,7 +89,7 @@ None.
 ## Alternatives considered
 
 - **The server of API-grpc-over-exec-tunnel, unchanged** — ends with its client and takes every
-  terminal and process with it, which G-14 rules out.
+  terminal and process with it, which G-12 rules out.
 - **tmux, dtach, or abduco in the Workspace** — holds terminals across clients, but adds a
   runtime dependency to every image (Q-5). It holds no process without a terminal, no exit
   status, and no output of a headless run.
@@ -104,7 +104,7 @@ None.
 - **A host daemon of Brood** — keeps forwards and tunnels across a closed CLI. It is a second
   process on the host that the user did not ask for. The Workspace holds the state already.
 - **One Brood Server per version, side by side** — the new client would start a new server and
-  leave the old one's Sessions out of sight, which G-15 rules out.
+  leave the old one's Sessions out of sight, which G-13 rules out.
 
 ## Sources / Prior art
 

@@ -5,8 +5,8 @@
 //! Container; and the files and processes services with `brood exec`. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
 //! BROOD_MISMATCH_SERVER_DIR.
-//! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-relay-and-stop-byte SEC-server-placed-by-digest
-//! Verifies: API-sessions-resume-where-stopped G-14 G-15
+//! Verifies: G-1 G-2 G-9 Q-1 Q-2 Q-5 API-server-relay-and-stop-byte SEC-server-placed-by-digest
+//! Verifies: API-sessions-resume-where-stopped G-12 G-13
 //! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 
 use std::io::Write;
@@ -581,7 +581,7 @@ async fn a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it() {
     drop(connection);
     tokio::time::sleep(Duration::from_secs(2)).await;
 
-    // `brood sessions` lists the shell, not attached (G-15).
+    // `brood sessions` lists the shell, not attached (G-13).
     let (ok, listed, stderr, _) = brood(&["sessions", &container.id], &env_dir("BROOD_SERVER_DIR"));
     assert!(ok, "brood sessions failed: {stderr}");
     let row = listed
@@ -591,7 +591,7 @@ async fn a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it() {
     assert!(row.contains("terminal") && row.contains("running"), "{row}");
     assert!(row.contains(" no "), "{row}");
 
-    // The same shell, with what it printed meanwhile (G-14, G-15).
+    // The same shell, with what it printed meanwhile (G-12, G-13).
     let tunnel = open_tunnel(&backend, &container.id, &server_dir)
         .await
         .expect("tunnel");
@@ -966,7 +966,7 @@ async fn brood_exec_detaches_on_sigterm_and_brood_attach_collects_the_output_and
     let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "exec-detach").await;
     let child = brood_exec(&container.id, "echo early; sleep 3; echo late; exit 4");
-    // The Session runs once `early` came; the detach follows SIGTERM (G-14).
+    // The Session runs once `early` came; the detach follows SIGTERM (G-12).
     tokio::time::sleep(Duration::from_secs(2)).await;
     signal(child.id(), "-TERM");
     let output = child.wait_with_output().expect("brood exec ends");
@@ -982,7 +982,7 @@ async fn brood_exec_detaches_on_sigterm_and_brood_attach_collects_the_output_and
         .unwrap_or_else(|| panic!("no Session id in: {stderr}"))
         .to_string();
 
-    // Once the command ended, an attach prints all it kept and ends with its status (G-15).
+    // Once the command ended, an attach prints all it kept and ends with its status (G-13).
     tokio::time::sleep(Duration::from_secs(3)).await;
     let (_, listed, _, _) = brood(&["sessions", &container.id], &env_dir("BROOD_SERVER_DIR"));
     assert!(listed.contains("exited 4"), "{listed}");
@@ -1038,7 +1038,7 @@ async fn a_reader_that_goes_away_ends_the_command_of_brood_exec() {
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn brood_kill_ends_a_detached_session_by_its_id_while_a_client_watches_it() {
-    //! Verifies: API-sessions-resume-where-stopped G-17 G-18
+    //! Verifies: API-sessions-resume-where-stopped G-15 G-16
     let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "kill").await;
     let child = brood_exec(
@@ -1100,7 +1100,7 @@ async fn brood_kill_ends_a_detached_session_by_its_id_while_a_client_watches_it(
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn a_started_server_prunes_an_old_folder_past_its_grace_and_keeps_its_own() {
-    //! Verifies: G-22
+    //! Verifies: G-20
     let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "prune").await;
     let server_dir = env_dir("BROOD_SERVER_DIR");

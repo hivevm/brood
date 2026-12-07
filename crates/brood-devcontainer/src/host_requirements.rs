@@ -125,7 +125,7 @@ fn size(text: &str) -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-resource-limits-and-host-requirements
+    //! Verifies: API-resource-limits-and-host-requirements G-23
     use super::*;
 
     #[test]

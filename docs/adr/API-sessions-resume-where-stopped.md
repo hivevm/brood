@@ -9,7 +9,7 @@
 ## Context
 
 [API-sessions-with-watchers](API-sessions-with-watchers.md) lets one client write to a Session
-and any number watch it. A broken tunnel attaches again for up to 30 seconds (G-19). Its
+and any number watch it. A broken tunnel attaches again for up to 30 seconds (G-17). Its
 implementation in PR #35 went past it in two ways, which the design revision of 2026-12-07 found:
 
 - **Where the output stopped.** A reattach that received the kept output again would show up to
@@ -17,7 +17,7 @@ implementation in PR #35 went past it in two ways, which the design revision of 
   `from`. The attach names how far the client got, `after`. The ADR says neither.
 - **The client's own old attach.** The server may still count the dead attach of a broken tunnel
   as the writer. A reattach cannot tell it from another client that took the Session over. It
-  waits all 30 seconds, then leaves, and the user attaches by hand. G-19 exists to prevent that.
+  waits all 30 seconds, then leaves, and the user attaches by hand. G-17 exists to prevent that.
 
 On 2026-12-07 the maintainer chose an identity of the client in each attach to write. A reattach
 with the same identity takes back its own old attach at once. Another client is never taken over

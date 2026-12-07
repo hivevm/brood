@@ -12,7 +12,7 @@ Two ADRs decide the forwards of a Workspace.
 [API-ports-found-and-forwarded](API-ports-found-and-forwarded.md) decides which ports are served,
 under which attributes, and over which calls.
 [ARC-host-daemon-holds-forwards](ARC-host-daemon-holds-forwards.md) decides that a `brood daemon`
-holds them while `brood` is gone (G-20, G-21).
+holds them while `brood` is gone (G-18, G-19).
 
 Both left three holders: the daemon, and `brood serve` and `brood forward` where no daemon runs.
 The reviews of PR #35 found them contending three times:

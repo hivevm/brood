@@ -10,7 +10,7 @@
 The forwards of a Workspace live in the process that holds them: `brood forward` or `brood
 serve`. When it ends, its host ports close, although the Workspace and its Sessions run on
 ([API-sessions-with-watchers](API-sessions-with-watchers.md)). The maintainer asked on
-2026-12-06 that the forwards outlive `brood` too (G-21), and chose a `brood daemon` started on
+2026-12-06 that the forwards outlive `brood` too (G-19), and chose a `brood daemon` started on
 demand, with no service of the system installed.
 
 ## Decision

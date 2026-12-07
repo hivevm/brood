@@ -1013,7 +1013,7 @@ mod tests {
         assert!(ports_attributes("not json").is_empty());
     }
 
-    // Verifies: API-container-env-in-remote-env
+    // Verifies: API-container-env-in-remote-env G-24
     #[test]
     fn the_containers_environment_runs_from_the_first_equals_and_the_last_entry_counts() {
         let env = super::container_env(
@@ -1025,7 +1025,7 @@ mod tests {
         assert_eq!(pairs, [("OPTS", "a=b=c"), ("EMPTY", ""), ("PATH", "/bin")]);
     }
 
-    // Verifies: API-workspace-usage
+    // Verifies: API-workspace-usage G-29
     #[test]
     fn a_report_of_the_engine_reads_as_docker_stats_reads_it() {
         let report: bollard::models::ContainerStatsResponse =

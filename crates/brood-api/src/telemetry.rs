@@ -518,7 +518,7 @@ fn text(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp G-30
     use super::*;
 
     fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {

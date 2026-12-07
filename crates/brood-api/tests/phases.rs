@@ -1,6 +1,6 @@
 //! Each phase a start reports is named where a reader sees it: in the table of `docs/API.md`,
 //! and in the names the UI shows.
-//! Verifies: API-ui-through-local-http-api G-12
+//! Verifies: API-ui-through-local-http-api G-10
 
 /// The keys of every phase the API's start sends: each arm of the `match` of `Phase::key`, which
 /// names every kind of phase, since the compiler holds it whole; and the notices of the steps

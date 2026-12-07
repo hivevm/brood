@@ -7,7 +7,7 @@
 //! - `stop`: ends the running Brood Server (§9);
 //! - `prune [--grace <seconds>]`: removes the folders of placed Brood Servers no process runs
 //!   from, its own excepted, and keeps those younger than the grace, ten minutes by default.
-//!   `brood-core` runs it as root without `--grace`; only a test passes one (G-22);
+//!   `brood-core` runs it as root without `--grace`; only a test passes one (G-20);
 //! - no argument: serves one connection on standard input and output, without a socket. Only the
 //!   test of the binary runs it, which needs no `/run/brood` of root's.
 //!
@@ -77,7 +77,7 @@ fn grace() -> Result<std::time::Duration, String> {
 }
 
 /// Removes the folders of old Brood Servers past `grace`, and names each on standard error
-/// (G-22).
+/// (G-20).
 fn prune(grace: std::time::Duration) -> Result<(), String> {
     let own = std::env::current_exe()
         .map_err(|e| format!("cannot find this binary: {e}"))?

@@ -11,7 +11,7 @@ Four projects of the maintainer build their image from a Dockerfile: `build.dock
 `devcontainer.json`. Their Dockerfiles install the system packages of Tauri and of Android, or
 copy a binary from another image with `COPY --from`. Brood refuses `build` today: the subset of
 [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md)
-has `image` alone, and its *Out of scope* names image builds from a Dockerfile (G-13).
+has `image` alone, and its *Out of scope* names image builds from a Dockerfile (G-11).
 
 Brood reaches the engine through its Backend, the Docker API
 ([ARC-backends-start-containers](ARC-backends-start-containers.md)), with Docker and Podman alike

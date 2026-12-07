@@ -723,7 +723,7 @@ async fn show_forwards(
     }
 }
 
-/// Ends the Session `id` by a signal to its process group (G-17).
+/// Ends the Session `id` by a signal to its process group (G-15).
 async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
     let number = session::signal_number(signal)?;
     let (_, mut connection) = session::connect(given).await?;
@@ -732,7 +732,7 @@ async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
     Ok(())
 }
 
-/// Removes the Workspace `name`, after asking where Sessions run in it (G-16).
+/// Removes the Workspace `name`, after asking where Sessions run in it (G-14).
 async fn rm(name: &str, force: bool) -> Done {
     let backend = DockerBackend::connect()?;
     let found = workspace::find(&backend, name).await?;

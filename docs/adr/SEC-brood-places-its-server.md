@@ -18,7 +18,7 @@ ways bring a binary into a Dev Container:
 - Brood places it at run time: it uploads the binary through the engine's API, or mounts it. The
   definition of the project stays as it is, and the version always matches the client.
 
-G-11 asks the same for a Dev Container without NUC, whose definition Brood does not own either.
+G-9 asks the same for a Dev Container without NUC, whose definition Brood does not own either.
 
 ## Decision
 
