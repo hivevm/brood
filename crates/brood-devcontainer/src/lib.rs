@@ -82,7 +82,6 @@ pub struct Definition {
     pub container_env: BTreeMap<String, String>,
     /// The environment of the processes Brood starts; `None` unsets a variable.
     pub remote_env: BTreeMap<String, Option<String>>,
-    /// The mounts, a `--tmpfs` of `runArgs` among them.
     pub mounts: Vec<Mount>,
     /// What the run arguments of the named list ask of the container
     /// (API-run-args-from-named-list).
@@ -372,8 +371,7 @@ pub fn resolve_from(
         }
     }
 
-    let (run_args, tmpfs) = run_args::read(object.get("runArgs"), &sub)?;
-    mounts.extend(tmpfs);
+    let run_args = run_args::read(object.get("runArgs"), &sub)?;
 
     let features = feature::parse_features(object.get("features"))?;
     let override_order = feature::parse_override(object.get("overrideFeatureInstallOrder"))?;

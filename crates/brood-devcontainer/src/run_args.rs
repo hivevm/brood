@@ -3,10 +3,12 @@
 
 use serde_json::Value;
 
-use crate::DefinitionError;
-use crate::mount::{Mount, MountKind, Tmpfs};
+use std::collections::BTreeMap;
 
-/// What the run arguments ask of the container, `--tmpfs` aside, which is a mount.
+use crate::DefinitionError;
+use crate::mount::Tmpfs;
+
+/// What the run arguments ask of the container.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunArgs {
     /// The lines of the hosts file, `<name>:<address>`, the address `host-gateway` included.
@@ -16,6 +18,9 @@ pub struct RunArgs {
     /// The limit of processes; `-1` for none.
     pub pids_limit: Option<i64>,
     pub hostname: Option<String>,
+    /// Each tmpfs by its path, with its options as `docker run --tmpfs` takes them: `mode` and
+    /// `size`, on top of the engine's own, `noexec`, `nosuid`, and `nodev`.
+    pub tmpfs: BTreeMap<String, String>,
 }
 
 /// The flags Brood interprets (§2).
@@ -35,15 +40,14 @@ fn invalid(message: String) -> DefinitionError {
 }
 
 /// Reads `runArgs`, its elements substituted by `substitute`, into what it asks of the container
-/// and the tmpfs mounts it names (§1 to §3).
+/// (§1 to §3).
 pub(crate) fn read(
     value: Option<&Value>,
     substitute: &dyn Fn(&str) -> Result<String, DefinitionError>,
-) -> Result<(RunArgs, Vec<Mount>), DefinitionError> {
+) -> Result<RunArgs, DefinitionError> {
     let mut args = RunArgs::default();
-    let mut mounts = Vec::new();
     let Some(value) = value else {
-        return Ok((args, mounts));
+        return Ok(args);
     };
     let list = value
         .as_array()
@@ -109,23 +113,29 @@ pub(crate) fn read(
                 }
                 args.hostname = Some(value.clone());
             }
-            _ => mounts.push(tmpfs(&value).map_err(|why| refuse(&why))?),
+            _ => {
+                let (path, options) = tmpfs(&value).map_err(|why| refuse(&why))?;
+                args.tmpfs.insert(path, options);
+            }
         }
     }
-    Ok((args, mounts))
+    Ok(args)
 }
 
-/// The tmpfs mount `<path>[:<options>]` names, its options `mode` and `size` (§2).
-fn tmpfs(value: &str) -> Result<Mount, String> {
+/// The path and options `<path>[:<options>]` names, its options `mode` and `size` (§2).
+fn tmpfs(value: &str) -> Result<(String, String), String> {
     let (target, options) = value.split_once(':').unwrap_or((value, ""));
     if !target.starts_with('/') {
         return Err("names no absolute path".into());
     }
-    let mut tmpfs = Tmpfs::default();
     for option in options.split(',').filter(|o| !o.is_empty()) {
         match option.split_once('=') {
-            Some(("mode", v)) => tmpfs.mode = Some(Tmpfs::mode_of(v)?),
-            Some(("size", v)) => tmpfs.size = Some(Tmpfs::size_of(v)?),
+            Some(("mode", v)) => {
+                Tmpfs::mode_of(v)?;
+            }
+            Some(("size", v)) => {
+                Tmpfs::size_of(v)?;
+            }
             _ => {
                 return Err(format!(
                     "the tmpfs option '{option}' is not interpreted; brood reads mode and size"
@@ -133,12 +143,5 @@ fn tmpfs(value: &str) -> Result<Mount, String> {
             }
         }
     }
-    Ok(Mount {
-        kind: MountKind::Tmpfs,
-        source: None,
-        target: target.to_string(),
-        read_only: false,
-        subpath: None,
-        tmpfs,
-    })
+    Ok((target.to_string(), options.to_string()))
 }

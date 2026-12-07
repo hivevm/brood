@@ -390,12 +390,13 @@ fn a_build_takes_its_arguments_its_target_and_its_dockerignore() {
     let folder = scratch.definition_of(
         "a",
         &name,
-        r#"{ "build": { "dockerfile": "Dockerfile", "target": "wanted",
+        r#"{ "build": { "dockerfile": "../Dockerfile", "context": ".", "target": "wanted",
                         "args": { "GREETING": "hello-from-args" } } }"#,
     );
     let dir = folder.join(".devcontainer");
+    // The Dockerfile lies outside the context, beside the folder of the definition.
     std::fs::write(
-        dir.join("Dockerfile"),
+        folder.join("Dockerfile"),
         "FROM debian:bookworm-slim AS base\nARG GREETING\nRUN echo \"$GREETING\" > /greeting\n\
          COPY . /ctx\nFROM base AS wanted\nRUN echo wanted > /stage\n\
          FROM base AS other\nRUN echo other > /stage\n",
@@ -412,9 +413,38 @@ fn a_build_takes_its_arguments_its_target_and_its_dockerignore() {
         .shell("echo \"[$(cat /greeting)] [$(cat /stage)] [$(ls /ctx | tr '\\n' ' ')]\"; exit\n");
     assert!(shown.contains("[hello-from-args]"), "{shown}");
     assert!(shown.contains("[wanted]"), "{shown}");
+    assert!(shown.contains("devcontainer.json"), "{shown}");
     assert!(
-        shown.contains("Dockerfile") && !shown.contains("secret.txt"),
+        !shown.contains("secret.txt") && !shown.contains(".brood.Dockerfile"),
         "{shown}"
+    );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_workspace_on_the_hosts_network_starts_and_is_named() {
+    let scratch = Scratch::new("host-net");
+    let name = format!("brood-it-hostnet-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{ "image": "debian:bookworm-slim", "runArgs": [ "--network=host" ] }"#,
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up on the host's network failed: {stderr}");
+    assert!(stderr.contains("host-network"), "{stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    // On the host's network the container sees the host's interfaces, the engine's bridge among
+    // them, which a container of its own network never does.
+    let shown = scratch.shell("echo \"[$(ls /sys/class/net | tr '\\n' ' ')]\"; exit\n");
+    let host: Vec<String> = std::fs::read_dir("/sys/class/net")
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        host.iter().all(|i| shown.contains(i.as_str())),
+        "{shown} / {host:?}"
     );
 }
 

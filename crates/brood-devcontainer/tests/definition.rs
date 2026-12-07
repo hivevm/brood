@@ -394,11 +394,9 @@ fn run_args_of_the_list_are_read_in_both_forms_with_variables() {
     assert!(args.host_network);
     assert_eq!(args.pids_limit, Some(8192));
     assert_eq!(args.hostname.as_deref(), Some("box-/home/me"));
-    let tmp = definition.mounts.last().expect("the tmpfs");
-    assert_eq!(tmp.kind, MountKind::Tmpfs);
-    assert_eq!(tmp.target, "/tmp");
-    assert_eq!(tmp.tmpfs.mode, Some(0o1777));
-    assert_eq!(tmp.tmpfs.size, Some(64 << 20));
+    // As `docker run --tmpfs` takes it, which adds noexec, nosuid, and nodev.
+    assert_eq!(args.tmpfs["/tmp"], "mode=1777,size=64m");
+    assert!(definition.mounts.is_empty());
 }
 
 #[test]

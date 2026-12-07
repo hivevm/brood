@@ -191,6 +191,8 @@ impl Backend for DockerBackend {
                 extra_hosts: Some(spec.run_args.add_hosts).filter(|h| !h.is_empty()),
                 network_mode: spec.run_args.host_network.then(|| "host".to_string()),
                 pids_limit: spec.run_args.pids_limit,
+                tmpfs: Some(spec.run_args.tmpfs.into_iter().collect())
+                    .filter(|t: &std::collections::HashMap<String, String>| !t.is_empty()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -337,6 +339,21 @@ impl Backend for DockerBackend {
             .await
         {
             Ok(stat) => Ok(u64::try_from(stat.size).ok()),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(None),
+            Err(e) => Err(engine(e)),
+        }
+    }
+
+    async fn link_target(&self, container: &str, path: &str) -> Result<Option<String>, CoreError> {
+        let options = ContainerArchiveInfoOptionsBuilder::new().path(path).build();
+        match self
+            .docker
+            .get_container_archive_info(container, Some(options))
+            .await
+        {
+            Ok(stat) => Ok(Some(stat.link_target).filter(|t| !t.is_empty())),
             Err(bollard::errors::Error::DockerResponseServerError {
                 status_code: 404, ..
             }) => Ok(None),

@@ -78,6 +78,9 @@ impl Backend for Fake {
     ) -> Result<(), CoreError> {
         unreachable!("the API's tests start no Definition with a build")
     }
+    async fn link_target(&self, _: &str, _: &str) -> Result<Option<String>, CoreError> {
+        unreachable!("the API's tests start no Definition with a build")
+    }
     async fn pull(&self, _: &str) -> Result<(), CoreError> {
         Ok(())
     }

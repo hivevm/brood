@@ -1,7 +1,7 @@
 //! The core of `brood`: the Backends that reach a container platform, the start of a Workspace
 //! from its Definition, the placement of the Brood Server, and the Exec Tunnel to it.
 
-pub mod build;
+mod build;
 pub mod claude;
 mod docker;
 #[cfg(test)]
@@ -109,6 +109,14 @@ pub trait Backend: Send + Sync {
         container: &str,
         path: &str,
     ) -> impl Future<Output = Result<Option<u64>, CoreError>> + Send;
+
+    /// Where the symbolic link at `path` in the container points; `None` where `path` is no
+    /// link, or nothing lies there.
+    fn link_target(
+        &self,
+        container: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<String>, CoreError>> + Send;
 
     /// The tar archive of the file or folder at `path` in the container, its volumes included;
     /// `None` where nothing lies there. The container need not run.

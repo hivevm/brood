@@ -196,16 +196,32 @@ pub async fn read_file<B: Backend>(
     held?.map(|archive| first_file(&archive)).transpose()
 }
 
-/// The tar archive of the file or folder at `path` in the volume, a path under a clone's name;
-/// `None` where nothing lies there.
-pub(crate) async fn download_from_volume<B: Backend>(
+/// The tar archive of the file or folder at `relative` in the clone `name` in the volume; `None`
+/// where nothing lies there. A symbolic link on the way is refused, so that no path leaves the
+/// clone: the engine would follow it into another clone (ARC-images-built-from-dockerfile §3).
+pub(crate) async fn download_from_clone<B: Backend>(
     backend: &B,
-    path: &str,
+    name: &str,
+    relative: &str,
 ) -> Result<Option<Vec<u8>>, CoreError> {
     let container = park(backend, volume_mount()).await?;
-    let held = backend
-        .download(&container, &format!("{MOUNTED_AT}/{path}"))
-        .await;
+    let held = async {
+        let mut path = format!("{MOUNTED_AT}/{name}");
+        let parts = relative.split('/').filter(|p| !p.is_empty() && *p != ".");
+        for part in std::iter::once("").chain(parts) {
+            if !part.is_empty() {
+                path = format!("{path}/{part}");
+            }
+            if backend.link_target(&container, &path).await?.is_some() {
+                let shown = path.replacen(MOUNTED_AT, VOLUME, 1);
+                return Err(CoreError::Workspace(format!(
+                    "{shown} is a symbolic link; brood sends nothing through one from a clone"
+                )));
+            }
+        }
+        backend.download(&container, &path).await
+    }
+    .await;
     let _ = backend.remove(&container).await;
     held
 }

@@ -46,6 +46,8 @@ pub(crate) struct FakeBackend {
     pub keep_id: bool,
     /// The images the engine holds, by name; `pull` adds one with the id `id-<name>`.
     pub images: Mutex<HashMap<String, ImageInfo>>,
+    /// The symbolic links `link_target` answers, by path.
+    pub links: Mutex<HashMap<String, String>>,
     /// The builds, in order: the archive, and what it was built with.
     pub builds: Mutex<Vec<(Vec<u8>, BuildRequest)>>,
     /// The message a build fails with, where it fails.
@@ -203,6 +205,10 @@ impl Backend for FakeBackend {
             .get(path)
             .and_then(|archive| crate::place::file_in_archive(archive))
             .map(|content| content.len() as u64))
+    }
+
+    async fn link_target(&self, _: &str, path: &str) -> Result<Option<String>, CoreError> {
+        Ok(self.links.lock().unwrap().get(path).cloned())
     }
 
     async fn download(&self, _container: &str, path: &str) -> Result<Option<Vec<u8>>, CoreError> {

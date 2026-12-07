@@ -477,8 +477,14 @@ pub async fn up_with<B: Backend>(
             // lacks it (ARC-images-built-from-dockerfile).
             let mut definition = plan.definition.clone();
             if definition.build.is_some() {
+                // A Definition from a Git URL reads nothing outside its clone into the build.
+                let bounds = match (&plan.host_folder, plan.volume_clone, plan.from_url) {
+                    (_, true, _) => build::Bounds::Clone(plan.name.clone()),
+                    (Some(folder), false, true) => build::Bounds::Folder(folder.clone()),
+                    _ => build::Bounds::Host,
+                };
                 definition.image =
-                    build::image(backend, &plan.definition, plan.volume_clone, progress).await?;
+                    build::image(backend, &plan.definition, &bounds, progress).await?;
             } else {
                 progress(Phase::Pulling(definition.image.clone()));
                 backend.pull(&definition.image).await?;
@@ -1372,12 +1378,7 @@ mod tests {
         assert!(run_args.host_network);
         assert_eq!(run_args.pids_limit, Some(8192));
         assert_eq!(run_args.hostname.as_deref(), Some("HiveVM"));
-        let tmp = created[0]
-            .mounts
-            .iter()
-            .find(|m| m.target == "/tmp")
-            .expect("the tmpfs");
-        assert_eq!((tmp.kind, tmp.tmpfs.mode), (MountKind::Tmpfs, Some(0o1777)));
+        assert_eq!(run_args.tmpfs["/tmp"], "mode=1777");
         assert_eq!(phases.lock().unwrap()[0], "host-network");
     }
 
