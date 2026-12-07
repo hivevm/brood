@@ -17,6 +17,9 @@
       <label for="source">Start a Workspace</label>
       <input id="source" name="source" placeholder="/home/me/src/app or https://…/repo.git" required>
       <input id="into" name="into" placeholder="Clone into an absolute host folder (optional)">
+      <label class="check" title="Its windows open on this host's display (Wayland, X11, GPU). Any process in it can read an X11 screen and keys. Linux hosts only; takes effect for a new container.">
+        <input type="checkbox" id="display" name="display"> Show its windows on this display
+      </label>
       <button type="submit">Start</button>
       <ol id="phases" aria-live="polite"></ol>
     </form>

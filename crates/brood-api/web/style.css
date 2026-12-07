@@ -193,3 +193,5 @@ a.forward { color: inherit; text-decoration: underline; }
 .usage { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .usage.stale, .stale .usage { opacity: 0.5; }
 #brood-usage { margin: 0.5rem 0.75rem; }
+.check { display: flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; color: var(--muted); }
+.check input { width: auto; margin: 0; }

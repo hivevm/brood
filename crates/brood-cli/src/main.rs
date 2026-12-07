@@ -55,6 +55,11 @@ enum Command {
         /// definition's customizations.brood.hostPorts names; read its definition first.
         #[arg(long)]
         allow_host_ports: bool,
+        /// Show the Workspace's windows on this host's display: its Wayland socket, its X11
+        /// display, and its GPU. Any process in the Workspace can then read an X11 screen and
+        /// its keys. Linux hosts only; takes effect when the container is created.
+        #[arg(long)]
+        display: bool,
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
@@ -205,11 +210,13 @@ async fn main() -> ExitCode {
             allow_host_command,
             share_logins,
             allow_host_ports,
+            display,
         } => {
             let request = workspace::Request {
                 allow_host_command,
                 share_logins,
                 allow_host_ports,
+                display,
             };
             up(&source, into.as_deref(), !no_claude, request).await
         }

@@ -124,7 +124,11 @@ $("start").addEventListener("submit", (event) => {
   const socket = new WebSocket(`${wsBase}/api/v1/start`);
   let ended = false;
   socket.addEventListener("open", () => {
-    socket.send(JSON.stringify({ source: $("source").value.trim(), into: $("into").value.trim() || null }));
+    socket.send(JSON.stringify({
+      source: $("source").value.trim(),
+      into: $("into").value.trim() || null,
+      display: $("display").checked,
+    }));
   });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);

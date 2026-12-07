@@ -374,6 +374,8 @@ fn spec(mount: Mount, user: Option<String>, command: Vec<String>) -> ContainerSp
         mounts: vec![mount],
         userns: None,
         run_args: Default::default(),
+        devices: Vec::new(),
+        group_add: Vec::new(),
     }
 }
 

@@ -3,6 +3,7 @@
 
 mod build;
 pub mod claude;
+pub mod display;
 mod docker;
 #[cfg(test)]
 mod fake;
@@ -294,6 +295,11 @@ pub struct ContainerSpec {
     /// The extra hosts, the host's network, the limit of processes, and the hostname
     /// (API-run-args-from-named-list).
     pub run_args: brood_devcontainer::RunArgs,
+    /// Host paths of devices the container is given, such as the GPU for the host's display
+    /// (SEC-host-display-for-workspace §4).
+    pub devices: Vec<String>,
+    /// Groups the container's user joins, by number, or `keep-groups` under rootless Podman.
+    pub group_add: Vec<String>,
 }
 
 /// A tar archive as the engine sends it.

@@ -229,7 +229,7 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "shareLogins": false }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "shareLogins": false, "display": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
@@ -242,7 +242,9 @@ Workspace's user lacks it
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `shareLogins` is
 optional and false where left out: only with it does a Git URL's new Workspace get the host's
 logins of Claude Code and `gh`
-([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)). A
+([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
+`display` is optional and false where left out: with it, a new container shows its windows on the
+host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
 relative path is refused, since the server runs in no folder the client knows. A first message
 that is no such request gets an error. The server then sends text messages:
 

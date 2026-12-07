@@ -274,6 +274,7 @@ the host's access from it unless you ask
 | A mount of a login folder, or of one that holds it, such as `source=${localEnv:HOME}` | allowed | refused without `--share-logins` |
 | `${localEnv:GH_TOKEN}` and other login variables | read | refused without `--share-logins` |
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
+| The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
 | A mount of the engine's socket | refused | refused |
 
@@ -322,7 +323,7 @@ definition with any other property by name, before it calls the engine
 | `runArgs` | eight flags of `docker run`, see below |
 | `hostRequirements` | `cpus` and `memory` checked against the engine; `storage` and `gpu` named as not acted on |
 | `shutdownAction` | accepted, named as not acted on |
-| `customizations` | `brood` read: `hostPorts`, see [chapter 7](#7-forwarded-ports); the other tools' ignored |
+| `customizations` | `brood` read: `hostPorts`, see [chapter 7](#7-forwarded-ports), and `display`, see below; the other tools' ignored |
 | `$schema` | ignored |
 
 Variables: `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`,
@@ -359,6 +360,27 @@ nothing
 engine offers, its virtual machine's on macOS. Where it offers less, the phase `host-requirements`
 names it, and the Workspace starts all the same. `storage` and a `gpu` asked for are named as not
 acted on.
+
+**Windows on the host's display.** A Tauri application, or any other program with a window,
+shows it on the host's screen where the Workspace asks for the display: with `brood up --display`,
+the switch of the web UI's start, or in the definition:
+
+```json
+"customizations": { "brood": { "display": true } }
+```
+
+Brood then gives the new container the host's Wayland socket, and its X11 sockets with a cookie
+from `xauth`. It gives `/dev/dri` with its groups too, where the host has a GPU; otherwise WebKit
+renders in software. `bun tauri dev` in the Workspace then opens its window on your desktop.
+
+- It takes effect when the container is created. A container made without it starts as it is, and
+  `brood up` names `brood rm <name>` and `brood up --display`, which create it anew.
+- Any process in a Workspace with X11 can read the host's screen and every key typed. Give the
+  display to the Workspaces that need it. A Git URL's definition asks for it only with
+  `--display`.
+- Only a Linux host gives its display. A socket path that changes after your next login leaves the
+  container's binds stale until it is created anew
+  ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)).
 
 **Features.** `features` names Features such as `ghcr.io/devcontainers/features/github-cli:1`
 with their options. Brood installs them and their dependencies in order into an image derived
@@ -565,7 +587,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 
 | Command | What it does |
 |---|---|
-| `brood up <folder or url>` | start a Workspace; `--into`, `--no-claude`, `--allow-host-command`, `--share-logins`, `--allow-host-ports` |
+| `brood up <folder or url>` | start a Workspace; `--into`, `--no-claude`, `--allow-host-command`, `--share-logins`, `--allow-host-ports`, `--display` |
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
 | `brood rm <name>` | remove a Workspace's container; `--force` |
