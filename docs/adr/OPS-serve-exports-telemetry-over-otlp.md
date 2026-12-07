@@ -60,7 +60,7 @@ collector over OTLP/HTTP. What does not arrive is dropped without an error.
    - `brood.container.pids`;
    - `container.network.io` and `container.disk.io`, by direction.
 
-   Each carries `container.id`, `container.name`, and `brood.workspace.name`. `brood serve` and the
+   Each carries `container.id` and `brood.workspace.name`. `brood serve` and the
    brood daemon send `process.memory.usage` and `process.cpu.time`, with `process.pid` and
    `brood.process`.
 5. **Logs.** Three sources send logs:
