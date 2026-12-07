@@ -104,6 +104,7 @@ pub(crate) async fn open(
 ) -> Result<TerminalStream, Status> {
     let mut watch = false;
     let mut after = 0;
+    let identity;
     let (session, size) = match input.message().await? {
         Some(TerminalInput {
             input: Some(Input::Open(open)),
@@ -119,6 +120,7 @@ pub(crate) async fn open(
             })?;
             let pty = Pty::spawn(shell, &account, &open)
                 .map_err(|e| Status::internal(format!("the terminal did not start: {e}")))?;
+            identity = open.client.clone();
             (start(pty, open.command.clone(), &sessions)?, None)
         }
         Some(TerminalInput {
@@ -135,6 +137,7 @@ pub(crate) async fn open(
                 })?;
             watch = attach.watch;
             after = attach.after;
+            identity = attach.client;
             (session, attach.size)
         }
         _ => {
@@ -145,7 +148,13 @@ pub(crate) async fn open(
     };
 
     let (output, stream) = mpsc::channel(64);
-    let (token, ended) = session.attach(Client::Terminal(output.clone()), size, watch, after);
+    let (token, ended) = session.attach(
+        Client::Terminal(output.clone()),
+        size,
+        watch,
+        after,
+        identity,
+    );
     tokio::spawn(async move {
         loop {
             tokio::select! {

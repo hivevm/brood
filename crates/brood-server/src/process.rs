@@ -48,10 +48,14 @@ pub(crate) async fn run(
 ) -> Result<RunStream, Status> {
     let mut watch = false;
     let mut after = 0;
+    let identity;
     let session = match input.message().await? {
         Some(ProcessInput {
             input: Some(Input::Start(start)),
-        }) if start.session => start_session(&start, &sessions)?,
+        }) if start.session => {
+            identity = start.client.clone();
+            start_session(&start, &sessions)?
+        }
         Some(ProcessInput {
             input: Some(Input::Start(start)),
         }) => return bound(input, start),
@@ -61,6 +65,7 @@ pub(crate) async fn run(
             let id = attach.session;
             watch = attach.watch;
             after = attach.after;
+            identity = attach.client;
             sessions
                 .get(id)
                 .filter(|session| !session.is_terminal())
@@ -75,7 +80,13 @@ pub(crate) async fn run(
         }
     };
     let (output, stream) = mpsc::channel(64);
-    let (token, ended) = session.attach(Client::Process(output.clone()), None, watch, after);
+    let (token, ended) = session.attach(
+        Client::Process(output.clone()),
+        None,
+        watch,
+        after,
+        identity,
+    );
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -421,7 +432,7 @@ mod tests {
         let session = start_session(&start, &sessions).expect("a Session");
         // Room for the id and `a`; `b` waits for a client that does not read.
         let (output, mut read) = mpsc::channel(2);
-        session.attach(Client::Process(output), None, false, 0);
+        session.attach(Client::Process(output), None, false, 0, String::new());
         tokio::time::sleep(Duration::from_millis(900)).await;
         assert!(
             sessions.list()[0].exit.is_none(),

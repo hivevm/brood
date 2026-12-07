@@ -103,6 +103,9 @@ message TerminalAttach {
   // and the bytes since tell it on a reattach: the kept output before it is not sent again
   // (API-sessions-resume-where-stopped §9).
   uint64 after = 4;
+  // The identity of the client, which a reattach of the same client names again
+  // (API-sessions-resume-where-stopped §3, §9).
+  string client = 5;
 }
 
 message TerminalOpen {
@@ -114,6 +117,8 @@ message TerminalOpen {
   repeated string command = 3;
   // The working directory, absolute and without `..`; empty means the user's home.
   string cwd = 4;
+  // The identity of the client, which writes to the Session it opens.
+  string client = 5;
 }
 
 message TerminalSize {
@@ -168,6 +173,9 @@ message SessionInfo {
   TerminalExit exit = 6;
   // How many clients watch.
   uint32 watchers = 7;
+  // The identity of the client that writes, as its attach named it; empty where none writes or
+  // it named none (API-sessions-resume-where-stopped §3).
+  string writer = 8;
 }
 
 // How the shell ended: its exit code, or the signal that killed it with code 0.
@@ -251,6 +259,8 @@ message ProcessAttach {
   uint64 session = 1;
   bool watch = 2;
   uint64 after = 3;
+  // As for a terminal.
+  string client = 4;
 }
 
 message ProcessStart {
@@ -265,6 +275,8 @@ message ProcessStart {
   bool login_shell = 4;
   // Makes the command a Session (API-sessions-resume-where-stopped §1, §2).
   bool session = 5;
+  // The identity of the client, which writes to the Session it starts.
+  string client = 6;
 }
 
 message ProcessOutput {

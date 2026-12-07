@@ -212,8 +212,11 @@ every connection shares
    server tells each client `from`, where in all the Session's output the bytes it sends start,
    and again wherever the kept output dropped bytes before they went out. The client counts on
    from there; its `attach` names that count in `after`, and the server leaves the kept output
-   before it out, so that nothing comes twice. A writer that finds another client writing waits,
-   and leaves after 30 seconds as taken over; it takes nothing back. A Session the server no
+   before it out, so that nothing comes twice. Each connection names an identity of its client
+   when it writes: `brood` one per run, the API one per view. The list of the Sessions names the
+   writer's. A reattach whose identity writes takes its own old attach back at once. One that
+   finds another identity writing waits, and leaves after 30 seconds as taken over; it takes
+   nothing back. A Session the server no
    longer holds ends the tries. What is typed meanwhile waits for the new tunnel; a signal or the
    detach keys end the tries. A watcher that fell behind ends with its own status, and attaches
    no more.

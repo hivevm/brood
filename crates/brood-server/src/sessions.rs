@@ -205,6 +205,8 @@ struct State {
 struct Attached {
     token: u64,
     client: Client,
+    /// The identity its attach named, which a reattach of the same client names again.
+    identity: String,
     live: bool,
     /// Wakes the client's call to end it, as a watcher that fell behind loses its attach.
     ended: Arc<tokio::sync::Notify>,
@@ -284,6 +286,11 @@ impl Sessions {
                     started: session.started,
                     attached: state.attached.is_some(),
                     watchers: state.watchers.len() as u32,
+                    writer: state
+                        .attached
+                        .as_ref()
+                        .map(|a| a.identity.clone())
+                        .unwrap_or_default(),
                     exit: state.exit.map(|exit| TerminalExit {
                         code: exit.code,
                         signal: exit.signal,
@@ -376,14 +383,16 @@ impl Session {
     /// A client that watches takes nothing over, and its input, resizes, and signals go nowhere.
     /// The `Notify` it gets back wakes when it fell behind and lost its attach.
     ///
-    /// A client that received `after` bytes of the output before, as one that reattaches, is sent
-    /// the kept output without them (API-sessions-resume-where-stopped §9).
+    /// A client that received the output up to `after`, as one that reattaches, is sent the kept
+    /// output without it. `identity` names the client, as the list shows its writer
+    /// (API-sessions-resume-where-stopped §3, §4, §9).
     pub(crate) fn attach(
         self: &Arc<Self>,
         client: Client,
         size: Option<TerminalSize>,
         watch: bool,
         after: u64,
+        identity: String,
     ) -> (u64, Arc<tokio::sync::Notify>) {
         let ended = Arc::new(tokio::sync::Notify::new());
         let token = {
@@ -393,6 +402,7 @@ impl Session {
             let attached = Attached {
                 token,
                 client: client.clone(),
+                identity,
                 live: false,
                 ended: Arc::clone(&ended),
             };

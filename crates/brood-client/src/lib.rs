@@ -35,6 +35,18 @@ pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Connection {
     client: BroodClient<Http2>,
     hello: HelloReply,
+    /// The identity this client names when it writes to a Session
+    /// (API-sessions-resume-where-stopped §3).
+    identity: String,
+}
+
+/// An identity of a client that no other client is likely to have: this process and the time.
+/// It tells a client's own attaches apart, and guards nothing.
+pub fn new_identity() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{:x}-{nanos:x}", std::process::id())
 }
 
 /// Why a connection could not be opened or a call failed.
@@ -123,7 +135,11 @@ impl Connection {
                 sessions: hello.sessions,
             });
         }
-        Ok(Self { client, hello })
+        Ok(Self {
+            client,
+            hello,
+            identity: new_identity(),
+        })
     }
 
     /// A second handle on the same connection, for a call that runs beside the others, such as a
@@ -132,7 +148,20 @@ impl Connection {
         Connection {
             client: self.client.clone(),
             hello: self.hello.clone(),
+            identity: self.identity.clone(),
         }
+    }
+
+    /// The identity this client names when it writes to a Session, one of its own by default.
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    /// Names this client by `identity`, as `brood` does with one identity per run, so that a
+    /// reattach over a new connection takes back its own attach
+    /// (API-sessions-resume-where-stopped §9).
+    pub fn set_identity(&mut self, identity: impl Into<String>) {
+        self.identity = identity.into();
     }
 
     /// What the server reported in the Handshake.
@@ -173,6 +202,7 @@ impl Connection {
             size: Some(size.into()),
             command: command.to_vec(),
             cwd: cwd.to_string(),
+            client: self.identity.clone(),
         });
         self.terminal_call(input, typed, open).await
     }
@@ -206,6 +236,7 @@ impl Connection {
             size: Some(size.into()),
             watch,
             after,
+            client: self.identity.clone(),
         });
         self.terminal_call(input, typed, attach).await
     }
@@ -271,6 +302,7 @@ impl Connection {
                 started: info.started,
                 attached: info.attached,
                 watchers: info.watchers,
+                writer: info.writer,
                 exit: info.exit.map(|exit| ExitStatus {
                     code: exit.code,
                     signal: exit.signal,
@@ -440,6 +472,7 @@ impl Connection {
                 session: id,
                 watch,
                 after,
+                client: self.identity.clone(),
             }))
             .await?;
         self.process_call(control, sent, true).await
@@ -462,6 +495,7 @@ impl Connection {
                 cwd: cwd.to_string(),
                 login_shell,
                 session,
+                client: self.identity.clone(),
             }))
             .await?;
         self.process_call(control, sent, session).await
@@ -717,6 +751,8 @@ pub struct SessionInfo {
     pub attached: bool,
     /// How many clients watch it.
     pub watchers: u32,
+    /// The identity of the client that writes, where it named one.
+    pub writer: String,
     /// How the process ended, once it did.
     pub exit: Option<ExitStatus>,
 }

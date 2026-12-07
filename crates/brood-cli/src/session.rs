@@ -123,8 +123,16 @@ pub(crate) async fn connect(given: Option<&str>) -> Result<(String, Connection)>
     let backend = DockerBackend::connect()?;
     let container = workspace::resolve(&backend, given, &workspace::current_file()?).await?;
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
-    let connection = Connection::connect(tunnel).await?;
+    let mut connection = Connection::connect(tunnel).await?;
+    connection.set_identity(run_identity());
     Ok((container, connection))
+}
+
+/// The identity of this run of `brood`, which every connection it opens names, so that a
+/// reattach takes back its own attach (API-sessions-resume-where-stopped §3, §9).
+pub(crate) fn run_identity() -> &'static str {
+    static IDENTITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    IDENTITY.get_or_init(brood_client::new_identity)
 }
 
 /// The number of a signal given by name, with or without `SIG`, or by number, as the Linux of a
@@ -258,7 +266,13 @@ impl Reattach {
                 let listed = connection.sessions().await.map_err(|_| Left::Lost)?;
                 match listed.iter().find(|s| s.id == id) {
                     None => return Err(Left::Gone),
-                    Some(info) if writer && info.attached => return Err(Left::TakenOver),
+                    // A writer of another identity keeps the Session; this client's own old
+                    // attach, which the server still holds, is taken back at once.
+                    Some(info)
+                        if writer && info.attached && info.writer != connection.identity() =>
+                    {
+                        return Err(Left::TakenOver);
+                    }
                     Some(_) => {}
                 }
                 attach(connection).await.map_err(|e| {
@@ -932,6 +946,16 @@ mod tests {
         refuse: Arc<std::sync::atomic::AtomicBool>,
         tries: Arc<std::sync::atomic::AtomicUsize>,
     ) -> Connector {
+        connector_as(server, refuse, tries, None)
+    }
+
+    /// `connector`, whose connections name `identity` where it is given.
+    fn connector_as(
+        server: &Arc<BroodService>,
+        refuse: Arc<std::sync::atomic::AtomicBool>,
+        tries: Arc<std::sync::atomic::AtomicUsize>,
+        identity: Option<&'static str>,
+    ) -> Connector {
         let server = Arc::clone(server);
         Box::new(move || {
             let server = Arc::clone(&server);
@@ -941,7 +965,11 @@ mod tests {
                 if refuse.load(std::sync::atomic::Ordering::SeqCst) {
                     return Err("no tunnel".into());
                 }
-                Ok(connect_to(&server).await.0)
+                let mut connection = connect_to(&server).await.0;
+                if let Some(identity) = identity {
+                    connection.set_identity(identity);
+                }
+                Ok(connection)
             })
         })
     }
@@ -1151,6 +1179,62 @@ mod tests {
         let still = tokio::time::timeout(Duration::from_millis(300), kept.next()).await;
         assert!(still.is_err(), "the other client heard {still:?}");
         end(server).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_reattach_takes_back_its_own_attach_at_once() {
+        //! Verifies: API-sessions-resume-where-stopped G-19
+        let server = server();
+        let (mut connection, served) = connect_to(&server).await;
+        connection.set_identity("this-run");
+        let process = connection
+            .run_session(&sh("echo one; read l; echo two"), &[], "", false)
+            .await
+            .unwrap();
+        let id = process.id().unwrap();
+        served.abort();
+        // The server still holds an attach of this client's identity, as it holds a dead one
+        // whose relay has not ended.
+        let (mut stale, _stale_served) = connect_to(&server).await;
+        stale.set_identity("this-run");
+        let _held = stale.attach_process(id).await.unwrap();
+        until(&mut stale, id, |s| s.attached && s.writer == "this-run").await;
+
+        let tries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reattach = Reattach::by(
+            connector_as(
+                &server,
+                Arc::default(),
+                Arc::clone(&tries),
+                Some("this-run"),
+            ),
+            REATTACH_WITHIN,
+        );
+        let (_signal, signals) = quiet();
+        let mut out = Vec::new();
+        let mut notes = Vec::new();
+        let status = tokio::time::timeout(
+            Duration::from_secs(10),
+            drive_process(
+                process,
+                false,
+                Some(&b"\n"[..]),
+                true,
+                Outputs {
+                    output: &mut out,
+                    errors: tokio::io::sink(),
+                    notes: &mut notes,
+                },
+                signals,
+                reattach,
+            ),
+        )
+        .await
+        .expect("the reattach took its own attach back")
+        .unwrap();
+        assert_eq!(status, 0, "{}", String::from_utf8_lossy(&notes));
+        assert_eq!(String::from_utf8_lossy(&out), "one\ntwo\n");
+        assert_eq!(tries.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]
