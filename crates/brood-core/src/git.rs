@@ -219,6 +219,7 @@ pub(crate) async fn download_from_clone<B: Backend>(
                 )));
             }
         }
+        // Nothing else writes to the clone while `brood up` runs, so the path stays as checked.
         backend.download(&container, &path).await
     }
     .await;

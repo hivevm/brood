@@ -359,13 +359,16 @@ fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
     let scratch = Scratch::new("build");
     let pid = std::process::id();
     let definition = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
-    let dockerfile = "FROM debian:bookworm-slim\nRUN echo built-by-brood > /built\n";
+    let dockerfile = "FROM debian:bookworm-slim\nRUN echo built-by-brood > /built\nCOPY . /ctx\n";
     let first_name = format!("brood-it-build1-{pid}");
     let second_name = format!("brood-it-build2-{pid}");
     let first = scratch.definition_of("a", &first_name, definition);
     let second = scratch.definition_of("b", &second_name, definition);
     for folder in [&first, &second] {
-        std::fs::write(folder.join(".devcontainer/Dockerfile"), dockerfile).unwrap();
+        let dir = folder.join(".devcontainer");
+        std::fs::write(dir.join("Dockerfile"), dockerfile).unwrap();
+        std::fs::write(dir.join(".dockerignore"), "notes.txt\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "not for the engine\n").unwrap();
     }
 
     let (ok, _, stderr) = scratch.up(&first);
@@ -373,8 +376,14 @@ fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
     assert!(stderr.contains("building"), "{stderr}");
     let (ok, _, stderr) = scratch.brood(&["use", &first_name]);
     assert!(ok, "brood use failed: {stderr}");
-    let shown = scratch.shell("echo \"[$(cat /built)]\"; exit\n");
+    let shown = scratch.shell("echo \"[$(cat /built)] [$(ls -A /ctx | tr '\\n' ' ')]\"; exit\n");
     assert!(shown.contains("[built-by-brood]"), "{shown}");
+    // The Dockerfile in its context is copied, and what .dockerignore names is not.
+    assert!(
+        shown.contains("Dockerfile") && shown.contains("devcontainer.json "),
+        "{shown}"
+    );
+    assert!(!shown.contains("notes.txt"), "{shown}");
 
     // The same Dockerfile and context start from the image built before.
     let (ok, _, stderr) = scratch.up(&second);

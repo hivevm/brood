@@ -110,8 +110,8 @@ pub trait Backend: Send + Sync {
         path: &str,
     ) -> impl Future<Output = Result<Option<u64>, CoreError>> + Send;
 
-    /// Where the symbolic link at `path` in the container points; `None` where `path` is no
-    /// link, or nothing lies there.
+    /// Where the symbolic link at `path` in the container points, by the engine's stat of it;
+    /// `None` where `path` is no link, or nothing lies there.
     fn link_target(
         &self,
         container: &str,

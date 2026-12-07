@@ -121,14 +121,26 @@ pub(crate) fn read_archive(
     archive: &[u8],
     keep: impl Fn(&Ignore, &str) -> bool,
 ) -> Result<Vec<Entry>, CoreError> {
-    // The `.dockerignore` first, wherever the archive holds it.
+    // The `.dockerignore` first, wherever the archive holds it, and the files a hard link names.
     let mut ignore = Ignore::default();
+    let mut linked = std::collections::HashSet::new();
     for item in tar::Archive::new(archive)
         .entries()
         .map_err(CoreError::Io)?
     {
         let mut item = item.map_err(CoreError::Io)?;
+        let kind = item.header().entry_type();
+        if kind == tar::EntryType::Link
+            && let Some(name) = item.link_name_bytes()
+        {
+            let name = String::from_utf8_lossy(&name).into_owned();
+            let named = name.trim_end_matches('/').split_once('/');
+            linked.extend(named.map(|(_, below)| below.to_string()));
+        }
         if below(&item)?.as_deref() == Some(ignore::FILE) {
+            if kind != tar::EntryType::Regular {
+                return Err(link_refused(ignore::FILE));
+            }
             let mut text = String::new();
             item.read_to_string(&mut text).map_err(CoreError::Io)?;
             ignore = Ignore::parse(&text);
@@ -144,7 +156,9 @@ pub(crate) fn read_archive(
         let Some(relative) = below(&item)? else {
             continue;
         };
-        if !keep(&ignore, &relative) {
+        let kept = keep(&ignore, &relative);
+        // A file a hard link names is read even where it is left out, for the link's sake.
+        if !kept && !linked.contains(&relative) {
             continue;
         }
         let header = item.header();
@@ -154,7 +168,9 @@ pub(crate) fn read_archive(
             tar::EntryType::Regular => {
                 let mut bytes = Vec::new();
                 item.read_to_end(&mut bytes).map_err(CoreError::Io)?;
-                files.insert(relative.clone(), bytes.clone());
+                if linked.contains(&relative) {
+                    files.insert(relative.clone(), bytes.clone());
+                }
                 Kind::File(bytes)
             }
             tar::EntryType::Link => {
@@ -165,7 +181,11 @@ pub(crate) fn read_archive(
                 let named = name.trim_end_matches('/').split_once('/').map(|(_, b)| b);
                 match named.and_then(|n| files.get(n)) {
                     Some(bytes) => Kind::File(bytes.clone()),
-                    None => continue,
+                    None => {
+                        return Err(CoreError::Workspace(format!(
+                            "{relative} is a hard link to {name}, which the archive does not hold"
+                        )));
+                    }
                 }
             }
             tar::EntryType::Symlink => Kind::Link(
@@ -176,14 +196,24 @@ pub(crate) fn read_archive(
             ),
             _ => continue,
         };
-        entries.push(Entry {
-            path: relative,
-            mode,
-            kind,
-        });
+        if kept {
+            entries.push(Entry {
+                path: relative,
+                mode,
+                kind,
+            });
+        }
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(entries)
+}
+
+/// The refusal of `name`, a symbolic link where Brood reads a file of its own.
+fn link_refused(name: &str) -> CoreError {
+    CoreError::Workspace(format!(
+        "{name} of the build is a symbolic link, which brood does not follow for a Definition \
+         from a Git URL; make it a file"
+    ))
 }
 
 /// The tar archive of `entries`, the same bytes for the same entries: owned by root, of one date.
@@ -300,11 +330,14 @@ async fn entries<B: Backend>(
     bounds: &Bounds,
     dockerfile: Option<&str>,
 ) -> Result<Vec<Entry>, CoreError> {
-    let keeps = |ignore: &Ignore, path: &str| {
-        Some(path) == dockerfile || path == ignore::FILE || ignore.keeps(path)
+    let dockerfile = dockerfile.map(String::from);
+    let blocking = |e: tokio::task::JoinError| {
+        CoreError::Workspace(format!("reading the build's context: {e}"))
     };
     if let Bounds::Clone(name) = bounds {
         let path = in_clone(&build.context, name, "the build's context")?;
+        // The engine sends the whole folder; what `.dockerignore` leaves out is dropped as the
+        // archive is read.
         let archive = git::download_from_clone(backend, name, &path)
             .await?
             .ok_or_else(|| {
@@ -313,20 +346,31 @@ async fn entries<B: Backend>(
                     build.context.display()
                 ))
             })?;
-        return read_archive(&archive, keeps);
+        return tokio::task::spawn_blocking(move || {
+            read_archive(&archive, |ignore: &Ignore, path: &str| {
+                Some(path) == dockerfile.as_deref() || path == ignore::FILE || ignore.keeps(path)
+            })
+        })
+        .await
+        .map_err(blocking)?;
     }
     let context = match bounds {
         Bounds::Folder(folder) => within(&build.context, folder, "the build's context")?,
         _ => build.context.clone(),
     };
-    let dockerfile = dockerfile.map(String::from);
+    let bounded = matches!(bounds, Bounds::Folder(_));
     tokio::task::spawn_blocking(move || {
-        let text = std::fs::read_to_string(context.join(ignore::FILE)).unwrap_or_default();
+        let file = context.join(ignore::FILE);
+        let is_link = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink());
+        if is_link && bounded {
+            return Err(link_refused(ignore::FILE));
+        }
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
         let ignore = Ignore::parse(&text).keeping(dockerfile);
         read_folder(&context, &ignore)
     })
     .await
-    .map_err(|e| CoreError::Workspace(format!("reading the build's context: {e}")))?
+    .map_err(blocking)?
 }
 
 /// The bytes of the Dockerfile of `build`, where it lies outside the context.
@@ -399,11 +443,20 @@ pub(crate) async fn image<B: Backend>(
             OUTSIDE.to_string()
         }
     };
-    // A link the builder follows within the context counts as the Dockerfile too.
-    if !entries
-        .iter()
-        .any(|e| e.path == dockerfile && !matches!(e.kind, Kind::Folder))
+    // A link the builder follows within the context counts as the Dockerfile too, where the
+    // Definition is the user's own; an engine may follow it out of the context.
+    let found = entries.iter().find(|e| e.path == dockerfile);
+    if matches!(
+        found,
+        Some(Entry {
+            kind: Kind::Link(_),
+            ..
+        })
+    ) && *bounds != Bounds::Host
     {
+        return Err(link_refused("the Dockerfile"));
+    }
+    if found.is_none_or(|e| matches!(e.kind, Kind::Folder)) {
         return Err(CoreError::Workspace(format!(
             "no Dockerfile at {}",
             build.dockerfile.display()
@@ -931,6 +984,73 @@ mod tests {
         let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, [".dockerignore", "a", "b"]);
         assert_eq!(entries[2].kind, Kind::File(b"same".to_vec()));
+    }
+
+    #[test]
+    fn a_hard_link_to_a_file_left_out_keeps_its_bytes_and_a_linked_ignore_file_is_refused() {
+        let held = |files: &[(&str, tar::EntryType, &[u8], Option<&str>)]| {
+            let mut held = tar::Builder::new(Vec::new());
+            for (path, kind, body, link) in files {
+                let mut header = tar::Header::new_gnu();
+                header.set_entry_type(*kind);
+                header.set_mode(0o644);
+                header.set_size(body.len() as u64);
+                match link {
+                    Some(target) => held.append_link(&mut header, path, target).unwrap(),
+                    None => held.append_data(&mut header, path, *body).unwrap(),
+                }
+            }
+            held.into_inner().unwrap()
+        };
+        use tar::EntryType::{Link, Regular, Symlink};
+        let bytes = held(&[
+            ("ctx/a", Regular, b"same", None),
+            ("ctx/b", Link, b"", Some("ctx/a")),
+            ("ctx/.dockerignore", Regular, b"a\n", None),
+        ]);
+        let entries = read_archive(&bytes, |i, p| i.keeps(p)).unwrap();
+        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
+        assert_eq!(paths, [".dockerignore", "b"]);
+        assert_eq!(entries[1].kind, Kind::File(b"same".to_vec()));
+
+        let linked = held(&[("ctx/.dockerignore", Symlink, b"", Some("/etc/passwd"))]);
+        let error = read_archive(&linked, |i, p| i.keeps(p)).unwrap_err();
+        assert!(error.to_string().contains("is a symbolic link"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_linked_dockerfile_or_ignore_file_of_a_urls_clone_is_refused() {
+        let folder = source(
+            "url-links",
+            &[("devcontainer.json", BUILD), ("real", "FROM debian\n")],
+        );
+        let dir = folder.join(".devcontainer");
+        std::os::unix::fs::symlink("real", dir.join("Dockerfile")).unwrap();
+        let definition = plan(&folder, &no_env).unwrap().definition;
+        let bounds = Bounds::Folder(folder.clone());
+        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("the Dockerfile of the build is a symbolic link")
+        );
+
+        std::fs::remove_file(dir.join("Dockerfile")).unwrap();
+        std::fs::write(dir.join("Dockerfile"), "FROM debian\n").unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", dir.join(".dockerignore")).unwrap();
+        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains(".dockerignore of the build"),
+            "{error}"
+        );
+        // The user's own folder may link either.
+        image(&FakeBackend::default(), &definition, &Bounds::Host, &|_| {})
+            .await
+            .unwrap();
     }
 
     #[test]

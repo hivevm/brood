@@ -115,7 +115,9 @@ pub(crate) fn read(
             }
             _ => {
                 let (path, options) = tmpfs(&value).map_err(|why| refuse(&why))?;
-                args.tmpfs.insert(path, options);
+                if args.tmpfs.insert(path, options).is_some() {
+                    return Err(refuse("names a path a tmpfs is mounted at already"));
+                }
             }
         }
     }

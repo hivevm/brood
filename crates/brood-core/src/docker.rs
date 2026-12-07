@@ -353,7 +353,12 @@ impl Backend for DockerBackend {
             .get_container_archive_info(container, Some(options))
             .await
         {
-            Ok(stat) => Ok(Some(stat.link_target).filter(|t| !t.is_empty())),
+            // Docker names a target only for a link, from its lstat; Podman names one for every
+            // path, the path itself where it is none. So a link is one by its mode's bit, or by
+            // a target that is not the path asked.
+            Ok(stat) => {
+                Ok(is_link(stat.file_mode, &stat.link_target, path).then_some(stat.link_target))
+            }
             Err(bollard::errors::Error::DockerResponseServerError {
                 status_code: 404, ..
             }) => Ok(None),
@@ -527,6 +532,16 @@ fn pull_reference(image: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// The bit of a symbolic link in a mode as Go's `os.FileMode` writes it, which the engine's stat
+/// of a path answers.
+const MODE_SYMLINK: u32 = 1 << 27;
+
+/// Whether the engine's stat of `path`, its `mode` and `target`, names a symbolic link.
+fn is_link(mode: u32, target: &str, path: &str) -> bool {
+    mode & MODE_SYMLINK != 0
+        || (!target.is_empty() && target.trim_end_matches('/') != path.trim_end_matches('/'))
+}
+
 fn engine_mount(mount: &Mount) -> EngineMount {
     EngineMount {
         typ: Some(match mount.kind {
@@ -689,13 +704,24 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        Mount, MountKind, engine_mount, forward_ports, metadata, ports_attributes, pull_reference,
-        remote_settings, transient, with_retries,
+        Mount, MountKind, engine_mount, forward_ports, is_link, metadata, ports_attributes,
+        pull_reference, remote_settings, transient, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn a_link_is_told_by_its_mode_or_by_a_target_that_is_not_its_path() {
+        // Docker: a target and the bit for a link alone.
+        assert!(is_link(1 << 27 | 0o777, "/target/other", "/target/a/ctx"));
+        assert!(!is_link(1 << 31 | 0o755, "", "/target/a"));
+        // Podman: a target for every path, the path itself where it is no link.
+        assert!(!is_link(1 << 31 | 0o755, "/target/a", "/target/a"));
+        assert!(!is_link(1 << 31 | 0o755, "/target/a/", "/target/a"));
+        assert!(is_link(1 << 31 | 0o755, "/target/other", "/target/a/ctx"));
+    }
 
     #[test]
     fn a_tmpfs_takes_its_mode_and_size_to_the_engine_and_another_mount_none() {

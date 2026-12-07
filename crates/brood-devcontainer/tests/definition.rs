@@ -420,6 +420,11 @@ fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
         ("ra-pids", r#"["--pids-limit=0"]"#, "--pids-limit 0"),
         ("ra-last", r#"["--hostname"]"#, "--hostname names no value"),
         ("ra-path", r#"["--tmpfs=tmp"]"#, "names no absolute path"),
+        (
+            "ra-twice",
+            r#"["--tmpfs=/t", "--tmpfs=/t:mode=700"]"#,
+            "mounted at already",
+        ),
     ] {
         let message = refused(case, args);
         assert!(message.starts_with("runArgs:"), "{case}: {message}");
