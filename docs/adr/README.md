@@ -137,7 +137,7 @@ is the table a session reads.
 | [SEC-server-placed-by-digest](SEC-server-placed-by-digest.md) | Brood places the Brood Server itself, at a path that names its version and digest | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | 🟢 |
 | [SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md) | A local folder's Workspace shares the host's Claude Code and gh logins, a Git URL's only on request | `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, every command that creates a Workspace or starts Claude Code | 🟢 |
 | [SEC-lifecycle-and-host-commands](SEC-lifecycle-and-host-commands.md) | Lifecycle commands run in the Workspace through the Brood Server, the host command only for a local folder or on request | `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, every command that starts a Workspace | 🟢 |
-| [SEC-selinux-off-for-host-binds](SEC-selinux-off-for-host-binds.md) | A container that binds a host path runs without SELinux separation where the engine enforces SELinux | `crates/brood-core/`, `crates/brood-api/`, every command that creates a Workspace or clones a Git URL into a host folder | 🟡 |
+| [SEC-selinux-off-for-host-binds](SEC-selinux-off-for-host-binds.md) | A container that binds a host path runs without SELinux separation where the engine enforces SELinux | `crates/brood-core/`, `crates/brood-api/`, every command that creates a Workspace or clones a Git URL into a host folder | 🟢 |
 
 ### Superseded and rejected
 
