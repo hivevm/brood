@@ -334,25 +334,31 @@ Brood's own releases are cut by pushing a tag, which the workflow `Release` buil
 1. Open a pull request into `main` that moves `version` under `[workspace.package]` of
    `Cargo.toml` to `X.Y.Z`, with the `Cargo.lock` it updates. The crates name each other by path
    alone, so that line is the one version to move.
-2. Once it has merged, tag its merge commit on `main` and push the tag. The tag's message becomes
-   the release's notes:
+2. Once it has merged, tag the head of `main` and push the tag alone; GitHub starts no workflow
+   for more than three tags pushed at once. The tag's message, kept verbatim, becomes the
+   release's notes:
 
    ```console
-   $ git fetch origin && git tag -a vX.Y.Z -F .scratch/<notes>.md origin/main
+   $ git fetch origin && git tag -a --cleanup=verbatim vX.Y.Z -F .scratch/<notes>.md origin/main
    $ git push origin vX.Y.Z
    ```
 
 3. The job `build` refuses a tag whose version is not the one in `Cargo.toml`, and one whose
    commit is not on `main`. It runs the build checks and builds the archive with
-   `scripts/build-release.sh`, with read rights alone. The job `publish` refuses a release that
-   exists, attests the archive's provenance, and publishes the GitHub Release of the tag with
-   the archive and `SHA256SUMS`.
+   `scripts/build-release.sh`, with read rights alone. The job `publish` attests the archive's
+   provenance and publishes the GitHub Release of the tag with the archive and `SHA256SUMS`; it
+   fails where that release exists.
 4. Where a run failed before it published, run it again: *Actions*, *Release*, *Re-run*, or
-   `gh workflow run release.yml -f tag=vX.Y.Z` on `main`.
+   `gh workflow run release.yml --ref vX.Y.Z`. A release left as a draft by a failed upload is
+   deleted by hand first.
 
-The job `publish` runs in the environment `release`. Under *Settings*, *Environments*, its
-deployment branches and tags are limited to the branch `main` and the tags `v*`, so that a run
-from another branch cannot publish. The environment has to have that rule before a release.
+Two repository settings must hold before a release:
+
+- The job `publish` runs in the environment `release`. Under *Settings*, *Environments*, its
+  deployment branches and tags are limited to the tags `v*`.
+- Under *Settings*, *Rules*, a tag ruleset for `v*` lets only the maintainers create, move, or
+  delete such a tag. A tag runs the workflow file of its own commit, so without the ruleset a
+  tag on a branch nobody reviewed could publish.
 
 `scripts/build-release.sh X.Y.Z` builds the same archive locally, under `target/dist/`. Its
 actions are pinned by commit SHA, which Dependabot moves

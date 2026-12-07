@@ -31,11 +31,12 @@ We will cut each release by pushing a tag `vX.Y.Z`; a workflow then publishes a 
 Linux archive with checksums and provenance.
 
 1. **Trigger.** The workflow `.github/workflows/release.yml` runs on the push of a tag
-   `vX.Y.Z`. A dispatch on `main`, given such a tag that exists, runs it again where a run failed
-   before it published. The version is the tag's, without its `v`.
+   `vX.Y.Z`. A dispatch on that tag runs it again where a run failed before it published. Either
+   way the tag's own workflow file runs, and no run on a branch builds or publishes. The version
+   is the tag's, without its `v`.
 2. **Checks.** Before it builds, the workflow must refuse a tag whose version differs from the
    workspace's in `Cargo.toml` at the tagged commit. It must refuse a tag whose commit does not
-   lie on `main`. Before it publishes, it must refuse a tag whose GitHub Release exists already.
+   lie on `main`. Publishing fails where the tag's GitHub Release exists already.
 3. **Build.** `scripts/build-release.sh` must build `brood` for `x86_64-unknown-linux-musl` and
    the Brood Server for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, with
    `--locked`, after the checks of `scripts/check-build.sh`.
@@ -47,20 +48,20 @@ Linux archive with checksums and provenance.
 6. **Provenance and publish.** The workflow must attest the archive's build provenance with
    GitHub's artifact attestations, so that `gh attestation verify` checks it. It creates the
    GitHub Release of the tag through `gh`, with the archive and `SHA256SUMS`, and makes no tag.
-   An annotated tag's message is the release's notes; a lightweight tag gets the notes GitHub
-   generates.
+   An annotated tag's message, as written and without a signature, is the release's notes; a
+   lightweight tag gets the notes GitHub generates.
 7. **Rights.** The workflow builds in a part of its own that holds `contents: read` alone and hands
    the archive on as an artifact. A second part attests and publishes it and holds `contents:
    write`, `id-token: write`, and `attestations: write`; it runs no build and no code of the
    dependencies. Every other workflow keeps `contents: read`. The tag reaches a script through the
    environment alone, never by an expression in its text.
 8. **Environment.** The publishing part runs in the environment `release`. Its deployment rules,
-   a repository setting, allow the tags `v*` and the branch `main` alone. A run from another
-   branch cannot publish, whatever its workflow file says.
+   a repository setting, allow the tags `v*` alone. A ruleset of the repository must let only the
+   maintainers create, move, or delete a tag `v*`. A tag runs the workflow file of its own commit.
+   Without the ruleset, whoever pushes a branch tags a workflow file of their own and publishes.
 
 **Out of scope:**
 
-- who may push a tag `v*`, which a ruleset of the repository can limit;
 - builds for aarch64 hosts, macOS, and Windows;
 - installers, packages, and signatures beyond the attestation;
 - how the version in `Cargo.toml` moves, which a pull request does before a release.
@@ -101,14 +102,16 @@ These are the documents as known; the links were not opened again for this recor
   twice, and the tag's message becomes the notes.
 - Positive: a user checks the archive with `sha256sum -c`, and with `gh attestation verify`
   against the source ref `refs/tags/vX.Y.Z`.
-- Negative / trade-offs: whoever may push a tag `v*` may start a release; the checks of clause 2
-  and the environment bound what it publishes.
-- Negative / trade-offs: the environment's deployment rules must allow the tags `v*` as well as
-  `main`, a repository setting the maintainer changes once.
+- Negative / trade-offs: the checks of clause 2 live in the workflow file the tag runs, so they
+  stop a mistake, not a pusher who changed that file. The ruleset of clause 8 is what stops that.
+- Negative / trade-offs: the environment's deployment rules and the ruleset are repository
+  settings, which no check reads; the maintainer sets them once.
+- Negative / trade-offs: GitHub starts no workflow for a push of more than three tags at once,
+  so a release tag is pushed alone.
 - Negative / trade-offs: the release workflow holds write rights, which the reference to its
   actions has to answer for
   ([SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md)).
-- Follow-ups: a ruleset that limits who may push a tag `v*`; builds for aarch64 hosts and macOS.
+- Follow-ups: builds for aarch64 hosts and macOS.
 
 ## Enforcement
 
@@ -118,7 +121,6 @@ tag, a tag on another commit, no `main` fetched, and a commit off `main`. It che
 layout, its modes, its checksum line, and that two packings of one build are the same. It cites
 this ADR with a `Verifies:` marker.
 
-**Not mechanically decidable:** clauses 1 and 6 to 8. The workflow's triggers, its refusal of an
-existing release, its attestation, its rights, and its environment are read by no check. The
-review of each change to `release.yml` checks them, and the environment's deployment rules are a
-repository setting.
+**Not mechanically decidable:** clauses 1 and 6 to 8. The workflow's triggers, its attestation,
+its rights, and its environment are read by no check. The review of each change to `release.yml`
+checks them. The environment's deployment rules and the ruleset are repository settings.

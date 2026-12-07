@@ -5,13 +5,14 @@ name: Release
 # build checks, builds the static Linux archive of brood and its Brood Servers, attests its
 # provenance, and publishes the GitHub Release of the tag with the archive and SHA256SUMS. An
 # annotated tag's message is the release's notes; a lightweight tag gets the notes GitHub
-# generates. A dispatch with an existing tag runs it again, where a run failed before it published.
+# generates. A dispatch on the tag itself, 'gh workflow run release.yml --ref vX.Y.Z', runs it again
+# where a run failed before it published, with the tag's own workflow file.
 #
 # Two jobs split the rights (OPS-releases-on-version-tags, clause 7). 'build' holds read rights
 # alone: the build checks, the build scripts of the dependencies, and the release builds run there,
 # and hand the archive on as an artifact. 'publish' runs no build; it attests the archive and
 # publishes it with write rights, in the environment 'release', whose deployment rules the
-# repository limits to the tags v* and to main (clause 8).
+# repository limits to the tags v*; a ruleset limits who creates, moves, or deletes them (clause 8).
 #
 # Its actions are pinned by commit SHA (SEC-action-refs-sha-for-release); Dependabot moves the
 # pins. The checkout runs with 'persist-credentials: false'; the release goes through gh, with the
@@ -23,11 +24,6 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
-    inputs:
-      tag:
-        description: "An existing tag vX.Y.Z to release again, where a run failed before it published"
-        required: true
-        type: string
 
 permissions:
   contents: read
@@ -38,7 +34,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -46,7 +42,7 @@ jobs:
     outputs:
       version: ${{ steps.tag.outputs.version }}
     env:
-      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      TAG: ${{ github.ref_name }}
     steps:
       - name: Read the version from the tag
         id: tag
@@ -76,8 +72,9 @@ jobs:
       - name: Take the notes from an annotated tag
         run: |
           if [ "$(git cat-file -t "refs/tags/$TAG")" = tag ]; then
-            git for-each-ref --format='%(contents:subject)%0a%0a%(contents:body)' "refs/tags/$TAG" \
-              > target/dist/NOTES.md
+            # The message as written, without a signature where the tag is signed.
+            git for-each-ref --format='%(contents)' "refs/tags/$TAG" \
+              | sed '/^-----BEGIN [A-Z ]*SIGNATURE-----$/,$d' > target/dist/NOTES.md
           fi
       - name: Hand the archive to the publishing job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -89,7 +86,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release
@@ -115,10 +112,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "the release v$VERSION exists already" >&2
-            exit 1
-          fi
           if [ -f dist/NOTES.md ]; then notes=(--notes-file dist/NOTES.md); else notes=(--generate-notes); fi
           gh release create "v$VERSION" \
             --repo "$GITHUB_REPOSITORY" \
