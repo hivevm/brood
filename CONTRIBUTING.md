@@ -377,7 +377,8 @@ or transfer:
   commits in place of those a review saw
   ([NUC-main-only-via-pr §4](docs/adr/NUC-main-only-via-pr.md)); requires the
   <!-- required-checks begin — compared with the workflow's jobs by scripts/check-docs.sh -->
-  `docs`, `traceability`, `devcontainer`, `sensors`, `shell`, `build`, and `integration`
+  `docs`, `traceability`, `devcontainer`, `sensors`, `shell`, `build`, `integration`,
+  `podman (rootful)`, `podman (rootless)`, and `kiri`
   <!-- required-checks end -->
   jobs of the **Checks** workflow as required status checks (rulesets list checks as they report:
   a job by its name, a job with a matrix by one check run per entry, such as

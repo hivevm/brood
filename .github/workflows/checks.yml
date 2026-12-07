@@ -1,8 +1,8 @@
 name: Checks
 
-# Enforces the repository's rules as CI. Pure bash + coreutils — nothing is installed but nuc
-# (ShellCheck, used by the shell job, ships preinstalled on the GitHub-hosted runner
-# image). The git hooks hand their work to nuc, so each job that runs a hook, through the
+# Enforces the repository's rules as CI. Pure bash + coreutils — nothing is installed but nuc,
+# the Rust toolchain, and the engines the jobs podman and kiri measure (ShellCheck, used by the
+# shell job, ships preinstalled on the GitHub-hosted runner image). The git hooks hand their work to nuc, so each job that runs a hook, through the
 # self-test of the hooks or one that runs it again, installs nuc first by the Action of
 # hivevm/nuc-tools, which verifies it against the checksums of its release (NUC-hooks-run-nuc §4).
 # scripts/check-all.sh is the local equivalent; the rule docs/check-lists of
@@ -17,10 +17,22 @@ name: Checks
 # review-binding.yml, the repository settings sensor on a human's instruction
 # (NUC-checks-are-bash §7); this workflow runs the self-test of each.
 #
-# The jobs build and integration install the toolchain of OPS-rust-workspace-with-cargo: rustup,
-# preinstalled on the runner, installs the release rust-toolchain.toml pins. integration runs the
-# tests that need a container engine, on the runner's Docker (OPS-devcontainer-rust-without-engine
-# §4).
+# The jobs build, integration, podman, and kiri install the toolchain of
+# OPS-rust-workspace-with-cargo: rustup, preinstalled on the runner, installs the release
+# rust-toolchain.toml pins. integration runs the tests that need a container engine, on the
+# runner's Docker (OPS-devcontainer-rust-without-engine §4).
+#
+# podman and kiri run Q-4's checklist through scripts/check-integration.sh --checklist on the other
+# engines Q-4 names, as required checks like every job here (ARC-host-ids-gated-per-engine §8).
+# podman serves Podman's Docker-compatible API, rootful and rootless, each on a socket of its own.
+# The rootful socket is opened to the runner's user with 'chmod a+rw', which a runner that lives
+# for one job allows. kiri installs kiri-lite, the engine alone, from Kiri's GitHub release as a
+# .deb, pinned by its version and SHA-256 (SHA256SUMS of that release). Its systemd unit serves the
+# Docker Engine API on /run/kiri/docker.sock for the group 'kiri'. 'kiri host-access' gives the
+# runner's user access and starts the engine, as the package asks. The socket is opened to that
+# user with 'chmod a+rw' as well, since a group joined now counts only for later logins. In both
+# jobs DOCKER_HOST names the socket, so the docker CLI of the check and bollard both reach that
+# engine, not the runner's Docker.
 #
 # Every job is bounded by a timeout — a hung step would otherwise occupy a runner until the
 # platform's own six-hour limit — and every checkout runs with 'persist-credentials: false': the
@@ -228,3 +240,84 @@ jobs:
         run: rustup toolchain install
       - name: Run the tests against the runner's Docker
         run: bash scripts/check-integration.sh --require-engine
+
+  podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [rootful, rootless]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Serve Podman's API, rootful
+        if: matrix.mode == 'rootful'
+        run: |
+          socket="$RUNNER_TEMP/podman-root.sock"
+          sudo podman system service --time=0 "unix://$socket" &
+          for _ in $(seq 30); do [ -S "$socket" ] && break; sleep 1; done
+          [ -S "$socket" ] || { echo "Podman's rootful socket never appeared" >&2; exit 1; }
+          sudo chmod a+rw "$socket"
+          echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
+      - name: Serve Podman's API, rootless
+        if: matrix.mode == 'rootless'
+        run: |
+          socket="$RUNNER_TEMP/podman-user.sock"
+          podman system service --time=0 "unix://$socket" &
+          for _ in $(seq 30); do [ -S "$socket" ] && break; sleep 1; done
+          [ -S "$socket" ] || { echo "Podman's rootless socket never appeared" >&2; exit 1; }
+          echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
+      - name: Run Q-4's checklist against Podman
+        run: bash scripts/check-integration.sh --require-engine --checklist
+
+  kiri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KIRI_VERSION: 0.3.0
+      KIRI_SHA256: fe65b5fedbe368a5c050054e40f1186c51f4f39f2ca6ddec570d9abfb81d664e
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Install Kiri and serve its API
+        run: |
+          deb="$RUNNER_TEMP/kiri-lite_${KIRI_VERSION}_amd64.deb"
+          curl -fsSL -o "$deb" \
+            "https://github.com/libracoder/kiri/releases/download/v${KIRI_VERSION}/kiri-lite_${KIRI_VERSION}_amd64.deb"
+          echo "$KIRI_SHA256  $deb" | sha256sum -c -
+          sudo apt-get install -y "$deb"
+          # The package says the engine starts once a user is given access to it.
+          sudo kiri host-access "$USER"
+          sudo systemctl start kiri
+          socket=/run/kiri/docker.sock
+          # The runner's user joined the group 'kiri' only for later logins, so the socket is
+          # opened to it as well, again until the engine answers: the daemon may make the socket
+          # anew as it starts.
+          for _ in $(seq 30); do
+            if [ -S "$socket" ]; then
+              sudo chmod a+rw "$socket"
+              DOCKER_HOST="unix://$socket" docker version >/dev/null 2>&1 && break
+            fi
+            sleep 1
+          done
+          ls -la /run/kiri || true
+          DOCKER_HOST="unix://$socket" docker version >/dev/null 2>&1 || {
+            sudo journalctl -u kiri --no-pager | tail -50
+            echo "Kiri's API never answered on $socket" >&2
+            exit 1
+          }
+          echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
+      - name: Show the engine
+        run: docker version
+      - name: Run Q-4's checklist against Kiri
+        run: bash scripts/check-integration.sh --require-engine --checklist
+      - name: Kiri's log, after a failure
+        if: failure()
+        run: sudo journalctl -u kiri --no-pager | tail -200
