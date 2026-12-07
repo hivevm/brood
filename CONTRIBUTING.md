@@ -328,8 +328,9 @@ releases of its own may run the sensor for their notes.
 
 ### Releases of Brood
 
-Brood's own releases are cut by pushing a tag, which the workflow `Release` builds and publishes
-([OPS-releases-on-version-tags](docs/adr/OPS-releases-on-version-tags.md)):
+Brood's own releases are cut by pushing a tag `version/X.Y.Z` on `main`, which the workflow
+`Release` builds and publishes
+([OPS-releases-on-version-path-tags](docs/adr/OPS-releases-on-version-path-tags.md)):
 
 1. Open a pull request into `main` that moves `version` under `[workspace.package]` of
    `Cargo.toml` to `X.Y.Z`, with the `Cargo.lock` it updates. The crates name each other by path
@@ -339,8 +340,8 @@ Brood's own releases are cut by pushing a tag, which the workflow `Release` buil
    release's notes:
 
    ```console
-   $ git fetch origin && git tag -a --cleanup=verbatim vX.Y.Z -F .scratch/<notes>.md origin/main
-   $ git push origin vX.Y.Z
+   $ git fetch origin && git tag -a --cleanup=verbatim version/X.Y.Z -F .scratch/<notes>.md origin/main
+   $ git push origin version/X.Y.Z
    ```
 
 3. The job `build` refuses a tag whose version is not the one in `Cargo.toml`, and one whose
@@ -348,17 +349,17 @@ Brood's own releases are cut by pushing a tag, which the workflow `Release` buil
    `scripts/build-release.sh`, with read rights alone. The job `publish` attests the archive's
    provenance and publishes the GitHub Release of the tag with the archive and `SHA256SUMS`; it
    fails where that release exists.
-4. Where a run failed before it published, run it again: *Actions*, *Release*, *Re-run*, or
-   `gh workflow run release.yml --ref vX.Y.Z`. A release left as a draft by a failed upload is
+4. Where a run failed before it published, run it again: *Actions*, *Release*, *Re-run*, or `gh
+   workflow run release.yml --ref version/X.Y.Z`. A release left as a draft by a failed upload is
    deleted by hand first.
 
 Two repository settings must hold before a release:
 
 - The job `publish` runs in the environment `release`. Under *Settings*, *Environments*, its
-  deployment branches and tags are limited to the tags `v*`.
-- Under *Settings*, *Rules*, a tag ruleset for `v*` lets only the maintainers create, move, or
-  delete such a tag. A tag runs the workflow file of its own commit, so without the ruleset a
-  tag on a branch nobody reviewed could publish.
+  deployment branches and tags are limited to the tags `version/*`.
+- Under *Settings*, *Rules*, a tag ruleset for `version/*` lets only the maintainers create, move,
+  or delete such a tag. A tag runs the workflow file of its own commit, so without the ruleset a tag
+  on a branch nobody reviewed could publish.
 
 `scripts/build-release.sh X.Y.Z` builds the same archive locally, under `target/dist/`. Its
 actions are pinned by commit SHA, which Dependabot moves

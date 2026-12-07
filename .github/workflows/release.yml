@@ -1,18 +1,21 @@
 name: Release
 
-# Cuts a release when a maintainer pushes a tag vX.Y.Z (OPS-releases-on-version-tags): checks that
+# Cuts a release when a maintainer pushes a tag version/X.Y.Z on main
+# (OPS-releases-on-version-path-tags): checks that
 # the tag's version is the workspace's in Cargo.toml and that its commit lies on main, runs the
 # build checks, builds the static Linux archive of brood and its Brood Servers, attests its
 # provenance, and publishes the GitHub Release of the tag with the archive and SHA256SUMS. An
 # annotated tag's message is the release's notes; a lightweight tag gets the notes GitHub
-# generates. A dispatch on the tag itself, 'gh workflow run release.yml --ref vX.Y.Z', runs it again
+# generates. A dispatch on the tag itself, 'gh workflow run release.yml --ref version/X.Y.Z', runs it
+# again
 # where a run failed before it published, with the tag's own workflow file.
 #
-# Two jobs split the rights (OPS-releases-on-version-tags, clause 7). 'build' holds read rights
+# Two jobs split the rights (OPS-releases-on-version-path-tags, clause 7). 'build' holds read rights
 # alone: the build checks, the build scripts of the dependencies, and the release builds run there,
 # and hand the archive on as an artifact. 'publish' runs no build; it attests the archive and
 # publishes it with write rights, in the environment 'release', whose deployment rules the
-# repository limits to the tags v*; a ruleset limits who creates, moves, or deletes them (clause 8).
+# repository limits to the tags version/*; a ruleset limits who creates, moves, or deletes them
+# (clause 8).
 #
 # Its actions are pinned by commit SHA (SEC-action-refs-sha-for-release); Dependabot moves the
 # pins. The checkout runs with 'persist-credentials: false'; the release goes through gh, with the
@@ -22,7 +25,7 @@ name: Release
 on:
   push:
     tags:
-      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "version/[0-9]+.[0-9]+.[0-9]+"
   workflow_dispatch:
 
 permissions:
@@ -47,8 +50,8 @@ jobs:
       - name: Read the version from the tag
         id: tag
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "'$TAG' is no tag vX.Y.Z" >&2; exit 1; }
-          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          [[ "$TAG" =~ ^version/[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "'$TAG' is no tag version/X.Y.Z" >&2; exit 1; }
+          echo "version=${TAG#version/}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ env.TAG }}
@@ -113,7 +116,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ -f dist/NOTES.md ]; then notes=(--notes-file dist/NOTES.md); else notes=(--generate-notes); fi
-          gh release create "v$VERSION" \
+          gh release create "version/$VERSION" \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
             --title "Brood $VERSION" \

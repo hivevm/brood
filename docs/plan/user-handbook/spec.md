@@ -99,5 +99,5 @@ build Brood, and states where Q-4's portability stands today.
 ## ADR impact
 
 Bound: NUC-documents-are-fixed (the handbook is a further document; the README holds no
-mechanics), NUC-releases-are-semver-tags and OPS-releases-on-version-tags (ticket 03), and the
+mechanics), NUC-releases-are-semver-tags and OPS-releases-on-version-path-tags (ticket 03), and the
 ADRs of the behaviour the handbook describes. No new ADR: the handbook decides nothing.

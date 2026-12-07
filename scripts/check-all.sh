@@ -255,7 +255,7 @@ run "Build" scripts/check-build.sh
 # a fresh build with BROOD_SERVER_DIR (OPS-server-binaries-beside-brood).
 # On instruction: scripts/build-server.sh
 # The release workflow builds the archive through this script, which a human starts
-# (OPS-releases-on-version-tags); here it checks the inputs of a release and builds nothing.
+# (OPS-releases-on-version-path-tags); here it checks the inputs of a release and builds nothing.
 # Its publishing job attests and uploads with commands of its own, which no push could run.
 # Not a gate: .github/workflows/release.yml
 run "Build release self-test" scripts/test-build-release.sh
