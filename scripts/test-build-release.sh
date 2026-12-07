@@ -67,14 +67,14 @@ refused "a version not of the form X.Y.Z is refused" "release/version:form" --ro
 refused "a version not the workspace's is refused" "release/version:cargo" --root "$d" --check-tag 1.2.4
 refused "a build checks the version too" "release/version:cargo" --root "$d" 1.2.4
 refused "a version without its tag is refused" "release/tag:missing" --root "$d" --check-tag 1.2.3
-git -C "$d" tag -a v1.2.3 -m "notes"
+git -C "$d" tag -a version/1.2.3 -m "notes"
 refused "a tag without origin/main fetched is refused" "release/tag:no-main" --root "$d" --check-tag 1.2.3
 git -C "$d" update-ref refs/remotes/origin/main HEAD
 check "an annotated tag on the commit checked out, on main, passes" \
   bash -c 'bash "$1" --root "$2" --check-tag 1.2.3 >/dev/null' _ "$SCRIPT" "$d"
 git -C "$d" commit -q --allow-empty -m later
 refused "a tag on another commit is refused" "release/tag:elsewhere" --root "$d" --check-tag 1.2.3
-git -C "$d" tag -f -a v1.2.3 -m "notes" >/dev/null
+git -C "$d" tag -f -a version/1.2.3 -m "notes" >/dev/null
 refused "a tag on a commit off main is refused" "release/tag:off-main" --root "$d" --check-tag 1.2.3
 git -C "$d" update-ref refs/remotes/origin/main HEAD
 

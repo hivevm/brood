@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Builds the release archive of Brood for Linux (OPS-releases-on-version-tags §3–§5): brood
+# Builds the release archive of Brood for Linux (OPS-releases-on-version-path-tags §3–§5): brood
 # static for x86_64-unknown-linux-musl, the Brood Server for both musl targets through
 # scripts/build-server.sh, the licences, and the README, in one folder brood-<version>/, packed as
 #
@@ -8,8 +8,8 @@
 #   target/dist/SHA256SUMS
 #
 # With --check-tag it only checks the version of a tag and builds nothing
-# (OPS-releases-on-version-tags §1, §2): it must have the form X.Y.Z, equal the workspace's version
-# in Cargo.toml, and name a tag v<version> on the commit checked out, which lies on origin/main.
+# (OPS-releases-on-version-path-tags §1, §2): it must have the form X.Y.Z, equal the workspace's version
+# in Cargo.toml, and name a tag version/<version> on the commit checked out, which lies on origin/main.
 # The release workflow runs it first, then scripts/check-build.sh, then this script without the
 # flag, which checks the form and Cargo.toml again.
 #
@@ -68,15 +68,15 @@ declared="$(workspace_version)"
 [[ "$version" == "$declared" ]] \
   || refuse "the version $version is not the workspace's, $declared in Cargo.toml; move it in a pull request first [release/version:cargo]"
 if ((only_check)); then
-  tagged="$(git rev-parse -q --verify "refs/tags/v$version^{commit}")" \
-    || refuse "no tag v$version names the release; push it first [release/tag:missing]"
+  tagged="$(git rev-parse -q --verify "refs/tags/version/$version^{commit}")" \
+    || refuse "no tag version/$version names the release; push it first [release/tag:missing]"
   [[ "$tagged" == "$(git rev-parse HEAD)" ]] \
-    || refuse "the tag v$version names $tagged, not the commit checked out [release/tag:elsewhere]"
+    || refuse "the tag version/$version names $tagged, not the commit checked out [release/tag:elsewhere]"
   git rev-parse -q --verify refs/remotes/origin/main >/dev/null \
     || refuse "origin/main is not fetched, so the tag's place cannot be told [release/tag:no-main]"
   git merge-base --is-ancestor HEAD refs/remotes/origin/main \
-    || refuse "the tag v$version names a commit that is not on main [release/tag:off-main]"
-  echo "Release: tag v$version checked."
+    || refuse "the tag version/$version names a commit that is not on main [release/tag:off-main]"
+  echo "Release: tag version/$version checked."
   exit 0
 fi
 
