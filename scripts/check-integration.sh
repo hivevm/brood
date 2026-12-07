@@ -74,9 +74,11 @@ if ((idle)); then
   exit 0
 fi
 if ((checklist)); then
-  cargo test -p brood-cli --test workspaces --test exec_tunnel --locked --no-fail-fast -- \
-    --ignored --exact \
+  cargo test -p brood-cli --test workspaces --test exec_tunnel --test git_sources --locked \
+    --no-fail-fast -- --ignored --exact \
     a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_user \
+    a_dockerfile_is_built_once_and_its_workspace_runs_from_it \
+    a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context \
     the_server_outlives_brood_and_two_pings_reach_the_same_process \
     a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it \
     brood_exec_detaches_on_sigterm_and_brood_attach_collects_the_output_and_exit --nocapture \
