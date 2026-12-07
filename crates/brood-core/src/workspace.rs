@@ -264,6 +264,11 @@ pub async fn plan_url_with<B: Backend>(
         progress(Phase::Cloning(url.to_string()));
         let cloned = git::clone(backend, url, &Target::Host(dir.to_path_buf()), host_user).await?;
         let folder = cloned.folder.expect("a clone on the host has a folder");
+        // No link on the way to the Definition or its lockfile (SEC-url-sources-read-within-clone).
+        if let Ok(file) = brood_devcontainer::find(&folder) {
+            git::refuse_host_links(&folder, &file)?;
+            git::refuse_host_links(&folder, &brood_devcontainer::lock_path(&file))?;
+        }
         return plan(&folder, env).map(|plan| Plan {
             from_url: true,
             ..plan

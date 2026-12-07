@@ -355,7 +355,10 @@ async fn entries<B: Backend>(
         .map_err(blocking)?;
     }
     let context = match bounds {
-        Bounds::Folder(folder) => within(&build.context, folder, "the build's context")?,
+        Bounds::Folder(folder) => {
+            git::refuse_host_links(folder, &build.context)?;
+            within(&build.context, folder, "the build's context")?
+        }
         _ => build.context.clone(),
     };
     let bounded = matches!(bounds, Bounds::Folder(_));
@@ -390,6 +393,7 @@ async fn dockerfile_outside<B: Backend>(
             Ok(git::first_file(&archive)?.into_bytes())
         }
         Bounds::Folder(folder) => {
+            git::refuse_host_links(folder, &build.dockerfile)?;
             let path = within(&build.dockerfile, folder, "the Dockerfile").map_err(|e| {
                 if build.dockerfile.exists() {
                     e
@@ -480,7 +484,7 @@ pub(crate) async fn image<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-images-built-from-dockerfile G-23
+    //! Verifies: ARC-images-built-from-dockerfile G-23 SEC-url-sources-read-within-clone
     use super::*;
     use crate::fake::FakeBackend;
     use crate::workspace::{Outcome, plan, up_with};

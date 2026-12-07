@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{LOCATIONS, Mount, MountKind};
 
@@ -153,47 +153,63 @@ pub async fn clone<B: Backend>(
 }
 
 /// The Definition of the clone `name` in the volume: the path it lies at, for messages, and its
-/// text, read through the engine's archive API (§5).
+/// text, read through the engine's archive API, no symbolic link on the way (§5,
+/// SEC-url-sources-read-within-clone §3).
 pub async fn read_definition<B: Backend>(
     backend: &B,
     name: &str,
 ) -> Result<(PathBuf, String), CoreError> {
-    let container = park(backend, volume_mount()).await?;
-    let found = async {
-        for location in LOCATIONS {
-            let path = format!("{MOUNTED_AT}/{name}/{location}");
-            if let Some(archive) = backend.download(&container, &path).await? {
-                let text = first_file(&archive)?;
-                return Ok(Some((
-                    PathBuf::from(format!("{VOLUME}/{name}/{location}")),
-                    text,
-                )));
-            }
+    for location in LOCATIONS {
+        if let Some(archive) = download_from_clone(backend, name, location).await? {
+            let text = first_file(&archive)?;
+            return Ok((PathBuf::from(format!("{VOLUME}/{name}/{location}")), text));
         }
-        Ok(None)
     }
-    .await;
-    let _ = backend.remove(&container).await;
-    found?.ok_or_else(|| {
-        CoreError::Workspace(format!(
-            "no devcontainer.json found in the clone {VOLUME}/{name}; tried {}",
-            LOCATIONS.join(" and ")
-        ))
-    })
+    Err(CoreError::Workspace(format!(
+        "no devcontainer.json found in the clone {VOLUME}/{name}; tried {}",
+        LOCATIONS.join(" and ")
+    )))
 }
 
-/// The text of the file at `relative` in the clone `name` in the volume, where it lies there.
+/// The text of the file at `relative` in the clone `name` in the volume, where it lies there, no
+/// symbolic link on the way (SEC-url-sources-read-within-clone §3).
 pub async fn read_file<B: Backend>(
     backend: &B,
     name: &str,
     relative: &str,
 ) -> Result<Option<String>, CoreError> {
-    let container = park(backend, volume_mount()).await?;
-    let held = backend
-        .download(&container, &format!("{MOUNTED_AT}/{name}/{relative}"))
-        .await;
-    let _ = backend.remove(&container).await;
-    held?.map(|archive| first_file(&archive)).transpose()
+    download_from_clone(backend, name, relative)
+        .await?
+        .map(|archive| first_file(&archive))
+        .transpose()
+}
+
+/// Refuses `path` where it lies outside `root`, a clone in a host folder, or where a symbolic
+/// link lies on the way from `root` down to it, by `lstat`
+/// (SEC-url-sources-read-within-clone §2, §3).
+pub(crate) fn refuse_host_links(root: &Path, path: &Path) -> Result<(), CoreError> {
+    let path = brood_devcontainer::normal(path);
+    let below = path.strip_prefix(root).map_err(|_| {
+        CoreError::Workspace(format!(
+            "{} lies outside the clone {}",
+            path.display(),
+            root.display()
+        ))
+    })?;
+    let mut at = root.to_path_buf();
+    for part in std::iter::once(None).chain(below.components().map(Some)) {
+        if let Some(part) = part {
+            at.push(part);
+        }
+        let is_link = std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type().is_symlink());
+        if is_link {
+            return Err(CoreError::Workspace(format!(
+                "{} is a symbolic link; brood follows none in a clone of a Git URL",
+                at.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// The tar archive of the file or folder at `relative` in the clone `name` in the volume; `None`
@@ -207,7 +223,15 @@ pub(crate) async fn download_from_clone<B: Backend>(
     let container = park(backend, volume_mount()).await?;
     let held = async {
         let mut path = format!("{MOUNTED_AT}/{name}");
-        let parts = relative.split('/').filter(|p| !p.is_empty() && *p != ".");
+        let parts: Vec<&str> = relative
+            .split('/')
+            .filter(|p| !p.is_empty() && *p != ".")
+            .collect();
+        if parts.contains(&"..") {
+            return Err(CoreError::Workspace(format!(
+                "{VOLUME}/{name}/{relative} leaves the clone"
+            )));
+        }
         for part in std::iter::once("").chain(parts) {
             if !part.is_empty() {
                 path = format!("{path}/{part}");
@@ -215,7 +239,7 @@ pub(crate) async fn download_from_clone<B: Backend>(
             if backend.link_target(&container, &path).await?.is_some() {
                 let shown = path.replacen(MOUNTED_AT, VOLUME, 1);
                 return Err(CoreError::Workspace(format!(
-                    "{shown} is a symbolic link; brood sends nothing through one from a clone"
+                    "{shown} is a symbolic link; brood follows none in a clone of a Git URL"
                 )));
             }
         }
@@ -343,6 +367,54 @@ pub fn host_user() -> String {
 mod tests {
     //! Verifies: ARC-git-urls-cloned-by-helper G-4
     use super::*;
+
+    #[tokio::test]
+    async fn a_link_on_the_way_to_a_clones_definition_or_lockfile_is_refused() {
+        //! Verifies: SEC-url-sources-read-within-clone
+        let backend = crate::fake::FakeBackend::default();
+        backend.links.lock().unwrap().insert(
+            "/target/demo/.devcontainer".into(),
+            "/target/other/.devcontainer".into(),
+        );
+        let error = read_definition(&backend, "demo").await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("dc-projects/demo/.devcontainer is a symbolic link"),
+            "{error}"
+        );
+        let error = read_file(&backend, "demo", ".devcontainer/devcontainer-lock.json")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("is a symbolic link"), "{error}");
+        // Nothing was downloaded through the link, and a path that climbs out is refused too.
+        assert!(backend.downloads.lock().unwrap().is_empty());
+        let error = read_file(&backend, "demo", "../other/secret")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("leaves the clone"), "{error}");
+    }
+
+    #[test]
+    fn a_link_or_a_path_outside_a_clone_in_a_host_folder_is_refused() {
+        //! Verifies: SEC-url-sources-read-within-clone
+        let root = std::env::temp_dir().join(format!("brood-host-links-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let clone = root.join("clone");
+        std::fs::create_dir_all(clone.join("real")).unwrap();
+        std::fs::create_dir_all(root.join("other/.devcontainer")).unwrap();
+        std::os::unix::fs::symlink("../other/.devcontainer", clone.join(".devcontainer")).unwrap();
+        let file = clone.join(".devcontainer/devcontainer.json");
+        let error = refuse_host_links(&clone, &file).unwrap_err();
+        assert!(error.to_string().contains("is a symbolic link"), "{error}");
+        let error = refuse_host_links(&clone, &clone.join("../other")).unwrap_err();
+        assert!(
+            error.to_string().contains("lies outside the clone"),
+            "{error}"
+        );
+        refuse_host_links(&clone, &clone.join("real/devcontainer.json")).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn urls_are_told_from_folders() {

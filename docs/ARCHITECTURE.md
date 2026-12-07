@@ -313,12 +313,16 @@ The files and processes services ride the same tunnel (G-7):
    image, with the volume mounted, runs `git clone` as root, and is removed. A subfolder that
    exists is reused; git's message ends a clone that fails.
 3. A container of the same image, created but never started, reads the Definition from the
-   volume through the engine's archive API. `${localWorkspaceFolder}` ends it here.
+   volume through the engine's archive API. It stats each part of the path first, and refuses a
+   symbolic link on the way, here and for the lockfile and a build's files
+   ([SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
+   `${localWorkspaceFolder}` ends it here.
 4. The Workspace mounts the volume with the subpath `<name>`. After the first start of a fresh
    clone, an exec as root gives the clone to the remote user.
 
 With `--into <folder>` the helper mounts that host folder and runs as the host's user, or as root
-under a rootless engine, whose root is the host's user. The clone then starts as a local folder.
+under a rootless engine, whose root is the host's user. The clone then starts as a local folder,
+except that no file of it is read through a symbolic link, and a build reads nothing outside it.
 
 `brood daemon`
 ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)):
