@@ -99,13 +99,15 @@ Only a normalization renumbers them
     client that writes.
 19. **G-19** — When the Exec Tunnel of a client attached to a Session breaks, the client shall
     attach to the same Session again within 30 seconds, or detach with a status of its own.
-20. **G-20** — When a process in a running Workspace listens on a TCP or UDP port, the system shall
-    serve it on the host's loopback, under the attributes `portsAttributes` gives it, unless its
-    `onAutoForward` is `ignore`.
+20. **G-20** — When a process in a running Workspace listens on a TCP port, or binds a UDP port
+    outside the container's ephemeral range, the system shall serve it on the host's loopback,
+    under the attributes `portsAttributes` gives it, unless its `onAutoForward` is `ignore` or the
+    Workspace runs on the host's network.
 21. **G-21** — When `brood` ends, the forwards of every running Workspace shall stay served by a
     `brood daemon` until the Workspace stops or the daemon is stopped.
-22. **G-22** — When Brood places the Brood Server of a version, the system shall remove the folders
-    of other versions under `/opt/brood/` that no running Brood Server uses.
+22. **G-22** — When Brood places or starts the Brood Server of a version, the system shall remove
+    the folders of other builds under `/opt/brood/` that no running Brood Server uses and that
+    arrived more than ten minutes before.
 
 ## Quality Goals
 
