@@ -128,7 +128,7 @@ is the table a session reads.
 | [SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md) | Workflows reference actions by major tag, the release workflow by commit SHA | `.github/workflows/`, `.github/dependabot.yml`, `scripts/check-action-refs.sh` | 🟢 |
 | [SEC-url-sources-read-within-clone](SEC-url-sources-read-within-clone.md) | Brood reads a source from a Git URL only within its clone, and follows no symbolic link there | `crates/brood-core/`, every command that starts a Workspace from a Git URL | 🟢 |
 | [SEC-server-placed-by-digest](SEC-server-placed-by-digest.md) | Brood places the Brood Server itself, at a path that names its version and digest | `crates/brood-core/`, `crates/brood-server/`, the definition of every Workspace Brood starts | 🟢 |
-| [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Every Workspace shares the host's Claude Code and gh logins, never isolated | `crates/brood-core/`, `crates/brood-cli/`, every command that creates a Workspace or starts Claude Code | 🟢 |
+| [SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md) | A local folder's Workspace shares the host's Claude Code and gh logins, a Git URL's only on request | `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, every command that creates a Workspace or starts Claude Code | 🟢 |
 | [SEC-lifecycle-and-host-commands](SEC-lifecycle-and-host-commands.md) | Lifecycle commands run in the Workspace through the Brood Server, the host command only for a local folder or on request | `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, every command that starts a Workspace | 🟢 |
 
 ### Superseded and rejected
@@ -155,3 +155,4 @@ flips its status.
 | [SEC-actions-by-major-tag](SEC-actions-by-major-tag.md) | Workflows keep referencing actions by major version tag | `.github/workflows/`, `.github/dependabot.yml` | ⚪ |
 | [ARC-crates-depend-toward-proto](ARC-crates-depend-toward-proto.md) | Five crates with a fixed dependency graph, the protocol at its root | `crates/`, `Cargo.toml` | ⚪ |
 | [ARC-backends-behind-one-trait](ARC-backends-behind-one-trait.md) | Container platforms sit behind one Backend trait, the Docker API through bollard first | `crates/brood-core/` | ⚪ |
+| [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md) | Every Workspace shares the host's Claude Code and gh logins, never isolated | `crates/brood-core/`, `crates/brood-cli/`, every command that creates a Workspace or starts Claude Code | ⚪ |

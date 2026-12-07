@@ -1,6 +1,6 @@
-//! The logins every Workspace shares with the host: the configuration folders of Claude Code and
-//! of `gh`, mounted where the Definition does not mount them itself
-//! (SEC-claude-config-shared-by-default).
+//! The logins a Workspace shares with the host: the configuration folders of Claude Code and of
+//! `gh`, mounted where the Definition does not mount them itself. A local folder shares them; a
+//! Git URL's source only on request (SEC-logins-shared-with-local-sources).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -8,7 +8,7 @@ use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
 
-/// A configuration folder the host shares with every Workspace.
+/// A configuration folder the host shares with a Workspace whose logins are shared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Login {
     Claude,
@@ -68,15 +68,38 @@ pub struct Shared {
     pub env: Vec<(String, String)>,
     /// The host folders the mounts need, which `brood up` creates where they are missing.
     pub folders: Vec<PathBuf>,
+    /// The logins are kept from the Workspace: its source came from a Git URL, and the user did
+    /// not ask to share them (SEC-logins-shared-with-local-sources §2).
+    pub withheld: bool,
 }
 
-/// `path` with its symbolic links resolved where it exists, otherwise as written without `.`.
-fn resolved(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| {
-        path.components()
-            .filter(|c| *c != Component::CurDir)
-            .collect()
-    })
+/// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
+/// and the rest as written: a folder that does not exist yet still compares by where it would lie.
+pub(crate) fn resolved(path: &Path) -> PathBuf {
+    let mut lexical = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                lexical.pop();
+            }
+            other => lexical.push(other),
+        }
+    }
+    let mut existing = lexical.as_path();
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(existing) {
+            return rest.iter().rev().fold(real, |path, part| path.join(part));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                existing = parent;
+            }
+            _ => return lexical,
+        }
+    }
 }
 
 /// A container path without `.` and a trailing slash, to compare targets.
@@ -88,9 +111,9 @@ fn normal(target: &str) -> PathBuf {
 }
 
 /// The mounts and variables that give the Workspace of `definition` the host's logins found
-/// through `env` (§2, §3). A Definition that mounts a host folder itself keeps its mount, and
+/// through `env` (§3). A Definition that mounts a host folder itself keeps its mount, and
 /// gets none added for it. Refuses, before any call to the engine, what would leave a Workspace
-/// without a login (§1, §4).
+/// without a login (§1, §3).
 pub fn share(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
@@ -104,7 +127,7 @@ pub fn share(
     for login in Login::ALL {
         if definition.remote_env.contains_key(login.variable()) {
             return Err(refuse(format!(
-                "remoteEnv: {} would hide the host's {} login, which every Workspace shares; \
+                "remoteEnv: {} would hide the host's {} login, which this Workspace shares; \
                  set it in containerEnv instead",
                 login.variable(),
                 login.name()
@@ -153,7 +176,7 @@ pub fn share(
         if let Some(other) = own.iter().find(|m| normal(&m.target) == normal(&target)) {
             return Err(refuse(format!(
                 "the mount {} → {} takes the place where brood shares the host's {} login \
-                 ({}); every Workspace shares it, so drop that mount or point {} in \
+                 ({}); this Workspace shares it, so drop that mount or point {} in \
                  containerEnv elsewhere",
                 other.source.as_deref().unwrap_or("(none)"),
                 other.target,
@@ -184,8 +207,111 @@ pub fn share(
     Ok(shared)
 }
 
+/// The variables in which `gh` and Claude Code take a login, which a Definition whose logins are
+/// withheld may not read from the host by `${localEnv:...}`
+/// (SEC-logins-shared-with-local-sources §4).
+pub const LOGIN_VARIABLES: &[&str] = &[
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+];
+
+/// Every folder of the host that may hold `login`: the one its variable names, and the default
+/// beside it, since a login may lie in either (§1).
+fn candidate_folders(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let set = |name: &str| env(name).filter(|v| !v.is_empty());
+    let mut folders = Vec::new();
+    if let Some(dir) = set(login.variable()) {
+        folders.push(PathBuf::from(dir));
+    }
+    let home = set("HOME").map(PathBuf::from);
+    match login {
+        Login::Claude => folders.extend(home.map(|h| h.join(".claude"))),
+        Login::Gh => {
+            folders.extend(set("XDG_CONFIG_HOME").map(|c| Path::new(&c).join("gh")));
+            folders.extend(home.map(|h| h.join(".config").join("gh")));
+        }
+    }
+    folders.retain(|f| f.is_absolute());
+    folders
+}
+
+/// What a Workspace of `definition` gets where its logins are withheld: nothing. Refuses, before
+/// any call to the engine, a mount of the Definition's own from the host whose source is a login
+/// folder, lies in one, or holds one, as `$HOME` does; and one whose source is no absolute path,
+/// or any such mount where no login folder can be told (SEC-logins-shared-with-local-sources §4).
+pub fn withhold(
+    definition: &Definition,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Shared, CoreError> {
+    let refuse = |mount: &Mount, why: String| {
+        CoreError::Workspace(format!(
+            "{}: the mount {} → {} {why}, which brood shares with a Git URL's Workspace only on \
+             request (--share-logins, or shareLogins in the API); read the definition first",
+            definition.file.display(),
+            mount.source.as_deref().unwrap_or_default(),
+            mount.target,
+        ))
+    };
+    let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
+    for mount in own {
+        let Some(source) = mount.source.as_deref() else {
+            continue;
+        };
+        let absolute = Path::new(source).is_absolute();
+        // A volume's name holds no `/`; an absolute source names a host path.
+        let from_host =
+            mount.kind == MountKind::Bind || (mount.kind == MountKind::Volume && absolute);
+        if !from_host {
+            continue;
+        }
+        if !absolute {
+            return Err(refuse(
+                mount,
+                "names no absolute host path, so brood cannot tell whether it reaches a login"
+                    .into(),
+            ));
+        }
+        let source = resolved(Path::new(source));
+        for login in Login::ALL {
+            let folders = candidate_folders(login, env);
+            if folders.is_empty() {
+                return Err(refuse(
+                    mount,
+                    format!(
+                        "binds a host path, and brood finds no folder of the host's {} login to \
+                         keep out: neither {} nor HOME is set",
+                        login.name(),
+                        login.variable()
+                    ),
+                ));
+            }
+            for host in folders.iter().map(|f| resolved(f)) {
+                if source.starts_with(&host) || host.starts_with(&source) {
+                    return Err(refuse(
+                        mount,
+                        format!(
+                            "reaches the host's {} login ({})",
+                            login.name(),
+                            host.display()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(Shared {
+        withheld: true,
+        ..Shared::default()
+    })
+}
+
 /// Creates each missing folder with the mode `0700`, since the engine binds no missing source
-/// (§5). A folder that exists keeps its mode; missing parents get the usual one.
+/// (§3). A folder that exists keeps its mode; missing parents get the usual one.
 pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
     use std::os::unix::fs::DirBuilderExt;
     for folder in folders.iter().filter(|f| !f.exists()) {
@@ -204,7 +330,7 @@ pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-claude-config-shared-by-default
+    //! Verifies: SEC-logins-shared-with-local-sources
     use super::*;
     use std::collections::{BTreeMap, HashMap};
 

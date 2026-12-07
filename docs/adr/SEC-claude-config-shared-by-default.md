@@ -1,6 +1,6 @@
 # SEC-claude-config-shared-by-default: Every Workspace shares the host's Claude Code and gh logins, never isolated
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, every command that creates a Workspace or starts Claude Code
