@@ -20,6 +20,9 @@
 
 set -uo pipefail
 
+# The fixtures commit and tag as an identity of their own: a runner has no git identity.
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 SCRIPT="$ROOT/scripts/build-release.sh"
@@ -36,7 +39,7 @@ for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   mkdir -p "target/brood-server/$t" && echo "server $t" > "target/brood-server/$t/brood-server"
 done
 EOF
-  git -C "$1" init -q && git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$1" init -q && git -C "$1" add -A && git -C "$1" commit -qm init
 }
 
 bin="$work/bin"
@@ -69,7 +72,7 @@ refused "a tag without origin/main fetched is refused" "release/tag:no-main" --r
 git -C "$d" update-ref refs/remotes/origin/main HEAD
 check "an annotated tag on the commit checked out, on main, passes" \
   bash -c 'bash "$1" --root "$2" --check-tag 1.2.3 >/dev/null' _ "$SCRIPT" "$d"
-git -C "$d" -c user.name=t -c user.email=t@t commit -q --allow-empty -m later
+git -C "$d" commit -q --allow-empty -m later
 refused "a tag on another commit is refused" "release/tag:elsewhere" --root "$d" --check-tag 1.2.3
 git -C "$d" tag -f -a v1.2.3 -m "notes" >/dev/null
 refused "a tag on a commit off main is refused" "release/tag:off-main" --root "$d" --check-tag 1.2.3
