@@ -525,15 +525,16 @@ async fn a_watcher_that_falls_behind_loses_its_attach_and_the_writer_goes_on() {
     let mut writer_connection = connect(&server).await;
     let mut ran = process(
         &mut writer_connection,
-        "sleep 0.5; head -c 3000000 /dev/zero | tr '\\0' x",
+        "sleep 0.5; head -c 30000000 /dev/zero | tr '\\0' x",
     )
     .await;
     let id = ran.id().expect("a Session");
     let mut watcher_connection = connect(&server).await;
-    // The watcher reads nothing while the command writes more than its channel holds.
+    // The watcher reads nothing while the command writes far more than its queue and the
+    // windows of HTTP/2 hold together, a few MiB, however slow the machine.
     let mut watcher = watcher_connection.watch_process(id).await.expect("watch");
     let (out, _, status) = collect(&mut ran).await;
-    assert_eq!(out.len(), 3_000_000);
+    assert_eq!(out.len(), 30_000_000);
     assert_eq!(status.as_shell_status(), 0);
     // Its stream ends without the whole output.
     let mut seen = 0;
@@ -554,7 +555,7 @@ async fn a_watcher_that_falls_behind_loses_its_attach_and_the_writer_goes_on() {
     .await
     .expect("the watcher's stream ended");
     assert!(!ended, "the watcher kept up with {seen} bytes");
-    assert!(seen < 3_000_000, "the watcher kept up with {seen} bytes");
+    assert!(seen < 30_000_000, "the watcher kept up with {seen} bytes");
 }
 
 #[tokio::test(flavor = "multi_thread")]
