@@ -340,9 +340,7 @@ fn same_repository(a: &str, b: &str) -> bool {
 /// A helper container that is created but never started, to read the volume through.
 async fn park<B: Backend>(backend: &B, mount: Mount) -> Result<String, CoreError> {
     backend.pull(HELPER_IMAGE).await?;
-    let mut spec = spec(mount, None, vec!["true".into()]);
-    crate::label_off_for_host_binds(backend, &mut spec).await?;
-    backend.create(spec).await
+    backend.create(spec(mount, None, vec!["true".into()])).await
 }
 
 /// Runs `command` in a helper container with `mount`, as `user`, and removes it once it ended.

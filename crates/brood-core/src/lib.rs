@@ -316,7 +316,16 @@ pub(crate) async fn label_off_for_host_binds<B: Backend>(
     backend: &B,
     spec: &mut ContainerSpec,
 ) -> Result<bool, CoreError> {
-    let off = spec.mounts.iter().any(|m| m.kind == MountKind::Bind) && backend.selinux().await?;
+    // A volume named by an absolute path is a host path too, as the refusals of sockets and logins
+    // read it.
+    let from_host = |m: &Mount| {
+        m.kind == MountKind::Bind
+            || (m.kind == MountKind::Volume
+                && m.source
+                    .as_deref()
+                    .is_some_and(|s| std::path::Path::new(s).is_absolute()))
+    };
+    let off = spec.mounts.iter().any(from_host) && backend.selinux().await?;
     if off {
         spec.security_opt.push("label=disable".into());
     }
