@@ -573,7 +573,7 @@ fn brood_starts_its_own_repository_with_its_tools_and_its_hooks_setting() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("hostRequirements of the definition"),
+        stderr.contains("hostRequirements.storage of the definition"),
         "{stderr}"
     );
     let (ok, _, stderr) = scratch.brood(&["use", &name]);

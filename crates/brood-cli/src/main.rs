@@ -135,9 +135,11 @@ enum Command {
         args: Vec<String>,
     },
     /// Show what the running Workspaces use now, as the engine counts it: CPU, memory, and
-    /// processes. Given a container, show it alone, with the peaks since it started and its limits.
+    /// processes. Given a Workspace or a container, show it alone, with the peaks since it started
+    /// and its limits.
     Stats {
-        /// The name or id of a running container; every running Workspace where none is given.
+        /// The name of a running Workspace, or the name or id of a running container; every
+        /// running Workspace where none is given.
         container: Option<String>,
     },
     /// List the Sessions in the container: the terminals and processes that run on there,
@@ -1001,7 +1003,9 @@ async fn stats(given: Option<&str>) -> Done {
         }
         return Ok(());
     };
-    let (container, mut connection) = session::connect(Some(given)).await?;
+    // A Workspace's name first, as `brood forward` takes it; otherwise a container.
+    let given = workspace::container_of(&backend, given).await?;
+    let (container, mut connection) = session::connect(Some(&given)).await?;
     let u = backend.usage(&container).await?;
     let peaks = brood_api::usage::peaks(&mut connection).await;
     let count = |n: Option<u64>| n.map_or("-".into(), |n| n.to_string());

@@ -412,12 +412,12 @@ server:    brood-server (pid 214): 8.0 MiB memory, peak 12.0 MiB, 0.4 s cpu time
 
 `brood stats` shows what each running Workspace uses now, as the engine counts it: CPU, 100% for
 each CPU kept busy, memory without the page cache, and processes. Its last line is the brood
-daemon's own use on the host. `brood stats <container>` shows one Workspace in full. That adds
-the peaks since its container started and its limit of CPUs, which the Brood Server reads in the
-container's cgroup. It also adds the Brood Server's own share. A peak stays `-` where the kernel
-does not offer it: under cgroup v1, with an older kernel, or in a container that shares the host's
-cgroup namespace. Each count waits about a second, while the engine samples twice. The
-web UI shows the same, and `brood serve`'s own use beside the daemon's
+daemon's own use on the host. `brood stats <name>`, or a container, shows one Workspace in full.
+That adds the peaks since its container started and its limit of CPUs, which the Brood Server reads
+in the container's cgroup. It also adds the Brood Server's own share. A peak stays `-` where the
+kernel does not offer it: under cgroup v1, with an older kernel, or in a container that shares the
+host's cgroup namespace. Each count waits about a second, while the engine samples twice. The web UI
+shows the same, and `brood serve`'s own use beside the daemon's
 ([API-workspace-usage](adr/API-workspace-usage.md)).
 
 To bound a Workspace, give it limits in `runArgs`: `--memory`, `--memory-swap`, and `--cpus`, as
@@ -556,4 +556,4 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood daemon status` | list the forwards the daemon holds |
 | `brood daemon stop` | end the daemon and its forwards |
 | `brood serve` | serve the web UI and the local API; `--port`, `--otlp` |
-| `brood stats [<container>]` | what the running Workspaces use; one in full with its peaks |
+| `brood stats [<name or container>]` | what the running Workspaces use; one in full with its peaks |
