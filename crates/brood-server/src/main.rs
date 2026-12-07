@@ -5,8 +5,9 @@
 //! - `relay [--wait]`: joins standard input and output to the socket, for one Exec Tunnel, after
 //!   one byte that says whether a server answered; `--wait` waits for one that starts (§4);
 //! - `stop`: ends the running Brood Server (§9);
-//! - `prune`: removes the folders of placed Brood Servers no process runs from, its own excepted;
-//!   `brood-core` runs it as root (G-22);
+//! - `prune [--grace <seconds>]`: removes the folders of placed Brood Servers no process runs
+//!   from, its own excepted, and keeps those younger than the grace, ten minutes by default.
+//!   `brood-core` runs it as root without `--grace`; only a test passes one (G-22);
 //! - no argument: serves one connection on standard input and output, without a socket. Only the
 //!   test of the binary runs it, which needs no `/run/brood` of root's.
 //!
@@ -34,7 +35,7 @@ fn main() -> std::process::ExitCode {
             user_dir().and_then(|dir| daemon::relay(&dir, wait))
         }
         "stop" => user_dir().and_then(|dir| daemon::stop(&dir)).map(|_| ()),
-        "prune" => prune(),
+        "prune" => grace().and_then(prune),
         "serve" => {
             unset_variables();
             user_dir().and_then(|dir| runtime(true).block_on(daemon::run(&dir, service())))
@@ -61,15 +62,29 @@ fn user_dir() -> Result<std::path::PathBuf, String> {
     daemon::socket_dir(Path::new(RUN_DIR), rustix::process::getuid().as_raw())
 }
 
-/// Removes the folders of old Brood Servers, and names each on standard error (G-22).
-fn prune() -> Result<(), String> {
+/// The grace of `prune --grace <seconds>`, or the default.
+fn grace() -> Result<std::time::Duration, String> {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    match args.as_slice() {
+        [] => Ok(daemon::PRUNE_GRACE),
+        [flag, seconds] if flag == "--grace" => seconds
+            .parse()
+            .map(std::time::Duration::from_secs)
+            .map_err(|_| format!("--grace takes seconds, not '{seconds}'")),
+        _ => Err("prune takes only --grace <seconds>".into()),
+    }
+}
+
+/// Removes the folders of old Brood Servers past `grace`, and names each on standard error
+/// (G-22).
+fn prune(grace: std::time::Duration) -> Result<(), String> {
     let own = std::env::current_exe()
         .map_err(|e| format!("cannot find this binary: {e}"))?
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
     let placed = Path::new(daemon::PLACED_DIR);
-    for removed in daemon::prune(placed, Path::new("/proc"), &own, daemon::PRUNE_GRACE)? {
+    for removed in daemon::prune(placed, Path::new("/proc"), &own, grace)? {
         eprintln!("brood-server: removed {}", removed.display());
     }
     Ok(())

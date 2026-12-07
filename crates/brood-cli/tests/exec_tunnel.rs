@@ -1096,3 +1096,59 @@ async fn brood_kill_ends_a_detached_session_by_its_id_while_a_client_watches_it(
     let (_, listed, _, _) = brood(&["sessions", &container.id], &server_dir);
     assert!(!listed.contains("exited 7"), "{listed}");
 }
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn a_started_server_prunes_an_old_folder_past_its_grace_and_keeps_its_own() {
+    //! Verifies: G-22
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "prune").await;
+    let server_dir = env_dir("BROOD_SERVER_DIR");
+    let (ok, _, stderr, _) = brood(&["ping", &container.id], &server_dir);
+    assert!(ok, "brood ping failed: {stderr}");
+    let own = container.run(&["sh", "-c", "ls -d /opt/brood/*/"]).await;
+    let own = own.trim().to_string();
+    assert!(
+        own.ends_with('/') && !own.contains('\n'),
+        "one placed folder: {own:?}"
+    );
+
+    // An old folder of another build, which no process runs from.
+    let old = "/opt/brood/0.0.0-0000000000000000";
+    container
+        .run(&[
+            "sh",
+            "-c",
+            &format!("mkdir -p {old} && touch {old}/brood-server"),
+        ])
+        .await;
+    let exists = async |path: &str| {
+        container
+            .run(&["sh", "-c", &format!("test -e {path} && echo yes")])
+            .await
+            .trim()
+            == "yes"
+    };
+
+    // A server that starts prunes; the old folder arrived within the grace, and stays.
+    let (ok, _, stderr, _) = brood(&["restart-server", &container.id], &server_dir);
+    assert!(ok, "brood restart-server failed: {stderr}");
+    let (ok, _, stderr, _) = brood(&["ping", &container.id], &server_dir);
+    assert!(ok, "brood ping failed: {stderr}");
+    assert!(exists(old).await, "a folder within the grace was removed");
+
+    // Past the grace, here none, the prune as root removes it and keeps the running server's.
+    let pruned = container
+        .run(&[
+            "sh",
+            "-c",
+            &format!("{own}brood-server prune --grace 0 2>&1"),
+        ])
+        .await;
+    assert!(pruned.contains(old), "the prune named nothing: {pruned}");
+    assert!(!exists(old).await, "the old folder stayed: {pruned}");
+    assert!(
+        exists(&format!("{own}brood-server")).await,
+        "its own folder went"
+    );
+}
