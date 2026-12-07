@@ -32,9 +32,12 @@ as long as the container does. Each Exec Tunnel reaches it through a relay on a 
 only its user enters ([API-server-relay-and-stop-byte](adr/API-server-relay-and-stop-byte.md)).
 The trust boundary between host and Workspace is the specification's *Threats*.
 
-Three more crossings sit beside the diagram. `brood serve` offers the local API on the host's
+More crossings sit beside the diagram. `brood serve` offers the local API on the host's
 loopback, where a browser or another UI drives Brood
-([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). The engine pulls images
+([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). A `brood daemon` on the
+host serves each forwarded port of a Workspace on the host's loopback, and answers its clients on
+a Unix socket of the host's user
+([ARC-host-daemon-holds-forwards](adr/ARC-host-daemon-holds-forwards.md)). The engine pulls images
 from their registries, and short-lived helper containers fetch Features from a registry and clone
 Git URLs from their remotes. In a Workspace without Claude Code, Anthropic's installer downloads
 it.
@@ -53,10 +56,11 @@ The seven crates and the edges allowed between them are
   ([OPS-protos-compiled-without-protoc](adr/OPS-protos-compiled-without-protoc.md)). It holds no
   logic.
 - **brood-server** — the Brood Server: a library whose `serve` runs the service on one HTTP/2
-  connection over any byte stream, and a binary of four modes. `serve` listens on the user's
+  connection over any byte stream, and a binary of five modes. `serve` listens on the user's
   socket and serves each connection, `relay` joins its standard streams to that socket, `stop`
-  ends the running server, and no argument serves the standard streams. Its module `daemon`
-  makes and checks the socket's directory and holds the lock that keeps one server per user. Its
+  ends the running server, `prune` removes the folders of old servers, and no argument serves the
+  standard streams. Its module `daemon` makes and checks the socket's directory, holds the lock
+  that keeps one server per user, and finds the folders `prune` removes. Its
   module `sessions` holds the Sessions every connection shares: each terminal and each command
   started as one, with its kept output, the client attached, and its exit until a client
   confirms it ([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)). Its
@@ -87,10 +91,10 @@ The seven crates and the edges allowed between them are
   `Connection::terminal` or the `Process` of `Connection::run_session`; `attach` and
   `attach_process` return them for a Session that runs, and `sessions` lists them. Its module
   `forward` holds a Workspace's host ports: those its Definition names, and those `WatchPorts`
-  finds, each at the same host port or the next free one. It carries each connection as a call
-  `Connect`, and closes them all when the tunnel's ping fails.
-  `brood daemon`, `brood forward`, and `brood serve` hold forwards through it. It knows no
-  engine.
+  finds, each at the same host port or the next free one. It carries each TCP connection as a
+  call `Connect` and each UDP port's datagrams as a call `Datagrams`, and closes them all when the
+  tunnel's ping fails. `brood daemon`, `brood forward`, and `brood serve` hold forwards through
+  it. It knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API
@@ -98,12 +102,16 @@ The seven crates and the edges allowed between them are
   are in [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the
   API's start and for `brood up` alike: it places the server, installs Claude Code, and runs the
   lifecycle commands through a `Connection`
-  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)).
+  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)). Its `Holder` holds the
+  forwards of every running Workspace, for `brood daemon` and for a `brood serve` without one,
+  and its `found_rule` decides which found port a holder serves.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
   its loops take their streams, signals, and the connector that opens a broken tunnel again as
-  parameters, so that its tests run over an in-process server. Its tests hold the structural test
+  parameters, so that its tests run over an in-process server. Its module `daemon` runs
+  `brood daemon` and is its client: the socket's directory, the lock, the start on demand, and
+  `status` and `stop`. Its tests hold the structural test
   of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
   `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
@@ -337,10 +345,10 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    which places the server, installs Claude Code, and runs the lifecycle commands. The
    endpoints for Claude Code and the files open a session per request and call
    `run_in_login_shell`, `list_dir`, and `read_file`.
-6. For each running Workspace, a task holds the forwards through the holder of `brood-client`,
-   as `brood forward` does below, and the list of the Workspaces shows each forward, with its
-   host port, label, and protocol, or its error. A tunnel that fails to open is
-   tried again.
+6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
+   its error, as the daemon reports them. Only where the daemon does not start does a task for
+   each running Workspace hold the forwards through the holder of `brood-client`, as `brood
+   forward` does below; a tunnel that fails to open is tried again.
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,
@@ -349,7 +357,10 @@ Backend, which keeps the volume `dc-projects` and the derived images, and clears
 current Workspace where it names this one. The API's `DELETE` does the same with `force`.
 
 `brood forward [<name>]`
-([API-ports-found-and-forwarded](adr/API-ports-found-and-forwarded.md)):
+([API-ports-found-and-forwarded](adr/API-ports-found-and-forwarded.md)) starts the daemon and
+prints its forwards of the Workspace, as above. Steps 2 to 6 are the holder's, which the daemon
+runs for each running Workspace; `brood forward` runs them itself only where the daemon does not
+start:
 
 1. `brood-core` takes the argument as a Workspace's name first, otherwise as a container; without an
    argument, it takes the current Workspace's container, as the other commands do. It reads
