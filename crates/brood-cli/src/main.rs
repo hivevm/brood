@@ -9,6 +9,7 @@ use brood_core::workspace::{self, Outcome};
 use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir};
 use clap::{Parser, Subcommand};
 
+mod daemon;
 mod session;
 
 #[derive(Parser)]
@@ -18,9 +19,16 @@ mod session;
     about = "Drive many Dev Containers from one CLI"
 )]
 struct Cli {
+    /// The keys that detach from a terminal Session, in `docker`'s form, such as `ctrl-x,x`;
+    /// BROOD_DETACH_KEYS where not given, Ctrl-P Ctrl-Q where neither is.
+    #[arg(long, global = true, value_name = "KEYS")]
+    detach_keys: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
+
+/// The detach keys of this run, from `--detach-keys`; read once `main` parsed the arguments.
+static DETACH_KEYS: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
 
 #[derive(Subcommand)]
 enum Command {
@@ -59,6 +67,17 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// End a Session by its id, without attaching to it: a signal to its process group, SIGTERM
+    /// unless --signal names another.
+    Kill {
+        /// The id `brood sessions` lists.
+        id: u64,
+        /// The name or id of a running container; the current Workspace's where none is given.
+        container: Option<String>,
+        /// The signal, by name, as TERM or SIGKILL, or by number.
+        #[arg(long, default_value = "TERM")]
+        signal: String,
+    },
     /// Make a Workspace current for the commands given no container.
     Use {
         /// The name of the Workspace.
@@ -75,8 +94,9 @@ enum Command {
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
     },
-    /// Serve the Workspace's forwardPorts on 127.0.0.1 of this host, each carried through the
-    /// Exec Tunnel, until stopped or until the Workspace stops.
+    /// Show the forwards of a Workspace as brood daemon holds them, starting the daemon where none
+    /// runs, until stopped or until the Workspace stops: its forwardPorts and the ports its
+    /// processes open, on 127.0.0.1 of this host. Without a daemon, it holds them itself.
     Forward {
         /// The Workspace's name, or a running container's name or id; the current Workspace's
         /// where none is given.
@@ -118,8 +138,17 @@ enum Command {
     Attach {
         /// The id `brood sessions` lists.
         id: u64,
+        /// Watch it: see its output without typing into it or taking it over.
+        #[arg(long)]
+        watch: bool,
         /// The name or id of a running container; the current Workspace's where none is given.
         container: Option<String>,
+    },
+    /// Hold the forwards of every running Workspace in the foreground, until stopped; `brood up`
+    /// and `brood forward` start it in the background where none runs.
+    Daemon {
+        #[command(subcommand)]
+        action: Option<DaemonAction>,
     },
     /// Open an interactive terminal: the container user's login shell, as a Session that runs on
     /// when brood ends. brood ends with the shell's exit status. Ctrl-P Ctrl-Q detaches with 0; a
@@ -130,9 +159,20 @@ enum Command {
     },
 }
 
+/// What `brood daemon` does with the daemon that runs.
+#[derive(Subcommand)]
+enum DaemonAction {
+    /// List the forwards it holds, by Workspace.
+    Status,
+    /// End it, which closes every forward it holds.
+    Stop,
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
-    let done = match Cli::parse().command {
+    let cli = Cli::parse();
+    let _ = DETACH_KEYS.set(cli.detach_keys);
+    let done = match cli.command {
         Command::Up {
             source,
             into,
@@ -143,9 +183,15 @@ async fn main() -> ExitCode {
         Command::Serve { port } => serve(port).await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Rm { name, force } => rm(&name, force).await,
+        Command::Kill {
+            id,
+            container,
+            signal,
+        } => kill(id, container.as_deref(), &signal).await,
         Command::Ping { container } => ping(container.as_deref()).await,
         Command::RestartServer { container } => restart(container.as_deref()).await,
         Command::Forward { container } => forward(container.as_deref()).await,
+        Command::Daemon { action } => daemon_command(action).await,
         Command::Claude {
             container,
             prompt,
@@ -173,8 +219,12 @@ async fn main() -> ExitCode {
             std::process::exit(status);
         }
         Command::Sessions { container } => sessions(container.as_deref()).await,
-        Command::Attach { id, container } => {
-            let status = match attach(container.as_deref(), id).await {
+        Command::Attach {
+            id,
+            watch,
+            container,
+        } => {
+            let status = match attach(container.as_deref(), id, watch).await {
                 Ok(status) => status,
                 Err(error) => {
                     eprintln!("brood: {error}");
@@ -276,7 +326,83 @@ async fn up(
     println!("user:      {}", hello.user);
     println!("server:    brood-server {}", hello.server_version);
     println!("claude:    {claude}");
+    start_daemon().await;
     Ok(())
+}
+
+/// Starts `brood daemon` where none runs, so that the forwards outlive brood; a daemon that does
+/// not start is named, and fails nothing (ARC-host-daemon-holds-forwards §2).
+async fn start_daemon() -> Option<daemon::Status> {
+    let started = match daemon::dir() {
+        Ok(dir) => daemon::ensure(&dir).await,
+        Err(e) => Err(e),
+    };
+    match started {
+        Ok((status, true)) => {
+            eprintln!(
+                "brood: brood daemon (pid {}) holds the forwards; `brood daemon status` lists them",
+                status.pid
+            );
+            Some(status)
+        }
+        Ok((status, false)) => Some(status),
+        Err(e) => {
+            eprintln!("brood: {e}");
+            None
+        }
+    }
+}
+
+/// `brood daemon`: holds the forwards in the foreground, or tells of the daemon that runs, or
+/// stops it (ARC-host-daemon-holds-forwards §2, §5).
+async fn daemon_command(action: Option<DaemonAction>) -> Done {
+    let dir = daemon::dir()?;
+    match action {
+        None => {
+            let holder = brood_api::Holder::new(DockerBackend::connect()?, server_dir()?);
+            eprintln!(
+                "brood daemon: pid {}, socket {}",
+                std::process::id(),
+                dir.join(daemon::SOCKET).display()
+            );
+            if !daemon::run(&dir, holder).await? {
+                let pid = daemon::status(&dir).await.map(|s| s.pid.to_string());
+                return Err(format!(
+                    "another brood daemon runs (pid {}); `brood daemon stop` ends it",
+                    pid.as_deref().unwrap_or("unknown")
+                )
+                .into());
+            }
+            eprintln!("brood daemon: stopped; its forwards are closed");
+            Ok(())
+        }
+        Some(DaemonAction::Status) => {
+            let status = daemon::status(&dir)
+                .await
+                .ok_or("no brood daemon runs; `brood up` or `brood forward` starts one")?;
+            println!(
+                "brood daemon {}: pid {}, socket {}",
+                status.version,
+                status.pid,
+                dir.join(daemon::SOCKET).display()
+            );
+            let mut names: Vec<&String> = status.forwards.keys().collect();
+            names.sort();
+            for name in names {
+                for forward in &status.forwards[name] {
+                    println!("{name}: {}", brood_api::describe(forward));
+                }
+            }
+            Ok(())
+        }
+        Some(DaemonAction::Stop) => {
+            match daemon::stop(&dir).await {
+                Some(status) => println!("stopped brood daemon (pid {})", status.pid),
+                None => println!("no brood daemon runs"),
+            }
+            Ok(())
+        }
+    }
 }
 
 async fn ls() -> Done {
@@ -303,54 +429,149 @@ async fn serve(port: u16) -> Done {
     let token = brood_api::new_token()?;
     println!("brood serve: open {}", brood_api::url(&listener, &token)?);
     println!("brood serve: the token is new at each start; stop with Ctrl-C");
-    brood_api::serve(
-        listener,
-        backend,
-        brood_api::Settings::new(server_dir()?, token),
-    )
-    .await?;
+    let settings = brood_api::Settings::new(server_dir()?, token);
+    // The daemon holds the forwards, started where none runs, and serve shows them; without one,
+    // serve holds them itself (API-ports-found-and-forwarded §8).
+    if start_daemon().await.is_some()
+        && let Ok(dir) = daemon::dir()
+    {
+        println!("brood serve: brood daemon holds the forwards");
+        let source: brood_api::ForwardSource = Box::new(move || {
+            let dir = dir.clone();
+            Box::pin(async move { daemon::status(&dir).await.map(|s| s.forwards) })
+        });
+        brood_api::serve_showing(listener, backend, settings, source).await?;
+    } else {
+        brood_api::serve(listener, backend, settings).await?;
+    }
     Ok(())
 }
 
-/// Holds the forwards of a Workspace in the foreground (API-ports-forwarded-through-tunnel §6).
+/// Holds the forwards of a Workspace in the foreground: the ports its Definition names, and those
+/// its processes open (API-ports-found-and-forwarded §5, §8).
 async fn forward(given: Option<&str>) -> Done {
+    use brood_client::forward::{self, Ended, Notice};
     let backend = DockerBackend::connect()?;
     // A Workspace's name first, as `brood forward [<name>]` takes it; otherwise a container.
     let container = match given {
         Some(name) => workspace::container_of(&backend, name).await?,
         None => target(&backend, None).await?,
     };
-    let ports = backend.inspect(&container).await?.forward_ports;
-    if ports.is_empty() {
-        return Err(
-            "the Workspace forwards no port: its definition lists none in forwardPorts".into(),
-        );
+    let info = backend.inspect(&container).await?;
+    // A Workspace's forwards are the daemon's to hold, started where none runs
+    // (ARC-host-daemon-holds-forwards §2); brood forward shows them.
+    let workspace = workspace::list(&backend)
+        .await?
+        .into_iter()
+        .find(|w| w.container.starts_with(&container) || given == Some(w.name.as_str()));
+    if let Some(workspace) = &workspace
+        && workspace.state != "running"
+    {
+        return Err(format!("'{}' is not running; `brood up` starts it", workspace.name).into());
+    }
+    if let Some(workspace) = workspace
+        && start_daemon().await.is_some()
+    {
+        return show_forwards(&backend, &workspace.name, &info.ports_attributes).await;
     }
     let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
     let connection = Connection::connect(tunnel).await?;
-    // Every port opens before any is served: a taken one ends the command, naming it (§5).
-    let mut opened = brood_client::forward::open(&ports).await;
-    if let Some(taken) = opened.first_taken() {
-        return Err(taken.into());
-    }
-    for port in &ports {
-        println!("forwarding http://127.0.0.1:{port} to port {port} in the Workspace");
-    }
-    println!("brood forward: stop with Ctrl-C");
-    let failed = |e: String| eprintln!("brood forward: {e}");
-    // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§7).
-    match opened
-        .hold(&connection, std::time::Duration::from_secs(2), failed)
-        .await
+    let attributes = info.ports_attributes.clone();
+    let host_network = info.host_network;
+    let rule = move |port| brood_api::found_rule(&attributes, host_network, port);
+    let report = |notice: Notice| match notice {
+        Notice::Opened { forward, notify } => {
+            if forward.error.is_some() {
+                eprintln!(
+                    "brood forward: {}",
+                    brood_api::describe(&forward.clone().into())
+                );
+            } else if notify {
+                println!("{}", brood_api::describe(&forward.clone().into()));
+            }
+        }
+        Notice::Closed { port, udp } => {
+            let what = if udp { "UDP port" } else { "port" };
+            println!("{what} {port} no longer listens in the Workspace; its forward closed");
+        }
+        Notice::Failed(e) => eprintln!("brood forward: {e}"),
+    };
+    eprintln!("brood forward: forwarding the Workspace's ports as they open; stop with Ctrl-C");
+    // The Exec Tunnel ends when the Workspace stops; a ping that fails tells of it (§9).
+    match forward::hold(
+        &connection,
+        &info.forward_ports,
+        rule,
+        std::time::Duration::from_secs(2),
+        report,
+    )
+    .await
     {
-        brood_client::forward::Ended::Stopped => {
+        Ended::Stopped => {
             println!("brood forward: the Workspace stopped; its ports are closed");
             Ok(())
         }
-        brood_client::forward::Ended::Listener(e) => {
-            Err(format!("brood forward: a port stopped listening: {e}").into())
-        }
+        Ended::Listener(e) => Err(format!("brood forward: a port stopped listening: {e}").into()),
     }
+}
+
+/// Prints the forwards of the Workspace `name` as the daemon holds them, each once, and each found
+/// port that closes, until the Workspace stopped and the daemon closed its ports
+/// (ARC-host-daemon-holds-forwards §5).
+async fn show_forwards(
+    backend: &DockerBackend,
+    name: &str,
+    attributes: &brood_core::PortsAttributes,
+) -> Done {
+    let dir = daemon::dir()?;
+    eprintln!("brood forward: brood daemon holds the forwards, and keeps them after Ctrl-C");
+    let mut shown: Vec<brood_api::ForwardView> = Vec::new();
+    loop {
+        let status = daemon::status(&dir)
+            .await
+            .ok_or("brood daemon ended; the forwards it held are closed")?;
+        let now = status.forwards.get(name).cloned().unwrap_or_default();
+        for forward in now.iter().filter(|f| !shown.contains(f)) {
+            let silent = forward.found
+                && brood_api::forward_rule(&attributes.of(forward.port)).auto
+                    == brood_client::forward::Auto::Silent;
+            if forward.error.is_some() {
+                eprintln!("brood forward: {}", brood_api::describe(forward));
+            } else if !silent {
+                println!("{}", brood_api::describe(forward));
+            }
+        }
+        for gone in shown.iter().filter(|f| {
+            f.found
+                && !now
+                    .iter()
+                    .any(|n| n.port == f.port && n.protocol == f.protocol)
+        }) {
+            println!(
+                "port {} no longer listens in the Workspace; its forward closed",
+                gone.port
+            );
+        }
+        shown = now;
+        let running = workspace::list(backend)
+            .await?
+            .iter()
+            .any(|w| w.name == name && w.state == "running");
+        if !running && shown.is_empty() {
+            println!("brood forward: the Workspace stopped; its ports are closed");
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Ends the Session `id` by a signal to its process group (G-17).
+async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
+    let number = session::signal_number(signal)?;
+    let (_, mut connection) = session::connect(given).await?;
+    connection.kill(id, number).await?;
+    println!("sent {} to Session {id}", signal.to_uppercase());
+    Ok(())
 }
 
 /// Removes the Workspace `name`, after asking where Sessions run in it (G-16).
@@ -536,7 +757,7 @@ async fn claude(
 /// through the login shell where `login` asks for it and in `cwd` where it is not empty. Returns
 /// its exit status as a shell reports it, or a status of brood's own once brood left it. brood's
 /// standard input goes to it where `input` asks for it; otherwise its input is closed at once
-/// (API-sessions-outlive-their-client §8).
+/// (API-sessions-with-watchers §9).
 async fn exec(
     given: Option<&str>,
     command: &[String],
@@ -544,15 +765,30 @@ async fn exec(
     cwd: &str,
     input: bool,
 ) -> Result<i32, Box<dyn std::error::Error>> {
-    let (_, mut connection) = session::connect(given).await?;
+    let (container, mut connection) = session::connect(given).await?;
     let process = connection.run_session(command, &[], cwd, login).await?;
-    drive_command(process, input, true).await
+    drive_command(&container, process, false, input, true).await
+}
+
+/// Opens a new tunnel to the Brood Server of `container`, as a Session's loop does after its
+/// tunnel broke (API-sessions-with-watchers §9).
+fn reconnect(container: &str) -> session::Reattach {
+    let container = container.to_string();
+    session::Reattach::by(
+        Box::new(move || {
+            let container = container.clone();
+            Box::pin(async move { Ok(session::connect(Some(&container)).await?.1) })
+        }),
+        session::REATTACH_WITHIN,
+    )
 }
 
 /// Joins brood's own streams to a process Session. Ctrl-C reaches the command; `SIGTERM`,
 /// `SIGHUP`, and `SIGQUIT` leave it.
 async fn drive_command(
+    container: &str,
     process: brood_client::Process,
+    watch: bool,
     input: bool,
     close: bool,
 ) -> Result<i32, Box<dyn std::error::Error>> {
@@ -560,6 +796,7 @@ async fn drive_command(
     let signals = session::signals(&[SIGINT, SIGTERM, SIGHUP, SIGQUIT])?;
     session::drive_process(
         process,
+        watch,
         input.then(tokio::io::stdin),
         close,
         session::Outputs {
@@ -568,13 +805,14 @@ async fn drive_command(
             notes: std::io::stderr(),
         },
         signals,
+        reconnect(container),
     )
     .await
 }
 
 /// Starts a terminal Session in the container given, or in the current Workspace's, and connects
 /// the local terminal to it. Returns the shell's exit status, or a status of brood's own once
-/// brood left it (API-sessions-outlive-their-client §8). A `command` runs in the login shell in
+/// brood left it (API-sessions-with-watchers §9). A `command` runs in the login shell in
 /// place of an interactive shell, in `cwd` where it is not empty.
 async fn shell(
     given: Option<&str>,
@@ -586,7 +824,11 @@ async fn shell(
 
 /// Attaches to the Session `id` of the container given, or of the current Workspace's: a terminal
 /// to the local terminal, a process to brood's standard streams.
-async fn attach(given: Option<&str>, id: u64) -> Result<i32, Box<dyn std::error::Error>> {
+async fn attach(
+    given: Option<&str>,
+    id: u64,
+    watch: bool,
+) -> Result<i32, Box<dyn std::error::Error>> {
     let (container, mut connection) = session::connect(given).await?;
     let kind = connection
         .sessions()
@@ -596,13 +838,22 @@ async fn attach(given: Option<&str>, id: u64) -> Result<i32, Box<dyn std::error:
         .map(|info| info.kind)
         .ok_or_else(|| format!("no Session {id}; `brood sessions` lists them"))?;
     if kind == "process" {
+        if watch {
+            let process = connection.watch_process(id).await?;
+            return drive_command(&container, process, true, false, false).await;
+        }
         let process = connection.attach_process(id).await?;
         // brood's input goes to the command, as for `brood exec`; its end leaves the command's
         // input open, so that `< /dev/null` closes it for no later client.
-        drive_command(process, true, false).await
+        drive_command(&container, process, false, true, false).await
     } else {
         drop(connection);
-        terminal(Some(&container), Attach::Session(id)).await
+        let to = if watch {
+            Attach::Watch(id)
+        } else {
+            Attach::Session(id)
+        };
+        terminal(Some(&container), to).await
     }
 }
 
@@ -610,6 +861,7 @@ async fn attach(given: Option<&str>, id: u64) -> Result<i32, Box<dyn std::error:
 enum Attach<'a> {
     Open { command: &'a [String], cwd: &'a str },
     Session(u64),
+    Watch(u64),
 }
 
 /// Connects the local terminal to a terminal Session, until the shell ends, the user detaches,
@@ -621,9 +873,11 @@ async fn terminal(
     use session::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
     use tokio::signal::unix::{SignalKind, signal};
 
+    // Keys that cannot be read end brood before a Session opens.
+    let keys = session::DetachKeys::chosen(DETACH_KEYS.get().and_then(|k| k.as_deref()))?;
     // Registered first, so that no resize between here and the open terminal is lost.
     let mut resized = signal(SignalKind::window_change())?;
-    let (_, mut connection) = session::connect(given).await?;
+    let (container, mut connection) = session::connect(given).await?;
     let terminal = match attach {
         Attach::Open { command, cwd } => {
             let term = std::env::var("TERM").unwrap_or_default();
@@ -632,7 +886,9 @@ async fn terminal(
                 .await?
         }
         Attach::Session(id) => connection.attach(id, local_size()).await?,
+        Attach::Watch(id) => connection.watch(id, local_size()).await?,
     };
+    let watch = matches!(attach, Attach::Watch(_));
     // Any end of brood but the shell's own leaves the Session, once one runs; before, a signal
     // ends brood as it would end any program.
     let signals = session::signals(&[SIGTERM, SIGHUP, SIGINT, SIGQUIT])?;
@@ -647,13 +903,17 @@ async fn terminal(
     session::drive_terminal(
         terminal,
         session::Local {
+            watch,
+            size: local_size(),
             input: tokio::io::stdin(),
+            keys,
             output: tokio::io::stdout(),
             guard: RawMode::enter(),
             notes: std::io::stderr(),
         },
         signals,
         resizes,
+        reconnect(&container),
     )
     .await
 }
@@ -665,7 +925,7 @@ async fn sessions(given: Option<&str>) -> Done {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    println!("  ID  KIND      STATE       ATTACHED  STARTED  COMMAND");
+    println!("  ID  KIND      STATE       ATTACHED  WATCHERS  STARTED  COMMAND");
     for info in connection.sessions().await? {
         let state = match info.exit {
             Some(exit) => format!("exited {}", exit.as_shell_status()),
@@ -673,11 +933,12 @@ async fn sessions(given: Option<&str>) -> Done {
         };
         let command = session::command(&info);
         println!(
-            "{:>4}  {:<8}  {:<10}  {:<8}  {:>7}  {command}",
+            "{:>4}  {:<8}  {:<10}  {:<8}  {:>8}  {:>7}  {command}",
             info.id,
             info.kind,
             state,
             if info.attached { "yes" } else { "no" },
+            info.watchers,
             ago(now.saturating_sub(info.started)),
         );
     }

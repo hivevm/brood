@@ -34,6 +34,9 @@ pub async fn open_tunnel<B: Backend>(
         .exec(&placed.id, relay.clone(), placed.user.clone(), Vec::new())
         .await?;
     if let Some(tunnel) = connected(tunnel).await {
+        if placed.uploaded {
+            prune(backend, &placed.id, &placed.path).await;
+        }
         return Ok(tunnel);
     }
     backend
@@ -47,15 +50,32 @@ pub async fn open_tunnel<B: Backend>(
     let mut waiting = relay;
     waiting.push("--wait".into());
     let tunnel = backend
-        .exec(&placed.id, waiting, placed.user, Vec::new())
+        .exec(&placed.id, waiting, placed.user.clone(), Vec::new())
         .await?;
-    connected(tunnel).await.ok_or_else(|| {
+    let tunnel = connected(tunnel).await;
+    if tunnel.is_some() {
+        prune(backend, &placed.id, &placed.path).await;
+    }
+    tunnel.ok_or_else(|| {
         CoreError::Workspace(
             "the Brood Server did not start in the container; its relay names why on standard \
              error"
                 .into(),
         )
     })
+}
+
+/// Runs `brood-server prune` as root, which removes the folders of old Brood Servers no process
+/// runs from, once a binary was placed or a server started (G-22). A failure, as in an image whose
+/// root is out of reach, is named on standard error and fails nothing.
+async fn prune<B: Backend>(backend: &B, container: &str, path: &str) {
+    let command = vec![path.to_string(), "prune".into()];
+    let failed = match backend.run(container, command, Some("root".into())).await {
+        Ok((0, _)) => return,
+        Ok((code, output)) => format!("it ended with {code}: {}", output.trim()),
+        Err(e) => e.to_string(),
+    };
+    eprintln!("brood: the folders of old Brood Servers in the container stay: {failed}");
 }
 
 /// The tunnel after the relay's first byte, where that byte says a server answered.
@@ -144,6 +164,8 @@ pub async fn restart_server<B: Backend>(
 struct Placed {
     /// The path of the binary in the container.
     path: String,
+    /// Whether this placement uploaded the binary, as for a new version.
+    uploaded: bool,
     id: String,
     user: Option<String>,
     /// The remote environment, as `NAME=value` pairs, with the names to unset in one variable.
@@ -182,6 +204,7 @@ async fn place<B: Backend>(
     if !same {
         backend.upload(&info.id, archive(&path, &bytes)?).await?;
     }
+    let uploaded = !same;
     let mut env = Vec::new();
     let mut unset = Vec::new();
     for (name, value) in info.remote_env {
@@ -196,6 +219,7 @@ async fn place<B: Backend>(
         env.push(format!("{UNSET_VARIABLE}={}", unset.join(",")));
     }
     Ok(Placed {
+        uploaded,
         path,
         id: info.id,
         user: info.remote_user,
@@ -317,6 +341,8 @@ mod tests {
                 remote_env: Vec::new(),
                 working_dir: String::new(),
                 forward_ports: Vec::new(),
+                ports_attributes: Default::default(),
+                host_network: false,
             },
             ..Default::default()
         }
@@ -381,6 +407,62 @@ mod tests {
         assert_eq!(
             execs[1].0,
             vec![format!("/{expected}"), "relay".into(), "--wait".into()]
+        );
+        // Once the server answers, the folders of old servers go, as root (G-22).
+        let runs = backend.runs.lock().unwrap();
+        let prune: Vec<_> = runs
+            .iter()
+            .filter(|r| r.0.last().map(String::as_str) == Some("prune"))
+            .collect();
+        assert_eq!(prune.len(), 1, "{runs:?}");
+        assert_eq!(prune[0].0, vec![format!("/{expected}"), "prune".into()]);
+        assert_eq!(prune[0].1.as_deref(), Some("root"));
+    }
+
+    #[tokio::test]
+    async fn a_prune_that_fails_fails_no_tunnel_and_a_placed_running_server_prunes_nothing() {
+        //! Verifies: G-22
+        let failing = backend("amd64", Some("vscode"));
+        failing.relay_answers.lock().unwrap().push_back(0);
+        // The root of the image is out of reach, as a rootless engine may have it.
+        failing
+            .run_answers
+            .lock()
+            .unwrap()
+            .push(("prune".into(), 126, "permission denied".into()));
+        let dir = server_dir_with_binary("prune-fails");
+        open_tunnel(&failing, "my-container", &dir)
+            .await
+            .expect("the tunnel opens");
+        assert_eq!(
+            failing
+                .runs
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.0.last().map(String::as_str) == Some("prune"))
+                .count(),
+            1
+        );
+
+        // The binary lies there and its server answers: nothing was placed or started, and
+        // nothing is pruned.
+        let placed = backend("amd64", Some("vscode"));
+        placed.files.lock().unwrap().insert(
+            placed_path(BROOD_VERSION, &digest(b"\x7fELF fake")),
+            one_file(b"\x7fELF fake"),
+        );
+        placed.relay_answers.lock().unwrap().push_back(1);
+        open_tunnel(&placed, "my-container", &dir)
+            .await
+            .expect("the tunnel opens");
+        assert!(
+            !placed
+                .runs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.0.last().map(String::as_str) == Some("prune"))
         );
     }
 

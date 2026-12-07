@@ -6,6 +6,7 @@
 //! it, or from a foreign `Origin`, is refused with 401 before anything else happens.
 
 pub mod after_start;
+
 mod lifecycle;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -20,7 +21,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
-use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size};
+use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size, forward};
 use brood_core::workspace::{self, Workspace};
 use brood_core::{Backend, open_tunnel};
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,7 @@ use tokio::net::TcpListener;
 
 /// How often the stream of the Workspaces asks the engine for their state.
 const POLL: Duration = Duration::from_secs(1);
+
 /// The `$TERM` of a terminal in the web UI, which xterm.js emulates.
 const TERM: &str = "xterm-256color";
 /// The name of the cookie that carries the token after the first page, followed by the port: a
@@ -119,8 +121,8 @@ struct Shared<B> {
     hosts: [String; 2],
     /// The name of this server's cookie.
     cookie: String,
-    /// The forwards `serve` holds, by Workspace (API-ports-forwarded-through-tunnel §6).
-    forwards: std::sync::Mutex<std::collections::HashMap<String, Vec<ForwardView>>>,
+    /// The forwards `serve` holds, by Workspace (API-ports-found-and-forwarded §8).
+    forwards: std::sync::Mutex<Forwards>,
 }
 
 /// A new token of 128 random bits, as 32 hexadecimal digits (§5).
@@ -153,8 +155,32 @@ pub async fn serve<B: Backend + 'static>(
     axum::serve(listener, app).await
 }
 
+/// Where `serve` shows the forwards of a holder of its own from, such as `brood daemon`: each call
+/// returns them, or `None` once that holder is gone.
+pub type ForwardSource =
+    Box<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Option<Forwards>> + Send>> + Send + Sync>;
+
+/// `serve`, showing the forwards `source` gives, asked once a second, and none while it gives
+/// none. It holds none itself, so that a daemon that starts again finds its ports free
+/// (API-ports-found-and-forwarded §8).
+pub async fn serve_showing<B: Backend + 'static>(
+    listener: TcpListener,
+    backend: B,
+    settings: Settings,
+    source: ForwardSource,
+) -> std::io::Result<()> {
+    let (app, shared) = router_with(&listener, backend, settings)?;
+    tokio::spawn(async move {
+        loop {
+            *shared.forwards.lock().unwrap() = source().await.unwrap_or_default();
+            tokio::time::sleep(POLL).await;
+        }
+    });
+    axum::serve(listener, app).await
+}
+
 /// `router`, with the forwards of each running Workspace held while the runtime runs
-/// (API-ports-forwarded-through-tunnel §6).
+/// (API-ports-found-and-forwarded §8).
 pub fn router_holding_forwards<B: Backend + 'static>(
     listener: &TcpListener,
     backend: B,
@@ -201,6 +227,10 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
         .route("/api/v1/workspaces/{name}", delete(remove::<B>))
         .route("/api/v1/workspaces/{name}/sessions", get(sessions::<B>))
+        .route(
+            "/api/v1/workspaces/{name}/sessions/{id}/kill",
+            post(kill::<B>),
+        )
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
@@ -325,12 +355,30 @@ pub struct WorkspaceView {
     pub forwards: Vec<ForwardView>,
 }
 
-/// A forwarded port as the API shows it: served on the host's `127.0.0.1` at `port`, or kept
-/// closed by `error`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// A forwarded port as the API shows it: the port in the Workspace, served on the host's
+/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-ports-found-and-forwarded §8).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ForwardView {
     pub port: u16,
+    pub host_port: Option<u16>,
+    pub label: Option<String>,
+    pub protocol: Option<String>,
+    /// Whether a process in the Workspace opened it, rather than its Definition naming it.
+    pub found: bool,
     pub error: Option<String>,
+}
+
+impl From<forward::Forward> for ForwardView {
+    fn from(f: forward::Forward) -> Self {
+        Self {
+            port: f.port,
+            host_port: f.host_port,
+            label: f.label,
+            protocol: f.protocol,
+            found: f.found,
+            error: f.error,
+        }
+    }
 }
 
 impl From<Workspace> for WorkspaceView {
@@ -370,23 +418,97 @@ async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>
         .collect())
 }
 
-/// Holds the forwards of each running Workspace while `serve` runs, and closes a Workspace's once
-/// it stops (API-ports-forwarded-through-tunnel §6, §7).
-async fn hold_forwards<B: Backend + 'static>(shared: Arc<Shared<B>>) {
-    let mut held: std::collections::HashMap<String, tokio::task::JoinHandle<()>> =
-        Default::default();
+/// What holds the forwards of the running Workspaces: `brood serve`, or `brood daemon`
+/// (API-ports-found-and-forwarded §8).
+trait Holds: Send + Sync + 'static {
+    type Engine: Backend;
+    fn backend(&self) -> &Self::Engine;
+    fn server_dir(&self) -> &std::path::Path;
+    fn forwards(&self) -> &std::sync::Mutex<Forwards>;
+    /// The holder's name in its lines.
+    fn who(&self) -> &'static str;
+}
+
+/// The forwards of each Workspace, by its name.
+pub type Forwards = std::collections::HashMap<String, Vec<ForwardView>>;
+
+impl<B: Backend + 'static> Holds for Shared<B> {
+    type Engine = B;
+    fn backend(&self) -> &B {
+        &self.backend
+    }
+    fn server_dir(&self) -> &std::path::Path {
+        &self.server_dir
+    }
+    fn forwards(&self) -> &std::sync::Mutex<Forwards> {
+        &self.forwards
+    }
+    fn who(&self) -> &'static str {
+        "brood serve"
+    }
+}
+
+/// The forwards of every running Workspace, held by `brood daemon`
+/// (ARC-host-daemon-holds-forwards §3).
+pub struct Holder<B> {
+    backend: B,
+    server_dir: std::path::PathBuf,
+    forwards: std::sync::Mutex<Forwards>,
+}
+
+impl<B: Backend + 'static> Holder<B> {
+    pub fn new(backend: B, server_dir: std::path::PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            backend,
+            server_dir,
+            forwards: Default::default(),
+        })
+    }
+
+    /// The forwards held now.
+    pub fn forwards_now(&self) -> Forwards {
+        self.forwards.lock().unwrap().clone()
+    }
+
+    /// Holds the forwards of the running Workspaces, found every few seconds, until it is
+    /// dropped.
+    pub async fn hold(self: Arc<Self>) {
+        hold_forwards(self).await;
+    }
+}
+
+impl<B: Backend + 'static> Holds for Holder<B> {
+    type Engine = B;
+    fn backend(&self) -> &B {
+        &self.backend
+    }
+    fn server_dir(&self) -> &std::path::Path {
+        &self.server_dir
+    }
+    fn forwards(&self) -> &std::sync::Mutex<Forwards> {
+        &self.forwards
+    }
+    fn who(&self) -> &'static str {
+        "brood daemon"
+    }
+}
+
+/// Holds the forwards of each running Workspace while `serve` or `brood daemon` runs, and closes a
+/// Workspace's once it stops (API-ports-found-and-forwarded §8, §7).
+async fn hold_forwards<H: Holds>(shared: Arc<H>) {
+    // The task of each Workspace, aborted with this future, which closes its host ports.
+    let mut held: std::collections::HashMap<String, AbortOnDrop> = Default::default();
     let mut tick = tokio::time::interval(POLL * 3);
     loop {
         tick.tick().await;
-        let Ok(list) = workspace::list(&shared.backend).await else {
+        let Ok(list) = workspace::list(shared.backend()).await else {
             continue;
         };
         let running: Vec<Workspace> = list.into_iter().filter(|w| w.state == "running").collect();
         held.retain(|name, task| {
-            let keep = !task.is_finished() && running.iter().any(|w| &w.name == name);
+            let keep = !task.0.is_finished() && running.iter().any(|w| &w.name == name);
             if !keep {
-                task.abort();
-                shared.forwards.lock().unwrap().remove(name);
+                shared.forwards().lock().unwrap().remove(name);
             }
             keep
         });
@@ -395,23 +517,29 @@ async fn hold_forwards<B: Backend + 'static>(shared: Arc<Shared<B>>) {
                 continue;
             }
             let task = tokio::spawn(hold_workspace(shared.clone(), w.clone()));
-            held.insert(w.name, task);
+            held.insert(w.name, AbortOnDrop(task));
         }
     }
 }
 
-/// Holds the forwards of one running Workspace until its Exec Tunnel ends.
-async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspace) {
-    let Ok(info) = shared.backend.inspect(&w.container).await else {
+/// A task that is aborted when this drops.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Holds the forwards of one running Workspace until its Exec Tunnel ends: the ports its
+/// Definition names, and those its processes open (API-ports-found-and-forwarded §5, §8).
+async fn hold_workspace<H: Holds>(shared: Arc<H>, w: Workspace) {
+    let Ok(info) = shared.backend().inspect(&w.container).await else {
         return;
     };
-    if info.forward_ports.is_empty() {
-        // Nothing to hold; the task stays, so that the Workspace is not asked again.
-        std::future::pending::<()>().await;
-    }
     let record = |views: Vec<ForwardView>| {
         shared
-            .forwards
+            .forwards()
             .lock()
             .unwrap()
             .insert(w.name.clone(), views);
@@ -419,11 +547,11 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
     let connection = loop {
-        let connection = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await
-        {
-            Ok(tunnel) => Connection::connect(tunnel).await.map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
-        };
+        let connection =
+            match open_tunnel(shared.backend(), &w.container, shared.server_dir()).await {
+                Ok(tunnel) => Connection::connect(tunnel).await.map_err(|e| e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
         match connection {
             Ok(connection) => break connection,
             Err(e) => {
@@ -432,6 +560,10 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
                         .iter()
                         .map(|port| ForwardView {
                             port: *port,
+                            host_port: None,
+                            label: None,
+                            protocol: None,
+                            found: false,
                             error: Some(e.clone()),
                         })
                         .collect(),
@@ -440,22 +572,102 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Shared<B>>, w: Workspa
             }
         }
     };
-    // Each port opens or names its error; the open ones are served until the Exec Tunnel ends
-    // (§6, §7). The listeners close when `hold` returns.
-    let opened = brood_client::forward::open(&info.forward_ports).await;
-    record(
-        opened
-            .results()
-            .iter()
-            .map(|(port, error)| ForwardView {
-                port: *port,
-                error: error.clone(),
-            })
-            .collect(),
-    );
-    let failed = |e: String| eprintln!("brood serve: {e}");
-    let _ = opened.hold(&connection, POLL * 2, failed).await;
-    shared.forwards.lock().unwrap().remove(&w.name);
+    record(Vec::new());
+    let attributes = info.ports_attributes.clone();
+    let report = |notice: forward::Notice| {
+        let mut forwards = shared.forwards().lock().unwrap();
+        let views = forwards.entry(w.name.clone()).or_default();
+        match notice {
+            forward::Notice::Opened { forward, notify } => {
+                if notify {
+                    eprintln!(
+                        "{}: {}: {}",
+                        shared.who(),
+                        w.name,
+                        describe(&forward.clone().into())
+                    );
+                }
+                views.retain(|v| v.port != forward.port || v.protocol != forward.protocol);
+                views.push(forward.into());
+                views.sort_by_key(|v| v.port);
+            }
+            forward::Notice::Closed { port, udp } => {
+                views.retain(|v| v.port != port || (v.protocol.as_deref() == Some("udp")) != udp)
+            }
+            forward::Notice::Failed(e) => eprintln!("{}: {}: {e}", shared.who(), w.name),
+        }
+    };
+    let host_network = info.host_network;
+    let rule = move |port| found_rule(&attributes, host_network, port);
+    let _ = forward::hold(&connection, &info.forward_ports, rule, POLL * 2, report).await;
+    shared.forwards().lock().unwrap().remove(&w.name);
+}
+
+/// The rule a holder forwards `port` of a Workspace by. Under the host's own network no found port
+/// is forwarded: it is the host's already, and the holder's own listeners would be found next.
+pub fn found_rule(
+    attributes: &brood_core::PortsAttributes,
+    host_network: bool,
+    port: u16,
+) -> forward::Rule {
+    let mut rule = forward_rule(&attributes.of(port));
+    if host_network {
+        rule.auto = forward::Auto::Ignore;
+    }
+    rule
+}
+
+/// The rule a holder forwards `port` by, from its attributes (API-ports-found-and-forwarded §5,
+/// §6, §7).
+pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
+    use brood_core::OnAutoForward;
+    forward::Rule {
+        label: attributes.label.clone(),
+        auto: match attributes.on_auto_forward {
+            OnAutoForward::Ignore => forward::Auto::Ignore,
+            OnAutoForward::Silent => forward::Auto::Silent,
+            OnAutoForward::Notify | OnAutoForward::OpenBrowser | OnAutoForward::OpenPreview => {
+                forward::Auto::Notify
+            }
+        },
+        require_local_port: attributes.require_local_port,
+        protocol: attributes.protocol.map(|p| p.name().to_string()),
+    }
+}
+
+/// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
+/// the error that keeps it closed (API-ports-found-and-forwarded §8).
+pub fn describe(forward: &ForwardView) -> String {
+    let port = forward.port;
+    let mut about = Vec::new();
+    if let Some(label) = &forward.label {
+        about.push(label.clone());
+    }
+    if forward.found {
+        about.push("found".to_string());
+    }
+    let about = if about.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", about.join(", "))
+    };
+    match (forward.host_port, &forward.error) {
+        (Some(host), _) => {
+            let scheme = forward.protocol.as_deref().unwrap_or("http");
+            let moved = if host == port {
+                String::new()
+            } else {
+                format!("; {port} is taken on the host")
+            };
+            format!(
+                "forwarding {scheme}://127.0.0.1:{host} to port {port} in the Workspace{about}{moved}"
+            )
+        }
+        (None, error) => format!(
+            "port {port}{about} is not forwarded: {}",
+            error.as_deref().unwrap_or("no host port")
+        ),
+    }
 }
 
 /// `GET /api/v1/workspaces`: every Workspace, by name.
@@ -674,7 +886,7 @@ async fn claude<B: Backend>(
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);
     // A Session, which runs on when the request goes, as when the page closes
-    // (API-sessions-outlive-their-client §9).
+    // (API-sessions-with-watchers §10).
     let ran = async {
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
@@ -829,6 +1041,8 @@ struct Opening {
     claude: Option<bool>,
     /// Attach to this terminal Session in place of a new one.
     session: Option<u64>,
+    /// Watch that Session: no input, no resize, no takeover.
+    watch: Option<bool>,
 }
 
 /// A message the client sends on a terminal's WebSocket as text.
@@ -845,7 +1059,7 @@ struct Resize {
 
 /// `GET /api/v1/workspaces/{name}/terminal?rows=&cols=&claude=&session=`: a WebSocket to the
 /// login shell of the running Workspace `name`, to Claude Code in its folder where `claude=true`,
-/// or to the terminal Session `session` (API-sessions-outlive-their-client §9). Binary messages
+/// or to the terminal Session `session` (API-sessions-with-watchers §10). Binary messages
 /// carry the terminal's bytes both ways. Text messages carry JSON: `{"resize":{"rows":..,"cols":..}}`
 /// from the client; `{"session":<id>}` first from the server, and last `{"exit":{..}}`,
 /// `{"taken_over":true}`, or `{"error":..}`, after which it closes.
@@ -871,9 +1085,10 @@ async fn terminal<B: Backend + 'static>(
     } else {
         (Vec::new(), String::new())
     };
-    let start = match opening.session {
-        Some(id) => Start::Attach(id),
-        None => Start::Open(command, cwd),
+    let start = match (opening.session, opening.watch == Some(true)) {
+        (Some(id), true) => Start::Watch(id),
+        (Some(id), false) => Start::Attach(id),
+        (None, _) => Start::Open(command, cwd),
     };
     upgrade.on_upgrade(move |socket| run_terminal(socket, shared, container, size, start))
 }
@@ -882,10 +1097,11 @@ async fn terminal<B: Backend + 'static>(
 enum Start {
     Open(Vec<String>, String),
     Attach(u64),
+    Watch(u64),
 }
 
 /// `GET /api/v1/workspaces/{name}/sessions`: the Sessions of the running Workspace `name`, by id
-/// (API-sessions-outlive-their-client §7, §9).
+/// (API-sessions-with-watchers §8, §9).
 async fn sessions<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -904,6 +1120,7 @@ async fn sessions<B: Backend>(
                         "command": info.command,
                         "started": info.started,
                         "attached": info.attached,
+                        "watchers": info.watchers,
                         "exit": info.exit.map(|e| serde_json::json!({
                             "code": e.code, "signal": e.signal
                         })),
@@ -980,10 +1197,56 @@ async fn remove<B: Backend>(
     }
 }
 
+/// The signal that ends a Session, by name or number; `TERM` where none is given.
+#[derive(Deserialize, Default)]
+struct Kill {
+    signal: Option<String>,
+}
+
+/// `POST /api/v1/workspaces/{name}/sessions/{id}/kill`, with an optional body
+/// `{"signal":"KILL"}`: sends a signal to the process group of a Session, `SIGTERM` by default,
+/// without an attach (API-sessions-with-watchers §7, §10).
+async fn kill<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path((name, id)): Path<(String, u64)>,
+    body: axum::body::Bytes,
+) -> Response {
+    let request: Kill = if body.is_empty() {
+        Kill::default()
+    } else {
+        match serde_json::from_slice(&body) {
+            Ok(request) => request,
+            Err(e) => {
+                return error(
+                    StatusCode::BAD_REQUEST,
+                    format!("not a signal request: {e}"),
+                );
+            }
+        }
+    };
+    let name_of = request.signal.as_deref().unwrap_or("TERM");
+    let number = match brood_client::signal_number(name_of) {
+        Ok(number) => number,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let (mut connection, _) = match connection(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    match connection.kill(id, number).await {
+        Ok(()) => {
+            axum::Json(serde_json::json!({ "session": id, "signal": number })).into_response()
+        }
+        Err(e) => client_error(e),
+    }
+}
+
 /// Which process Session a process WebSocket attaches to.
 #[derive(Deserialize)]
 struct ProcessQuery {
     session: u64,
+    /// Watch the Session in place of attaching to it.
+    watch: Option<bool>,
 }
 
 /// `GET /api/v1/workspaces/{name}/process?session=<id>`: a WebSocket attached to a process Session
@@ -1002,7 +1265,8 @@ async fn process<B: Backend + 'static>(
         Ok(container) => container,
         Err(refused) => return refused.into_response(),
     };
-    upgrade.on_upgrade(move |socket| run_process(socket, shared, container, query.session))
+    let watch = query.watch == Some(true);
+    upgrade.on_upgrade(move |socket| run_process(socket, shared, container, query.session, watch))
 }
 
 /// The text of a stream's bytes, which holds back a character split across two chunks until its
@@ -1037,6 +1301,7 @@ async fn run_process<B: Backend>(
     shared: Arc<Shared<B>>,
     container: String,
     id: u64,
+    watch: bool,
 ) {
     let text = |value: serde_json::Value| Message::Text(value.to_string().into());
     let opened = async {
@@ -1046,10 +1311,12 @@ async fn run_process<B: Backend>(
         let mut connection = Connection::connect(tunnel)
             .await
             .map_err(|e| e.to_string())?;
-        let process = connection
-            .attach_process(id)
-            .await
-            .map_err(|e| e.to_string())?;
+        let process = if watch {
+            connection.watch_process(id).await
+        } else {
+            connection.attach_process(id).await
+        }
+        .map_err(|e| e.to_string())?;
         Ok::<_, String>((connection, process))
     }
     .await;
@@ -1182,6 +1449,7 @@ async fn run_terminal<B: Backend>(
                     .await
             }
             Start::Attach(id) => connection.attach(id, size).await,
+            Start::Watch(id) => connection.watch(id, size).await,
         }
         .map_err(|e| e.to_string())?;
         Ok::<_, String>((connection, terminal))
@@ -1256,7 +1524,7 @@ async fn run_terminal<B: Backend>(
                     break;
                 }
                 // Another client attached to the Session, which runs on there
-                // (API-sessions-outlive-their-client §3).
+                // (API-sessions-with-watchers §3).
                 Ok(Some(Event::TakenOver)) => {
                     let notice = serde_json::json!({ "taken_over": true });
                     let _ = socket.send(Message::Text(notice.to_string().into())).await;
@@ -1271,6 +1539,20 @@ async fn run_terminal<B: Backend>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn under_the_hosts_own_network_no_found_port_is_forwarded() {
+        //! Verifies: API-ports-found-and-forwarded G-20
+        let attributes = brood_core::PortsAttributes::default();
+        assert_eq!(
+            crate::found_rule(&attributes, false, 3000).auto,
+            brood_client::forward::Auto::Notify
+        );
+        assert_eq!(
+            crate::found_rule(&attributes, true, 3000).auto,
+            brood_client::forward::Auto::Ignore
+        );
+    }
+
     use super::Utf8Carry;
 
     #[test]

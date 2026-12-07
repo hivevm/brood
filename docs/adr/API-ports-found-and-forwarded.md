@@ -1,6 +1,6 @@
 # API-ports-found-and-forwarded: Brood forwards the ports a Workspace names and the ports it opens, TCP and UDP, under their attributes
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-06
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood forward`, `brood serve`, and `brood daemon`

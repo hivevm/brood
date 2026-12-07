@@ -64,7 +64,10 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 ```json
 [
   { "name": "brood", "source": "/home/me/src/brood", "state": "running", "container": "3f2a9c81d0e4…",
-    "forwards": [ { "port": 8000, "error": null } ] },
+    "forwards": [
+      { "port": 8000, "host_port": 8000, "label": "App", "protocol": "http", "found": false, "error": null },
+      { "port": 5173, "host_port": 5174, "label": null, "protocol": null, "found": true, "error": null }
+    ] },
   { "name": "hello", "source": "https://github.com/team/hello.git", "state": "exited", "container": "9be0…",
     "forwards": [] }
 ]
@@ -76,7 +79,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `source` | The local folder, or the Git URL of a clone in the volume `dc-projects`. |
 | `state` | The engine's state of its container: `running`, `exited`, `created`, `paused`, and so on. |
 | `container` | The id of its container. |
-| `forwards` | The ports of its `forwardPorts` that `brood serve` serves on `127.0.0.1` at the same port while it runs, each with `error` set where the port stays closed, such as a host port that is taken ([API-ports-forwarded-through-tunnel](adr/API-ports-forwarded-through-tunnel.md)). |
+| `forwards` | The ports `brood serve` forwards while it runs, or `brood daemon` where one runs ([ARC-host-daemon-holds-forwards](adr/ARC-host-daemon-holds-forwards.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-ports-found-and-forwarded](adr/API-ports-found-and-forwarded.md)). |
 
 Status `502` with an error says the container engine could not be reached.
 
@@ -215,13 +218,15 @@ that runs already reports only `placing`, and `installing-claude` where it lacks
 start goes on to its end when the client closes the socket early, so that no container is left
 half made. An install of Claude Code ends within 15 minutes; past that, it is `unavailable`.
 
-### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>`
+### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>&watch=<bool>`
 
 An interactive terminal: the login shell of the Workspace's user, on a pseudo-terminal of the
 size given (24 by 80 where none is given). With `claude=true`, the login shell runs Claude Code in
 the Workspace's folder in place of an interactive shell. With `session=<id>`, the socket attaches
-to that terminal Session instead, takes it over from a client attached to it, and receives what
-it kept first. The Workspace must be running.
+to that terminal Session instead, takes it over from the client that writes to it, and receives
+what it kept first. With `watch=true` as well, it watches the Session: it receives the same
+output, its input and resizes are ignored, and it takes nothing over. A watcher that reads slower
+than the Session writes is closed. The Workspace must be running.
 
 Before the upgrade, the server refuses:
 
@@ -245,7 +250,7 @@ Once open:
 
 The terminal is a Session of the Brood Server. Closing the socket detaches from it, and the shell
 runs on until it ends
-([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)).
+([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)).
 
 ### `DELETE /api/v1/workspaces/{name}?force=<bool>`
 
@@ -273,18 +278,34 @@ and those that ended and whose exit no client received yet. The answer, by id:
 
 ```json
 [
-  { "id": 1, "kind": "terminal", "command": [], "started": 1796580047, "attached": false, "exit": null },
-  { "id": 2, "kind": "process", "command": ["sh", "-c", "make"], "started": 1796580101, "attached": true, "exit": { "code": 0, "signal": 0 } }
+  { "id": 1, "kind": "terminal", "command": [], "started": 1796580047, "attached": false, "watchers": 0, "exit": null },
+  { "id": 2, "kind": "process", "command": ["sh", "-c", "make"], "started": 1796580101, "attached": true, "watchers": 2, "exit": { "code": 0, "signal": 0 } }
 ]
 ```
 
-`command` is empty for the login shell; `started` counts seconds since the Unix epoch. It
+`command` is empty for the login shell; `started` counts seconds since the Unix epoch.
+`attached` says whether a client writes, and `watchers` how many watch. It
 refuses as the terminal does: `404`, `409`, or `502`.
 
-### `GET /api/v1/workspaces/{name}/process?session=<id>`
+### `POST /api/v1/workspaces/{name}/sessions/{id}/kill`
+
+Sends a signal to the process group of a Session, without attaching to it. The body is optional:
+
+```json
+{ "signal": "KILL" }
+```
+
+`signal` is a name, with or without `SIG`, or a number, as Linux numbers it; `TERM` where none is
+given. The answer is `{ "session": 3, "signal": 9 }`. A signal that cannot be read gets `400`; a
+Session that has ended or is unknown, the error of the Brood Server. The web UI's Sessions tab
+ends a Session by its button "End", and watches one by its button "Watch".
+
+### `GET /api/v1/workspaces/{name}/process?session=<id>&watch=<bool>`
 
 A WebSocket attached to a process Session, such as one `brood exec` or Claude Code with a prompt
-started. It takes the Session over from a client attached to it. It refuses as the terminal does.
+started. It takes the Session over from the client that writes to it. With `watch=true`, it
+watches the Session as a terminal's watcher does: its input and signals are ignored. It refuses as
+the terminal does.
 
 | Direction | Message | Meaning |
 |-----------|---------|---------|

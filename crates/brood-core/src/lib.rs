@@ -11,7 +11,9 @@ pub mod ids;
 mod place;
 pub mod workspace;
 
-pub use brood_devcontainer::{Command, Mount, MountKind};
+pub use brood_devcontainer::{
+    Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol, PortsAttributes,
+};
 pub use docker::DockerBackend;
 pub use place::{BROOD_VERSION, open_tunnel, restart_server, server_dir, target_for};
 
@@ -151,8 +153,13 @@ pub struct ContainerInfo {
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
     /// The `forwardPorts` of its `devcontainer.metadata` label
-    /// (API-ports-forwarded-through-tunnel §2).
+    /// (API-ports-found-and-forwarded §2).
     pub forward_ports: Vec<u16>,
+    /// Its `portsAttributes` and `otherPortsAttributes` (API-ports-found-and-forwarded §2).
+    pub ports_attributes: brood_devcontainer::PortsAttributes,
+    /// Whether it shares the host's network, where its ports are the host's already and none is
+    /// forwarded as found.
+    pub host_network: bool,
 }
 
 /// An image's id and the configuration a container of it starts with.

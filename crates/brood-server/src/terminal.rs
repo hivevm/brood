@@ -1,5 +1,5 @@
 //! The terminal service: the user's login shell on a pseudo-terminal, held as a Session and
-//! streamed both ways to the client attached to it (G-6, API-sessions-outlive-their-client).
+//! streamed both ways to the client attached to it (G-6, API-sessions-with-watchers).
 //!
 //! The shell is started by `std::process` and its pseudo-terminal is served by plain threads, so
 //! the service needs no process driver of tokio. Only `serve` brings the signal driver, for its
@@ -19,7 +19,7 @@ use std::time::Duration;
 use brood_proto::v1::terminal_input::Input;
 use brood_proto::v1::{TerminalInput, TerminalOpen, TerminalOutput, TerminalSize};
 
-use crate::sessions::{Chunk, Client, Exit, Kind, Session, Sessions};
+use crate::sessions::{Chunk, Client, Exit, FELL_BEHIND, Kind, Session, Sessions};
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
@@ -97,11 +97,13 @@ impl Account {
 }
 
 /// Starts a terminal Session from the client's first message, `open`, or attaches to one by
-/// `attach`, and returns the stream of its output (API-sessions-outlive-their-client §1, §3).
+/// `attach`, and returns the stream of its output (API-sessions-with-watchers §1, §3).
 pub(crate) async fn open(
     mut input: Streaming<TerminalInput>,
     sessions: Arc<Sessions>,
 ) -> Result<TerminalStream, Status> {
+    let mut watch = false;
+    let mut after = 0;
     let (session, size) = match input.message().await? {
         Some(TerminalInput {
             input: Some(Input::Open(open)),
@@ -131,6 +133,8 @@ pub(crate) async fn open(
                         attach.session
                     ))
                 })?;
+            watch = attach.watch;
+            after = attach.after;
             (session, attach.size)
         }
         _ => {
@@ -141,7 +145,7 @@ pub(crate) async fn open(
     };
 
     let (output, stream) = mpsc::channel(64);
-    let token = session.attach(Client::Terminal(output.clone()), size);
+    let (token, ended) = session.attach(Client::Terminal(output.clone()), size, watch, after);
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -167,10 +171,20 @@ pub(crate) async fn open(
                     Ok(None) | Err(_) => break,
                 },
                 // Nobody reads the output any more: the client detached.
+                // A watcher that fell behind lost its attach; its call ends, and says why
+                // (API-sessions-with-watchers §4).
+                () = ended.notified() => {
+                    // Its queue is full: the status waits behind what it holds.
+                    let output = output.clone();
+                    tokio::spawn(async move {
+                        let _ = output.send(Err(Status::resource_exhausted(FELL_BEHIND))).await;
+                    });
+                    break;
+                }
                 () = output.closed() => break,
             }
         }
-        // A detach sends the Session no signal (API-sessions-outlive-their-client §2).
+        // A detach sends the Session no signal (API-sessions-with-watchers §2).
         session.detach(token);
     });
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
@@ -276,7 +290,7 @@ impl Pty {
 /// Gives the interrupt and quit signals their default action again in a child about to exec. The
 /// server may have inherited them ignored, as a process started in the background does, and a
 /// shell cannot trap a signal ignored when it started: Ctrl-C would not reach the command
-/// (API-sessions-outlive-their-client §5).
+/// (API-sessions-with-watchers §5).
 ///
 /// # Safety
 ///
@@ -316,7 +330,7 @@ fn pump_output(mut master: File, session: &Session, drained: std::sync::mpsc::Se
 }
 
 /// Waits for the shell, gives its last output up to `DRAIN` to arrive, and records how it ended.
-fn report_exit(mut child: Child, drained: std::sync::mpsc::Receiver<()>, session: &Session) {
+fn report_exit(mut child: Child, drained: std::sync::mpsc::Receiver<()>, session: &Arc<Session>) {
     let status = child.wait();
     let _ = drained.recv_timeout(DRAIN);
     let exit = match status {

@@ -1,19 +1,22 @@
-//! Forwarded ports on the host: each listens on `127.0.0.1` at the container's port, and carries
-//! each connection through the Exec Tunnel by the call `Connect`
-//! (API-ports-forwarded-through-tunnel §3, §5).
+//! Forwarded ports on the host: each listens on `127.0.0.1` at the container's port, or the next
+//! free one, and carries each connection through the Exec Tunnel by the call `Connect`. The ports
+//! a process in the container opens are found by the call `WatchPorts`
+//! (API-ports-found-and-forwarded §3, §5, §6).
 
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
 
-use brood_proto::v1::ConnectInput;
 use brood_proto::v1::connect_input::Input;
+use brood_proto::v1::{
+    ConnectInput, Datagram, DatagramInput, Transport, WatchPortsRequest, datagram_input,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::mpsc;
 
 use crate::Connection;
 
-/// A host port that could not be opened, by its number (§5).
+/// A host port that could not be opened, by its number (§6).
 #[derive(Debug)]
 pub struct PortTaken {
     pub port: u16,
@@ -24,8 +27,7 @@ impl fmt::Display for PortTaken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "brood cannot listen on 127.0.0.1:{}: {}; free the port, and brood forwards it to no \
-             other",
+            "brood cannot listen on 127.0.0.1:{}: {}",
             self.port, self.error
         )
     }
@@ -40,91 +42,298 @@ pub async fn listen(port: u16) -> Result<TcpListener, PortTaken> {
         .map_err(|error| PortTaken { port, error })
 }
 
-/// The forwards of a Workspace, opened on the host: a listener per port that opened, and the
-/// error of each that did not.
-pub struct Opened {
-    listeners: Vec<(u16, TcpListener)>,
-    results: Vec<(u16, Option<String>)>,
-    taken: Vec<PortTaken>,
+/// How a holder forwards a port, from `portsAttributes` and `otherPortsAttributes`
+/// (API-ports-found-and-forwarded §5, §6, §7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rule {
+    pub label: Option<String>,
+    pub auto: Auto,
+    /// Serve the port on the host at the same port, or not at all.
+    pub require_local_port: bool,
+    /// The protocol shown with the port, such as `http`.
+    pub protocol: Option<String>,
+}
+
+/// What a holder does with a port it found listening.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Auto {
+    /// Forwards it with a notice.
+    #[default]
+    Notify,
+    /// Forwards it without a notice.
+    Silent,
+    /// Does not forward it.
+    Ignore,
+}
+
+/// A forward as a holder shows it: the port in the Workspace, the host port that serves it, or the
+/// error that keeps it closed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Forward {
+    pub port: u16,
+    pub host_port: Option<u16>,
+    pub label: Option<String>,
+    pub protocol: Option<String>,
+    /// Whether a process opened it, rather than the Definition naming it.
+    pub found: bool,
+    pub error: Option<String>,
+}
+
+/// What a holder reports as it goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Notice {
+    /// A port is served, or could not be. `notify` asks the holder's user to be told.
+    Opened { forward: Forward, notify: bool },
+    /// A found port no longer listens, and its host port closed; `udp` tells a UDP port's.
+    Closed { port: u16, udp: bool },
+    /// A connection the Workspace refused.
+    Failed(String),
 }
 
 /// How a holding of forwards ended.
 #[derive(Debug)]
 pub enum Ended {
-    /// The tunnel's ping failed: the Workspace stopped (§7).
+    /// The tunnel's ping failed: the Workspace stopped (§9).
     Stopped,
     /// A listener failed.
     Listener(std::io::Error),
 }
 
-/// Opens each of `ports` on the host's `127.0.0.1`, before any is served (§5).
-pub async fn open(ports: &[u16]) -> Opened {
-    let mut opened = Opened {
-        listeners: Vec::new(),
-        results: Vec::new(),
-        taken: Vec::new(),
+/// Listens on the host's `127.0.0.1` at `port`, or at the next free port above it unless
+/// `require_local_port` (§6).
+pub async fn listen_near(
+    port: u16,
+    require_local_port: bool,
+) -> Result<(u16, TcpListener), PortTaken> {
+    let taken = match listen(port).await {
+        Ok(listener) => return Ok((port, listener)),
+        Err(taken) if require_local_port => return Err(taken),
+        Err(taken) => taken,
     };
-    for port in ports {
-        match listen(*port).await {
-            Ok(listener) => {
-                opened.listeners.push((*port, listener));
-                opened.results.push((*port, None));
-            }
-            Err(taken) => {
-                opened.results.push((*port, Some(taken.to_string())));
-                opened.taken.push(taken);
-            }
+    for next in port.saturating_add(1)..=u16::MAX {
+        if let Ok(listener) = listen(next).await {
+            return Ok((next, listener));
         }
     }
-    opened
+    Err(taken)
 }
 
-impl Opened {
-    /// Each port in the order given, with the error that keeps it closed, or `None` where it is
-    /// open (§6).
-    pub fn results(&self) -> &[(u16, Option<String>)] {
-        &self.results
-    }
-
-    /// The first port that could not be opened, which `brood forward` ends on (§5).
-    pub fn first_taken(&mut self) -> Option<PortTaken> {
-        (!self.taken.is_empty()).then(|| self.taken.remove(0))
-    }
-
-    /// Serves the open ports through `connection` and pings its tunnel every `every`, until a ping
-    /// fails or a listener fails. Every listener and connection closes when it returns, or when
-    /// the future is dropped (§7). `failed` hears of each connection the Workspace refused.
-    pub async fn hold(
-        self,
-        connection: &Connection,
-        every: std::time::Duration,
-        failed: impl Fn(String) + Clone + Send + 'static,
-    ) -> Ended {
-        // A `JoinSet` aborts its tasks when it is dropped, and so closes their listeners.
-        let mut serving = tokio::task::JoinSet::new();
-        for (port, listener) in self.listeners {
-            let handle = connection.clone_handle();
-            let failed = failed.clone();
-            serving.spawn(async move { serve(&handle, listener, port, failed).await });
-        }
-        let mut pinging = connection.clone_handle();
-        let mut sequence = 0;
-        loop {
-            tokio::select! {
-                Some(done) = serving.join_next(), if !serving.is_empty() => {
-                    if let Ok(Err(e)) = done {
-                        return Ended::Listener(e);
-                    }
-                }
-                () = tokio::time::sleep(every) => {
-                    sequence += 1;
-                    if pinging.ping(sequence).await.is_err() {
-                        return Ended::Stopped;
-                    }
-                }
+/// Binds UDP on the host's `127.0.0.1` at `port`, or at the next free port above it unless
+/// `require_local_port` (§6).
+pub async fn bind_near(port: u16, require_local_port: bool) -> Result<(u16, UdpSocket), PortTaken> {
+    let bind = |port: u16| UdpSocket::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
+    let error = match bind(port).await {
+        Ok(socket) => return Ok((port, socket)),
+        Err(error) => error,
+    };
+    if !require_local_port {
+        for next in port.saturating_add(1)..=u16::MAX {
+            if let Ok(socket) = bind(next).await {
+                return Ok((next, socket));
             }
         }
     }
+    Err(PortTaken { port, error })
+}
+
+/// Carries the datagrams `socket` receives to `port` in the Workspace by the call `Datagrams`,
+/// each named by its host source, and each answer back to the source it names (§3). It ends when
+/// the call ends; the socket closes when it returns or the future is dropped.
+pub async fn serve_datagrams(
+    connection: &Connection,
+    socket: UdpSocket,
+    port: u16,
+) -> std::io::Result<()> {
+    let (sent, received) = mpsc::channel(256);
+    let first = DatagramInput {
+        input: Some(datagram_input::Input::Port(port.into())),
+    };
+    if sent.send(first).await.is_err() {
+        return Ok(());
+    }
+    let mut client = connection.client.clone();
+    let Ok(answers) = client
+        .datagrams(tokio_stream::wrappers::ReceiverStream::new(received))
+        .await
+    else {
+        return Ok(());
+    };
+    let mut answers = answers.into_inner();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        tokio::select! {
+            received = socket.recv_from(&mut buffer) => {
+                let (n, source) = received?;
+                let datagram = DatagramInput {
+                    input: Some(datagram_input::Input::Datagram(Datagram {
+                        source: source.to_string(),
+                        data: buffer[..n].to_vec(),
+                    })),
+                };
+                // A tunnel that falls behind drops the datagram, as a network would.
+                if let Err(mpsc::error::TrySendError::Closed(_)) = sent.try_send(datagram) {
+                    return Ok(());
+                }
+            }
+            answer = answers.message() => match answer {
+                Ok(Some(answer)) => {
+                    if let Ok(source) = answer.source.parse::<SocketAddr>() {
+                        let _ = socket.send_to(&answer.data, source).await;
+                    }
+                }
+                _ => return Ok(()),
+            },
+        }
+    }
+}
+
+/// Holds the forwards of a Workspace through `connection`: the ports `named` at once, UDP where
+/// their rule's protocol is `udp`, and each TCP or UDP port a process in the Workspace starts to
+/// listen on unless its rule ignores it. A found port is served until it no longer listens. `rule` gives each port's rule, and `report` hears of each
+/// change. The tunnel is pinged every `every`; every listener closes when a ping fails, a listener
+/// fails, or the future is dropped (§5, §6, §9).
+pub async fn hold(
+    connection: &Connection,
+    named: &[u16],
+    rule: impl Fn(u16) -> Rule,
+    every: std::time::Duration,
+    mut report: impl FnMut(Notice),
+) -> Ended {
+    let (failed, mut failures) = mpsc::unbounded_channel::<String>();
+    // A `JoinSet` aborts its tasks when it is dropped, and so closes their listeners.
+    let mut serving = tokio::task::JoinSet::new();
+    // The forwards by UDP or TCP and port, each with its host port and its task.
+    let mut held: std::collections::HashMap<(bool, u16), (u16, tokio::task::AbortHandle)> =
+        std::collections::HashMap::new();
+    let open = async |port: u16, udp: bool, found: bool, serving: &mut tokio::task::JoinSet<_>| {
+        let rule = rule(port);
+        let mut forward = Forward {
+            port,
+            host_port: None,
+            label: rule.label.clone(),
+            protocol: if udp {
+                Some("udp".to_string())
+            } else {
+                rule.protocol.clone().filter(|p| p != "udp")
+            },
+            found,
+            error: None,
+        };
+        let handle = connection.clone_handle();
+        let opened = if udp {
+            bind_near(port, rule.require_local_port)
+                .await
+                .map(|(host_port, socket)| {
+                    let task =
+                        serving.spawn(async move { serve_datagrams(&handle, socket, port).await });
+                    (host_port, task)
+                })
+        } else {
+            listen_near(port, rule.require_local_port)
+                .await
+                .map(|(host_port, listener)| {
+                    let failed = failed.clone();
+                    let task = serving.spawn(async move {
+                        serve(&handle, listener, port, move |e| {
+                            let _ = failed.send(e);
+                        })
+                        .await
+                    });
+                    (host_port, task)
+                })
+        };
+        let handle = match opened {
+            Ok((host_port, task)) => {
+                forward.host_port = Some(host_port);
+                Some((host_port, task))
+            }
+            Err(taken) => {
+                forward.error = Some(if rule.require_local_port {
+                    format!("{taken}; requireLocalPort keeps it from another port")
+                } else {
+                    taken.to_string()
+                });
+                None
+            }
+        };
+        let notify = !found || rule.auto == Auto::Notify;
+        (Notice::Opened { forward, notify }, handle)
+    };
+    let named: Vec<(bool, u16)> = named
+        .iter()
+        .map(|port| (rule(*port).protocol.as_deref() == Some("udp"), *port))
+        .collect();
+    for (udp, port) in &named {
+        if held.contains_key(&(*udp, *port)) {
+            continue;
+        }
+        let (notice, handle) = open(*port, *udp, false, &mut serving).await;
+        if let Some(handle) = handle {
+            held.insert((*udp, *port), handle);
+        }
+        report(notice);
+    }
+    let mut watching = connection.clone_handle();
+    let mut events = match watching.client.watch_ports(WatchPortsRequest {}).await {
+        Ok(events) => Some(events.into_inner()),
+        Err(e) => {
+            report(Notice::Failed(format!(
+                "the ports the Workspace opens are not found: {}",
+                e.message()
+            )));
+            None
+        }
+    };
+    let mut pinging = connection.clone_handle();
+    let mut sequence = 0;
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    tick.tick().await;
+    let ended = loop {
+        tokio::select! {
+            event = async { events.as_mut()?.message().await.ok().flatten() }, if events.is_some() => {
+                let Some(event) = event else {
+                    // The stream ended with the tunnel; the next ping tells.
+                    events = None;
+                    continue;
+                };
+                let Ok(port) = u16::try_from(event.port) else { continue };
+                let udp = event.transport == Transport::Udp as i32;
+                let key = (udp, port);
+                if named.contains(&key) {
+                    continue;
+                }
+                if event.listening {
+                    if held.contains_key(&key) || rule(port).auto == Auto::Ignore {
+                        continue;
+                    }
+                    let (notice, handle) = open(port, udp, true, &mut serving).await;
+                    if let Some(handle) = handle {
+                        held.insert(key, handle);
+                    }
+                    report(notice);
+                } else if let Some((_, task)) = held.remove(&key) {
+                    task.abort();
+                    report(Notice::Closed { port, udp });
+                }
+            }
+            Some(failure) = failures.recv() => report(Notice::Failed(failure)),
+            Some(done) = serving.join_next(), if !serving.is_empty() => {
+                if let Ok(Err(e)) = done {
+                    break Ended::Listener(e);
+                }
+            }
+            _ = tick.tick() => {
+                sequence += 1;
+                if pinging.ping(sequence).await.is_err() {
+                    break Ended::Stopped;
+                }
+            }
+        }
+    };
+    // Every listener is closed once this returns.
+    serving.shutdown().await;
+    ended
 }
 
 /// Carries each connection `listener` accepts to `port` in the Workspace of `connection`, until the

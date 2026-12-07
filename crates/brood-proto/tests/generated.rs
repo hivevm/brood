@@ -4,9 +4,11 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    ConnectInput, ConnectOutput, FileChunk, HelloReply, HelloRequest, ListDirReply, ListDirRequest,
-    ListSessionsReply, ListSessionsRequest, PingReply, PingRequest, ProcessInput, ProcessOutput,
-    ReadFileRequest, TerminalInput, TerminalOutput, WriteFileInput, WriteFileReply,
+    ConnectInput, ConnectOutput, Datagram, DatagramInput, FileChunk, HelloReply, HelloRequest,
+    KillSessionReply, KillSessionRequest, ListDirReply, ListDirRequest, ListSessionsReply,
+    ListSessionsRequest, PingReply, PingRequest, PortEvent, ProcessInput, ProcessOutput,
+    ReadFileRequest, TerminalInput, TerminalOutput, WatchPortsRequest, WriteFileInput,
+    WriteFileReply,
 };
 use tonic::codegen::tokio_stream::{self, Empty};
 use tonic::server::NamedService;
@@ -25,6 +27,13 @@ impl Brood for Every {
         Ok(Response::new(PingReply {
             sequence: request.into_inner().sequence,
         }))
+    }
+
+    async fn kill_session(
+        &self,
+        _: Request<KillSessionRequest>,
+    ) -> Result<Response<KillSessionReply>, Status> {
+        Ok(Response::new(KillSessionReply {}))
     }
 
     async fn list_sessions(
@@ -78,6 +87,24 @@ impl Brood for Every {
         &self,
         _: Request<Streaming<ConnectInput>>,
     ) -> Result<Response<Self::ConnectStream>, Status> {
+        Ok(Response::new(tokio_stream::empty()))
+    }
+
+    type DatagramsStream = Empty<Result<Datagram, Status>>;
+
+    async fn datagrams(
+        &self,
+        _: Request<Streaming<DatagramInput>>,
+    ) -> Result<Response<Self::DatagramsStream>, Status> {
+        Ok(Response::new(tokio_stream::empty()))
+    }
+
+    type WatchPortsStream = Empty<Result<PortEvent, Status>>;
+
+    async fn watch_ports(
+        &self,
+        _: Request<WatchPortsRequest>,
+    ) -> Result<Response<Self::WatchPortsStream>, Status> {
         Ok(Response::new(tokio_stream::empty()))
     }
 }

@@ -5,6 +5,8 @@
 //! - `relay [--wait]`: joins standard input and output to the socket, for one Exec Tunnel, after
 //!   one byte that says whether a server answered; `--wait` waits for one that starts (§4);
 //! - `stop`: ends the running Brood Server (§9);
+//! - `prune`: removes the folders of placed Brood Servers no process runs from, its own excepted;
+//!   `brood-core` runs it as root (G-22);
 //! - no argument: serves one connection on standard input and output, without a socket. Only the
 //!   test of the binary runs it, which needs no `/run/brood` of root's.
 //!
@@ -32,6 +34,7 @@ fn main() -> std::process::ExitCode {
             user_dir().and_then(|dir| daemon::relay(&dir, wait))
         }
         "stop" => user_dir().and_then(|dir| daemon::stop(&dir)).map(|_| ()),
+        "prune" => prune(),
         "serve" => {
             unset_variables();
             user_dir().and_then(|dir| runtime(true).block_on(daemon::run(&dir, service())))
@@ -40,7 +43,9 @@ fn main() -> std::process::ExitCode {
             unset_variables();
             runtime(false).block_on(serve_stdio())
         }
-        other => Err(format!("unknown mode '{other}'; use serve, relay, or stop")),
+        other => Err(format!(
+            "unknown mode '{other}'; use serve, relay, stop, or prune"
+        )),
     };
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -54,6 +59,20 @@ fn main() -> std::process::ExitCode {
 /// The socket directory of this process's user, checked (API-server-relay-and-stop-byte §2).
 fn user_dir() -> Result<std::path::PathBuf, String> {
     daemon::socket_dir(Path::new(RUN_DIR), rustix::process::getuid().as_raw())
+}
+
+/// Removes the folders of old Brood Servers, and names each on standard error (G-22).
+fn prune() -> Result<(), String> {
+    let own = std::env::current_exe()
+        .map_err(|e| format!("cannot find this binary: {e}"))?
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let placed = Path::new(daemon::PLACED_DIR);
+    for removed in daemon::prune(placed, Path::new("/proc"), &own, daemon::PRUNE_GRACE)? {
+        eprintln!("brood-server: removed {}", removed.display());
+    }
+    Ok(())
 }
 
 fn service() -> BroodService {
@@ -75,12 +94,13 @@ fn unset_variables() {
     }
 }
 
-/// A runtime on one thread with no timer. The standard streams are read on blocking threads; the
-/// socket of `serve` and its handler of `SIGTERM` need the I/O driver, which brings tokio's signal
-/// driver and its socket pair, a pair that listens on nothing. Without an argument, the binary
-/// builds no driver at all, and holds no socket.
+/// A runtime on one thread. The standard streams are read on blocking threads; the socket of
+/// `serve` and its handler of `SIGTERM` need the I/O driver, which brings tokio's signal driver and
+/// its socket pair, a pair that listens on nothing. The timer paces `WatchPorts` and lets an idle
+/// UDP peer go (API-ports-found-and-forwarded §3); it holds no thread or socket of its own.
 fn runtime(io: bool) -> tokio::runtime::Runtime {
     let mut builder = tokio::runtime::Builder::new_current_thread();
+    builder.enable_time();
     if io {
         builder.enable_io();
     }

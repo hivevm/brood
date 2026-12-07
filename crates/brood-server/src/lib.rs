@@ -4,9 +4,10 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    ConnectInput, HelloReply, HelloRequest, ListDirReply, ListDirRequest, ListSessionsReply,
-    ListSessionsRequest, PingReply, PingRequest, ProcessInput, ReadFileRequest, TerminalInput,
-    WriteFileInput, WriteFileReply,
+    ConnectInput, DatagramInput, HelloReply, HelloRequest, KillSessionReply, KillSessionRequest,
+    ListDirReply, ListDirRequest, ListSessionsReply, ListSessionsRequest, PingReply, PingRequest,
+    ProcessInput, ReadFileRequest, TerminalInput, WatchPortsRequest, WriteFileInput,
+    WriteFileReply,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
@@ -16,6 +17,7 @@ use tonic::{Request, Response, Status, Streaming};
 pub mod daemon;
 mod files;
 mod forward;
+mod ports;
 mod process;
 pub mod sessions;
 mod terminal;
@@ -97,6 +99,30 @@ impl Brood for BroodService {
             .map(Response::new)
     }
 
+    async fn kill_session(
+        &self,
+        request: Request<KillSessionRequest>,
+    ) -> Result<Response<KillSessionReply>, Status> {
+        let request = request.into_inner();
+        let number = if request.signal == 0 {
+            rustix::process::Signal::TERM.as_raw()
+        } else {
+            request.signal
+        };
+        let signal = rustix::process::Signal::from_named_raw(number)
+            .ok_or_else(|| Status::invalid_argument(format!("no signal {number}")))?;
+        let session = self.sessions.get(request.session).ok_or_else(|| {
+            Status::not_found(format!("no Session {} in this server", request.session))
+        })?;
+        if !session.kill(signal) {
+            return Err(Status::failed_precondition(format!(
+                "Session {} has ended",
+                request.session
+            )));
+        }
+        Ok(Response::new(KillSessionReply {}))
+    }
+
     async fn list_sessions(
         &self,
         _request: Request<ListSessionsRequest>,
@@ -153,6 +179,26 @@ impl Brood for BroodService {
         forward::connect_call(request.into_inner())
             .await
             .map(Response::new)
+    }
+
+    type DatagramsStream = forward::DatagramsStream;
+
+    async fn datagrams(
+        &self,
+        request: Request<Streaming<DatagramInput>>,
+    ) -> Result<Response<Self::DatagramsStream>, Status> {
+        forward::datagrams_call(request.into_inner())
+            .await
+            .map(Response::new)
+    }
+
+    type WatchPortsStream = ports::WatchPortsStream;
+
+    async fn watch_ports(
+        &self,
+        _request: Request<WatchPortsRequest>,
+    ) -> Result<Response<Self::WatchPortsStream>, Status> {
+        Ok(Response::new(ports::watch(ports::PROC_NET, ports::EVERY)))
     }
 }
 

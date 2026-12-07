@@ -171,6 +171,11 @@ impl Backend for DockerBackend {
             .await
             .map_err(engine)?;
         let id = inspect.id.unwrap_or_else(|| container.to_string());
+        let host_network = inspect
+            .host_config
+            .as_ref()
+            .and_then(|h| h.network_mode.as_deref())
+            == Some("host");
         let image = inspect.image.unwrap_or_default();
         let architecture = self
             .docker
@@ -183,9 +188,12 @@ impl Backend for DockerBackend {
         let working_dir = config.working_dir.unwrap_or_default();
         let labels = config.labels.unwrap_or_default();
         let (remote_user, remote_env) = remote_settings(&labels);
-        let forward_ports = labels
-            .get(crate::workspace::METADATA_LABEL)
+        let metadata = labels.get(crate::workspace::METADATA_LABEL);
+        let forward_ports = metadata
             .map(|label| forward_ports(label))
+            .unwrap_or_default();
+        let ports_attributes = metadata
+            .map(|label| ports_attributes(label))
             .unwrap_or_default();
         Ok(ContainerInfo {
             id,
@@ -194,6 +202,8 @@ impl Backend for DockerBackend {
             remote_env,
             working_dir,
             forward_ports,
+            ports_attributes,
+            host_network,
         })
     }
 
@@ -541,6 +551,33 @@ fn forward_ports(label: &str) -> Vec<u16> {
     ports
 }
 
+/// The `portsAttributes` and `otherPortsAttributes` of a `devcontainer.metadata` label. Of its
+/// entries, a later one's attributes of a port win, as the specification merges them; an entry
+/// that cannot be read adds none.
+fn ports_attributes(label: &str) -> brood_devcontainer::PortsAttributes {
+    let mut merged = brood_devcontainer::PortsAttributes::default();
+    let Ok(entries) = serde_json::from_str::<serde_json::Value>(label) else {
+        return merged;
+    };
+    let entries = match entries {
+        serde_json::Value::Array(a) => a,
+        single => vec![single],
+    };
+    for entry in entries.iter().rev() {
+        let Some(object) = entry.as_object() else {
+            continue;
+        };
+        let Ok(attributes) = brood_devcontainer::PortsAttributes::parse(object) else {
+            continue;
+        };
+        merged.entries.extend(attributes.entries);
+        if merged.other.is_none() {
+            merged.other = attributes.other;
+        }
+    }
+    merged
+}
+
 /// How often a pull is tried, and the pause before the second try, doubled before each further one.
 const PULL_ATTEMPTS: u32 = 3;
 const PULL_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
@@ -584,7 +621,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        forward_ports, metadata, pull_reference, remote_settings, transient, with_retries,
+        forward_ports, metadata, ports_attributes, pull_reference, remote_settings, transient,
+        with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
@@ -649,10 +687,20 @@ mod tests {
 
     #[test]
     fn the_forwarded_ports_are_read_from_the_metadata_label() {
-        //! Verifies: API-ports-forwarded-through-tunnel
+        //! Verifies: API-ports-found-and-forwarded
         let label = r#"[{"forwardPorts":[8000,3000]},{"forwardPorts":[3000,"db:5432"]}]"#;
         assert_eq!(forward_ports(label), [8000, 3000]);
         assert!(forward_ports("not json").is_empty());
+        // A later entry's attributes of a port win; the other ports' come from the last that
+        // sets them (API-ports-found-and-forwarded §2).
+        let label = r#"[{"portsAttributes":{"3000":{"label":"base"}},"otherPortsAttributes":{"onAutoForward":"silent"}},{"portsAttributes":{"3000":{"label":"app"}}}]"#;
+        let attributes = ports_attributes(label);
+        assert_eq!(attributes.of(3000).label.as_deref(), Some("app"));
+        assert_eq!(
+            attributes.of(8080).on_auto_forward,
+            brood_devcontainer::OnAutoForward::Silent
+        );
+        assert!(ports_attributes("not json").is_empty());
     }
 
     #[test]

@@ -10,13 +10,16 @@ service Brood {
   // A round trip that does nothing, to measure and to keep the tunnel busy.
   rpc Ping(PingRequest) returns (PingReply);
   // An interactive terminal: the user's login shell on a pseudo-terminal, or a command it runs,
-  // streamed both ways. It is a Session that outlives the call (API-sessions-outlive-their-client).
+  // streamed both ways. It is a Session that outlives the call (API-sessions-with-watchers).
   // The client sends `open` or `attach` first and once. The server answers with the Session's id
   // first, then the output it kept, then the output as it comes. It ends with exactly one `exit`,
   // or with `taken_over` where another client attached. The end of the call detaches.
   rpc Terminal(stream TerminalInput) returns (stream TerminalOutput);
   // The Sessions the server holds.
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsReply);
+  // Sends a signal to a Session's process group by its id, without an attach
+  // (API-sessions-with-watchers §7).
+  rpc KillSession(KillSessionRequest) returns (KillSessionReply);
 
   // Files. A path is absolute and holds no `..`; the server refuses any other.
   // The content of a file, in chunks.
@@ -34,11 +37,22 @@ service Brood {
   // bound to the call, and a dropped call sends it SIGHUP.
   rpc Run(stream ProcessInput) returns (stream ProcessOutput);
 
-  // A forwarded port (API-ports-forwarded-through-tunnel). The client sends `port` first and
+  // A forwarded port (API-ports-found-and-forwarded). The client sends `port` first and
   // once, then the bytes of the host's connection, and ends its stream when that connection stops
   // sending. The server connects inside the container, answers with the bytes of the server
   // there, and ends when that server closes. It listens on no port.
   rpc Connect(stream ConnectInput) returns (stream ConnectOutput);
+
+  // The ports processes in the container listen on, as they start and stop
+  // (API-ports-found-and-forwarded §3). The server reads them at most once a second; its first
+  // messages name each port that listens already.
+  rpc WatchPorts(WatchPortsRequest) returns (stream PortEvent);
+
+  // The datagrams of one forwarded UDP port, both ways (API-ports-found-and-forwarded §3, §4).
+  // The client sends `port` first and once, then each datagram a host client sent, named by its
+  // source. The server sends each to the port inside from a socket of that source's own, and
+  // answers with what comes back to it, named by the same source. It listens on no port.
+  rpc Datagrams(stream DatagramInput) returns (stream Datagram);
 }
 
 message HelloRequest {
@@ -74,7 +88,7 @@ message TerminalInput {
     // Detaches once everything sent before it reached the terminal; the server answers
     // `detached` and ends the call.
     bool detach = 5;
-    // The client received the exit; the Session is gone then (API-sessions-outlive-their-client §6).
+    // The client received the exit; the Session is gone then (API-sessions-with-watchers §6).
     bool exit_received = 6;
   }
 }
@@ -83,6 +97,12 @@ message TerminalInput {
 message TerminalAttach {
   uint64 session = 1;
   TerminalSize size = 2;
+  // Watches in place of writing: no input, no resize, no takeover (API-sessions-with-watchers §3).
+  bool watch = 3;
+  // Where in all the Session's output the client's received output ends, as the server's `from`
+  // and the bytes since tell it on a reattach: the kept output before it is not sent again
+  // (API-sessions-with-watchers §9).
+  uint64 after = 4;
 }
 
 message TerminalOpen {
@@ -111,6 +131,9 @@ message TerminalOutput {
     TakenOver taken_over = 4;
     // The answer to `detach`; the last message of the call.
     Detached detached = 5;
+    // Where in all the Session's output the bytes that follow start, as a reattach names them
+    // in `after`; sent once, before the output (API-sessions-with-watchers §9).
+    uint64 from = 6;
   }
 }
 
@@ -119,6 +142,14 @@ message TakenOver {}
 message Detached {}
 
 message ListSessionsRequest {}
+
+message KillSessionRequest {
+  uint64 session = 1;
+  // The signal's number; 0 means SIGTERM.
+  int32 signal = 2;
+}
+
+message KillSessionReply {}
 
 message ListSessionsReply {
   repeated SessionInfo sessions = 1;
@@ -135,6 +166,8 @@ message SessionInfo {
   bool attached = 5;
   // Set once the process exited.
   TerminalExit exit = 6;
+  // How many clients watch.
+  uint32 watchers = 7;
 }
 
 // How the shell ended: its exit code, or the signal that killed it with code 0.
@@ -204,12 +237,20 @@ message ProcessInput {
     bool close_stdin = 3;
     // A signal number to send to the command's process group.
     int32 signal = 4;
-    // Attaches to a process Session by its id.
-    uint64 attach = 5;
+    // Attaches to a process Session, or watches it.
+    ProcessAttach attach = 9;
     // As for a terminal.
     bool detach = 6;
     bool exit_received = 7;
   }
+  reserved 5, 8;
+}
+
+// Attaches to a process Session by its id, as `TerminalAttach` does to a terminal.
+message ProcessAttach {
+  uint64 session = 1;
+  bool watch = 2;
+  uint64 after = 3;
 }
 
 message ProcessStart {
@@ -222,7 +263,7 @@ message ProcessStart {
   // Runs `argv` through the user's login shell, so that it is looked up in the PATH and with the
   // environment a login sets.
   bool login_shell = 4;
-  // Makes the command a Session (API-sessions-outlive-their-client §1, §2).
+  // Makes the command a Session (API-sessions-with-watchers §1, §2).
   bool session = 5;
 }
 
@@ -235,6 +276,8 @@ message ProcessOutput {
     uint64 session = 4;
     TakenOver taken_over = 5;
     Detached detached = 6;
+    // As for a terminal.
+    uint64 from = 7;
   }
 }
 
@@ -253,4 +296,32 @@ message ConnectInput {
 
 message ConnectOutput {
   bytes data = 1;
+}
+
+message WatchPortsRequest {}
+
+message DatagramInput {
+  oneof input {
+    uint32 port = 1;
+    Datagram datagram = 2;
+  }
+}
+
+// A datagram, and the host's source it came from or goes back to, such as `127.0.0.1:50123`.
+message Datagram {
+  string source = 1;
+  bytes data = 2;
+}
+
+enum Transport {
+  TCP = 0;
+  UDP = 1;
+}
+
+// A port that started or stopped listening: a TCP port in the state LISTEN, or a UDP port bound,
+// on any address of the container.
+message PortEvent {
+  uint32 port = 1;
+  Transport transport = 2;
+  bool listening = 3;
 }

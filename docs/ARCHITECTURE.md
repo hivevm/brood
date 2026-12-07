@@ -59,9 +59,11 @@ The seven crates and the edges allowed between them are
   makes and checks the socket's directory and holds the lock that keeps one server per user. Its
   module `sessions` holds the Sessions every connection shares: each terminal and each command
   started as one, with its kept output, the client attached, and its exit until a client
-  confirms it ([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)). Its
+  confirms it ([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)). Its
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
-  module `forward` connects a forwarded port's call to a server inside the container. Built static
+  module `forward` connects a forwarded port's call to a server inside the container. Its module
+  `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
+  by the call `WatchPorts`. Built static
   for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
   engine.
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
@@ -84,9 +86,11 @@ The seven crates and the edges allowed between them are
   method per call. A streaming call returns a handle, such as the `Terminal` of
   `Connection::terminal` or the `Process` of `Connection::run_session`; `attach` and
   `attach_process` return them for a Session that runs, and `sessions` lists them. Its module
-  `forward` opens a Workspace's host ports, a result per port,
-  and holds them until the tunnel's ping fails, carrying each connection as a call `Connect`.
-  `brood forward` and `brood serve` both hold forwards through it. It knows no engine.
+  `forward` holds a Workspace's host ports: those its Definition names, and those `WatchPorts`
+  finds, each at the same host port or the next free one. It carries each connection as a call
+  `Connect`, and closes them all when the tunnel's ping fails.
+  `brood daemon`, `brood forward`, and `brood serve` hold forwards through it. It knows no
+  engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API
@@ -98,9 +102,9 @@ The seven crates and the edges allowed between them are
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
-  its loops take their streams and signals as parameters, so that its tests run over an
-  in-process server. Its tests hold the structural test of the crate graph and most integration
-  tests against a real engine.
+  its loops take their streams, signals, and the connector that opens a broken tunnel again as
+  parameters, so that its tests run over an in-process server. Its tests hold the structural test
+  of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
   `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
   `brood-cli`. A new call takes the same four steps.
@@ -145,6 +149,12 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
    link or has another owner or mode. It takes the lock `server.lock` there, or returns at once
    where another server holds it. It writes its process id to `server.pid` and listens on
    `server.sock`.
+   Once a tunnel answers after an upload or a start, `brood-core` runs `brood-server prune` as
+   root. It removes each folder under `/opt/brood/` of the form `<version>-<digest>` that no
+   process runs from, as `/proc/<pid>/cmdline` and `exe` name them, its own excepted, and keeps
+   one whose binary arrived in the last ten minutes, by its change time. A prune that fails, as
+   where a rootless engine keeps the image's root out of reach, is named on standard error and
+   fails nothing.
 5. `brood-client` opens HTTP/2 on the tunnel and calls `Hello`. On another protocol version it
    drops the connection and reports both versions, the server's Sessions, and
    `brood restart-server`; otherwise `brood` prints what `Hello` reported, the server's process id
@@ -172,7 +182,7 @@ A server that does not answer is restarted all the same. The next tunnel starts 
 `brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way.
 The terminal is a Session, which the module `sessions` of `brood-server` holds in a table that
 every connection shares
-([API-sessions-outlive-their-client](adr/API-sessions-outlive-their-client.md)):
+([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)):
 
 1. The client sends `open` with its `$TERM` and size. The server opens a pseudo-terminal of that
    size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`. The shell leads
@@ -189,13 +199,26 @@ every connection shares
    delay it. Where no client is attached, the Session keeps the status until the next attach
    receives it, and is gone then.
 5. When the client drops the call, or the connection ends, the client is detached. The server
-   sends the shell no signal.
+   sends the shell no signal. `brood` opens a broken tunnel again, with a pause that doubles from
+   250 ms up to 4 s, for up to 30 seconds, and attaches as before, to write or to watch. The
+   server tells each client `from`, where in all the Session's output the bytes it sends start,
+   and again wherever the kept output dropped bytes before they went out. The client counts on
+   from there; its `attach` names that count in `after`, and the server leaves the kept output
+   before it out, so that nothing comes twice. A writer that finds another client writing waits,
+   and leaves after 30 seconds as taken over; it takes nothing back. A Session the server no
+   longer holds ends the tries. What is typed meanwhile waits for the new tunnel; a signal or the
+   detach keys end the tries. A watcher that fell behind ends with its own status, and attaches
+   no more.
 6. `brood attach <id>` sends `attach` with the id and its size in place of `open`. The server
    sends the id, the kept output, and then the output as it comes. It sets the size and sends
    `SIGWINCH` to the terminal's foreground process group, so that a full-screen program redraws.
-   A client that was attached is sent `taken_over` and detached first. `brood sessions` calls
-   `ListSessions`. Output that comes while the kept output still goes out waits behind it: the
-   attach is live only once no older output is left.
+   A client that was attached is sent `taken_over` and detached first. `brood attach --watch`
+   sends `attach` with `watch`: the Session lists it among its watchers, sends it what it sends
+   the writer, and takes nothing over. It sets no size. Output goes to a watcher by a bounded
+   queue; a watcher whose queue is full is dropped, so that it never holds back the writer.
+   `brood sessions` calls `ListSessions`, which counts the watchers. Output that comes while the
+   kept output still goes out waits behind it: the attach is live only once no older output is
+   left.
 7. A `detach` from the client, such as Ctrl-P Ctrl-Q, goes behind every key typed before it.
    The server answers `detached` once they went in, and the client ends the call then.
 8. A client confirms an exit it received with `exit_received`; only then is the Session gone. An
@@ -272,6 +295,27 @@ The files and processes services ride the same tunnel (G-7):
 With `--into <folder>` the helper mounts that host folder and runs as the host's user, or as root
 under a rootless engine, whose root is the host's user. The clone then starts as a local folder.
 
+`brood daemon`
+([ARC-host-daemon-holds-forwards](adr/ARC-host-daemon-holds-forwards.md)):
+
+1. The module `daemon` of `brood-cli` makes its directory, `$XDG_RUNTIME_DIR/brood/` or
+   `/tmp/brood-<uid>/`, with the mode `0700`, and refuses one of another owner or mode. It takes
+   the lock `daemon.lock` there, so that a second start ends at once, and listens on
+   `daemon.sock`.
+2. The `Holder` of `brood-api` finds the running Workspaces every three seconds and holds the
+   forwards of each, as `brood serve` does, through the holder of `brood-client`.
+3. A client sends one line, `status` or `stop`, and reads the daemon's process id, version, and
+   forwards as one line of JSON. On `stop`, the daemon answers and ends, which closes every host
+   port.
+4. `brood up` and `brood forward` start it where none of their version answers: `brood daemon`
+   in a session of its own, its output in `daemon.log`. They wait up to ten seconds for its
+   answer. A daemon of another version is stopped first. `brood forward` then prints the
+   daemon's forwards of its Workspace as they come and go, until the Workspace stopped.
+5. `brood serve` starts the daemon too, and shows its forwards, asked once a second, and none
+   while no daemon answers, as after `brood daemon stop`. Only where the daemon does not start
+   does `brood serve` hold the forwards itself.
+6. The daemon answers each client on a task of its own.
+
 `brood serve`:
 
 1. `brood-api` binds `127.0.0.1` on the port given or a free one, makes a token of 128 random
@@ -283,7 +327,8 @@ under a rootless engine, whose root is the host's user. The clone then starts as
 4. A terminal's WebSocket opens the Exec Tunnel as `brood shell` does, and joins its bytes and
    resizes to the terminal of the Brood Server. With `claude=true` the terminal runs Claude Code
    in the Workspace's folder, as `brood claude` does; with `session=<id>` it attaches to a
-   terminal Session, as `brood attach` does. Its first message names the Session. Selecting a
+   terminal Session, as `brood attach` does, and with `watch=true` too it watches one. Its first
+   message names the Session. Selecting a
    Workspace opens a new shell. The tab Sessions lists the Sessions through `ListSessions`, and
    opens a terminal there or a process Session on a WebSocket of its own. Closing the page
    detaches.
@@ -292,9 +337,9 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    which places the server, installs Claude Code, and runs the lifecycle commands. The
    endpoints for Claude Code and the files open a session per request and call
    `run_in_login_shell`, `list_dir`, and `read_file`.
-6. For each running Workspace whose label lists `forwardPorts`, a task holds the forwards
-   through the holder of `brood-client`, as `brood forward` does below. It serves the free ports,
-   and the list of the Workspaces shows each forward or its error. A tunnel that fails to open is
+6. For each running Workspace, a task holds the forwards through the holder of `brood-client`,
+   as `brood forward` does below, and the list of the Workspaces shows each forward, with its
+   host port, label, and protocol, or its error. A tunnel that fails to open is
    tried again.
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
@@ -304,17 +349,29 @@ Backend, which keeps the volume `dc-projects` and the derived images, and clears
 current Workspace where it names this one. The API's `DELETE` does the same with `force`.
 
 `brood forward [<name>]`
-([API-ports-forwarded-through-tunnel](adr/API-ports-forwarded-through-tunnel.md)):
+([API-ports-found-and-forwarded](adr/API-ports-found-and-forwarded.md)):
 
 1. `brood-core` takes the argument as a Workspace's name first, otherwise as a container; without an
-   argument, it takes the current Workspace's container, as the other commands do. It reads the
-   ports from the `forwardPorts` of the container's `devcontainer.metadata` label.
+   argument, it takes the current Workspace's container, as the other commands do. It reads
+   `forwardPorts`, `portsAttributes`, and `otherPortsAttributes` from the container's
+   `devcontainer.metadata` label; of several entries, a later one's attributes of a port win.
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
-   port. A taken port ends it, named, before any port is served.
-3. Each connection a host port accepts becomes a call `Connect`. The Brood Server connects to
+   port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
+   a taken port stays closed, named.
+3. It calls `WatchPorts`. The Brood Server reads `/proc/net/tcp`, `tcp6`, `udp`, and `udp6`
+   once a second, and sends each port that starts or stops listening, or is bound for UDP outside
+   the ephemeral range of `ip_local_port_range`, where a client's socket lies. A container on
+   the host's own network gets no found port forwarded. The
+   holder serves a new port as in step 2, unless its `onAutoForward` is `ignore`, and prints it
+   unless that is `silent`. It closes the host port of a found port that no longer listens.
+4. A UDP port, found or named with the protocol `udp`, is bound on the host's `127.0.0.1` and
+   carried by one call `Datagrams`. Each datagram names its host source; the Brood Server sends
+   it from a socket of that source's own, and its answers come back named by the source, which the
+   holder sends them to. A source's socket goes after two minutes without a datagram.
+5. Each connection a host port accepts becomes a call `Connect`. The Brood Server connects to
    `127.0.0.1`, then `::1`, at the port inside the container, and pumps the bytes each way on
    plain threads. It listens on no port.
-4. A ping every two seconds tells when the tunnel ended with the Workspace; the listeners close
+6. A ping every two seconds tells when the tunnel ended with the Workspace; the listeners close
    then, or on Ctrl-C.
 
 The Workspaces live only as labels on their containers. Between two runs, state lives in these
@@ -327,6 +384,8 @@ places:
   user kept its own UID or GID in place of the host user's, and the Features fetched into the
   volume `brood-features`;
 - the clones in the volume `dc-projects`;
-- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`.
+- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`;
+- the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
+  `/tmp/brood-<uid>/`.
 
 The logins stay in the host's own folders.

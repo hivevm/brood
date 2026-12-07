@@ -100,9 +100,9 @@ directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
 as a Workspace with the Brood Server placed. It understands `name`, `image`, `workspaceFolder`,
 `workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, `mounts`,
 `features`, `overrideFeatureInstallOrder`, `initializeCommand`, `onCreateCommand`,
-`postCreateCommand`, `postStartCommand`, and `forwardPorts`. It accepts `shutdownAction` and
-`hostRequirements` and names them as not acted on. It refuses a definition with any other
-property, such as `portsAttributes`, by name.
+`postCreateCommand`, `postStartCommand`, `forwardPorts`, `portsAttributes`, and
+`otherPortsAttributes`. It accepts `shutdownAction` and `hostRequirements` and names them as not
+acted on. It refuses a definition with any other property, such as `appPort`, by name.
 
 - `features` names Features from an OCI registry with their options, such as
   `ghcr.io/devcontainers/features/github-cli:1`. Brood installs them and their dependencies in
@@ -116,7 +116,22 @@ property, such as `portsAttributes`, by name.
   in the derived image, so that it writes into the bound folder and git takes the repository as
   its own.
 - `brood forward [<name>]` serves the `forwardPorts` on the host's `127.0.0.1` at the same ports,
-  until it is stopped or the Workspace stops. `brood serve` does so for every running Workspace.
+  until it is stopped or the Workspace stops. It serves a port a process in the Workspace starts
+  to listen on too, within a second or two, and closes it when it stops. A host port that is
+  taken falls back to the next free one, unless `requireLocalPort` is set. `portsAttributes`
+  gives a port a `label` and a `protocol`, or `onAutoForward: ignore` keeps it closed and
+  `silent` serves it unannounced. A UDP port a process binds is served as UDP, and so is a port
+  of `forwardPorts` whose `protocol` is `udp`, a value Brood adds to the specification's. A UDP
+  port in the container's ephemeral range, 32768 to 60999 by default, is taken for a client's
+  and found by no holder; name it in `forwardPorts` to forward it. A container on the host's own
+  network gets no found port forwarded, since its ports are the host's already.
+- The forwards outlive `brood`: `brood up` and `brood forward` start a `brood daemon` in the
+  background where none runs, which holds the forwards of every running Workspace until
+  `brood daemon stop` or the host's restart. `brood forward` then shows the daemon's forwards of
+  its Workspace, and Ctrl-C leaves them held. `brood daemon status` lists them all, and
+  `brood serve` starts it too and shows them. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
+  `/tmp/brood-<uid>/`. Without a daemon, `brood forward` and `brood serve` hold the forwards
+  themselves while they run.
 
 The Workspace is named after the folder and lies at `/workspaces/<name>`. `brood ls` lists the
 Workspaces, and `brood use <name>` makes one current:
@@ -198,19 +213,23 @@ of the container's user, on a pseudo-terminal that follows the size of the local
 ends with the shell's exit status.
 
 The terminal is a Session, which runs on when `brood` ends. Ctrl-P Ctrl-Q detaches on purpose,
-and so does a closed terminal or a lost connection. `brood sessions` lists the Sessions of the
-container, and `brood attach <id>` brings one back, with the last 1 MiB of what it printed
-meanwhile and its screen redrawn. One client at a time is attached; a second attach takes the
-Session over, and the first is told so
-([API-sessions-outlive-their-client](docs/adr/API-sessions-outlive-their-client.md)):
+and so does a closed terminal. A lost connection is opened again for up to 30 seconds, and the
+output that came meanwhile follows; after that, `brood` detaches. `brood sessions` lists the
+Sessions of the container, and `brood attach <id>` brings one back, with the last 1 MiB of what it
+printed meanwhile and its screen redrawn. One client at a time writes; a second attach takes the
+Session over, and the first is told so. `brood attach --watch <id>` watches a Session without
+typing into it, and any number of clients may watch. `brood kill <id> [--signal <name>]` ends a
+Session without attaching to it, with SIGTERM unless another signal is named. `--detach-keys`, or
+the variable `BROOD_DETACH_KEYS`, sets other detach keys in `docker`'s form, such as `ctrl-x,x`
+([API-sessions-with-watchers](docs/adr/API-sessions-with-watchers.md)):
 
 ```console
 $ brood shell
 … Ctrl-P Ctrl-Q
 detached from Session 1; `brood attach 1` attaches to it again
 $ brood sessions
-  ID  KIND      STATE       ATTACHED  STARTED  COMMAND
-   1  terminal  running     no             4m  (login shell)
+  ID  KIND      STATE       ATTACHED  WATCHERS  STARTED  COMMAND
+   1  terminal  running     no               0       4m  (login shell)
 $ brood attach 1
 ```
 
@@ -227,8 +246,9 @@ $ echo $?
 ```
 
 The command is a Session too, and runs on when `brood` ends. Ctrl-C reaches it as `SIGINT`.
-`SIGTERM`, `SIGHUP`, or a lost connection detach `brood` from it, and `brood attach <id>` prints
-later what it printed meanwhile and ends with its status. `brood claude -p` is such a command.
+`SIGTERM`, `SIGHUP`, or a connection lost for 30 seconds detach `brood` from it, and
+`brood attach <id>` prints later what it printed meanwhile and ends with its status.
+`brood claude -p` is such a command.
 
 A `brood` that did not see its Session end never ends with 0, so that a script does not take it
 for success: a signal ends it with 128 and the signal's number, a lost connection or a takeover

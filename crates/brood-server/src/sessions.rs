@@ -1,5 +1,5 @@
 //! The Sessions of a Brood Server: terminals and processes that outlive the call that started
-//! them, which one client at a time attaches to (API-sessions-outlive-their-client).
+//! them, which one client at a time attaches to (API-sessions-with-watchers).
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -15,7 +15,7 @@ use rustix::process::{Pid, Signal};
 use tokio::sync::mpsc;
 use tonic::Status;
 
-/// How much output a Session keeps for the next attach (API-sessions-outlive-their-client §4).
+/// How much output a Session keeps for the next attach (API-sessions-with-watchers §4).
 pub const KEPT: usize = 1024 * 1024;
 
 /// How long the end of the server gives its Sessions after `SIGHUP`, before `SIGKILL`.
@@ -73,9 +73,17 @@ pub(crate) struct Exit {
     pub(crate) signal: i32,
 }
 
+/// How long the exit waits for room in the queue of a watcher behind.
+const EXIT_TO_WATCHER: Duration = Duration::from_secs(2);
+
+/// Why the call of a watcher that fell behind ends.
+pub(crate) const FELL_BEHIND: &str = "this watcher fell behind the Session's output";
+
 /// What the server tells the client attached.
 enum Message {
     Session(u64),
+    /// Where in all the output the chunks that follow start.
+    From(u64),
     Chunk(Chunk),
     Exit(Exit),
     TakenOver,
@@ -128,6 +136,7 @@ fn terminal(message: &Message) -> TerminalOutput {
     use terminal_output::Output;
     let output = match message {
         Message::Session(id) => Output::Session(*id),
+        Message::From(offset) => Output::From(*offset),
         Message::Chunk(Chunk::Terminal(d) | Chunk::Stdout(d) | Chunk::Stderr(d)) => {
             Output::Data(d.clone())
         }
@@ -147,6 +156,7 @@ fn process(message: &Message) -> ProcessOutput {
     use process_output::Output;
     let output = match message {
         Message::Session(id) => Output::Session(*id),
+        Message::From(offset) => Output::From(*offset),
         Message::Chunk(Chunk::Stdout(d) | Chunk::Terminal(d)) => Output::Stdout(d.clone()),
         Message::Chunk(Chunk::Stderr(d)) => Output::Stderr(d.clone()),
         Message::Exit(exit) => Output::Exit(ProcessExit {
@@ -180,30 +190,68 @@ struct State {
     kept_len: usize,
     /// The number of the last chunk of output.
     seq: u64,
+    /// The bytes of output the Session ever wrote, the kept and the dropped.
+    written: u64,
+    /// The client that writes, where one is attached.
     attached: Option<Attached>,
+    /// The clients that watch (API-sessions-with-watchers §3).
+    watchers: Vec<Attached>,
     next_token: u64,
     exit: Option<Exit>,
 }
 
-/// The client attached. It is live once the output kept for it went out: until then, new output
+/// A client attached. It is live once the output kept for it went out: until then, new output
 /// waits in the kept output, so that it comes after the older.
 struct Attached {
     token: u64,
     client: Client,
     live: bool,
+    /// Wakes the client's call to end it, as a watcher that fell behind loses its attach.
+    ended: Arc<tokio::sync::Notify>,
 }
 
 impl State {
+    /// Whether the client of `token` writes.
     fn is_attached(&self, token: u64) -> bool {
         self.attached.as_ref().is_some_and(|a| a.token == token)
     }
 
-    /// The client of the live attach.
+    /// Whether the client of `token` writes or watches.
+    fn is_client(&self, token: u64) -> bool {
+        self.is_attached(token) || self.watchers.iter().any(|w| w.token == token)
+    }
+
+    fn client_mut(&mut self, token: u64) -> Option<&mut Attached> {
+        if self.is_attached(token) {
+            return self.attached.as_mut();
+        }
+        self.watchers.iter_mut().find(|w| w.token == token)
+    }
+
+    /// The writer of the live attach.
     fn live(&self) -> Option<(u64, Client)> {
         self.attached
             .as_ref()
             .filter(|a| a.live)
             .map(|a| (a.token, a.client.clone()))
+    }
+
+    /// The watchers whose attach is live.
+    fn live_watchers(&self) -> Vec<(u64, Client)> {
+        self.watchers
+            .iter()
+            .filter(|w| w.live)
+            .map(|w| (w.token, w.client.clone()))
+            .collect()
+    }
+
+    /// Takes the client of `token` away, a writer or a watcher.
+    fn take(&mut self, token: u64) -> Option<Attached> {
+        if self.is_attached(token) {
+            return self.attached.take();
+        }
+        let at = self.watchers.iter().position(|w| w.token == token)?;
+        Some(self.watchers.remove(at))
     }
 }
 
@@ -235,6 +283,7 @@ impl Sessions {
                     command: session.command.clone(),
                     started: session.started,
                     attached: state.attached.is_some(),
+                    watchers: state.watchers.len() as u32,
                     exit: state.exit.map(|exit| TerminalExit {
                         code: exit.code,
                         signal: exit.signal,
@@ -322,21 +371,40 @@ impl Session {
     /// comes. An earlier client is told it was taken over. A terminal takes `size` where given,
     /// and its foreground process group gets `SIGWINCH` to redraw. An exited Session sends its
     /// exit, and is gone once the client says it received it
-    /// (API-sessions-outlive-their-client §3, §4, §6).
-    pub(crate) fn attach(self: &Arc<Self>, client: Client, size: Option<TerminalSize>) -> u64 {
+    /// (API-sessions-with-watchers §3, §4, §6).
+    ///
+    /// A client that watches takes nothing over, and its input, resizes, and signals go nowhere.
+    /// The `Notify` it gets back wakes when it fell behind and lost its attach.
+    ///
+    /// A client that received `after` bytes of the output before, as one that reattaches, is sent
+    /// the kept output without them (API-sessions-with-watchers §9).
+    pub(crate) fn attach(
+        self: &Arc<Self>,
+        client: Client,
+        size: Option<TerminalSize>,
+        watch: bool,
+        after: u64,
+    ) -> (u64, Arc<tokio::sync::Notify>) {
+        let ended = Arc::new(tokio::sync::Notify::new());
         let token = {
             let mut state = self.state.lock().unwrap();
-            if let Some(earlier) = state.attached.take() {
-                // The earlier client may lag behind; its notice waits for room off this lock.
-                tokio::spawn(async move { earlier.client.send(Message::TakenOver).await });
-            }
             state.next_token += 1;
             let token = state.next_token;
-            state.attached = Some(Attached {
+            let attached = Attached {
                 token,
                 client: client.clone(),
                 live: false,
-            });
+                ended: Arc::clone(&ended),
+            };
+            if watch {
+                state.watchers.push(attached);
+            } else {
+                if let Some(earlier) = state.attached.take() {
+                    // The earlier client may lag behind; its notice waits for room off this lock.
+                    tokio::spawn(async move { earlier.client.send(Message::TakenOver).await });
+                }
+                state.attached = Some(attached);
+            }
             token
         };
         // The kept output may outnumber the room of the channel, so it goes out off the lock, in
@@ -345,38 +413,67 @@ impl Session {
         tokio::spawn(async move {
             client.send(Message::Session(session.id)).await;
             let mut sent = 0;
+            // Where in all the output the client's bytes end: first where it said, or where the
+            // kept output begins if that dropped more. The client hears of it first, and again
+            // wherever the kept output dropped bytes before it sent them, so that its count of
+            // the output stays true (API-sessions-with-watchers §9).
+            let mut told: Option<u64> = None;
             loop {
-                let (chunks, exit) = {
+                let (chunks, start, exit, live) = {
                     let mut state = session.state.lock().unwrap();
-                    if !state.is_attached(token) {
+                    if !state.is_client(token) {
                         return;
                     }
-                    let chunks: Vec<(u64, Chunk)> = state
-                        .kept
-                        .iter()
-                        .filter(|(seq, _)| *seq > sent)
-                        .cloned()
-                        .collect();
-                    if chunks.is_empty()
-                        && let Some(attached) = state.attached.as_mut()
-                    {
+                    let first = state.written - state.kept_len as u64;
+                    // Each newer chunk with where it starts in all the output, without the bytes
+                    // before `after`, which the client has.
+                    let mut at = first;
+                    let mut chunks = Vec::new();
+                    let mut start = None;
+                    for (seq, chunk) in &state.kept {
+                        let len = chunk.len() as u64;
+                        if *seq > sent {
+                            let skip = after.saturating_sub(at).min(len);
+                            if skip < len {
+                                let mut chunk = chunk.clone();
+                                chunk.skip(skip as usize);
+                                start.get_or_insert(at + skip);
+                                chunks.push(chunk);
+                            }
+                            sent = *seq;
+                        }
+                        at += len;
+                    }
+                    // Without newer chunks, the client's bytes end where they ended.
+                    let start = start
+                        .or(told)
+                        .unwrap_or_else(|| after.max(first).min(state.written));
+                    // Live only once the client heard where its output stands: a chunk that
+                    // came live before `from` would be counted twice.
+                    let live = chunks.is_empty() && told == Some(start);
+                    if live && let Some(attached) = state.client_mut(token) {
                         attached.live = true;
                     }
-                    (chunks, state.exit)
+                    (chunks, start, state.exit, live)
                 };
-                if chunks.is_empty() {
+                if told != Some(start) {
+                    client.send(Message::From(start)).await;
+                }
+                let length: u64 = chunks.iter().map(|c| c.len() as u64).sum();
+                told = Some(start + length);
+                if live {
                     if let Some(exit) = exit {
                         client.send(Message::Exit(exit)).await;
                     }
                     return;
                 }
-                sent = chunks.last().map_or(sent, |(seq, _)| *seq);
-                for chunk in coalesce(chunks.into_iter().map(|(_, chunk)| chunk)) {
+                for chunk in coalesce(chunks.into_iter()) {
                     client.send(Message::Chunk(chunk)).await;
                 }
             }
         });
-        if !self.has_exited()
+        if !watch
+            && !self.has_exited()
             && let Kind::Terminal(master) = &self.kind
         {
             if let Some(size) = size {
@@ -387,7 +484,7 @@ impl Session {
             }
             self.redraw();
         }
-        token
+        (token, ended)
     }
 
     /// Asks the program in the foreground of the terminal to redraw its screen.
@@ -401,23 +498,13 @@ impl Session {
 
     /// Detaches the client of `token`, where it is still the one attached. Sends no signal.
     pub(crate) fn detach(&self, token: u64) {
-        let mut state = self.state.lock().unwrap();
-        if state.is_attached(token) {
-            state.attached = None;
-        }
+        self.state.lock().unwrap().take(token);
     }
 
     /// Detaches the client of `token` on its request, once its earlier input went in, and
     /// answers it so (§8).
     pub(crate) async fn detach_on_request(&self, token: u64) {
-        let client = {
-            let mut state = self.state.lock().unwrap();
-            if state.is_attached(token) {
-                state.attached.take().map(|a| a.client)
-            } else {
-                None
-            }
-        };
+        let client = { self.state.lock().unwrap().take(token).map(|a| a.client) };
         if let Some(client) = client {
             client.send(Message::Detached).await;
         }
@@ -451,6 +538,15 @@ impl Session {
         }
     }
 
+    /// Sends `signal` to the process group without an attach, where the process runs
+    /// (API-sessions-with-watchers §7). Returns whether it ran.
+    pub(crate) fn kill(&self, signal: Signal) -> bool {
+        if self.has_exited() {
+            return false;
+        }
+        rustix::process::kill_process_group(self.group, signal).is_ok()
+    }
+
     /// Resizes the terminal, where the client of `token` is still the one attached.
     pub(crate) fn resize(&self, token: u64, size: TerminalSize) {
         if self.is_attached(token)
@@ -465,7 +561,7 @@ impl Session {
     pub(crate) fn exit_received(&self, token: u64, sessions: &Sessions) {
         let received = {
             let state = self.state.lock().unwrap();
-            state.exit.is_some() && state.is_attached(token)
+            state.exit.is_some() && state.is_client(token)
         };
         if received {
             sessions.remove(self.id);
@@ -475,14 +571,29 @@ impl Session {
     /// Keeps `chunk`, at most the last `KEPT` bytes of output, and sends it to the client
     /// attached. A client that reads slowly holds the reader back only while it is the one
     /// attached; a takeover frees the reader for the next.
+    ///
+    /// A watcher never holds the reader back: one whose channel is full loses its attach (§4).
     pub(crate) fn output(&self, chunk: Chunk) {
-        let attached = {
+        let (attached, watchers) = {
             let mut state = self.state.lock().unwrap();
             keep(&mut state, chunk.clone());
-            state.live()
+            (state.live(), state.live_watchers())
         };
+        for (token, client) in watchers {
+            self.offer(token, &client, Message::Chunk(chunk.clone()));
+        }
         if let Some((token, client)) = attached {
             self.deliver(token, &client, Message::Chunk(chunk));
+        }
+    }
+
+    /// Sends `message` to the watcher of `token` where its channel has room, and takes its
+    /// attach away where it has none.
+    fn offer(&self, token: u64, client: &Client, message: Message) {
+        if client.try_send(message).is_err()
+            && let Some(watcher) = self.state.lock().unwrap().take(token)
+        {
+            watcher.ended.notify_one();
         }
     }
 
@@ -509,14 +620,46 @@ impl Session {
 
     /// Records how the process ended, and sends it to the client attached. The Session stays
     /// until a client says it received the exit (§6).
-    pub(crate) fn exited(&self, exit: Exit) {
-        let attached = {
+    pub(crate) fn exited(self: &Arc<Self>, exit: Exit) {
+        let (attached, watchers) = {
             let mut state = self.state.lock().unwrap();
             state.exit = Some(exit);
-            state.live()
+            (state.live(), state.live_watchers())
         };
+        // Every client attached receives the exit, a watcher behind too: its queue gets a while
+        // to make room before it loses its attach. The watchers get it beside the writer, which
+        // may stall (§6).
+        let session = Arc::clone(self);
+        let watching = std::thread::spawn(move || {
+            for (token, client) in watchers {
+                session.exit_to_watcher(token, &client, exit);
+            }
+        });
         if let Some((token, client)) = attached {
             self.deliver(token, &client, Message::Exit(exit));
+        }
+        let _ = watching.join();
+    }
+
+    /// Sends the exit to the watcher of `token`, waiting up to `EXIT_TO_WATCHER` for room, and
+    /// takes its attach away where none came.
+    fn exit_to_watcher(&self, token: u64, client: &Client, exit: Exit) {
+        let deadline = std::time::Instant::now() + EXIT_TO_WATCHER;
+        let mut message = Message::Exit(exit);
+        loop {
+            match client.try_send(message) {
+                Ok(()) => return,
+                Err(Unsent::Full(back)) if std::time::Instant::now() < deadline => {
+                    message = back;
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => {
+                    if let Some(watcher) = self.state.lock().unwrap().take(token) {
+                        watcher.ended.notify_one();
+                    }
+                    return;
+                }
+            }
         }
     }
 }
@@ -541,6 +684,7 @@ fn keep(state: &mut State, mut chunk: Chunk) {
     let over = chunk.len().saturating_sub(KEPT);
     chunk.skip(over);
     state.seq += 1;
+    state.written += chunk.len() as u64 + over as u64;
     state.kept_len += chunk.len();
     state.kept.push_back((state.seq, chunk));
     while state.kept_len > KEPT {
@@ -558,7 +702,7 @@ fn keep(state: &mut State, mut chunk: Chunk) {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-sessions-outlive-their-client
+    //! Verifies: API-sessions-with-watchers
     use super::*;
 
     fn bytes(state: &State) -> Vec<u8> {

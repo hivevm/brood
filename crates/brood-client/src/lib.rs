@@ -18,9 +18,9 @@ use brood_proto::v1::terminal_input::Input;
 use brood_proto::v1::terminal_output::Output;
 use brood_proto::v1::write_file_input::Input as WriteIn;
 use brood_proto::v1::{
-    HelloReply, HelloRequest, ListDirRequest, ListSessionsRequest, PingRequest, ProcessInput,
-    ProcessOutput, ProcessStart, ReadFileRequest, TerminalAttach, TerminalInput, TerminalOpen,
-    TerminalOutput, TerminalSize, WriteFileInput, WriteFileOpen,
+    HelloReply, HelloRequest, KillSessionRequest, ListDirRequest, ListSessionsRequest, PingRequest,
+    ProcessAttach, ProcessInput, ProcessOutput, ProcessStart, ReadFileRequest, TerminalAttach,
+    TerminalInput, TerminalOpen, TerminalOutput, TerminalSize, WriteFileInput, WriteFileOpen,
 };
 use hyper::body::Incoming;
 use hyper::client::conn::http2::SendRequest;
@@ -79,6 +79,19 @@ impl fmt::Display for ClientError {
 }
 
 impl std::error::Error for ClientError {}
+
+impl ClientError {
+    /// Whether the server answered that it holds no such thing, as a Session that is gone.
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Call(status) if status.code() == tonic::Code::NotFound)
+    }
+
+    /// Whether the server ended the call of a watcher that fell behind the Session's output
+    /// (API-sessions-with-watchers §4).
+    pub fn fell_behind(&self) -> bool {
+        matches!(self, Self::Call(status) if status.code() == tonic::Code::ResourceExhausted)
+    }
+}
 
 impl Connection {
     /// Opens a connection over `io` and runs the Handshake. On a protocol mismatch it closes the
@@ -165,12 +178,34 @@ impl Connection {
     }
 
     /// Attaches to the Session `id` with the local terminal's `size`: its kept output comes
-    /// first, then its output as it comes (API-sessions-outlive-their-client §3, §4).
+    /// first, then its output as it comes (API-sessions-with-watchers §3, §4).
     pub async fn attach(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
+        self.reattach(id, size, false, 0).await
+    }
+
+    /// Watches the terminal Session `id`: its output as an attach receives it, without input,
+    /// resize, or takeover (API-sessions-with-watchers §3). A watcher that falls behind loses its
+    /// attach, and its stream ends.
+    pub async fn watch(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
+        self.reattach(id, size, true, 0).await
+    }
+
+    /// Attaches to the terminal Session `id` again, to write or to watch, as a client whose
+    /// tunnel broke does: the kept output comes without the first `after` bytes, which the client
+    /// received before ([`Terminal::received`]) (API-sessions-with-watchers §9).
+    pub async fn reattach(
+        &mut self,
+        id: u64,
+        size: Size,
+        watch: bool,
+        after: u64,
+    ) -> Result<Terminal, ClientError> {
         let (input, typed) = mpsc::channel(64);
         let attach = Input::Attach(TerminalAttach {
             session: id,
             size: Some(size.into()),
+            watch,
+            after,
         });
         self.terminal_call(input, typed, attach).await
     }
@@ -201,7 +236,21 @@ impl Connection {
             keys,
             output,
             exit: None,
+            received: 0,
         })
+    }
+
+    /// Sends the signal `number` to the process group of the Session `id`, without an attach;
+    /// 0 is SIGTERM (API-sessions-with-watchers §7).
+    pub async fn kill(&mut self, id: u64, number: i32) -> Result<(), ClientError> {
+        self.client
+            .kill_session(KillSessionRequest {
+                session: id,
+                signal: number,
+            })
+            .await
+            .map_err(ClientError::Call)?;
+        Ok(())
     }
 
     /// The Sessions of the server, by id.
@@ -221,6 +270,7 @@ impl Connection {
                 command: info.command,
                 started: info.started,
                 attached: info.attached,
+                watchers: info.watchers,
                 exit: info.exit.map(|exit| ExitStatus {
                     code: exit.code,
                     signal: exit.signal,
@@ -354,7 +404,7 @@ impl Connection {
 
     /// Starts `argv` as a process Session, through the user's login shell where `login_shell`
     /// asks for it. The Session outlives this call, and [`Connection::attach_process`] attaches
-    /// to it again (API-sessions-outlive-their-client §1).
+    /// to it again (API-sessions-with-watchers §1).
     pub async fn run_session(
         &mut self,
         argv: &[String],
@@ -367,9 +417,31 @@ impl Connection {
 
     /// Attaches to the process Session `id`: its kept output first, then its output as it comes.
     pub async fn attach_process(&mut self, id: u64) -> Result<Process, ClientError> {
+        self.reattach_process(id, false, 0).await
+    }
+
+    /// Watches the process Session `id`, as [`Connection::watch`] watches a terminal.
+    pub async fn watch_process(&mut self, id: u64) -> Result<Process, ClientError> {
+        self.reattach_process(id, true, 0).await
+    }
+
+    /// Attaches to the process Session `id` again, as [`Connection::reattach`] does to a
+    /// terminal: `after` counts the bytes of standard output and error received before.
+    pub async fn reattach_process(
+        &mut self,
+        id: u64,
+        watch: bool,
+        after: u64,
+    ) -> Result<Process, ClientError> {
         let (input, sent) = mpsc::channel(64);
         let control = Control(input);
-        control.send(ProcessIn::Attach(id)).await?;
+        control
+            .send(ProcessIn::Attach(ProcessAttach {
+                session: id,
+                watch,
+                after,
+            }))
+            .await?;
         self.process_call(control, sent, true).await
     }
 
@@ -424,6 +496,7 @@ impl Connection {
             control,
             output,
             exit: None,
+            received: 0,
         })
     }
 }
@@ -459,6 +532,8 @@ pub struct Process {
     output: tonic::Streaming<ProcessOutput>,
     /// An exit received whose receipt was still going out when a caller stopped waiting.
     exit: Option<ExitStatus>,
+    /// Where in all the Session's output the output received ends, as a reattach names it.
+    received: u64,
 }
 
 /// How long a detach waits for the server to say that everything sent before went in.
@@ -509,13 +584,19 @@ impl Process {
         self.id
     }
 
+    /// Where in all the Session's standard output and error the output received ends, which a
+    /// reattach names.
+    pub fn received(&self) -> u64 {
+        self.received
+    }
+
     /// The control of the command.
     pub fn control(&self) -> Control {
         self.control.clone()
     }
 
     /// The next event, or `None` once the stream ended without one. An exit of a Session is
-    /// confirmed to the server, which lets the Session go then (API-sessions-outlive-their-client
+    /// confirmed to the server, which lets the Session go then (API-sessions-with-watchers
     /// §6).
     ///
     /// It is cancel safe: an exit whose receipt a caller stopped waiting for comes from the next
@@ -533,8 +614,14 @@ impl Process {
                 return Ok(None);
             };
             match message.output {
-                Some(ProcessOut::Stdout(data)) => return Ok(Some(ProcessEvent::Stdout(data))),
-                Some(ProcessOut::Stderr(data)) => return Ok(Some(ProcessEvent::Stderr(data))),
+                Some(ProcessOut::Stdout(data)) => {
+                    self.received += data.len() as u64;
+                    return Ok(Some(ProcessEvent::Stdout(data)));
+                }
+                Some(ProcessOut::Stderr(data)) => {
+                    self.received += data.len() as u64;
+                    return Ok(Some(ProcessEvent::Stderr(data)));
+                }
                 Some(ProcessOut::Exit(exit)) => {
                     let status = ExitStatus {
                         code: exit.code,
@@ -548,6 +635,8 @@ impl Process {
                     return Ok(Some(ProcessEvent::Exit(status)));
                 }
                 Some(ProcessOut::TakenOver(_)) => return Ok(Some(ProcessEvent::TakenOver)),
+                // Where the output that follows starts, as a reattach names it.
+                Some(ProcessOut::From(offset)) => self.received = offset,
                 Some(ProcessOut::Session(_) | ProcessOut::Detached(_)) | None => continue,
             }
         }
@@ -610,6 +699,8 @@ pub struct Terminal {
     output: tonic::Streaming<TerminalOutput>,
     /// An exit received whose receipt was still going out when a caller stopped waiting.
     exit: Option<ExitStatus>,
+    /// Where in all the Session's output the output received ends, as a reattach names it.
+    received: u64,
 }
 
 /// A Session as the server lists it.
@@ -622,7 +713,10 @@ pub struct SessionInfo {
     pub command: Vec<String>,
     /// Seconds since the Unix epoch.
     pub started: u64,
+    /// Whether a client writes to it.
     pub attached: bool,
+    /// How many clients watch it.
+    pub watchers: u32,
     /// How the process ended, once it did.
     pub exit: Option<ExitStatus>,
 }
@@ -694,7 +788,7 @@ impl Terminal {
     }
 
     /// Detaches from the Session once every key typed before reached it, and waits up to two
-    /// seconds for the server to say so (API-sessions-outlive-their-client §8). The shell runs
+    /// seconds for the server to say so (API-sessions-with-watchers §9). The shell runs
     /// on.
     pub async fn detach(mut self) {
         if self.keys.send(Input::Detach(true)).await.is_err() {
@@ -720,8 +814,13 @@ impl Terminal {
         self.keys.clone()
     }
 
+    /// Where in all the Session's output the output received ends, which a reattach names.
+    pub fn received(&self) -> u64 {
+        self.received
+    }
+
     /// The next event, or `None` once the stream ended without one. An exit is confirmed to the
-    /// server, which lets the Session go then (API-sessions-outlive-their-client §6). It is
+    /// server, which lets the Session go then (API-sessions-with-watchers §6). It is
     /// cancel safe: an exit whose receipt a caller stopped waiting for comes from the next call.
     pub async fn next(&mut self) -> Result<Option<Event>, ClientError> {
         if let Some(status) = self.exit {
@@ -734,7 +833,10 @@ impl Terminal {
                 return Ok(None);
             };
             match message.output {
-                Some(Output::Data(data)) => return Ok(Some(Event::Output(data))),
+                Some(Output::Data(data)) => {
+                    self.received += data.len() as u64;
+                    return Ok(Some(Event::Output(data)));
+                }
                 Some(Output::Exit(exit)) => {
                     let status = ExitStatus {
                         code: exit.code,
@@ -746,10 +848,39 @@ impl Terminal {
                     return Ok(Some(Event::Exit(status)));
                 }
                 Some(Output::TakenOver(_)) => return Ok(Some(Event::TakenOver)),
+                Some(Output::From(offset)) => self.received = offset,
                 Some(Output::Session(_) | Output::Detached(_)) | None => continue,
             }
         }
     }
+}
+
+/// The number of a signal given by name, with or without `SIG`, or by number from 1 to 64, as
+/// Linux on x86_64 and aarch64 numbers it: a Workspace's process receives it there, whatever the
+/// host is.
+pub fn signal_number(name: &str) -> Result<i32, String> {
+    if let Ok(number) = name.parse::<i32>() {
+        return if (1..=64).contains(&number) {
+            Ok(number)
+        } else {
+            Err(format!("no signal {number}"))
+        };
+    }
+    let upper = name.to_ascii_uppercase();
+    let bare = upper.strip_prefix("SIG").unwrap_or(&upper);
+    Ok(match bare {
+        "HUP" => 1,
+        "INT" => 2,
+        "QUIT" => 3,
+        "KILL" => 9,
+        "USR1" => 10,
+        "USR2" => 12,
+        "TERM" => 15,
+        "CONT" => 18,
+        "STOP" => 19,
+        "WINCH" => 28,
+        _ => return Err(format!("no signal '{name}'")),
+    })
 }
 
 /// The sending half of hyper's HTTP/2 connection as the tower service the generated client calls.
@@ -767,5 +898,19 @@ impl tower::Service<http::Request<tonic::body::Body>> for Http2 {
 
     fn call(&mut self, request: http::Request<tonic::body::Body>) -> Self::Future {
         Box::pin(self.0.send_request(request))
+    }
+}
+
+#[cfg(test)]
+mod signal_tests {
+    use super::signal_number;
+
+    #[test]
+    fn signals_are_read_by_linux_name_and_number() {
+        assert_eq!(signal_number("TERM"), Ok(15));
+        assert_eq!(signal_number("sigusr1"), Ok(10));
+        assert_eq!(signal_number("2"), Ok(2));
+        assert!(signal_number("NOPE").unwrap_err().contains("NOPE"));
+        assert!(signal_number("99").is_err());
     }
 }

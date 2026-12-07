@@ -374,6 +374,99 @@ fn is_server(pid: i32) -> bool {
     program.ends_with(b"brood-server") && args.next() == Some(b"serve".as_slice())
 }
 
+/// The folder the Brood Servers are placed in, one folder per version and digest
+/// (SEC-server-placed-by-digest §2).
+pub const PLACED_DIR: &str = "/opt/brood";
+
+/// Whether `name` is the name of a placed folder: a version, a dash, and 16 hexadecimal digits.
+fn is_placed_folder(name: &str) -> bool {
+    name.rsplit_once('-').is_some_and(|(version, digest)| {
+        !version.is_empty() && digest.len() == 16 && digest.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// The folders under `root` that a process of `proc_dir` runs from: the folder of its program, as
+/// its first argument or its executable names it.
+fn folders_in_use(root: &Path, proc_dir: &Path) -> std::collections::BTreeSet<PathBuf> {
+    let mut used = std::collections::BTreeSet::new();
+    let Ok(entries) = std::fs::read_dir(proc_dir) else {
+        return used;
+    };
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+        {
+            continue;
+        }
+        let mut programs = Vec::new();
+        if let Ok(cmdline) = std::fs::read(entry.path().join("cmdline"))
+            && let Some(first) = cmdline.split(|b| *b == 0).next()
+        {
+            programs.push(PathBuf::from(String::from_utf8_lossy(first).into_owned()));
+        }
+        if let Ok(exe) = std::fs::read_link(entry.path().join("exe")) {
+            programs.push(exe);
+        }
+        for program in programs {
+            if let Some(folder) = program.parent()
+                && folder.parent() == Some(root)
+            {
+                used.insert(folder.to_path_buf());
+            }
+        }
+    }
+    used
+}
+
+/// How long a placed folder stays after its binary arrived, whether a process runs from it or
+/// not: another client may have placed it and not yet started its relay.
+pub const PRUNE_GRACE: Duration = Duration::from_secs(600);
+
+/// Whether the folder `path` or its binary changed within `grace`. The change time counts: an
+/// upload sets it, and no archive can set it back.
+fn changed_within(path: &Path, grace: Duration) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    [path.to_path_buf(), path.join("brood-server")]
+        .iter()
+        .filter_map(|p| std::fs::symlink_metadata(p).ok())
+        .any(|meta| now.saturating_sub(meta.ctime()) < grace.as_secs() as i64)
+}
+
+/// Removes each placed folder under `root` that no process of `proc_dir` runs from and that
+/// changed no sooner than `grace` ago, `own` excepted, and returns those it removed (G-22). A
+/// folder of another name stays.
+pub fn prune(
+    root: &Path,
+    proc_dir: &Path,
+    own: &Path,
+    grace: Duration,
+) -> Result<Vec<PathBuf>, String> {
+    let used = folders_in_use(root, proc_dir);
+    let entries =
+        std::fs::read_dir(root).map_err(|e| format!("cannot read {}: {e}", root.display()))?;
+    let mut removed = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let placed = is_placed_folder(&entry.file_name().to_string_lossy());
+        let folder = entry.file_type().is_ok_and(|t| t.is_dir());
+        if !placed || !folder || path == own || used.contains(&path) || changed_within(&path, grace)
+        {
+            continue;
+        }
+        std::fs::remove_dir_all(&path)
+            .map_err(|e| format!("cannot remove {}: {e}", path.display()))?;
+        removed.push(path);
+    }
+    removed.sort();
+    Ok(removed)
+}
+
 #[cfg(test)]
 mod tests {
     //! Verifies: API-server-relay-and-stop-byte
@@ -443,10 +536,16 @@ mod tests {
             "a second lock while the first holds"
         );
         drop(first);
-        assert!(
-            lock(&dir).unwrap().is_some(),
-            "the lock after the first let go"
-        );
+        // A child that another test forks holds a copy of the file until it executes its
+        // program, and the lock with it: the lock comes free within moments.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while lock(&dir).unwrap().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the lock after the first let go"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]
@@ -478,5 +577,46 @@ mod tests {
     fn stop_without_a_server_says_none_ran() {
         let dir = socket_dir(&base("stop"), uid()).unwrap();
         assert_eq!(stop(&dir), Ok(false));
+    }
+
+    #[test]
+    fn prune_removes_the_placed_folders_no_process_runs_from() {
+        let base = base("prune");
+        let root = base.join("opt-brood");
+        let folder = |name: &str| {
+            let path = root.join(name);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("brood-server"), b"").unwrap();
+            path
+        };
+        let own = folder("0.2.0-cccccccccccccccc");
+        let running = folder("0.1.0-aaaaaaaaaaaaaaaa");
+        let old = folder("0.0.9-bbbbbbbbbbbbbbbb");
+        let other = folder("notes");
+        // A process runs the older server; another runs something else.
+        let proc_dir = base.join("proc");
+        for (pid, program) in [
+            ("17", running.join("brood-server")),
+            ("23", PathBuf::from("/usr/bin/sleep")),
+        ] {
+            std::fs::create_dir_all(proc_dir.join(pid)).unwrap();
+            let mut cmdline = program.display().to_string().into_bytes();
+            cmdline.extend_from_slice(b"\0serve\0");
+            std::fs::write(proc_dir.join(pid).join("cmdline"), cmdline).unwrap();
+        }
+        std::fs::create_dir_all(proc_dir.join("self")).unwrap();
+
+        // Within the grace, a folder that arrived just now stays.
+        assert!(
+            prune(&root, &proc_dir, &own, PRUNE_GRACE)
+                .unwrap()
+                .is_empty()
+        );
+        let removed = prune(&root, &proc_dir, &own, Duration::ZERO).unwrap();
+        assert_eq!(removed, std::slice::from_ref(&old));
+        assert!(own.exists() && running.exists() && other.exists());
+        assert!(!old.exists());
+        let error = prune(&base.join("missing"), &proc_dir, &own, Duration::ZERO).unwrap_err();
+        assert!(error.contains("cannot read"), "{error}");
     }
 }

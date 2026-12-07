@@ -4,7 +4,10 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use brood_devcontainer::{Definition, DefinitionError, Mount, MountKind, read};
+use brood_devcontainer::{
+    Definition, DefinitionError, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol,
+    read,
+};
 
 /// A fresh source folder `<tmp>/<case>/alpha`, canonical, with `files` written into it.
 fn folder(case: &str, files: &[(&str, &str)]) -> PathBuf {
@@ -152,17 +155,17 @@ fn properties_outside_the_subset_are_refused_each_by_name() {
         "unsupported",
         &[(
             ".devcontainer/devcontainer.json",
-            r#"{ "image": "debian", "updateContentCommand": "x", "portsAttributes": {} }"#,
+            r#"{ "image": "debian", "updateContentCommand": "x", "appPort": [] }"#,
         )],
     );
     let error = read(&folder, &env).unwrap_err();
     assert!(
-        matches!(&error, DefinitionError::Unsupported(_, p) if p == &["portsAttributes", "updateContentCommand"]),
+        matches!(&error, DefinitionError::Unsupported(_, p) if p == &["appPort", "updateContentCommand"]),
         "{error:?}"
     );
     let message = error.to_string();
     assert!(
-        message.contains("portsAttributes, updateContentCommand"),
+        message.contains("appPort, updateContentCommand"),
         "{message}"
     );
 }
@@ -233,4 +236,69 @@ fn a_workspace_folder_that_names_itself_is_refused_as_such() {
     let message = read(&folder, &env).unwrap_err().to_string();
     assert!(message.starts_with("workspaceFolder:"), "{message}");
     assert!(!message.contains("not interpreted"), "{message}");
+}
+
+#[test]
+fn ports_attributes_are_read_by_port_and_range_and_refuse_an_unknown_key_by_name() {
+    //! Verifies: API-ports-found-and-forwarded G-20
+    let defined = folder(
+        "ports",
+        &[(
+            ".devcontainer.json",
+            r#"{
+                "image": "d",
+                "forwardPorts": [3000],
+                "portsAttributes": {
+                    "3000": { "label": "App", "protocol": "https", "requireLocalPort": true },
+                    "9000-9100": { "onAutoForward": "ignore", "elevateIfNeeded": true },
+                    "5353": { "protocol": "udp", "onAutoForward": "silent" }
+                },
+                "otherPortsAttributes": { "onAutoForward": "openBrowser" }
+            }"#,
+        )],
+    );
+    let ports = read_ok(&defined).ports_attributes;
+    assert_eq!(
+        ports.of(3000),
+        PortAttributes {
+            label: Some("App".into()),
+            on_auto_forward: OnAutoForward::Notify,
+            require_local_port: true,
+            protocol: Some(PortProtocol::Https),
+            elevate_if_needed: false,
+        }
+    );
+    assert_eq!(ports.of(9050).on_auto_forward, OnAutoForward::Ignore);
+    assert_eq!(ports.of(5353).protocol, Some(PortProtocol::Udp));
+    assert_eq!(ports.of(8080).on_auto_forward, OnAutoForward::OpenBrowser);
+
+    // The label records them as the Definition gives them, and reads them back.
+    let mut label = serde_json::Map::new();
+    ports.insert_into(&mut label);
+    assert_eq!(
+        brood_devcontainer::PortsAttributes::parse(&label).unwrap(),
+        ports
+    );
+
+    for (case, json, named) in [
+        (
+            "key",
+            r#"{ "3000": { "label": "x", "color": "red" } }"#,
+            "color",
+        ),
+        ("host", r#"{ "db:5432": {} }"#, "db:5432"),
+        ("auto", r#"{ "3000": { "onAutoForward": "loud" } }"#, "loud"),
+        ("protocol", r#"{ "3000": { "protocol": "ftp" } }"#, "ftp"),
+    ] {
+        let bad = folder(
+            &format!("ports-{case}"),
+            &[(
+                ".devcontainer.json",
+                &format!(r#"{{ "image": "d", "portsAttributes": {json} }}"#),
+            )],
+        );
+        let message = read(&bad, &env).unwrap_err().to_string();
+        assert!(message.starts_with("portsAttributes:"), "{message}");
+        assert!(message.contains(named), "{message}");
+    }
 }

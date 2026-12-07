@@ -4,7 +4,7 @@
 //! Verifies: G-3 G-5 G-11 G-13 API-devcontainer-json-subset-with-features
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
-//! Verifies: SEC-lifecycle-and-host-commands API-ports-forwarded-through-tunnel
+//! Verifies: SEC-lifecycle-and-host-commands API-ports-found-and-forwarded
 //! Verifies: ARC-host-ids-under-every-engine Q-4
 
 use std::io::Write;
@@ -614,6 +614,138 @@ fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
         stderr.contains("the postCreateCommand ended with 7"),
         "{stderr}"
     );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
+    //! Verifies: ARC-host-daemon-holds-forwards G-21
+    use std::io::{Read, Write};
+    const PORT: u16 = 18767;
+    let scratch = Scratch::new("daemon");
+    let name = format!("brood-it-daemon-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        &format!(
+            r#"{{
+                "image": "python:3.12-slim",
+                "forwardPorts": [{PORT}],
+                "postStartCommand": "cd /tmp && echo held-by-the-daemon > index.html && setsid python3 -m http.server {PORT} > /dev/null 2>&1 < /dev/null &"
+            }}"#
+        ),
+    );
+    // brood up starts the daemon where none runs, and ends.
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up failed: {stderr}");
+
+    let mut page = String::new();
+    for _ in 0..60 {
+        page.clear();
+        if let Ok(mut socket) = std::net::TcpStream::connect(("127.0.0.1", PORT)) {
+            socket
+                .write_all(b"GET /index.html HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            let _ = socket.read_to_string(&mut page);
+            if page.contains("held-by-the-daemon") {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    assert!(page.contains("held-by-the-daemon"), "{page}");
+    let (ok, status, stderr) = scratch.brood(&["daemon", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(
+        status.contains(&format!("{name}: forwarding http://127.0.0.1:{PORT}")),
+        "{status}"
+    );
+
+    // The Workspace stops: the daemon closes its host port.
+    stop(&name);
+    let mut freed = false;
+    for _ in 0..60 {
+        if std::net::TcpListener::bind(("127.0.0.1", PORT)).is_ok() {
+            freed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    assert!(
+        freed,
+        "the daemon kept the host port of a stopped Workspace"
+    );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn brood_forward_finds_a_port_a_process_opens_and_serves_it_under_its_label() {
+    //! Verifies: API-ports-found-and-forwarded G-20
+    use std::io::{BufRead, BufReader, Read, Write};
+    const PORT: u16 = 18766;
+    let scratch = Scratch::new("found");
+    let name = format!("brood-it-found-{}", std::process::id());
+    // No forwardPorts: the server starts after brood forward, and is found.
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        &format!(
+            r#"{{
+                "image": "python:3.12-slim",
+                "portsAttributes": {{ "{PORT}": {{ "label": "web" }} }},
+                "postStartCommand": "cd /tmp && echo found-by-brood > index.html && (sleep 3; setsid python3 -m http.server {PORT} > /dev/null 2>&1 < /dev/null) &"
+            }}"#
+        ),
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up failed: {stderr}");
+
+    let mut forward = scratch
+        .command()
+        .args(["forward", &name])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run brood forward");
+    let mut lines = BufReader::new(forward.stdout.take().unwrap()).lines();
+    let line = lines
+        .find(|l| {
+            l.as_ref()
+                .is_ok_and(|l| l.contains(&format!("port {PORT} ")))
+        })
+        .and_then(Result::ok)
+        .unwrap_or_else(|| {
+            let _ = forward.kill();
+            let mut stderr = String::new();
+            let _ = forward.stderr.take().unwrap().read_to_string(&mut stderr);
+            panic!("brood forward named no port {PORT}: {stderr}");
+        });
+    assert!(line.contains("(web, found)"), "{line}");
+    let host: u16 = line
+        .split("127.0.0.1:")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|p| p.parse().ok())
+        .unwrap_or_else(|| panic!("no host port in: {line}"));
+
+    let mut page = String::new();
+    for _ in 0..20 {
+        page.clear();
+        if let Ok(mut socket) = std::net::TcpStream::connect(("127.0.0.1", host)) {
+            socket
+                .write_all(b"GET /index.html HTTP/1.0\r\nHost: localhost\r\n\r\n")
+                .unwrap();
+            let _ = socket.read_to_string(&mut page);
+            if page.contains("found-by-brood") {
+                break;
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    let _ = forward.kill();
+    let _ = forward.wait();
+    stop(&name);
+    assert!(page.contains("found-by-brood"), "{page}");
 }
 
 #[test]

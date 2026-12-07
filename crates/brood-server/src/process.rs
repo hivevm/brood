@@ -3,7 +3,7 @@
 //!
 //! As the terminal does, the command runs under `std::process` and its pipes are served by plain
 //! threads, so the service needs no process driver of tokio. A command with `session` is a
-//! Session (API-sessions-outlive-their-client); one without is bound to its call.
+//! Session (API-sessions-with-watchers); one without is bound to its call.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -20,7 +20,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::sync::mpsc;
 use tonic::{Status, Streaming};
 
-use crate::sessions::{Chunk, Client, Exit, Kind, Session, Sessions};
+use crate::sessions::{Chunk, Client, Exit, FELL_BEHIND, Kind, Session, Sessions};
 
 /// How long the exit of a command waits for more of its output once it ended, before it is sent
 /// without it: a background job may hold the pipes open long after the command ended.
@@ -46,6 +46,8 @@ pub(crate) async fn run(
     mut input: Streaming<ProcessInput>,
     sessions: Arc<Sessions>,
 ) -> Result<RunStream, Status> {
+    let mut watch = false;
+    let mut after = 0;
     let session = match input.message().await? {
         Some(ProcessInput {
             input: Some(Input::Start(start)),
@@ -54,11 +56,18 @@ pub(crate) async fn run(
             input: Some(Input::Start(start)),
         }) => return bound(input, start),
         Some(ProcessInput {
-            input: Some(Input::Attach(id)),
-        }) => sessions
-            .get(id)
-            .filter(|session| !session.is_terminal())
-            .ok_or_else(|| Status::not_found(format!("no process Session {id} in this server")))?,
+            input: Some(Input::Attach(attach)),
+        }) => {
+            let id = attach.session;
+            watch = attach.watch;
+            after = attach.after;
+            sessions
+                .get(id)
+                .filter(|session| !session.is_terminal())
+                .ok_or_else(|| {
+                    Status::not_found(format!("no process Session {id} in this server"))
+                })?
+        }
         _ => {
             return Err(Status::invalid_argument(
                 "a process starts with `start` or `attach`",
@@ -66,7 +75,7 @@ pub(crate) async fn run(
         }
     };
     let (output, stream) = mpsc::channel(64);
-    let token = session.attach(Client::Process(output.clone()), None);
+    let (token, ended) = session.attach(Client::Process(output.clone()), None, watch, after);
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -100,10 +109,20 @@ pub(crate) async fn run(
                     }
                     Err(_) => break,
                 },
+                // A watcher that fell behind lost its attach; its call ends, and says why
+                // (API-sessions-with-watchers §4).
+                () = ended.notified() => {
+                    // Its queue is full: the status waits behind what it holds.
+                    let output = output.clone();
+                    tokio::spawn(async move {
+                        let _ = output.send(Err(Status::resource_exhausted(FELL_BEHIND))).await;
+                    });
+                    break;
+                }
                 () = output.closed() => break,
             }
         }
-        // A detach sends the Session no signal (API-sessions-outlive-their-client §2).
+        // A detach sends the Session no signal (API-sessions-with-watchers §2).
         session.detach(token);
     });
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
@@ -178,7 +197,7 @@ fn keep_output(
 }
 
 /// Runs a command bound to its call: a dropped call sends it `SIGHUP`, as Brood's own steps
-/// after a start want it (API-sessions-outlive-their-client §2).
+/// after a start want it (API-sessions-with-watchers §2).
 fn bound(mut input: Streaming<ProcessInput>, start: ProcessStart) -> Result<RunStream, Status> {
     let mut child = spawn(&start)?;
     let group = Pid::from_child(&child);
@@ -388,7 +407,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_exit_of_a_session_waits_for_a_chunk_a_slow_client_has_not_taken() {
-        //! Verifies: API-sessions-outlive-their-client
+        //! Verifies: API-sessions-with-watchers
         let sessions = Arc::new(Sessions::default());
         let start = ProcessStart {
             argv: vec![
@@ -402,7 +421,7 @@ mod tests {
         let session = start_session(&start, &sessions).expect("a Session");
         // Room for the id and `a`; `b` waits for a client that does not read.
         let (output, mut read) = mpsc::channel(2);
-        session.attach(Client::Process(output), None);
+        session.attach(Client::Process(output), None, false, 0);
         tokio::time::sleep(Duration::from_millis(900)).await;
         assert!(
             sessions.list()[0].exit.is_none(),
@@ -413,6 +432,7 @@ mod tests {
             let last = matches!(message.output, Some(Output::Exit(_)));
             seen.push(match message.output {
                 Some(Output::Session(_)) => "id".to_string(),
+                Some(Output::From(offset)) => format!("from {offset}"),
                 Some(Output::Stdout(data)) => String::from_utf8_lossy(&data).into_owned(),
                 Some(Output::Exit(_)) => "exit".to_string(),
                 other => format!("{other:?}"),
@@ -421,7 +441,7 @@ mod tests {
                 break;
             }
         }
-        assert_eq!(seen, ["id", "a", "b", "exit"]);
+        assert_eq!(seen, ["id", "from 0", "a", "b", "exit"]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Terminal Sessions in one process, after the test pattern of `handshake.rs`: several
 //! connections to one Brood Server's service, each joined by an in-memory duplex stream, and a
 //! real pseudo-terminal and shell of the user who runs the test.
-//! Verifies: API-sessions-outlive-their-client G-14 G-15
+//! Verifies: API-sessions-with-watchers G-14 G-15
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -440,4 +440,197 @@ async fn the_end_of_the_server_ends_its_sessions() {
         let info = listed.iter().find(|i| i.id == wanted).expect("the Session");
         assert!(info.exit.is_some(), "Session {wanted} runs on: {info:?}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_ends_by_its_id_without_an_attach() {
+    //! Verifies: API-sessions-with-watchers G-17
+    let server = server();
+    let mut connection = connect(&server).await;
+    let ran = process(
+        &mut connection,
+        "trap 'exit 7' TERM; while :; do sleep 0.1; done",
+    )
+    .await;
+    let id = ran.id().expect("a Session");
+    ran.detach().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    connection.kill(id, 0).await.expect("SIGTERM by default");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let listed = connection.sessions().await.unwrap();
+        let info = listed.iter().find(|s| s.id == id).expect("the Session");
+        if let Some(exit) = info.exit {
+            assert_eq!(exit.as_shell_status(), 7);
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "it runs on: {info:?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // An ended Session, and an unknown one, are named.
+    let ended = connection.kill(id, 0).await.unwrap_err().to_string();
+    assert!(ended.contains("has ended"), "{ended}");
+    let unknown = connection.kill(999, 0).await.unwrap_err().to_string();
+    assert!(unknown.contains("999"), "{unknown}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watcher_sees_what_the_writer_sees_and_cannot_type() {
+    //! Verifies: API-sessions-with-watchers G-18
+    let server = server();
+    let mut writer_connection = connect(&server).await;
+    let mut writer = writer_connection
+        .terminal("", SIZE)
+        .await
+        .expect("terminal");
+    let id = writer.id();
+    let mut watcher_connection = connect(&server).await;
+    let mut watcher = watcher_connection.watch(id, SIZE).await.expect("watch");
+
+    // What a watcher types reaches nothing; what the writer types, both see.
+    watcher.keys().write(b"echo fr''om-watcher\n").await.ok();
+    writer.keys().write(b"echo fr''om-writer\n").await.unwrap();
+    read_until(&mut writer, "from-writer\r\n").await;
+    let seen = read_until(&mut watcher, "from-writer\r\n").await;
+    assert!(!seen.contains("from-watcher"), "{seen}");
+
+    let listed = writer_connection.sessions().await.unwrap();
+    let info = listed.iter().find(|s| s.id == id).unwrap();
+    assert!(info.attached, "{info:?}");
+    assert_eq!(info.watchers, 1);
+
+    // Both receive the exit.
+    writer.keys().write(b"exit 6\n").await.unwrap();
+    let mut ended = 0;
+    for terminal in [&mut writer, &mut watcher] {
+        loop {
+            match terminal.next().await.expect("output") {
+                Some(Event::Output(_)) => continue,
+                Some(Event::Exit(status)) => {
+                    assert_eq!(status.as_shell_status(), 6);
+                    ended += 1;
+                    break;
+                }
+                other => panic!("expected the exit, got {other:?}"),
+            }
+        }
+    }
+    assert_eq!(ended, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watcher_that_falls_behind_loses_its_attach_and_the_writer_goes_on() {
+    //! Verifies: API-sessions-with-watchers G-18
+    let server = server();
+    let mut writer_connection = connect(&server).await;
+    let mut ran = process(
+        &mut writer_connection,
+        "sleep 0.5; head -c 3000000 /dev/zero | tr '\\0' x",
+    )
+    .await;
+    let id = ran.id().expect("a Session");
+    let mut watcher_connection = connect(&server).await;
+    // The watcher reads nothing while the command writes more than its channel holds.
+    let mut watcher = watcher_connection.watch_process(id).await.expect("watch");
+    let (out, _, status) = collect(&mut ran).await;
+    assert_eq!(out.len(), 3_000_000);
+    assert_eq!(status.as_shell_status(), 0);
+    // Its stream ends without the whole output.
+    let mut seen = 0;
+    let ended = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match watcher.next().await {
+                Ok(Some(ProcessEvent::Stdout(data))) => seen += data.len(),
+                Ok(Some(ProcessEvent::Exit(_))) => return true,
+                // The server says why it ended the attach.
+                Err(e) => {
+                    assert!(e.fell_behind(), "{e}");
+                    return false;
+                }
+                other => panic!("expected the end of the attach, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the watcher's stream ended");
+    assert!(!ended, "the watcher kept up with {seen} bytes");
+    assert!(seen < 3_000_000, "the watcher kept up with {seen} bytes");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reattach_receives_the_kept_output_without_the_bytes_it_had() {
+    //! Verifies: API-sessions-with-watchers G-19
+    let server = server();
+    let mut connection = connect(&server).await;
+    // Of 3,000,000 bytes the server keeps the last 1 MiB. A client that had 2,500,000 receives
+    // the rest; one that had 1,500,000 receives all that was kept.
+    for (had, expected) in [(2_500_000, 500_000), (1_500_000, 1024 * 1024)] {
+        let ran = process(&mut connection, "head -c 3000000 /dev/zero | tr '\\0' x").await;
+        let id = ran.id().expect("a Session");
+        ran.detach().await;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !connection
+            .sessions()
+            .await
+            .unwrap()
+            .iter()
+            .any(|s| s.id == id && s.exit.is_some())
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the command did not end"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let mut again = connection
+            .reattach_process(id, false, had)
+            .await
+            .expect("reattach");
+        let (out, _, status) = collect(&mut again).await;
+        assert_eq!(status.as_shell_status(), 0);
+        assert_eq!(out.len(), expected, "after {had} bytes");
+        assert_eq!(again.received(), 3_000_000);
+    }
+
+    // A client that attached later counts from where its kept output began, not from 0: a
+    // reattach with its count sends nothing twice.
+    let ran = process(
+        &mut connection,
+        "head -c 3000000 /dev/zero | tr '\\0' x; read l; printf done",
+    )
+    .await;
+    let id = ran.id().expect("a Session");
+    // The first client reads all of it, so that the later one attaches to what was kept.
+    let mut ran = ran;
+    while ran.received() < 3_000_000 {
+        ran.next().await.unwrap().expect("output");
+    }
+    ran.detach().await;
+    let mut late = connect(&server).await;
+    let mut attached = late.attach_process(id).await.expect("attach");
+    // It received at most the kept 1 MiB and what came after, yet counts to the end of all
+    // 3,000,000 bytes.
+    let mut seen = 0;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while attached.received() < 3_000_000 {
+            match attached.next().await.unwrap() {
+                Some(ProcessEvent::Stdout(data)) => seen += data.len(),
+                other => panic!("expected output, got {other:?}"),
+            }
+        }
+    })
+    .await
+    .expect("the count reached the end of the output");
+    assert!(seen < 3_000_000, "{seen}");
+    assert_eq!(attached.received(), 3_000_000);
+    let after = attached.received();
+    drop(attached);
+    drop(late);
+    let mut again = connection
+        .reattach_process(id, false, after)
+        .await
+        .expect("reattach");
+    again.control().write(b"\n").await.unwrap();
+    let (out, _, _) = collect(&mut again).await;
+    assert_eq!(out, "done");
 }

@@ -1,6 +1,6 @@
 # API-ports-forwarded-through-tunnel: A forwarded port is served on the host's loopback and carried through the Exec Tunnel by a call of its own
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [API-ports-found-and-forwarded](API-ports-found-and-forwarded.md)
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood forward` and `brood serve`

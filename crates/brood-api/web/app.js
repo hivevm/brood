@@ -46,7 +46,7 @@ function render() {
         element("div", { className: "source", textContent: w.source }),
         ...(w.forwards ?? []).map((f) => element("div", {
           className: f.error ? "forward error" : "forward",
-          textContent: f.error ? `port ${f.port}: ${f.error}` : `127.0.0.1:${f.port} → port ${f.port}`,
+          textContent: forwardText(f),
         })),
       );
       button.setAttribute("aria-current", String(w.name === selected?.name));
@@ -189,11 +189,11 @@ $("open-claude").addEventListener("click", () => openTerminal({ claude: true }))
 // A terminal: the login shell, Claude Code in the Workspace's folder, or a terminal Session that
 // runs. Closing it, or the page, detaches; the Session runs on.
 
-function openTerminal({ claude = false, session: attach = null } = {}) {
+function openTerminal({ claude = false, session: attach = null, watch = false } = {}) {
   const workspace = selected;
   session?.close();
   pane.replaceChildren();
-  const what = attach ? `Session ${attach}` : claude ? "Claude Code" : "shell";
+  const what = attach ? `${watch ? "watching " : ""}Session ${attach}` : claude ? "Claude Code" : "shell";
   status.textContent = `${what} · connecting`;
 
   const terminal = new Terminal({ cursorBlink: true, fontSize: 14 });
@@ -204,7 +204,7 @@ function openTerminal({ claude = false, session: attach = null } = {}) {
 
   const url = `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal`
     + `?rows=${terminal.rows}&cols=${terminal.cols}${claude ? "&claude=true" : ""}`
-    + `${attach ? `&session=${attach}` : ""}`;
+    + `${attach ? `&session=${attach}` : ""}${watch ? "&watch=true" : ""}`;
   let id = attach;
   const socket = new WebSocket(url);
   socket.binaryType = "arraybuffer";
@@ -245,16 +245,16 @@ function openTerminal({ claude = false, session: attach = null } = {}) {
     }
   });
   terminal.onData((data) => {
-    if (socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
+    if (!watch && socket.readyState === WebSocket.OPEN) socket.send(encoder.encode(data));
   });
   // Mouse reports of the X10 kind come as bytes, one character each.
   terminal.onBinary((data) => {
-    if (socket.readyState === WebSocket.OPEN) {
+    if (!watch && socket.readyState === WebSocket.OPEN) {
       socket.send(Uint8Array.from(data, (c) => c.charCodeAt(0) & 0xff));
     }
   });
   terminal.onResize(({ rows, cols }) => {
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ resize: { rows, cols } }));
+    if (!watch && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ resize: { rows, cols } }));
   });
   session = {
     close() {
@@ -340,42 +340,72 @@ async function loadSessions() {
       ? `exited ${s.exit.signal ? 128 + s.exit.signal : s.exit.code}`
       : "running";
     const open = element("button", { type: "button", textContent: "Open" });
-    open.addEventListener("click", () => openSession(s));
+    open.addEventListener("click", () => openSession(s, false));
+    const watch = element("button", { type: "button", textContent: "Watch", disabled: Boolean(s.exit) });
+    watch.addEventListener("click", () => openSession(s, true));
+    const end = element("button", { type: "button", textContent: "End", disabled: Boolean(s.exit) });
+    end.addEventListener("click", () => endSession(workspace, s));
     return element("tr", {},
       element("td", { textContent: String(s.id) }),
       element("td", { textContent: s.kind }),
       element("td", { textContent: state }),
-      element("td", { textContent: s.attached ? "yes" : "no" }),
+      element("td", { textContent: `${s.attached ? "yes" : "no"}${s.watchers ? ` · ${s.watchers} watching` : ""}` }),
       element("td", { textContent: ago(Math.max(0, now - s.started)) }),
       element("td", { className: "command", textContent: s.command.length ? s.command.join(" ") : "(login shell)" }),
-      element("td", {}, open));
+      element("td", {}, open, " ", watch, " ", end));
   });
   $("sessions").tBodies[0].replaceChildren(...rows);
 }
 
 $("refresh-sessions").addEventListener("click", () => loadSessions());
+
+// Ends a Session by its id with SIGTERM, after asking (API-sessions-with-watchers §7).
+async function endSession(workspace, info) {
+  const what = info.command.length ? info.command.join(" ") : "the login shell";
+  if (!confirm(`End Session ${info.id} (${what})?`)) return;
+  const response = await fetch(
+    `/api/v1/workspaces/${encodeURIComponent(workspace.name)}/sessions/${info.id}/kill`,
+    { method: "POST" });
+  if (!response.ok) {
+    const answer = await response.json().catch(() => ({}));
+    $("sessions-status").textContent = answer.error ?? `refused with ${response.status}`;
+    return;
+  }
+  setTimeout(loadSessions, 500);
+}
 setInterval(() => {
   if (selected && current() === "sessions" && !document.hidden) loadSessions();
 }, 3000);
 
-function openSession(info) {
+// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
+// the error that keeps it closed (API-ports-found-and-forwarded §8).
+function forwardText(f) {
+  const about = [f.label, f.found ? "found" : null].filter(Boolean).join(", ");
+  const named = `port ${f.port}${about ? ` (${about})` : ""}`;
+  if (f.error) return `${named}: ${f.error}`;
+  return `${f.protocol ?? "http"}://127.0.0.1:${f.host_port} → ${named}`;
+}
+
+// Opens a Session to write to it, or watches it: a watcher sees the output and types nothing
+// (API-sessions-with-watchers §3).
+function openSession(info, watch) {
   if (info.kind === "terminal") {
     document.querySelector('[role="tab"][data-tab="terminal"]').click();
-    openTerminal({ session: info.id });
+    openTerminal({ session: info.id, watch });
   } else {
-    showProcess(info.id);
+    showProcess(info.id, watch);
   }
 }
 
 // A process Session in the Sessions tab: its kept output, then what it prints, then its exit.
-function showProcess(id) {
+function showProcess(id, watch = false) {
   const workspace = selected;
   processView?.close();
   const out = $("process-out");
   out.replaceChildren();
   $("process-status").textContent = `Session ${id} · connecting`;
   const socket = new WebSocket(
-    `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/process?session=${id}`);
+    `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/process?session=${id}${watch ? "&watch=true" : ""}`);
   let ended = false;
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
