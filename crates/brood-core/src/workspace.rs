@@ -170,51 +170,6 @@ pub enum Phase {
 }
 
 impl Phase {
-    /// One phase of each kind, for a test that each is named where a reader sees it.
-    pub fn every() -> Vec<Phase> {
-        let text = String::new;
-        let every = vec![
-            Self::Cloning(text()),
-            Self::ReadingDefinition,
-            Self::Pulling(text()),
-            Self::Building(text()),
-            Self::FetchingFeature(text()),
-            Self::InstallingFeature(text()),
-            Self::NotApplied(text()),
-            Self::HostNetwork,
-            Self::RunningCommand(text()),
-            Self::Output(text()),
-            Self::Creating,
-            Self::Starting,
-            Self::GivingClone,
-        ];
-        debug_assert!(
-            every.iter().enumerate().all(|(at, p)| p.ordinal() == at),
-            "every() holds each kind once, in the order of ordinal()"
-        );
-        every
-    }
-
-    /// The place of the phase's kind in `every()`. A new kind fails to compile here until it
-    /// has a number, and `every()` fails its check until it holds it.
-    fn ordinal(&self) -> usize {
-        match self {
-            Self::Cloning(_) => 0,
-            Self::ReadingDefinition => 1,
-            Self::Pulling(_) => 2,
-            Self::Building(_) => 3,
-            Self::FetchingFeature(_) => 4,
-            Self::InstallingFeature(_) => 5,
-            Self::NotApplied(_) => 6,
-            Self::HostNetwork => 7,
-            Self::RunningCommand(_) => 8,
-            Self::Output(_) => 9,
-            Self::Creating => 10,
-            Self::Starting => 11,
-            Self::GivingClone => 12,
-        }
-    }
-
     /// A stable name of the phase, for the API.
     pub fn key(&self) -> &'static str {
         match self {
@@ -281,6 +236,16 @@ pub async fn start<B: Backend>(
     up_with(backend, plan, progress).await
 }
 
+/// Refuses a symbolic link on the way to the Definition or its lockfile in `folder`, a clone of a
+/// Git URL on the host, before either is read (SEC-url-sources-read-within-clone §3).
+fn refuse_links_to_definition(folder: &Path) -> Result<(), CoreError> {
+    if let Ok(file) = brood_devcontainer::find(folder) {
+        git::refuse_host_links(folder, &file)?;
+        git::refuse_host_links(folder, &brood_devcontainer::lock_path(&file))?;
+    }
+    Ok(())
+}
+
 /// Clones the Git URL `url` into the volume `dc-projects`, or into the host folder `into`, or
 /// finds the clone made before, and checks it as `plan` checks a folder (G-4,
 /// ARC-git-urls-cloned-by-helper). A clone on the host starts as a local folder. `host_user`
@@ -309,11 +274,7 @@ pub async fn plan_url_with<B: Backend>(
         progress(Phase::Cloning(url.to_string()));
         let cloned = git::clone(backend, url, &Target::Host(dir.to_path_buf()), host_user).await?;
         let folder = cloned.folder.expect("a clone on the host has a folder");
-        // No link on the way to the Definition or its lockfile (SEC-url-sources-read-within-clone).
-        if let Ok(file) = brood_devcontainer::find(&folder) {
-            git::refuse_host_links(&folder, &file)?;
-            git::refuse_host_links(&folder, &brood_devcontainer::lock_path(&file))?;
-        }
+        refuse_links_to_definition(&folder)?;
         return plan(&folder, env).map(|plan| Plan {
             from_url: true,
             ..plan
@@ -1404,6 +1365,34 @@ mod tests {
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].starts_with("shutdownAction"), "{notes:?}");
         assert!(notes[1].starts_with("hostRequirements"), "{notes:?}");
+    }
+
+    #[test]
+    fn a_link_on_the_way_to_a_url_clones_definition_or_lockfile_is_refused() {
+        // Verifies: SEC-url-sources-read-within-clone
+        let root = std::env::temp_dir().join(format!("brood-ws-into-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let other = root.join("other/.devcontainer");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("devcontainer.json"), IMAGE).unwrap();
+        let clone = root.join("clone");
+        std::fs::create_dir_all(&clone).unwrap();
+        std::os::unix::fs::symlink("../other/.devcontainer", clone.join(".devcontainer")).unwrap();
+        let error = refuse_links_to_definition(&clone).unwrap_err();
+        assert!(error.to_string().contains("is a symbolic link"), "{error}");
+
+        // A plain Definition passes, and a linked lockfile beside it is refused.
+        std::fs::remove_file(clone.join(".devcontainer")).unwrap();
+        std::fs::create_dir_all(clone.join(".devcontainer")).unwrap();
+        std::fs::write(clone.join(".devcontainer/devcontainer.json"), IMAGE).unwrap();
+        refuse_links_to_definition(&clone).unwrap();
+        std::os::unix::fs::symlink(
+            "/etc/hostname",
+            clone.join(".devcontainer/devcontainer-lock.json"),
+        )
+        .unwrap();
+        assert!(refuse_links_to_definition(&clone).is_err());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[tokio::test]

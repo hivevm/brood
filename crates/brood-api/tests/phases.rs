@@ -2,12 +2,20 @@
 //! and in the names the UI shows.
 //! Verifies: API-ui-through-local-http-api G-12
 
-/// The keys of every phase the API's start sends: those of `brood-core`, and the notices of the
-/// steps after the start, as `after_start.rs` sends them.
+/// The keys of every phase the API's start sends: each arm of the `match` of `Phase::key`, which
+/// names every kind of phase, since the compiler holds it whole; and the notices of the steps
+/// after the start, as `after_start.rs` sends them.
 fn keys() -> Vec<String> {
-    let mut keys: Vec<String> = brood_core::workspace::Phase::every()
-        .iter()
-        .map(|p| p.key().to_string())
+    let workspace = include_str!("../../brood-core/src/workspace.rs");
+    let body = workspace
+        .split("pub fn key(&self) -> &'static str {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    }\n").next())
+        .expect("Phase::key in workspace.rs");
+    let mut keys: Vec<String> = body
+        .split("=> \"")
+        .skip(1)
+        .filter_map(|arm| arm.split('"').next().map(String::from))
         .collect();
     let after_start = include_str!("../src/after_start.rs");
     for call in after_start.split("notice(\"").skip(1) {
@@ -47,9 +55,18 @@ fn each_phase_has_a_name_in_the_ui() {
 }
 
 #[test]
-fn every_phase_holds_each_kind_once() {
+fn each_kind_of_phase_is_read_once_from_the_source() {
     let keys = keys();
     let unique: std::collections::BTreeSet<&String> = keys.iter().collect();
     assert_eq!(unique.len(), keys.len(), "{keys:?}");
+    // The keys read from the source are the keys the code sends.
+    for phase in [
+        brood_core::workspace::Phase::Building(String::new()),
+        brood_core::workspace::Phase::HostNetwork,
+        brood_core::workspace::Phase::GivingClone,
+    ] {
+        assert!(keys.iter().any(|k| k == phase.key()), "{keys:?}");
+    }
     assert!(keys.iter().any(|k| k == "placing"), "{keys:?}");
+    assert!(keys.len() >= 15, "{keys:?}");
 }

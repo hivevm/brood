@@ -916,6 +916,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_url_clones_context_or_outside_dockerfile_reached_through_a_link_is_refused() {
+        let folder = source(
+            "url-ctx-link",
+            &[(
+                "devcontainer.json",
+                r#"{ "build": { "dockerfile": "../Dockerfile", "context": "ctx" } }"#,
+            )],
+        );
+        let dir = folder.join(".devcontainer");
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", dir.join("ctx")).unwrap();
+        std::fs::write(folder.join("Dockerfile"), "FROM debian\n").unwrap();
+        let definition = plan(&folder, &no_env).unwrap().definition;
+        let bounds = Bounds::Folder(folder.clone());
+        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("ctx is a symbolic link"),
+            "{error}"
+        );
+
+        // The context a folder, the Dockerfile outside it a link.
+        std::fs::remove_file(dir.join("ctx")).unwrap();
+        std::fs::create_dir_all(dir.join("ctx")).unwrap();
+        std::fs::remove_file(folder.join("Dockerfile")).unwrap();
+        std::fs::write(dir.join("real/Dockerfile"), "FROM debian\n").unwrap();
+        std::os::unix::fs::symlink(".devcontainer/real/Dockerfile", folder.join("Dockerfile"))
+            .unwrap();
+        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("Dockerfile is a symbolic link"),
+            "{error}"
+        );
+        // The user's own folder may link either.
+        image(&FakeBackend::default(), &definition, &Bounds::Host, &|_| {})
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn a_dockerfile_that_links_within_the_context_is_sent_as_a_link() {
         let folder = source(
             "linked",
