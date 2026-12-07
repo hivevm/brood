@@ -1,11 +1,11 @@
 //! The Brood Server binary over the pipes of a child process, as an exec gives them: it answers
-//! the Handshake on its standard streams, runs a terminal on its runtime without drivers, and
-//! holds no socket.
+//! the Handshake on its standard streams, runs a terminal on its runtime without the I/O driver,
+//! holds no socket, and reports the ports that listen on its timer.
 //! Verifies: API-server-relay-and-stop-byte Q-5 G-6
 //!
 //! The child is started with std, not tokio::process: tokio's process feature brings its signal
-//! driver. The binary builds its runtime without drivers, so it holds no socket pair even then;
-//! this test checks that it does not.
+//! driver. The binary builds its runtime without the I/O driver, so it holds no socket pair even
+//! then; this test checks that it does not.
 
 use std::fs::File;
 use std::os::unix::process::CommandExt;
@@ -24,8 +24,8 @@ impl Drop for Server {
     }
 }
 
-#[tokio::test]
-async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
+/// The binary, started as an exec starts it, and a connection over its standard streams.
+async fn start() -> (Server, Connection) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_brood-server"));
     command.stdin(Stdio::piped()).stdout(Stdio::piped());
     // A connection leader without a controlling terminal, as runc starts every exec: a terminal
@@ -44,9 +44,15 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
     let stdin = tokio::fs::File::from_std(File::from(std::os::fd::OwnedFd::from(
         server.0.stdin.take().unwrap(),
     )));
-    let mut connection = Connection::connect(tokio::io::join(stdout, stdin))
+    let connection = Connection::connect(tokio::io::join(stdout, stdin))
         .await
         .expect("handshake");
+    (server, connection)
+}
+
+#[tokio::test]
+async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
+    let (mut server, mut connection) = start().await;
     assert_eq!(
         connection.hello().protocol_version,
         brood_proto::PROTOCOL_VERSION
@@ -95,4 +101,44 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+}
+
+#[tokio::test]
+async fn the_binary_reports_a_port_that_starts_listening() {
+    //! Verifies: API-forwards-held-by-daemon G-20
+    // `WatchPorts` reads the ports on the binary's timer; a test's runtime has every driver, so
+    // only a run of the binary shows a runtime without it.
+    let (_server, connection) = start().await;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (found, mut notices) = tokio::sync::mpsc::unbounded_channel();
+    let rule = move |p: u16| brood_client::forward::Rule {
+        auto: if p == port {
+            brood_client::forward::Auto::Notify
+        } else {
+            brood_client::forward::Auto::Ignore
+        },
+        ..Default::default()
+    };
+    let holding = tokio::spawn(async move {
+        brood_client::forward::hold(&connection, &[], rule, Duration::from_secs(1), move |n| {
+            let _ = found.send(n);
+        })
+        .await
+    });
+    let notice = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match notices.recv().await.expect("the holder runs") {
+                brood_client::forward::Notice::Opened { forward, .. } if forward.port == port => {
+                    return forward;
+                }
+                _ => continue,
+            }
+        }
+    })
+    .await
+    .expect("the port was reported within five seconds");
+    assert!(notice.found, "{notice:?}");
+    holding.abort();
+    drop(listener);
 }
