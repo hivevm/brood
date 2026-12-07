@@ -100,6 +100,6 @@ These are the documents as known; the links were not opened again for this recor
 
 Tests of `brood-devcontainer` read the three flags and refuse each bad value, and read
 `hostRequirements` and refuse a bad key or value. Tests of `brood-core` with the fake Backend name
-a shortfall of CPUs and of memory, and the storage not acted on, and skip an engine without an
+a shortfall of CPUs and of memory, and the storage not acted on. They skip an engine without an
 answer. The engine test of the run arguments reads the limits in the container's cgroup v2. Each
 cites this ADR with a `Verifies:` marker.
