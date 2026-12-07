@@ -93,6 +93,7 @@ const phaseNames = {
   starting: "Starting the container",
   "giving-clone": "Giving the clone to its user",
   placing: "Placing the Brood Server",
+  "installing-claude": "Installing Claude Code",
 };
 
 $("start").addEventListener("submit", (event) => {

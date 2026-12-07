@@ -170,6 +170,51 @@ pub enum Phase {
 }
 
 impl Phase {
+    /// One phase of each kind, for a test that each is named where a reader sees it.
+    pub fn every() -> Vec<Phase> {
+        let text = String::new;
+        let every = vec![
+            Self::Cloning(text()),
+            Self::ReadingDefinition,
+            Self::Pulling(text()),
+            Self::Building(text()),
+            Self::FetchingFeature(text()),
+            Self::InstallingFeature(text()),
+            Self::NotApplied(text()),
+            Self::HostNetwork,
+            Self::RunningCommand(text()),
+            Self::Output(text()),
+            Self::Creating,
+            Self::Starting,
+            Self::GivingClone,
+        ];
+        debug_assert!(
+            every.iter().enumerate().all(|(at, p)| p.ordinal() == at),
+            "every() holds each kind once, in the order of ordinal()"
+        );
+        every
+    }
+
+    /// The place of the phase's kind in `every()`. A new kind fails to compile here until it
+    /// has a number, and `every()` fails its check until it holds it.
+    fn ordinal(&self) -> usize {
+        match self {
+            Self::Cloning(_) => 0,
+            Self::ReadingDefinition => 1,
+            Self::Pulling(_) => 2,
+            Self::Building(_) => 3,
+            Self::FetchingFeature(_) => 4,
+            Self::InstallingFeature(_) => 5,
+            Self::NotApplied(_) => 6,
+            Self::HostNetwork => 7,
+            Self::RunningCommand(_) => 8,
+            Self::Output(_) => 9,
+            Self::Creating => 10,
+            Self::Starting => 11,
+            Self::GivingClone => 12,
+        }
+    }
+
     /// A stable name of the phase, for the API.
     pub fn key(&self) -> &'static str {
         match self {
