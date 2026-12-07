@@ -1661,8 +1661,9 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
     //! Verifies: OPS-serve-exports-telemetry-over-otlp
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let fake = Fake::with(TWO);
     let served = Served::start_exporting(
-        Fake::with(TWO),
+        fake.clone(),
         &stub().display().to_string(),
         false,
         Some(telemetry.clone()),
@@ -1672,7 +1673,17 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
     let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let (status, _, _) = served.get("/api/v1/workspaces", &auth).await;
     assert_eq!(status, 200);
-    // A process Session's output: the stub of Claude Code names its arguments.
+    // A process Session another client starts, as `brood exec` does, is watched and sent.
+    let (status, _, _) = served.get("/api/v1/workspaces/alpha/sessions", &auth).await;
+    assert_eq!(status, 200);
+    let server = Arc::clone(fake.server.get().expect("the fake's server"));
+    let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(brood_server::serve_shared(server_end, server));
+    let mut own = brood_client::Connection::connect(client_end).await.unwrap();
+    let argv = ["sh", "-c", "sleep 3; echo watched-by-serve; sleep 2"].map(String::from);
+    let running = own.run_session(&argv, &[], "", false).await.unwrap();
+    running.detach().await;
+    // A process Session's output through the API: the stub of Claude Code names its arguments.
     let (status, _) = served
         .post(
             "/api/v1/workspaces/alpha/claude",
@@ -1687,6 +1698,7 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         ("/v1/metrics", "process.memory.usage"),
         ("/v1/logs", "hello from the container"),
         ("/v1/logs", "sent-to-the-collector"),
+        ("/v1/logs", "watched-by-serve"),
     ];
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     loop {
@@ -1707,6 +1719,13 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         );
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+    // The token of the API never reaches the collector.
+    assert!(
+        !["/v1/traces", "/v1/metrics", "/v1/logs"]
+            .iter()
+            .any(|path| holds(&received, path, &served.token)),
+        "the token reached the collector"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

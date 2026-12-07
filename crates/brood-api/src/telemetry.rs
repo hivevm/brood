@@ -53,16 +53,6 @@ pub fn collector(
     let base = |url: &str, signal: &str| format!("{}/v1/{signal}", url.trim_end_matches('/'));
     let endpoint = |signal: &str| -> Result<Option<String>, String> {
         let upper = signal.to_ascii_uppercase();
-        for name in [
-            "OTEL_EXPORTER_OTLP_PROTOCOL".to_string(),
-            format!("OTEL_EXPORTER_OTLP_{upper}_PROTOCOL"),
-        ] {
-            if let Some(protocol) = set(&name).filter(|p| p.trim() != "http/protobuf") {
-                return Err(format!(
-                    "{name} is '{protocol}'; brood serve sends over http/protobuf alone"
-                ));
-            }
-        }
         let (named, from, path) = if let Some(flag) = flag {
             (flag.to_string(), "--otlp".to_string(), true)
         } else if let Some(url) = set(&format!("OTEL_EXPORTER_OTLP_{upper}_ENDPOINT")) {
@@ -72,8 +62,28 @@ pub fn collector(
         } else {
             return Ok(None);
         };
+        // The protocol counts only where the variables name the collector; `--otlp` names the
+        // transport itself.
+        if flag.is_none() {
+            for name in [
+                format!("OTEL_EXPORTER_OTLP_{upper}_PROTOCOL"),
+                "OTEL_EXPORTER_OTLP_PROTOCOL".to_string(),
+            ] {
+                if let Some(protocol) = set(&name) {
+                    if protocol.trim() != "http/protobuf" {
+                        return Err(format!(
+                            "{name} is '{protocol}'; brood serve sends over http/protobuf alone"
+                        ));
+                    }
+                    break;
+                }
+            }
+        }
         let named = named.trim();
-        if !named.starts_with("http://") {
+        if !named
+            .get(..7)
+            .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+        {
             return Err(format!(
                 "{from} names '{named}'; brood serve sends to an http:// URL alone"
             ));
@@ -238,11 +248,16 @@ impl Telemetry {
 
     /// A span named `name` that ends when the returned value goes; `None` where no traces are
     /// sent.
-    pub fn span(&self, name: String, attributes: Vec<KeyValue>) -> Option<Trace> {
+    pub fn span(
+        &self,
+        name: String,
+        kind: opentelemetry::trace::SpanKind,
+        attributes: Vec<KeyValue>,
+    ) -> Option<Trace> {
         let tracer = self.tracer.as_ref()?;
         let span = tracer
             .span_builder(name)
-            .with_kind(opentelemetry::trace::SpanKind::Server)
+            .with_kind(kind)
             .with_attributes(attributes)
             .start(tracer);
         Some(Trace(Mutex::new(span)))
@@ -252,6 +267,20 @@ impl Telemetry {
     /// itself, so that the watcher of Sessions passes it by. Returns whether it was new.
     pub fn claim(&self, container: &str, id: u64) -> bool {
         self.own.lock().unwrap().insert((container.to_string(), id))
+    }
+
+    /// Releases the Session `id` of `container` once its exit was sent; the server drops it then.
+    pub fn release(&self, container: &str, id: u64) {
+        self.own
+            .lock()
+            .unwrap()
+            .remove(&(container.to_string(), id));
+    }
+
+    /// Forgets the Sessions of `container` claimed so far: its Brood Server is gone, and one
+    /// started again numbers its Sessions anew.
+    pub fn forget(&self, container: &str) {
+        self.own.lock().unwrap().retain(|(c, _)| c != container);
     }
 
     /// Sends what is queued, waiting for it in this thread.
@@ -268,19 +297,31 @@ impl Telemetry {
     }
 
     /// Ends the export, waiting at most 2 seconds for the last of it (§3).
+    ///
+    /// The shutdowns run on a thread of their own, which the process does not wait for once the
+    /// 2 seconds are over: the SDK's reader of metrics waits longer than the timeout it is given.
     pub async fn shutdown(self: Arc<Self>) {
-        let ended = tokio::task::spawn_blocking(move || {
-            if let Some(p) = &self.traces {
-                let _ = p.shutdown_with_timeout(LAST_EXPORT);
-            }
-            if let Some(p) = &self.logs {
-                let _ = p.shutdown_with_timeout(LAST_EXPORT);
-            }
-            if let Some(p) = &self.metrics {
-                let _ = p.shutdown_with_timeout(LAST_EXPORT);
-            }
-        });
-        let _ = tokio::time::timeout(LAST_EXPORT, ended).await;
+        let (done, ended) = tokio::sync::oneshot::channel();
+        let spawned = std::thread::Builder::new()
+            .name("brood-telemetry-end".into())
+            .spawn(move || {
+                // The three at once, so that each has the whole bound.
+                std::thread::scope(|scope| {
+                    if let Some(p) = &self.traces {
+                        scope.spawn(|| p.shutdown_with_timeout(LAST_EXPORT));
+                    }
+                    if let Some(p) = &self.logs {
+                        scope.spawn(|| p.shutdown_with_timeout(LAST_EXPORT));
+                    }
+                    if let Some(p) = &self.metrics {
+                        scope.spawn(|| p.shutdown_with_timeout(LAST_EXPORT));
+                    }
+                });
+                let _ = done.send(());
+            });
+        if spawned.is_ok() {
+            let _ = tokio::time::timeout(LAST_EXPORT, ended).await;
+        }
     }
 }
 
@@ -288,12 +329,9 @@ impl Telemetry {
 pub struct Trace(Mutex<opentelemetry_sdk::trace::Span>);
 
 impl Trace {
-    /// Adds the event `name`, with `detail` where there is one.
-    pub fn event(&self, name: &'static str, detail: Option<String>) {
-        let attributes = detail
-            .map(|d| vec![KeyValue::new("brood.detail", d)])
-            .unwrap_or_default();
-        self.0.lock().unwrap().add_event(name, attributes);
+    /// Adds the event `name`.
+    pub fn event(&self, name: &'static str) {
+        self.0.lock().unwrap().add_event(name, Vec::new());
     }
 
     /// Sets an attribute of the span.
@@ -316,7 +354,11 @@ impl Drop for Trace {
 /// The resource of `brood serve`: `service.name` from `OTEL_SERVICE_NAME`, or `brood`; the
 /// version; and what `OTEL_RESOURCE_ATTRIBUTES` adds.
 fn resource() -> Resource {
-    let named = std::env::var("OTEL_SERVICE_NAME").is_ok_and(|n| !n.trim().is_empty());
+    let named = std::env::var("OTEL_SERVICE_NAME").is_ok_and(|n| !n.trim().is_empty())
+        || std::env::var("OTEL_RESOURCE_ATTRIBUTES").is_ok_and(|a| {
+            a.split(',')
+                .any(|pair| pair.trim_start().starts_with("service.name="))
+        });
     let builder = Resource::builder()
         .with_attribute(KeyValue::new("service.version", env!("CARGO_PKG_VERSION")));
     if named {
@@ -458,6 +500,18 @@ impl Lines {
     }
 }
 
+/// `source` without the user and password a URL can carry, as `https://user:token@host/…` does.
+pub fn without_userinfo(source: &str) -> String {
+    let Some((scheme, rest)) = source.split_once("://") else {
+        return source.to_string();
+    };
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    match rest[..authority_end].rfind('@') {
+        Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
+        None => source.to_string(),
+    }
+}
+
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes.strip_suffix(b"\r").unwrap_or(bytes)).into_owned()
 }
@@ -531,6 +585,40 @@ mod tests {
         ]);
         let error = collector(None, &vars).unwrap_err();
         assert!(error.contains("OTEL_EXPORTER_OTLP_PROTOCOL"), "{error}");
+    }
+
+    #[test]
+    fn a_protocol_variable_counts_only_where_the_variables_name_the_collector() {
+        // Claude Code's own export often sets a protocol without a collector for brood.
+        let vars = env(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")]);
+        assert_eq!(collector(None, &vars).unwrap(), None);
+        assert!(
+            collector(Some("HTTP://localhost:4318"), &vars)
+                .unwrap()
+                .is_some()
+        );
+        // The signal's own protocol comes first.
+        let vars = env(&[
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318"),
+            ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
+            ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf"),
+            ("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "http/protobuf"),
+            ("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "http/protobuf"),
+        ]);
+        assert!(collector(None, &vars).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_source_is_sent_without_its_user_and_password() {
+        assert_eq!(
+            without_userinfo("https://me:ghp_secret@github.com/a/b.git"),
+            "https://github.com/a/b.git"
+        );
+        assert_eq!(without_userinfo("/home/me/src/app"), "/home/me/src/app");
+        assert_eq!(
+            without_userinfo("https://github.com/a/b@c.git"),
+            "https://github.com/a/b@c.git"
+        );
     }
 
     #[test]

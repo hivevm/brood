@@ -206,15 +206,14 @@ async fn traced<B: Backend>(
         return next.run(request).await;
     };
     let method = request.method().to_string();
+    // The route as the router matched it, never the path with its values or the query.
     let route = request
         .extensions()
         .get::<axum::extract::MatchedPath>()
-        .map_or_else(
-            || request.uri().path().to_string(),
-            |p| p.as_str().to_string(),
-        );
+        .map_or_else(String::new, |p| p.as_str().to_string());
     let span = telemetry.span(
         format!("{method} {route}"),
+        opentelemetry::trace::SpanKind::Server,
         vec![
             opentelemetry::KeyValue::new("http.request.method", method),
             opentelemetry::KeyValue::new("http.route", route),
@@ -234,12 +233,14 @@ async fn traced<B: Backend>(
     response
 }
 
-/// Reads each running Workspace's count, and Brood's own processes, once per interval of the
-/// metrics (OPS-serve-exports-telemetry-over-otlp §4).
+/// Reads each running Workspace's count, and Brood's own processes, for the export of the metrics
+/// (OPS-serve-exports-telemetry-over-otlp §4). It reads them at least every 10 seconds, so that an
+/// export reads counts no older than that.
 async fn count_for_export<B: Backend>(
     shared: Arc<Shared<B>>,
     telemetry: Arc<telemetry::Telemetry>,
 ) {
+    let every = telemetry.interval.min(std::time::Duration::from_secs(10));
     loop {
         let mut counts = telemetry::Counts::default();
         if let Ok(all) = usage::of_all(&shared.backend).await {
@@ -257,13 +258,25 @@ async fn count_for_export<B: Backend>(
                 .extend(usage::process(pid).map(|p| ("daemon", p)));
         }
         telemetry.set_counts(counts);
-        tokio::time::sleep(telemetry.interval).await;
+        tokio::time::sleep(every).await;
     }
 }
 
-/// Follows each running Workspace's log and process Sessions, as each starts running, and sends
-/// what they write (OPS-serve-exports-telemetry-over-otlp §5). `since` is the start of
-/// `brood serve`, in seconds since the Unix epoch.
+/// How often `brood serve` looks for Workspaces and Sessions to follow for the export.
+const EXPORT_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+/// The longest wait before a tunnel that failed is opened again for the export.
+const EXPORT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The seconds since the Unix epoch.
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Follows each running Workspace for the export, one task each, from when it is found running
+/// (OPS-serve-exports-telemetry-over-otlp §5). `since` is the start of `brood serve`, in seconds
+/// since the Unix epoch.
 async fn follow_for_export<B: Backend + 'static>(
     shared: Arc<Shared<B>>,
     telemetry: Arc<telemetry::Telemetry>,
@@ -272,43 +285,61 @@ async fn follow_for_export<B: Backend + 'static>(
     let followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
     loop {
         if let Ok(all) = workspace::list(&shared.backend).await {
-            let running: std::collections::HashSet<String> = all
-                .iter()
-                .filter(|w| w.state == "running")
-                .map(|w| w.container.clone())
-                .collect();
-            followed.lock().unwrap().retain(|c| running.contains(c));
             for w in all.into_iter().filter(|w| w.state == "running") {
-                if !followed.lock().unwrap().insert(w.container.clone()) {
-                    continue;
+                if followed.lock().unwrap().insert(w.container.clone()) {
+                    tokio::spawn(follow_workspace(
+                        shared.clone(),
+                        telemetry.clone(),
+                        followed.clone(),
+                        w,
+                        since,
+                    ));
                 }
-                tokio::spawn(follow_log(
-                    shared.clone(),
-                    telemetry.clone(),
-                    w.clone(),
-                    since,
-                ));
-                tokio::spawn(follow_sessions(
-                    shared.clone(),
-                    telemetry.clone(),
-                    followed.clone(),
-                    w,
-                    since,
-                ));
             }
         }
         tokio::time::sleep(EXPORT_POLL).await;
     }
 }
 
-/// How often `brood serve` looks for Workspaces and Sessions to follow for the export.
-const EXPORT_POLL: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Sends each line of the engine's log of the Workspace `w`.
-async fn follow_log<B: Backend>(
+/// Follows the Workspace `w` while it runs: its log, from `since` and then from where a stream
+/// ended, and its process Sessions. A stop that ends the log, or an engine that cut it, resumes
+/// it once the container runs again; once it no longer runs, the task ends.
+async fn follow_workspace<B: Backend + 'static>(
     shared: Arc<Shared<B>>,
     telemetry: Arc<telemetry::Telemetry>,
+    followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     w: workspace::Workspace,
+    since: u64,
+) {
+    let sessions = tokio::spawn(follow_sessions(
+        shared.clone(),
+        telemetry.clone(),
+        w.clone(),
+        since,
+    ));
+    let mut from = since;
+    loop {
+        follow_log(&shared, &telemetry, &w, from).await;
+        from = now();
+        tokio::time::sleep(EXPORT_POLL).await;
+        let running = workspace::list(&shared.backend).await.map(|all| {
+            all.iter()
+                .any(|x| x.container == w.container && x.state == "running")
+        });
+        if matches!(running, Ok(false)) {
+            break;
+        }
+    }
+    sessions.abort();
+    telemetry.forget(&w.container);
+    followed.lock().unwrap().remove(&w.container);
+}
+
+/// Sends each line of the engine's log of the Workspace `w` from `since`, until its stream ends.
+async fn follow_log<B: Backend>(
+    shared: &Shared<B>,
+    telemetry: &telemetry::Telemetry,
+    w: &workspace::Workspace,
     since: u64,
 ) {
     use futures_util::StreamExt;
@@ -347,22 +378,27 @@ async fn follow_log<B: Backend>(
     }
 }
 
-/// Watches each process Session of the Workspace `w` that starts while `brood serve` runs, and
-/// sends its output, until the Workspace leaves `followed`.
+/// Watches each process Session of the Workspace `w` that started while `brood serve` runs and
+/// is found running, every 2 seconds, and sends its output. A tunnel that fails is opened again
+/// after a wait that doubles up to a minute. The Sessions of the server it reached are
+/// forgotten, since a server started again numbers its Sessions anew.
 async fn follow_sessions<B: Backend>(
     shared: Arc<Shared<B>>,
     telemetry: Arc<telemetry::Telemetry>,
-    followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     w: workspace::Workspace,
     since: u64,
 ) {
     let mut connection = None;
-    while followed.lock().unwrap().contains(&w.container) {
+    let mut wait = EXPORT_POLL;
+    loop {
         if connection.is_none() {
-            connection = connection_to(&shared, &w.container)
-                .await
-                .ok()
-                .map(|(c, _)| c);
+            match connection_to(&shared, &w.container).await {
+                Ok((opened, _)) => {
+                    connection = Some(opened);
+                    wait = EXPORT_POLL;
+                }
+                Err(_) => wait = (wait * 2).min(EXPORT_BACKOFF),
+            }
         }
         if let Some(open) = connection.as_mut() {
             match open.sessions().await {
@@ -385,10 +421,13 @@ async fn follow_sessions<B: Backend>(
                         }
                     }
                 }
-                Err(_) => connection = None,
+                Err(_) => {
+                    connection = None;
+                    telemetry.forget(&w.container);
+                }
             }
         }
-        tokio::time::sleep(EXPORT_POLL).await;
+        tokio::time::sleep(wait).await;
     }
 }
 
@@ -406,6 +445,7 @@ async fn send_process(
         }
     }
     lines.end();
+    telemetry.release(&w.container, id);
 }
 
 /// The lines of a process Session's output, sent as records (OPS-serve-exports-telemetry-over-otlp
@@ -467,11 +507,15 @@ impl<'a> SessionLines<'a> {
                 self.end();
                 let mut attributes = self.attributes(None);
                 attributes.push(("process.exit.code", i64::from(status.code).into()));
+                if status.signal != 0 {
+                    attributes.push(("brood.exit.signal", i64::from(status.signal).into()));
+                }
                 self.telemetry.log(
                     Some(telemetry::Severity::Info),
                     &format!("Session {} ended with {}", self.id, status.code),
                     attributes,
                 );
+                self.telemetry.release(&self.container, self.id);
                 false
             }
             ProcessEvent::TakenOver => false,
@@ -1083,9 +1127,10 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
         let trace = shared.telemetry.as_ref().and_then(|t| {
             t.span(
                 "brood up".into(),
+                opentelemetry::trace::SpanKind::Internal,
                 vec![opentelemetry::KeyValue::new(
                     "brood.source",
-                    request.source.clone(),
+                    telemetry::without_userinfo(&request.source),
                 )],
             )
         });
@@ -1134,8 +1179,9 @@ async fn run_start_steps<B: Backend>(
 ) -> Result<serde_json::Value, String> {
     let phases = messages.clone();
     let progress = move |phase: workspace::Phase| {
+        // A phase's detail can carry a command or its output, so the span names its key alone.
         if let Some(trace) = trace {
-            trace.event(phase.key(), phase.detail().map(str::to_string));
+            trace.event(phase.key());
         }
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
@@ -1158,7 +1204,7 @@ async fn run_start_steps<B: Backend>(
     let notices = messages.clone();
     let notice = move |key: &'static str| {
         if let Some(trace) = trace {
-            trace.event(key, None);
+            trace.event(key);
         }
         let _ = notices.send(serde_json::json!({ "phase": key, "detail": null }));
     };

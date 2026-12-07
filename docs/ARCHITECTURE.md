@@ -117,9 +117,8 @@ The seven crates and the edges allowed between them are
   container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
   `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
   ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)). Its
-  `Holder`
-  holds the forwards of every running Workspace, for `brood daemon` and for a `brood serve` without
-  one, and its `found_rule` decides which found port a holder serves.
+  `Holder` holds the forwards of every running Workspace, for `brood daemon` and for a `brood serve`
+  without one, and its `found_rule` decides which found port a holder serves.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
@@ -389,8 +388,9 @@ except that no file of it is read through a symbolic link, and a build reads not
 7. Where `--otlp` or the `OTEL_*` variables name a collector, the module `telemetry` of
    `brood-api` exports over OTLP/HTTP from the SDK's threads. A layer makes a span of each
    request, and the start stream one with its phases as events. One task reads the counts of
-   `usage` at each interval of the metrics. Another follows each running Workspace: the engine's
-   log stream, and each new process Session through a watcher on a tunnel of its own
+   `usage` at least every 10 seconds. Another follows each running Workspace: the engine's log
+   stream, resumed after a stop, and each process Session found running through a watcher on a
+   tunnel of its own
    ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)).
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
