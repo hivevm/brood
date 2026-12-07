@@ -121,7 +121,7 @@ source:    /home/me/src/hello
 container: 3f2a9c81d0e4 (created)
 folder:    /workspaces/hello
 user:      vscode
-server:    brood-server 0.2.0
+server:    brood-server <version>
 claude:    installed
 brood: brood daemon (pid 4711) holds the forwards; `brood daemon status` lists them
 ```
@@ -583,7 +583,7 @@ a refusal or a failure.
 | `container engine's socket` | a mount reaches the engine | remove the mount; no Workspace may reach the engine |
 | `the container engine failed` | the engine is not reached, or refused a call | check `DOCKER_HOST`, see [chapter 2](#ready-the-engine) |
 | `no Brood Server binary` | `brood-server/` is not beside `brood` | keep the release folder whole, or set `BROOD_SERVER_DIR` |
-| `protocol version mismatch` | a Workspace runs the Brood Server of another version | `brood restart-server`, see [chapter 11](#11-upgrading) |
+| `protocol version mismatch` | a Workspace runs a Brood Server of another protocol | `brood restart-server`, see [chapter 11](#11-upgrading) |
 
 Other troubles:
 
@@ -605,15 +605,23 @@ Other troubles:
    no daemon.
 2. The daemon of the old version is stopped and started anew by the first `brood up`,
    `brood forward`, or `brood serve` of the new one.
-3. A running Workspace still runs the Brood Server of the old version. Where its protocol
-   differs, `brood` names both versions and refuses. `brood restart-server [<container>]` ends
-   the old server, with its Sessions, and starts the new one:
+3. A running Workspace still runs the Brood Server of the old version.
+   `brood restart-server [<container>]` ends the old server, with its Sessions, and starts the
+   new one. It names each Session before it ends it:
 
    ```console
    $ brood restart-server 3f2a9c81d0e4
-   ending brood-server 0.2.0 (protocol 6) and its 1 Session(s)
-   started brood-server 0.3.0 (protocol 7, pid 388)
+   ending Session 1 (terminal): (login shell)
+   ending brood-server <old version> (protocol <old protocol>) and its 1 Session(s)
+   started brood-server <new version> (protocol <new protocol>, pid 388)
    ```
+
+   Where the old server speaks another protocol, `brood` names both versions and refuses until
+   `brood restart-server`. Where it speaks the same protocol, `brood` does not refuse, but the old
+   server lacks what the new version added. From 0.2.0 to 0.3.0 the protocol stayed. The server
+   of 0.2.0 lacks the calls by which a Workspace reaches the
+   [ports of the host](#ports-of-the-host). Its Workspace reaches none of them, and each is shown
+   with an error, until `brood restart-server`.
 
 4. A Workspace keeps the container it was created with. To take up what a new version changes in
    a container, such as its mounts or the logins of
