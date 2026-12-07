@@ -42,6 +42,10 @@ pub(crate) struct FakeBackend {
     pub image_user: String,
     /// Whether the engine runs rootless.
     pub rootless: bool,
+    /// What `capacity` answers.
+    pub capacity: crate::Capacity,
+    /// What `usage` answers, for every container.
+    pub usage: crate::Usage,
     /// Whether the engine maps the host user by `keep-id`, as rootless Podman does.
     pub keep_id: bool,
     /// The images the engine holds, by name; `pull` adds one with the id `id-<name>`.
@@ -165,6 +169,18 @@ impl Backend for FakeBackend {
 
     async fn rootless(&self) -> Result<bool, CoreError> {
         Ok(self.rootless)
+    }
+
+    async fn capacity(&self) -> Result<crate::Capacity, CoreError> {
+        Ok(self.capacity)
+    }
+
+    async fn usage(&self, container: &str) -> Result<crate::Usage, CoreError> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("usage {container}"));
+        Ok(self.usage.clone())
     }
 
     async fn keep_id(&self) -> Result<bool, CoreError> {

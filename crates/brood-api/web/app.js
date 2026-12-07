@@ -14,6 +14,9 @@ const status = $("status");
 const wsBase = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
 let workspaces = [];
 let selected = null;
+// What each running Workspace uses, by name, and the selected one's in full (API-workspace-usage).
+let usage = {};
+let detail = null;
 // The terminal on the page, and the process Session shown in the Sessions tab.
 let session = null;
 let processView = null;
@@ -44,6 +47,10 @@ function render() {
           element("span", { textContent: w.name }),
           element("span", { className: `state ${w.state}`, textContent: w.state })),
         element("div", { className: "source", textContent: w.source }),
+        ...(w.state === "running" && usage[w.name] ? [element("div", {
+          className: "usage",
+          textContent: usageLine(usage[w.name]),
+        })] : []),
         ...(w.forwards ?? []).map((f) => element("div", {
           className: f.error ? "forward error" : "forward",
           textContent: forwardText(f),
@@ -88,6 +95,7 @@ const phaseNames = {
   "installing-feature": "Installing the Features",
   "not-applied": "Not applied",
   "host-network": "On the host's network",
+  "host-requirements": "Less than hostRequirements asks",
   "logins-withheld": "Without the host's logins",
   "running-command": "Running",
   creating: "Creating the container",
@@ -164,6 +172,7 @@ function select(workspace) {
   $("placeholder").hidden = true;
   $("workspace").hidden = false;
   $("title").textContent = workspace.name;
+  $("usage").textContent = "";
   status.textContent = workspace.source;
   // A new shell; a Session that runs on is opened from the Sessions tab, so that the page takes
   // over no client's Session unasked.
@@ -536,6 +545,57 @@ async function show(path) {
   $("content").textContent = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
 
+// What the Workspaces and Brood itself use, asked every 5 seconds while the page is seen.
+
+function usageLine(u) {
+  if (u.error) return u.error;
+  const cpu = u.cpuPercent == null ? "–" : `${u.cpuPercent.toFixed(1)}%`;
+  return `CPU ${cpu} · ${amount(u.memory)} / ${amount(u.memoryLimit)}`;
+}
+
+function detailLine(u) {
+  const parts = [usageLine(u)];
+  if (u.cpuLimit != null) parts.push(`at most ${u.cpuLimit.toFixed(2)} CPUs`);
+  if (u.memoryPeak != null) parts.push(`peak ${amount(u.memoryPeak)}`);
+  if (u.pids != null) parts.push(`${u.pids} pids${u.pidsPeak != null ? ` (peak ${u.pidsPeak})` : ""}`);
+  if (u.cpuSeconds != null) parts.push(`${u.cpuSeconds.toFixed(1)} s CPU`);
+  if (u.server) parts.push(`brood-server ${amount(u.server.memory)}`);
+  return parts.join(" · ");
+}
+
+function amount(bytes) {
+  if (bytes == null) return "–";
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
+  return size(bytes);
+}
+
+async function pollUsage() {
+  if (document.visibilityState === "visible") {
+    try {
+      const response = await fetch("/api/v1/usage");
+      if (response.ok) {
+        usage = Object.fromEntries((await response.json()).map((u) => [u.name, u]));
+        render();
+      }
+      const workspace = selected;
+      if (workspace) {
+        const one = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/usage`);
+        detail = one.ok ? await one.json() : null;
+        $("usage").textContent = detail && selected?.name === workspace.name ? detailLine(detail) : "";
+      }
+      const brood = await fetch("/api/v1/usage/brood");
+      if (brood.ok) {
+        const own = await brood.json();
+        const line = (what, p) => p ? `${what} ${amount(p.memory)}, peak ${amount(p.memoryPeak)}` : `${what}: none runs`;
+        $("brood-usage").textContent = `${line("serve", own.serve)} · ${line("daemon", own.daemon)}`;
+      }
+    } catch {
+      // The next round tries again.
+    }
+  }
+  setTimeout(pollUsage, 5000);
+}
+
 function size(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
@@ -543,3 +603,4 @@ function size(bytes) {
 }
 
 watch();
+pollUsage();

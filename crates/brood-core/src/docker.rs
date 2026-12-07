@@ -191,6 +191,9 @@ impl Backend for DockerBackend {
                 extra_hosts: Some(spec.run_args.add_hosts).filter(|h| !h.is_empty()),
                 network_mode: spec.run_args.host_network.then(|| "host".to_string()),
                 pids_limit: spec.run_args.pids_limit,
+                memory: spec.run_args.memory,
+                memory_swap: spec.run_args.memory_swap,
+                nano_cpus: spec.run_args.nano_cpus,
                 tmpfs: Some(spec.run_args.tmpfs.into_iter().collect())
                     .filter(|t: &std::collections::HashMap<String, String>| !t.is_empty()),
                 ..Default::default()
@@ -283,6 +286,30 @@ impl Backend for DockerBackend {
             .unwrap_or_default()
             .iter()
             .any(|o| o.contains("rootless")))
+    }
+
+    async fn capacity(&self) -> Result<crate::Capacity, CoreError> {
+        let info = self.docker.info().await.map_err(engine)?;
+        Ok(crate::Capacity {
+            cpus: info.ncpu.unwrap_or_default().max(0) as u64,
+            memory: info.mem_total.unwrap_or_default().max(0) as u64,
+        })
+    }
+
+    async fn usage(&self, container: &str) -> Result<crate::Usage, CoreError> {
+        use futures_util::StreamExt;
+        // One report, after the engine sampled twice, so that the CPU's share is known.
+        let options = bollard::query_parameters::StatsOptionsBuilder::new()
+            .stream(false)
+            .one_shot(false)
+            .build();
+        let mut reports = self.docker.stats(container, Some(options));
+        match reports.next().await {
+            Some(report) => Ok(usage_of(&report.map_err(engine)?)),
+            None => Err(CoreError::Engine(format!(
+                "the engine reported no statistics of {container}"
+            ))),
+        }
     }
 
     async fn create_volume(&self, name: &str) -> Result<(), CoreError> {
@@ -594,6 +621,61 @@ fn engine_mount(mount: &Mount) -> EngineMount {
     }
 }
 
+/// What a container uses, from one report of the engine's statistics, read as `docker stats` reads
+/// it (API-workspace-usage §1).
+fn usage_of(report: &bollard::models::ContainerStatsResponse) -> crate::Usage {
+    let cpu = report.cpu_stats.as_ref();
+    let pre = report.precpu_stats.as_ref();
+    let total = |s: Option<&bollard::models::ContainerCpuStats>| {
+        s.and_then(|s| s.cpu_usage.as_ref())
+            .and_then(|u| u.total_usage)
+    };
+    let cpu_percent = (|| {
+        let used = total(cpu)?.checked_sub(total(pre)?)?;
+        let system = cpu?.system_cpu_usage?.checked_sub(pre?.system_cpu_usage?)?;
+        let cpus = cpu?.online_cpus.filter(|n| *n > 0)? as f64;
+        (system > 0).then(|| used as f64 / system as f64 * cpus * 100.0)
+    })();
+    let memory_stats = report.memory_stats.as_ref();
+    let memory = memory_stats.and_then(|m| {
+        let usage = m.usage?;
+        // The page cache the kernel may drop counts as free, under cgroup v2 and v1.
+        let cache = m.stats.as_ref().and_then(|s| {
+            s.get("inactive_file")
+                .or_else(|| s.get("total_inactive_file"))
+                .copied()
+        });
+        Some(usage.saturating_sub(cache.unwrap_or(0)))
+    });
+    let networks = report.networks.as_ref();
+    let net = |pick: fn(&bollard::models::ContainerNetworkStats) -> Option<u64>| {
+        networks.map(|n| n.values().filter_map(pick).sum())
+    };
+    let block = |op: &str| {
+        report
+            .blkio_stats
+            .as_ref()
+            .and_then(|b| b.io_service_bytes_recursive.as_ref())
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter(|e| e.op.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(op)))
+                    .filter_map(|e| e.value)
+                    .sum()
+            })
+    };
+    crate::Usage {
+        cpu_percent,
+        memory,
+        memory_limit: memory_stats.and_then(|m| m.limit),
+        pids: report.pids_stats.as_ref().and_then(|p| p.current),
+        net_rx: net(|n| n.rx_bytes),
+        net_tx: net(|n| n.tx_bytes),
+        block_read: block("read"),
+        block_write: block("write"),
+    }
+}
+
 /// The remote user and environment of a container, from the labels of its metadata. The
 /// environment counts only on a container Brood created: another tool may leave variables in it
 /// that Brood does not resolve, such as `${devcontainerId}`, or expect its `userEnvProbe`.
@@ -875,6 +957,39 @@ mod tests {
         );
         let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (&k[..], &v[..])).collect();
         assert_eq!(pairs, [("OPTS", "a=b=c"), ("EMPTY", ""), ("PATH", "/bin")]);
+    }
+
+    // Verifies: API-workspace-usage
+    #[test]
+    fn a_report_of_the_engine_reads_as_docker_stats_reads_it() {
+        let report: bollard::models::ContainerStatsResponse =
+            serde_json::from_value(serde_json::json!({
+                "cpu_stats": { "cpu_usage": { "total_usage": 3_000_000_000u64 },
+                               "system_cpu_usage": 20_000_000_000u64, "online_cpus": 4 },
+                "precpu_stats": { "cpu_usage": { "total_usage": 2_000_000_000u64 },
+                                  "system_cpu_usage": 10_000_000_000u64 },
+                "memory_stats": { "usage": 600, "limit": 1000,
+                                  "stats": { "inactive_file": 100 } },
+                "pids_stats": { "current": 7 },
+                "networks": { "eth0": { "rx_bytes": 10, "tx_bytes": 20 },
+                              "eth1": { "rx_bytes": 1, "tx_bytes": 2 } },
+                "blkio_stats": { "io_service_bytes_recursive": [
+                    { "op": "read", "value": 5 }, { "op": "Write", "value": 6 },
+                    { "op": "read", "value": 1 } ] }
+            }))
+            .unwrap();
+        let usage = super::usage_of(&report);
+        // 1 s of CPU in 10 s of the whole host's 4 CPUs: 40 % of one CPU.
+        assert_eq!(usage.cpu_percent, Some(40.0));
+        assert_eq!(usage.memory, Some(500));
+        assert_eq!(usage.memory_limit, Some(1000));
+        assert_eq!(usage.pids, Some(7));
+        assert_eq!((usage.net_rx, usage.net_tx), (Some(11), Some(22)));
+        assert_eq!((usage.block_read, usage.block_write), (Some(6), Some(6)));
+        // A first report without an earlier sample has no share of CPU.
+        let first: bollard::models::ContainerStatsResponse =
+            serde_json::from_value(serde_json::json!({ "memory_stats": {} })).unwrap();
+        assert_eq!(super::usage_of(&first), crate::Usage::default());
     }
 
     #[test]

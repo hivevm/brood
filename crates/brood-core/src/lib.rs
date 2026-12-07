@@ -87,6 +87,13 @@ pub trait Backend: Send + Sync {
     /// Whether the engine runs rootless, where a container's root is the host's user.
     fn rootless(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
+    /// The CPUs and memory the engine offers its containers
+    /// (API-resource-limits-and-host-requirements §4).
+    fn capacity(&self) -> impl Future<Output = Result<Capacity, CoreError>> + Send;
+
+    /// What the running container uses now, as the engine counts it (API-workspace-usage §1).
+    fn usage(&self, container: &str) -> impl Future<Output = Result<Usage, CoreError>> + Send;
+
     /// Whether the engine maps the host user to the same UID in a container by the user namespace
     /// `keep-id`: Podman, rootless (ARC-host-ids-under-every-engine).
     fn keep_id(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
@@ -164,6 +171,34 @@ pub trait Backend: Send + Sync {
         user: Option<String>,
         env: Vec<String>,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
+}
+
+/// The CPUs and memory an engine offers its containers: the host's, or its virtual machine's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Capacity {
+    pub cpus: u64,
+    /// In bytes.
+    pub memory: u64,
+}
+
+/// What a running container uses, as the engine counts it at one moment. A value the engine does
+/// not report is `None`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Usage {
+    /// The share of CPU time, 100 for each CPU kept busy, over the engine's last interval.
+    pub cpu_percent: Option<f64>,
+    /// The memory in use, in bytes, without the page cache the kernel may drop.
+    pub memory: Option<u64>,
+    /// The memory the container may use, in bytes: its limit, or the engine's whole memory.
+    pub memory_limit: Option<u64>,
+    /// The processes and threads that run.
+    pub pids: Option<u64>,
+    /// The bytes received and sent on every network of the container.
+    pub net_rx: Option<u64>,
+    pub net_tx: Option<u64>,
+    /// The bytes read from and written to block devices.
+    pub block_read: Option<u64>,
+    pub block_write: Option<u64>,
 }
 
 /// What Brood knows of a running container.

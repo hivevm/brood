@@ -22,6 +22,7 @@
     </form>
     <ul id="workspaces" aria-label="Workspaces"></ul>
     <p id="empty" hidden>No Workspace yet.</p>
+    <p id="brood-usage" class="usage" title="What brood serve and the brood daemon use on this host"></p>
   </aside>
   <main>
     <div id="placeholder">Select a running Workspace.</div>
@@ -31,6 +32,7 @@
           <strong id="title"></strong>
           <span id="status"></span>
           <button type="button" id="remove-workspace" title="Remove the container; its source stays">Remove</button>
+          <div id="usage" class="usage" aria-live="off"></div>
         </div>
         <nav role="tablist">
           <button type="button" role="tab" data-tab="terminal" aria-selected="true">Terminal</button>

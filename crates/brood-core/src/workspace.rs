@@ -178,6 +178,34 @@ impl<'a> LoginVariables<'a> {
     }
 }
 
+/// Each way the engine offers less than the `hostRequirements` of `definition`, as a sentence. An
+/// engine that does not say what it offers is not checked.
+async fn host_shortfalls<B: Backend>(backend: &B, definition: &Definition) -> Vec<String> {
+    let wanted = &definition.host_requirements;
+    if wanted.cpus.is_none() && wanted.memory.is_none() {
+        return Vec::new();
+    }
+    let Ok(has) = backend.capacity().await else {
+        return Vec::new();
+    };
+    let gib = |bytes: u64| bytes as f64 / f64::from(1u32 << 30);
+    let mut shortfalls = Vec::new();
+    if let Some(cpus) = wanted.cpus.filter(|c| has.cpus > 0 && *c > has.cpus) {
+        shortfalls.push(format!(
+            "hostRequirements asks for {cpus} CPUs, and the engine offers {}",
+            has.cpus
+        ));
+    }
+    if let Some(memory) = wanted.memory.filter(|m| has.memory > 0 && *m > has.memory) {
+        shortfalls.push(format!(
+            "hostRequirements asks for {:.1} GiB of memory, and the engine offers {:.1} GiB",
+            gib(memory),
+            gib(has.memory)
+        ));
+    }
+    shortfalls
+}
+
 /// The logins a Workspace of `definition` gets: the host's where `share` holds, otherwise none.
 fn logins(
     definition: &Definition,
@@ -222,6 +250,9 @@ pub enum Phase {
     /// The Workspace shares the host's network, by `--network host`
     /// (API-run-args-from-named-list §4).
     HostNetwork,
+    /// The engine offers less than `hostRequirements` asks, as a sentence; the Workspace starts all
+    /// the same (API-resource-limits-and-host-requirements §4).
+    HostRequirements(String),
     /// A new container of a Git URL's source gets none of the host's logins
     /// (SEC-logins-shared-with-local-sources §4).
     LoginsWithheld,
@@ -249,6 +280,7 @@ impl Phase {
             Self::InstallingFeature(_) => "installing-feature",
             Self::NotApplied(_) => "not-applied",
             Self::HostNetwork => "host-network",
+            Self::HostRequirements(_) => "host-requirements",
             Self::LoginsWithheld => "logins-withheld",
             Self::RunningCommand(_) => "running-command",
             Self::Output(_) => "output",
@@ -267,6 +299,7 @@ impl Phase {
             | Self::FetchingFeature(what)
             | Self::InstallingFeature(what)
             | Self::NotApplied(what)
+            | Self::HostRequirements(what)
             | Self::RunningCommand(what)
             | Self::Output(what) => Some(what),
             Self::HostNetwork => Some(
@@ -572,6 +605,11 @@ pub async fn up_with<B: Backend>(
     }
     if plan.definition.run_args.host_network {
         progress(Phase::HostNetwork);
+    }
+    if !matches!(decision.step, Step::Running(_)) {
+        for shortfall in host_shortfalls(backend, &plan.definition).await {
+            progress(Phase::HostRequirements(shortfall));
+        }
     }
     if plan.logins.withheld && matches!(decision.step, Step::Create) {
         progress(Phase::LoginsWithheld);
@@ -1450,16 +1488,23 @@ mod tests {
 
     #[tokio::test]
     async fn up_starts_with_shutdown_action_and_host_requirements_and_names_both() {
+        //! Verifies: API-resource-limits-and-host-requirements
         let source = folder(
             "not-acted-on",
             "alpha",
             r#"{ "image": "debian", "shutdownAction": "stopContainer",
-                 "hostRequirements": { "memory": "8gb" } }"#,
+                 "hostRequirements": { "cpus": 8, "memory": "8gb", "storage": "1tb" } }"#,
         );
-        let backend = FakeBackend::default();
+        let backend = FakeBackend {
+            capacity: crate::Capacity {
+                cpus: 4,
+                memory: 16 << 30,
+            },
+            ..Default::default()
+        };
         let notes = std::sync::Mutex::new(Vec::new());
         let progress = |p: Phase| {
-            if let Phase::NotApplied(text) = p {
+            if let Phase::NotApplied(text) | Phase::HostRequirements(text) = p {
                 notes.lock().unwrap().push(text);
             }
         };
@@ -1468,9 +1513,17 @@ mod tests {
             .unwrap();
         assert_eq!(up.outcome, Outcome::Created);
         let notes = notes.lock().unwrap();
-        assert_eq!(notes.len(), 2, "{notes:?}");
+        // The storage is named as not acted on; the CPUs fall short and the memory does not.
+        assert_eq!(notes.len(), 3, "{notes:?}");
         assert!(notes[0].starts_with("shutdownAction"), "{notes:?}");
-        assert!(notes[1].starts_with("hostRequirements"), "{notes:?}");
+        assert!(
+            notes[1].starts_with("hostRequirements.storage"),
+            "{notes:?}"
+        );
+        assert_eq!(
+            notes[2],
+            "hostRequirements asks for 8 CPUs, and the engine offers 4"
+        );
     }
 
     #[test]

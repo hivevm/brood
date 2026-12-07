@@ -139,6 +139,21 @@ impl Backend for Fake {
     async fn rootless(&self) -> Result<bool, CoreError> {
         Ok(false)
     }
+    async fn capacity(&self) -> Result<brood_core::Capacity, CoreError> {
+        Ok(brood_core::Capacity {
+            cpus: 4,
+            memory: 8 << 30,
+        })
+    }
+    async fn usage(&self, _: &str) -> Result<brood_core::Usage, CoreError> {
+        Ok(brood_core::Usage {
+            cpu_percent: Some(12.5),
+            memory: Some(256 << 20),
+            memory_limit: Some(8 << 30),
+            pids: Some(9),
+            ..Default::default()
+        })
+    }
     async fn keep_id(&self) -> Result<bool, CoreError> {
         Ok(false)
     }
@@ -675,6 +690,35 @@ async fn every_response_refuses_framing_and_referrers_and_a_refusal_is_json() {
         assert!(lower.contains("x-frame-options: deny"), "{head}");
         assert!(lower.contains("referrer-policy: no-referrer"), "{head}");
     }
+}
+
+// Verifies: API-workspace-usage
+#[tokio::test(flavor = "multi_thread")]
+async fn the_usage_of_each_running_workspace_and_the_peaks_of_one_are_answered() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let auth = [("Authorization", served.bearer())];
+    let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (status, _, body) = served.get("/api/v1/usage", &auth).await;
+    assert_eq!(status, 200);
+    let all: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    // Only the running Workspace is counted.
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    assert_eq!(all[0]["name"], "alpha");
+    assert_eq!(all[0]["cpuPercent"], 12.5);
+    assert_eq!(all[0]["memory"], 256 << 20);
+    assert!(all[0].get("memoryPeak").is_none(), "{all}");
+
+    let (status, _, body) = served.get("/api/v1/workspaces/alpha/usage", &auth).await;
+    assert_eq!(status, 200);
+    let one: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(one["name"], "alpha");
+    assert_eq!(one["pids"], 9);
+    // The peaks are read in the container's cgroup, here the test's own; each key is there.
+    for key in ["memoryPeak", "pidsPeak", "cpuSeconds", "cpuLimit", "server"] {
+        assert!(one.get(key).is_some(), "{key} missing: {one}");
+    }
+    let (status, _, _) = served.get("/api/v1/workspaces/beta/usage", &auth).await;
+    assert_eq!(status, 409);
 }
 
 #[tokio::test(flavor = "multi_thread")]

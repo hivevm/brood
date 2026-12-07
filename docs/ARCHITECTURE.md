@@ -106,14 +106,17 @@ The seven crates and the edges allowed between them are
   it. It knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
-  Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API
-  alone ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints
-  are in [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the
-  API's start and for `brood up` alike: it places the server, installs Claude Code, and runs the
-  lifecycle commands through a `Connection`
-  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)). Its `Holder` holds the
-  forwards of every running Workspace, for `brood daemon` and for a `brood serve` without one,
-  and its `found_rule` decides which found port a holder serves.
+  Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API alone
+  ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints are in
+  [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the API's start
+  and for `brood up` alike: it places the server, installs Claude Code, and runs the lifecycle
+  commands through a `Connection`
+  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)). Its module `usage` reads
+  what a Workspace uses, for `brood stats` and the API alike: the engine's count through the
+  Backend, and its peaks and the Brood Server's own share through a `Connection`, from the
+  container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its `Holder`
+  holds the forwards of every running Workspace, for `brood daemon` and for a `brood serve` without
+  one, and its `found_rule` decides which found port a holder serves.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
@@ -280,6 +283,9 @@ The files and processes services ride the same tunnel (G-7):
    the Definition's own that reaches a login, or a `${localEnv:...}` of a login's variable, ends
    it. For every source, a mount that reaches the engine's socket ends it, in the module `socket`
    ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
+   Before it creates or starts a container, it compares `hostRequirements` with the CPUs and
+   memory the engine offers, and names a shortfall in a phase
+   ([API-resource-limits-and-host-requirements](adr/API-resource-limits-and-host-requirements.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with

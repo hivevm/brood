@@ -129,6 +129,12 @@ enum Command {
         #[arg(last = true)]
         args: Vec<String>,
     },
+    /// Show what the running Workspaces use now, as the engine counts it: CPU, memory, and
+    /// processes. Given a container, show it alone, with the peaks since it started and its limits.
+    Stats {
+        /// The name or id of a running container; every running Workspace where none is given.
+        container: Option<String>,
+    },
     /// List the Sessions in the container: the terminals and processes that run on there,
     /// attached or not.
     Sessions {
@@ -230,6 +236,7 @@ async fn main() -> ExitCode {
             std::process::exit(status);
         }
         Command::Sessions { container } => sessions(container.as_deref()).await,
+        Command::Stats { container } => stats(container.as_deref()).await,
         Command::Attach {
             id,
             watch,
@@ -431,7 +438,7 @@ async fn serve(port: u16) -> Done {
     let token = brood_api::new_token()?;
     println!("brood serve: open {}", brood_api::url(&listener, &token)?);
     println!("brood serve: the token is new at each start; stop with Ctrl-C");
-    let settings = brood_api::Settings::new(server_dir()?, token);
+    let mut settings = brood_api::Settings::new(server_dir()?, token);
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
     // (API-forwards-held-by-daemon §9, §11).
@@ -441,6 +448,13 @@ async fn serve(port: u16) -> Done {
         eprintln!("brood serve: no brood daemon runs, so no port is forwarded");
     }
     let dir = daemon::dir().ok();
+    settings.daemon_pid = std::sync::Arc::new({
+        let dir = dir.clone();
+        move || {
+            let dir = dir.clone();
+            Box::pin(async move { daemon::status(&dir?).await.map(|s| s.pid) })
+        }
+    });
     let source: brood_api::ForwardSource = Box::new(move || {
         let dir = dir.clone();
         Box::pin(async move { daemon::status(&dir?).await.map(|s| s.forwards) })
@@ -882,6 +896,109 @@ async fn terminal(
 }
 
 /// Prints the Sessions of the container given, or of the current Workspace's.
+/// `brood stats`: every running Workspace's use in a table, or one container's in full, with the
+/// peaks its Brood Server reads (API-workspace-usage §4).
+async fn stats(given: Option<&str>) -> Done {
+    let backend = DockerBackend::connect()?;
+    let Some(given) = given else {
+        println!("  NAME                  CPU    MEMORY            PIDS");
+        for (w, counted) in brood_api::usage::of_all(&backend).await? {
+            match counted {
+                Ok(u) => println!(
+                    "  {:<20}  {:>5}  {:<16}  {:>4}",
+                    w.name,
+                    percent(u.cpu_percent),
+                    format!("{} / {}", bytes(u.memory), bytes(u.memory_limit)),
+                    u.pids.map_or("-".into(), |p| p.to_string()),
+                ),
+                Err(e) => println!("  {:<20}  {e}", w.name),
+            }
+        }
+        // Brood's own process on the host that runs on: the daemon, where one runs.
+        let daemon = match daemon::dir() {
+            Ok(dir) => daemon::status(&dir).await.map(|s| s.pid),
+            Err(_) => None,
+        };
+        match daemon.and_then(brood_api::usage::process) {
+            Some(p) => println!(
+                "brood daemon (pid {}): {} memory, peak {}, {} cpu time",
+                p.pid,
+                bytes(p.memory),
+                bytes(p.memory_peak),
+                p.cpu_seconds.map_or("-".into(), |s| format!("{s:.1} s"))
+            ),
+            None => println!("brood daemon: none runs"),
+        }
+        return Ok(());
+    };
+    let (container, mut connection) = session::connect(Some(given)).await?;
+    let u = backend.usage(&container).await?;
+    let peaks = brood_api::usage::peaks(&mut connection).await;
+    let count = |n: Option<u64>| n.map_or("-".into(), |n| n.to_string());
+    println!("cpu:       {}", percent(u.cpu_percent));
+    println!(
+        "cpus:      {}",
+        peaks
+            .cpu_limit
+            .map_or("no limit".into(), |c| format!("{c:.2} at most"))
+    );
+    println!(
+        "cpu time:  {}",
+        peaks
+            .cpu_seconds
+            .map_or("-".into(), |s| format!("{s:.1} s"))
+    );
+    println!(
+        "memory:    {} of {}",
+        bytes(u.memory),
+        bytes(u.memory_limit)
+    );
+    println!("peak:      {}", bytes(peaks.memory));
+    println!("pids:      {} (peak {})", count(u.pids), count(peaks.pids));
+    println!("net:       {} in, {} out", bytes(u.net_rx), bytes(u.net_tx));
+    println!(
+        "block:     {} read, {} written",
+        bytes(u.block_read),
+        bytes(u.block_write)
+    );
+    if let Some(server) = &peaks.server {
+        println!(
+            "server:    brood-server (pid {}): {} memory, peak {}, {} cpu time",
+            server.pid,
+            bytes(server.memory),
+            bytes(server.memory_peak),
+            server
+                .cpu_seconds
+                .map_or("-".into(), |s| format!("{s:.1} s"))
+        );
+    }
+    Ok(())
+}
+
+/// A share of CPU as `docker stats` shows it, or `-` where none was counted.
+fn percent(share: Option<f64>) -> String {
+    share.map_or("-".into(), |p| format!("{p:.1}%"))
+}
+
+/// A number of bytes in binary units, or `-` where none was counted.
+fn bytes(count: Option<u64>) -> String {
+    let Some(count) = count else {
+        return "-".into();
+    };
+    let units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = count as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < units.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{count} B")
+    } else {
+        format!("{value:.1} {}", units[unit])
+    }
+}
+
 async fn sessions(given: Option<&str>) -> Done {
     let (_, mut connection) = session::connect(given).await?;
     let now = std::time::SystemTime::now()

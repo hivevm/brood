@@ -220,6 +220,7 @@ dependencies = [
  "brood-core",
  "brood-server",
  "futures-util",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",

@@ -13,10 +13,11 @@ follow the handbook without reading them.
 - [5. Git URLs and the host's logins](#5-git-urls-and-the-hosts-logins)
 - [6. What Brood reads of devcontainer.json](#6-what-brood-reads-of-devcontainerjson)
 - [7. Forwarded ports](#7-forwarded-ports)
-- [8. The web UI and the local API](#8-the-web-ui-and-the-local-api)
-- [9. When `brood up` refuses](#9-when-brood-up-refuses)
-- [10. Upgrading](#10-upgrading)
-- [11. Commands at a glance](#11-commands-at-a-glance)
+- [8. What a Workspace uses](#8-what-a-workspace-uses)
+- [9. The web UI and the local API](#9-the-web-ui-and-the-local-api)
+- [10. When `brood up` refuses](#10-when-brood-up-refuses)
+- [11. Upgrading](#11-upgrading)
+- [12. Commands at a glance](#12-commands-at-a-glance)
 
 ## 1. What Brood does
 
@@ -315,8 +316,9 @@ definition with any other property by name, before it calls the engine
 | `onCreateCommand`, `postCreateCommand` | run once in a new container, as the Workspace's user |
 | `postStartCommand` | runs at each start |
 | `forwardPorts`, `portsAttributes`, `otherPortsAttributes` | ports forwarded to the host, see [chapter 7](#7-forwarded-ports) |
-| `runArgs` | five flags of `docker run`, see below |
-| `shutdownAction`, `hostRequirements` | accepted, named as not acted on |
+| `runArgs` | eight flags of `docker run`, see below |
+| `hostRequirements` | `cpus` and `memory` checked against the engine; `storage` and `gpu` named as not acted on |
+| `shutdownAction` | accepted, named as not acted on |
 | `$schema`, `customizations` | ignored, as settings for other tools |
 
 Variables: `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`,
@@ -334,15 +336,24 @@ tagged `brood-build:<hash>` of its inputs, and a later `brood up` with the same 
 nothing
 ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
 
-**`runArgs`.** Five flags, as `--flag=value` or as two elements; any other is refused by name
-([API-run-args-from-named-list](adr/API-run-args-from-named-list.md)):
+**`runArgs`.** Eight flags, as `--flag=value` or as two elements; any other is refused by name
+([API-run-args-from-named-list](adr/API-run-args-from-named-list.md),
+[API-resource-limits-and-host-requirements](adr/API-resource-limits-and-host-requirements.md)):
 
 - `--add-host <name>:<address>`, the address an IP address or `host-gateway`;
 - `--network host`, which `brood up` names in the phase `host-network`;
 - `--pids-limit <n>`;
 - `--hostname <name>`;
 - `--tmpfs <path>[:mode=<octal>,size=<size>]`, `noexec`, `nosuid`, and `nodev` as with
-  `docker run`. A tmpfs in `mounts` takes `tmpfs-mode` and `tmpfs-size`.
+  `docker run`. A tmpfs in `mounts` takes `tmpfs-mode` and `tmpfs-size`;
+- `--memory <size>`, such as `4g`;
+- `--memory-swap <size>`, memory and swap together, or `-1` for no limit of swap; it needs
+  `--memory`;
+- `--cpus <n>`, such as `1.5`.
+
+**`hostRequirements`.** `brood up` compares `cpus` and `memory`, such as `"8gb"`, with what the
+engine offers, its virtual machine's on macOS. Where it offers less, the phase `host-requirements`
+names it, and the Workspace starts all the same. `storage` and `gpu` are named as not acted on.
 
 **Features.** `features` names Features such as `ghcr.io/devcontainers/features/github-cli:1`
 with their options. Brood installs them and their dependencies in order into an image derived
@@ -378,7 +389,38 @@ Ctrl-C on `brood forward` leaves them held. Its socket lies in `$XDG_RUNTIME_DIR
 `brood serve` say so
 ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)).
 
-## 8. The web UI and the local API
+## 8. What a Workspace uses
+
+```console
+$ brood stats
+  NAME                  CPU    MEMORY            PIDS
+  hello                 12.5%  256.0 MiB / 7.6 GiB    9
+brood daemon (pid 4690): 12.0 MiB memory, peak 14.0 MiB, 0.8 s cpu time
+$ brood stats 3f2a9c81d0e4
+cpu:       12.5%
+cpus:      1.50 at most
+cpu time:  312.4 s
+memory:    256.0 MiB of 4.0 GiB
+peak:      1.2 GiB
+pids:      9 (peak 40)
+net:       1.0 KiB in, 2.0 KiB out
+block:     0 B read, 4.0 KiB written
+server:    brood-server (pid 214): 8.0 MiB memory, peak 12.0 MiB, 0.4 s cpu time
+```
+
+`brood stats` shows what each running Workspace uses now, as the engine counts it: CPU, 100% for
+each CPU kept busy, memory without the page cache, and processes. Its last line is the brood
+daemon's own use on the host. `brood stats <container>` shows one Workspace in full. That adds
+the peaks since its container started and its limit of CPUs, which the Brood Server reads in the
+container's cgroup. It also adds the Brood Server's own share. A peak stays `-` under cgroup v1
+or a kernel older than 5.19. Each count waits about a second, while the engine samples twice. The
+web UI shows the same, and `brood serve`'s own use beside the daemon's
+([API-workspace-usage](adr/API-workspace-usage.md)).
+
+To bound a Workspace, give it limits in `runArgs`: `--memory`, `--memory-swap`, and `--cpus`, as
+[chapter 6](#6-what-brood-reads-of-devcontainerjson) lists them. Use the peaks to size them.
+
+## 9. The web UI and the local API
 
 ```console
 $ brood serve
@@ -395,7 +437,7 @@ its host command; use `brood up` with the options for those.
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.
 
-## 9. When `brood up` refuses
+## 10. When `brood up` refuses
 
 `brood up` checks a definition before it calls the engine, and every command names the cause of
 a refusal or a failure.
@@ -405,7 +447,7 @@ a refusal or a failure.
 | `uses properties brood does not interpret yet` | a property outside [chapter 6](#6-what-brood-reads-of-devcontainerjson) | remove it, or start the container another way |
 | `the variable … is not interpreted by brood` | a variable outside chapter 6 | write the value out |
 | `the key '…' is not interpreted by brood` | a key of `build` other than its four | remove it |
-| `the run argument '…' is not interpreted by brood` | a flag of `runArgs` outside the five | remove it |
+| `the run argument '…' is not interpreted by brood` | a flag of `runArgs` outside the eight | remove it |
 | `a Workspace named '<name>' already exists` | another source has that name | rename the folder, or `brood rm` the other |
 | `is no Workspace name` | the folder's or repository's name breaks the rule of chapter 3 | rename the folder |
 | `--share-logins` | a Git URL reaches a login | read the definition, then add the option, or change the definition |
@@ -413,7 +455,7 @@ a refusal or a failure.
 | `container engine's socket` | a mount reaches the engine | remove the mount; no Workspace may reach the engine |
 | `the container engine failed` | the engine is not reached, or refused a call | check `DOCKER_HOST`, see [chapter 2](#ready-the-engine) |
 | `no Brood Server binary` | `brood-server/` is not beside `brood` | keep the release folder whole, or set `BROOD_SERVER_DIR` |
-| `protocol version mismatch` | a Workspace runs the Brood Server of another version | `brood restart-server`, see [chapter 10](#10-upgrading) |
+| `protocol version mismatch` | a Workspace runs the Brood Server of another version | `brood restart-server`, see [chapter 11](#11-upgrading) |
 
 Other troubles:
 
@@ -425,7 +467,7 @@ Other troubles:
 - **Claude Code is not installed.** The image lacks `bash`, or `curl` and `wget`; `brood up`
   named it. Add them to the image, or a Feature that brings them.
 
-## 10. Upgrading
+## 11. Upgrading
 
 1. Download and check the new release, and replace the unpacked folder as in
    [chapter 2](#download-and-check-a-release). Keep `brood` and `brood-server/` of one release
@@ -452,7 +494,7 @@ Other troubles:
 
 Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say what changed.
 
-## 11. Commands at a glance
+## 12. Commands at a glance
 
 `brood --help` and `brood <command> --help` print the full text.
 
@@ -475,3 +517,4 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood daemon status` | list the forwards the daemon holds |
 | `brood daemon stop` | end the daemon and its forwards |
 | `brood serve` | serve the web UI and the local API; `--port` |
+| `brood stats [<container>]` | what the running Workspaces use; one in full with its peaks |

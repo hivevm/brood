@@ -473,19 +473,35 @@ fn the_run_args_reach_the_container() {
         &name,
         r#"{ "image": "debian:bookworm-slim", "runArgs": [
             "--add-host=host.docker.internal:host-gateway", "--hostname", "hivevm-test",
-            "--pids-limit=4096", "--tmpfs", "/scratch:mode=1777" ] }"#,
+            "--pids-limit=4096", "--tmpfs", "/scratch:mode=1777",
+            "--memory=256m", "--memory-swap=512m", "--cpus=0.5" ] }"#,
     );
     let (ok, _, stderr) = scratch.up(&folder);
     assert!(ok, "brood up with run arguments failed: {stderr}");
     let (ok, _, stderr) = scratch.brood(&["use", &name]);
     assert!(ok, "brood use failed: {stderr}");
+    // The limits read in the container's own cgroup (API-resource-limits-and-host-requirements).
+    // Verifies: API-resource-limits-and-host-requirements
     let shown = scratch.shell(
         "echo \"[$(hostname)] [$(stat -c %a /scratch)] \
-         [$(grep -c host.docker.internal /etc/hosts)]\"; exit\n",
+         [$(grep -c host.docker.internal /etc/hosts)] \
+         [$(cat /sys/fs/cgroup/memory.max)] [$(cat /sys/fs/cgroup/cpu.max)]\"; exit\n",
     );
     assert!(shown.contains("[hivevm-test]"), "{shown}");
     assert!(shown.contains("[1777]"), "{shown}");
     assert!(shown.contains("[1]"), "{shown}");
+    assert!(shown.contains("[268435456]"), "{shown}");
+    assert!(shown.contains("[50000 100000]"), "{shown}");
+
+    // brood stats reads the Workspace's use, its peaks, and its limit of CPUs.
+    // Verifies: API-workspace-usage
+    let (ok, stdout, stderr) = scratch.brood(&["stats", &name]);
+    assert!(ok, "brood stats failed: {stderr}");
+    assert!(stdout.contains("cpus:      0.50 at most"), "{stdout}");
+    assert!(stdout.contains("of 256.0 MiB"), "{stdout}");
+    let (ok, stdout, stderr) = scratch.brood(&["stats"]);
+    assert!(ok, "brood stats of all failed: {stderr}");
+    assert!(stdout.contains(&name), "{stdout}");
 }
 
 #[test]

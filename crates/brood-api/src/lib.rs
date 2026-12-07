@@ -6,6 +6,7 @@
 //! it, or from a foreign `Origin`, is refused with 401 before anything else happens.
 
 pub mod after_start;
+pub mod usage;
 
 mod lifecycle;
 
@@ -87,7 +88,13 @@ pub struct Settings {
     pub claude: String,
     /// The user that owns a clone into a host folder, as `uid:gid`.
     pub host_user: String,
+    /// The process id of the brood daemon that runs, where one does (API-workspace-usage §5).
+    pub daemon_pid: DaemonPid,
 }
+
+/// Asks for the process id of the brood daemon that runs; `None` where none answers.
+pub type DaemonPid =
+    Arc<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Option<u32>> + Send>> + Send + Sync>;
 
 impl Settings {
     /// The settings of a server that reads the process's own environment.
@@ -98,6 +105,7 @@ impl Settings {
             env: Arc::new(|name| std::env::var(name).ok()),
             claude: "claude".into(),
             host_user: brood_core::git::host_user(),
+            daemon_pid: Arc::new(|| Box::pin(async { None })),
         }
     }
 }
@@ -115,6 +123,7 @@ struct Shared<B> {
     env: Env,
     claude: String,
     host_user: String,
+    daemon_pid: DaemonPid,
     /// The origins a browser sends from the server's own pages.
     origins: [String; 2],
     /// The `Host` headers a request to this server sends; a rebound name sends another.
@@ -192,6 +201,7 @@ fn router_with<B: Backend + 'static>(
         env: settings.env,
         claude: settings.claude,
         host_user: settings.host_user,
+        daemon_pid: settings.daemon_pid,
         origins: [
             format!("http://127.0.0.1:{port}"),
             format!("http://localhost:{port}"),
@@ -214,7 +224,10 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/start", get(start::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))
-        .route("/api/v1/workspaces/{name}/file", get(read_file::<B>));
+        .route("/api/v1/workspaces/{name}/file", get(read_file::<B>))
+        .route("/api/v1/usage", get(usage_of_all::<B>))
+        .route("/api/v1/usage/brood", get(usage_of_brood::<B>))
+        .route("/api/v1/workspaces/{name}/usage", get(usage_of_one::<B>));
     for (path, kind, body) in FILES {
         app = app.route(path, get(move || async move { file(kind, body) }));
     }
@@ -611,6 +624,62 @@ async fn list<B: Backend>(State(shared): State<Arc<Shared<B>>>) -> Response {
         Ok(list) => axum::Json(list).into_response(),
         Err(e) => error(StatusCode::BAD_GATEWAY, e),
     }
+}
+
+/// `GET /api/v1/usage`: what each running Workspace uses now, by name, as the engine counts it; a
+/// Workspace whose count failed carries its error (API-workspace-usage §3).
+async fn usage_of_all<B: Backend>(State(shared): State<Arc<Shared<B>>>) -> Response {
+    match usage::of_all(&shared.backend).await {
+        Ok(all) => axum::Json(
+            all.into_iter()
+                .map(|(w, counted)| {
+                    let mut value = match &counted {
+                        Ok(u) => usage::json(u, None),
+                        Err(e) => serde_json::json!({ "error": e.to_string() }),
+                    };
+                    value["name"] = w.name.into();
+                    value
+                })
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
+        Err(e) => error(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+/// `GET /api/v1/usage/brood`: what Brood's own processes on the host use: this `brood serve`, and
+/// the brood daemon where one runs (API-workspace-usage §5).
+async fn usage_of_brood<B: Backend>(State(shared): State<Arc<Shared<B>>>) -> Response {
+    let daemon = (shared.daemon_pid)().await.and_then(usage::process);
+    axum::Json(serde_json::json!({
+        "serve": usage::process(std::process::id()).map(|p| usage::process_json(&p)),
+        "daemon": daemon.map(|p| usage::process_json(&p)),
+    }))
+    .into_response()
+}
+
+/// `GET /api/v1/workspaces/{name}/usage`: what the running Workspace `name` uses now, with the
+/// peaks and the limit of CPUs its Brood Server reads (API-workspace-usage §2, §3).
+async fn usage_of_one<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+) -> Response {
+    let (mut connection, _) = match connection(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    let container = match running(&shared, &name).await {
+        Ok(container) => container,
+        Err(refused) => return refused.into_response(),
+    };
+    let counted = match shared.backend.usage(&container).await {
+        Ok(counted) => counted,
+        Err(e) => return error(StatusCode::BAD_GATEWAY, e),
+    };
+    let peaks = usage::peaks(&mut connection).await;
+    let mut value = usage::json(&counted, Some(&peaks));
+    value["name"] = name.into();
+    axum::Json(value).into_response()
 }
 
 /// `GET /api/v1/events`: a WebSocket that sends every Workspace first, and again each time their

@@ -153,6 +153,53 @@ writes no file.
 | `404` | No file lies there. |
 | `413` | The file is larger than 1 MiB. |
 
+### `GET /api/v1/usage`
+
+What each running Workspace uses now, as the engine counts it
+([API-workspace-usage](adr/API-workspace-usage.md)). The engine samples twice, about a second
+apart, so the answer takes that long. The answer, by Workspace:
+
+```json
+[
+  { "name": "alpha", "cpuPercent": 12.5, "memory": 268435456, "memoryLimit": 8589934592,
+    "pids": 9, "netRx": 1024, "netTx": 2048, "blockRead": 0, "blockWrite": 4096 }
+]
+```
+
+`cpuPercent` counts 100 for each CPU kept busy. `memory` leaves out the page cache the kernel may
+drop. `memoryLimit` is the container's limit, or the engine's whole memory. A value the engine
+does not report is `null`. A Workspace whose count failed carries `error` in place of the values.
+
+### `GET /api/v1/workspaces/{name}/usage`
+
+What the running Workspace uses now, as `GET /api/v1/usage` answers it, and what its Brood Server
+reads in the container's cgroup:
+
+```json
+{ "name": "alpha", "cpuPercent": 12.5, "memory": 268435456, "memoryLimit": 8589934592,
+  "pids": 9, "netRx": 1024, "netTx": 2048, "blockRead": 0, "blockWrite": 4096,
+  "memoryPeak": 1073741824, "pidsPeak": 40, "cpuSeconds": 312.4, "cpuLimit": 1.5,
+  "server": { "pid": 214, "memory": 8388608, "memoryPeak": 12582912, "cpuSeconds": 0.4 } }
+```
+
+`memoryPeak` and `pidsPeak` are the most at once since the container started; `cpuSeconds` the
+CPU time it used; `cpuLimit` the CPUs `--cpus` allows it, `null` without a limit. `server` is
+what the Brood Server itself uses of it, read from `/proc` in the container. Each is `null`
+where the kernel does not offer it, under cgroup v1 or an older kernel. It refuses as the
+terminal does: `404`, `409`, or `502`.
+
+### `GET /api/v1/usage/brood`
+
+What Brood's own processes on the host use: this `brood serve`, and the brood daemon where one
+runs. Each reads from `/proc`:
+
+```json
+{ "serve": { "pid": 4711, "memory": 31457280, "memoryPeak": 41943040, "cpuSeconds": 2.5 },
+  "daemon": { "pid": 4690, "memory": 12582912, "memoryPeak": 14680064, "cpuSeconds": 0.8 } }
+```
+
+`daemon` is `null` where none runs.
+
 ## Streams
 
 The streams are WebSockets on the same port, with the same token.
@@ -207,6 +254,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"fetching-feature","detail":"<reference>"}` | Resolving a Feature's digest, and fetching it where Brood lacks it. |
 | `{"phase":"installing-feature","detail":"<repository>@<digest>, …"}` | Installing the Features, in their order, into the derived image, which the engine lacked. |
 | `{"phase":"host-network","detail":"<sentence>"}` | The Workspace shares the host's network, by `--network host` in `runArgs`. |
+| `{"phase":"host-requirements","detail":"<sentence>"}` | The engine offers fewer CPUs or less memory than `hostRequirements` asks; the Workspace starts all the same. |
 | `{"phase":"logins-withheld","detail":"<sentence>"}` | A Git URL's new Workspace gets none of the host's logins, since `shareLogins` was not given. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
