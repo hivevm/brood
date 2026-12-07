@@ -208,6 +208,7 @@ impl Backend for DockerBackend {
                 )
                 .filter(|d| !d.is_empty()),
                 group_add: Some(spec.group_add).filter(|g| !g.is_empty()),
+                security_opt: Some(spec.security_opt).filter(|o| !o.is_empty()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -299,6 +300,11 @@ impl Backend for DockerBackend {
             .unwrap_or_default()
             .iter()
             .any(|o| o.contains("rootless")))
+    }
+
+    async fn selinux(&self) -> Result<bool, CoreError> {
+        let info = self.docker.info().await.map_err(engine)?;
+        Ok(selinux_of(&info.security_options.unwrap_or_default()))
     }
 
     async fn capacity(&self) -> Result<crate::Capacity, CoreError> {
@@ -639,6 +645,14 @@ fn is_link(mode: u32, target: &str, path: &str) -> bool {
         || (!target.is_empty() && target.trim_end_matches('/') != path.trim_end_matches('/'))
 }
 
+/// Whether the engine's security options name SELinux, as `name=selinux` with or without options
+/// after a comma; Docker and Podman report it so (SEC-selinux-off-for-host-binds §1).
+fn selinux_of(options: &[String]) -> bool {
+    options
+        .iter()
+        .any(|o| o.split(',').next() == Some("name=selinux"))
+}
+
 fn engine_mount(mount: &Mount) -> EngineMount {
     EngineMount {
         typ: Some(match mount.kind {
@@ -883,7 +897,7 @@ where
 mod tests {
     use super::{
         Mount, MountKind, engine_mount, forward_ports, is_link, metadata, ports_attributes,
-        pull_reference, remote_settings, transient, with_retries,
+        pull_reference, remote_settings, selinux_of, transient, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
@@ -1117,5 +1131,23 @@ mod tests {
             pull_reference("debian@sha256:ab"),
             ("debian@sha256:ab", None)
         );
+    }
+
+    #[test]
+    fn selinux_is_found_by_its_name_among_the_security_options() {
+        // Verifies: SEC-selinux-off-for-host-binds
+        let options = |list: &[&str]| list.iter().map(|o| o.to_string()).collect::<Vec<_>>();
+        assert!(selinux_of(&options(&[
+            "name=seccomp,profile=default",
+            "name=rootless",
+            "name=selinux",
+        ])));
+        assert!(selinux_of(&options(&["name=selinux,level=s0"])));
+        assert!(!selinux_of(&options(&[
+            "name=seccomp,profile=default",
+            "name=rootless",
+        ])));
+        assert!(!selinux_of(&options(&["name=apparmor", "name=selinuxish"])));
+        assert!(!selinux_of(&[]));
     }
 }

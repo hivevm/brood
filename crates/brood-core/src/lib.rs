@@ -100,6 +100,10 @@ pub trait Backend: Send + Sync {
     /// `keep-id`: Podman, rootless (ARC-host-ids-gated-per-engine).
     fn keep_id(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
+    /// Whether the engine confines its containers by SELinux: it reports `name=selinux` among
+    /// its security options (SEC-selinux-off-for-host-binds §1).
+    fn selinux(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
     /// Creates the volume `name` unless the engine has it.
     fn create_volume(&self, name: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
@@ -300,6 +304,23 @@ pub struct ContainerSpec {
     pub devices: Vec<String>,
     /// Groups the container's user joins, by number, or `keep-groups` under rootless Podman.
     pub group_add: Vec<String>,
+    /// The security options of the container, such as `label=disable`
+    /// (SEC-selinux-off-for-host-binds).
+    pub security_opt: Vec<String>,
+}
+
+/// Gives `spec` the security option `label=disable` where one of its mounts binds a host path and
+/// the engine confines its containers by SELinux, and returns whether it did
+/// (SEC-selinux-off-for-host-binds §1).
+pub(crate) async fn label_off_for_host_binds<B: Backend>(
+    backend: &B,
+    spec: &mut ContainerSpec,
+) -> Result<bool, CoreError> {
+    let off = spec.mounts.iter().any(|m| m.kind == MountKind::Bind) && backend.selinux().await?;
+    if off {
+        spec.security_opt.push("label=disable".into());
+    }
+    Ok(off)
 }
 
 /// A tar archive as the engine sends it.

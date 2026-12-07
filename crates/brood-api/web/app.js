@@ -107,6 +107,7 @@ const phaseNames = {
   "host-network": "On the host's network",
   "host-requirements": "Less than hostRequirements asks",
   "logins-withheld": "Without the host's logins",
+  "selinux-off": "Without SELinux separation",
   "running-command": "Running",
   creating: "Creating the container",
   starting: "Starting the container",

@@ -340,7 +340,9 @@ fn same_repository(a: &str, b: &str) -> bool {
 /// A helper container that is created but never started, to read the volume through.
 async fn park<B: Backend>(backend: &B, mount: Mount) -> Result<String, CoreError> {
     backend.pull(HELPER_IMAGE).await?;
-    backend.create(spec(mount, None, vec!["true".into()])).await
+    let mut spec = spec(mount, None, vec!["true".into()]);
+    crate::label_off_for_host_binds(backend, &mut spec).await?;
+    backend.create(spec).await
 }
 
 /// Runs `command` in a helper container with `mount`, as `user`, and removes it once it ended.
@@ -352,7 +354,10 @@ async fn helper<B: Backend>(
     command: Vec<String>,
 ) -> Result<(i64, String), CoreError> {
     backend.pull(HELPER_IMAGE).await?;
-    let container = backend.create(spec(mount, user, command)).await?;
+    let mut spec = spec(mount, user, command);
+    // A clone into a host folder binds it (SEC-selinux-off-for-host-binds §3).
+    crate::label_off_for_host_binds(backend, &mut spec).await?;
+    let container = backend.create(spec).await?;
     let ran = async {
         backend.start(&container).await?;
         let code = backend.wait(&container).await?;
@@ -376,6 +381,7 @@ fn spec(mount: Mount, user: Option<String>, command: Vec<String>) -> ContainerSp
         run_args: Default::default(),
         devices: Vec::new(),
         group_add: Vec::new(),
+        security_opt: Vec::new(),
     }
 }
 

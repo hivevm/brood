@@ -445,6 +445,14 @@ rootful engine or rootless Podman, where neither user is root. Rootless Podman t
 container in the user namespace `keep-id`. Rootless Docker keeps the image's IDs
 ([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)).
 
+Where the engine enforces SELinux, as on Fedora and RHEL, a container reads no host folder
+outside its own label. A Workspace whose container binds a host path then runs with the security
+option `label=disable`. Such a bind is the folder, a bind in `mounts`, the shared logins, or the
+display. `brood up` names it in the phase `selinux-off`. SELinux then does not separate that
+container from the host; its namespaces, capabilities, and seccomp still do. Brood relabels no
+host folder, and a Workspace without host binds keeps SELinux
+([SEC-selinux-off-for-host-binds](adr/SEC-selinux-off-for-host-binds.md)).
+
 ## 7. Forwarded ports
 
 `brood forward [<name>]` shows a Workspace's ports, served on the host's `127.0.0.1` at the
@@ -602,6 +610,10 @@ Other troubles:
 - **The Workspace cannot write its bound folder.** The remote user takes your UID and GID only
   where [chapter 6](#6-what-brood-reads-of-devcontainerjson) says: not under rootless Docker, not
   for a root user, and not where `brood up` named the IDs as kept in the phase `not-applied`.
+- **`Permission denied` on the bound folder, on a host with SELinux.** A container created
+  before Brood disabled the label keeps SELinux's separation; `brood rm` it and `brood up` it
+  again. `brood up` names the phase `selinux-off` for the new one
+  ([chapter 6](#6-what-brood-reads-of-devcontainerjson)).
 - **Claude Code is not installed.** The image lacks `bash`, or `curl` and `wget`; `brood up`
   named it. Add them to the image, or a Feature that brings them.
 

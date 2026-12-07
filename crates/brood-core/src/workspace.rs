@@ -306,6 +306,9 @@ pub enum Phase {
     RunningCommand(String),
     /// Output of a lifecycle command, as it comes.
     Output(String),
+    /// The container binds a host path under an engine that confines by SELinux, and runs with
+    /// `label=disable` (SEC-selinux-off-for-host-binds §4).
+    SelinuxOff,
     /// Creating the container.
     Creating,
     /// Starting the container.
@@ -328,6 +331,7 @@ impl Phase {
             Self::HostNetwork => "host-network",
             Self::HostRequirements(_) => "host-requirements",
             Self::LoginsWithheld => "logins-withheld",
+            Self::SelinuxOff => "selinux-off",
             Self::RunningCommand(_) => "running-command",
             Self::Output(_) => "output",
             Self::Creating => "creating",
@@ -354,6 +358,10 @@ impl Phase {
             Self::LoginsWithheld => Some(
                 "the Workspace of a Git URL gets none of the host's logins of Claude Code and gh; \
                  --share-logins shares them",
+            ),
+            Self::SelinuxOff => Some(
+                "the Workspace binds a host path, and SELinux does not separate its container from \
+                 the host: it runs with label=disable",
             ),
             _ => None,
         }
@@ -710,6 +718,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
         run_args: d.run_args.clone(),
         devices: Vec::new(),
         group_add: Vec::new(),
+        security_opt: Vec::new(),
     }
 }
 
@@ -910,6 +919,11 @@ pub async fn up_with<B: Backend>(
             }
             for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
                 progress(Phase::NotApplied(line));
+            }
+            // Every bind is known here: the folder, `mounts`, the logins, and the display
+            // (SEC-selinux-off-for-host-binds §2).
+            if crate::label_off_for_host_binds(backend, &mut container_spec).await? {
+                progress(Phase::SelinuxOff);
             }
             let container = backend.create(container_spec).await?;
             progress(Phase::Starting);
@@ -3111,5 +3125,93 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("--into clones a Git URL"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_host_bind_under_selinux_disables_the_label_and_names_it() {
+        // Verifies: SEC-selinux-off-for-host-binds
+        let source = folder("selinux-bind", "alpha", IMAGE);
+        let backend = FakeBackend {
+            selinux: true,
+            ..Default::default()
+        };
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+        up_with(&backend, plan(&source, &no_env).unwrap(), &progress)
+            .await
+            .unwrap();
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(created.security_opt, ["label=disable"]);
+        assert!(
+            phases.lock().unwrap().contains(&"selinux-off"),
+            "{phases:?}"
+        );
+        assert!(Phase::SelinuxOff.detail().unwrap().contains("SELinux"));
+    }
+
+    #[tokio::test]
+    async fn a_workspace_without_host_binds_keeps_selinux() {
+        // Verifies: SEC-selinux-off-for-host-binds
+        let mut backend = volume_with_definition(false);
+        backend.selinux = true;
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+        start(
+            &backend,
+            URL,
+            None,
+            "1000:1000",
+            &no_env,
+            Request::default(),
+            &progress,
+        )
+        .await
+        .unwrap();
+        let created = backend.created.lock().unwrap().clone();
+        assert!(
+            created.iter().all(|c| c.security_opt.is_empty()),
+            "{created:?}"
+        );
+        assert!(
+            !phases.lock().unwrap().contains(&"selinux-off"),
+            "{phases:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn without_selinux_a_host_bind_keeps_the_engines_label() {
+        // Verifies: SEC-selinux-off-for-host-binds
+        let source = folder("selinux-none", "alpha", IMAGE);
+        let backend = FakeBackend::default();
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+        up_with(&backend, plan(&source, &no_env).unwrap(), &progress)
+            .await
+            .unwrap();
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert!(created.security_opt.is_empty());
+        assert!(
+            !phases.lock().unwrap().contains(&"selinux-off"),
+            "{phases:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_clone_into_a_host_folder_under_selinux_disables_the_helpers_label() {
+        // Verifies: SEC-selinux-off-for-host-binds
+        let root = folder("selinux-into", "unused", IMAGE)
+            .parent()
+            .unwrap()
+            .join("into");
+        let backend = FakeBackend {
+            selinux: true,
+            ..Default::default()
+        };
+        // The fake's helper writes nothing, so the clone has no Definition to read.
+        let error = plan_url(&backend, URL, Some(&root), "1000:1000", &no_env).await;
+        assert!(error.is_err());
+        let helper = backend.created.lock().unwrap()[0].clone();
+        assert_eq!(helper.mounts[0].kind, crate::MountKind::Bind);
+        assert_eq!(helper.security_opt, ["label=disable"]);
     }
 }

@@ -296,6 +296,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"logins-withheld","detail":"<sentence>"}` | A Git URL's new Workspace gets none of the host's logins, since `shareLogins` was not given. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
+| `{"phase":"selinux-off","detail":"<sentence>"}` | The new container binds a host path under an engine that confines by SELinux, and runs with `label=disable`, without SELinux separation from the host ([SEC-selinux-off-for-host-binds](adr/SEC-selinux-off-for-host-binds.md)). |
 | `{"phase":"starting","detail":null}` | Starting the container. |
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
 | `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |
