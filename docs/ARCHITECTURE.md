@@ -90,6 +90,9 @@ The seven crates and the edges allowed between them are
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
   Its module `build` builds a Definition's Dockerfile
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
+  Its module `claude` shares the host's logins or withholds them, and its module `socket` keeps
+  the engine's socket out of every Workspace
+  ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). It speaks no gRPC.
 - **brood-client** — `Connection`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
@@ -273,8 +276,9 @@ The files and processes services ride the same tunnel (G-7):
    reads its Definition. A property outside the subset ends it here. For a local folder, and for
    a Git URL with `--share-logins`, the module `claude` adds the host's logins: a bind of the
    host's Claude Code and `gh` folders for each the Definition does not mount itself. Another
-   mount at the place of a login ends it here. For any other Git URL it adds none, and a bind of
-   the Definition's own that reaches a login ends it
+   mount at the place of a login ends it here. For any other Git URL it adds none, and a mount of
+   the Definition's own that reaches a login, or a `${localEnv:...}` of a login's variable, ends
+   it. For every source, a mount that reaches the engine's socket ends it, in the module `socket`
    ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.

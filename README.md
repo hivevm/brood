@@ -128,7 +128,8 @@ host's loopback. A tmpfs in `mounts` takes `tmpfs-mode` and `tmpfs-size`.
   `capAdd` and `securityOpt` are named and not applied.
 - `onCreateCommand` and `postCreateCommand` run once in a new container, `postStartCommand` at
   each start, as the Workspace's user. `initializeCommand` runs on the host for a local folder,
-  and for a Git URL only with `--allow-host-command`.
+  and for a Git URL only with `--allow-host-command`. The host's logins reach a Git URL's
+  Workspace only with `--share-logins`.
 - On a Linux host with a rootful engine, the Workspace's user takes the host user's UID and GID
   in the derived image, so that it writes into the bound folder and git takes the repository as
   its own.
@@ -194,8 +195,9 @@ folder, and refuses a definition that would hide a login, such as one setting
 
 A Git URL's new Workspace gets none of them, unless `brood up --share-logins` asks for them; read
 its definition first. Without the option, `brood up` refuses a definition of a Git URL that mounts
-a login folder itself, or a folder that holds one, such as the home folder. A login made in such a
-Workspace stays in its container
+a login folder itself, or a folder that holds one, such as the home folder, and one that reads a
+login's variable such as `GH_TOKEN` by `${localEnv:...}`. A login made in such a Workspace stays
+in its container. A definition of any source that mounts the container engine's socket is refused
 ([SEC-logins-shared-with-local-sources](docs/adr/SEC-logins-shared-with-local-sources.md)). A
 Workspace keeps the mounts it was created with until its container is removed and brought up
 again.

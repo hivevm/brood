@@ -57,11 +57,25 @@ Git URL's only on request.
    - Before it creates or starts the container, `brood up` must create each missing host folder
      with the mode `0700`. The engine refuses a bind of a missing source.
 4. **Withheld.** Where the logins are withheld, Brood adds no mount and no variable for them, and
-   creates no host folder. `brood up` must refuse a bind of the definition whose source is a login
-   folder, lies in one, or holds one, before any call to the engine. The refusal names the mount
-   and `--share-logins`. A new container so made is named in the phase `logins-withheld`.
+   creates no host folder. A new container so made is named in the phase `logins-withheld`.
+   `brood up` must refuse, before any call to the engine, naming the cause and `--share-logins`:
+   - a mount of the definition from the host whose source is a login folder, lies in one, or
+     holds one. A mount from the host is a bind, or a volume whose source is an absolute path.
+     Each folder of clause 1 counts, the one a variable names and the default beside it. Paths
+     compare with `..` removed and the symbolic links of their deepest existing folder resolved;
+   - such a mount whose source is no absolute path, since the engine's view of it is unknown;
+   - such a mount where no login folder can be told, since neither its variable nor `HOME` is
+     set;
+   - a `${localEnv:...}` of a variable in which `gh` or Claude Code takes a login: `GH_TOKEN`,
+     `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `ANTHROPIC_API_KEY`,
+     `ANTHROPIC_AUTH_TOKEN`, and `CLAUDE_CODE_OAUTH_TOKEN`.
 5. **Kept.** A Workspace keeps the mounts its container was created with. A start of an existing
    container changes none, whatever it is asked.
+6. **Engine.** For every source, `brood up` must refuse a mount from the host that reaches the
+   container engine's socket, before any call to the engine (Q-1). The socket is the one
+   `DOCKER_HOST` names, and each of Docker's and Podman's usual places that exists, rootful and
+   rootless. A mount reaches it where its source is the socket or a folder that holds it. Through
+   the engine, a Workspace starts a container that binds a login, and reads it there.
 
 **Out of scope:**
 
@@ -69,7 +83,9 @@ Git URL's only on request.
 - a list of trusted URLs, or a configuration file that holds one;
 - a broker that keeps the tokens on the host and lends their use, and a firewall for a
   Workspace's network;
-- a bind of other host folders by a Git URL's definition, such as `~/.ssh`;
+- a mount of other host folders by a Git URL's definition, such as `~/.ssh`, and a
+  `${localEnv:...}` of other variables of the host;
+- an engine reached by TCP, which no mount reaches;
 - a login the host keeps in the macOS keychain or a keyring;
 - `gh` as git's credential helper, and `~/.claude.json` where no `CLAUDE_CONFIG_DIR` is set;
 - a switch for the logins in the web UI.
@@ -104,8 +120,8 @@ None.
 
 ## Consequences
 
-- Positive: an agent in a repository started by its URL reads no credential of the host, unless
-  the user asks for it.
+- Positive: an agent in a repository started by its URL reads neither the host's login folders
+  nor its login variables, nor reaches the engine to read them, unless the user asks for it.
 - Positive: one login on the host still serves every local folder's Workspace.
 - Negative / trade-offs: a Git URL's Workspace asks for its own login, which stays in its
   container and is lost with it. `--share-logins` is one more option to remember.
@@ -116,12 +132,22 @@ None.
 - Negative / trade-offs: settings and plugins are shared with the login, and under a rootful
   engine a root container user can leave files in a shared folder that the host's user cannot
   rewrite.
+- Negative / trade-offs: `--allow-host-command` without `--share-logins` runs the definition's
+  `initializeCommand` on the host, which can read the logins there.
+- Negative / trade-offs: a Git URL's Workspace created before this decision keeps the logins
+  until its container is removed; `--share-logins` on an existing container changes nothing.
+- Negative / trade-offs: a clone made by `--into` and started again by its folder shares the
+  logins, as a local folder does.
+- Negative / trade-offs: a local folder's definition that binds the engine's socket, or a folder
+  that holds it such as `$XDG_RUNTIME_DIR`, is refused where it started before.
 - Follow-ups: a broker that keeps the tokens on the host; a switch in the web UI.
 
 ## Enforcement
 
-Unit tests of `brood-core` check clauses 1 to 4. A local folder's Workspace gets the mounts. A Git
-URL's, in the volume and in a host folder, gets none and is named in the phase, unless the request
-shares them. A Git URL's bind of a login folder, or of a folder that holds one, is refused by name.
+Unit tests of `brood-core` check clauses 1 to 4 and 6. A local folder's Workspace gets the mounts.
+A Git URL's, in the volume and in a host folder, gets none and is named in the phase, unless the
+request shares them. Each refusal of clause 4 is tested, by a bind, an object, a workspace mount,
+a link, and a `..`. A mount of the engine's socket is refused for both kinds of source. A test of
+the API starts a Git URL with and without `shareLogins`.
 The integration test of the agents' ticket checks the shared mounts in a container. Each cites
 this ADR with a `Verifies:` marker.

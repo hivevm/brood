@@ -117,11 +117,14 @@ fn plan_folder(
         return Err(refuse(format!("{} is no folder", source.display())));
     }
     let name = name_of_folder(&source)?;
-    let definition = brood_devcontainer::read(&source, env).map_err(|e| {
+    let guard = LoginVariables::new(env, share);
+    let definition = brood_devcontainer::read(&source, &|name| guard.read(name)).map_err(|e| {
         let file = brood_devcontainer::find(&source).unwrap_or_else(|_| source.clone());
         definition_error(&file, e)
     })?;
     check_env_names(&definition)?;
+    guard.refuse(&definition)?;
+    crate::socket::refuse_engine_socket(&definition, env)?;
     let logins = logins(&definition, env, share)?;
     Ok(Plan {
         name,
@@ -134,6 +137,45 @@ fn plan_folder(
         host_folder: Some(source),
         host_ids: HostIds::of_this_user(),
     })
+}
+
+/// The host's environment as a Definition reads it by `${localEnv:...}`, noting each variable of
+/// a login it reads where the logins are withheld (SEC-logins-shared-with-local-sources §4).
+struct LoginVariables<'a> {
+    env: &'a dyn Fn(&str) -> Option<String>,
+    share: bool,
+    read: std::sync::Mutex<Vec<String>>,
+}
+
+impl<'a> LoginVariables<'a> {
+    fn new(env: &'a dyn Fn(&str) -> Option<String>, share: bool) -> Self {
+        Self {
+            env,
+            share,
+            read: Default::default(),
+        }
+    }
+
+    fn read(&self, name: &str) -> Option<String> {
+        if !self.share && claude::LOGIN_VARIABLES.contains(&name) {
+            self.read.lock().unwrap().push(name.to_string());
+        }
+        (self.env)(name)
+    }
+
+    /// Refuses `definition` where it read a variable of a login.
+    fn refuse(&self, definition: &Definition) -> Result<(), CoreError> {
+        let read = self.read.lock().unwrap();
+        match read.first() {
+            Some(name) => Err(refuse(format!(
+                "{}: ${{localEnv:{name}}} reads a login of the host, which brood shares with a Git \
+                 URL's Workspace only on request (--share-logins, or shareLogins in the API); \
+                 read the definition first",
+                definition.file.display()
+            ))),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The logins a Workspace of `definition` gets: the host's where `share` holds, otherwise none.
@@ -346,8 +388,15 @@ pub async fn plan_url_with<B: Backend>(
         volume: git::VOLUME,
         name: &name,
     };
-    let mut definition = brood_devcontainer::resolve_from(origin, &file, &text, env)
-        .map_err(|e| definition_error(&file, e))?;
+    // Read before any await: the guard holds the host's environment, which crosses no thread.
+    let mut definition = {
+        let guard = LoginVariables::new(env, share_logins);
+        let definition =
+            brood_devcontainer::resolve_from(origin, &file, &text, &|name| guard.read(name))
+                .map_err(|e| definition_error(&file, e))?;
+        guard.refuse(&definition)?;
+        definition
+    };
     if !definition.features.is_empty() {
         // The lockfile beside the Definition, as a path in the clone.
         let lock = brood_devcontainer::lock_path(&file);
@@ -360,6 +409,7 @@ pub async fn plan_url_with<B: Backend>(
         }
     }
     check_env_names(&definition)?;
+    crate::socket::refuse_engine_socket(&definition, env)?;
     let logins = logins(&definition, env, share_logins)?;
     Ok(Plan {
         name,
@@ -1123,7 +1173,7 @@ mod tests {
         let spec = spec(&plan(&source, &no_env).unwrap());
         assert_eq!(spec.image, "debian:bookworm-slim");
         assert_eq!(spec.user.as_deref(), Some("root"));
-        // The logins every Workspace shares follow the Definition's own.
+        // The logins a local folder's Workspace shares follow the Definition's own.
         assert_eq!(
             spec.env,
             [
@@ -1920,6 +1970,136 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    /// Starts the clone of `definition` in the volume, with `env`, sharing the logins where
+    /// `share` asks for it; the refusal where there is one.
+    async fn start_url(
+        definition: &str,
+        env: &(dyn Fn(&str) -> Option<String> + Sync),
+        share: bool,
+    ) -> Option<String> {
+        let backend = volume_with(definition);
+        let request = Request {
+            share_logins: share,
+            ..Request::default()
+        };
+        start(&backend, URL, None, "1000:1000", env, request, &|_| {})
+            .await
+            .err()
+            .map(|e| e.to_string())
+    }
+
+    // Verifies: SEC-logins-shared-with-local-sources
+    #[tokio::test]
+    async fn a_git_urls_mount_reaches_no_login_by_any_form_without_the_request() {
+        let home = std::path::PathBuf::from(no_env("HOME").unwrap());
+        std::fs::create_dir_all(&home).unwrap();
+        let link = home
+            .parent()
+            .unwrap()
+            .join(format!("brood-ws-link-{}", std::process::id()));
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&home, &link).unwrap();
+        let link = link.display();
+        for definition in [
+            r#"{ "image": "debian", "workspaceFolder": "/w",
+                 "workspaceMount": "source=${localEnv:HOME},target=/w,type=bind" }"#
+                .to_string(),
+            r#"{ "image": "debian", "mounts": [
+                 { "type": "bind", "source": "${localEnv:HOME}/.claude", "target": "/c" } ] }"#
+                .to_string(),
+            format!(
+                r#"{{ "image": "debian", "mounts": [ "source={link},target=/l,type=bind" ] }}"#
+            ),
+            r#"{ "image": "debian", "mounts": [
+                 "source=${localEnv:HOME}/nope/../.claude,target=/n,type=bind" ] }"#
+                .to_string(),
+        ] {
+            let error = start_url(&definition, &no_env, false).await;
+            let error = error.unwrap_or_else(|| panic!("started {definition}"));
+            assert!(error.contains("--share-logins"), "{definition}: {error}");
+            assert!(
+                start_url(&definition, &no_env, true).await.is_none(),
+                "{definition}"
+            );
+        }
+        // A source no absolute path names is refused, the engine's view of it being unknown.
+        let relative =
+            r#"{ "image": "debian", "mounts": [ "source=.claude,target=/r,type=bind" ] }"#;
+        let error = start_url(relative, &no_env, false).await.unwrap();
+        assert!(error.contains("no absolute host path"), "{error}");
+        // Without HOME no login folder can be told, so every bind from the host is refused.
+        let bind = r#"{ "image": "debian", "mounts": [ "source=/srv/data,target=/d,type=bind" ] }"#;
+        let error = start_url(bind, &|_| None, false).await.unwrap();
+        assert!(
+            error.contains("neither CLAUDE_CONFIG_DIR nor HOME"),
+            "{error}"
+        );
+        // A login folder the host names elsewhere leaves the default one kept out too.
+        let elsewhere = |name: &str| match name {
+            "CLAUDE_CONFIG_DIR" => Some("/data/claude".to_string()),
+            other => no_env(other),
+        };
+        let home_bind =
+            r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME},target=/h,type=bind" ] }"#;
+        let error = start_url(home_bind, &elsewhere, false).await.unwrap();
+        assert!(error.contains(".claude"), "{error}");
+    }
+
+    // Verifies: SEC-logins-shared-with-local-sources
+    #[tokio::test]
+    async fn a_git_urls_definition_reads_no_login_variable_of_the_host_without_the_request() {
+        let env = |name: &str| match name {
+            "GH_TOKEN" => Some("ghp_secret".to_string()),
+            other => no_env(other),
+        };
+        for property in [
+            r#""containerEnv": { "T": "${localEnv:GH_TOKEN}" }"#,
+            r#""remoteEnv": { "T": "x${localEnv:GH_TOKEN:none}" }"#,
+        ] {
+            let definition = format!(r#"{{ "image": "debian", {property} }}"#);
+            let error = start_url(&definition, &env, false).await.unwrap();
+            assert!(
+                error.contains("${localEnv:GH_TOKEN}") && error.contains("--share-logins"),
+                "{error}"
+            );
+            assert!(start_url(&definition, &env, true).await.is_none());
+        }
+        // Another variable of the host stays readable.
+        let other = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:LANG}" } }"#;
+        assert!(start_url(other, &env, false).await.is_none());
+        // A local folder reads them as before.
+        let source = folder(
+            "login-variables",
+            "alpha",
+            r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#,
+        );
+        assert!(plan(&source, &env).is_ok());
+    }
+
+    // Verifies: SEC-logins-shared-with-local-sources Q-1
+    #[tokio::test]
+    async fn a_bind_of_the_engines_socket_is_refused_for_every_source() {
+        let run = std::env::temp_dir().join(format!("brood-ws-engine-run-{}", std::process::id()));
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("engine.sock"), "").unwrap();
+        let socket = format!("unix://{}/engine.sock", run.display());
+        let env = move |name: &str| match name {
+            "DOCKER_HOST" => Some(socket.clone()),
+            other => no_env(other),
+        };
+        let definition = format!(
+            r#"{{ "image": "debian", "mounts": [ "source={},target=/var/run/docker.sock,type=bind" ] }}"#,
+            run.display()
+        );
+        for share in [false, true] {
+            let error = start_url(&definition, &env, share).await.unwrap();
+            assert!(error.contains("container engine's socket"), "{error}");
+        }
+        let source = folder("socket", "alpha", &definition);
+        let error = plan(&source, &env).unwrap_err().to_string();
+        assert!(error.contains("container engine's socket"), "{error}");
     }
 
     // Verifies: SEC-logins-shared-with-local-sources

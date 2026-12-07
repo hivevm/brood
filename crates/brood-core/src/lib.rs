@@ -10,6 +10,7 @@ pub mod features;
 pub mod git;
 pub mod ids;
 mod place;
+mod socket;
 pub mod workspace;
 
 pub use brood_devcontainer::{
