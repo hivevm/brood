@@ -576,6 +576,9 @@ fn refused_listen(status: &tonic::Status) -> String {
                 `brood restart-server` starts the new one"
             .into();
     }
+    if status.message().is_empty() {
+        return status.code().description().to_string();
+    }
     status.message().to_string()
 }
 
@@ -591,5 +594,7 @@ mod tests {
         assert!(old.contains("`brood restart-server`"), "{old}");
         let taken = refused_listen(&tonic::Status::already_exists("port 5432 is listened on"));
         assert_eq!(taken, "port 5432 is listened on");
+        let bare = refused_listen(&tonic::Status::unavailable(""));
+        assert!(!bare.is_empty());
     }
 }

@@ -1035,7 +1035,6 @@ async fn reach_host<B: Backend + 'static>(
             move |e: String| eprintln!("brood daemon: {name}: {e}")
         };
         let ended = forward::reach_host(&connection, port, || show(None), failed).await;
-        // A Brood Server that predates `Listen` is named in the error itself.
         let error = match ended {
             Err(e) => e,
             Ok(()) => "the tunnel ended".into(),
