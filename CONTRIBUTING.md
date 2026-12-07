@@ -52,6 +52,8 @@ docs/SPECIFICATION.md # the specification: problem, goals, success criteria
 docs/GLOSSARY.md      # the vocabulary everyone uses, kept current inline
 docs/CONVENTIONS.md   # how this project writes what no check decides, kept current inline
 docs/ARCHITECTURE.md  # the system as it currently stands
+docs/HANDBOOK.md      # how to install and use Brood, for its users
+docs/API.md           # the local HTTP and WebSocket API that every UI uses
 docs/adr/             # Architecture Decision Records (+ template): the template's NUC- base,
                       # held by its blob list NUC.blobs, and the project's own
 docs/plan/            # open work: feature specs and their tickets, deleted as they land

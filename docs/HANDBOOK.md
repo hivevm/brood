@@ -1,0 +1,436 @@
+# Brood Handbook
+
+How to install Brood and work with it: many Dev Containers side by side, one per piece of work,
+with coding agents in each. This handbook is for the users of Brood. Whoever changes Brood itself
+follows [`AGENTS.md`](../AGENTS.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md); this handbook
+holds no rule of the project. The links to ADRs give the reasons behind a behaviour, and the
+handbook does not need them to be read.
+
+- [1. What Brood does](#1-what-brood-does)
+- [2. Installation](#2-installation)
+- [3. The first Workspace](#3-the-first-workspace)
+- [4. Agentic work](#4-agentic-work)
+- [5. Git URLs and the host's logins](#5-git-urls-and-the-hosts-logins)
+- [6. What Brood reads of devcontainer.json](#6-what-brood-reads-of-devcontainerjson)
+- [7. Forwarded ports](#7-forwarded-ports)
+- [8. The web UI and the local API](#8-the-web-ui-and-the-local-api)
+- [9. When `brood up` refuses](#9-when-brood-up-refuses)
+- [10. Upgrading](#10-upgrading)
+- [11. Commands at a glance](#11-commands-at-a-glance)
+
+## 1. What Brood does
+
+A **Workspace** is a Dev Container that Brood started from a `devcontainer.json`: of a folder on
+the host, or of a Git URL that Brood clones. Brood reads `devcontainer.json` itself and needs no
+Node.js and no `devcontainer` CLI. Into each container it places a small **Brood Server**. It talks
+to it through the standard streams of `docker exec`, so the container opens no port and never
+reaches the host's container engine. Terminals, commands, files, and Claude Code run over that
+tunnel. Each terminal or command is a **Session** that runs on when `brood` ends.
+
+Brood is one static binary, `brood`, with a CLI and a web UI. The words this handbook uses are
+those of the [glossary](GLOSSARY.md).
+
+## 2. Installation
+
+### Requirements
+
+- A Linux host on x86_64. The release ships no binary for macOS or Windows yet.
+- A container engine with a Docker-compatible API: Docker, Podman, or Kiri. Rootless engines work.
+- Containers on x86_64 or aarch64. Each image needs nothing of Brood's.
+- Network access for pulling images, Features, and Claude Code's installer.
+
+### Download and check a release
+
+A release on [GitHub](https://github.com/hivevm/brood/releases) holds one archive for x86_64
+Linux: `brood`, linked static, with the Brood Server for x86_64 and aarch64 containers beside it.
+Check it against `SHA256SUMS` and its build provenance, then unpack it:
+
+```console
+$ sha256sum -c SHA256SUMS
+$ gh attestation verify brood-<version>-x86_64-unknown-linux-musl.tar.gz --repo hivevm/brood \
+    --signer-workflow hivevm/brood/.github/workflows/release.yml --source-ref refs/heads/main
+$ tar -xzf brood-<version>-x86_64-unknown-linux-musl.tar.gz
+```
+
+`brood` finds its Brood Servers in the folder `brood-server/` beside it, even through a symbolic
+link. So keep the unpacked folder whole, and link `brood` into your `PATH`:
+
+```console
+$ mkdir -p ~/.local/share ~/.local/bin
+$ mv brood-<version> ~/.local/share/brood
+$ ln -sf ~/.local/share/brood/brood ~/.local/bin/brood
+$ brood --version
+```
+
+`BROOD_SERVER_DIR` names another folder of Brood Servers, as a build from source needs: see
+*Build, Test & Run* in the [README](../README.md#build-test--run).
+
+### Ready the engine
+
+`brood` reaches the engine through `DOCKER_HOST`, or through `/var/run/docker.sock` where that
+variable is not set.
+
+- **Docker, rootful:** the default socket works for a user in the group `docker`.
+- **Docker, rootless:** `export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock`.
+- **Podman, rootless:** enable the user's API socket once, and name it:
+
+  ```console
+  $ systemctl --user enable --now podman.socket
+  $ export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/podman/podman.sock
+  ```
+
+- **Podman, rootful:** `sudo systemctl enable --now podman.socket`, and
+  `DOCKER_HOST=unix:///run/podman/podman.sock` for a user allowed to use it.
+- **Kiri:** its package serves the API on `/run/kiri/docker.sock`; `kiri host-access` gives a user
+  access. Set `DOCKER_HOST=unix:///run/kiri/docker.sock`.
+
+Put the `export` in your shell's profile. Then check the engine with any running container:
+
+```console
+$ brood ping <container>
+server:   brood-server 0.1.0
+protocol: 4
+os:       Debian GNU/Linux 12 (bookworm) (x86_64)
+user:     vscode
+pid:      214
+sessions: 0
+time:     412 ms
+```
+
+`brood ping` places the Brood Server and prints what its Handshake reports. The server keeps
+running in the container after `brood` ends, behind a Unix socket under `/run/brood/` that only
+its user enters. It opens no network port.
+
+## 3. The first Workspace
+
+### From a folder
+
+```console
+$ brood up ~/src/hello
+brood: pulling mcr.microsoft.com/devcontainers/base:debian
+brood: creating
+brood: starting
+workspace: hello
+source:    /home/me/src/hello
+container: 3f2a9c81d0e4 (created)
+folder:    /workspaces/hello
+user:      vscode
+server:    brood-server 0.1.0
+```
+
+`brood up` reads `.devcontainer/devcontainer.json`, or `.devcontainer.json`, of the folder. It
+reports each step on standard error as it begins: cloning, pulling or building the image,
+installing Features, creating and starting the container, running lifecycle commands. The
+Workspace is named after the folder and lies at `/workspaces/<name>`, its folder bound from the
+host. A second `brood up` of the same folder starts its stopped container again, or finds it
+running.
+
+A name starts with a letter or a digit, holds letters, digits, `.`, `_`, and `-`, and is unique:
+two folders of the same name cannot both be Workspaces.
+
+### From a Git URL
+
+```console
+$ brood up https://github.com/team/hello.git
+```
+
+Brood clones the repository with a short-lived helper container, so the host needs no git. The
+clone lies in the volume `dc-projects`, at `dc-projects/<repo>`, and the Workspace sees its own
+clone alone. `--into ~/src` clones into `~/src/<repo>` on the host instead. A clone made before is
+reused as it is, without a fetch. Private repositories and branches are not supported yet. A Git
+URL is code nobody on your host may have read, so Brood gives it less: see
+[chapter 5](#5-git-urls-and-the-hosts-logins).
+
+### Find, choose, and remove Workspaces
+
+```console
+$ brood ls
+  NAME   STATE       SOURCE
+  hello  running     /home/me/src/hello
+$ brood use hello
+current workspace: hello (running)
+$ brood rm hello
+```
+
+`brood use` makes a Workspace current. `brood ping`, `brood restart-server`, `brood shell`,
+`brood exec`, and `brood claude` then act on it when given no container. `brood rm` removes the
+container with all it runs; its clone in `dc-projects`, or its host folder, stays, so that
+`brood up` brings it back. Where Sessions run, `brood rm` lists them and asks on a terminal, and
+refuses elsewhere; `--force` removes it all the same.
+
+## 4. Agentic work
+
+### Claude Code in a Workspace
+
+`brood up` installs Claude Code where the Workspace's user lacks it. It runs Anthropic's own
+installer, channel `stable`, as that user, which needs `bash` and `curl` or `wget` in the image.
+Where the image lacks them, `brood up` names the reason and starts the Workspace all the same.
+`--no-claude` skips the install.
+
+```console
+$ brood claude                       # interactive, in a terminal
+$ brood claude -p "Fix the failing test in src/parse.rs"   # headless
+$ brood claude -p "Summarise the open TODOs" -- --model sonnet
+```
+
+`brood claude` starts Claude Code in the Workspace's folder, through the user's login shell.
+With `-p` it runs headless, prints the result, and ends with Claude Code's exit status, so a
+script can run it. Arguments after `--` go to Claude Code.
+
+A local folder's Workspace shares your host's login of Claude Code and `gh`: log in once on the
+host with `claude login` and `gh auth login`, and every such Workspace uses it. Chapter 5 says
+what a Git URL's Workspace gets.
+
+### Sessions run on
+
+Each terminal and each command is a Session in the container, and runs on when `brood` ends:
+
+```console
+$ brood shell
+… Ctrl-P Ctrl-Q
+detached from Session 1; `brood attach 1` attaches to it again
+$ brood sessions
+  ID  KIND      STATE       ATTACHED  WATCHERS  STARTED  COMMAND
+   1  terminal  running     no               0       4m  (login shell)
+$ brood attach 1
+```
+
+- **Detach** from a terminal with Ctrl-P Ctrl-Q, or by closing it. `--detach-keys`, or the
+  variable `BROOD_DETACH_KEYS`, sets other keys in `docker`'s form, such as `ctrl-x,x`.
+- **Attach again** with `brood attach <id>`: the last 1 MiB of what the Session printed comes
+  first, and a terminal's screen is redrawn. A second attach takes the Session over; the first is
+  told so.
+- **Watch** with `brood attach --watch <id>`, without typing into it. Any number may watch.
+- **End** a Session with `brood kill <id>`, with SIGTERM unless `--signal <name>` names another.
+- A lost connection is opened again for up to 30 seconds, with the output that came meanwhile.
+
+`brood exec <container> -- <command>` runs a command without a terminal, as a Session too. Its
+output goes to `brood`'s standard output and error, and `brood` ends with its exit status:
+
+```console
+$ brood exec hello -- sh -c 'echo out; echo err >&2; exit 3'
+out
+err
+$ echo $?
+3
+```
+
+A `brood` that did not see its Session end never ends with 0. A signal ends it with 128 and the
+signal's number; a lost connection or a takeover ends it with 1. Only a detach on purpose from a
+terminal ends it with 0.
+
+### Several agents side by side
+
+One Workspace per piece of work keeps the agents apart: each has its own container, its own
+folder, and its own Sessions.
+
+```console
+$ brood up ~/src/app-fix-login
+$ brood up ~/src/app-new-report
+$ brood claude app-fix-login -p "Fix the login timeout; run the tests" &
+$ brood claude app-new-report -p "Add the monthly report; run the tests" &
+$ wait
+$ brood sessions app-new-report
+```
+
+A headless run detached by a lost connection keeps running in its Session; `brood attach <id>`
+prints what it printed meanwhile and ends with its status. For a NUC project, each ticket gets
+its own clone and its own Workspace.
+
+## 5. Git URLs and the host's logins
+
+A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
+the host's access from it unless you ask
+([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md),
+[SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
+[SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
+
+| | Local folder | Git URL |
+|---|---|---|
+| Host's logins of Claude Code and `gh` | shared | only with `--share-logins` |
+| `initializeCommand` on the host | runs | only with `--allow-host-command` |
+| A mount that reaches a login folder, such as `${localEnv:HOME}` | allowed | refused without `--share-logins` |
+| `${localEnv:GH_TOKEN}` and other login variables | read | refused without `--share-logins` |
+| Files read outside the clone, or through a symbolic link | read | refused |
+| A mount of the engine's socket | refused | refused |
+
+- **Shared logins.** Brood mounts the host's `~/.claude` and `~/.config/gh` at the place the
+  definition's `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR` name, or at `/brood/claude` and
+  `/brood/gh`. Every agent in such a Workspace can read these credentials.
+- **Withheld logins.** `brood up` names it in the phase `logins-withheld`. Log in inside the
+  Workspace where needed; that login stays in its container and is lost with it.
+- **Read the definition first.** Both options trust the repository with your host: its host
+  command runs as you, and its agents use your accounts.
+- A Workspace keeps the mounts it was created with. To change them, `brood rm` it and `brood up`
+  it again.
+- A clone made by `--into` and started again by `brood up <folder>` counts as a local folder.
+
+## 6. What Brood reads of devcontainer.json
+
+Brood interprets a subset of the
+[Dev Container specification](https://containers.dev/implementors/json_reference/). It refuses a
+definition with any other property by name, before it calls the engine
+([API-devcontainer-json-subset-with-features](adr/API-devcontainer-json-subset-with-features.md)).
+
+| Property | What Brood does |
+|---|---|
+| `name` | read; the Workspace is named after the folder or the repository |
+| `image` | pulled where the engine lacks it |
+| `build` | built from its Dockerfile, see below |
+| `workspaceFolder` | the folder in the container, `/workspaces/<name>` by default |
+| `workspaceMount` | the mount of the source, a bind of the folder by default |
+| `remoteUser`, `containerUser` | the user of the processes Brood starts, and of the container |
+| `containerEnv` | the container's environment |
+| `remoteEnv` | the environment of the processes Brood starts; `${containerEnv:NAME}` reads the container's |
+| `mounts` | binds, volumes, and tmpfs, as strings or objects |
+| `features` | Features from an OCI registry, installed into a derived image |
+| `overrideFeatureInstallOrder` | the order of Features that could install together |
+| `initializeCommand` | runs on the host before the container; for a Git URL only on request |
+| `onCreateCommand`, `postCreateCommand` | run once in a new container, as the Workspace's user |
+| `postStartCommand` | runs at each start |
+| `forwardPorts`, `portsAttributes`, `otherPortsAttributes` | ports forwarded to the host, see [chapter 7](#7-forwarded-ports) |
+| `runArgs` | five flags of `docker run`, see below |
+| `shutdownAction`, `hostRequirements` | accepted, named as not acted on |
+| `$schema`, `customizations` | ignored, as settings for other tools |
+
+Variables: `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`,
+`${containerWorkspaceFolder}`, and `${localEnv:NAME}` with an optional default after a colon.
+`${containerEnv:NAME}` stands only in `remoteEnv`
+([API-container-env-in-remote-env](adr/API-container-env-in-remote-env.md)). Not supported yet:
+Docker Compose, `postAttachCommand`, `appPort`, and every property not in the table.
+
+**`build`.** A definition with `build` in place of `image` builds from `dockerfile`, with the
+folder `context` sent to the engine, the definition's own by default, less what a `.dockerignore`
+at its root leaves out. `args` and `target` reach the build. Brood builds with the classic
+builder, which every engine runs, so syntax only BuildKit reads, such as `RUN --mount` or a
+heredoc, fails. The image is tagged `brood-build:<hash>` of its inputs, and a later `brood up`
+with the same inputs builds nothing
+([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
+
+**`runArgs`.** Five flags, as `--flag=value` or as two elements; any other is refused by name
+([API-run-args-from-named-list](adr/API-run-args-from-named-list.md)):
+
+- `--add-host <name>:<address>`, the address an IP address or `host-gateway`;
+- `--network host`, which `brood up` names in the phase `host-network`;
+- `--pids-limit <n>`;
+- `--hostname <name>`;
+- `--tmpfs <path>[:mode=<octal>,size=<size>]`, `noexec`, `nosuid`, and `nodev` as with
+  `docker run`. A tmpfs in `mounts` takes `tmpfs-mode` and `tmpfs-size`.
+
+**Features.** `features` names Features such as `ghcr.io/devcontainers/features/github-cli:1`
+with their options. Brood installs them and their dependencies in order into an image derived
+from `image` or the build, kept for the next Workspace of an equal definition. A
+`devcontainer-lock.json` beside the definition pins their digests. A Feature's `capAdd` and
+`securityOpt` are named and not applied, and a Feature's bind of a host path is refused.
+
+On a Linux host with a rootful engine, the Workspace's user takes the host user's UID and GID in
+the derived image, so that it writes into the bound folder.
+
+## 7. Forwarded ports
+
+`brood forward [<container>]` shows a Workspace's ports, served on the host's `127.0.0.1` at the
+same port numbers: the `forwardPorts` of its definition, and each port a process in it starts to
+listen on, within a second or two.
+
+- A host port that is taken falls back to the next free one, unless `requireLocalPort` is set.
+- `portsAttributes` gives a port a `label` and a `protocol`. `onAutoForward: ignore` keeps it
+  closed, and `silent` serves it unannounced.
+- A UDP port a process binds is served as UDP, and so is a port of `forwardPorts` whose
+  `protocol` is `udp`. A UDP port in the ephemeral range, 32768 to 60999 by default, is found
+  only when `forwardPorts` names it.
+- A Workspace on the host's network gets no found port forwarded; its ports are the host's.
+
+The forwards outlive `brood`. `brood up`, `brood forward`, and `brood serve` start a
+`brood daemon` in the background where none runs. It holds the forwards of every running
+Workspace until `brood daemon stop` or the host's restart. `brood daemon status` lists them, and
+Ctrl-C on `brood forward` leaves them held
+([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)).
+
+## 8. The web UI and the local API
+
+```console
+$ brood serve
+brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
+```
+
+`brood serve` serves the web UI on `127.0.0.1` with a one-time token. It lists every Workspace
+with its state, kept live, and starts new ones from a folder or a Git URL. For the one selected it
+opens a terminal, runs Claude Code interactively or with a prompt, shows its files read-only, and
+lists its Sessions to open again. The UI starts a Git URL without the host's logins and without
+its host command; use `brood up` with the options for those.
+
+The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
+too. [`docs/API.md`](API.md) describes it.
+
+## 9. When `brood up` refuses
+
+`brood up` checks a definition before it calls the engine, and names the cause of each refusal.
+
+| Message names | Cause | Remedy |
+|---|---|---|
+| `uses properties brood does not interpret yet` | a property outside [chapter 6](#6-what-brood-reads-of-devcontainerjson) | remove it, or start the container another way |
+| `is not interpreted by brood` | a variable outside chapter 6 | write the value out |
+| `the run argument '…' is not interpreted by brood` | a flag of `runArgs` outside the five | remove it |
+| `a Workspace named '<name>' already exists` | another source has that name | rename the folder, or `brood rm` the other |
+| `is no Workspace name` | the folder's name breaks the rule of chapter 3 | rename the folder |
+| `--share-logins` | a Git URL reaches a login | read the definition, then add the option, or change the definition |
+| `--allow-host-command` | a Git URL's `initializeCommand` | read it, then add the option |
+| `container engine's socket` | a mount reaches the engine | remove the mount; no Workspace may reach the engine |
+| `the container engine failed` | the engine is not reached, or refused a call | check `DOCKER_HOST`, see [chapter 2](#ready-the-engine) |
+| `no Brood Server binary` | `brood-server/` is not beside `brood` | keep the release folder whole, or set `BROOD_SERVER_DIR` |
+| `protocol version mismatch` | a Workspace runs the Brood Server of another version | `brood restart-server`, see [chapter 10](#10-upgrading) |
+
+Other troubles:
+
+- **A build fails on `RUN --mount`, a heredoc, or `COPY --link`.** That is BuildKit's syntax;
+  write the Dockerfile for the classic builder.
+- **The Workspace cannot write its bound folder.** Under a rootful engine on Linux, the remote
+  user takes your UID and GID; a definition with another `remoteUser` or a root user may not.
+  Under rootless Podman, the container's root is you.
+- **Claude Code is not installed.** The image lacks `bash`, or `curl` and `wget`; `brood up`
+  named it. Add them to the image, or a Feature that brings them.
+
+## 10. Upgrading
+
+1. Download and check the new release, and replace the unpacked folder as in
+   [chapter 2](#download-and-check-a-release). Keep `brood` and `brood-server/` of one release
+   together.
+2. The daemon of the old version is stopped and started anew by the first `brood up`,
+   `brood forward`, or `brood serve` of the new one.
+3. A running Workspace still runs the Brood Server of the old version. Where its protocol
+   differs, `brood` names both versions and refuses. `brood restart-server [<container>]` ends
+   the old server, with its Sessions, and starts the new one:
+
+   ```console
+   $ brood restart-server hello
+   ending brood-server 0.1.0 (protocol 4) and its 1 Session(s)
+   started brood-server 0.2.0 (protocol 5, pid 388)
+   ```
+
+4. A Workspace keeps the container it was created with. To take up what a new version changes in
+   a container, such as its mounts, `brood rm` it and `brood up` it again. Its folder or clone
+   stays.
+
+Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say what changed.
+
+## 11. Commands at a glance
+
+`brood --help` and `brood <command> --help` print the full text.
+
+| Command | What it does |
+|---|---|
+| `brood up <folder or url>` | start a Workspace; `--into`, `--no-claude`, `--allow-host-command`, `--share-logins` |
+| `brood ls` | list the Workspaces |
+| `brood use <name>` | make a Workspace current |
+| `brood rm <name>` | remove a Workspace's container; `--force` |
+| `brood ping [<container>]` | place the Brood Server and print its Handshake |
+| `brood restart-server [<container>]` | start the Brood Server of this `brood` |
+| `brood shell [<container>]` | open a terminal Session |
+| `brood exec [<container>] -- <command>` | run a command as a Session |
+| `brood claude [<container>]` | run Claude Code; `-p <prompt>` headless |
+| `brood sessions [<container>]` | list the Sessions |
+| `brood attach <id> [<container>]` | attach to a Session again; `--watch` |
+| `brood kill <id> [<container>]` | end a Session; `--signal` |
+| `brood forward [<container>]` | show a Workspace's forwards |
+| `brood daemon` | hold the forwards in the foreground; `brood daemon status`, `brood daemon stop` |
+| `brood serve` | serve the web UI and the local API |
