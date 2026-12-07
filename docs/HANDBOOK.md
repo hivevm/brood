@@ -165,11 +165,16 @@ $ brood use hello
 current workspace: hello (running)
 ```
 
-The commands that act in a container take the container's name or id, such as the short id
-`brood up` prints, as an optional argument: `brood ping`, `brood restart-server`, `brood shell`,
-`brood exec`, `brood claude`, `brood sessions`, `brood attach`, `brood kill`, and
-`brood forward`. Given none, they act on the current Workspace. `brood up` does not make a
-Workspace current; `brood use <name>` does. `brood forward` takes a Workspace's name as well.
+Every command that acts in a Workspace's container takes a Workspace's name as an optional
+argument: `brood ping`, `brood restart-server`, `brood shell`, `brood exec`, `brood claude`,
+`brood sessions`, `brood attach`, `brood kill`, `brood forward`, and `brood stats`, and
+`brood task` and `brood launch` with `--container`. So `brood shell hello` opens a terminal in
+`hello`. Where no Workspace has that name, the argument names a container by its name or id, such
+as the short id `brood up` prints. A Workspace's name wins over a container's name.
+
+Given none, these commands act on the current Workspace, and fail with a message that names
+`brood use` where there is none; `brood stats` shows every running Workspace instead. `brood up`
+does not make a Workspace current; `brood use <name>` does.
 
 ### Remove a Workspace
 
@@ -228,7 +233,7 @@ $ brood attach 1
 - **End** a Session with `brood kill <id>`, with SIGTERM unless `--signal <name>` names another.
 - A lost connection is opened again for up to 30 seconds, with the output that came meanwhile.
 
-`brood exec [<container>] -- <command>` runs a command without a terminal, as a Session too. Its
+`brood exec [<name>] -- <command>` runs a command without a terminal, as a Session too. Its
 output goes to `brood`'s standard output and error, `brood`'s input to its input, and `brood` ends
 with its exit status:
 
@@ -442,7 +447,7 @@ container in the user namespace `keep-id`. Rootless Docker keeps the image's IDs
 
 ## 7. Forwarded ports
 
-`brood forward [<container>]` shows a Workspace's ports, served on the host's `127.0.0.1` at the
+`brood forward [<name>]` shows a Workspace's ports, served on the host's `127.0.0.1` at the
 same port numbers: the `forwardPorts` of its definition, and each port a process in it starts to
 listen on, within a second or two.
 
@@ -611,7 +616,7 @@ Other troubles:
 2. The daemon of the old version is stopped and started anew by the first `brood up`,
    `brood forward`, or `brood serve` of the new one.
 3. A running Workspace still runs the Brood Server of the old version.
-   `brood restart-server [<container>]` ends the old server, with its Sessions, and starts the
+   `brood restart-server [<name>]` ends the old server, with its Sessions, and starts the
    new one. It names each Session before it ends it:
 
    ```console
@@ -645,19 +650,19 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
 | `brood rm <name>` | remove a Workspace's container; `--force` |
-| `brood ping [<container>]` | place the Brood Server and print its Handshake |
-| `brood restart-server [<container>]` | start the Brood Server of this `brood` |
-| `brood shell [<container>]` | open a terminal Session |
-| `brood exec [<container>] -- <command>` | run a command as a Session |
-| `brood claude [<container>]` | run Claude Code; `-p <prompt>` headless |
-| `brood sessions [<container>]` | list the Sessions |
-| `brood attach <id> [<container>]` | attach to a Session again; `--watch` |
-| `brood kill <id> [<container>]` | end a Session; `--signal` |
-| `brood forward [<container>]` | show a Workspace's forwards; `--host-port` lets it reach a host port |
+| `brood ping [<name>]` | place the Brood Server and print its Handshake |
+| `brood restart-server [<name>]` | start the Brood Server of this `brood` |
+| `brood shell [<name>]` | open a terminal Session |
+| `brood exec [<name>] -- <command>` | run a command as a Session |
+| `brood claude [<name>]` | run Claude Code; `-p <prompt>` headless |
+| `brood sessions [<name>]` | list the Sessions |
+| `brood attach <id> [<name>]` | attach to a Session again; `--watch` |
+| `brood kill <id> [<name>]` | end a Session; `--signal` |
+| `brood forward [<name>]` | show a Workspace's forwards; `--host-port` lets it reach a host port |
 | `brood daemon` | hold the forwards in the foreground |
 | `brood daemon status` | list the forwards the daemon holds |
 | `brood daemon stop` | end the daemon and its forwards |
 | `brood serve` | serve the web UI and the local API; `--port`, `--otlp` |
-| `brood stats [<name or container>]` | what the running Workspaces use; one in full with its peaks |
+| `brood stats [<name>]` | what the running Workspaces use; one in full with its peaks |
 | `brood task [<label>]` | list or run a task of `.vscode/tasks.json`; `--container` |
 | `brood launch [<name>]` | list or run a configuration of `.vscode/launch.json` without a debugger; `--container` |

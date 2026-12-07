@@ -1236,17 +1236,6 @@ pub async fn find<B: Backend>(backend: &B, name: &str) -> Result<Workspace, Core
         })
 }
 
-/// The container `given` names: the container of the Workspace of that name, otherwise `given`
-/// as a container's name or id, as `brood forward [<name>]` takes it. An engine that cannot list
-/// is an error, not a container's name.
-pub async fn container_of<B: Backend>(backend: &B, given: &str) -> Result<String, CoreError> {
-    Ok(list(backend)
-        .await?
-        .into_iter()
-        .find(|w| w.name == given)
-        .map_or_else(|| given.to_string(), |w| w.container))
-}
-
 /// The first twelve characters of a container id, as the engine's own tools show it.
 pub fn short(id: &str) -> &str {
     &id[..id.len().min(12)]
@@ -1315,14 +1304,27 @@ pub async fn remove<B: Backend>(
     Ok(workspace)
 }
 
-/// The container a command acts on: the one given, or the current Workspace's (§5).
+/// The container a command acts on, the one resolution of every command that acts in one.
+///
+/// - Given an argument, the container of the Workspace of that name. Where no Workspace carries
+///   the name, the argument stays a container's name or id, as given. A container whose name is
+///   another Workspace's name so reaches that Workspace.
+/// - Given none, the current Workspace's container (ARC-workspaces-recorded-as-container-labels
+///   §6). Without a current Workspace, or where its container is gone or stopped, an error that
+///   says so.
+///
+/// An engine that cannot list is an error, not a container's name.
 pub async fn resolve<B: Backend>(
     backend: &B,
     given: Option<&str>,
     file: &Path,
 ) -> Result<String, CoreError> {
-    if let Some(container) = given {
-        return Ok(container.to_string());
+    if let Some(given) = given {
+        return Ok(list(backend)
+            .await?
+            .into_iter()
+            .find(|w| w.name == given)
+            .map_or_else(|| given.to_string(), |w| w.container));
     }
     let name = match std::fs::read_to_string(file) {
         Ok(text) => text.trim().to_string(),
@@ -1331,7 +1333,7 @@ pub async fn resolve<B: Backend>(
     };
     if name.is_empty() {
         return Err(refuse(
-            "no container given and no current Workspace; choose one with `brood use <name>`"
+            "no Workspace given and no current Workspace; choose one with `brood use <name>`"
                 .into(),
         ));
     }
@@ -2091,15 +2093,55 @@ mod tests {
     #[tokio::test]
     async fn a_workspaces_name_gives_its_container_and_another_name_stays_a_container() {
         // Verifies: API-forwards-held-by-daemon
-        let backend = FakeBackend::with(&[("abcdef0123456789", "alpha", "/src/alpha")]);
+        let backend = FakeBackend::with(&[
+            ("abcdef0123456789", "alpha", "/src/alpha"),
+            ("fedcba9876543210", "beta", "/src/beta"),
+        ]);
+        let file = folder("given", "state", "{}").join("brood").join("current");
+        use_workspace(&backend, "alpha", &file).await.unwrap();
+
+        // A Workspace's name gives its container, whichever Workspace is current.
         assert_eq!(
-            container_of(&backend, "alpha").await.unwrap(),
+            resolve(&backend, Some("alpha"), &file).await.unwrap(),
             "abcdef0123456789"
         );
         assert_eq!(
-            container_of(&backend, "some-container").await.unwrap(),
+            resolve(&backend, Some("beta"), &file).await.unwrap(),
+            "fedcba9876543210"
+        );
+        // A name no Workspace carries stays a container's name or id, as given.
+        assert_eq!(
+            resolve(&backend, Some("some-container"), &file)
+                .await
+                .unwrap(),
             "some-container"
         );
+        assert_eq!(
+            resolve(&backend, Some("fedcba987654"), &file)
+                .await
+                .unwrap(),
+            "fedcba987654"
+        );
+        // Given nothing, the current Workspace's container.
+        assert_eq!(
+            resolve(&backend, None, &file).await.unwrap(),
+            "abcdef0123456789"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_workspaces_name_is_taken_without_a_current_workspace() {
+        // Verifies: ARC-workspaces-recorded-as-container-labels
+        let backend = FakeBackend::with(&[("1", "alpha", "/src/alpha")]);
+        let file = folder("no-current", "state", "{}")
+            .join("brood")
+            .join("current");
+        assert_eq!(resolve(&backend, Some("alpha"), &file).await.unwrap(), "1");
+        let none = resolve(&backend, None, &file)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(none.contains("brood use <name>"), "{none}");
     }
 
     #[tokio::test]
@@ -2238,6 +2280,7 @@ mod tests {
             resolve(&backend, Some("given"), &file).await.unwrap(),
             "given"
         );
+        assert_eq!(resolve(&backend, Some("alpha"), &file).await.unwrap(), "1");
         assert!(use_workspace(&backend, "gamma", &file).await.is_err());
 
         let gone = FakeBackend::with(&[("1", "alpha", "/src/alpha")]);

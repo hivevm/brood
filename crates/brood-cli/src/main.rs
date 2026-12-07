@@ -91,33 +91,36 @@ enum Command {
     Kill {
         /// The id `brood sessions` lists.
         id: u64,
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         container: Option<String>,
         /// The signal, by name, as TERM or SIGKILL, or by number.
         #[arg(long, default_value = "TERM")]
         signal: String,
     },
-    /// Make a Workspace current for the commands given no container.
+    /// Make a Workspace current for the commands given no Workspace.
     Use {
         /// The name of the Workspace.
         name: String,
     },
     /// Place the Brood Server into a running container and print what its Handshake reports.
     Ping {
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         container: Option<String>,
     },
     /// End the Brood Server that runs in the container, with every Session it holds, and start
     /// the Brood Server of this brood. Needed when the running one speaks another protocol.
     RestartServer {
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         container: Option<String>,
     },
     /// Show the forwards of a Workspace as brood daemon holds them, starting the daemon where none
     /// runs, until stopped or until the Workspace stops: its forwardPorts and the ports its
     /// processes open, on 127.0.0.1 of this host. It holds none itself.
     Forward {
-        /// The Workspace's name, or its container's name or id; the current Workspace's where
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
         /// none is given.
         container: Option<String>,
         /// A port of this host's 127.0.0.1 that the Workspace reaches as localhost:<PORT> while
@@ -130,7 +133,8 @@ enum Command {
     /// command's exit status. Ctrl-C reaches the command; another signal detaches with 128 and
     /// its number, and a lost connection or a takeover with 1.
     Exec {
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         container: Option<String>,
         /// The command and its arguments, after `--`.
         #[arg(last = true, required = true)]
@@ -139,7 +143,8 @@ enum Command {
     /// Start Claude Code in the Workspace's folder: interactively in a terminal, or headless with
     /// -p, printing its result. brood ends with Claude Code's exit status.
     Claude {
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         container: Option<String>,
         /// Run headless with this prompt and print the result.
         #[arg(short, long, allow_hyphen_values = true)]
@@ -154,7 +159,8 @@ enum Command {
     Task {
         /// The task's label.
         label: Option<String>,
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         #[arg(long)]
         container: Option<String>,
     },
@@ -164,7 +170,8 @@ enum Command {
     Launch {
         /// The configuration's or the compound's name.
         name: Option<String>,
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         #[arg(long)]
         container: Option<String>,
     },
@@ -172,14 +179,15 @@ enum Command {
     /// processes. Given a Workspace or a container, show it alone, with the peaks since it started
     /// and its limits.
     Stats {
-        /// The name of a running Workspace, or the name or id of a running container; every
+        /// A running Workspace's name, else a running container's name or id; every
         /// running Workspace where none is given.
         container: Option<String>,
     },
     /// List the Sessions in the container: the terminals and processes that run on there,
     /// attached or not.
     Sessions {
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         container: Option<String>,
     },
     /// Attach to a Session again, with the output it kept: a terminal to the local terminal, a
@@ -192,7 +200,8 @@ enum Command {
         /// Watch it: see its output without typing into it or taking it over.
         #[arg(long)]
         watch: bool,
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         container: Option<String>,
     },
     /// Hold the forwards of every running Workspace in the foreground, until stopped; `brood up`
@@ -205,7 +214,8 @@ enum Command {
     /// when brood ends. brood ends with the shell's exit status. Ctrl-P Ctrl-Q detaches with 0; a
     /// signal detaches with 128 and its number, and a lost connection or a takeover with 1.
     Shell {
-        /// The name or id of a running container; the current Workspace's where none is given.
+        /// A Workspace's name, else a running container's name or id; the current Workspace's where
+        /// none is given.
         container: Option<String>,
     },
 }
@@ -607,11 +617,7 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
 /// holds none itself (API-forwards-held-by-daemon §9, §10, §11).
 async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let backend = DockerBackend::connect()?;
-    // A Workspace's name first, as `brood forward [<name>]` takes it; otherwise its container.
-    let container = match given {
-        Some(name) => workspace::container_of(&backend, name).await?,
-        None => target(&backend, None).await?,
-    };
+    let container = target(&backend, given).await?;
     let info = backend.inspect(&container).await?;
     let workspace = workspace::list(&backend)
         .await?
@@ -785,7 +791,8 @@ async fn use_workspace(name: &str) -> Done {
     Ok(())
 }
 
-/// The container a command acts on: the one given, or the current Workspace's.
+/// The container a command acts on: the Workspace's of the name given, else the container given,
+/// else the current Workspace's (`workspace::resolve`).
 async fn target(
     backend: &DockerBackend,
     given: Option<&str>,
@@ -929,11 +936,7 @@ async fn runnables_of(
 ) -> Result<(String, Connection, String, brood_core::vscode::Runnables), Box<dyn std::error::Error>>
 {
     let backend = DockerBackend::connect()?;
-    let given = match given {
-        Some(given) => Some(workspace::container_of(&backend, given).await?),
-        None => None,
-    };
-    let (container, mut connection) = session::connect(given.as_deref()).await?;
+    let (container, mut connection) = session::connect(given).await?;
     let folder = backend.inspect(&container).await?.working_dir;
     let runnables = brood_api::run::load(&mut connection, &folder).await?;
     Ok((container, connection, folder, runnables))
@@ -1263,9 +1266,7 @@ async fn stats(given: Option<&str>) -> Done {
         }
         return Ok(());
     };
-    // A Workspace's name first, as `brood forward` takes it; otherwise a container.
-    let given = workspace::container_of(&backend, given).await?;
-    let (container, mut connection) = session::connect(Some(&given)).await?;
+    let (container, mut connection) = session::connect(Some(given)).await?;
     let u = backend.usage(&container).await?;
     let peaks = brood_api::usage::peaks(&mut connection).await;
     let count = |n: Option<u64>| n.map_or("-".into(), |n| n.to_string());
