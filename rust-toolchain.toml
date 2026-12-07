@@ -1,5 +1,5 @@
 # The one Rust release of the workspace, its components, and the targets of the Brood Server
-# (OPS-rust-workspace-with-cargo §1, OPS-server-linked-static-musl).
+# (OPS-rust-workspace-with-cargo §1, OPS-server-built-static-beside-brood).
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"

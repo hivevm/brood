@@ -8,14 +8,19 @@
 ## Context
 
 A UI shows every Workspace and drives each as the CLI does (G-10): a list with live state, a
-terminal, starting a Workspace, Claude Code sessions, and the files. The maintainer chose a web
-UI that `brood` serves, and wants to be free to change the UI's technology at any time, to a
-desktop app, a mobile app, or a terminal UI. The project carries no Node.js
-([API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md)).
+terminal, starting a Workspace, Sessions, Claude Code, and the files. The maintainer chose a web
+UI that `brood` serves, and keeps the freedom to change the UI's technology at any time, to a
+desktop app, a mobile app, or a terminal UI.
 
-Whoever reaches such a server drives the container engine, which is root on the host, and the
-logins every Workspace shares
-([SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md)).
+Forces:
+
+- **No Node.js.** The specification's constraints allow no Node.js on the host, so the web UI
+  has no build step of the JavaScript ecosystem.
+- **What a UI reaches.** Whoever reaches such a server drives the container engine, which is root
+  on the host, and the logins the Workspaces share
+  ([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)).
+- **A browser is the client.** Any page the user opens may send requests to the loopback, and a
+  rebound DNS name may point at it.
 
 ## Decision
 
@@ -45,9 +50,8 @@ a client of that API alone.
 
 - access from another machine, through a VPN or an app, with TLS and accounts;
 - several users of one server;
-- the crate that serves the API, which changes the crate graph of
-  [ARC-crates-with-devcontainer-model](ARC-crates-with-devcontainer-model.md) and is decided in the
-  UI's first ticket.
+- the crate that serves the API and its place in the crate graph, which
+  [ARC-crates-with-local-api](ARC-crates-with-local-api.md) decides.
 
 ## Latitude
 
@@ -57,8 +61,8 @@ a client of that API alone.
 
 - **gRPC-Web or Connect on the existing Protocol Buffers** — typed clients, but streams in a
   browser are limited, and every client needs generated code.
-- **A UI that links `brood-core` directly**, as a desktop app could — the fastest start, but the
-  next UI technology would start from nothing, and an app could never reach it.
+- **A UI that links `brood-core` directly**, as a desktop app can — the fastest start, but the
+  next UI technology would start from nothing, and an app never reaches it.
 - **A frontend in Rust compiled to WebAssembly** — one language, but a second toolchain, and the
   terminal still runs in JavaScript.
 - **Listening on every address, with the token alone** — reachable over a VPN at once, but it puts
@@ -80,14 +84,17 @@ a client of that API alone.
 - Negative / trade-offs: plain JavaScript without a framework grows harder to structure as the UI
   grows.
 - Follow-ups: remote access through a VPN or an app, with TLS and accounts.
-- Follow-ups: the crate that serves the API, and its place in the crate graph.
 
 ## Enforcement
 
-Tests of the serving crate call every endpoint without the token, from a foreign `Origin`, and
-with a foreign `Host`, and expect 401. A test checks that the server listens on the loopback
-address alone.
-Each cites this ADR with a `Verifies:` marker.
+The tests of `brood-api` cite this ADR with a `Verifies:` marker:
+
+- `crates/brood-api/tests/api.rs` calls every endpoint without the token, from a foreign
+  `Origin`, and with a foreign `Host`, and expects 401. It checks that the server listens on the
+  loopback address alone.
+- `crates/brood-api/tests/engine.rs` opens a terminal of a real Workspace through the API.
+- `crates/brood-api/tests/phases.rs` finds each phase of a start in the table of `docs/API.md`
+  and named in the UI.
 
 **Not mechanically decidable:** that a UI uses only endpoints `docs/API.md` describes (clauses 1
 and 3). The review of each change to a UI or to the API checks it.

@@ -6,7 +6,7 @@
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands G-22 API-forwards-held-by-daemon
 //! Verifies: ARC-host-ids-gated-per-engine Q-4
-//! Verifies: ARC-images-built-from-dockerfile G-21 API-run-args-from-named-list
+//! Verifies: ARC-images-built-from-dockerfile G-21 API-run-args-and-host-requirements
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -485,8 +485,8 @@ fn the_run_args_reach_the_container() {
     assert!(ok, "brood up with run arguments failed: {stderr}");
     let (ok, _, stderr) = scratch.brood(&["use", &name]);
     assert!(ok, "brood use failed: {stderr}");
-    // The limits read in the container's own cgroup (API-resource-limits-and-host-requirements).
-    // Verifies: API-resource-limits-and-host-requirements G-23
+    // The limits read in the container's own cgroup (API-run-args-and-host-requirements).
+    // Verifies: API-run-args-and-host-requirements G-23
     let shown = scratch.shell(
         "echo \"[$(hostname)] [$(stat -c %a /scratch)] \
          [$(grep -c host.docker.internal /etc/hosts)] \

@@ -12,15 +12,18 @@ host before the container is created or started. `onCreateCommand` and `postCrea
 once in a new container, and `postStartCommand` at each start. Each takes three forms: a string
 run by a shell, an array run without one, and an object whose entries run in parallel. NUC
 projects use them; Brood's own definition makes a folder with `initializeCommand` and sets git
-hooks with `postStartCommand` (spec nuc-definitions).
+hooks with `postStartCommand`. `brood up` runs them and reports the output of each as it comes
+(G-22).
 
 `initializeCommand` is code of a repository that runs on the user's machine, outside every
 container. For a local folder the user put that code there. For a Git URL, `brood up` fetched it
-a moment ago from a repository the user may not have read (user story 5 of the spec).
+a moment ago from a repository the user may not have read. The specification forbids it: the
+`devcontainer.json` of a Git URL runs no command on the host without the user's instruction
+(*Threats & Forbidden Actions*).
 
-Brood starts every process in a Workspace through the Brood Server
-([API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md)). It runs as the Workspace's user,
-with its `remoteEnv`. A command that fails
+Brood starts every process in a Workspace through the Brood Server, which runs as the
+Workspace's user with its `remoteEnv`
+([API-server-relay-and-stop-byte §1](API-server-relay-and-stop-byte.md)). A command that fails
 leaves a Workspace without what it should have set up. VS Code shows the failure and keeps the
 container.
 
@@ -30,26 +33,29 @@ We will run the lifecycle commands through the Brood Server, and the host comman
 local folder or on request.
 
 1. **Subset.** `initializeCommand`, `onCreateCommand`, `postCreateCommand`, and
-   `postStartCommand` join the subset of
+   `postStartCommand` are in the subset of
    [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md).
    `updateContentCommand`, `postAttachCommand`, and `waitFor` stay refused.
 2. **Forms.** A string runs through `/bin/sh -c`, and an array runs as written without a shell.
    An object runs its entries in parallel, each a string or an array. Each command in the
    container runs through the user's login shell, for the environment a login sets. Every
-   command runs with its standard input closed.
-   Variables are substituted as in every other property.
+   command runs with its standard input closed. Variables are substituted as in every other
+   property.
 3. **Container.** `onCreateCommand` and `postCreateCommand` run in this order, as the Workspace's
-   user, in its folder, through the Brood Server. Brood records their success in the file
-   `/var/lib/brood/created` of the container, written as root. Until that file exists, each
-   `brood up` runs them again. `postStartCommand` runs after them on each start of the
-   container, and after create commands that ran in a running container.
+   user, in its folder, through the Brood Server.
+   - Brood records their success in the file `/var/lib/brood/created` of the container, written
+     as root. Until that file exists, each `brood up` runs them again.
+   - `postStartCommand` runs after them on each start of the container, and after create
+     commands that ran in a running container.
 4. **Host.** `initializeCommand` runs on the host before Brood creates or starts the container,
-   in the source folder. For a Git URL, `brood up` must refuse it by name before it runs anything
-   of the definition, unless `--allow-host-command` asks for it. With it, the command runs in the
-   folder of a clone on the host, or in the user's home for a clone in the volume. The API's
-   start takes the same choice as `allowHostCommand`. A clone into a host folder stays there
-   after a refusal, and `brood up` on that folder starts it as a local folder; the refusal says
-   so.
+   in the source folder.
+   - For a Git URL, `brood up` must refuse it by name, unless `--allow-host-command` asks for it.
+     The refusal comes before `brood up` runs anything of the definition.
+   - With that flag, the command runs in the folder of a clone on the host. For a clone in the
+     volume, it runs in the user's home.
+   - The API's start takes the same choice as `allowHostCommand`.
+   - A clone into a host folder stays there after a refusal, and `brood up` on that folder
+     starts it as a local folder. The refusal says so.
 5. **Output.** `brood up` reports the output of each command as it comes, after a phase that
    names the command. A command that fails ends `brood up` with an error naming the property,
    the entry of an object, and the exit status. The container stays.
@@ -97,8 +103,9 @@ None.
 
 ## Enforcement
 
-The unit tests of `brood-devcontainer` read the three forms and refuse the commands of clause 1
-that stay refused. The unit tests of `brood-core` run the host command for a local folder and
-refuse it for a Git URL without the request. The integration test in the job `integration` runs
-each kind of command, a failing one included, and starts a stopped Workspace again. Each cites
-this ADR with a `Verifies:` marker.
+The unit tests of `brood-devcontainer` in `tests/lifecycle.rs` read the three forms and refuse
+the commands of clause 1 that stay refused. The unit tests of `brood-core` in `src/workspace.rs`
+run the host command for a local folder and refuse it for a Git URL without the request. The
+integration test in `crates/brood-cli/tests/workspaces.rs`, run in CI, runs each
+kind of command, a failing one included, and starts a stopped Workspace again. Each cites this
+ADR with a `Verifies:` marker.

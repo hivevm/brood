@@ -1,5 +1,5 @@
 //! The placement of the Brood Server into a container and the start of its Exec Tunnel
-//! (SEC-server-placed-by-digest, OPS-server-binaries-beside-brood).
+//! (SEC-server-placed-by-digest, OPS-server-built-static-beside-brood).
 
 use std::path::{Path, PathBuf};
 
@@ -259,7 +259,7 @@ pub fn target_for(architecture: &str) -> Result<&'static str, CoreError> {
 }
 
 /// The server directory: `BROOD_SERVER_DIR` where it is set, otherwise `brood-server` beside the
-/// running binary (OPS-server-binaries-beside-brood §1, §2).
+/// running binary (OPS-server-built-static-beside-brood §5, §6).
 pub fn server_dir() -> Result<PathBuf, CoreError> {
     if let Some(dir) = std::env::var_os("BROOD_SERVER_DIR") {
         return Ok(PathBuf::from(dir));
@@ -347,7 +347,7 @@ fn directory(builder: &mut tar::Builder<Vec<u8>>, path: &str, mode: u32) -> Resu
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-server-placed-by-digest OPS-server-binaries-beside-brood ARC-backends-start-containers
+    //! Verifies: SEC-server-placed-by-digest OPS-server-built-static-beside-brood ARC-backends-start-containers
     //! Verifies: API-server-relay-and-stop-byte
     //! Verifies: API-devcontainer-json-subset-with-features
     use super::*;

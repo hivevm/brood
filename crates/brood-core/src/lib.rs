@@ -90,7 +90,7 @@ pub trait Backend: Send + Sync {
     fn rootless(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
     /// The CPUs and memory the engine offers its containers
-    /// (API-resource-limits-and-host-requirements §4).
+    /// (API-run-args-and-host-requirements §9).
     fn capacity(&self) -> impl Future<Output = Result<Capacity, CoreError>> + Send;
 
     /// What the running container uses now, as the engine counts it (API-workspace-usage §1).
@@ -297,7 +297,7 @@ pub struct ContainerSpec {
     /// (ARC-host-ids-gated-per-engine); the engine's own where `None`.
     pub userns: Option<String>,
     /// The extra hosts, the host's network, the limit of processes, and the hostname
-    /// (API-run-args-from-named-list).
+    /// (API-run-args-and-host-requirements).
     pub run_args: brood_devcontainer::RunArgs,
     /// Host paths of devices the container is given, such as the GPU for the host's display
     /// (SEC-host-display-for-workspace §4).
@@ -357,7 +357,7 @@ impl<T: AsyncRead + AsyncWrite + Send> TunnelIo for T {}
 pub enum CoreError {
     /// The container engine refused or failed a call.
     Engine(String),
-    /// No Brood Server binary lies where Brood looked (OPS-server-binaries-beside-brood §3).
+    /// No Brood Server binary lies where Brood looked (OPS-server-built-static-beside-brood §7).
     NoServerBinary(PathBuf),
     /// Brood carries no Brood Server for this architecture (SEC-server-placed-by-digest §6).
     UnknownArchitecture(String),

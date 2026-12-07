@@ -4,26 +4,34 @@
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood shell`, `brood exec`, `brood claude`, `brood sessions`, `brood attach`, and `brood kill`, and every UI
-- **Supersedes:** [API-sessions-with-watchers](API-sessions-with-watchers.md)
 
 ## Context
 
-[API-sessions-with-watchers](API-sessions-with-watchers.md) lets one client write to a Session
-and any number watch it. A broken tunnel attaches again for up to 30 seconds (G-17). Its
-implementation in PR #35 went past it in two ways, which the design revision of 2026-12-07 found:
+The Brood Server keeps running when its client goes
+([API-server-relay-and-stop-byte §1](API-server-relay-and-stop-byte.md)). That alone keeps
+nothing: a terminal or a process that belongs to the call that started it receives `SIGHUP` when
+the call drops. The specification asks more of a Session:
 
+- it keeps running when its client detaches or its Exec Tunnel ends, without a signal (G-12);
+- a later client lists it and attaches to it again, and receives its output since the last
+  attach, up to a bound (G-13);
+- a client ends it by its id, without attaching (G-15);
+- a client watches it without typing and without taking it over (G-16);
+- a client whose tunnel breaks attaches to it again within 30 seconds, or detaches (G-17).
+
+Forces:
+
+- **Detach as `docker attach` does.** Every end of `brood` only detaches. The detach keys detach
+  on purpose, Ctrl-P Ctrl-Q unless the user names others. Ctrl-C goes to the process in the
+  Workspace as `SIGINT`.
+- **What "without losing anything" can mean.** A full-screen program such as Claude Code redraws
+  its screen on `SIGWINCH`, so its state comes back. Output of a shell or a headless run has no
+  such redraw and needs a buffer of bounded size.
 - **Where the output stopped.** A reattach that received the kept output again would show up to
-  1 MiB twice. The server now says where in all of a Session's output the bytes it sends start,
-  `from`. The attach names how far the client got, `after`. The ADR says neither.
-- **The client's own old attach.** The server may still count the dead attach of a broken tunnel
-  as the writer. A reattach cannot tell it from another client that took the Session over. It
-  waits all 30 seconds, then leaves, and the user attaches by hand. G-17 exists to prevent that.
-
-On 2026-12-07 the maintainer chose an identity of the client in each attach to write. A reattach
-with the same identity takes back its own old attach at once. Another client is never taken over
-by a reattach.
-
-The rest of API-sessions-with-watchers stands as it is, and this ADR restates it.
+  1 MiB twice. Only the server knows where its kept output starts in all of a Session's output.
+- **The client's own old attach.** After a break, the server may still count the dead attach of
+  the client's old tunnel as the writer. A reattach has to tell that attach apart from another
+  client that took the Session over during the break, or it waits out all 30 seconds.
 
 ## Decision
 
@@ -108,8 +116,34 @@ None.
 
 ## Alternatives considered
 
-- **API-sessions-with-watchers as it stands** — a reattach shows kept output twice, and leaves
-  after 30 seconds where its own old attach still writes.
+- **Sessions bound to their call** — a terminal or process ended with the call that started it,
+  and received `SIGHUP` when the call dropped. G-12 rules that out.
+- **One client attached at a time, and no other** — an earlier decision let one client attach,
+  with a takeover, and no client watch. It ended no Session by its id, fixed the detach keys at
+  Ctrl-P Ctrl-Q, and detached at once on a broken tunnel. G-15, G-16, and G-17 asked for each of
+  these, so the next decision added watchers, the end by id, the user's detach keys, and the
+  reattach.
+- **A reattach that receives the kept output again, and waits out its own old attach** — that
+  next decision resent the kept output on a reattach, which showed up to 1 MiB twice. It did
+  not tell its own old attach from another client's, so it left after 30 seconds where its own
+  old attach still wrote. This decision added `from`, `after`, and the identity.
+- **Shared attach, as tmux shares a session** — every client sees and types at once. Two writers
+  interleave, and the terminal's size has to fit the smallest. The maintainers chose one writer
+  and a takeover.
+- **Watchers that hold back the writer** — a stalled browser tab would stop the shell.
+- **A terminal emulator in the Brood Server**, which sends the exact screen on attach — exact,
+  but a heavy dependency in a static binary (Q-5). `SIGWINCH` redraws full-screen programs, and
+  the kept output covers the rest.
+- **Output to a file in the Workspace, unbounded** — keeps everything, at the cost of a disk that
+  fills while an agent runs for hours.
+- **Exited Sessions kept until a user discards them** — a list that grows without bound. Removal
+  after one client confirmed the exit loses nothing a user saw.
+- **Ctrl-C detaches** — leaves no key that interrupts a headless run, which every terminal user
+  expects from Ctrl-C.
+- **Reattach without a bound** — `brood` would hang on a Workspace that is gone. The maintainer
+  chose 30 seconds.
+- **Reattach by the server** — the server cannot reach the client; only the client can open a new
+  tunnel.
 - **A reattach takes over any writer** — it pushes out a client that took the Session over during
   the break. The review of PR #35 found this.
 - **The server drops a dead attach sooner, by a keepalive** — the relay of a broken tunnel may
@@ -119,39 +153,60 @@ None.
 
 ## Sources / Prior art
 
-- `docker container attach`, `--detach-keys` and its format —
+- `docker container attach`, the detach keys, `--detach-keys`, and their format —
   <https://docs.docker.com/reference/cli/docker/container/attach/>.
-- tmux, read-only clients (`attach -r`) — <https://man.openbsd.org/tmux.1#attach-session>.
+- dtach, its redraw method `winch` on attach — <https://man.archlinux.org/man/dtach.1.en>.
+- tmux, sessions shared by several clients, and read-only clients (`attach -r`) —
+  <https://github.com/tmux/tmux/wiki/Getting-Started>,
+  <https://man.openbsd.org/tmux.1#attach-session>.
+- tty_ioctl(4), `TIOCSWINSZ` and `SIGWINCH` —
+  <https://man7.org/linux/man-pages/man4/tty_ioctl.4.html>.
 - mosh, which resumes a session after a broken connection from where its client stood —
   <https://mosh.org/mosh-paper.pdf>.
-- The sources of API-sessions-with-watchers.
 
 ## Consequences
 
-- Positive: a short network break costs no detach and shows nothing twice. A client whose old
-  attach still counts gets its Session back at once.
+- Positive:
+  - Nothing a user starts dies with `brood`. CLI and UI attach to the same Session.
+  - A team member watches an agent work without taking its terminal.
+  - A hung Session ends without an attach.
+  - A short network break costs no detach and shows nothing twice. A client whose old attach
+    still counts gets its Session back at once.
 - Negative / trade-offs:
+  - Output older than the last 1 MiB of a Session is gone when nobody was attached.
+  - A shell's screen comes back as its kept bytes, not as it stood.
+  - A first detach key reaches a shell only after the next key, as with `docker attach`.
+  - Sessions nobody attaches to again live until their process exits or the server restarts.
   - The server keeps a list of watchers per Session, and drops a slow one.
   - A watcher of a terminal sees it at the writer's size.
   - During a reattach, output waits in the kept output, up to 1 MiB.
   - Two runs of `brood` on one host have two identities; each takes back only its own attach.
-- Follow-ups: none.
+- Follow-ups: Sessions in a dispatching agent's own workflow.
 
 ## Enforcement
 
-The tests of the Sessions, in the pattern of the Handshake, cite this ADR with a `Verifies:`
-marker. They check:
+Tests cite this ADR with a `Verifies:` marker.
+
+The tests of the Sessions, in the pattern of the Handshake, join client and Brood Server in one
+process (`crates/brood-client/tests/sessions.rs`, `crates/brood-server/src/sessions.rs`,
+`crates/brood-server/src/process.rs`). They check:
+- a dropped connection sends no signal, and the Session runs on;
+- an attach receives the kept output, at most the last 1 MiB, and sets its size with `SIGWINCH`;
+- a second client takes the Session over, and the first is told;
 - a watcher sees the output and cannot type;
 - a slow watcher loses its attach, with its status, while the writer goes on;
-- every client receives the exit;
+- every client receives the exit, and an exit no client confirmed stays for the next attach;
 - the end by id;
 - the list's count of watchers;
 - `from` and `after`, a client that attached late included;
 - a reattach that takes back its own attach, and one that takes back no other's.
 
-The tests of the CLI's loops check:
+The tests of the CLI's loops (`crates/brood-cli/src/session.rs`) check:
 - the detach keys of `--detach-keys` and `BROOD_DETACH_KEYS`;
 - the reattach after a broken tunnel, the output that comes once, and the detach after 30 seconds
   without one.
 
-An engine test watches a Session and ends it by `brood kill`.
+The tests of the local API (`crates/brood-api/tests/api.rs`) list Sessions and attach to them
+over a WebSocket, as a UI does. The engine tests of `crates/brood-cli/tests/exec_tunnel.rs` detach
+from a shell in a real container and attach again, and watch a Session while `brood kill` ends
+it.

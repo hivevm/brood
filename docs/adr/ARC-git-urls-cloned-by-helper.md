@@ -12,12 +12,20 @@
 ([ARC-workspace-paths-and-clone-targets §5](ARC-workspace-paths-and-clone-targets.md)). The
 engine's API writes no file into a volume by itself. A process in a container must do it. Brood
 reads the Definition itself
-([API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md)). It needs
-the clone's `devcontainer.json` before it creates the Workspace's container, since the image and
-mounts come from there.
+([API-devcontainer-json-subset-with-features §1](API-devcontainer-json-subset-with-features.md)).
+It needs the clone's `devcontainer.json` before it creates the Workspace's container, since the
+image and mounts come from there.
 
 The host may have no git. The image a Workspace runs is unknown until its Definition is read, and
 it may have no git either.
+
+A clone is a repository someone else wrote. Each read of it on the host's side stays within the
+clone and follows no symbolic link
+([SEC-url-sources-read-within-clone §2](SEC-url-sources-read-within-clone.md),
+[SEC-url-sources-read-within-clone §3](SEC-url-sources-read-within-clone.md)). The helper that
+clones into a host folder binds that folder, so where the engine enforces SELinux it is created
+with `label=disable`
+([SEC-selinux-off-for-host-binds §3](SEC-selinux-off-for-host-binds.md)).
 
 ## Decision
 
@@ -47,7 +55,7 @@ subfolder of the volume into the Workspace.
    Definition's, otherwise the image's.
 8. **Record.** The label `brood.source` of a Workspace from a volume clone holds the URL. A clone
    on the host is a local folder, and its label holds the folder
-   ([ARC-workspaces-recorded-as-container-labels](ARC-workspaces-recorded-as-container-labels.md)).
+   ([ARC-workspaces-recorded-as-container-labels §1](ARC-workspaces-recorded-as-container-labels.md)).
 
 **Out of scope:**
 
@@ -85,7 +93,7 @@ None.
 
 - Positive: a Git URL starts without git on the host, and a clone is shared by no other
   Workspace.
-- Negative / trade-offs: the subpath mount needs Docker 26 or later, and a Podman whose
+- Negative / trade-offs: the subpath mount needs Docker 26 or later, and a Podman or Kiri whose
   compatible API knows `Subpath`.
 - Negative / trade-offs: the git image is one more image in the supply chain, pulled from its
   registry on the first clone.
@@ -96,5 +104,5 @@ None.
 
 An integration test clones a small public repository into the volume and into a host folder,
 and starts both. It starts the volume clone again without a second clone, and fails on a URL
-that does not clone. Unit tests of `brood-core` check the name, the mount, and the refused
-variable. Both cite this ADR with a `Verifies:` marker.
+that does not clone. Unit tests of `brood-core` and `brood-devcontainer` check the name, the
+mount, and the refused variable. Each cites this ADR with a `Verifies:` marker.

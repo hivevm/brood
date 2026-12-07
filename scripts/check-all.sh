@@ -252,7 +252,7 @@ run "Shell lint" scripts/check-shell.sh
 run "Build check self-test" scripts/test-check-build.sh
 run "Build" scripts/check-build.sh
 # The integration check builds the Brood Server through this script; a developer runs it to place
-# a fresh build with BROOD_SERVER_DIR (OPS-server-binaries-beside-brood).
+# a fresh build with BROOD_SERVER_DIR (OPS-server-built-static-beside-brood).
 # On instruction: scripts/build-server.sh
 # The release workflow builds the archive through this script, which a human starts
 # (OPS-releases-on-version-path-tags); here it checks the inputs of a release and builds nothing.

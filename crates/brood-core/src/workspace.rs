@@ -294,10 +294,10 @@ pub enum Phase {
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),
     /// The Workspace shares the host's network, by `--network host`
-    /// (API-run-args-from-named-list §4).
+    /// (API-run-args-and-host-requirements §4).
     HostNetwork,
     /// The engine offers less than `hostRequirements` asks, as a sentence; the Workspace starts all
-    /// the same (API-resource-limits-and-host-requirements §4).
+    /// the same (API-run-args-and-host-requirements §9).
     HostRequirements(String),
     /// A new container of a Git URL's source gets none of the host's logins
     /// (SEC-logins-shared-with-local-sources §4).
@@ -1749,7 +1749,7 @@ mod tests {
 
     #[tokio::test]
     async fn up_names_what_it_does_not_act_on_and_the_cpus_the_engine_lacks() {
-        //! Verifies: API-resource-limits-and-host-requirements G-23
+        //! Verifies: API-run-args-and-host-requirements G-23
         let source = folder(
             "not-acted-on",
             "alpha",
@@ -1790,7 +1790,7 @@ mod tests {
     #[tokio::test]
     async fn a_shortfall_of_memory_is_named_in_gib_and_an_engine_without_an_answer_is_not_checked()
     {
-        //! Verifies: API-resource-limits-and-host-requirements G-23
+        //! Verifies: API-run-args-and-host-requirements G-23
         let source = folder(
             "memory-short",
             "alpha",
@@ -2014,7 +2014,7 @@ mod tests {
 
     #[tokio::test]
     async fn up_creates_the_container_with_the_run_args_and_names_the_host_network() {
-        // Verifies: API-run-args-from-named-list G-21
+        // Verifies: API-run-args-and-host-requirements G-21
         let source = folder(
             "run-args",
             "alpha",

@@ -4,29 +4,33 @@
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood daemon`, `brood up`, `brood forward`, and `brood serve`
-- **Supersedes:** [API-ports-found-and-forwarded](API-ports-found-and-forwarded.md), [ARC-host-daemon-holds-forwards](ARC-host-daemon-holds-forwards.md)
 
 ## Context
 
-Two ADRs decide the forwards of a Workspace.
-[API-ports-found-and-forwarded](API-ports-found-and-forwarded.md) decides which ports are served,
-under which attributes, and over which calls.
-[ARC-host-daemon-holds-forwards](ARC-host-daemon-holds-forwards.md) decides that a `brood daemon`
-holds them while `brood` is gone (G-18, G-19).
+A Definition lists in `forwardPorts` the ports of servers in the container that the user opens on
+the host, such as a web server on port 8000. VS Code serves each on the host's `localhost`, and
+forwards the ports a process opens while the container runs, under the attributes
+`portsAttributes` gives them. G-18 asks the same of Brood, for TCP and for UDP, unless a port's
+`onAutoForward` is `ignore` or the Workspace runs on the host's own network. G-19 asks that the
+forwards stay served while `brood` is gone, until the Workspace stops or the user stops them.
 
-Both left three holders: the daemon, and `brood serve` and `brood forward` where no daemon runs.
-The reviews of PR #35 found them contending three times:
-- `serve` and the daemon held the same ports, and the daemon's went one port up;
-- `serve` took over ports that a daemon started again then needed;
-- under the host's own network, a holder found its own listeners and forwarded them again.
+Forces:
 
-The implementation also went past both ADRs, which the design revision of 2026-12-07 found:
-- `brood serve` starts the daemon too, and a daemon of another version is stopped first;
-- a UDP port in the container's ephemeral range is a client's socket, and is not found;
-- a Workspace on the host's own network has its ports on the host already.
-
-On 2026-12-07 the maintainer chose the daemon as the only holder. `brood serve` and `brood
-forward` show its forwards. The two decisions have grown into one, which this ADR records.
+- **The tunnel is the only way in.** The Brood Server listens on no network port
+  ([API-server-relay-and-stop-byte §3](API-server-relay-and-stop-byte.md)), and every byte
+  between host and container goes through the Exec Tunnel. gRPC carries many streams on the
+  tunnel's one HTTP/2 connection.
+- **A host port lives as long as the process that holds it.** `brood up` ends once the Workspace
+  runs. `brood forward` and `brood serve` end when the user stops them. Only a process of its own
+  outlives them.
+- **One holder.** Where `brood serve`, `brood forward`, and a daemon each held forwards, they
+  contended: two held the same ports, and one went a port up; one took over ports that a daemon
+  started again then needed. The maintainer chose the daemon as the only holder on 2026-12-07.
+- **What counts as a listener.** A UDP port in the container's ephemeral range is a client's
+  socket, such as a resolver's. A Workspace on the host's own network has its ports on the host
+  already, and a holder there would find its own listeners and forward them again.
+- **No service of the system.** The maintainer declined to install a service of systemd or
+  launchd; the daemon starts on demand.
 
 ## Decision
 
@@ -104,7 +108,8 @@ up`, `brood forward`, and `brood serve` start, and which they only show.
 
 - forwarding to another host than the container, as `"db:5432"` asks;
 - ports of another network namespace than the container's;
-- opening a browser;
+- opening a browser, which
+  [API-host-browser-opened-for-ports](API-host-browser-opened-for-ports.md) decides;
 - a daemon that starts at login;
 - holding anything but forwards.
 
@@ -114,27 +119,47 @@ None.
 
 ## Alternatives considered
 
-- **Three holders, as API-ports-found-and-forwarded and ARC-host-daemon-holds-forwards leave
-  them** — the reviews of PR #35 found them contending three times. The maintainer chose one.
+- **Forwards held in the foreground by `brood forward` or `brood serve`** — an earlier decision
+  served the TCP ports of `forwardPorts` alone, each at the same host port or with an error,
+  while one of these commands ran. A forward ended with the command, which G-19 rules out, and it
+  found no port a process opened (G-18).
+- **Three holders** — the next decisions added found ports, the attributes, and UDP, and a
+  `brood daemon` beside `brood forward` and `brood serve`, each of which held forwards where no
+  daemon ran. The reviews of PR #35 found them contending three times. The maintainer chose one
+  holder.
 - **`brood serve` holds the forwards where no daemon runs** — a daemon started later finds its
   ports taken, and its forwards go one port up.
+- **`brood up` holds the forwards** — `brood up` ends once the Workspace runs.
 - **`brood forward --detach`, one process per Workspace** — one more process per Workspace, and
   nothing finds them all again.
 - **A user service of systemd or launchd** — robust, but per platform, and it installs into the
   user's system, which the maintainer declined.
 - **The Brood Server holds the forwards** — it lives in the container and cannot listen on the
   host.
+- **A listening socket of the Brood Server in the container** — breaks
+  [API-server-relay-and-stop-byte §3](API-server-relay-and-stop-byte.md).
+- **The engine's port publishing** (`-p 8000:8000`) — fixed when the container is created, and
+  the engine opens the port on every interface where the user does not name one.
+- **One Exec Tunnel per connection** — a new exec and Handshake for each connection a browser
+  opens; gRPC already carries many streams on one tunnel.
 - **Polling `ss` or `netstat` in the container** — a tool many images lack; `/proc/net` is there
   wherever Linux is.
+- **inotify or netlink for listening sockets** — no event exists for a socket that starts to
+  listen; Linux offers `sock_diag` dumps, which are a poll too.
 - **Every bound UDP port found** — a resolver's socket opens and closes a forward each time.
-- **UDP as raw datagrams without a source** — an answer could not find the host's client.
+- **UDP as raw datagrams without a source** — an answer cannot find the host's client.
 
 ## Sources / Prior art
 
+- Dev Container JSON reference, `forwardPorts` —
+  <https://containers.dev/implementors/json_reference/#general-properties>.
 - Dev Container JSON reference, `portsAttributes` and `otherPortsAttributes` —
   <https://containers.dev/implementors/json_reference/#port-attributes>.
 - VS Code, automatic port forwarding of found ports —
   <https://code.visualstudio.com/docs/remote/containers#_forwarding-or-publishing-a-port>.
+- gRPC streams over one HTTP/2 connection — <https://grpc.io/docs/what-is-grpc/core-concepts/>.
+- `kubectl port-forward`, which carries connections through the API server in the same way —
+  <https://kubernetes.io/docs/tasks/access-application-cluster/port-forward-access-application-cluster/>.
 - proc_net(5), the listening sockets in `/proc/net/tcp` and `/proc/net/udp` —
   <https://man7.org/linux/man-pages/man5/proc_net.5.html>.
 - The kernel's `ip_local_port_range` —
@@ -148,9 +173,10 @@ None.
   - a forward outlives the command that started it, and one process holds all of them;
   - no two holders contend for a port;
   - a server an agent starts in a Workspace is reachable from the host without a change to its
-    definition.
+    Definition, and the container gets no port.
 - Negative / trade-offs:
   - A process of Brood runs on the host until it is stopped or the host restarts.
+  - The daemon holds the engine's API, as `brood` does.
   - Without a daemon, no forward is held: a host where it cannot start forwards nothing.
   - A found port is served up to a second after it listens.
   - A UDP server in the ephemeral range is found by no holder; `forwardPorts` names it.
@@ -159,17 +185,30 @@ None.
 
 ## Enforcement
 
-- The unit tests of `brood-devcontainer` parse `portsAttributes` and `otherPortsAttributes` and
-  refuse an unknown key by name.
-- In-process tests cover `WatchPorts` against a listener the test opens, `Datagrams` against a
-  UDP echo, the choice of a host port, and the ephemeral range.
-- Tests of `brood-cli` check:
+Tests cite this ADR with a `Verifies:` marker:
+
+- The tests of `brood-devcontainer` (`crates/brood-devcontainer/tests/definition.rs`) parse
+  `forwardPorts`, `portsAttributes`, and `otherPortsAttributes`, and refuse an unknown key by
+  name.
+- In-process tests (`crates/brood-server/src/ports.rs`, `crates/brood-server/tests/stdio.rs`,
+  `crates/brood-client/tests/forward.rs`) cover:
+  - `WatchPorts` against a listener the test opens, and the ephemeral range;
+  - `Connect` and `Datagrams` against a TCP server and a UDP echo;
+  - the choice of a host port.
+- Tests of `brood-core` (`crates/brood-core/src/workspace.rs`, `crates/brood-core/src/docker.rs`)
+  read the forwarded ports from the label `devcontainer.metadata`, and find a Workspace's
+  container by its name.
+- Tests of `brood-cli` (`crates/brood-cli/src/daemon.rs`, `crates/brood-cli/tests/daemon.rs`)
+  check:
   - the socket directory's owner and mode, and its refusal;
   - the lock that keeps one daemon;
   - `daemon status` and `daemon stop`;
   - that `brood serve` and `brood forward` hold no forward of their own.
-- Engine tests:
+- Tests of `brood-api` (`crates/brood-api/src/lib.rs`, `crates/brood-api/tests/api.rs`) check:
+  - the holder holds a running Workspace's forwards, `brood serve` shows them, and a stop frees
+    them;
+  - a taken host port is served at the next free one, and both are named;
+  - a Workspace on the host's own network has no found port forwarded.
+- Engine tests (`crates/brood-cli/tests/workspaces.rs`):
   - a server started in a Workspace is found and forwarded;
   - a Workspace's port is forwarded after `brood up` ended.
-
-Each cites this ADR with a `Verifies:` marker.

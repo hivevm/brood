@@ -7,18 +7,26 @@
 
 ## Context
 
-Claude Code runs in each Workspace (G-8). VS Code brings it into a container through an extension,
-and the Dev Container Feature of Anthropic installs it through npm, with Node.js
-into the image. Brood interprets neither the extension nor Features yet
-([API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md)), so a
-Workspace has Claude Code only where its image brings it.
+Claude Code runs in each Workspace (G-8, G-9). VS Code brings it into a container through an
+extension, which Brood does not interpret: `customizations` is ignored
+([API-devcontainer-json-subset-with-features §5](API-devcontainer-json-subset-with-features.md)).
+Anthropic's Dev Container Feature installs it through npm, with Node.js in the image. Brood builds
+a Feature that a Definition names
+([API-devcontainer-json-subset-with-features §8](API-devcontainer-json-subset-with-features.md)),
+but few Definitions name this one. So without a step of its own, a Workspace has Claude Code only
+where its image or its Definition brings it.
 
 Anthropic's own installer, `https://claude.ai/install.sh`, installs a native binary of Claude Code
-for the user who runs it, without Node.js. It needs `bash`, and `curl` or `wget`. It installs
-under that user's home, so it must run as the Workspace's user. `brood` itself downloads nothing
-over HTTPS, since a TLS library would bring C code into its static build
-([OPS-releases-by-manual-workflow](OPS-releases-by-manual-workflow.md)). The maintainer chose
-the installer in the container.
+for the user who runs it, without Node.js. It needs `bash`, and `curl` or `wget`. It installs under
+that user's home, so it must run as the Workspace's user. `brood` itself downloads nothing over
+HTTPS, since a TLS library would bring C code into its static build
+([OPS-releases-on-version-path-tags §3](OPS-releases-on-version-path-tags.md)). The maintainer
+chose the installer in the container.
+
+The start of a Workspace runs this install as one of its steps, beside the placement of the Brood
+Server ([ARC-start-steps-in-one-place](ARC-start-steps-in-one-place.md)). The Workspace shares the
+host's Claude Code login through `CLAUDE_CONFIG_DIR`
+([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)).
 
 ## Decision
 
@@ -48,7 +56,7 @@ user, on the stable channel.
 
 - channels and versions other than `stable`, and the updates Claude Code makes itself;
 - images without network access, and an installer kept by Brood;
-- the Dev Container Feature of Claude Code, which comes with support for Features.
+- the Dev Container Feature of Claude Code.
 
 ## Latitude
 
@@ -60,8 +68,8 @@ None.
   with it C code in a build that has none.
 - **A helper container that downloads into a cache volume** — no TLS in `brood` and one download
   for every Workspace, but a mount of the volume at the creation of each container and more parts.
-- **Anthropic's Dev Container Feature** — it installs Node.js into the image, version 18, and Brood
-  interprets no Features yet.
+- **Anthropic's Dev Container Feature, added by Brood** — it installs Node.js 18 into the image,
+  and Brood would change a Definition the user wrote.
 - **Install only on request** — every new Workspace would need a step before `brood claude` works.
 
 ## Sources / Prior art
@@ -79,11 +87,11 @@ None.
 - Negative / trade-offs: an image without `bash` and a downloader gets no Claude Code.
 - Negative / trade-offs: a first `brood up` takes longer by the download of Claude Code, some
   hundred megabytes.
-- Follow-ups: Features, with the one of Claude Code.
+- Follow-ups: none.
 
 ## Enforcement
 
 A unit test of `brood-client` runs the install script against fake downloaders and a fake
-installer, and checks each result of clause 4. An integration test checks `present` with a stub of
-`claude` and `unavailable` in an image without `curl` and `wget`. Both cite this ADR with a
-`Verifies:` marker.
+installer, and checks each result of clause 4. It cites this ADR with a `Verifies:` marker. The
+integration test `crates/brood-cli/tests/claude.rs` checks `present` with a stub of `claude`, and
+`unavailable` in an image without `curl` and `wget`.

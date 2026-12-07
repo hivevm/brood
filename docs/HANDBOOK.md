@@ -388,8 +388,7 @@ nothing
 ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
 
 **`runArgs`.** Eight flags, as `--flag=value` or as two elements; any other is refused by name
-([API-run-args-from-named-list](adr/API-run-args-from-named-list.md),
-[API-resource-limits-and-host-requirements](adr/API-resource-limits-and-host-requirements.md)):
+([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)):
 
 - `--add-host <name>:<address>`, the address an IP address or `host-gateway`;
 - `--network host`, which `brood up` names in the phase `host-network`;

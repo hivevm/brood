@@ -7,14 +7,15 @@
 
 ## Context
 
-`brood-proto` generates its Rust code from Protocol Buffers with tonic's build crate
-([API-grpc-over-exec-tunnel](API-grpc-over-exec-tunnel.md)). By default that build runs the
-`protoc` compiler, a C++ binary the host must provide. The Dev Container and the CI runner ship
-none, and a version that differs between machines changes the generated code.
+The client and the Brood Server speak gRPC over the Exec Tunnel
+([API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md)). `brood-proto` generates its
+Rust code from Protocol Buffers with tonic's build crate. By default that build runs the `protoc`
+compiler, a C++ binary the host must provide. The Dev Container and the CI runner ship none, and a
+version that differs between machines changes the generated code.
 
-`protox` is a Protocol Buffers compiler written in Rust, release 0.10.0 on crates.io on
-2026-11-28. It produces the file descriptor set that `tonic-prost-build` compiles from, so the
-build needs no binary outside Cargo.
+`protox` is a Protocol Buffers compiler written in Rust. It produces the file descriptor set that
+`tonic-prost-build` compiles from, so the build needs no binary outside Cargo. `brood-proto` uses
+`protox` 0.10.0 and `tonic-prost-build` 0.14.9.
 
 ## Decision
 
@@ -52,6 +53,6 @@ None.
 
 ## Enforcement
 
-The job `build` runs on a runner without `protoc`, and the build of `brood-proto` there is the
-test. A test of `brood-proto` checks the generated service and cites this ADR with a `Verifies:`
-marker.
+The CI check `build` runs on a runner without `protoc`, and the build of `brood-proto` there is the
+test. The test `crates/brood-proto/tests/generated.rs` checks the generated service and cites this
+ADR with a `Verifies:` marker.

@@ -9,15 +9,19 @@
 ## Context
 
 The specification fixes Rust, one pinned toolchain, and one lockfile (*Constraints*). The Brood
-Server is a static binary for two architectures (Q-5, Q-4), and the client speaks gRPC to it
+Server is a static binary for two architectures (Q-4, Q-5), and the client speaks gRPC to it
 (G-1). The catalogue entry [toolchain](../../.agents/skills/propose-adr/concepts/toolchain.md)
-offers three forms. *The linter's own rules first* fits a project whose first code is the tracer
-bullet: clippy and rustfmt ship with the toolchain. *One tool per kind* adds a dependency check,
-which pays once the crate graph has a rule to hold
-([ARC-crates-depend-toward-proto](ARC-crates-depend-toward-proto.md)). That rule is held by a test
-over `cargo metadata`, so no further tool is needed for it.
+offers three forms, and two weigh here:
 
-On 2026-11-28 the stable channel of Rust is 1.100.1, released on 2026-11-25.
+- *The linter's own rules first*: clippy and rustfmt ship with the toolchain.
+- *One tool per kind*: it adds a dependency check, which pays once the crate graph has a rule to
+  hold ([ARC-crates-with-local-api](ARC-crates-with-local-api.md)). A test over `cargo metadata`
+  holds that rule, so no further tool is needed for it.
+
+`rust-toolchain.toml` pins the stable release 1.100.1, released on 2026-11-25. The Dev Container
+has no container engine
+([OPS-engine-tests-only-in-ci §3](OPS-engine-tests-only-in-ci.md)), so a plain
+`cargo test` there must pass without one.
 
 ## Decision
 
@@ -34,22 +38,23 @@ format, lint, build, and test.
    - lint: `cargo fmt --all --check` and
      `cargo clippy --workspace --all-targets --locked -- -D warnings`.
 4. **Runner.** `scripts/check-build.sh` must run the commands of clause 3. `scripts/check-all.sh`
-   must invoke it with a `run` line. The job `build` of `checks.yml` must run it after setting up
-   the toolchain.
+   must invoke it with a `run` line. The CI check `build` of `checks.yml` must run it after setting
+   up the toolchain.
 5. **Integration tests.** A test that needs a container engine must be marked `#[ignore]` with
-   the reason `needs a container engine`. The job `integration` of `checks.yml` must run these
-   tests with `cargo test --workspace --locked -- --ignored`.
+   the reason `needs a container engine`. The CI check `integration` of `checks.yml` must run
+   these tests with `cargo test --workspace --locked -- --ignored`.
 6. **Sensors.** The sensors are these, by kind:
    - behaviour: the tests and their `Verifies:` markers;
    - maintainability: clippy with `-D warnings`, rustc's `dead_code`, and
      `scripts/sensor-tests-kept.sh`;
    - architecture fitness: the structural test of
-     [ARC-crates-depend-toward-proto](ARC-crates-depend-toward-proto.md).
+     [ARC-crates-with-local-api](ARC-crates-with-local-api.md).
 
 **Out of scope:**
 
 - mutation testing, duplication detection, and `cargo-deny`, which a design revision may add;
-- how the Brood Server is linked for its targets.
+- how the Brood Server is linked for its targets, which
+  [OPS-server-built-static-beside-brood](OPS-server-built-static-beside-brood.md) decides.
 
 ## Latitude
 
@@ -59,12 +64,11 @@ format, lint, build, and test.
 ## Alternatives considered
 
 - **One tool per kind from the start** — `cargo-deny`, jscpd, and cargo-mutants before any code
-  shows which mistakes agents make here.
+  showed which mistakes agents make here.
 - **The nightly channel** — unstable features such as artifact dependencies would let the CLI
   embed the server. The specification asks for one pinned toolchain, and nightly moves daily.
 - **The integration tests in a separate crate without `#[ignore]`** — a plain `cargo test` would
-  then fail in the Dev Container, which has no engine
-  ([OPS-devcontainer-rust-without-engine](OPS-devcontainer-rust-without-engine.md)).
+  then fail in the Dev Container, which has no engine.
 
 ## Sources / Prior art
 
@@ -80,11 +84,12 @@ format, lint, build, and test.
 - Positive: a contributor and CI run the same four commands through one script, and the
   toolchain file pins them.
 - Negative / trade-offs: the pre-push hook skips the integration tests, so a change can pass
-  locally and fail in the job `integration`.
+  locally and fail in the CI check `integration`.
 - Follow-ups: when the pinned release moves, and who moves it.
 
 ## Enforcement
 
-The golden path's tests cite this ADR with a `Verifies:` marker. The rule `docs/check-lists` of
-`scripts/check-docs.sh` holds the job `build`, the run line of `scripts/check-all.sh`, and the
-required checks of `CONTRIBUTING.md` together.
+`scripts/test-check-build.sh`, `scripts/test-check-integration.sh`, and the structural test
+`crates/brood-cli/tests/crate_graph.rs` cite this ADR with a `Verifies:` marker. The rule
+`docs/check-lists` of `scripts/check-docs.sh` holds the CI check `build`, the run line of
+`scripts/check-all.sh`, and the required checks of `CONTRIBUTING.md` together.

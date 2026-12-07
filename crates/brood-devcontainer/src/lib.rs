@@ -61,7 +61,7 @@ pub const SUBSET: &[&str] = &[
 ];
 
 /// The properties Brood accepts and names as not acted on (§14); of `hostRequirements`, its
-/// `storage` and `gpu` are named so too (API-resource-limits-and-host-requirements).
+/// `storage` and `gpu` are named so too (API-run-args-and-host-requirements).
 pub const NOT_ACTED_ON: &[&str] = &["shutdownAction"];
 
 /// The properties for other tools, which Brood ignores (§5).
@@ -93,7 +93,7 @@ pub struct Definition {
     pub remote_env: BTreeMap<String, Option<String>>,
     pub mounts: Vec<Mount>,
     /// What the run arguments of the named list ask of the container
-    /// (API-run-args-from-named-list).
+    /// (API-run-args-and-host-requirements).
     pub run_args: RunArgs,
     /// The Features to install into the image (API-devcontainer-json-subset-with-features §8).
     pub features: Vec<Feature>,
@@ -113,7 +113,7 @@ pub struct Definition {
     /// (SEC-host-ports-reachable-from-workspace §3, SEC-host-display-for-workspace §1).
     pub brood: BroodCustomizations,
     /// The CPUs and memory `hostRequirements` asks of the host
-    /// (API-resource-limits-and-host-requirements).
+    /// (API-run-args-and-host-requirements).
     pub host_requirements: HostRequirements,
     /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14),
     /// then the keys of `hostRequirements` Brood does not check.

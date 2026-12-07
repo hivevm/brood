@@ -4,22 +4,39 @@
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`
-- **Supersedes:** [ARC-backends-behind-one-trait](ARC-backends-behind-one-trait.md)
 
 ## Context
 
-ARC-backends-behind-one-trait put every container platform behind one `Backend` trait. Its trait
-lists, inspects, uploads, and execs. It left the start of a Workspace out of scope, since the
-`devcontainer` CLI was to start it.
+Brood lists Workspaces, places the Brood Server, and opens an Exec Tunnel (G-1, G-5). It starts a
+Workspace itself from the Definition
+([API-devcontainer-json-subset-with-features §1](API-devcontainer-json-subset-with-features.md)),
+so `brood-core` pulls an image, creates the container, and starts it. The Brood Server needs the
+Definition's `remoteEnv`, so an exec carries an environment.
 
-Brood now starts a Workspace itself
-([API-brood-interprets-devcontainer-json §1](API-brood-interprets-devcontainer-json.md)).
-`brood-core` must start the container from the Definition through the Backend. The trait
-therefore needs three more operations: pull an image, create a container, and start it. The
-Brood Server also needs the Definition's `remoteEnv`, so an exec must carry an environment.
+Docker, Podman, and Kiri offer a Docker-compatible API (*Constraints*, Q-4). `bollard` is the
+maintained asynchronous client of the Docker Engine API in Rust. It speaks to a Unix socket, a
+named pipe, or TCP, so it reaches Podman's and Kiri's compatible sockets too. Kubernetes is a
+non-goal for now, but the vision keeps it open. `kube` is the Kubernetes client of the Rust
+ecosystem, and a pod's exec offers the same attached standard streams.
 
-The reasons of the superseded ADR stand. The Docker Engine API through `bollard` reaches Docker,
-Podman, and Kiri. A fake Backend tests what Brood decides without an engine.
+The trait carries more operations than clause 1 lists. Other decisions add the ones they need:
+
+- a build ([ARC-images-built-from-dockerfile §5](ARC-images-built-from-dockerfile.md));
+- a commit and an image's inspection
+  ([ARC-features-fetched-and-committed §5](ARC-features-fetched-and-committed.md),
+  [ARC-features-fetched-and-committed §7](ARC-features-fetched-and-committed.md));
+- whether the engine runs rootless and maps by `keep-id`
+  ([ARC-host-ids-gated-per-engine §1](ARC-host-ids-gated-per-engine.md),
+  [ARC-host-ids-gated-per-engine §2](ARC-host-ids-gated-per-engine.md));
+- whether the engine enforces SELinux
+  ([SEC-selinux-off-for-host-binds §1](SEC-selinux-off-for-host-binds.md));
+- the engine's capacity
+  ([API-run-args-and-host-requirements](API-run-args-and-host-requirements.md));
+- a container's usage ([API-workspace-usage §1](API-workspace-usage.md));
+- a container's logs as it writes them
+  ([OPS-serve-exports-telemetry-over-otlp §5](OPS-serve-exports-telemetry-over-otlp.md));
+- removing a container (G-14), and volumes, waits, and the stat of a file for the helper
+  containers.
 
 ## Decision
 
@@ -42,7 +59,10 @@ pulls, creates, and starts containers, and implement the Docker API through `bol
 4. **Kubernetes.** A Kubernetes Backend, when it comes, must implement the same trait through
    `kube`.
 
-**Out of scope:** stopping and removing a container; choosing a Backend per Workspace.
+**Out of scope:**
+
+- stopping and removing a container;
+- choosing a Backend per Workspace.
 
 ## Latitude
 
@@ -53,10 +73,14 @@ None.
 - **One operation that starts a Workspace from the Definition** — fewer calls in the trait, but
   each Backend would repeat the mapping from the Definition. A fake Backend could no longer show
   which container Brood asked for.
-- **Shelling out to the `docker` CLI**, as weighed in the superseded ADR — needs the CLI on the
-  host and parses text.
-- **No trait until Kubernetes comes** — every caller would bind to `bollard`, and tests would need
-  a real engine.
+- **A trait without the start of a Workspace** — an earlier decision limited the trait to list,
+  inspect, upload, and exec, since the `devcontainer` CLI was to start each Workspace. It did not
+  stand once Brood read the Definition and started the container itself.
+- **Shelling out to the `docker` CLI** — needs the CLI on the host, parses text, and loses the
+  streams' types.
+- **No trait until Kubernetes comes** — every caller would bind to `bollard`, and tests would
+  need a real engine for what a fake Backend decides.
+- **`docker-api` or `shiplift`** — less maintained than `bollard`.
 
 ## Sources / Prior art
 
@@ -64,17 +88,22 @@ None.
   `create_container`, `start_container`.
 - Docker Engine API, *Create an image* and *Create a container* —
   <https://docs.docker.com/reference/api/engine/>.
-- The superseded [ARC-backends-behind-one-trait](ARC-backends-behind-one-trait.md).
+- Podman, *Docker-compatible REST API* — <https://docs.podman.io/en/latest/_static/api.html>.
+- kube — <https://github.com/kube-rs/kube>, `Api::exec` with attached streams.
 
 ## Consequences
 
 - Positive: a fake Backend shows each container Brood creates, so the mapping from a Definition
   is tested without an engine.
-- Negative / trade-offs: the trait grows to seven operations. A Kubernetes Backend must map
-  create and start onto a pod, which runs as soon as it is created.
-- Follow-ups: stopping and removing a Workspace.
+- Positive: a fake Backend tests placement and the tunnel's plumbing without an engine, and
+  Podman and Kiri need no code of their own.
+- Negative / trade-offs: the trait has to fit Kubernetes before Kubernetes code exists to check
+  it. A Kubernetes Backend must map create and start onto a pod, which runs as soon as it is
+  created, and it cannot offer a commit or a build in the same way.
+- Follow-ups: where a Backend is chosen when a host has several engines.
 
 ## Enforcement
 
 The unit tests of `brood-core` start a Workspace through a fake `Backend` and check the calls in
-order: pull, create, start. They cite this ADR with a `Verifies:` marker. Clause 2 is review.
+order: pull, create, start. A unit test of `brood-core` places the Brood Server through a fake
+`Backend`. Both cite this ADR with a `Verifies:` marker. Clause 2 is review.

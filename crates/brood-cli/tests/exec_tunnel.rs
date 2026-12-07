@@ -7,7 +7,7 @@
 //! BROOD_MISMATCH_SERVER_DIR.
 //! Verifies: G-1 G-2 G-9 Q-1 Q-2 Q-5 API-server-relay-and-stop-byte SEC-server-placed-by-digest
 //! Verifies: API-sessions-resume-where-stopped G-12 G-13
-//! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
+//! Verifies: OPS-server-built-static-beside-brood OPS-engine-tests-only-in-ci G-6 G-7
 
 use std::io::Write;
 use std::process::{Command, Stdio};

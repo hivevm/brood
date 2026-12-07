@@ -4,28 +4,30 @@
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, every command that creates a Workspace or starts Claude Code
-- **Supersedes:** [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md)
 
 ## Context
 
 Claude Code runs in each Workspace, interactively and headless (G-8), and agents there use `gh`
-for GitHub. [SEC-claude-config-shared-by-default](SEC-claude-config-shared-by-default.md)
-mounts the host's Claude Code and `gh` folders into every Workspace, so one login on the host
-serves them all. Its clause 6 forbids any Workspace without them.
+for GitHub. A login kept inside a container is lost with it and asked for again in each
+Workspace. A bind of the host's login folders lets one login on the host serve every Workspace.
 
 The credentials are an asset (*Threats & Forbidden Actions*). A mounted login is a file every
-process of the Workspace can read and send away. The maintainer's own projects are code the
-maintainer wrote. A repository started by its Git URL may be code nobody on the host has read, and
-its agents run with the host's access to Claude and GitHub.
+process of the Workspace can read and send away. A local folder holds code the user has on the
+host. A repository started by its Git URL may be code nobody on the host has read, and the
+specification trusts it with nothing beyond its own Workspace. Its agents would run with the
+host's access to Claude and GitHub.
 
-[SEC-lifecycle-and-host-commands §4](SEC-lifecycle-and-host-commands.md) already sets a Git URL
-apart: its `initializeCommand` runs on the host only with `--allow-host-command`. A clone into a
-host folder that is started again by its folder counts as a local folder there.
+[SEC-lifecycle-and-host-commands §4](SEC-lifecycle-and-host-commands.md) sets a Git URL apart in
+the same way: its `initializeCommand` runs on the host only with `--allow-host-command`. A clone
+into a host folder that is started again by its folder counts as a local folder there.
 
-A definition can reach a login itself: a NUC project binds `~/.claude`, and a bind of the home
-folder holds both logins.
+A Definition can reach a login itself: a NUC project binds `~/.claude`, and a bind of the home
+folder holds both logins. Through the container engine's socket, a Workspace can start a
+container that binds a login and read it there (Q-1). Memory of Claude Code is keyed by path
+([ARC-workspace-paths-and-clone-targets](ARC-workspace-paths-and-clone-targets.md)), so a shared
+folder does not mix memory between Workspaces.
 
-On 2026-12-07 the maintainer chose to share the logins with local folders alone, to share them
+The maintainer chose on 2026-12-07 to share the logins with local folders alone, to share them
 with a Git URL's Workspace by `--share-logins`, and to refuse a Git URL's own bind of a login.
 
 ## Decision
@@ -96,18 +98,26 @@ None.
 
 ## Alternatives considered
 
-- **Share with every Workspace** — the superseded decision. An agent in a repository nobody on the
+- **Share with every Workspace, with no way to keep the logins out** — an earlier decision
+  mounted the host's Claude Code and `gh` folders into every Workspace and forbade any Workspace
+  without them, so one login served all. It did not stand: an agent in a repository nobody on the
   host read runs with the host's access to Claude and GitHub.
+- **Leave the mounts to the Definition, isolate on request** — a Definition without the mounts
+  asks for a login in every Workspace.
 - **A list of trusted URL prefixes** — such as the maintainer's organisation. Kinder to one's
-  own repositories, but a configuration Brood does not have yet, to keep and to get right.
+  own repositories, but a configuration Brood does not have, to keep and to get right.
 - **Leave out a Git URL's own bind of a login without a word** — the Workspace would start
-  without part of its definition, and its user would learn of it only by what fails.
+  without part of its Definition, and its user would learn of it only by what fails.
+- **Isolate settings, share only the credentials file** — a bind of `.credentials.json` into a
+  folder of the Workspace's own. A file replaced by a rename cannot replace a mount point, so a
+  token refresh may not survive it.
 - **A broker on the host that lends the use of a token** — the token never enters the Workspace.
   It needs a proxy for Claude Code and a credential helper for git, and whether a subscription's
-  login works through a proxy is not known yet.
+  login works through a proxy is not known.
 - **A firewall in each Workspace** — limits where a token can go, but needs `NET_ADMIN` and a list
   of hosts to keep.
-- **Pass tokens as variables, or copy them** — a copy outlives its revocation on the host.
+- **Pass tokens as variables, or copy them** — a copy outlives its revocation on the host, and a
+  login in one Workspace would not reach the others.
 
 ## Sources / Prior art
 
@@ -115,6 +125,7 @@ None.
   <https://docs.claude.com/en/docs/claude-code/settings>.
 - GitHub CLI, `gh help environment`: `GH_CONFIG_DIR`, `XDG_CONFIG_HOME` —
   <https://cli.github.com/manual/gh_help_environment>.
+- NUC's `.devcontainer/devcontainer.json`, which mounts the host's `~/.claude`.
 - [SEC-lifecycle-and-host-commands](SEC-lifecycle-and-host-commands.md), whose request for a Git
   URL's host command this follows.
 
@@ -134,20 +145,26 @@ None.
   rewrite.
 - Negative / trade-offs: `--allow-host-command` without `--share-logins` runs the definition's
   `initializeCommand` on the host, which can read the logins there.
-- Negative / trade-offs: a Git URL's Workspace created before this decision keeps the logins
-  until its container is removed; `--share-logins` on an existing container changes nothing.
+- Negative / trade-offs: a container keeps the mounts it was created with (clause 5). A Git URL's
+  Workspace created with the logins keeps them until its container is removed, and
+  `--share-logins` on an existing container changes nothing.
 - Negative / trade-offs: a clone made by `--into` and started again by its folder shares the
   logins, as a local folder does.
-- Negative / trade-offs: a local folder's definition that binds the engine's socket, or a folder
-  that holds it such as `$XDG_RUNTIME_DIR`, is refused where it started before.
+- Negative / trade-offs: a local folder's Definition that binds the engine's socket, or a folder
+  that holds it such as `$XDG_RUNTIME_DIR`, is refused.
 - Follow-ups: a broker that keeps the tokens on the host; a switch in the web UI.
 
 ## Enforcement
 
-Unit tests of `brood-core` check clauses 1 to 4 and 6. A local folder's Workspace gets the mounts.
-A Git URL's, in the volume and in a host folder, gets none and is named in the phase, unless the
-request shares them. Each refusal of clause 4 is tested, by a bind, an object, a workspace mount,
-a link, and a `..`. A mount of the engine's socket is refused for both kinds of source. A test of
-the API starts a Git URL with and without `shareLogins`.
-The integration test of the agents' ticket checks the shared mounts in a container. Each cites
-this ADR with a `Verifies:` marker.
+Unit tests of `brood-core` check clauses 1 to 4 and 6, in `crates/brood-core/src/claude.rs`,
+`crates/brood-core/src/socket.rs`, and `crates/brood-core/src/workspace.rs`:
+
+- A local folder's Workspace gets the mounts.
+- A Git URL's, in the volume and in a host folder, gets none and is named in the phase, unless
+  the request shares them.
+- Each refusal of clause 4 is tested, by a bind, an object, a workspace mount, a link, and a `..`.
+- A mount of the engine's socket is refused for both kinds of source.
+
+A test of the API in `crates/brood-api/tests/api.rs` starts a Git URL with and without
+`shareLogins`. The integration test `crates/brood-cli/tests/claude.rs` checks the shared mounts
+in a container. Each cites this ADR with a `Verifies:` marker.

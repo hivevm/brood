@@ -7,10 +7,10 @@
 
 ## Context
 
-Several of the maintainer's projects are Tauri applications. In a Workspace, `bun tauri dev`
-opens a window through WebKitGTK, which needs a display. VS Code gives a Dev Container the host's
-Wayland socket, and the host's X11 display where it has one. Brood gives none, so the window
-fails to open.
+A graphical program in a Workspace, such as a Tauri application opening its window through
+WebKitGTK, needs a display. G-26 asks that it show its windows on the host's display where the
+user, or a local folder's `devcontainer.json`, asks for it, and that a Workspace get no display
+otherwise.
 
 Wayland passes file descriptors over its socket. A relay of bytes through the Exec Tunnel cannot
 carry them, so the socket itself is bound into the container when it is created. X11 lets every
@@ -19,9 +19,14 @@ client to its own windows. WebKit renders with the GPU where `/dev/dri` is prese
 software otherwise.
 
 Brood gives the container the user ids of the host
-([ARC-remote-user-takes-host-ids](ARC-remote-user-takes-host-ids.md)), so the host's sockets are
+([ARC-host-ids-gated-per-engine](ARC-host-ids-gated-per-engine.md)), so the host's sockets are
 the container user's own. A Definition from a Git URL is code nobody on the host has read
-([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)).
+([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)). The
+specification's *Threats & Forbidden Actions* forbid giving the host's display to a Workspace
+because the `devcontainer.json` of a Git URL asks for it, without the user's instruction.
+
+The display, its sockets, and its devices are fixed when the container is created. A container
+created without them cannot take them later.
 
 On 2026-12-07 the maintainer chose Wayland and X11, an opt-in for each Workspace, `/dev/dri`
 where present, and a hint rather than a new container where one exists without a display.
@@ -90,8 +95,10 @@ These are the documents as known; the links were not opened again for this recor
 
 ## Enforcement
 
-Tests of `brood-core` create a container asked for the display, through a display of the test's own.
-They name a Definition's ask on a host without one. They build the container asked for the display:
-its binds, its variables, its devices and groups, and its label. They also find a Git URL's
-Definition alone asking for nothing. Tests of `brood-devcontainer` read
-`customizations.brood.display`. Each cites this ADR with a `Verifies:` marker.
+Tests of `brood-core` in `crates/brood-core/src/display.rs` and
+`crates/brood-core/src/workspace.rs` create a container asked for the display, through a display
+of the test's own. They name a Definition's ask on a host without one. They build the container
+asked for the display: its binds, its variables, its devices and groups, and its label. They also
+find a Git URL's Definition alone asking for nothing. A test of `brood-devcontainer` in
+`crates/brood-devcontainer/src/brood.rs` reads `customizations.brood.display`. Each cites this ADR
+with a `Verifies:` marker.

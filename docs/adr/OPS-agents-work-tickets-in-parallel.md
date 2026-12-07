@@ -8,22 +8,37 @@
 
 ## Context
 
-Brood is a complex project in the sense of the template setup: work spans many sessions, and the
-specification plans one Workspace per ticket (G-9). The project has one maintainer, who reviews
-every pull request and decides every ADR. With agents the bottleneck moves from writing to
-reviewing, so open agent work has to stay below what one human reads.
+Brood is a complex project in the sense of the template: its work spans many sessions, and a
+plan under `docs/plan/` cuts it into tickets, of which several are often independent. The
+project has one maintainer, who reviews every pull request and decides every ADR. With agents the
+bottleneck moves from writing to reviewing, so open agent work has to stay below what one human
+reads.
 
 The catalogue entry [harness](../../.agents/skills/propose-adr/concepts/harness.md) offers three
-forms. *One agent, the human reviews every change* fits a one-person project but leaves the plan's
-independent tickets waiting in a queue. *Implementer and reviewer apart* is part of every form
-here, since [`AGENTS.md` §5](../../AGENTS.md#5-quality-bar--definition-of-done) forbids a session
-reviewing its own change. *Parallel tickets under a cap* fits the plan of the first feature, whose
-tickets after the tracer bullet fork into independent branches.
+forms:
 
-The parts the specification's threats protect are the Exec Tunnel, the placement of the Brood
-Server, the credentials a Workspace mounts, and the protocol between client and server. A wrong
-result there costs more than one revert, because a released protocol binds every server already
-placed.
+- *One agent, the human reviews every change* fits a one-person project, but leaves independent
+  tickets waiting in a queue.
+- *Implementer and reviewer apart* is part of every form here, since
+  [`AGENTS.md` §5](../../AGENTS.md#5-quality-bar--definition-of-done) forbids a session to review
+  its own change.
+- *Parallel tickets under a cap* fits a plan whose tickets fork into independent branches after
+  the tracer bullet.
+
+Some parts of Brood cost more than one revert when they go wrong:
+
+- the Exec Tunnel and the placement of the Brood Server
+  ([SEC-server-placed-by-digest](SEC-server-placed-by-digest.md));
+- the credentials a Workspace mounts
+  ([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md));
+- the protocol between client and server, since a released protocol binds every Brood Server
+  already placed (G-2).
+
+Brood itself starts a container per ticket: a Ticket Workspace, started from a local folder or a
+Git URL (G-3, G-4) and named after its ticket
+([ARC-workspace-paths-and-clone-targets §3](ARC-workspace-paths-and-clone-targets.md)), with
+Claude Code run in it (G-8). This harness does not rely on it yet: the tickets of Brood run in
+worktrees of the one Dev Container of this repository.
 
 ## Decision
 
@@ -36,12 +51,12 @@ a fresh session, with one maintainer deciding.
    command that starts it without a human is `claude -p "<prompt>" --model claude-opus-5-5`. The
    command that continues a session is `claude --continue`.
 3. **Reviewer.** A fresh Claude Code session with the model `claude-opus-5-5` must review each
-   change through the `review` skill. A light review and a search whose answer is a conclusion
+   change through the `review` skill. A light review, and a search whose answer is a conclusion,
    may run on `claude-haiku-5-5`.
 4. **Isolation.** Each ticket must run in a git worktree of its own under `.scratch/`, inside the
    one Dev Container of the repository.
-5. **Cap.** At most two tickets worked by an agent may be open at once, counted as claimed
-   branches without a merged or closed pull request.
+5. **Cap.** At most two tickets worked by an agent may be open at once. An open ticket is a
+   claimed branch without a merged or closed pull request.
 6. **Never unattended.** An agent must not work these parts without the maintainer in the
    session:
    - the Exec Tunnel and the placement of the Brood Server in a Workspace;
@@ -55,22 +70,22 @@ a fresh session, with one maintainer deciding.
 
 - the plan in the host's issues instead of the tree;
 - a second maintainer, and a split of decisions by path;
-- Brood running its own tickets in Workspaces, which a later ADR may take up once G-9 works.
+- Brood running its own tickets in Ticket Workspaces, which a later ADR may take up.
 
 ## Latitude
 
-- The form of the harness may grow, as the
-  [catalogue](../../.agents/skills/propose-adr/concepts/harness.md) says, by a superseding ADR.
+- The form of the harness may grow by a superseding ADR, as the
+  [catalogue](../../.agents/skills/propose-adr/concepts/harness.md) says.
 
 ## Alternatives considered
 
 - **One agent, the human reviews every change** — the smallest form. It leaves the independent
-  tickets of the plan in a queue, and the project is to prove the parallel model it builds.
-- **A cap of three** — more throughput than one maintainer reviews at the start.
+  tickets of a plan in a queue, where the project sets out to prove the parallel model it builds.
+- **A cap of three** — more open work than one maintainer reviews.
 - **Sonnet implements, Opus reviews** — a weaker implementer on a protocol whose mistakes cost
   more than a revert.
-- **A container per ticket** — what Brood itself will offer. Until G-9 works, worktrees in one
-  container are the means at hand.
+- **A container per ticket** — what Brood itself offers as a Ticket Workspace. The worktrees in
+  one container stay the means of this repository until a later ADR moves the harness onto Brood.
 
 ## Sources / Prior art
 
@@ -81,17 +96,17 @@ a fresh session, with one maintainer deciding.
 
 ## Consequences
 
-- Positive: two independent tickets progress while the maintainer reviews, and the review stays
+- Positive: two independent tickets progress while the maintainer reviews, and each review runs
   in a fresh context.
 - Negative / trade-offs: two parallel sessions pay two starts and two reviews. A collision of
   branches costs a rework and a review of the whole branch.
 - Negative / trade-offs: with one maintainer, the Code Owners review stays off. The rule alone
   guards the status flip and the specification.
-- Follow-ups: whether Brood works its own tickets in Workspaces once G-9 works.
+- Follow-ups: whether Brood works its own tickets in Ticket Workspaces.
 
 ## Enforcement
 
 **Not mechanically decidable:** who decides, which model runs, and how many tickets are open are
 facts outside the tree. The git hooks and the required checks hold what the harness relies on
-mechanically, and `scripts/sensor-plan-frontier.sh` lists the tickets a dispatching session may
+mechanically. `scripts/sensor-plan-frontier.sh` lists the tickets a dispatching session may
 claim.

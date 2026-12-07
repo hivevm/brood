@@ -1,6 +1,6 @@
 //! The run arguments of a named list, each read into what the engine's API takes
-//! (API-run-args-from-named-list), its limits of memory and CPUs included
-//! (API-resource-limits-and-host-requirements).
+//! (API-run-args-and-host-requirements), its limits of memory and CPUs included
+//! (API-run-args-and-host-requirements §6).
 
 use serde_json::Value;
 

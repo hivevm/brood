@@ -917,7 +917,7 @@ mod tests {
 
     #[test]
     fn a_tmpfs_takes_its_mode_and_size_to_the_engine_and_another_mount_none() {
-        // Verifies: API-run-args-from-named-list
+        // Verifies: API-run-args-and-host-requirements
         let tmpfs = Mount {
             kind: MountKind::Tmpfs,
             source: None,

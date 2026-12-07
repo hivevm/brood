@@ -370,7 +370,7 @@ fn a_build_is_refused_beside_an_image_with_an_unknown_key_or_by_its_older_names(
 
 #[test]
 fn run_args_of_the_list_are_read_in_both_forms_with_variables() {
-    //! Verifies: API-run-args-from-named-list G-21
+    //! Verifies: API-run-args-and-host-requirements G-21
     let folder = folder(
         "run-args",
         &[(
@@ -401,7 +401,7 @@ fn run_args_of_the_list_are_read_in_both_forms_with_variables() {
 
 #[test]
 fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
-    //! Verifies: API-run-args-from-named-list G-11
+    //! Verifies: API-run-args-and-host-requirements G-11
     let refused = |case: &str, args: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -434,7 +434,7 @@ fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
 
 #[test]
 fn the_limits_of_memory_and_cpus_are_read_and_a_bad_one_is_refused() {
-    //! Verifies: API-resource-limits-and-host-requirements G-23 G-21
+    //! Verifies: API-run-args-and-host-requirements G-23 G-21
     let read_args = |case: &str, args: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -482,7 +482,7 @@ fn the_limits_of_memory_and_cpus_are_read_and_a_bad_one_is_refused() {
 
 #[test]
 fn a_tmpfs_mount_takes_its_mode_and_size_and_another_mount_refuses_them() {
-    //! Verifies: API-run-args-from-named-list G-21
+    //! Verifies: API-run-args-and-host-requirements G-21
     let tmpfs = folder(
         "tmpfs-mode",
         &[(
