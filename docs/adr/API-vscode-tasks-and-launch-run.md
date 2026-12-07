@@ -38,10 +38,10 @@ subset described here, each as a process Session.
    Brood cannot use is refused by name.
 2. **Tasks.** A task of type `shell` runs its `command` and quoted `args` in the login shell, and
    one of type `process` runs its `command` with its `args`. Each reads `options.cwd` and
-   `options.env`. `dependsOn` runs first, at once unless `dependsOrder` is `sequence`. A task of
-   type `cargo` runs `cargo <command> <args>`, and one of type `npm` runs `npm run <script>`.
-   Without a `label`, such a task is named `cargo: <command>` or `npm: <script>`. A label of that
-   form that no task names runs as such a task.
+   `options.env`. `dependsOn` runs first, one task after another, each to its end or until it is
+   ready. A task of type `cargo` runs `cargo <command> <args>`, and one of type `npm` runs `npm run
+   <script>`. Without a `label`, such a task is named `cargo: <command>` or `npm: <script>`. A label
+   of that form that no task names runs as such a task.
 3. **Background.** A task with `isBackground` is ready once a line matches its problem matcher's
    `background.endsPattern`, or at its first line where it has none. A task whose command runs
    already as a Session of the Workspace is reused, and counts as ready.
@@ -84,6 +84,9 @@ shell.
 ## Alternatives considered
 
 - **Run VS Code's own task runner** — it lives in the editor, which Brood does not start.
+- **Run `dependsOn` at once, as VS Code does** — two dependencies would ask their inputs at the
+  same time, and a failure of one would leave the other running. A dependency that runs in the
+  background is ready before the next starts, so a dev server still runs beside the program.
 - **Forward a debug port to a VS Code on the host** — a debugger on the host needs the sources at
   the same paths, and the maintainer chose against it.
 - **Translate every task type of every extension** — each needs its extension's rules; `cargo`
