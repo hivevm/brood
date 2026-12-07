@@ -48,6 +48,8 @@ pub(crate) struct FakeBackend {
     pub usage: crate::Usage,
     /// Whether the engine maps the host user by `keep-id`, as rootless Podman does.
     pub keep_id: bool,
+    /// Whether the engine confines its containers by SELinux.
+    pub selinux: bool,
     /// The images the engine holds, by name; `pull` adds one with the id `id-<name>`.
     pub images: Mutex<HashMap<String, ImageInfo>>,
     /// The symbolic links `link_target` answers, by path.
@@ -185,6 +187,10 @@ impl Backend for FakeBackend {
 
     async fn keep_id(&self) -> Result<bool, CoreError> {
         Ok(self.keep_id)
+    }
+
+    async fn selinux(&self) -> Result<bool, CoreError> {
+        Ok(self.selinux)
     }
 
     async fn create_volume(&self, name: &str) -> Result<(), CoreError> {

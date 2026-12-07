@@ -175,6 +175,9 @@ impl Backend for Fake {
     async fn keep_id(&self) -> Result<bool, CoreError> {
         Ok(false)
     }
+    async fn selinux(&self) -> Result<bool, CoreError> {
+        Ok(false)
+    }
     async fn create_volume(&self, _: &str) -> Result<(), CoreError> {
         Ok(())
     }

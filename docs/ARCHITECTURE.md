@@ -330,6 +330,9 @@ The files and processes services ride the same tunnel (G-7):
    named list ([API-run-args-from-named-list](adr/API-run-args-from-named-list.md)), and the labels
    `brood.workspace`, `brood.source`, and `devcontainer.metadata`. It first creates a missing
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
+   Where one of its mounts binds a host path and the engine reports SELinux, the container, and
+   a helper that clones into a host folder, get the security option `label=disable`
+   ([SEC-selinux-off-for-host-binds](adr/SEC-selinux-off-for-host-binds.md)).
    Then it starts it.
 4. The module `after_start` of `brood-api` takes the steps after the start: it places the Brood
    Server as for `brood ping`, and `brood-client` runs the Handshake.
