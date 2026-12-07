@@ -26,17 +26,16 @@ Evidence, from the design revision of `user-handbook`:
 - [ ] Given the chapter *Upgrading*, when a user upgrades from 0.2.0, then it says that a running
       Workspace keeps the old Brood Server without a refusal, what it lacks there, and that
       `brood restart-server` takes up the new one.
-- [ ] Given the handbook's example outputs, when a reader compares them with `brood` of the
-      version in `Cargo.toml`, then each version and protocol it shows is one that exists, or a
-      placeholder such as `<version>`.
-- [ ] Given a later release that changes `PROTOCOL_VERSION` or the version, when the tests run,
-      then either the examples need no change, or a test of `crates/brood-cli/tests/handbook.rs`
-      fails naming the stale line. The maintainer picks which.
+- [ ] Given the handbook's example outputs, when a reader reads a version or a protocol in them,
+      then it is a placeholder such as `<version>` or `<protocol>`.
+- [ ] Given a later release that changes `PROTOCOL_VERSION` or the version, when it lands, then no
+      example of the handbook needs a change.
 
 ## Read first
 
-- Touches: `docs/HANDBOOK.md`, `crates/brood-cli/tests/handbook.rs`
-- The handbook's chapters 3 and 11; `restart` in `crates/brood-cli/src/main.rs`;
+- Touches: `docs/HANDBOOK.md`
+- The handbook's chapters 3 and 11, and the row `protocol version mismatch` of chapter 10, which
+  an upgrade from 0.2.0 does not produce; `restart` in `crates/brood-cli/src/main.rs`;
   `PROTOCOL_VERSION` in `crates/brood-proto/src/lib.rs`.
 - SEC-host-ports-reachable-from-workspace §1; API-server-relay-and-stop-byte §9.
 
