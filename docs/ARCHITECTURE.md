@@ -37,7 +37,7 @@ loopback, where a browser or another UI drives Brood
 ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). A `brood daemon` on the
 host serves each forwarded port of a Workspace on the host's loopback, and answers its clients on
 a Unix socket of the host's user
-([ARC-host-daemon-holds-forwards](adr/ARC-host-daemon-holds-forwards.md)). The engine pulls images
+([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)). The engine pulls images
 from their registries, and short-lived helper containers fetch Features from a registry and clone
 Git URLs from their remotes. In a Workspace without Claude Code, Anthropic's installer downloads
 it.
@@ -63,7 +63,7 @@ The seven crates and the edges allowed between them are
   that keeps one server per user, and finds the folders `prune` removes. Its
   module `sessions` holds the Sessions every connection shares: each terminal and each command
   started as one, with its kept output, the client attached, and its exit until a client
-  confirms it ([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)). Its
+  confirms it ([API-sessions-resume-where-stopped](adr/API-sessions-resume-where-stopped.md)). Its
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
   module `forward` connects a forwarded port's call to a server inside the container. Its module
   `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
@@ -190,7 +190,7 @@ A server that does not answer is restarted all the same. The next tunnel starts 
 `brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way.
 The terminal is a Session, which the module `sessions` of `brood-server` holds in a table that
 every connection shares
-([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)):
+([API-sessions-resume-where-stopped](adr/API-sessions-resume-where-stopped.md)):
 
 1. The client sends `open` with its `$TERM` and size. The server opens a pseudo-terminal of that
    size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`. The shell leads
@@ -304,7 +304,7 @@ With `--into <folder>` the helper mounts that host folder and runs as the host's
 under a rootless engine, whose root is the host's user. The clone then starts as a local folder.
 
 `brood daemon`
-([ARC-host-daemon-holds-forwards](adr/ARC-host-daemon-holds-forwards.md)):
+([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)):
 
 1. The module `daemon` of `brood-cli` makes its directory, `$XDG_RUNTIME_DIR/brood/` or
    `/tmp/brood-<uid>/`, with the mode `0700`, and refuses one of another owner or mode. It takes
@@ -357,7 +357,7 @@ Backend, which keeps the volume `dc-projects` and the derived images, and clears
 current Workspace where it names this one. The API's `DELETE` does the same with `force`.
 
 `brood forward [<name>]`
-([API-ports-found-and-forwarded](adr/API-ports-found-and-forwarded.md)) starts the daemon and
+([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) starts the daemon and
 prints its forwards of the Workspace, as above. Steps 2 to 6 are the holder's, which the daemon
 runs for each running Workspace; `brood forward` runs them itself only where the daemon does not
 start:

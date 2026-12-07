@@ -1,5 +1,5 @@
 //! The ports processes in the container listen on, read from `/proc/net` and streamed as they
-//! start and stop (API-ports-found-and-forwarded §3). The server itself listens on no port.
+//! start and stop (API-forwards-held-by-daemon §3). The server itself listens on no port.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

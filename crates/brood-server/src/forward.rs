@@ -1,5 +1,5 @@
 //! Forwarded ports: a connection of the host, carried by the call `Connect`, to a server inside
-//! the container (API-ports-found-and-forwarded §3, §4).
+//! the container (API-forwards-held-by-daemon §3, §4).
 //!
 //! As the processes service does, the socket is served by plain threads, and it listens on no
 //! port (API-server-relay-and-stop-byte §3).

@@ -1,5 +1,5 @@
 //! The terminal service: the user's login shell on a pseudo-terminal, held as a Session and
-//! streamed both ways to the client attached to it (G-6, API-sessions-with-watchers).
+//! streamed both ways to the client attached to it (G-6, API-sessions-resume-where-stopped).
 //!
 //! The shell is started by `std::process` and its pseudo-terminal is served by plain threads, so
 //! the service needs no process driver of tokio. Only `serve` brings the signal driver, for its
@@ -97,7 +97,7 @@ impl Account {
 }
 
 /// Starts a terminal Session from the client's first message, `open`, or attaches to one by
-/// `attach`, and returns the stream of its output (API-sessions-with-watchers §1, §3).
+/// `attach`, and returns the stream of its output (API-sessions-resume-where-stopped §1, §3).
 pub(crate) async fn open(
     mut input: Streaming<TerminalInput>,
     sessions: Arc<Sessions>,
@@ -172,7 +172,7 @@ pub(crate) async fn open(
                 },
                 // Nobody reads the output any more: the client detached.
                 // A watcher that fell behind lost its attach; its call ends, and says why
-                // (API-sessions-with-watchers §4).
+                // (API-sessions-resume-where-stopped §4).
                 () = ended.notified() => {
                     // Its queue is full: the status waits behind what it holds.
                     let output = output.clone();
@@ -184,7 +184,7 @@ pub(crate) async fn open(
                 () = output.closed() => break,
             }
         }
-        // A detach sends the Session no signal (API-sessions-with-watchers §2).
+        // A detach sends the Session no signal (API-sessions-resume-where-stopped §2).
         session.detach(token);
     });
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
@@ -290,7 +290,7 @@ impl Pty {
 /// Gives the interrupt and quit signals their default action again in a child about to exec. The
 /// server may have inherited them ignored, as a process started in the background does, and a
 /// shell cannot trap a signal ignored when it started: Ctrl-C would not reach the command
-/// (API-sessions-with-watchers §5).
+/// (API-sessions-resume-where-stopped §5).
 ///
 /// # Safety
 ///

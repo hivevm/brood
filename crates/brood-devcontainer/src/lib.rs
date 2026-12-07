@@ -82,9 +82,9 @@ pub struct Definition {
     pub lock: Option<Lock>,
     /// The lifecycle commands (SEC-lifecycle-and-host-commands).
     pub lifecycle: Lifecycle,
-    /// The ports served on the host's loopback (API-ports-found-and-forwarded §1).
+    /// The ports served on the host's loopback (API-forwards-held-by-daemon §1).
     pub forward_ports: Vec<u16>,
-    /// How each port is forwarded (API-ports-found-and-forwarded §1).
+    /// How each port is forwarded (API-forwards-held-by-daemon §1).
     pub ports_attributes: PortsAttributes,
     /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14).
     pub not_acted_on: Vec<String>,

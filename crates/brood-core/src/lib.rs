@@ -153,9 +153,9 @@ pub struct ContainerInfo {
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
     /// The `forwardPorts` of its `devcontainer.metadata` label
-    /// (API-ports-found-and-forwarded §2).
+    /// (API-forwards-held-by-daemon §2).
     pub forward_ports: Vec<u16>,
-    /// Its `portsAttributes` and `otherPortsAttributes` (API-ports-found-and-forwarded §2).
+    /// Its `portsAttributes` and `otherPortsAttributes` (API-forwards-held-by-daemon §2).
     pub ports_attributes: brood_devcontainer::PortsAttributes,
     /// Whether it shares the host's network, where its ports are the host's already and none is
     /// forwarded as found.

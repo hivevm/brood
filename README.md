@@ -221,7 +221,7 @@ Session over, and the first is told so. `brood attach --watch <id>` watches a Se
 typing into it, and any number of clients may watch. `brood kill <id> [--signal <name>]` ends a
 Session without attaching to it, with SIGTERM unless another signal is named. `--detach-keys`, or
 the variable `BROOD_DETACH_KEYS`, sets other detach keys in `docker`'s form, such as `ctrl-x,x`
-([API-sessions-with-watchers](docs/adr/API-sessions-with-watchers.md)):
+([API-sessions-resume-where-stopped](docs/adr/API-sessions-resume-where-stopped.md)):
 
 ```console
 $ brood shell

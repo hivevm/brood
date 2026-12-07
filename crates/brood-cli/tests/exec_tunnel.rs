@@ -6,7 +6,7 @@
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
 //! BROOD_MISMATCH_SERVER_DIR.
 //! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-relay-and-stop-byte SEC-server-placed-by-digest
-//! Verifies: API-sessions-with-watchers G-14 G-15
+//! Verifies: API-sessions-resume-where-stopped G-14 G-15
 //! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 
 use std::io::Write;
@@ -1038,7 +1038,7 @@ async fn a_reader_that_goes_away_ends_the_command_of_brood_exec() {
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn brood_kill_ends_a_detached_session_by_its_id_while_a_client_watches_it() {
-    //! Verifies: API-sessions-with-watchers G-17 G-18
+    //! Verifies: API-sessions-resume-where-stopped G-17 G-18
     let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "kill").await;
     let child = brood_exec(

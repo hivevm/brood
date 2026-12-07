@@ -331,7 +331,7 @@ async fn up(
 }
 
 /// Starts `brood daemon` where none runs, so that the forwards outlive brood; a daemon that does
-/// not start is named, and fails nothing (ARC-host-daemon-holds-forwards §2).
+/// not start is named, and fails nothing (API-forwards-held-by-daemon §10).
 async fn start_daemon() -> Option<daemon::Status> {
     let started = match daemon::dir() {
         Ok(dir) => daemon::ensure(&dir).await,
@@ -354,7 +354,7 @@ async fn start_daemon() -> Option<daemon::Status> {
 }
 
 /// `brood daemon`: holds the forwards in the foreground, or tells of the daemon that runs, or
-/// stops it (ARC-host-daemon-holds-forwards §2, §5).
+/// stops it (API-forwards-held-by-daemon §10, §5).
 async fn daemon_command(action: Option<DaemonAction>) -> Done {
     let dir = daemon::dir()?;
     match action {
@@ -431,7 +431,7 @@ async fn serve(port: u16) -> Done {
     println!("brood serve: the token is new at each start; stop with Ctrl-C");
     let settings = brood_api::Settings::new(server_dir()?, token);
     // The daemon holds the forwards, started where none runs, and serve shows them; without one,
-    // serve holds them itself (API-ports-found-and-forwarded §8).
+    // serve holds them itself (API-forwards-held-by-daemon §11).
     if start_daemon().await.is_some()
         && let Ok(dir) = daemon::dir()
     {
@@ -448,7 +448,7 @@ async fn serve(port: u16) -> Done {
 }
 
 /// Holds the forwards of a Workspace in the foreground: the ports its Definition names, and those
-/// its processes open (API-ports-found-and-forwarded §5, §8).
+/// its processes open (API-forwards-held-by-daemon §5, §8).
 async fn forward(given: Option<&str>) -> Done {
     use brood_client::forward::{self, Ended, Notice};
     let backend = DockerBackend::connect()?;
@@ -459,7 +459,7 @@ async fn forward(given: Option<&str>) -> Done {
     };
     let info = backend.inspect(&container).await?;
     // A Workspace's forwards are the daemon's to hold, started where none runs
-    // (ARC-host-daemon-holds-forwards §2); brood forward shows them.
+    // (API-forwards-held-by-daemon §10); brood forward shows them.
     let workspace = workspace::list(&backend)
         .await?
         .into_iter()
@@ -517,7 +517,7 @@ async fn forward(given: Option<&str>) -> Done {
 
 /// Prints the forwards of the Workspace `name` as the daemon holds them, each once, and each found
 /// port that closes, until the Workspace stopped and the daemon closed its ports
-/// (ARC-host-daemon-holds-forwards §5).
+/// (API-forwards-held-by-daemon §11).
 async fn show_forwards(
     backend: &DockerBackend,
     name: &str,
@@ -757,7 +757,7 @@ async fn claude(
 /// through the login shell where `login` asks for it and in `cwd` where it is not empty. Returns
 /// its exit status as a shell reports it, or a status of brood's own once brood left it. brood's
 /// standard input goes to it where `input` asks for it; otherwise its input is closed at once
-/// (API-sessions-with-watchers §9).
+/// (API-sessions-resume-where-stopped §9).
 async fn exec(
     given: Option<&str>,
     command: &[String],
@@ -771,7 +771,7 @@ async fn exec(
 }
 
 /// Opens a new tunnel to the Brood Server of `container`, as a Session's loop does after its
-/// tunnel broke (API-sessions-with-watchers §9).
+/// tunnel broke (API-sessions-resume-where-stopped §9).
 fn reconnect(container: &str) -> session::Reattach {
     let container = container.to_string();
     session::Reattach::by(
@@ -812,7 +812,7 @@ async fn drive_command(
 
 /// Starts a terminal Session in the container given, or in the current Workspace's, and connects
 /// the local terminal to it. Returns the shell's exit status, or a status of brood's own once
-/// brood left it (API-sessions-with-watchers §9). A `command` runs in the login shell in
+/// brood left it (API-sessions-resume-where-stopped §9). A `command` runs in the login shell in
 /// place of an interactive shell, in `cwd` where it is not empty.
 async fn shell(
     given: Option<&str>,

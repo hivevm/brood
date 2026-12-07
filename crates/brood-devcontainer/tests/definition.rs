@@ -240,7 +240,7 @@ fn a_workspace_folder_that_names_itself_is_refused_as_such() {
 
 #[test]
 fn ports_attributes_are_read_by_port_and_range_and_refuse_an_unknown_key_by_name() {
-    //! Verifies: API-ports-found-and-forwarded G-20
+    //! Verifies: API-forwards-held-by-daemon G-20
     let defined = folder(
         "ports",
         &[(

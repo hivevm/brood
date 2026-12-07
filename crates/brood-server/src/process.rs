@@ -3,7 +3,7 @@
 //!
 //! As the terminal does, the command runs under `std::process` and its pipes are served by plain
 //! threads, so the service needs no process driver of tokio. A command with `session` is a
-//! Session (API-sessions-with-watchers); one without is bound to its call.
+//! Session (API-sessions-resume-where-stopped); one without is bound to its call.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -110,7 +110,7 @@ pub(crate) async fn run(
                     Err(_) => break,
                 },
                 // A watcher that fell behind lost its attach; its call ends, and says why
-                // (API-sessions-with-watchers §4).
+                // (API-sessions-resume-where-stopped §4).
                 () = ended.notified() => {
                     // Its queue is full: the status waits behind what it holds.
                     let output = output.clone();
@@ -122,7 +122,7 @@ pub(crate) async fn run(
                 () = output.closed() => break,
             }
         }
-        // A detach sends the Session no signal (API-sessions-with-watchers §2).
+        // A detach sends the Session no signal (API-sessions-resume-where-stopped §2).
         session.detach(token);
     });
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
@@ -197,7 +197,7 @@ fn keep_output(
 }
 
 /// Runs a command bound to its call: a dropped call sends it `SIGHUP`, as Brood's own steps
-/// after a start want it (API-sessions-with-watchers §2).
+/// after a start want it (API-sessions-resume-where-stopped §2).
 fn bound(mut input: Streaming<ProcessInput>, start: ProcessStart) -> Result<RunStream, Status> {
     let mut child = spawn(&start)?;
     let group = Pid::from_child(&child);
@@ -407,7 +407,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_exit_of_a_session_waits_for_a_chunk_a_slow_client_has_not_taken() {
-        //! Verifies: API-sessions-with-watchers
+        //! Verifies: API-sessions-resume-where-stopped
         let sessions = Arc::new(Sessions::default());
         let start = ProcessStart {
             argv: vec![

@@ -10,7 +10,7 @@ service Brood {
   // A round trip that does nothing, to measure and to keep the tunnel busy.
   rpc Ping(PingRequest) returns (PingReply);
   // An interactive terminal: the user's login shell on a pseudo-terminal, or a command it runs,
-  // streamed both ways. It is a Session that outlives the call (API-sessions-with-watchers).
+  // streamed both ways. It is a Session that outlives the call (API-sessions-resume-where-stopped).
   // The client sends `open` or `attach` first and once. The server answers with the Session's id
   // first, then the output it kept, then the output as it comes. It ends with exactly one `exit`,
   // or with `taken_over` where another client attached. The end of the call detaches.
@@ -18,7 +18,7 @@ service Brood {
   // The Sessions the server holds.
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsReply);
   // Sends a signal to a Session's process group by its id, without an attach
-  // (API-sessions-with-watchers §7).
+  // (API-sessions-resume-where-stopped §7).
   rpc KillSession(KillSessionRequest) returns (KillSessionReply);
 
   // Files. A path is absolute and holds no `..`; the server refuses any other.
@@ -37,18 +37,18 @@ service Brood {
   // bound to the call, and a dropped call sends it SIGHUP.
   rpc Run(stream ProcessInput) returns (stream ProcessOutput);
 
-  // A forwarded port (API-ports-found-and-forwarded). The client sends `port` first and
+  // A forwarded port (API-forwards-held-by-daemon). The client sends `port` first and
   // once, then the bytes of the host's connection, and ends its stream when that connection stops
   // sending. The server connects inside the container, answers with the bytes of the server
   // there, and ends when that server closes. It listens on no port.
   rpc Connect(stream ConnectInput) returns (stream ConnectOutput);
 
   // The ports processes in the container listen on, as they start and stop
-  // (API-ports-found-and-forwarded §3). The server reads them at most once a second; its first
+  // (API-forwards-held-by-daemon §3). The server reads them at most once a second; its first
   // messages name each port that listens already.
   rpc WatchPorts(WatchPortsRequest) returns (stream PortEvent);
 
-  // The datagrams of one forwarded UDP port, both ways (API-ports-found-and-forwarded §3, §4).
+  // The datagrams of one forwarded UDP port, both ways (API-forwards-held-by-daemon §3, §4).
   // The client sends `port` first and once, then each datagram a host client sent, named by its
   // source. The server sends each to the port inside from a socket of that source's own, and
   // answers with what comes back to it, named by the same source. It listens on no port.
@@ -88,7 +88,7 @@ message TerminalInput {
     // Detaches once everything sent before it reached the terminal; the server answers
     // `detached` and ends the call.
     bool detach = 5;
-    // The client received the exit; the Session is gone then (API-sessions-with-watchers §6).
+    // The client received the exit; the Session is gone then (API-sessions-resume-where-stopped §6).
     bool exit_received = 6;
   }
 }
@@ -97,11 +97,11 @@ message TerminalInput {
 message TerminalAttach {
   uint64 session = 1;
   TerminalSize size = 2;
-  // Watches in place of writing: no input, no resize, no takeover (API-sessions-with-watchers §3).
+  // Watches in place of writing: no input, no resize, no takeover (API-sessions-resume-where-stopped §3).
   bool watch = 3;
   // Where in all the Session's output the client's received output ends, as the server's `from`
   // and the bytes since tell it on a reattach: the kept output before it is not sent again
-  // (API-sessions-with-watchers §9).
+  // (API-sessions-resume-where-stopped §9).
   uint64 after = 4;
 }
 
@@ -132,7 +132,7 @@ message TerminalOutput {
     // The answer to `detach`; the last message of the call.
     Detached detached = 5;
     // Where in all the Session's output the bytes that follow start, as a reattach names them
-    // in `after`; sent once, before the output (API-sessions-with-watchers §9).
+    // in `after`; sent once, before the output (API-sessions-resume-where-stopped §9).
     uint64 from = 6;
   }
 }
@@ -263,7 +263,7 @@ message ProcessStart {
   // Runs `argv` through the user's login shell, so that it is looked up in the PATH and with the
   // environment a login sets.
   bool login_shell = 4;
-  // Makes the command a Session (API-sessions-with-watchers §1, §2).
+  // Makes the command a Session (API-sessions-resume-where-stopped §1, §2).
   bool session = 5;
 }
 

@@ -359,7 +359,7 @@ async function loadSessions() {
 
 $("refresh-sessions").addEventListener("click", () => loadSessions());
 
-// Ends a Session by its id with SIGTERM, after asking (API-sessions-with-watchers §7).
+// Ends a Session by its id with SIGTERM, after asking (API-sessions-resume-where-stopped §7).
 async function endSession(workspace, info) {
   const what = info.command.length ? info.command.join(" ") : "the login shell";
   if (!confirm(`End Session ${info.id} (${what})?`)) return;
@@ -378,7 +378,7 @@ setInterval(() => {
 }, 3000);
 
 // A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-// the error that keeps it closed (API-ports-found-and-forwarded §8).
+// the error that keeps it closed (API-forwards-held-by-daemon §11).
 function forwardText(f) {
   const about = [f.label, f.found ? "found" : null].filter(Boolean).join(", ");
   const named = `port ${f.port}${about ? ` (${about})` : ""}`;
@@ -387,7 +387,7 @@ function forwardText(f) {
 }
 
 // Opens a Session to write to it, or watches it: a watcher sees the output and types nothing
-// (API-sessions-with-watchers §3).
+// (API-sessions-resume-where-stopped §3).
 function openSession(info, watch) {
   if (info.kind === "terminal") {
     document.querySelector('[role="tab"][data-tab="terminal"]').click();

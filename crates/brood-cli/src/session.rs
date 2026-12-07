@@ -1,7 +1,7 @@
 //! Driving a Session from brood's own streams: a command's from standard input, output, and
 //! error, a terminal's from the local terminal. Both loops take their streams and the signals
 //! brood receives as parameters, so that a test drives them over an in-process server
-//! (API-sessions-with-watchers §9).
+//! (API-sessions-resume-where-stopped §9).
 
 use std::future::Future;
 use std::pin::Pin;
@@ -191,7 +191,7 @@ pub(crate) type Connector =
 type Attaching<T> =
     Pin<Box<dyn Future<Output = std::result::Result<(Connection, T), ClientError>> + Send>>;
 
-/// How long brood tries to attach again after its tunnel broke (API-sessions-with-watchers §9).
+/// How long brood tries to attach again after its tunnel broke (API-sessions-resume-where-stopped §9).
 pub(crate) const REATTACH_WITHIN: Duration = Duration::from_secs(30);
 
 /// The first pause between two tries to attach again, which doubles up to `LONGEST_PAUSE`.
@@ -346,7 +346,7 @@ where
                     };
                     if let Err(e) = written {
                         if e.kind() == std::io::ErrorKind::BrokenPipe {
-                            // A watcher signals nothing; it leaves (API-sessions-with-watchers §3).
+                            // A watcher signals nothing; it leaves (API-sessions-resume-where-stopped §3).
                             if watch {
                                 break Left::Closed;
                             }
@@ -387,7 +387,7 @@ where
                 }
             },
             Some(number) = signals.recv() => {
-                // A watcher's Ctrl-C leaves, since it signals nothing (API-sessions-with-watchers §3).
+                // A watcher's Ctrl-C leaves, since it signals nothing (API-sessions-resume-where-stopped §3).
                 if number == SIGINT && !watch {
                     let _ = process.control().signal(SIGINT).await;
                 } else {
@@ -624,7 +624,7 @@ async fn forward_keys<I: AsyncRead + Unpin>(
 
 /// The keys that detach from a terminal Session, Ctrl-P Ctrl-Q unless the user names others, as
 /// `docker attach` reads them. A first key followed by another passes on as both
-/// (API-sessions-with-watchers §9).
+/// (API-sessions-resume-where-stopped §9).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DetachKeys {
     keys: Vec<u8>,
@@ -715,7 +715,7 @@ impl DetachKeys {
 #[cfg(test)]
 mod tests {
     //! The loops over an in-process server, in the pattern of the client's tests of Sessions.
-    //! Verifies: API-sessions-with-watchers
+    //! Verifies: API-sessions-resume-where-stopped
     use std::sync::Arc;
 
     use super::*;
@@ -948,7 +948,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_broken_tunnel_attaches_again_and_the_output_comes_once() {
-        //! Verifies: API-sessions-with-watchers G-19
+        //! Verifies: API-sessions-resume-where-stopped G-19
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1004,7 +1004,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_terminal_attaches_again_after_a_broken_tunnel() {
-        //! Verifies: API-sessions-with-watchers G-19
+        //! Verifies: API-sessions-resume-where-stopped G-19
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let terminal = connection
@@ -1047,7 +1047,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_tunnel_that_does_not_open_again_leaves_with_1_once_the_time_is_up() {
-        //! Verifies: API-sessions-with-watchers G-19
+        //! Verifies: API-sessions-resume-where-stopped G-19
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1129,7 +1129,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_client_that_writes_during_the_tries_keeps_the_session() {
-        //! Verifies: API-sessions-with-watchers G-19
+        //! Verifies: API-sessions-resume-where-stopped G-19
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1155,7 +1155,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_session_gone_during_the_tries_is_named_so() {
-        //! Verifies: API-sessions-with-watchers G-19
+        //! Verifies: API-sessions-resume-where-stopped G-19
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1195,7 +1195,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn sigterm_ends_the_tries_with_143() {
-        //! Verifies: API-sessions-with-watchers G-19
+        //! Verifies: API-sessions-resume-where-stopped G-19
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1368,7 +1368,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_watcher_types_nothing_and_its_detach_keys_leave_with_0() {
-        //! Verifies: API-sessions-with-watchers G-18
+        //! Verifies: API-sessions-resume-where-stopped G-18
         let server = server();
         let (mut connection, _served) = connect_to(&server).await;
         // The shell's first line decides its status: 5 if the watcher's line reached it.
