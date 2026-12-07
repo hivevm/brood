@@ -1,6 +1,6 @@
 # API-run-args-from-named-list: Brood applies the run arguments of a named list, and the options of a tmpfs mount
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace
