@@ -79,6 +79,9 @@ const EXIT_TO_WATCHER: Duration = Duration::from_secs(2);
 /// Why the call of a watcher that fell behind ends.
 pub(crate) const FELL_BEHIND: &str = "this watcher fell behind the Session's output";
 
+/// Why a reattach is refused: a client of another identity writes to the Session.
+pub(crate) const TAKEN: &str = "another client writes to this Session";
+
 /// What the server tells the client attached.
 enum Message {
     Session(u64),
@@ -384,16 +387,17 @@ impl Session {
     /// The `Notify` it gets back wakes when it fell behind and lost its attach.
     ///
     /// A client that received the output up to `after`, as one that reattaches, is sent the kept
-    /// output without it. `identity` names the client, as the list shows its writer
-    /// (API-sessions-resume-where-stopped §3, §4, §9).
+    /// output without it. `identity` names the client, as the list shows its writer. A writer
+    /// that `reclaim`s takes the Session only from no writer or one of its own identity, and is
+    /// refused where another writes (API-sessions-resume-where-stopped §3, §4, §9).
     pub(crate) fn attach(
         self: &Arc<Self>,
         client: Client,
         size: Option<TerminalSize>,
-        watch: bool,
+        (watch, reclaim): (bool, bool),
         after: u64,
         identity: String,
-    ) -> (u64, Arc<tokio::sync::Notify>) {
+    ) -> Result<(u64, Arc<tokio::sync::Notify>), Status> {
         let ended = Arc::new(tokio::sync::Notify::new());
         let token = {
             let mut state = self.state.lock().unwrap();
@@ -409,6 +413,12 @@ impl Session {
             if watch {
                 state.watchers.push(attached);
             } else {
+                if reclaim
+                    && let Some(earlier) = &state.attached
+                    && earlier.identity != attached.identity
+                {
+                    return Err(Status::failed_precondition(TAKEN));
+                }
                 if let Some(earlier) = state.attached.take() {
                     // The earlier client may lag behind; its notice waits for room off this lock.
                     tokio::spawn(async move { earlier.client.send(Message::TakenOver).await });
@@ -494,7 +504,7 @@ impl Session {
             }
             self.redraw();
         }
-        (token, ended)
+        Ok((token, ended))
     }
 
     /// Asks the program in the foreground of the terminal to redraw its screen.

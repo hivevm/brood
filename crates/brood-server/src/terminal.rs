@@ -102,7 +102,7 @@ pub(crate) async fn open(
     mut input: Streaming<TerminalInput>,
     sessions: Arc<Sessions>,
 ) -> Result<TerminalStream, Status> {
-    let mut watch = false;
+    let (mut watch, mut reclaim) = (false, false);
     let mut after = 0;
     let identity;
     let (session, size) = match input.message().await? {
@@ -135,7 +135,7 @@ pub(crate) async fn open(
                         attach.session
                     ))
                 })?;
-            watch = attach.watch;
+            (watch, reclaim) = (attach.watch, attach.reclaim);
             after = attach.after;
             identity = attach.client;
             (session, attach.size)
@@ -151,10 +151,10 @@ pub(crate) async fn open(
     let (token, ended) = session.attach(
         Client::Terminal(output.clone()),
         size,
-        watch,
+        (watch, reclaim),
         after,
         identity,
-    );
+    )?;
     tokio::spawn(async move {
         loop {
             tokio::select! {

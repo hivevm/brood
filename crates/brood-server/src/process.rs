@@ -46,7 +46,7 @@ pub(crate) async fn run(
     mut input: Streaming<ProcessInput>,
     sessions: Arc<Sessions>,
 ) -> Result<RunStream, Status> {
-    let mut watch = false;
+    let (mut watch, mut reclaim) = (false, false);
     let mut after = 0;
     let identity;
     let session = match input.message().await? {
@@ -63,7 +63,7 @@ pub(crate) async fn run(
             input: Some(Input::Attach(attach)),
         }) => {
             let id = attach.session;
-            watch = attach.watch;
+            (watch, reclaim) = (attach.watch, attach.reclaim);
             after = attach.after;
             identity = attach.client;
             sessions
@@ -83,10 +83,10 @@ pub(crate) async fn run(
     let (token, ended) = session.attach(
         Client::Process(output.clone()),
         None,
-        watch,
+        (watch, reclaim),
         after,
         identity,
-    );
+    )?;
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -432,7 +432,15 @@ mod tests {
         let session = start_session(&start, &sessions).expect("a Session");
         // Room for the id and `a`; `b` waits for a client that does not read.
         let (output, mut read) = mpsc::channel(2);
-        session.attach(Client::Process(output), None, false, 0, String::new());
+        session
+            .attach(
+                Client::Process(output),
+                None,
+                (false, false),
+                0,
+                String::new(),
+            )
+            .unwrap();
         tokio::time::sleep(Duration::from_millis(900)).await;
         assert!(
             sessions.list()[0].exit.is_none(),

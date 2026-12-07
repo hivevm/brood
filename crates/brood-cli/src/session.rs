@@ -254,9 +254,8 @@ impl Reattach {
         let _ = notes.flush();
         let deadline = tokio::time::Instant::now() + self.within;
         let mut pause = FIRST_PAUSE;
-        // Whether the last try found a client writing to the Session: one that took it over
-        // while the tunnel was broken, or this client's old attach, which the server has not let
-        // go yet. A writer waits for it to go, and takes nothing back.
+        // Whether the last try found a client of another identity writing to the Session, one
+        // that took it over while the tunnel was broken. A writer takes nothing back from it.
         let mut taken = false;
         loop {
             let tried = async {
@@ -275,9 +274,13 @@ impl Reattach {
                     }
                     Some(_) => {}
                 }
+                // The server refuses the attach where another client came to write since the
+                // list: the reattach takes nothing back from it.
                 attach(connection).await.map_err(|e| {
                     if e.is_not_found() {
                         Left::Gone
+                    } else if e.is_taken() {
+                        Left::TakenOver
                     } else {
                         Left::Lost
                     }

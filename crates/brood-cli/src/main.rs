@@ -98,8 +98,8 @@ enum Command {
     /// runs, until stopped or until the Workspace stops: its forwardPorts and the ports its
     /// processes open, on 127.0.0.1 of this host. It holds none itself.
     Forward {
-        /// The Workspace's name, or a running container's name or id; the current Workspace's
-        /// where none is given.
+        /// The Workspace's name, or its container's name or id; the current Workspace's where
+        /// none is given.
         container: Option<String>,
     },
     /// Run a command in the container without a terminal, as a Session that runs on when brood
@@ -431,20 +431,18 @@ async fn serve(port: u16) -> Done {
     println!("brood serve: the token is new at each start; stop with Ctrl-C");
     let settings = brood_api::Settings::new(server_dir()?, token);
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
-    // it does not start, serve holds none, and says so (API-forwards-held-by-daemon §9, §11).
-    let source: brood_api::ForwardSource = match start_daemon().await.and(daemon::dir().ok()) {
-        Some(dir) => {
-            println!("brood serve: brood daemon holds the forwards");
-            Box::new(move || {
-                let dir = dir.clone();
-                Box::pin(async move { daemon::status(&dir).await.map(|s| s.forwards) })
-            })
-        }
-        None => {
-            eprintln!("brood serve: no brood daemon runs, so no port is forwarded");
-            Box::new(|| Box::pin(async { None }))
-        }
-    };
+    // none runs, serve holds none and shows none, until one starts
+    // (API-forwards-held-by-daemon §9, §11).
+    if start_daemon().await.is_some() {
+        println!("brood serve: brood daemon holds the forwards");
+    } else {
+        eprintln!("brood serve: no brood daemon runs, so no port is forwarded");
+    }
+    let dir = daemon::dir().ok();
+    let source: brood_api::ForwardSource = Box::new(move || {
+        let dir = dir.clone();
+        Box::pin(async move { daemon::status(&dir?).await.map(|s| s.forwards) })
+    });
     brood_api::serve(listener, backend, settings, source).await?;
     Ok(())
 }
@@ -453,7 +451,7 @@ async fn serve(port: u16) -> Done {
 /// holds none itself (API-forwards-held-by-daemon §9, §10, §11).
 async fn forward(given: Option<&str>) -> Done {
     let backend = DockerBackend::connect()?;
-    // A Workspace's name first, as `brood forward [<name>]` takes it; otherwise a container.
+    // A Workspace's name first, as `brood forward [<name>]` takes it; otherwise its container.
     let container = match given {
         Some(name) => workspace::container_of(&backend, name).await?,
         None => target(&backend, None).await?,

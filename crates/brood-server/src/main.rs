@@ -67,9 +67,10 @@ fn grace() -> Result<std::time::Duration, String> {
     let args: Vec<String> = std::env::args().skip(2).collect();
     match args.as_slice() {
         [] => Ok(daemon::PRUNE_GRACE),
+        // At most 2^32 - 1 seconds, which no clock compare overflows.
         [flag, seconds] if flag == "--grace" => seconds
-            .parse()
-            .map(std::time::Duration::from_secs)
+            .parse::<u32>()
+            .map(|s| std::time::Duration::from_secs(s.into()))
             .map_err(|_| format!("--grace takes seconds, not '{seconds}'")),
         _ => Err("prune takes only --grace <seconds>".into()),
     }

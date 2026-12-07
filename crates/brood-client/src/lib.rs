@@ -103,6 +103,12 @@ impl ClientError {
     pub fn fell_behind(&self) -> bool {
         matches!(self, Self::Call(status) if status.code() == tonic::Code::ResourceExhausted)
     }
+
+    /// Whether the server refused a reattach because a client of another identity writes to the
+    /// Session (API-sessions-resume-where-stopped §9).
+    pub fn is_taken(&self) -> bool {
+        matches!(self, Self::Call(status) if status.code() == tonic::Code::FailedPrecondition)
+    }
 }
 
 impl Connection {
@@ -210,24 +216,36 @@ impl Connection {
     /// Attaches to the Session `id` with the local terminal's `size`: its kept output comes
     /// first, then its output as it comes (API-sessions-resume-where-stopped §3, §4).
     pub async fn attach(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
-        self.reattach(id, size, false, 0).await
+        self.attach_terminal(id, size, (false, false), 0).await
     }
 
     /// Watches the terminal Session `id`: its output as an attach receives it, without input,
     /// resize, or takeover (API-sessions-resume-where-stopped §3). A watcher that falls behind loses its
     /// attach, and its stream ends.
     pub async fn watch(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
-        self.reattach(id, size, true, 0).await
+        self.attach_terminal(id, size, (true, false), 0).await
     }
 
     /// Attaches to the terminal Session `id` again, to write or to watch, as a client whose
     /// tunnel broke does: the kept output comes without the first `after` bytes, which the client
-    /// received before ([`Terminal::received`]) (API-sessions-resume-where-stopped §9).
+    /// received before ([`Terminal::received`]). A writer takes back only an attach of its own
+    /// identity: where another client writes, the server refuses it, which
+    /// [`ClientError::is_taken`] tells (API-sessions-resume-where-stopped §9).
     pub async fn reattach(
         &mut self,
         id: u64,
         size: Size,
         watch: bool,
+        after: u64,
+    ) -> Result<Terminal, ClientError> {
+        self.attach_terminal(id, size, (watch, !watch), after).await
+    }
+
+    async fn attach_terminal(
+        &mut self,
+        id: u64,
+        size: Size,
+        (watch, reclaim): (bool, bool),
         after: u64,
     ) -> Result<Terminal, ClientError> {
         let (input, typed) = mpsc::channel(64);
@@ -237,6 +255,7 @@ impl Connection {
             watch,
             after,
             client: self.identity.clone(),
+            reclaim,
         });
         self.terminal_call(input, typed, attach).await
     }
@@ -449,12 +468,12 @@ impl Connection {
 
     /// Attaches to the process Session `id`: its kept output first, then its output as it comes.
     pub async fn attach_process(&mut self, id: u64) -> Result<Process, ClientError> {
-        self.reattach_process(id, false, 0).await
+        self.attach_to_process(id, (false, false), 0).await
     }
 
     /// Watches the process Session `id`, as [`Connection::watch`] watches a terminal.
     pub async fn watch_process(&mut self, id: u64) -> Result<Process, ClientError> {
-        self.reattach_process(id, true, 0).await
+        self.attach_to_process(id, (true, false), 0).await
     }
 
     /// Attaches to the process Session `id` again, as [`Connection::reattach`] does to a
@@ -465,6 +484,15 @@ impl Connection {
         watch: bool,
         after: u64,
     ) -> Result<Process, ClientError> {
+        self.attach_to_process(id, (watch, !watch), after).await
+    }
+
+    async fn attach_to_process(
+        &mut self,
+        id: u64,
+        (watch, reclaim): (bool, bool),
+        after: u64,
+    ) -> Result<Process, ClientError> {
         let (input, sent) = mpsc::channel(64);
         let control = Control(input);
         control
@@ -473,6 +501,7 @@ impl Connection {
                 watch,
                 after,
                 client: self.identity.clone(),
+                reclaim,
             }))
             .await?;
         self.process_call(control, sent, true).await

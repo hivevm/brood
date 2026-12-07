@@ -1048,7 +1048,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn serve_holds_a_running_workspaces_forwards_and_frees_them_when_it_stops() {
+async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_frees_them_on_stop() {
     //! Verifies: API-forwards-held-by-daemon
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

@@ -216,10 +216,10 @@ every connection shares
    when it writes: `brood` one per run, the API one per view. The list of the Sessions names the
    writer's. A reattach whose identity writes takes its own old attach back at once. One that
    finds another identity writing waits, and leaves after 30 seconds as taken over; it takes
-   nothing back. A Session the server no
-   longer holds ends the tries. What is typed meanwhile waits for the new tunnel; a signal or the
-   detach keys end the tries. A watcher that fell behind ends with its own status, and attaches
-   no more.
+   nothing back. Its attach says `reclaim`, so the server refuses it where another identity came
+   to write since the list. A Session the server no longer holds ends the tries. What is typed
+   meanwhile waits for the new tunnel; a signal or the detach keys end the tries. A watcher that
+   fell behind ends with its own status, and attaches no more.
 6. `brood attach <id>` sends `attach` with the id and its size in place of `open`. The server
    sends the id, the kept output, and then the output as it comes. It sets the size and sends
    `SIGWINCH` to the terminal's foreground process group, so that a full-screen program redraws.
@@ -358,14 +358,16 @@ Backend, which keeps the volume `dc-projects` and the derived images, and clears
 current Workspace where it names this one. The API's `DELETE` does the same with `force`.
 
 `brood forward [<name>]`
-([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) starts the daemon and
-prints its forwards of the Workspace, as above. Steps 2 to 6 are the holder's, which the daemon
-alone runs, for each running Workspace; a tunnel that fails to open is tried again:
+([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) takes the argument as a
+Workspace's name first, otherwise as its container's name or id; without an argument, it takes
+the current Workspace's. It refuses a container that is no Workspace, or one that is stopped,
+starts the daemon, and prints the daemon's forwards of the Workspace. It holds none itself. The
+daemon alone runs the holder, for each running Workspace; a tunnel that fails to open is tried
+again:
 
-1. `brood-core` takes the argument as a Workspace's name first, otherwise as a container; without an
-   argument, it takes the current Workspace's container, as the other commands do. It reads
-   `forwardPorts`, `portsAttributes`, and `otherPortsAttributes` from the container's
-   `devcontainer.metadata` label; of several entries, a later one's attributes of a port win.
+1. The holder reads `forwardPorts`, `portsAttributes`, and `otherPortsAttributes` from the
+   container's `devcontainer.metadata` label; of several entries, a later one's attributes of a
+   port win.
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
    port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
    a taken port stays closed, named.

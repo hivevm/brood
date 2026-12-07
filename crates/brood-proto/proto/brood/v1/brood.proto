@@ -106,6 +106,10 @@ message TerminalAttach {
   // The identity of the client, which a reattach of the same client names again
   // (API-sessions-resume-where-stopped §3, §9).
   string client = 5;
+  // A reattach: takes the Session back only from no writer or a writer of the same `client`,
+  // and is refused with FAILED_PRECONDITION where another identity writes
+  // (API-sessions-resume-where-stopped §9).
+  bool reclaim = 6;
 }
 
 message TerminalOpen {
@@ -261,6 +265,7 @@ message ProcessAttach {
   uint64 after = 3;
   // As for a terminal.
   string client = 4;
+  bool reclaim = 5;
 }
 
 message ProcessStart {
