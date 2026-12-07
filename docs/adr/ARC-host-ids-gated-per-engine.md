@@ -148,4 +148,5 @@ marker. The rule `docs/check-lists` of `scripts/check-docs.sh` fails where one o
 missing from the required checks of `CONTRIBUTING.md`.
 
 **Not mechanically decidable:** which entries of the matrix of `podman` the required checks name.
-The rule reads a job's name alone, so a review checks that both entries stay listed.
+The rule reads the name before a matrix's values alone, so a review checks that both entries stay
+listed.
