@@ -682,10 +682,22 @@ async fn a_reattach_receives_the_kept_output_without_the_bytes_it_had() {
     let after = attached.received();
     drop(attached);
     drop(late);
-    let mut again = connection
-        .reattach_process(id, false, after)
-        .await
-        .expect("reattach");
+    // The server learns of the late client's end as its stream closes, a moment after the drop;
+    // until then a reattach to write is refused as taken, by design.
+    let mut again = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match connection.reattach_process(id, false, after).await {
+                Err(brood_client::ClientError::Call(status))
+                    if status.message() == brood_proto::TAKEN =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                other => break other.expect("reattach"),
+            }
+        }
+    })
+    .await
+    .expect("the late client's attach ended");
     again.control().write(b"\n").await.unwrap();
     let (out, _, _) = collect(&mut again).await;
     assert_eq!(out, "done");
