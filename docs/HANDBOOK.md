@@ -40,6 +40,11 @@ those of the [glossary](GLOSSARY.md).
 - Containers on x86_64 or aarch64. Each image needs nothing of Brood's.
 - Network access for pulling images, Features, and Claude Code's installer.
 
+Each pull request tests `brood` on a Linux host on x86_64, against containers on x86_64. The
+tests run on Docker, rootful and rootless Podman, and Kiri. That is what the specification's
+portability goal, Q-4, measures. The release builds the Brood Server for aarch64 containers too,
+but no test measures it yet.
+
 ### Download and check a release
 
 A release on [GitHub](https://github.com/hivevm/brood/releases) holds one archive for x86_64
