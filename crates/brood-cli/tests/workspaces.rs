@@ -6,6 +6,7 @@
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands API-forwards-held-by-daemon
 //! Verifies: ARC-host-ids-under-every-engine Q-4
+//! Verifies: ARC-images-built-from-dockerfile G-23
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -350,6 +351,35 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
         labels_of(&pinned_name)["brood.features"],
         format!(r#"["ghcr.io/devcontainers/features/github-cli@{OLD}"]"#)
     );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
+    let scratch = Scratch::new("build");
+    let pid = std::process::id();
+    let definition = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
+    let dockerfile = "FROM debian:bookworm-slim\nRUN echo built-by-brood > /built\n";
+    let first_name = format!("brood-it-build1-{pid}");
+    let second_name = format!("brood-it-build2-{pid}");
+    let first = scratch.definition_of("a", &first_name, definition);
+    let second = scratch.definition_of("b", &second_name, definition);
+    for folder in [&first, &second] {
+        std::fs::write(folder.join(".devcontainer/Dockerfile"), dockerfile).unwrap();
+    }
+
+    let (ok, _, stderr) = scratch.up(&first);
+    assert!(ok, "brood up with a Dockerfile failed: {stderr}");
+    assert!(stderr.contains("building"), "{stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &first_name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch.shell("echo \"[$(cat /built)]\"; exit\n");
+    assert!(shown.contains("[built-by-brood]"), "{shown}");
+
+    // The same Dockerfile and context start from the image built before.
+    let (ok, _, stderr) = scratch.up(&second);
+    assert!(ok, "brood up of the second folder failed: {stderr}");
+    assert!(!stderr.contains("building"), "{stderr}");
 }
 
 #[test]

@@ -195,6 +195,20 @@ pub async fn read_file<B: Backend>(
     held?.map(|archive| first_file(&archive)).transpose()
 }
 
+/// The tar archive of the file or folder at `path` in the volume, a path under a clone's name;
+/// `None` where nothing lies there.
+pub(crate) async fn download_from_volume<B: Backend>(
+    backend: &B,
+    path: &str,
+) -> Result<Option<Vec<u8>>, CoreError> {
+    let container = park(backend, volume_mount()).await?;
+    let held = backend
+        .download(&container, &format!("{MOUNTED_AT}/{path}"))
+        .await;
+    let _ = backend.remove(&container).await;
+    held
+}
+
 fn volume_mount() -> Mount {
     Mount {
         kind: MountKind::Volume,

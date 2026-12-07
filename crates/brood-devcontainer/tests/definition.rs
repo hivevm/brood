@@ -302,3 +302,67 @@ fn ports_attributes_are_read_by_port_and_range_and_refuse_an_unknown_key_by_name
         assert!(message.contains(named), "{message}");
     }
 }
+
+#[test]
+fn a_build_names_its_dockerfile_and_context_beside_the_definition() {
+    //! Verifies: ARC-images-built-from-dockerfile G-23
+    let beside = folder(
+        "build",
+        &[(
+            ".devcontainer/devcontainer.json",
+            r#"{ "build": { "dockerfile": "Dockerfile" }, "remoteUser": "vscode" }"#,
+        )],
+    );
+    let definition = read_ok(&beside);
+    assert_eq!(definition.image, "");
+    let build = definition.build.expect("a build");
+    assert_eq!(build.dockerfile, beside.join(".devcontainer/Dockerfile"));
+    assert_eq!(build.context, beside.join(".devcontainer"));
+
+    // The context may lie above the Definition, and a variable stands in either.
+    let up = folder(
+        "build-up",
+        &[(
+            ".devcontainer/devcontainer.json",
+            r#"{ "build": { "dockerfile": "${localEnv:HOME}/../Dockerfile", "context": ".." } }"#,
+        )],
+    );
+    let build = read_ok(&up).build.unwrap();
+    assert_eq!(build.dockerfile, PathBuf::from("/home/Dockerfile"));
+    assert_eq!(build.context, up);
+}
+
+#[test]
+fn a_build_is_refused_beside_an_image_with_an_unknown_key_or_by_its_older_names() {
+    //! Verifies: ARC-images-built-from-dockerfile G-13
+    let refused = |case: &str, text: &str| {
+        let folder = folder(case, &[(".devcontainer.json", text)]);
+        read(&folder, &env).unwrap_err().to_string()
+    };
+    let both = refused(
+        "build-both",
+        r#"{ "image": "debian", "build": { "dockerfile": "Dockerfile" } }"#,
+    );
+    assert!(
+        both.starts_with("build:") && both.contains("not both"),
+        "{both}"
+    );
+    let cache = refused(
+        "build-cache",
+        r#"{ "build": { "dockerfile": "Dockerfile", "cacheFrom": "x" } }"#,
+    );
+    assert!(
+        cache.starts_with("build:") && cache.contains("'cacheFrom'"),
+        "{cache}"
+    );
+    let none = refused("build-none", r#"{ "build": { "context": "." } }"#);
+    assert!(none.contains("names no dockerfile"), "{none}");
+    let older = refused(
+        "build-older",
+        r#"{ "dockerFile": "Dockerfile", "context": ".." }"#,
+    );
+    assert!(
+        older.starts_with("dockerFile:") && older.contains("build.dockerfile"),
+        "{older}"
+    );
+}

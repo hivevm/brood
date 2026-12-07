@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
 use crate::claude::{self, Shared};
-use crate::features;
 use crate::git::{self, Target};
 use crate::ids::HostIds;
 use crate::{Backend, ContainerSpec, CoreError};
+use crate::{build, features};
 
 /// The label that marks a container as a Workspace and holds its name.
 pub const NAME_LABEL: &str = "brood.workspace";
@@ -146,6 +146,8 @@ pub enum Phase {
     ReadingDefinition,
     /// Pulling the image where the engine lacks it.
     Pulling(String),
+    /// Building the image from the Dockerfile, by its path, where the engine lacks it.
+    Building(String),
     /// Resolving a Feature's digest and fetching it where the volume lacks it.
     FetchingFeature(String),
     /// Installing the Features into the derived image, by their digest references.
@@ -171,6 +173,7 @@ impl Phase {
             Self::Cloning(_) => "cloning",
             Self::ReadingDefinition => "reading-definition",
             Self::Pulling(_) => "pulling",
+            Self::Building(_) => "building",
             Self::FetchingFeature(_) => "fetching-feature",
             Self::InstallingFeature(_) => "installing-feature",
             Self::NotApplied(_) => "not-applied",
@@ -187,6 +190,7 @@ impl Phase {
         match self {
             Self::Cloning(what)
             | Self::Pulling(what)
+            | Self::Building(what)
             | Self::FetchingFeature(what)
             | Self::InstallingFeature(what)
             | Self::NotApplied(what)
@@ -458,8 +462,16 @@ pub async fn up_with<B: Backend>(
             (container, Outcome::Started)
         }
         Step::Create => {
-            progress(Phase::Pulling(plan.definition.image.clone()));
-            backend.pull(&plan.definition.image).await?;
+            // The image of the Definition: pulled, or built from its Dockerfile where the engine
+            // lacks it (ARC-images-built-from-dockerfile).
+            let mut definition = plan.definition.clone();
+            if definition.build.is_some() {
+                definition.image =
+                    build::image(backend, &plan.definition, plan.volume_clone, progress).await?;
+            } else {
+                progress(Phase::Pulling(definition.image.clone()));
+                backend.pull(&definition.image).await?;
+            }
             // The image with the Definition's Features installed, built where the engine lacks
             // it (ARC-features-fetched-and-committed).
             // A bind of a host folder under a rootful engine, or under one that keeps the host
@@ -470,7 +482,7 @@ pub async fn up_with<B: Backend>(
                 Some(ids) if bound && (keep_id || !backend.rootless().await?) => Some(ids),
                 _ => None,
             };
-            let derived = features::derive(backend, &plan.definition, ids, progress).await?;
+            let derived = features::derive(backend, &definition, ids, progress).await?;
             for line in derived.not_applied {
                 progress(Phase::NotApplied(line));
             }

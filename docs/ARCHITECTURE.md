@@ -84,6 +84,8 @@ The seven crates and the edges allowed between them are
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  Its module `build` builds a Definition's Dockerfile
+  ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). It speaks no gRPC.
 - **brood-client** — `Connection`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
@@ -268,8 +270,12 @@ The files and processes services ride the same tunnel (G-7):
    ([SEC-claude-config-shared-by-default](adr/SEC-claude-config-shared-by-default.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
-3. For a new Workspace it pulls the image where the engine lacks it, and installs the
-   Definition's Features into a derived image through the module `features`
+3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
+   `build`, the module `build` sends the context as a tar archive and builds it with the classic
+   builder, under `brood-build:<hash>` of the Dockerfile and the context, where the engine lacks
+   that tag; a clone in the volume sends its context through a helper container
+   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)). Then it installs
+   the Definition's Features into a derived image through the module `features`
    ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)). For a
    host folder on Linux, under a rootful engine or rootless Podman, the remote user first takes
    the host user's IDs there, by the script of the module `ids`; under rootless Podman the
@@ -393,6 +399,7 @@ places:
 - the binary under `/opt/brood/` in each container, the file `/var/lib/brood/created` in a
   container whose create commands succeeded, and the running Brood Server with its socket, lock,
   and process id under `/run/brood/<uid>/`;
+- the images built from a Dockerfile, `brood-build:<hash>`;
 - the derived images `brood-features:<tag>`, whose label `brood.ids-kept` lists where the remote
   user kept its own UID or GID in place of the host user's, and the Features fetched into the
   volume `brood-features`;

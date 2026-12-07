@@ -222,6 +222,7 @@ mod tests {
             file: PathBuf::from("/src/alpha/.devcontainer/devcontainer.json"),
             name: None,
             image: "debian".into(),
+            build: None,
             workspace_folder: "/workspaces/alpha".into(),
             workspace_mount: bind("/src/alpha", "/workspaces/alpha"),
             remote_user: None,

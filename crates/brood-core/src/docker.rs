@@ -9,7 +9,8 @@ use bollard::models::{
 };
 use bollard::models::{MountVolumeOptions, VolumeCreateRequest};
 use bollard::query_parameters::{
-    CommitContainerOptionsBuilder, ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder,
+    BuildImageOptionsBuilder, BuilderVersion, CommitContainerOptionsBuilder,
+    ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder,
     DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder, LogsOptionsBuilder,
     RemoveContainerOptionsBuilder, UploadToContainerOptionsBuilder,
 };
@@ -80,6 +81,38 @@ impl Backend for DockerBackend {
         })
         .await
         .map_err(|e| CoreError::Engine(format!("pulling {image}: {e}")))
+    }
+
+    async fn build(
+        &self,
+        archive: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        output: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<(), CoreError> {
+        // The classic builder, which Docker and Podman's compatible API both run
+        // (ARC-images-built-from-dockerfile §5).
+        let options = BuildImageOptionsBuilder::new()
+            .dockerfile(dockerfile)
+            .t(tag)
+            .rm(true)
+            .forcerm(true)
+            .version(BuilderVersion::BuilderV1)
+            .build();
+        let failed = |message: String| CoreError::Engine(format!("building {tag}: {message}"));
+        let mut steps =
+            self.docker
+                .build_image(options, None, Some(bollard::body_full(archive.into())));
+        while let Some(step) = steps.next().await {
+            let step = step.map_err(|e| failed(e.to_string()))?;
+            if let Some(detail) = step.error_detail {
+                return Err(failed(detail.message.unwrap_or_default()));
+            }
+            if let Some(text) = step.stream {
+                output(text);
+            }
+        }
+        Ok(())
     }
 
     async fn image(&self, image: &str) -> Result<Option<ImageInfo>, CoreError> {

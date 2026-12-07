@@ -45,6 +45,10 @@ pub(crate) struct FakeBackend {
     pub keep_id: bool,
     /// The images the engine holds, by name; `pull` adds one with the id `id-<name>`.
     pub images: Mutex<HashMap<String, ImageInfo>>,
+    /// The builds, in order: the archive, the Dockerfile's path in it, and the tag.
+    pub builds: Mutex<Vec<(Vec<u8>, String, String)>>,
+    /// The message a build fails with, where it fails.
+    pub build_fails: Option<String>,
     /// What `run` answers, by a text its command's last part contains, as exit code and output;
     /// `id -un` and any other command answer as before.
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
@@ -64,6 +68,32 @@ impl Backend for FakeBackend {
             .filter(|c| c.labels.contains_key(label))
             .cloned()
             .collect())
+    }
+
+    async fn build(
+        &self,
+        archive: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        output: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<(), CoreError> {
+        self.call(format!("build {tag}"));
+        output("Step 1/1 : FROM debian\n".into());
+        if let Some(message) = &self.build_fails {
+            return Err(CoreError::Engine(format!("building {tag}: {message}")));
+        }
+        self.builds
+            .lock()
+            .unwrap()
+            .push((archive, dockerfile.to_string(), tag.to_string()));
+        self.images.lock().unwrap().insert(
+            tag.to_string(),
+            ImageInfo {
+                id: format!("id-{tag}"),
+                ..Default::default()
+            },
+        );
+        Ok(())
     }
 
     async fn pull(&self, image: &str) -> Result<(), CoreError> {

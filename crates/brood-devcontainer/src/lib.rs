@@ -3,6 +3,7 @@
 //! (API-devcontainer-json-subset-with-features). It knows no container engine
 //! (ARC-crates-with-local-api §4); `brood-core` starts the container from the model.
 
+mod build;
 mod feature;
 mod jsonc;
 mod lifecycle;
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use build::{Build, normal};
 pub use feature::{
     Feature, FeatureMetadata, FeatureRef, Lock, Version, install_order, is_digest, lock_path,
     locked_digest, option_variable, option_variables, parse_metadata,
@@ -28,6 +30,7 @@ use vars::Variables;
 pub const SUBSET: &[&str] = &[
     "name",
     "image",
+    "build",
     "workspaceFolder",
     "workspaceMount",
     "remoteUser",
@@ -61,7 +64,10 @@ pub struct Definition {
     /// The file the Definition was read from.
     pub file: PathBuf,
     pub name: Option<String>,
+    /// The image to pull; empty where `build` names a Dockerfile, whose image Brood builds.
     pub image: String,
+    /// The Dockerfile the image is built from (ARC-images-built-from-dockerfile).
+    pub build: Option<Build>,
     /// The folder in the container that tools open, `/workspaces/<folder>` by default.
     pub workspace_folder: String,
     /// The mount of the source, a bind of the folder at `/workspaces/<folder>` by default.
@@ -237,6 +243,17 @@ pub fn resolve_from(
         })
         .cloned()
         .collect();
+    // The older names of a Dockerfile's build, which `build` holds now
+    // (ARC-images-built-from-dockerfile §1).
+    for older in ["dockerFile", "context"] {
+        if unsupported.iter().any(|p| p == older) {
+            return Err(invalid(
+                older,
+                "brood reads a Dockerfile's build from build.dockerfile and build.context; move \
+                 it there",
+            ));
+        }
+    }
     if !unsupported.is_empty() {
         return Err(DefinitionError::Unsupported(file.into(), unsupported));
     }
@@ -285,10 +302,26 @@ pub fn resolve_from(
             },
         },
     };
-    let image = string(&object, "image")?.ok_or_else(|| DefinitionError::Invalid {
-        property: "image".into(),
-        message: "brood starts only a Definition with an image".into(),
-    })?;
+    let build = object
+        .get("build")
+        .map(|value| build::read(value, file, &sub))
+        .transpose()?;
+    let image = match (string(&object, "image")?, &build) {
+        (Some(_), Some(_)) => {
+            return Err(invalid(
+                "build",
+                "a Definition names an image or a build, not both",
+            ));
+        }
+        (Some(image), None) => image,
+        (None, Some(_)) => String::new(),
+        (None, None) => {
+            return Err(invalid(
+                "image",
+                "brood starts only a Definition with an image or a build",
+            ));
+        }
+    };
 
     let mut container_env = BTreeMap::new();
     for (key, value) in object_of(&object, "containerEnv")? {
@@ -368,6 +401,7 @@ pub fn resolve_from(
         file: file.into(),
         name: string(&object, "name")?.map(|n| sub(&n)).transpose()?,
         image: sub(&image)?,
+        build,
         workspace_folder: workspace_folder.clone(),
         workspace_mount,
         remote_user: string(&object, "remoteUser")?

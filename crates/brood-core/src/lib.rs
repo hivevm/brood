@@ -1,6 +1,7 @@
 //! The core of `brood`: the Backends that reach a container platform, the start of a Workspace
 //! from its Definition, the placement of the Brood Server, and the Exec Tunnel to it.
 
+pub mod build;
 pub mod claude;
 mod docker;
 #[cfg(test)]
@@ -50,6 +51,18 @@ pub trait Backend: Send + Sync {
         repo: &str,
         tag: &str,
         config: ImageInfo,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Builds the image `tag` from `archive`, a tar of the build's context, with the classic
+    /// builder and the Dockerfile at `dockerfile` in it. Each line the builder writes goes to
+    /// `output`; a build that fails returns the builder's message
+    /// (ARC-images-built-from-dockerfile §5).
+    fn build(
+        &self,
+        archive: Vec<u8>,
+        dockerfile: &str,
+        tag: &str,
+        output: &(dyn Fn(String) + Send + Sync),
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     /// Creates a container and returns its id.

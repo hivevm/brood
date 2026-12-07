@@ -96,13 +96,20 @@ $ ./brood-0.1.0/brood --version
 Podman, reached through `DOCKER_HOST` or the default socket, and the Brood Server binaries in a
 directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
 
-`brood up <folder>` reads the folder's `devcontainer.json` itself, without Node.js, and starts it
-as a Workspace with the Brood Server placed. It understands `name`, `image`, `workspaceFolder`,
-`workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`, `mounts`,
-`features`, `overrideFeatureInstallOrder`, `initializeCommand`, `onCreateCommand`,
+`brood up <folder>` reads the folder's `devcontainer.json` itself, without Node.js, and starts it as
+a Workspace with the Brood Server placed. It understands `name`, `image`, `build`,
+`workspaceFolder`, `workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`,
+`mounts`, `features`, `overrideFeatureInstallOrder`, `initializeCommand`, `onCreateCommand`,
 `postCreateCommand`, `postStartCommand`, `forwardPorts`, `portsAttributes`, and
 `otherPortsAttributes`. It accepts `shutdownAction` and `hostRequirements` and names them as not
 acted on. It refuses a definition with any other property, such as `appPort`, by name.
+
+A definition with `build` in place of `image` builds its image from the Dockerfile `dockerfile`,
+with the folder `context` (the definition's own by default) sent to the engine. It is built through
+the engine's API with the classic builder, which Docker and Podman both run, so syntax only BuildKit
+reads, such as `RUN --mount`, fails. The image is tagged `brood-build:<hash>` of the Dockerfile and
+the context; a later `brood up` with the same inputs starts from it without a build. Features
+install on top of it.
 
 - `features` names Features from an OCI registry with their options, such as
   `ghcr.io/devcontainers/features/github-cli:1`. Brood installs them and their dependencies in
@@ -156,8 +163,8 @@ or its host folder stays, so that `brood up` brings it back. Where Sessions run 
 lists them and asks on a terminal, and refuses elsewhere; `--force` removes it all the same. A
 Workspace that was current is no longer.
 
-`brood up` reports each step on standard error as it begins: cloning, pulling the image,
-creating and starting the container.
+`brood up` reports each step on standard error as it begins: cloning, pulling or building the
+image, creating and starting the container.
 
 `brood up <git-url>` clones the repository into the volume `dc-projects`, at `dc-projects/<repo>`,
 and starts it from there at `/workspaces/<repo>`. The Workspace's mount holds its own clone alone.
