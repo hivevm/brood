@@ -229,6 +229,7 @@ dependencies = [
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "regex",
  "rustix",
  "serde",
  "serde_json",

@@ -16,7 +16,7 @@ mod socket;
 pub mod workspace;
 
 pub use brood_devcontainer::{
-    Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol, PortsAttributes,
+    Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol, PortsAttributes, vscode,
 };
 pub use docker::DockerBackend;
 pub use place::{BROOD_VERSION, open_tunnel, restart_server, server_dir, target_for};

@@ -153,6 +153,39 @@ writes no file.
 | `404` | No file lies there. |
 | `413` | The file is larger than 1 MiB. |
 
+### `GET /api/v1/workspaces/{name}/run`
+
+The tasks, launch configurations, compounds, and inputs of the Workspace's `.vscode`, each with the
+inputs it asks ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)):
+
+```json
+{ "tasks": [ { "label": "ui:dev", "background": true, "inputs": [] } ],
+  "launches": [ { "name": "Tauri dev", "type": "lldb", "runs": true, "inputs": [] } ],
+  "compounds": [ { "name": "Both", "configurations": ["Tauri dev", "Web"], "inputs": [] } ],
+  "inputs": [ { "id": "who", "description": "Who?", "default": "me", "options": [], "password": false } ] }
+```
+
+`runs` is false for a type that needs a debugger, which runs its `preLaunchTask` alone. A file
+Brood cannot read answers `400` with its `error`.
+
+### `POST /api/v1/workspaces/{name}/run`
+
+Runs one of `task`, `launch`, or `compound`, after what it needs first, each as a process Session
+that runs on. `inputs` answers the inputs it asks; an input left out takes its default, or the
+request is refused naming it.
+
+```json
+{ "launch": "Example: metric tree", "inputs": { "who": "you" } }
+```
+
+```json
+{ "sessions": [7], "opened": [], "notes": [], "log": "brood: running 'prep'\n…" }
+```
+
+`sessions` are the Sessions started, which the process socket opens. `opened` are the URLs opened
+on the host, and `notes` what was not run. `log` holds what ran before, and the error's answer
+holds it too.
+
 ### `GET /api/v1/usage`
 
 What each running Workspace uses now, as the engine counts it

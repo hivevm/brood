@@ -30,6 +30,10 @@ struct Fake {
     attributes: Arc<Mutex<Option<brood_core::PortsAttributes>>>,
     /// Labels every container carries beside its name and source, such as `brood.app-ports`.
     labels: Arc<Mutex<HashMap<String, String>>>,
+    /// The Workspace's folder, in place of the scratch folder's `work`.
+    folder: Arc<Mutex<Option<std::path::PathBuf>>>,
+    /// The URLs `brood serve` opened in the host's browser.
+    opened: Arc<Mutex<Vec<String>>>,
     /// How many Exec Tunnels fail to open before one opens.
     tunnel_failures: Arc<std::sync::atomic::AtomicU32>,
     /// The one Brood Server every tunnel reaches, with its Sessions, made by the first tunnel.
@@ -123,7 +127,14 @@ impl Backend for Fake {
         Ok(ContainerInfo {
             id: container.into(),
             architecture: "amd64".into(),
-            working_dir: scratch().join("work").display().to_string(),
+            working_dir: self
+                .folder
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| scratch().join("work"))
+                .display()
+                .to_string(),
             forward_ports: self.ports.lock().unwrap().clone(),
             // The test's own ports, and those of the tests beside it, listen on this machine,
             // where the in-process server finds them: only the named ports are forwarded.
@@ -323,6 +334,14 @@ impl Served {
         settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
         settings.claude = claude.to_string();
         settings.telemetry = telemetry;
+        // No test opens a browser: the URLs are kept.
+        settings.opener = {
+            let opened = fake.opened.clone();
+            Arc::new(move |url| {
+                opened.lock().unwrap().push(url.to_string());
+                Ok(())
+            })
+        };
         let source: brood_api::ForwardSource = if daemon {
             let holder = brood_api::Holder::new(fake.clone(), dir.clone());
             tokio::spawn(std::sync::Arc::clone(&holder).hold());
@@ -1851,4 +1870,175 @@ async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_p
     ];
     expected.sort();
     assert_eq!(urls, expected);
+}
+
+/// The output of the process Session `id` of the fake's server, until it ends.
+async fn output_of(fake: &Fake, id: u64) -> String {
+    let server = Arc::clone(fake.server.get().expect("the fake's server"));
+    let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(brood_server::serve_shared(server_end, server));
+    let mut own = brood_client::Connection::connect(client_end).await.unwrap();
+    let mut process = own.watch_process(id).await.unwrap();
+    let mut out = Vec::new();
+    let read = async {
+        while let Ok(Some(event)) = process.next().await {
+            match event {
+                brood_client::ProcessEvent::Stdout(data)
+                | brood_client::ProcessEvent::Stderr(data) => out.extend(data),
+                _ => break,
+            }
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(60), read).await;
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_the_hosts_browser() {
+    //! Verifies: API-vscode-tasks-and-launch-run
+    let folder = std::env::temp_dir().join(format!("brood-api-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join(".vscode")).unwrap();
+    std::fs::create_dir_all(folder.join("tiny/src")).unwrap();
+    std::fs::write(
+        folder.join("tiny/Cargo.toml"),
+        "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("tiny/src/main.rs"),
+        "fn main() { println!(\"built-and-ran {}\", std::env::args().nth(1).unwrap_or_default()); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{
+          // Comments and trailing commas, as VS Code writes them.
+          "version": "2.0.0",
+          "tasks": [
+            { "label": "prep", "type": "shell", "command": "echo prepared > prep.txt" },
+            { "label": "server", "type": "shell", "isBackground": true,
+              "command": "echo starting; sleep 0.3; echo 'ready in 5 ms'; sleep 30",
+              "problemMatcher": { "pattern": { "regexp": "(?!)" },
+                "background": { "beginsPattern": "starting", "endsPattern": "ready in \\d+ ms" } } },
+            { "label": "main", "type": "shell", "dependsOn": ["prep", "server"],
+              "command": "cat prep.txt; echo main-ran-for ${input:who} in ${workspaceFolderBasename}" },
+          ],
+          "inputs": [ { "id": "who", "type": "promptString", "description": "Who?", "default": "me" } ]
+        }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join(".vscode/launch.json"),
+        r#"{ "configurations": [
+          { "name": "Example", "type": "node-terminal", "request": "launch",
+            "command": "echo 'Local: http://localhost:4173/'; sleep 3",
+            "serverReadyAction": { "pattern": "localhost:([0-9]+)", "uriFormat": "http://localhost:%s", "action": "openExternally" } },
+          { "name": "Web", "type": "chrome", "request": "launch", "url": "http://localhost:5173" },
+          { "name": "Java", "type": "java", "request": "launch", "mainClass": "X", "preLaunchTask": "prep" },
+          { "name": "Tiny", "type": "lldb", "request": "launch", "args": ["from-launch"],
+            "cargo": { "args": ["build", "--manifest-path", "${workspaceFolder}/tiny/Cargo.toml"], "filter": { "name": "tiny", "kind": "bin" } } }
+        ], "compounds": [ { "name": "Both", "configurations": ["Web", "Java"] } ] }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(TWO);
+    *fake.folder.lock().unwrap() = Some(std::fs::canonicalize(&folder).unwrap());
+    let served = Served::start(fake.clone()).await;
+
+    let (status, _, body) = served
+        .get(
+            "/api/v1/workspaces/alpha/run",
+            &[("Authorization", &served.bearer())],
+        )
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let listed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(listed["tasks"][2]["label"], "main");
+    assert_eq!(listed["tasks"][2]["inputs"], serde_json::json!(["who"]));
+    assert_eq!(listed["launches"][2]["runs"], false);
+    assert_eq!(listed["inputs"][0]["default"], "me");
+
+    // The task runs after its dependencies: one to its end, one in the background until ready.
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/run",
+            r#"{"task":"main","inputs":{"who":"you"}}"#,
+        )
+        .await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    let log = answer["log"].as_str().unwrap();
+    assert!(log.contains("ready in 5 ms"), "{log}");
+    let id = answer["sessions"][0].as_u64().unwrap();
+    let out = output_of(&fake, id).await;
+    assert!(out.contains("prepared"), "{out}");
+    let base = folder.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(
+        out.contains(&format!("main-ran-for you in {base}")),
+        "{out}"
+    );
+    // The background task runs on, and a second run reuses it.
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"task":"server"}"#)
+        .await;
+    let again: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{again}");
+    assert!(
+        again["log"].as_str().unwrap().contains("runs already"),
+        "{again}"
+    );
+
+    // A launch opens the host's browser once its output names the address.
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"launch":"Example"}"#)
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !fake
+        .opened
+        .lock()
+        .unwrap()
+        .contains(&"http://localhost:4173".to_string())
+    {
+        assert!(
+            Instant::now() < deadline,
+            "opened {:?}",
+            fake.opened.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // A compound: the URL of chrome opens, and Java runs its preLaunchTask alone.
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"compound":"Both"}"#)
+        .await;
+    let both: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{both}");
+    assert_eq!(both["opened"], serde_json::json!(["http://localhost:5173"]));
+    assert!(
+        both["notes"][0].as_str().unwrap().contains("java"),
+        "{both}"
+    );
+
+    // A cargo configuration runs the executable its build reports.
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"launch":"Tiny"}"#)
+        .await;
+    let tiny: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{tiny}");
+    let out = output_of(&fake, tiny["sessions"][0].as_u64().unwrap()).await;
+    assert!(out.contains("built-and-ran from-launch"), "{out}");
+
+    // An unknown variable is refused by name before anything runs.
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [ { "label": "bad", "type": "shell", "command": "echo ${file}" } ] }"#,
+    )
+    .unwrap();
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"task":"bad"}"#)
+        .await;
+    assert_eq!(status, 400);
+    assert!(String::from_utf8_lossy(&body).contains("${file}"));
+    let _ = std::fs::remove_dir_all(&folder);
 }

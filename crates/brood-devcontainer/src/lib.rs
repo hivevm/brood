@@ -13,6 +13,7 @@ mod mount;
 mod ports;
 mod run_args;
 mod vars;
+pub mod vscode;
 
 use std::collections::BTreeMap;
 use std::fmt;

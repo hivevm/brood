@@ -193,6 +193,7 @@ function select(workspace) {
   if (!session) openTerminal({});
   if (current() === "files") browse(null);
   if (current() === "sessions") loadSessions();
+  if (current() === "run") loadRunnables();
 }
 
 function current() {
@@ -207,6 +208,7 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
     }
     if (tab.dataset.tab === "files" && !$("entries").childElementCount) browse(null);
     if (tab.dataset.tab === "sessions") loadSessions();
+    if (tab.dataset.tab === "run") loadRunnables();
   });
 }
 
@@ -647,6 +649,75 @@ function size(bytes) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 }
+
+// The tab Run: the Workspace's VS Code tasks and launch configurations, each run as a process
+// Session shown in the tab Sessions (API-vscode-tasks-and-launch-run §7).
+
+let runInputs = [];
+
+async function loadRunnables() {
+  const workspace = selected;
+  if (!workspace) return;
+  $("run-status").textContent = "reading .vscode …";
+  const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`);
+  const listed = await response.json();
+  if (selected?.name !== workspace.name) return;
+  if (!response.ok) {
+    $("run-status").textContent = listed.error;
+    $("run-tasks").replaceChildren();
+    $("run-launches").replaceChildren();
+    return;
+  }
+  runInputs = listed.inputs;
+  $("run-status").textContent = "";
+  const item = (text, about, request, inputs) => {
+    const button = element("button", { type: "button", textContent: text, title: about });
+    button.addEventListener("click", () => runOne(request, inputs));
+    return element("li", {}, button, about ? element("span", { className: "muted", textContent: ` ${about}` }) : "");
+  };
+  $("run-tasks").replaceChildren(
+    ...listed.tasks.map((t) => item(t.label, t.background ? "background" : "", { task: t.label }, t.inputs)),
+  );
+  $("run-launches").replaceChildren(
+    ...listed.launches.map((l) => item(l.name, l.runs ? l.type : `${l.type}: its preLaunchTask alone`, { launch: l.name }, l.inputs)),
+    ...listed.compounds.map((c) => item(c.name, `compound: ${c.configurations.join(", ")}`, { compound: c.name }, c.inputs)),
+  );
+}
+
+async function runOne(request, needed) {
+  const workspace = selected;
+  const inputs = {};
+  for (const id of needed) {
+    const input = runInputs.find((i) => i.id === id);
+    const about = input?.description || id;
+    const options = input?.options?.length ? ` (${input.options.join(", ")})` : "";
+    const answer = window.prompt(`${about}${options}`, input?.default ?? "");
+    if (answer === null) return;
+    inputs[id] = answer;
+  }
+  $("run-status").textContent = "running …";
+  $("run-out").textContent = "";
+  const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...request, inputs }),
+  });
+  const answer = await response.json();
+  if (selected?.name !== workspace.name) return;
+  const lines = [answer.log ?? "", ...(answer.notes ?? []).map((n) => `brood: ${n}`), ...(answer.opened ?? []).map((u) => `brood: opened ${u} on the host`)];
+  $("run-out").textContent = lines.join("\n").trim();
+  if (!response.ok) {
+    $("run-status").textContent = answer.error;
+    return;
+  }
+  $("run-status").textContent = answer.sessions?.length ? `started Session ${answer.sessions.join(", ")}` : "done";
+  if (answer.sessions?.length) {
+    document.querySelector('[role="tab"][data-tab="sessions"]').click();
+    showProcess(answer.sessions[answer.sessions.length - 1], true);
+  }
+}
+
+$("refresh-run").addEventListener("click", () => loadRunnables());
 
 watch();
 pollUsage();

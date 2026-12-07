@@ -42,6 +42,7 @@
           <button type="button" role="tab" data-tab="claude" aria-selected="false">Claude</button>
           <button type="button" role="tab" data-tab="files" aria-selected="false">Files</button>
           <button type="button" role="tab" data-tab="sessions" aria-selected="false">Sessions</button>
+          <button type="button" role="tab" data-tab="run" aria-selected="false">Run</button>
         </nav>
       </header>
       <div id="tab-terminal" class="tab">
@@ -72,6 +73,23 @@
         </table>
         <p id="process-status"></p>
         <pre id="process-out"></pre>
+      </div>
+      <div id="tab-run" class="tab" hidden>
+        <div class="tools">
+          <button type="button" id="refresh-run">Refresh</button>
+          <span id="run-status"></span>
+        </div>
+        <div class="run-lists">
+          <section>
+            <h2>Tasks</h2>
+            <ul id="run-tasks"></ul>
+          </section>
+          <section>
+            <h2>Launch</h2>
+            <ul id="run-launches"></ul>
+          </section>
+        </div>
+        <pre id="run-out"></pre>
       </div>
       <div id="tab-files" class="tab" hidden>
         <nav id="crumbs" aria-label="Folder"></nav>

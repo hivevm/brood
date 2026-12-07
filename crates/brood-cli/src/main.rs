@@ -10,6 +10,7 @@ use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir
 use clap::{Parser, Subcommand};
 
 mod daemon;
+mod run;
 mod session;
 
 #[derive(Parser)]
@@ -147,6 +148,26 @@ enum Command {
         #[arg(last = true)]
         args: Vec<String>,
     },
+    /// Run a task of the Workspace's .vscode/tasks.json, after the tasks it depends on, attached as
+    /// brood exec runs a command; a background task runs on as a Session. Lists the tasks where
+    /// none is given.
+    Task {
+        /// The task's label.
+        label: Option<String>,
+        /// The name or id of a running container; the current Workspace's where none is given.
+        #[arg(long)]
+        container: Option<String>,
+    },
+    /// Run a configuration of the Workspace's .vscode/launch.json without a debugger, after its
+    /// preLaunchTask, and open the host's browser where its serverReadyAction asks. Lists the
+    /// configurations and compounds where none is given.
+    Launch {
+        /// The configuration's or the compound's name.
+        name: Option<String>,
+        /// The name or id of a running container; the current Workspace's where none is given.
+        #[arg(long)]
+        container: Option<String>,
+    },
     /// Show what the running Workspaces use now, as the engine counts it: CPU, memory, and
     /// processes. Given a Workspace or a container, show it alone, with the peaks since it started
     /// and its limits.
@@ -264,6 +285,26 @@ async fn main() -> ExitCode {
         }
         Command::Sessions { container } => sessions(container.as_deref()).await,
         Command::Stats { container } => stats(container.as_deref()).await,
+        Command::Task { label, container } => {
+            let status = match task(label.as_deref(), container.as_deref()).await {
+                Ok(status) => status,
+                Err(error) => {
+                    eprintln!("brood: {error}");
+                    1
+                }
+            };
+            std::process::exit(status);
+        }
+        Command::Launch { name, container } => {
+            let status = match launch(name.as_deref(), container.as_deref()).await {
+                Ok(status) => status,
+                Err(error) => {
+                    eprintln!("brood: {error}");
+                    1
+                }
+            };
+            std::process::exit(status);
+        }
         Command::Attach {
             id,
             watch,
@@ -864,6 +905,156 @@ async fn exec(
     let (container, mut connection) = session::connect(given).await?;
     let process = connection.run_session(command, &[], cwd, login).await?;
     drive_command(&container, process, false, input, true).await
+}
+
+/// The Workspace's folder, its tasks and launch configurations, and the connection that reads
+/// them (API-vscode-tasks-and-launch-run §1).
+async fn runnables_of(
+    given: Option<&str>,
+) -> Result<(String, Connection, String, brood_core::vscode::Runnables), Box<dyn std::error::Error>>
+{
+    let backend = DockerBackend::connect()?;
+    let given = match given {
+        Some(given) => Some(workspace::container_of(&backend, given).await?),
+        None => None,
+    };
+    let (container, mut connection) = session::connect(given.as_deref()).await?;
+    let folder = backend.inspect(&container).await?.working_dir;
+    let runnables = brood_api::run::load(&mut connection, &folder).await?;
+    Ok((container, connection, folder, runnables))
+}
+
+/// `brood task [<label>]`: lists the tasks, or runs one after what it depends on.
+async fn task(label: Option<&str>, given: Option<&str>) -> Result<i32, Box<dyn std::error::Error>> {
+    let (container, mut connection, folder, runnables) = runnables_of(given).await?;
+    let Some(label) = label else {
+        run::list_tasks(&runnables);
+        return Ok(0);
+    };
+    let env = brood_api::run::environment(&mut connection, &folder).await?;
+    let mut values = run::values(&folder, env, &runnables);
+    let main =
+        brood_api::run::prepare_task(&connection, &runnables, label, &mut values, &run::Terminal)
+            .await?;
+    for note in &main.notes {
+        eprintln!("brood: {note}");
+    }
+    if main.background {
+        let id = brood_api::run::start_background(&connection, &main, &run::Terminal).await?;
+        eprintln!("brood: '{label}' runs on as Session {id}; `brood attach {id}` attaches to it");
+        return Ok(0);
+    }
+    let process = connection
+        .run_session(&main.argv, &main.env, &main.cwd, true)
+        .await?;
+    drive_command(&container, process, false, true, true).await
+}
+
+/// `brood launch [<name>]`: lists the configurations, or runs one after its `preLaunchTask`,
+/// opening the host's browser where its `serverReadyAction` asks. A compound starts each of its
+/// configurations as a Session that runs on.
+async fn launch(
+    name: Option<&str>,
+    given: Option<&str>,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    use brood_api::run::Launched;
+    let (container, mut connection, folder, runnables) = runnables_of(given).await?;
+    let Some(name) = name else {
+        run::list_launches(&runnables);
+        return Ok(0);
+    };
+    let env = brood_api::run::environment(&mut connection, &folder).await?;
+    let mut values = run::values(&folder, env, &runnables);
+    let opener = brood_core::opener::host();
+    let open = |url: &str| {
+        eprintln!("brood: opening {url}");
+        if let Err(e) = opener(url) {
+            eprintln!("brood: {e}");
+        }
+    };
+    if let Some(compound) = runnables.compounds.iter().find(|c| c.name == name) {
+        for configuration in &compound.configurations {
+            let prepared = brood_api::run::prepare_launch(
+                &connection,
+                &runnables,
+                configuration,
+                &mut values,
+                &run::Terminal,
+            )
+            .await?;
+            match prepared {
+                Launched::Run(main, ready) => {
+                    let id = brood_api::run::start_detached(&connection, &main).await?;
+                    eprintln!("brood: '{configuration}' runs on as Session {id}");
+                    if let Some(ready) = ready {
+                        tokio::spawn(brood_api::open_when_ready(
+                            connection.clone_handle(),
+                            id,
+                            ready,
+                            opener.clone(),
+                        ));
+                    }
+                }
+                Launched::Open(url) => open(&url),
+                Launched::NotRun(note) => eprintln!("brood: {configuration}: {note}"),
+            }
+        }
+        // The watchers of serverReadyAction end with brood: they get a moment to see the
+        // address.
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        return Ok(0);
+    }
+    let prepared =
+        brood_api::run::prepare_launch(&connection, &runnables, name, &mut values, &run::Terminal)
+            .await?;
+    let (main, ready) = match prepared {
+        Launched::Run(main, ready) => (main, ready),
+        Launched::Open(url) => {
+            open(&url);
+            return Ok(0);
+        }
+        Launched::NotRun(note) => {
+            eprintln!("brood: {note}");
+            return Ok(0);
+        }
+    };
+    let process = connection
+        .run_session(&main.argv, &main.env, &main.cwd, true)
+        .await?;
+    use session::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let signals = session::signals(&[SIGINT, SIGTERM, SIGHUP, SIGQUIT])?;
+    // The URL opens once, at the first line of either stream that names it.
+    let once: brood_core::opener::Opener = {
+        let opened = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let opener = opener.clone();
+        std::sync::Arc::new(move |url: &str| {
+            if opened.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return Ok(());
+            }
+            opener(url)
+        })
+    };
+    let watching = |inner| run::Watching {
+        inner,
+        ready: ready.clone(),
+        lines: Default::default(),
+        opener: once.clone(),
+    };
+    session::drive_process(
+        process,
+        false,
+        Some(tokio::io::stdin()),
+        true,
+        session::Outputs {
+            output: watching(Box::pin(tokio::io::stdout())
+                as std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>),
+            errors: watching(Box::pin(tokio::io::stderr())),
+            notes: std::io::stderr(),
+        },
+        signals,
+        reconnect(&container),
+    )
+    .await
 }
 
 /// Opens a new tunnel to the Brood Server of `container`, as a Session's loop does after its

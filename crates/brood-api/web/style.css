@@ -195,3 +195,9 @@ a.forward { color: inherit; text-decoration: underline; }
 #brood-usage { margin: 0.5rem 0.75rem; }
 .check { display: flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; color: var(--muted); }
 .check input { width: auto; margin: 0; }
+.run-lists { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.run-lists h2 { font-size: 0.85rem; margin: 0.4rem 0; }
+.run-lists ul { list-style: none; margin: 0; padding: 0; }
+.run-lists li { margin: 0.2rem 0; }
+.muted { color: var(--muted); font-size: 0.8rem; }
+#run-out { white-space: pre-wrap; max-height: 40vh; overflow-y: auto; }

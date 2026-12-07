@@ -259,6 +259,38 @@ A headless run detached by a lost connection keeps running in its Session; `broo
 prints what it printed meanwhile and ends with its status. A NUC project, for example, works each
 ticket in a clone and a Workspace of its own.
 
+### VS Code's tasks and launch configurations
+
+A project's `.vscode/tasks.json` and `.vscode/launch.json` run in its Workspace without VS Code,
+and without a debugger:
+
+```console
+$ brood task
+ui:dev  (background)
+ui:build
+$ brood launch
+Tauri dev  [lldb]
+Example: metric tree  [node-terminal]
+$ brood launch "Example: metric tree"
+brood: opening http://localhost:5173
+```
+
+- `brood task <label>` runs the task after those it depends on, one after another, attached as
+  `brood exec` runs a command. A task with `isBackground` runs on as a Session once a line matches
+  its `background.endsPattern`, such as Vite's `ready in … ms`. A background task that runs already
+  is reused.
+- `brood launch <name>` runs the `preLaunchTask` first. Then `lldb` with `cargo` builds and runs
+  the executable the build reports, and `lldb` with `program` runs that program. `node-terminal`
+  runs its `command`, and `chrome` opens its `url` on the host. A Java configuration, or another
+  type that needs a debugger, runs its `preLaunchTask` alone.
+- `serverReadyAction` with `openExternally` or `debugWithChrome` opens its address in the host's
+  browser at the first line its `pattern` matches.
+- `shell`, `process`, `cargo`, and `npm` tasks run; a label `cargo: build` runs `cargo build` where
+  no task is labelled so. `${workspaceFolder}`, `${workspaceFolderBasename}`, `${env:NAME}`, and
+  `${input:id}` are read; an input is asked on the terminal. Any other variable is refused by name.
+- The web UI lists both in the tab Run, and shows what it starts in the tab Sessions
+  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)).
+
 ## 5. Git URLs and the host's logins
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
@@ -605,3 +637,5 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood daemon stop` | end the daemon and its forwards |
 | `brood serve` | serve the web UI and the local API; `--port`, `--otlp` |
 | `brood stats [<name or container>]` | what the running Workspaces use; one in full with its peaks |
+| `brood task [<label>]` | list or run a task of `.vscode/tasks.json`; `--container` |
+| `brood launch [<name>]` | list or run a configuration of `.vscode/launch.json` without a debugger; `--container` |
