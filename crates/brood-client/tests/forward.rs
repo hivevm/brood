@@ -373,7 +373,7 @@ async fn a_udp_port_carries_each_host_clients_datagrams_and_answers_to_it() {
 async fn a_udp_port_a_process_binds_is_found_and_served() {
     //! Verifies: API-forwards-held-by-daemon G-20
     let connection = connection().await;
-    let (port, _echo) = udp_echo().await;
+    let (port, echo) = udp_echo().await;
     let rule = move |p: u16| Rule {
         auto: if p == port {
             Auto::Silent
@@ -400,9 +400,17 @@ async fn a_udp_port_a_process_binds_is_found_and_served() {
     );
     assert_eq!(forward.protocol.as_deref(), Some("udp"));
     let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    assert_eq!(
-        ask(&client, forward.host_port.unwrap(), "found").await,
-        "FOUND"
+    let host = forward.host_port.unwrap();
+    assert_eq!(ask(&client, host, "found").await, "FOUND");
+
+    // The echo's socket closes: the notice follows the close of the host's socket.
+    echo.abort();
+    let _ = echo.await;
+    let closed = next_notice(&mut notices, |n| matches!(n, Notice::Closed { .. })).await;
+    assert_eq!(closed, Notice::Closed { port, udp: true });
+    assert!(
+        std::net::UdpSocket::bind(("127.0.0.1", host)).is_ok(),
+        "the host's socket stayed bound"
     );
     holding.abort();
 }

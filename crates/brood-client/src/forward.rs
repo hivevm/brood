@@ -200,12 +200,13 @@ pub async fn hold(
     mut report: impl FnMut(Notice),
 ) -> Ended {
     let (failed, mut failures) = mpsc::unbounded_channel::<String>();
-    // A `JoinSet` aborts its tasks when it is dropped, and so closes their listeners.
-    let mut serving = tokio::task::JoinSet::new();
-    // The forwards by UDP or TCP and port, each with its host port and its task.
-    let mut held: std::collections::HashMap<(bool, u16), (u16, tokio::task::AbortHandle)> =
+    // A listener that failed, which ends the holding.
+    let (broke, mut broken) = mpsc::unbounded_channel::<std::io::Error>();
+    // The forwards by UDP or TCP and port, each with its host port and its task, which is aborted
+    // when it drops, and so closes its listener.
+    let mut held: std::collections::HashMap<(bool, u16), (u16, Serving)> =
         std::collections::HashMap::new();
-    let open = async |port: u16, udp: bool, found: bool, serving: &mut tokio::task::JoinSet<_>| {
+    let open = async |port: u16, udp: bool, found: bool| {
         let rule = rule(port);
         let mut forward = Forward {
             port,
@@ -224,20 +225,26 @@ pub async fn hold(
             bind_near(port, rule.require_local_port)
                 .await
                 .map(|(host_port, socket)| {
-                    let task =
-                        serving.spawn(async move { serve_datagrams(&handle, socket, port).await });
+                    let broke = broke.clone();
+                    let task = Serving::spawn(async move {
+                        if let Err(e) = serve_datagrams(&handle, socket, port).await {
+                            let _ = broke.send(e);
+                        }
+                    });
                     (host_port, task)
                 })
         } else {
             listen_near(port, rule.require_local_port)
                 .await
                 .map(|(host_port, listener)| {
-                    let failed = failed.clone();
-                    let task = serving.spawn(async move {
-                        serve(&handle, listener, port, move |e| {
+                    let (failed, broke) = (failed.clone(), broke.clone());
+                    let task = Serving::spawn(async move {
+                        let served = serve(&handle, listener, port, move |e| {
                             let _ = failed.send(e);
-                        })
-                        .await
+                        });
+                        if let Err(e) = served.await {
+                            let _ = broke.send(e);
+                        }
                     });
                     (host_port, task)
                 })
@@ -267,7 +274,7 @@ pub async fn hold(
         if held.contains_key(&(*udp, *port)) {
             continue;
         }
-        let (notice, handle) = open(*port, *udp, false, &mut serving).await;
+        let (notice, handle) = open(*port, *udp, false).await;
         if let Some(handle) = handle {
             held.insert((*udp, *port), handle);
         }
@@ -307,22 +314,19 @@ pub async fn hold(
                     if held.contains_key(&key) || rule(port).auto == Auto::Ignore {
                         continue;
                     }
-                    let (notice, handle) = open(port, udp, true, &mut serving).await;
+                    let (notice, handle) = open(port, udp, true).await;
                     if let Some(handle) = handle {
                         held.insert(key, handle);
                     }
                     report(notice);
                 } else if let Some((_, task)) = held.remove(&key) {
-                    task.abort();
+                    // The notice follows the listener's close.
+                    task.close().await;
                     report(Notice::Closed { port, udp });
                 }
             }
             Some(failure) = failures.recv() => report(Notice::Failed(failure)),
-            Some(done) = serving.join_next(), if !serving.is_empty() => {
-                if let Ok(Err(e)) = done {
-                    break Ended::Listener(e);
-                }
-            }
+            Some(e) = broken.recv() => break Ended::Listener(e),
             _ = tick.tick() => {
                 sequence += 1;
                 if pinging.ping(sequence).await.is_err() {
@@ -332,8 +336,35 @@ pub async fn hold(
         }
     };
     // Every listener is closed once this returns.
-    serving.shutdown().await;
+    for (_, (_, task)) in held {
+        task.close().await;
+    }
     ended
+}
+
+/// The task that serves one forward. It is aborted when it drops, which closes its listener.
+struct Serving(Option<tokio::task::JoinHandle<()>>);
+
+impl Serving {
+    fn spawn(task: impl Future<Output = ()> + Send + 'static) -> Self {
+        Self(Some(tokio::spawn(task)))
+    }
+
+    /// Aborts the task and waits until it ended, and its listener with it.
+    async fn close(mut self) {
+        if let Some(task) = self.0.take() {
+            task.abort();
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        if let Some(task) = &self.0 {
+            task.abort();
+        }
+    }
 }
 
 /// Carries each connection `listener` accepts to `port` in the Workspace of `connection`, until the
