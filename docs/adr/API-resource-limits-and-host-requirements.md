@@ -1,6 +1,6 @@
 # API-resource-limits-and-host-requirements: Brood applies limits of memory and CPUs from runArgs, and checks the CPUs and memory of hostRequirements against the engine
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace

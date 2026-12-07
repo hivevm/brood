@@ -1,6 +1,6 @@
 # API-workspace-usage: Brood reports what a Workspace uses from the engine, its peaks from the container's cgroup, and its own processes from /proc
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, the command `brood stats`, the usage endpoints of the API, and the web UI
