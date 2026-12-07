@@ -96,10 +96,7 @@ pub fn of_host(workspace: &str, host: &Host<'_>) -> Result<Display, String> {
         } else {
             display.mounts.push(bind(X11_SOCKETS, X11_SOCKETS));
             display.env.push(format!("DISPLAY={name}"));
-            let file = host
-                .state
-                .join("display")
-                .join(format!("{workspace}.xauth"));
+            let file = cookie_file(&host.state, workspace);
             match (host.cookie)(&name, &file) {
                 Ok(()) => {
                     display
@@ -165,22 +162,13 @@ pub fn host_cookie(display: &str, file: &Path) -> Result<(), String> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
-    // A fresh file each time, readable by its owner alone.
-    let _ = std::fs::remove_file(file);
-    std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(true)
-        .write(true)
-        .open(file)
-        .map_err(|e| e.to_string())?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
-    }
+    // `xauth` writes a file of its own beside it; its bytes then go into `file` in place, so that
+    // a container that binds `file` sees the new cookie.
+    let fresh = file.with_extension("new");
+    let _ = std::fs::remove_file(&fresh);
     let mut merge = Command::new("xauth")
         .arg("-f")
-        .arg(file)
+        .arg(&fresh)
         .args(["nmerge", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -197,7 +185,26 @@ pub fn host_cookie(display: &str, file: &Path) -> Result<(), String> {
     if !merged.success() {
         return Err("xauth did not write the cookie".into());
     }
+    let cookie = std::fs::read(&fresh).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&fresh);
+    // Readable by its owner alone, and written over in place.
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut kept = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(file)
+            .map_err(|e| e.to_string())?;
+        kept.write_all(&cookie).map_err(|e| e.to_string())?;
+    }
     Ok(())
+}
+
+/// The file of the X11 cookie of the Workspace `name` in the state folder.
+pub fn cookie_file(state: &Path, name: &str) -> PathBuf {
+    state.join("display").join(format!("{name}.xauth"))
 }
 
 /// The folder Brood keeps its state in: `$XDG_STATE_HOME/brood`, else `~/.local/state/brood`.

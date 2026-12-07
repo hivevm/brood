@@ -375,7 +375,13 @@ async fn up(
         (_, None) => eprintln!("brood: {}", phase.key()),
     };
     let up = match checked {
-        Some(plan) => workspace::up_with(&backend, plan, &progress).await?,
+        Some(mut plan) => {
+            // A local folder takes the request as `workspace::start` gives it to a Git URL's.
+            plan.allow_host_command = request.allow_host_command;
+            plan.allow_host_ports = request.allow_host_ports;
+            plan.display = request.display;
+            workspace::up_with(&backend, plan, &progress).await?
+        }
         None => {
             let host_user = brood_core::git::host_user();
             workspace::start(&backend, source, into, &host_user, &env, request, &progress).await?
@@ -982,6 +988,7 @@ async fn launch(
         }
     };
     if let Some(compound) = runnables.compounds.iter().find(|c| c.name == name) {
+        let mut watching = tokio::task::JoinSet::new();
         for configuration in &compound.configurations {
             let prepared = brood_api::run::prepare_launch(
                 &connection,
@@ -996,7 +1003,7 @@ async fn launch(
                     let id = brood_api::run::start_detached(&connection, &main).await?;
                     eprintln!("brood: '{configuration}' runs on as Session {id}");
                     if let Some(ready) = ready {
-                        tokio::spawn(brood_api::open_when_ready(
+                        watching.spawn(brood_api::open_when_ready(
                             connection.clone_handle(),
                             id,
                             ready,
@@ -1008,9 +1015,15 @@ async fn launch(
                 Launched::NotRun(note) => eprintln!("brood: {configuration}: {note}"),
             }
         }
-        // The watchers of serverReadyAction end with brood: they get a moment to see the
-        // address.
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        // brood waits for each serverReadyAction to open its address, or for its Session to end;
+        // Ctrl-C leaves the Sessions running.
+        if !watching.is_empty() {
+            eprintln!("brood: waiting for the servers to be ready; Ctrl-C leaves them running");
+            tokio::select! {
+                _ = async { while watching.join_next().await.is_some() {} } => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
         return Ok(0);
     }
     let prepared =
@@ -1040,6 +1053,7 @@ async fn launch(
             if opened.swap(true, std::sync::atomic::Ordering::SeqCst) {
                 return Ok(());
             }
+            eprintln!("brood: opening {url}");
             opener(url)
         })
     };

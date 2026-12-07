@@ -659,8 +659,14 @@ async function loadRunnables() {
   const workspace = selected;
   if (!workspace) return;
   $("run-status").textContent = "reading .vscode …";
-  const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`);
-  const listed = await response.json();
+  let response, listed;
+  try {
+    response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`);
+    listed = await response.json();
+  } catch (e) {
+    $("run-status").textContent = `could not read the Workspace's tasks: ${e}`;
+    return;
+  }
   if (selected?.name !== workspace.name) return;
   if (!response.ok) {
     $("run-status").textContent = listed.error;
@@ -693,16 +699,26 @@ async function runOne(request, needed) {
     const options = input?.options?.length ? ` (${input.options.join(", ")})` : "";
     const answer = window.prompt(`${about}${options}`, input?.default ?? "");
     if (answer === null) return;
+    if (input?.options?.length && !input.options.includes(answer)) {
+      $("run-status").textContent = `'${answer}' is none of the options of ${id}`;
+      return;
+    }
     inputs[id] = answer;
   }
   $("run-status").textContent = "running …";
   $("run-out").textContent = "";
-  const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...request, inputs }),
-  });
-  const answer = await response.json();
+  let response, answer;
+  try {
+    response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...request, inputs }),
+    });
+    answer = await response.json();
+  } catch (e) {
+    $("run-status").textContent = `the run failed: ${e}`;
+    return;
+  }
   if (selected?.name !== workspace.name) return;
   const lines = [answer.log ?? "", ...(answer.notes ?? []).map((n) => `brood: ${n}`), ...(answer.opened ?? []).map((u) => `brood: opened ${u} on the host`)];
   $("run-out").textContent = lines.join("\n").trim();

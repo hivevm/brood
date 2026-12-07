@@ -54,10 +54,8 @@ pub(crate) fn ask(input: &Input) -> Result<String, String> {
     eprint!("{about}{default}: ");
     let _ = std::io::stderr().flush();
     let mut line = String::new();
-    stdin
-        .lock()
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
+    // A read that blocks, on a worker of the runtime that may block.
+    tokio::task::block_in_place(|| stdin.lock().read_line(&mut line)).map_err(|e| e.to_string())?;
     let line = line.trim().to_string();
     if line.is_empty() {
         return input
@@ -129,6 +127,7 @@ pub(crate) fn values(
         inputs: runnables.inputs.clone(),
         answers: Default::default(),
         ask: &ask,
+        done: Vec::new(),
     }
 }
 
@@ -156,7 +155,6 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for Watching<W> {
                 .iter()
                 .find_map(|l| ready.url(l));
             if let Some(url) = url {
-                eprintln!("brood: opening {url}");
                 if let Err(e) = (this.opener)(&url) {
                     eprintln!("brood: {e}");
                 }

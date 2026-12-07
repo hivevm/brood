@@ -1355,6 +1355,7 @@ async fn run_one<B: Backend>(
         inputs: runnables.inputs.clone(),
         answers: request.inputs.clone(),
         ask: &ask,
+        done: Vec::new(),
     };
     let kept = Kept::default();
     let ran = run_request(
@@ -1452,10 +1453,12 @@ pub async fn open_when_ready(
     let Ok(mut process) = connection.watch_process(id).await else {
         return;
     };
-    let mut lines = telemetry::Lines::default();
+    // Each stream is cut into lines of its own.
+    let (mut out, mut err) = (telemetry::Lines::default(), telemetry::Lines::default());
     while let Ok(Some(event)) = process.next().await {
-        let data = match event {
-            ProcessEvent::Stdout(data) | ProcessEvent::Stderr(data) => data,
+        let (lines, data) = match event {
+            ProcessEvent::Stdout(data) => (&mut out, data),
+            ProcessEvent::Stderr(data) => (&mut err, data),
             _ => return,
         };
         if let Some(url) = lines.push(&data).iter().find_map(|l| ready.url(l)) {

@@ -45,27 +45,91 @@ pub async fn environment(
     connection: &mut Connection,
     folder: &str,
 ) -> Result<HashMap<String, String>, String> {
-    let argv = ["env".to_string(), "-0".to_string()];
-    let mut process = connection
-        .run_in_login_shell(&argv, &[], folder)
-        .await
-        .map_err(|e| e.to_string())?;
-    let mut out = Vec::new();
-    while let Some(event) = process.next().await.map_err(|e| e.to_string())? {
-        match event {
-            ProcessEvent::Stdout(data) => out.extend(data),
-            ProcessEvent::Exit(_) | ProcessEvent::TakenOver => break,
-            ProcessEvent::Stderr(_) => {}
+    // `env -0` where it is, else `env`, whose values then hold no line break.
+    for (argv, separator) in [(vec!["env", "-0"], 0u8), (vec!["env"], b'\n')] {
+        let argv: Vec<String> = argv.into_iter().map(String::from).collect();
+        let mut process = connection
+            .run_in_login_shell(&argv, &[], folder)
+            .await
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let status = loop {
+            match process.next().await.map_err(|e| e.to_string())? {
+                Some(ProcessEvent::Stdout(data)) => out.extend(data),
+                Some(ProcessEvent::Stderr(_)) => {}
+                Some(ProcessEvent::Exit(status)) => break status.as_shell_status(),
+                Some(ProcessEvent::TakenOver) | None => break -1,
+            }
+        };
+        if status == 0 {
+            return Ok(out
+                .split(|b| *b == separator)
+                .filter_map(|entry| {
+                    let entry = String::from_utf8_lossy(entry);
+                    let (k, v) = entry.split_once('=')?;
+                    Some((k.to_string(), v.to_string()))
+                })
+                .collect());
         }
     }
-    Ok(out
-        .split(|b| *b == 0)
-        .filter_map(|entry| {
-            let entry = String::from_utf8_lossy(entry);
-            let (k, v) = entry.split_once('=')?;
-            Some((k.to_string(), v.to_string()))
-        })
-        .collect())
+    Err("the Workspace's environment could not be read, so ${env:...} is refused".into())
+}
+
+/// `text` without the escapes of colour and cursor a program prints to a terminal, as VS Code
+/// matches a line.
+fn plain(text: &str) -> String {
+    static ESCAPES: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    ESCAPES
+        .get_or_init(|| Regex::new("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b[()][A-Za-z0-9]").unwrap())
+        .replace_all(text, "")
+        .into_owned()
+}
+
+/// How long a background task gets to be ready; it runs on after it, and the run goes on.
+const READY_WITHIN: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The shell a task's command line runs in: the Workspace's user's, as `SHELL` names it, else
+/// `sh` (§2).
+fn shell_of(values: &Values<'_>) -> String {
+    values
+        .env
+        .get("SHELL")
+        .filter(|s| s.starts_with('/'))
+        .cloned()
+        .unwrap_or_else(|| "sh".into())
+}
+
+/// Refuses every variable Brood does not interpret in `texts`, before anything runs (§6).
+fn refuse_unknown(texts: &[String]) -> Result<(), String> {
+    let unknown: Vec<String> = texts
+        .iter()
+        .flat_map(|t| vscode::unknown_variables(t))
+        .collect();
+    match unknown.first() {
+        None => Ok(()),
+        Some(name) => Err(format!(
+            "the variable ${{{name}}} is not interpreted by brood; it reads workspaceFolder, \
+             workspaceFolderBasename, env, input, and pathSeparator"
+        )),
+    }
+}
+
+/// The texts of the task `label` and of what it depends on, as their records show them.
+fn task_texts(runnables: &Runnables, label: &str) -> Vec<String> {
+    let mut texts = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut next = vec![label.to_string()];
+    while let Some(label) = next.pop() {
+        if seen.contains(&label) {
+            continue;
+        }
+        if let Some(task) = vscode::find_task(&runnables.tasks, &label) {
+            texts.push(format!("{task:?}"));
+            next.extend(task.depends_on.iter().cloned());
+        }
+        seen.push(label);
+    }
+    texts
 }
 
 /// A command ready to run: its words, its variables, its folder, and, for a background task, the
@@ -90,6 +154,8 @@ pub struct Values<'a> {
     pub inputs: Vec<Input>,
     pub answers: HashMap<String, String>,
     pub ask: &'a (dyn Fn(&Input) -> Result<String, String> + Send + Sync),
+    /// The tasks run to their end or ready in this run, which a second `dependsOn` reuses.
+    pub done: Vec<String>,
 }
 
 impl Values<'_> {
@@ -151,8 +217,9 @@ pub fn task_run(task: &Task, values: &mut Values<'_>) -> Result<Run, String> {
     let argv = match &task.kind {
         TaskKind::Shell { command, args } => {
             let line = vscode::shell_line(&values.substitute(command)?, &values.all(args)?);
-            vec!["sh".to_string(), "-c".to_string(), line]
+            vec![shell_of(values), "-c".to_string(), line]
         }
+        TaskKind::Nothing => vec!["true".to_string()],
         TaskKind::Process { command, args } => {
             let mut argv = vec![values.substitute(command)?];
             argv.extend(values.all(args)?);
@@ -166,6 +233,20 @@ pub fn task_run(task: &Task, values: &mut Values<'_>) -> Result<Run, String> {
         TaskKind::Npm { script } => vec!["npm".into(), "run".into(), values.substitute(script)?],
     };
     let mut notes = Vec::new();
+    // A background task is named in its command, so that a run reuses its own Session alone.
+    let argv = if task.background {
+        let mut named = vec!["env".to_string(), format!("BROOD_TASK={}", task.label)];
+        named.extend(argv);
+        named
+    } else {
+        argv
+    };
+    if task.background && task.ends_pattern.is_none() {
+        notes.push(format!(
+            "'{}' has no endsPattern brood reads; it counts as ready at its first line",
+            task.label
+        ));
+    }
     let ready_at = match &task.ends_pattern {
         Some(pattern) => match Regex::new(pattern) {
             Ok(regex) => Some(regex),
@@ -209,6 +290,7 @@ pub async fn prepare_task(
 ) -> Result<Run, String> {
     let task = vscode::find_task(&runnables.tasks, label)
         .ok_or_else(|| format!("no task is labelled '{label}'"))?;
+    refuse_unknown(&task_texts(runnables, label))?;
     let mut seen = vec![label.to_string()];
     run_dependencies(connection, runnables, &task, values, report, &mut seen).await?;
     task_run(&task, values)
@@ -223,6 +305,9 @@ async fn run_whole(
     report: &dyn Report,
     seen: &mut Vec<String>,
 ) -> Result<(), String> {
+    if values.done.contains(&task.label) {
+        return Ok(());
+    }
     run_dependencies(connection, runnables, task, values, report, seen).await?;
     let run = task_run(task, values)?;
     for note in &run.notes {
@@ -234,15 +319,14 @@ async fn run_whole(
             "'{}' runs in the background as Session {id}",
             run.label
         ));
-        Ok(())
     } else {
         let status = run_to_end(connection, &run, report).await?;
-        if status == 0 {
-            Ok(())
-        } else {
-            Err(format!("'{}' ended with {status}", run.label))
+        if status != 0 {
+            return Err(format!("'{}' ended with {status}", run.label));
         }
     }
+    values.done.push(task.label.clone());
+    Ok(())
 }
 
 async fn run_dependencies(
@@ -338,9 +422,25 @@ pub async fn start_background(
         .close_stdin()
         .await
         .map_err(|e| e.to_string())?;
-    let mut lines = crate::telemetry::Lines::default();
+    let (mut out, mut err) = (
+        crate::telemetry::Lines::default(),
+        crate::telemetry::Lines::default(),
+    );
+    let deadline = tokio::time::Instant::now() + READY_WITHIN;
     loop {
-        let (data, error) = match process.next().await.map_err(|e| e.to_string())? {
+        let event = match tokio::time::timeout_at(deadline, process.next()).await {
+            Ok(event) => event.map_err(|e| e.to_string())?,
+            Err(_) => {
+                report.note(&format!(
+                    "'{}' printed no ready line within {} seconds; it runs on as Session {id}",
+                    run.label,
+                    READY_WITHIN.as_secs()
+                ));
+                process.detach().await;
+                return Ok(id);
+            }
+        };
+        let (data, error) = match event {
             Some(ProcessEvent::Stdout(data)) => (data, false),
             Some(ProcessEvent::Stderr(data)) => (data, true),
             Some(ProcessEvent::Exit(status)) => {
@@ -355,8 +455,9 @@ pub async fn start_background(
             }
         };
         report.output(&data, error);
+        let lines = if error { &mut err } else { &mut out };
         let ready = lines.push(&data).iter().any(|line| match &run.ready_at {
-            Some(regex) => regex.is_match(line),
+            Some(regex) => regex.is_match(&plain(line)),
             None => true,
         });
         if ready {
@@ -404,7 +505,8 @@ impl ServerReady {
     /// The URL `line` opens, where it matches: `%s` takes the pattern's first group, or the
     /// whole match where it has none.
     pub fn url(&self, line: &str) -> Option<String> {
-        let captures = self.pattern.captures(line)?;
+        let line = plain(line);
+        let captures = self.pattern.captures(&line)?;
         let value = captures
             .get(1)
             .or_else(|| captures.get(0))
@@ -428,6 +530,11 @@ pub async fn prepare_launch(
         .find(|l| l.name == name)
         .ok_or_else(|| format!("no launch configuration is named '{name}'"))?
         .clone();
+    let mut texts = vec![format!("{launch:?}")];
+    if let Some(label) = &launch.pre_launch_task {
+        texts.extend(task_texts(runnables, label));
+    }
+    refuse_unknown(&texts)?;
     if let Some(label) = &launch.pre_launch_task {
         let task = vscode::find_task(&runnables.tasks, label)
             .ok_or_else(|| format!("its preLaunchTask '{label}' is labelled by no task"))?;
@@ -484,7 +591,7 @@ async fn launched(
         LaunchKind::Command(command) => {
             let line = values.substitute(command)?;
             Ok(Launched::Run(
-                run(vec!["sh".into(), "-c".into(), line]),
+                run(vec![shell_of(values), "-c".into(), line]),
                 server_ready,
             ))
         }
@@ -528,7 +635,9 @@ async fn build(
 ) -> Result<String, String> {
     let mut argv = vec!["cargo".to_string()];
     argv.extend(args.iter().cloned());
-    argv.push("--message-format=json-render-diagnostics".into());
+    if !args.iter().any(|a| a.starts_with("--message-format")) {
+        argv.push("--message-format=json-render-diagnostics".into());
+    }
     report.note(&format!("building: {}", argv.join(" ")));
     let mut connection = connection.clone_handle();
     let mut process = connection
@@ -541,13 +650,15 @@ async fn build(
         .await
         .map_err(|e| e.to_string())?;
     let mut lines = crate::telemetry::Lines::default();
-    let mut executable = None;
+    let mut executables: Vec<String> = Vec::new();
     let status = loop {
         match process.next().await.map_err(|e| e.to_string())? {
             Some(ProcessEvent::Stdout(data)) => {
                 for line in lines.push(&data) {
-                    if let Some(found) = artifact(&line, name, kind) {
-                        executable = Some(found);
+                    if let Some(found) = artifact(&line, name, kind)
+                        && !executables.contains(&found)
+                    {
+                        executables.push(found);
                     }
                 }
             }
@@ -559,7 +670,16 @@ async fn build(
     if status != 0 {
         return Err(format!("cargo ended with {status}"));
     }
-    executable.ok_or_else(|| "cargo built no executable the configuration's filter names".into())
+    // As CodeLLDB: one executable, or the filter tells which.
+    match executables.as_slice() {
+        [one] => Ok(one.clone()),
+        [] => Err("cargo built no executable the configuration's filter names".into()),
+        many => Err(format!(
+            "cargo built {} executables, which cargo.filter of the configuration tells apart: {}",
+            many.len(),
+            many.join(", ")
+        )),
+    }
 }
 
 /// The executable of a `compiler-artifact` message, where `name` and `kind` pass it.
@@ -689,9 +809,14 @@ mod tests {
             inputs,
             answers: HashMap::new(),
             ask: &ask,
+            done: Vec::new(),
         };
         let run = task_run(&tasks[0], &mut values).unwrap();
-        assert_eq!(run.argv, ["sh", "-c", "bun run asked-script"]);
+        // A background task is named in its command; without SHELL the line runs in `sh`.
+        assert_eq!(
+            run.argv,
+            ["env", "BROOD_TASK=dev", "sh", "-c", "bun run asked-script"]
+        );
         assert_eq!(run.cwd, "/workspaces/app/web");
         assert_eq!(
             run.env,
@@ -704,5 +829,9 @@ mod tests {
         let run = task_run(&tasks[1], &mut values).unwrap();
         assert_eq!(run.argv, ["cargo", "test"]);
         assert_eq!(run.cwd, "/workspaces/app");
+        // The user's shell runs a command line where SHELL names it.
+        values.env.insert("SHELL".into(), "/bin/bash".into());
+        let run = task_run(&tasks[0], &mut values).unwrap();
+        assert_eq!(&run.argv[2..4], ["/bin/bash", "-c"]);
     }
 }

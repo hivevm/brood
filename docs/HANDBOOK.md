@@ -276,15 +276,17 @@ brood: opening http://localhost:5173
 ```
 
 - `brood task <label>` runs the task after those it depends on, one after another, attached as
-  `brood exec` runs a command. A task with `isBackground` runs on as a Session once a line matches
-  its `background.endsPattern`, such as Vite's `ready in … ms`. A background task that runs already
-  is reused.
+  `brood exec` runs a command. A `shell` task's line runs in your shell, as `SHELL` names it. A
+  task with `isBackground` runs on as a Session once a line matches its `background.endsPattern`,
+  such as Vite's `ready in … ms`; after 2 minutes without it, the run goes on. A background task
+  that runs already is reused.
 - `brood launch <name>` runs the `preLaunchTask` first. Then `lldb` with `cargo` builds and runs
   the executable the build reports, and `lldb` with `program` runs that program. `node-terminal`
   runs its `command`, and `chrome` opens its `url` on the host. A Java configuration, or another
   type that needs a debugger, runs its `preLaunchTask` alone.
 - `serverReadyAction` with `openExternally` or `debugWithChrome` opens its address in the host's
-  browser at the first line its `pattern` matches.
+  browser at the first line its `pattern` matches; only an `http` or `https` address opens. A
+  compound starts each configuration as a Session, and `brood launch` waits for their addresses.
 - `shell`, `process`, `cargo`, and `npm` tasks run; a label `cargo: build` runs `cargo build` where
   no task is labelled so. `${workspaceFolder}`, `${workspaceFolderBasename}`, `${env:NAME}`, and
   `${input:id}` are read; an input is asked on the terminal. Any other variable is refused by name.
@@ -407,6 +409,11 @@ renders in software. `bun tauri dev` in the Workspace then opens its window on y
 
 - It takes effect when the container is created. A container made without it starts as it is, and
   `brood up` names `brood rm <name>` and `brood up --display`, which create it anew.
+- The display is the one of the environment `brood up` or `brood serve` runs in. Where it has none,
+  as over SSH, `--display` refuses, and a definition's ask is named and the Workspace starts
+  without it. The X11 cookie is written again at each start, and `brood rm` removes it.
+- Under rootless Podman, a Git URL's Workspace in a volume runs as another user than yours, and
+  the display can refuse it; `brood up` names that.
 - Any process in a Workspace with X11 can read the host's screen and every key typed. Give the
   display to the Workspaces that need it. A Git URL's definition asks for it only with
   `--display`.

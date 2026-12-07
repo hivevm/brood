@@ -35,6 +35,8 @@ pub enum TaskKind {
     Cargo { command: String, args: Vec<String> },
     /// `npm run <script>`.
     Npm { script: String },
+    /// Nothing of its own: a task that only gathers what it depends on.
+    Nothing,
 }
 
 /// A configuration of `launch.json` (§4).
@@ -114,6 +116,17 @@ fn parse(file: &str, text: &str) -> Result<Map<String, Value>, String> {
         Value::Object(object) => Ok(object),
         _ => Err(format!("{file} is no object")),
     }
+}
+
+/// `entry` with the keys of its `linux` block over its own, as VS Code reads it on Linux.
+fn on_linux(entry: &Map<String, Value>) -> Map<String, Value> {
+    let mut merged = entry.clone();
+    if let Some(Value::Object(linux)) = entry.get("linux") {
+        for (k, v) in linux {
+            merged.insert(k.clone(), v.clone());
+        }
+    }
+    merged
 }
 
 fn strings(value: Option<&Value>, what: &str) -> Result<Vec<String>, String> {
@@ -216,9 +229,11 @@ pub fn read_tasks(content: &str) -> Result<(Vec<Task>, Vec<Input>), String> {
         .into_iter()
         .flatten()
     {
-        let entry = entry
-            .as_object()
-            .ok_or_else(|| format!("{file}: a task is no object"))?;
+        let entry = &on_linux(
+            entry
+                .as_object()
+                .ok_or_else(|| format!("{file}: a task is no object"))?,
+        );
         let kind_name = text(entry, "type", "a task")?.unwrap_or_else(|| "process".into());
         let label = text(entry, "label", "a task")?;
         let what = format!(
@@ -227,7 +242,10 @@ pub fn read_tasks(content: &str) -> Result<(Vec<Task>, Vec<Input>), String> {
         );
         let command = text(entry, "command", &what)?;
         let args = strings(entry.get("args"), &format!("{what}: args"))?;
+        let gathers = command.is_none() && entry.get("dependsOn").is_some();
         let (kind, default_label) = match kind_name.as_str() {
+            // A task that names what it depends on and no command of its own.
+            _ if gathers => (TaskKind::Nothing, None),
             "shell" | "process" => {
                 let command = command.ok_or_else(|| format!("{what} has no command"))?;
                 let kind = if kind_name == "shell" {
@@ -260,11 +278,17 @@ pub fn read_tasks(content: &str) -> Result<(Vec<Task>, Vec<Input>), String> {
             None => (None, Vec::new()),
         };
         let depends_on = strings(entry.get("dependsOn"), &format!("{what}: dependsOn"))?;
-        let ends_pattern = entry
-            .get("problemMatcher")
-            .and_then(|m| m.get("background"))
-            .and_then(|b| b.get("endsPattern"))
-            .and_then(|p| {
+        // The `endsPattern` of the problem matcher, or of the first of a list that has one; a
+        // matcher named by a string, such as `$tsc-watch`, gives none.
+        let matchers: Vec<&Value> = match entry.get("problemMatcher") {
+            Some(Value::Array(list)) => list.iter().collect(),
+            Some(one) => vec![one],
+            None => Vec::new(),
+        };
+        let ends_pattern = matchers
+            .iter()
+            .filter_map(|m| m.get("background")?.get("endsPattern"))
+            .find_map(|p| {
                 p.as_str()
                     .or_else(|| p.get("regexp").and_then(Value::as_str))
             })
@@ -328,9 +352,11 @@ pub fn read_launch(content: &str) -> Result<LaunchFile, String> {
         .into_iter()
         .flatten()
     {
-        let entry = entry
-            .as_object()
-            .ok_or_else(|| format!("{file}: a configuration is no object"))?;
+        let entry = &on_linux(
+            entry
+                .as_object()
+                .ok_or_else(|| format!("{file}: a configuration is no object"))?,
+        );
         let name = text(entry, "name", "a configuration")?
             .ok_or_else(|| format!("{file}: a configuration has no name"))?;
         let what = format!("{file}: configuration {name}");
@@ -482,25 +508,48 @@ pub fn inputs_in<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     ids
 }
 
-/// A command line of `command` and `args` as bash reads it: each argument with a character the
-/// shell would read is quoted in single quotes (§2, Latitude).
+/// A command line of `command` and `args` as VS Code writes it for bash: an argument with a space
+/// that is not quoted already is quoted in single quotes; any other goes as it is, so that the
+/// shell expands it (§2, Latitude).
 pub fn shell_line(command: &str, args: &[String]) -> String {
     let mut line = command.to_string();
     for arg in args {
         line.push(' ');
-        let plain = !arg.is_empty()
-            && arg
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "-_./=:,@%+".contains(c));
-        if plain {
-            line.push_str(arg);
-        } else {
+        let quoted = arg.len() >= 2
+            && ((arg.starts_with('\'') && arg.ends_with('\''))
+                || (arg.starts_with('"') && arg.ends_with('"')));
+        if arg.is_empty() {
+            line.push_str("''");
+        } else if arg.chars().any(char::is_whitespace) && !quoted {
             line.push('\'');
             line.push_str(&arg.replace('\'', "'\\''"));
             line.push('\'');
+        } else {
+            line.push_str(arg);
         }
     }
     line
+}
+
+/// The variables of `text` that Brood does not interpret, each by its name (§6).
+pub fn unknown_variables(text: &str) -> Vec<String> {
+    let mut unknown = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else { break };
+        let name = &after[..end];
+        let known = matches!(
+            name,
+            "workspaceFolder" | "workspaceRoot" | "workspaceFolderBasename" | "pathSeparator" | "/"
+        ) || name.starts_with("env:")
+            || name.starts_with("input:");
+        if !known && !unknown.iter().any(|u| u == name) {
+            unknown.push(name.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+    unknown
 }
 
 #[cfg(test)]
@@ -640,17 +689,19 @@ mod tests {
 
     #[test]
     fn a_shell_line_quotes_what_bash_would_read() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            shell_line(
-                "bun",
-                &[
-                    "run".into(),
-                    "--cwd".into(),
-                    "src web".into(),
-                    "it's".into()
-                ]
-            ),
-            "bun run --cwd 'src web' 'it'\\''s'"
+            shell_line("bun", &args(&["run", "--cwd", "src web", "it's x"])),
+            "bun run --cwd 'src web' 'it'\\''s x'"
+        );
+        // As VS Code: what the shell expands stays bare, and a quoted argument stays as it is.
+        assert_eq!(
+            shell_line("ls", &args(&["$HOME/x", "*.ts", "'a b'"])),
+            "ls $HOME/x *.ts 'a b'"
+        );
+        assert_eq!(
+            unknown_variables("${env:A} ${file} ${workspaceFolder} ${command:x}"),
+            ["file", "command:x"]
         );
     }
 }

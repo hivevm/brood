@@ -2034,9 +2034,12 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
     assert!(out.contains("built-and-ran from-launch"), "{out}");
 
     // An unknown variable is refused by name before anything runs.
+    std::fs::remove_file(folder.join("prep.txt")).unwrap();
     std::fs::write(
         folder.join(".vscode/tasks.json"),
-        r#"{ "tasks": [ { "label": "bad", "type": "shell", "command": "echo ${file}" } ] }"#,
+        r#"{ "tasks": [
+          { "label": "prep", "type": "shell", "command": "echo prepared > prep.txt" },
+          { "label": "bad", "type": "shell", "dependsOn": ["prep"], "command": "echo ${file}" } ] }"#,
     )
     .unwrap();
     let (status, body) = served
@@ -2044,6 +2047,10 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
         .await;
     assert_eq!(status, 400);
     assert!(String::from_utf8_lossy(&body).contains("${file}"));
+    assert!(
+        !folder.join("prep.txt").exists(),
+        "a dependency ran before the unknown variable was refused"
+    );
     let _ = std::fs::remove_dir_all(&folder);
 }
 

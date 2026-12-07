@@ -128,6 +128,8 @@ pub struct Plan {
     pub allow_host_ports: bool,
     /// The user asked for the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
+    /// Reads the host's display for a Workspace of the name given; this process's own by default.
+    pub display_reader: DisplayReader,
     /// Where the host command runs: the source folder, or the user's home for a clone in the
     /// volume.
     pub host_folder: Option<PathBuf>,
@@ -177,6 +179,7 @@ fn plan_folder(
         allow_host_command: false,
         allow_host_ports: false,
         display: false,
+        display_reader: DisplayReader::default(),
         host_folder: Some(source),
         host_ids: HostIds::of_this_user(),
     })
@@ -504,6 +507,7 @@ pub async fn plan_url_with<B: Backend>(
         allow_host_command: false,
         allow_host_ports: false,
         display: false,
+        display_reader: DisplayReader::default(),
         host_folder: env("HOME").map(PathBuf::from),
         host_ids: None,
     })
@@ -583,8 +587,46 @@ pub fn give_display(
         .insert(crate::display::DISPLAY_LABEL.to_string(), "1".into());
 }
 
-/// The host's display for the Workspace `name`, read from this process's environment and files.
-fn host_display(name: &str) -> Result<crate::display::Display, CoreError> {
+/// Writes the X11 cookie of the Workspace `name` again, where the host has a local display and the
+/// Workspace's cookie file exists; nothing fails where it cannot.
+fn refresh_cookie(name: &str) {
+    let env = |n: &str| std::env::var(n).ok();
+    let file = crate::display::cookie_file(&crate::display::state_dir(&env), name);
+    if let Some(display) = env("DISPLAY").filter(|d| d.starts_with(':'))
+        && file.exists()
+    {
+        let _ = crate::display::host_cookie(&display, &file);
+    }
+}
+
+/// Reads the host's display for a Workspace of the name given; a test reads one of its own. Two
+/// readers compare equal, since a plan is the same whichever reads its display.
+#[derive(Clone, Copy)]
+pub struct DisplayReader(pub fn(&str) -> Result<crate::display::Display, CoreError>);
+
+impl Default for DisplayReader {
+    fn default() -> Self {
+        Self(host_display)
+    }
+}
+
+impl std::fmt::Debug for DisplayReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DisplayReader")
+    }
+}
+
+impl PartialEq for DisplayReader {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DisplayReader {}
+
+/// The host's display for the Workspace `name`, read from this process's environment and files:
+/// those of `brood up`, or of the `brood serve` that starts it.
+pub fn host_display(name: &str) -> Result<crate::display::Display, CoreError> {
     let env = |n: &str| std::env::var(n).ok();
     let host = crate::display::Host {
         env: &env,
@@ -728,8 +770,20 @@ pub async fn up_with<B: Backend>(
     }
     // The host's display, read before anything is pulled or created, where a new container asks
     // for it; a container that runs or starts again keeps what it was created with (§5).
+    // A display the user asked for and the host lacks refuses the start; one a definition asks
+    // for is named as not given, so that a definition asks it of every host
+    // (SEC-host-display-for-workspace §6).
     let display = if wants_display(&plan) && matches!(decision.step, Step::Create) {
-        Some(host_display(&plan.name)?)
+        match (plan.display_reader.0)(&plan.name) {
+            Ok(display) => Some(display),
+            Err(e) if plan.display => return Err(e),
+            Err(e) => {
+                progress(Phase::NotApplied(format!(
+                    "customizations.brood.display, which this host cannot give: {e}"
+                )));
+                None
+            }
+        }
     } else {
         None
     };
@@ -785,6 +839,11 @@ pub async fn up_with<B: Backend>(
         Step::Start(container) => {
             // The engine starts no bind of a missing source.
             claude::create_missing(&plan.logins.folders)?;
+            // The X11 cookie of a container with the display is written again: a login of the
+            // host makes a new one.
+            if wants_display(&plan) {
+                refresh_cookie(&plan.name);
+            }
             if let Some(command) = &decision.host_command {
                 run_on_host(command, plan.host_folder.as_deref(), progress).await?;
             }
@@ -836,8 +895,18 @@ pub async fn up_with<B: Backend>(
                 container_spec.userns = Some("keep-id".into());
             }
             if let Some(display) = &display {
-                let keep_groups = backend.rootless().await? && backend.keep_id().await?;
+                let keep_groups = backend.keep_id().await?;
                 give_display(&mut container_spec, display, keep_groups);
+                // Under a rootless engine, the host's sockets and cookie belong to the Workspace's
+                // user only where it took the host's IDs.
+                if container_spec.userns.is_none() && backend.rootless().await? {
+                    progress(Phase::NotApplied(
+                        "the display for a user that is not the host's here: the host's sockets \
+                         and its X11 cookie can refuse it, as a Git URL's Workspace in a volume \
+                         under a rootless engine has"
+                            .into(),
+                    ));
+                }
             }
             for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
                 progress(Phase::NotApplied(line));
@@ -1229,6 +1298,12 @@ pub async fn remove<B: Backend>(
 ) -> Result<Workspace, CoreError> {
     let workspace = find(backend, name).await?;
     backend.remove(&workspace.container).await?;
+    // The X11 cookie of a display goes with it (SEC-host-display-for-workspace §3).
+    let env = |n: &str| std::env::var(n).ok();
+    let _ = std::fs::remove_file(crate::display::cookie_file(
+        &crate::display::state_dir(&env),
+        name,
+    ));
     match std::fs::read_to_string(file) {
         Ok(current) if current.trim() == name => {
             std::fs::remove_file(file).map_err(CoreError::Io)?;
@@ -1772,6 +1847,72 @@ mod tests {
         let mut rootless = spec(&planned);
         give_display(&mut rootless, &display, true);
         assert_eq!(rootless.group_add, ["keep-groups"]);
+    }
+
+    fn a_display(_: &str) -> Result<crate::display::Display, CoreError> {
+        Ok(crate::display::Display {
+            mounts: Vec::new(),
+            env: vec!["DISPLAY=:0".into()],
+            devices: vec!["/dev/dri/renderD128".into()],
+            groups: vec![105],
+            notes: vec!["a note of the display".into()],
+        })
+    }
+
+    fn no_display(_: &str) -> Result<crate::display::Display, CoreError> {
+        Err(refuse(
+            "the host has neither a Wayland socket nor a local X11 display to give".into(),
+        ))
+    }
+
+    // Verifies: SEC-host-display-for-workspace
+    #[tokio::test]
+    async fn a_new_container_asked_for_the_display_is_created_with_it_and_a_definitions_ask_never_fails()
+     {
+        let source = folder("display-create", "alpha", IMAGE);
+        let mut planned = plan(&source, &no_env).unwrap();
+        planned.display = true;
+        planned.display_reader = DisplayReader(a_display);
+        let backend = FakeBackend::default();
+        up_with(&backend, planned, &|_| {}).await.unwrap();
+        let created = backend.created.lock().unwrap()[0].clone();
+        assert_eq!(created.labels[crate::display::DISPLAY_LABEL], "1");
+        assert!(created.env.contains(&"DISPLAY=:0".to_string()));
+        assert_eq!(created.devices, ["/dev/dri/renderD128"]);
+        assert_eq!(created.group_add, ["105"]);
+
+        // A definition's ask on a host without a display is named, and the Workspace starts.
+        let asking = folder(
+            "display-headless",
+            "beta",
+            r#"{ "image": "debian", "customizations": { "brood": { "display": true } } }"#,
+        );
+        let mut planned = plan(&asking, &no_env).unwrap();
+        planned.display_reader = DisplayReader(no_display);
+        let backend = FakeBackend::default();
+        let notes = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            if let Phase::NotApplied(text) = p {
+                notes.lock().unwrap().push(text);
+            }
+        };
+        let up = up_with(&backend, planned.clone(), &progress).await.unwrap();
+        assert_eq!(up.outcome, Outcome::Created);
+        assert!(
+            notes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|n| n.contains("cannot give")),
+            "{:?}",
+            notes.lock().unwrap()
+        );
+        // The user's own ask on such a host refuses the start.
+        planned.display = true;
+        let error = up_with(&FakeBackend::default(), planned, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("neither"), "{error}");
     }
 
     // Verifies: SEC-host-display-for-workspace
