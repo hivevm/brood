@@ -61,7 +61,8 @@ ticket per container. The full problem statement and goals live in
 
    ```console
    $ brood up ~/src/hello
-   $ brood claude hello -p "Run the tests and fix what fails"
+   $ brood use hello
+   $ brood claude -p "Run the tests and fix what fails"
    ```
 
 The [handbook](docs/HANDBOOK.md) walks through each step, and through all the rest: Sessions,
@@ -92,30 +93,15 @@ Container ([OPS-rust-workspace-with-cargo](docs/adr/OPS-rust-workspace-with-carg
   `BROOD_SERVER_DIR=target/brood-server cargo run -p brood-cli -- ping <container>`
 - **Release archive:** `scripts/build-release.sh <version>`, under `target/dist/`
 
-A release on GitHub holds one archive for x86_64 Linux: `brood`, linked static, with the Brood
-Server for x86_64 and aarch64 containers beside it. The
-[handbook](docs/HANDBOOK.md#download-and-check-a-release) shows how to check and install it.
+The [handbook](docs/HANDBOOK.md#download-and-check-a-release) shows how to check and install a
+release.
 
 ## Usage
 
 `brood up <folder or Git URL>` starts a Dev Container as a Workspace, from its
 `devcontainer.json`, and places the Brood Server in it. `brood shell`, `brood exec`, and
-`brood claude` run terminals, commands, and Claude Code there as Sessions that outlive `brood`.
-`brood serve` offers the same as a web UI:
-
-```console
-$ brood up ~/src/hello
-workspace: hello
-source:    /home/me/src/hello
-container: 3f2a9c81d0e4 (created)
-folder:    /workspaces/hello
-user:      vscode
-server:    brood-server 0.1.0
-$ brood claude -p "Summarise the open TODOs"
-$ brood ls
-  NAME   STATE       SOURCE
-  hello  running     /home/me/src/hello
-```
+`brood claude` run terminals, commands, and Claude Code there as Sessions that outlive `brood`,
+and `brood serve` offers the same as a web UI. *Getting Started* above shows the first steps.
 
 Every command, option, and behaviour is described in the [handbook](docs/HANDBOOK.md); the local
 API of `brood serve` in [`docs/API.md`](docs/API.md). Open work, when there is some, is planned

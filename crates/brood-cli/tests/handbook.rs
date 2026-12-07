@@ -1,10 +1,15 @@
-//! The handbook names every command of `brood` and every property of `devcontainer.json` Brood
-//! reads, so that it does not fall behind the tool it describes.
-//! Verifies: API-devcontainer-json-subset-with-features G-13
+//! The handbook names every command of `brood` in its table of commands, and every property of
+//! `devcontainer.json` Brood reads in its table of properties, so that it does not fall behind the
+//! tool it describes. No criterion asks for a handbook, so this cites none.
 
 use std::process::Command;
 
 const HANDBOOK: &str = include_str!("../../../docs/HANDBOOK.md");
+
+/// The rows of the handbook's tables: its lines that start with `| `.
+fn rows() -> Vec<&'static str> {
+    HANDBOOK.lines().filter(|l| l.starts_with("| ")).collect()
+}
 
 /// The commands `help` lists under `Commands:`, each the first word of its line, without `help`.
 fn commands(args: &[&str]) -> Vec<String> {
@@ -54,7 +59,7 @@ fn the_handbook_names_every_command() {
     );
     let missing: Vec<&String> = named
         .iter()
-        .filter(|c| !HANDBOOK.contains(&format!("`{c}")))
+        .filter(|c| !rows().iter().any(|r| r.starts_with(&format!("| `{c}"))))
         .collect();
     assert!(missing.is_empty(), "docs/HANDBOOK.md names no {missing:?}");
 }
@@ -69,7 +74,12 @@ fn the_handbook_names_every_property_brood_reads() {
     }
     let missing: Vec<&String> = properties
         .iter()
-        .filter(|p| !HANDBOOK.contains(&format!("`{p}`")))
+        .filter(|p| {
+            !rows().iter().any(|r| {
+                let first = r.split(" | ").next().unwrap_or_default();
+                first.contains(&format!("`{p}`"))
+            })
+        })
         .collect();
     assert!(missing.is_empty(), "docs/HANDBOOK.md names no {missing:?}");
 }
