@@ -137,8 +137,12 @@ The seven crates and the edges allowed between them are
   its loops take their streams, signals, and the connector that opens a broken tunnel again as
   parameters, so that its tests run over an in-process server. Its module `daemon` runs
   `brood daemon` and is its client: the socket's directory, the lock, the start on demand, and
-  `status` and `stop`. Its tests hold the structural test
-  of the crate graph and most integration tests against a real engine.
+  `status` and `stop`. Its module `run` is the terminal's side of `brood task` and `brood launch`:
+  it lists the tasks and launch configurations, asks for their inputs on the terminal, hands them
+  to the API's module `run`, and opens the host's browser where a configuration's
+  `serverReadyAction` asks
+  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)). Its tests hold the
+  structural test of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
   `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
   `brood-cli`. A new call takes the same four steps.
