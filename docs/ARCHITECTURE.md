@@ -284,7 +284,8 @@ The files and processes services ride the same tunnel (G-7):
    creates or starts the container, it runs `initializeCommand` on the host, for a Git URL only on
    request ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). It
    creates a container with
-   the Definition's mounts, user, environment, and working directory, and with the labels
+   the Definition's mounts, user, environment, and working directory, the run arguments of the
+   named list ([API-run-args-from-named-list](adr/API-run-args-from-named-list.md)), and the labels
    `brood.workspace`, `brood.source`, and `devcontainer.metadata`. It first creates a missing
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
    Then it starts it.

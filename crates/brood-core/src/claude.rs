@@ -178,6 +178,7 @@ pub fn share(
             target,
             read_only: false,
             subpath: None,
+            tmpfs: Default::default(),
         });
     }
     Ok(shared)
@@ -214,6 +215,7 @@ mod tests {
             target: target.into(),
             read_only: false,
             subpath: None,
+            tmpfs: Default::default(),
         }
     }
 
@@ -233,6 +235,7 @@ mod tests {
                 .collect::<BTreeMap<_, _>>(),
             remote_env: BTreeMap::new(),
             mounts,
+            run_args: Default::default(),
             features: Vec::new(),
             override_order: Vec::new(),
             lock: None,

@@ -9,6 +9,7 @@ mod jsonc;
 mod lifecycle;
 mod mount;
 mod ports;
+mod run_args;
 mod vars;
 
 use std::collections::BTreeMap;
@@ -21,8 +22,9 @@ pub use feature::{
     locked_digest, option_variable, option_variables, parse_metadata,
 };
 pub use lifecycle::{Command, Lifecycle};
-pub use mount::{Mount, MountKind};
+pub use mount::{Mount, MountKind, Tmpfs};
 pub use ports::{OnAutoForward, PortAttributes, PortProtocol, PortsAttributes};
+pub use run_args::RunArgs;
 use serde_json::{Map, Value};
 use vars::Variables;
 
@@ -47,6 +49,7 @@ pub const SUBSET: &[&str] = &[
     "forwardPorts",
     "portsAttributes",
     "otherPortsAttributes",
+    "runArgs",
 ];
 
 /// The properties Brood accepts and names as not acted on (§14).
@@ -79,7 +82,11 @@ pub struct Definition {
     pub container_env: BTreeMap<String, String>,
     /// The environment of the processes Brood starts; `None` unsets a variable.
     pub remote_env: BTreeMap<String, Option<String>>,
+    /// The mounts, a `--tmpfs` of `runArgs` among them.
     pub mounts: Vec<Mount>,
+    /// What the run arguments of the named list ask of the container
+    /// (API-run-args-from-named-list).
+    pub run_args: RunArgs,
     /// The Features to install into the image (API-devcontainer-json-subset-with-features §8).
     pub features: Vec<Feature>,
     /// The repositories, in lower case, `overrideFeatureInstallOrder` puts first (§13).
@@ -291,6 +298,7 @@ pub fn resolve_from(
                 target: default_folder,
                 read_only: false,
                 subpath: None,
+                tmpfs: Default::default(),
             },
             // Only its own subfolder: no Workspace sees another one's clone.
             Origin::Volume { volume, name } => Mount {
@@ -299,6 +307,7 @@ pub fn resolve_from(
                 target: default_folder,
                 read_only: false,
                 subpath: Some(name.to_string()),
+                tmpfs: Default::default(),
             },
         },
     };
@@ -363,6 +372,9 @@ pub fn resolve_from(
         }
     }
 
+    let (run_args, tmpfs) = run_args::read(object.get("runArgs"), &sub)?;
+    mounts.extend(tmpfs);
+
     let features = feature::parse_features(object.get("features"))?;
     let override_order = feature::parse_override(object.get("overrideFeatureInstallOrder"))?;
     let mut forward_ports = Vec::new();
@@ -413,6 +425,7 @@ pub fn resolve_from(
         container_env,
         remote_env,
         mounts,
+        run_args,
         features,
         override_order,
         lock: None,

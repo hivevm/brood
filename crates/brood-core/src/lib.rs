@@ -214,6 +214,9 @@ pub struct ContainerSpec {
     /// The user namespace of the container, such as `keep-id` under rootless Podman
     /// (ARC-host-ids-under-every-engine); the engine's own where `None`.
     pub userns: Option<String>,
+    /// The extra hosts, the host's network, the limit of processes, and the hostname
+    /// (API-run-args-from-named-list).
+    pub run_args: brood_devcontainer::RunArgs,
 }
 
 /// The byte stream of an Exec Tunnel: the exec's standard input and output.

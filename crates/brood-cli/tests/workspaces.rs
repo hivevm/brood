@@ -6,7 +6,7 @@
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands API-forwards-held-by-daemon
 //! Verifies: ARC-host-ids-under-every-engine Q-4
-//! Verifies: ARC-images-built-from-dockerfile G-23
+//! Verifies: ARC-images-built-from-dockerfile G-23 API-run-args-from-named-list
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -380,6 +380,31 @@ fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
     let (ok, _, stderr) = scratch.up(&second);
     assert!(ok, "brood up of the second folder failed: {stderr}");
     assert!(!stderr.contains("building"), "{stderr}");
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn the_run_args_reach_the_container() {
+    let scratch = Scratch::new("run-args");
+    let name = format!("brood-it-runargs-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{ "image": "debian:bookworm-slim", "runArgs": [
+            "--add-host=host.docker.internal:host-gateway", "--hostname", "hivevm-test",
+            "--pids-limit=4096", "--tmpfs", "/scratch:mode=1777" ] }"#,
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up with run arguments failed: {stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch.shell(
+        "echo \"[$(hostname)] [$(stat -c %a /scratch)] \
+         [$(grep -c host.docker.internal /etc/hosts)]\"; exit\n",
+    );
+    assert!(shown.contains("[hivevm-test]"), "{shown}");
+    assert!(shown.contains("[1777]"), "{shown}");
+    assert!(shown.contains("[1]"), "{shown}");
 }
 
 #[test]

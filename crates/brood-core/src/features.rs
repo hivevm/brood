@@ -399,8 +399,10 @@ fn spec(command: Vec<String>) -> ContainerSpec {
             target: MOUNTED_AT.into(),
             read_only: false,
             subpath: None,
+            tmpfs: Default::default(),
         }],
         userns: None,
+        run_args: Default::default(),
     }
 }
 
@@ -555,8 +557,10 @@ async fn install<B: Backend>(
                 target: FEATURES_AT.into(),
                 read_only: true,
                 subpath: None,
+                tmpfs: Default::default(),
             }],
             userns: None,
+            run_args: Default::default(),
         })
         .await?;
     let built = async {

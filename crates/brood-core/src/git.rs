@@ -100,6 +100,7 @@ pub async fn clone<B: Backend>(
                 target: MOUNTED_AT.into(),
                 read_only: false,
                 subpath: None,
+                tmpfs: Default::default(),
             };
             // Under a rootless engine the container's root is the host's user (§1).
             let user = if backend.rootless().await? {
@@ -216,6 +217,7 @@ fn volume_mount() -> Mount {
         target: MOUNTED_AT.into(),
         read_only: false,
         subpath: None,
+        tmpfs: Default::default(),
     }
 }
 
@@ -291,6 +293,7 @@ fn spec(mount: Mount, user: Option<String>, command: Vec<String>) -> ContainerSp
         entrypoint: command,
         mounts: vec![mount],
         userns: None,
+        run_args: Default::default(),
     }
 }
 

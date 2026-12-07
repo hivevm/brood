@@ -58,6 +58,7 @@ fn an_image_with_comments_and_trailing_commas_mounts_the_folder_at_workspaces() 
             target: "/workspaces/alpha".into(),
             read_only: false,
             subpath: None,
+            tmpfs: Default::default(),
         }
     );
     assert_eq!(
@@ -365,4 +366,103 @@ fn a_build_is_refused_beside_an_image_with_an_unknown_key_or_by_its_older_names(
         older.starts_with("dockerFile:") && older.contains("build.dockerfile"),
         "{older}"
     );
+}
+
+#[test]
+fn run_args_of_the_list_are_read_in_both_forms_with_variables() {
+    //! Verifies: API-run-args-from-named-list G-23
+    let folder = folder(
+        "run-args",
+        &[(
+            ".devcontainer.json",
+            r#"{ "image": "debian", "runArgs": [
+                "--add-host=host.docker.internal:host-gateway",
+                "--add-host", "db:[::1]",
+                "--network=host",
+                "--pids-limit", "8192",
+                "--hostname=box-${localEnv:HOME}",
+                "--tmpfs", "/tmp:mode=1777,size=64m"
+            ] }"#,
+        )],
+    );
+    let definition = read_ok(&folder);
+    let args = &definition.run_args;
+    assert_eq!(
+        args.add_hosts,
+        ["host.docker.internal:host-gateway", "db:::1"]
+    );
+    assert!(args.host_network);
+    assert_eq!(args.pids_limit, Some(8192));
+    assert_eq!(args.hostname.as_deref(), Some("box-/home/me"));
+    let tmp = definition.mounts.last().expect("the tmpfs");
+    assert_eq!(tmp.kind, MountKind::Tmpfs);
+    assert_eq!(tmp.target, "/tmp");
+    assert_eq!(tmp.tmpfs.mode, Some(0o1777));
+    assert_eq!(tmp.tmpfs.size, Some(64 << 20));
+}
+
+#[test]
+fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
+    //! Verifies: API-run-args-from-named-list G-13
+    let refused = |case: &str, args: &str| {
+        let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
+        let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
+        read(&folder, &env).unwrap_err().to_string()
+    };
+    for (case, args, named) in [
+        ("ra-privileged", r#"["--privileged"]"#, "'--privileged'"),
+        ("ra-bridge", r#"["--network=bridge"]"#, "--network bridge"),
+        ("ra-noexec", r#"["--tmpfs", "/tmp:noexec"]"#, "'noexec'"),
+        ("ra-short", r#"["-h", "box"]"#, "'-h'"),
+        (
+            "ra-host",
+            r#"["--add-host=db:nowhere"]"#,
+            "--add-host db:nowhere",
+        ),
+        ("ra-pids", r#"["--pids-limit=0"]"#, "--pids-limit 0"),
+        ("ra-last", r#"["--hostname"]"#, "--hostname names no value"),
+        ("ra-path", r#"["--tmpfs=tmp"]"#, "names no absolute path"),
+    ] {
+        let message = refused(case, args);
+        assert!(message.starts_with("runArgs:"), "{case}: {message}");
+        assert!(message.contains(named), "{case}: {message}");
+    }
+}
+
+#[test]
+fn a_tmpfs_mount_takes_its_mode_and_size_and_another_mount_refuses_them() {
+    //! Verifies: API-run-args-from-named-list G-23
+    let tmpfs = folder(
+        "tmpfs-mode",
+        &[(
+            ".devcontainer.json",
+            r#"{ "image": "debian",
+                 "mounts": [ "type=tmpfs,target=/tmp,tmpfs-mode=1777,tmpfs-size=1g" ] }"#,
+        )],
+    );
+    let mount = &read_ok(&tmpfs).mounts[0];
+    assert_eq!(mount.tmpfs.mode, Some(0o1777));
+    assert_eq!(mount.tmpfs.size, Some(1 << 30));
+
+    let bind = folder(
+        "tmpfs-bind",
+        &[(
+            ".devcontainer.json",
+            r#"{ "image": "debian", "mounts": [ "type=bind,source=/a,target=/b,tmpfs-mode=1777" ] }"#,
+        )],
+    );
+    let message = read(&bind, &env).unwrap_err().to_string();
+    assert!(
+        message.contains("belong to a mount of type tmpfs"),
+        "{message}"
+    );
+    let bad = folder(
+        "tmpfs-bad",
+        &[(
+            ".devcontainer.json",
+            r#"{ "image": "debian", "mounts": [ "type=tmpfs,target=/tmp,tmpfs-mode=999" ] }"#,
+        )],
+    );
+    let message = read(&bad, &env).unwrap_err().to_string();
+    assert!(message.contains("no mode in octal"), "{message}");
 }

@@ -100,9 +100,9 @@ directory `brood-server/` beside it, or where `BROOD_SERVER_DIR` points.
 a Workspace with the Brood Server placed. It understands `name`, `image`, `build`,
 `workspaceFolder`, `workspaceMount`, `remoteUser`, `containerUser`, `containerEnv`, `remoteEnv`,
 `mounts`, `features`, `overrideFeatureInstallOrder`, `initializeCommand`, `onCreateCommand`,
-`postCreateCommand`, `postStartCommand`, `forwardPorts`, `portsAttributes`, and
-`otherPortsAttributes`. It accepts `shutdownAction` and `hostRequirements` and names them as not
-acted on. It refuses a definition with any other property, such as `appPort`, by name.
+`postCreateCommand`, `postStartCommand`, `forwardPorts`, `portsAttributes`, `otherPortsAttributes`,
+and `runArgs`. It accepts `shutdownAction` and `hostRequirements` and names them as not acted on. It
+refuses a definition with any other property, such as `appPort`, by name.
 
 A definition with `build` in place of `image` builds its image from the Dockerfile `dockerfile`,
 with the folder `context` (the definition's own by default) sent to the engine. It is built through
@@ -110,6 +110,13 @@ the engine's API with the classic builder, which Docker and Podman both run, so 
 reads, such as `RUN --mount`, fails. The image is tagged `brood-build:<hash>` of the Dockerfile and
 the context; a later `brood up` with the same inputs starts from it without a build. Features
 install on top of it.
+
+`runArgs` takes five flags of `docker run`, as `--flag=value` or as two elements: `--add-host
+<name>:<address>`, the address an IP address or `host-gateway`; `--network host`; `--pids-limit`;
+`--hostname`; and `--tmpfs <path>[:mode=<octal>,size=<size>]`. Brood refuses any other flag by
+name. A Workspace on the host's network starts, and `brood up` names it in the phase
+`host-network`: it reaches each port on the host's loopback. A tmpfs in `mounts` takes
+`tmpfs-mode` and `tmpfs-size`.
 
 - `features` names Features from an OCI registry with their options, such as
   `ghcr.io/devcontainers/features/github-cli:1`. Brood installs them and their dependencies in

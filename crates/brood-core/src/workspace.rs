@@ -154,6 +154,9 @@ pub enum Phase {
     InstallingFeature(String),
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),
+    /// The Workspace shares the host's network, by `--network host`
+    /// (API-run-args-from-named-list §4).
+    HostNetwork,
     /// Running a lifecycle command, by its property and the entry of an object.
     RunningCommand(String),
     /// Output of a lifecycle command, as it comes.
@@ -177,6 +180,7 @@ impl Phase {
             Self::FetchingFeature(_) => "fetching-feature",
             Self::InstallingFeature(_) => "installing-feature",
             Self::NotApplied(_) => "not-applied",
+            Self::HostNetwork => "host-network",
             Self::RunningCommand(_) => "running-command",
             Self::Output(_) => "output",
             Self::Creating => "creating",
@@ -196,6 +200,9 @@ impl Phase {
             | Self::NotApplied(what)
             | Self::RunningCommand(what)
             | Self::Output(what) => Some(what),
+            Self::HostNetwork => Some(
+                "the Workspace shares the host's network, and reaches each port on its loopback",
+            ),
             _ => None,
         }
     }
@@ -394,6 +401,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
         ],
         mounts,
         userns: None,
+        run_args: d.run_args.clone(),
     }
 }
 
@@ -448,6 +456,9 @@ pub async fn up_with<B: Backend>(
         progress(Phase::NotApplied(format!(
             "{property} of the definition, which brood does not act on"
         )));
+    }
+    if plan.definition.run_args.host_network {
+        progress(Phase::HostNetwork);
     }
     let (container, outcome) = match decision.step {
         Step::Running(container) => (container, Outcome::Running),
@@ -1301,6 +1312,7 @@ mod tests {
             target: target.into(),
             read_only: false,
             subpath: None,
+            tmpfs: Default::default(),
         };
         let mut mounts = vec![mount("mine", "/cache/")];
         let named = merge_mounts(
@@ -1336,6 +1348,37 @@ mod tests {
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].starts_with("shutdownAction"), "{notes:?}");
         assert!(notes[1].starts_with("hostRequirements"), "{notes:?}");
+    }
+
+    #[tokio::test]
+    async fn up_creates_the_container_with_the_run_args_and_names_the_host_network() {
+        // Verifies: API-run-args-from-named-list G-23
+        let source = folder(
+            "run-args",
+            "alpha",
+            r#"{ "image": "debian", "runArgs": [
+                 "--add-host=host.docker.internal:host-gateway", "--network=host",
+                 "--pids-limit=8192", "--hostname=HiveVM", "--tmpfs", "/tmp:mode=1777" ] }"#,
+        );
+        let backend = FakeBackend::default();
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+        up_with(&backend, plan(&source, &no_env).unwrap(), &progress)
+            .await
+            .unwrap();
+        let created = backend.created.lock().unwrap();
+        let run_args = &created[0].run_args;
+        assert_eq!(run_args.add_hosts, ["host.docker.internal:host-gateway"]);
+        assert!(run_args.host_network);
+        assert_eq!(run_args.pids_limit, Some(8192));
+        assert_eq!(run_args.hostname.as_deref(), Some("HiveVM"));
+        let tmp = created[0]
+            .mounts
+            .iter()
+            .find(|m| m.target == "/tmp")
+            .expect("the tmpfs");
+        assert_eq!((tmp.kind, tmp.tmpfs.mode), (MountKind::Tmpfs, Some(0o1777)));
+        assert_eq!(phases.lock().unwrap()[0], "host-network");
     }
 
     #[tokio::test]

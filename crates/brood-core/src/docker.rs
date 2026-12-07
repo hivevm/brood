@@ -7,7 +7,7 @@ use bollard::exec::{StartExecOptions, StartExecResults};
 use bollard::models::{
     ContainerConfig, ContainerCreateBody, ExecConfig, HostConfig, Mount as EngineMount, MountType,
 };
-use bollard::models::{MountVolumeOptions, VolumeCreateRequest};
+use bollard::models::{MountTmpfsOptions, MountVolumeOptions, VolumeCreateRequest};
 use bollard::query_parameters::{
     BuildImageOptionsBuilder, BuilderVersion, CommitContainerOptionsBuilder,
     ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder,
@@ -175,9 +175,13 @@ impl Backend for DockerBackend {
             working_dir: Some(spec.working_dir),
             entrypoint: Some(spec.entrypoint),
             cmd: Some(Vec::new()),
+            hostname: spec.run_args.hostname,
             host_config: Some(HostConfig {
                 mounts: Some(spec.mounts.iter().map(engine_mount).collect()),
                 userns_mode: spec.userns,
+                extra_hosts: Some(spec.run_args.add_hosts).filter(|h| !h.is_empty()),
+                network_mode: spec.run_args.host_network.then(|| "host".to_string()),
+                pids_limit: spec.run_args.pids_limit,
                 ..Default::default()
             }),
             ..Default::default()
@@ -511,6 +515,11 @@ fn engine_mount(mount: &Mount) -> EngineMount {
             subpath: Some(subpath.clone()),
             ..Default::default()
         }),
+        tmpfs_options: (mount.tmpfs != Default::default()).then(|| MountTmpfsOptions {
+            size_bytes: mount.tmpfs.size.map(|s| s as i64),
+            mode: mount.tmpfs.mode.map(|m| m as i64),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -654,13 +663,37 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        forward_ports, metadata, ports_attributes, pull_reference, remote_settings, transient,
-        with_retries,
+        Mount, MountKind, engine_mount, forward_ports, metadata, ports_attributes, pull_reference,
+        remote_settings, transient, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn a_tmpfs_takes_its_mode_and_size_to_the_engine_and_another_mount_none() {
+        // Verifies: API-run-args-from-named-list
+        let tmpfs = Mount {
+            kind: MountKind::Tmpfs,
+            source: None,
+            target: "/tmp".into(),
+            read_only: false,
+            subpath: None,
+            tmpfs: brood_devcontainer::Tmpfs {
+                mode: Some(0o1777),
+                size: Some(64 << 20),
+            },
+        };
+        let options = engine_mount(&tmpfs).tmpfs_options.expect("options");
+        assert_eq!(options.mode, Some(0o1777));
+        assert_eq!(options.size_bytes, Some(64 << 20));
+        let plain = Mount {
+            tmpfs: Default::default(),
+            ..tmpfs
+        };
+        assert!(engine_mount(&plain).tmpfs_options.is_none());
+    }
 
     /// The error CI met once, when the engine broke off the stream of a pull.
     fn broken_stream() -> Error {
