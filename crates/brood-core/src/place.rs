@@ -445,7 +445,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_prune_that_fails_fails_no_tunnel_and_a_placed_running_server_prunes_nothing() {
-        //! Verifies: G-20
+        //! Verifies: G-20 SEC-old-servers-pruned-as-root
         let failing = backend("amd64", Some("vscode"));
         failing.relay_answers.lock().unwrap().push_back(0);
         // The root of the image is out of reach, as a rootless engine may have it.

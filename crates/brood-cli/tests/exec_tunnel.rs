@@ -1100,7 +1100,7 @@ async fn brood_kill_ends_a_detached_session_by_its_id_while_a_client_watches_it(
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn a_started_server_prunes_an_old_folder_past_its_grace_and_keeps_its_own() {
-    //! Verifies: G-20
+    //! Verifies: G-20 SEC-old-servers-pruned-as-root
     let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "prune").await;
     let server_dir = env_dir("BROOD_SERVER_DIR");
