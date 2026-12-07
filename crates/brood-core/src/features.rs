@@ -296,10 +296,11 @@ const FETCH: &str = r#"set -e
 d="/features/$2"
 # Another helper fetched it meanwhile: it stays as it is.
 if [ -f "$d/devcontainer-feature.json" ]; then exit 0; fi
-# A part folder of this helper's own, so that two fetches of one digest do not meet.
-p="$d.part.$$"
+# A part folder of this helper's own, so that two fetches of one digest do not meet. Its name is
+# not the process id, which is 1 in every helper's own namespace.
+p="$(mktemp -d "$d.part.XXXXXX")"
 trap 'rm -rf "$p"' EXIT
-mkdir -p "$p/pulled"
+mkdir "$p/pulled"
 oras pull -o "$p/pulled" -- "$1"
 for f in "$p"/pulled/*; do
   case "$(head -c 2 "$f" | od -An -tx1 | tr -d ' \n')" in
@@ -915,6 +916,53 @@ mod tests {
                 .all(|c| c.entrypoint.get(1).map(String::as_str) != Some("resolve"))
         );
         assert!(script(&backend).contains(hex(DIGEST)));
+    }
+
+    /// Runs the fetch script on this host with `/features` at `root`, and an `oras` that writes a
+    /// gzipped Feature, as two helpers at once do: each in a part folder of its own.
+    #[test]
+    fn two_fetches_of_one_digest_at_once_each_finish() {
+        let root = std::env::temp_dir().join(format!("brood-fetch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        let features = root.join("features");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&features).unwrap();
+        let oras = bin.join("oras");
+        std::fs::write(
+            &oras,
+            "#!/bin/sh\nset -e\nout=\"$3\"\nsrc=$(mktemp -d)\n\
+             echo '{\"id\":\"x\"}' > \"$src/devcontainer-feature.json\"\nsleep 0.2\n\
+             tar -czf \"$out/feature.tgz\" -C \"$src\" .\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&oras, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = FETCH.replace("/features", &features.display().to_string());
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let runs: Vec<_> = (0..2)
+            .map(|_| {
+                std::process::Command::new("sh")
+                    .args(["-c", &script, "sh", "registry/x@sha256:00", "abc"])
+                    .env("PATH", &path)
+                    .spawn()
+                    .unwrap()
+            })
+            .collect();
+        for mut run in runs {
+            assert!(run.wait().unwrap().success());
+        }
+        assert!(features.join("abc/devcontainer-feature.json").is_file());
+        let left: Vec<_> = std::fs::read_dir(&features)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .filter(|n| n != "abc")
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[tokio::test]
