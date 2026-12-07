@@ -1,6 +1,6 @@
 # SEC-logins-shared-with-local-sources: A local folder's Workspace shares the host's Claude Code and gh logins, a Git URL's only on request
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, every command that creates a Workspace or starts Claude Code
