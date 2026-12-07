@@ -1,6 +1,6 @@
 # API-host-browser-opened-for-ports: Brood opens the host's browser where a port's attributes ask, reads appPort as a forwarded port, and links each forward in the web UI
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-api/`, `crates/brood-client/src/forward.rs`, the web UI

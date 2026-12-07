@@ -1,6 +1,6 @@
 # SEC-host-ports-reachable-from-workspace: A Workspace reaches a port of the host's loopback that its Definition or the user names, through its Exec Tunnel
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-core/`, the commands `brood up` and `brood forward`
