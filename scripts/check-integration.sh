@@ -22,9 +22,9 @@
 # (API-server-relay-and-stop-byte §1); and a terminal and a process Session that outlive their
 # client (API-sessions-resume-where-stopped); and an image built from a Dockerfile, from a folder
 # and from a clone in the volume (ARC-images-built-from-dockerfile,
-# SEC-url-sources-read-within-clone). Its output shows the checklist's lines. The workflows
-# podman.yml and kiri.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST
-# names (ARC-host-ids-under-every-engine §8); it needs no server of another protocol version.
+# SEC-url-sources-read-within-clone). Its output shows the checklist's lines. The jobs podman
+# and kiri of checks.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST
+# names (ARC-host-ids-gated-per-engine §8); it needs no server of another protocol version.
 #
 # The Dev Container has no engine (OPS-devcontainer-rust-without-engine §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job

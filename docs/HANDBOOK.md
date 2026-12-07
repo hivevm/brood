@@ -443,7 +443,7 @@ On a Linux host, the Workspace's user takes the host user's UID and GID in the d
 that it writes into the bound folder. That holds for a source bound from a host folder, under a
 rootful engine or rootless Podman, where neither user is root. Rootless Podman then runs the
 container in the user namespace `keep-id`. Rootless Docker keeps the image's IDs
-([ARC-host-ids-under-every-engine](adr/ARC-host-ids-under-every-engine.md)).
+([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)).
 
 ## 7. Forwarded ports
 

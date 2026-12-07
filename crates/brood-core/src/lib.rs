@@ -97,7 +97,7 @@ pub trait Backend: Send + Sync {
     fn usage(&self, container: &str) -> impl Future<Output = Result<Usage, CoreError>> + Send;
 
     /// Whether the engine maps the host user to the same UID in a container by the user namespace
-    /// `keep-id`: Podman, rootless (ARC-host-ids-under-every-engine).
+    /// `keep-id`: Podman, rootless (ARC-host-ids-gated-per-engine).
     fn keep_id(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
     /// Creates the volume `name` unless the engine has it.
@@ -290,7 +290,7 @@ pub struct ContainerSpec {
     pub entrypoint: Vec<String>,
     pub mounts: Vec<Mount>,
     /// The user namespace of the container, such as `keep-id` under rootless Podman
-    /// (ARC-host-ids-under-every-engine); the engine's own where `None`.
+    /// (ARC-host-ids-gated-per-engine); the engine's own where `None`.
     pub userns: Option<String>,
     /// The extra hosts, the host's network, the limit of processes, and the hostname
     /// (API-run-args-from-named-list).

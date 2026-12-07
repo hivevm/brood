@@ -5,7 +5,7 @@
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands API-forwards-held-by-daemon
-//! Verifies: ARC-host-ids-under-every-engine Q-4
+//! Verifies: ARC-host-ids-gated-per-engine Q-4
 //! Verifies: ARC-images-built-from-dockerfile G-23 API-run-args-from-named-list
 
 use std::io::Write;

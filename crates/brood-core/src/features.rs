@@ -62,13 +62,13 @@ pub struct Derived {
     /// What the Features ask for that Brood accepts and does not apply, one line each.
     pub not_applied: Vec<String>,
     /// The host user's IDs the remote user took in the image; `None` where it took none: for
-    /// root, or where it kept its UID (ARC-host-ids-under-every-engine §2, §5).
+    /// root, or where it kept its UID (ARC-host-ids-gated-per-engine §2, §5).
     pub ids: Option<HostIds>,
 }
 
 /// The image a Workspace of `definition` starts from, with its Features and their dependencies
 /// installed in their order, built where the engine lacks it. Where `ids` are given, the remote
-/// user takes them first (ARC-host-ids-under-every-engine). The base image must have been
+/// user takes them first (ARC-host-ids-gated-per-engine). The base image must have been
 /// pulled.
 pub async fn derive<B: Backend>(
     backend: &B,
@@ -192,7 +192,7 @@ pub async fn derive<B: Backend>(
     let image = format!("{REPOSITORY}:{tag}");
     // The image built before for the same base and the same Features (§5).
     match backend.image(&image).await? {
-        // What of the IDs the image keeps, named again (ARC-host-ids-under-every-engine §5).
+        // What of the IDs the image keeps, named again (ARC-host-ids-gated-per-engine §5).
         Some(built) => not_applied.extend(
             built
                 .labels
@@ -524,7 +524,7 @@ fn merged_env(base: &[String], steps: &[Step]) -> Result<Vec<String>, CoreError>
 /// Gives the remote user the host user's IDs where `ids` are given, installs the Features into
 /// one container of the base image, commits it to the tag, and removes it; an `install.sh` that
 /// fails writes no tag (§6 to §8). Returns what of the IDs the image keeps, one line each
-/// (ARC-host-ids-under-every-engine §5).
+/// (ARC-host-ids-gated-per-engine §5).
 async fn install<B: Backend>(
     backend: &B,
     definition: &Definition,
@@ -571,7 +571,7 @@ async fn install<B: Backend>(
     let built = async {
         backend.start(&container).await?;
         let (container_user, remote_user) = users(definition, base);
-        // The IDs change before the first `install.sh` (ARC-host-ids-under-every-engine §7).
+        // The IDs change before the first `install.sh` (ARC-host-ids-gated-per-engine §7).
         let mut script = match ids {
             Some(i) => format!(
                 "/bin/sh -c {} - {} {} {} '' || exit $?\n",
@@ -730,7 +730,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_remote_user_takes_the_host_ids_before_the_first_install_sh() {
-        // Verifies: ARC-host-ids-under-every-engine
+        // Verifies: ARC-host-ids-gated-per-engine
         let backend = engine(true);
         let derived = derive(&backend, &definition(None), Some(IDS), &|_| {})
             .await
@@ -749,7 +749,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_definition_without_features_gets_an_image_only_for_the_ids() {
-        // Verifies: ARC-host-ids-under-every-engine
+        // Verifies: ARC-host-ids-gated-per-engine
         let backend = engine(false);
         let plain = definition_of("{}");
         let derived = derive(&backend, &plain, None, &|_| {}).await.unwrap();
@@ -772,7 +772,7 @@ mod tests {
 
     #[tokio::test]
     async fn root_keeps_its_ids_and_what_the_image_keeps_is_named() {
-        // Verifies: ARC-host-ids-under-every-engine
+        // Verifies: ARC-host-ids-gated-per-engine
         let backend = engine(false);
         let source = std::env::temp_dir().join("brood-features-unit");
         let as_root = brood_devcontainer::resolve(
