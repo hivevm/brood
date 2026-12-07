@@ -366,6 +366,7 @@ mod tests {
                 forward_ports: Vec::new(),
                 ports_attributes: Default::default(),
                 host_network: false,
+                labels: Default::default(),
             },
             ..Default::default()
         }

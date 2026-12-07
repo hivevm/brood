@@ -17,6 +17,9 @@
       <label for="source">Start a Workspace</label>
       <input id="source" name="source" placeholder="/home/me/src/app or https://…/repo.git" required>
       <input id="into" name="into" placeholder="Clone into an absolute host folder (optional)">
+      <label class="check" title="Its windows open on this host's display (Wayland, X11, GPU). Any process in it can read an X11 screen and keys. Linux hosts only; takes effect for a new container.">
+        <input type="checkbox" id="display" name="display"> Show its windows on this display
+      </label>
       <button type="submit">Start</button>
       <ol id="phases" aria-live="polite"></ol>
     </form>
@@ -39,6 +42,7 @@
           <button type="button" role="tab" data-tab="claude" aria-selected="false">Claude</button>
           <button type="button" role="tab" data-tab="files" aria-selected="false">Files</button>
           <button type="button" role="tab" data-tab="sessions" aria-selected="false">Sessions</button>
+          <button type="button" role="tab" data-tab="run" aria-selected="false">Run</button>
         </nav>
       </header>
       <div id="tab-terminal" class="tab">
@@ -69,6 +73,23 @@
         </table>
         <p id="process-status"></p>
         <pre id="process-out"></pre>
+      </div>
+      <div id="tab-run" class="tab" hidden>
+        <div class="tools">
+          <button type="button" id="refresh-run">Refresh</button>
+          <span id="run-status"></span>
+        </div>
+        <div class="run-lists">
+          <section>
+            <h2>Tasks</h2>
+            <ul id="run-tasks"></ul>
+          </section>
+          <section>
+            <h2>Launch</h2>
+            <ul id="run-launches"></ul>
+          </section>
+        </div>
+        <pre id="run-out"></pre>
       </div>
       <div id="tab-files" class="tab" hidden>
         <nav id="crumbs" aria-label="Folder"></nav>

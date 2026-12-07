@@ -153,6 +153,7 @@ async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with
         auto: Auto::Ignore,
         require_local_port: port == busy_required,
         protocol: (port == open).then(|| "https".to_string()),
+        host_port: None,
     };
     let (report, mut notices) = notices();
     let named = [open, busy, busy_required];
@@ -413,4 +414,111 @@ async fn a_udp_port_a_process_binds_is_found_and_served() {
         "the host's socket stayed bound"
     );
     holding.abort();
+}
+
+/// A port on the container's loopback reaches the host's: each connection is carried to the
+/// host's server, and one the host refuses is closed at once.
+#[tokio::test]
+async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_closes() {
+    //! Verifies: SEC-host-ports-reachable-from-workspace
+    let host = upper_server().await;
+    let inside = listen_free().await;
+    let connection = connection().await;
+    let (opened, mut is_open) = tokio::sync::oneshot::channel();
+    let failures = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let reported = failures.clone();
+    let held = {
+        let connection = connection.clone_handle();
+        tokio::spawn(async move {
+            brood_client::forward::reach_host_at(
+                &connection,
+                inside,
+                ([127, 0, 0, 1], host).into(),
+                move || {
+                    let _ = opened.send(());
+                },
+                move |e| reported.lock().unwrap().push(e),
+            )
+            .await
+        })
+    };
+    (&mut is_open).await.unwrap();
+    for _ in 0..2 {
+        let mut socket = TcpStream::connect(("127.0.0.1", inside)).await.unwrap();
+        socket.write_all(b"from the workspace").await.unwrap();
+        socket.shutdown().await.unwrap();
+        let mut answer = String::new();
+        socket.read_to_string(&mut answer).await.unwrap();
+        assert_eq!(answer, "FROM THE WORKSPACE");
+    }
+    // A second listener on the same port in the container fails at once, by name.
+    let taken = brood_client::forward::reach_host(&connection, inside, || {}, |_| {}).await;
+    assert!(taken.unwrap_err().contains(&inside.to_string()));
+    // The end of the call closes the listener in the container: its port is free again.
+    held.abort();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::net::TcpListener::bind(("127.0.0.1", inside)).is_err() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the listener stayed open"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // A host that refuses: the connection in the container closes without a byte.
+    let refused = listen_free().await;
+    let closed_port = listen_free().await;
+    let (opened, is_open) = tokio::sync::oneshot::channel();
+    let reported = failures.clone();
+    let held = {
+        let connection = connection.clone_handle();
+        tokio::spawn(async move {
+            brood_client::forward::reach_host_at(
+                &connection,
+                refused,
+                ([127, 0, 0, 1], closed_port).into(),
+                move || {
+                    let _ = opened.send(());
+                },
+                move |e| reported.lock().unwrap().push(e),
+            )
+            .await
+        })
+    };
+    is_open.await.unwrap();
+    let mut socket = TcpStream::connect(("127.0.0.1", refused)).await.unwrap();
+    let mut answer = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), socket.read_to_end(&mut answer))
+        .await
+        .expect("the refused connection closed")
+        .ok();
+    assert!(answer.is_empty());
+    // The refusal is reported once the call ended, which may come after the socket closed.
+    let reported = || {
+        failures
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.contains("refused"))
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !reported() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        failures
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|e| e.contains("refused")),
+        "{:?}",
+        failures.lock().unwrap()
+    );
+    held.abort();
+}
+
+/// A port free on this machine now.
+async fn listen_free() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    listener.local_addr().unwrap().port()
 }

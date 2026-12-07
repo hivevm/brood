@@ -53,6 +53,16 @@ service Brood {
   // source. The server sends each to the port inside from a socket of that source's own, and
   // answers with what comes back to it, named by the same source. It listens on no port.
   rpc Datagrams(stream DatagramInput) returns (stream Datagram);
+
+  // A port of the host's loopback the Workspace reaches (SEC-host-ports-reachable-from-workspace
+  // §1). The server listens on the port of the container's 127.0.0.1, and of its ::1 where it
+  // has one, and announces each connection it accepts by an id. It listens until the call ends,
+  // and then closes the connections nobody took. A port taken in the container fails the call.
+  rpc Listen(ListenRequest) returns (stream ListenEvent);
+  // Joins the connection a `Listen` accepted to this call, as `Connect` joins one it makes: the
+  // client sends `connection` first, then the bytes of the host's end. A second `connection`
+  // ends the joined connection both ways, as the client does where the host refused it.
+  rpc Accept(stream AcceptInput) returns (stream ConnectOutput);
 }
 
 message HelloRequest {
@@ -342,4 +352,19 @@ message PortEvent {
   uint32 port = 1;
   Transport transport = 2;
   bool listening = 3;
+}
+
+message ListenRequest {
+  uint32 port = 1;
+}
+
+message ListenEvent {
+  uint64 connection = 1;
+}
+
+message AcceptInput {
+  oneof input {
+    uint64 connection = 1;
+    bytes data = 2;
+  }
 }

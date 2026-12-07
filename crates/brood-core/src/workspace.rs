@@ -20,6 +20,42 @@ pub const SOURCE_LABEL: &str = "brood.source";
 /// The label that holds the resolved remote user and environment
 /// (API-devcontainer-json-subset-with-features §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
+/// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
+/// commas (API-host-browser-opened-for-ports §3).
+pub const APP_PORTS_LABEL: &str = "brood.app-ports";
+/// The label that records the ports of the host's loopback the Workspace reaches, separated by
+/// commas (SEC-host-ports-reachable-from-workspace §4).
+pub const HOST_PORTS_LABEL: &str = "brood.host-ports";
+
+/// The ports of `HOST_PORTS_LABEL`; an entry it cannot read is passed by.
+pub fn host_ports_of(labels: &HashMap<String, String>) -> Vec<u16> {
+    labels
+        .get(HOST_PORTS_LABEL)
+        .map(|text| {
+            text.split(',')
+                .filter_map(|p| p.trim().parse().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The pairs of `host:container` of `APP_PORTS_LABEL`; an entry it cannot read is passed by.
+pub fn app_ports_of(labels: &HashMap<String, String>) -> Vec<brood_devcontainer::AppPort> {
+    labels
+        .get(APP_PORTS_LABEL)
+        .map(|text| {
+            text.split(',')
+                .filter_map(|pair| {
+                    let (host, container) = pair.split_once(':')?;
+                    Some(brood_devcontainer::AppPort {
+                        host: host.trim().parse().ok()?,
+                        container: container.trim().parse().ok()?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
 /// The longest name a Workspace may have (ARC-workspace-paths-and-clone-targets §6).
 const MAX_NAME: usize = 63;
 
@@ -87,6 +123,13 @@ pub struct Plan {
     /// The user asked for the host command of a source from a Git URL
     /// (SEC-lifecycle-and-host-commands §4).
     pub allow_host_command: bool,
+    /// The user let a Git URL's Definition reach the host's ports it names
+    /// (SEC-host-ports-reachable-from-workspace §4).
+    pub allow_host_ports: bool,
+    /// The user asked for the host's display (SEC-host-display-for-workspace §1).
+    pub display: bool,
+    /// Reads the host's display for a Workspace of the name given; this process's own by default.
+    pub display_reader: DisplayReader,
     /// Where the host command runs: the source folder, or the user's home for a clone in the
     /// volume.
     pub host_folder: Option<PathBuf>,
@@ -134,6 +177,9 @@ fn plan_folder(
         volume_clone: false,
         from_url: false,
         allow_host_command: false,
+        allow_host_ports: false,
+        display: false,
+        display_reader: DisplayReader::default(),
         host_folder: Some(source),
         host_ids: HostIds::of_this_user(),
     })
@@ -321,6 +367,11 @@ pub struct Request {
     pub allow_host_command: bool,
     /// Share the host's logins with it (SEC-logins-shared-with-local-sources §2).
     pub share_logins: bool,
+    /// Let a Git URL's Definition reach the host's ports it names
+    /// (SEC-host-ports-reachable-from-workspace §4).
+    pub allow_host_ports: bool,
+    /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
+    pub display: bool,
 }
 
 /// Where `brood up` reports each phase as it begins; it may be called from any thread.
@@ -357,6 +408,8 @@ pub async fn start<B: Backend>(
         plan(Path::new(source), env)?
     };
     plan.allow_host_command = request.allow_host_command;
+    plan.allow_host_ports = request.allow_host_ports;
+    plan.display = request.display;
     up_with(backend, plan, progress).await
 }
 
@@ -452,6 +505,9 @@ pub async fn plan_url_with<B: Backend>(
         volume_clone: true,
         from_url: true,
         allow_host_command: false,
+        allow_host_ports: false,
+        display: false,
+        display_reader: DisplayReader::default(),
         host_folder: env("HOME").map(PathBuf::from),
         host_ids: None,
     })
@@ -491,6 +547,97 @@ fn check_env_names(d: &Definition) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// The ports of the host's loopback the Workspace of `plan` reaches: its Definition's
+/// `hostPorts`, for a Git URL's only where the user allowed them
+/// (SEC-host-ports-reachable-from-workspace §4).
+pub fn host_ports(plan: &Plan) -> Vec<u16> {
+    if plan.from_url && !plan.allow_host_ports {
+        Vec::new()
+    } else {
+        plan.definition.brood.host_ports.clone()
+    }
+}
+
+/// Whether the Workspace of `plan` shows its windows on the host's display: as the user asked, or
+/// as a local folder's Definition asks (SEC-host-display-for-workspace §1).
+pub fn wants_display(plan: &Plan) -> bool {
+    plan.display || (plan.definition.brood.display && !plan.from_url)
+}
+
+/// Gives `spec` the host's `display`: its binds, its variables, its devices with their groups,
+/// and the label that records it (SEC-host-display-for-workspace §2 to §5). Under rootless Podman
+/// (`keep_groups`) the user keeps the host's groups in place of their numbers.
+pub fn give_display(
+    spec: &mut ContainerSpec,
+    display: &crate::display::Display,
+    keep_groups: bool,
+) {
+    spec.mounts.extend(display.mounts.iter().cloned());
+    spec.env.extend(display.env.iter().cloned());
+    spec.devices.extend(display.devices.iter().cloned());
+    if !display.devices.is_empty() {
+        if keep_groups {
+            spec.group_add.push("keep-groups".into());
+        } else {
+            spec.group_add
+                .extend(display.groups.iter().map(u32::to_string));
+        }
+    }
+    spec.labels
+        .insert(crate::display::DISPLAY_LABEL.to_string(), "1".into());
+}
+
+/// Writes the X11 cookie of the Workspace `name` again, where the host has a local display and the
+/// Workspace's cookie file exists; nothing fails where it cannot.
+fn refresh_cookie(name: &str) {
+    let env = |n: &str| std::env::var(n).ok();
+    let file = crate::display::cookie_file(&crate::display::state_dir(&env), name);
+    if let Some(display) = env("DISPLAY").filter(|d| d.starts_with(':'))
+        && file.exists()
+    {
+        let _ = crate::display::host_cookie(&display, &file);
+    }
+}
+
+/// Reads the host's display for a Workspace of the name given; a test reads one of its own. Two
+/// readers compare equal, since a plan is the same whichever reads its display.
+#[derive(Clone, Copy)]
+pub struct DisplayReader(pub fn(&str) -> Result<crate::display::Display, CoreError>);
+
+impl Default for DisplayReader {
+    fn default() -> Self {
+        Self(host_display)
+    }
+}
+
+impl std::fmt::Debug for DisplayReader {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DisplayReader")
+    }
+}
+
+impl PartialEq for DisplayReader {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DisplayReader {}
+
+/// The host's display for the Workspace `name`, read from this process's environment and files:
+/// those of `brood up`, or of the `brood serve` that starts it.
+pub fn host_display(name: &str) -> Result<crate::display::Display, CoreError> {
+    let env = |n: &str| std::env::var(n).ok();
+    let host = crate::display::Host {
+        env: &env,
+        exists: &|p: &Path| p.exists(),
+        gpu: &crate::display::host_gpu,
+        cookie: &crate::display::host_cookie,
+        state: crate::display::state_dir(&env),
+    };
+    crate::display::of_host(name, &host).map_err(refuse)
+}
+
 /// The container a planned Workspace is created from: its Definition's image, mounts, user, and
 /// environment, with the labels that record it.
 pub fn spec(plan: &Plan) -> ContainerSpec {
@@ -517,7 +664,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             .collect();
         metadata.insert("remoteEnv".into(), serde_json::Value::Object(env));
     }
-    let labels = HashMap::from([
+    let mut labels = HashMap::from([
         (NAME_LABEL.to_string(), plan.name.clone()),
         (SOURCE_LABEL.to_string(), plan.source.clone()),
         (
@@ -525,6 +672,19 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             serde_json::Value::Array(vec![metadata.into()]).to_string(),
         ),
     ]);
+    let reached = host_ports(plan);
+    if !reached.is_empty() {
+        let ports: Vec<String> = reached.iter().map(u16::to_string).collect();
+        labels.insert(HOST_PORTS_LABEL.to_string(), ports.join(","));
+    }
+    if !d.app_ports.is_empty() {
+        let pairs: Vec<String> = d
+            .app_ports
+            .iter()
+            .map(|p| format!("{}:{}", p.host, p.container))
+            .collect();
+        labels.insert(APP_PORTS_LABEL.to_string(), pairs.join(","));
+    }
     let mut mounts = vec![d.workspace_mount.clone()];
     mounts.extend(d.mounts.iter().cloned());
     mounts.extend(plan.logins.mounts.iter().cloned());
@@ -548,6 +708,8 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
         mounts,
         userns: None,
         run_args: d.run_args.clone(),
+        devices: Vec::new(),
+        group_add: Vec::new(),
     }
 }
 
@@ -606,6 +768,64 @@ pub async fn up_with<B: Backend>(
     if plan.definition.run_args.host_network {
         progress(Phase::HostNetwork);
     }
+    // The host's display, read before anything is pulled or created, where a new container asks
+    // for it; a container that runs or starts again keeps what it was created with (§5).
+    // A display the user asked for and the host lacks refuses the start; one a definition asks
+    // for is named as not given, so that a definition asks it of every host
+    // (SEC-host-display-for-workspace §6).
+    let display = if wants_display(&plan) && matches!(decision.step, Step::Create) {
+        match (plan.display_reader.0)(&plan.name) {
+            Ok(display) => Some(display),
+            Err(e) if plan.display => return Err(e),
+            Err(e) => {
+                progress(Phase::NotApplied(format!(
+                    "customizations.brood.display, which this host cannot give: {e}"
+                )));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if plan.from_url && !plan.display && plan.definition.brood.display {
+        progress(Phase::NotApplied(
+            "customizations.brood.display of a Git URL's definition, which shows its windows \
+             only with --display"
+                .into(),
+        ));
+    }
+    // A container keeps what it was created with: the display and the host's ports it reaches
+    // are named where the start asks for others (SEC-host-display-for-workspace §5,
+    // SEC-host-ports-reachable-from-workspace §4).
+    if let Step::Start(container) | Step::Running(container) = &decision.step
+        && (wants_display(&plan) || !host_ports(&plan).is_empty())
+    {
+        let labels = backend.inspect(container).await?.labels;
+        if wants_display(&plan) && !labels.contains_key(crate::display::DISPLAY_LABEL) {
+            progress(Phase::NotApplied(format!(
+                "the display, which a container gets only when it is created; `brood rm {}` and \
+                 `brood up --display` create it anew",
+                plan.name
+            )));
+        }
+        if host_ports_of(&labels) != host_ports(&plan) {
+            progress(Phase::NotApplied(format!(
+                "customizations.brood.hostPorts, which a container gets only when it is created; \
+                 `brood rm {}` and `brood up` create it anew",
+                plan.name
+            )));
+        }
+    }
+    for note in display.iter().flat_map(|d| d.notes.iter()) {
+        progress(Phase::NotApplied(note.clone()));
+    }
+    if plan.from_url && !plan.allow_host_ports && !plan.definition.brood.host_ports.is_empty() {
+        progress(Phase::NotApplied(
+            "customizations.brood.hostPorts of a Git URL's definition, which a Workspace reaches \
+             only with --allow-host-ports"
+                .into(),
+        ));
+    }
     if !matches!(decision.step, Step::Running(_)) {
         for shortfall in host_shortfalls(backend, &plan.definition).await {
             progress(Phase::HostRequirements(shortfall));
@@ -619,6 +839,11 @@ pub async fn up_with<B: Backend>(
         Step::Start(container) => {
             // The engine starts no bind of a missing source.
             claude::create_missing(&plan.logins.folders)?;
+            // The X11 cookie of a container with the display is written again: a login of the
+            // host makes a new one.
+            if wants_display(&plan) {
+                refresh_cookie(&plan.name);
+            }
             if let Some(command) = &decision.host_command {
                 run_on_host(command, plan.host_folder.as_deref(), progress).await?;
             }
@@ -668,6 +893,20 @@ pub async fn up_with<B: Backend>(
             // (ARC-host-ids-under-every-engine §2).
             if keep_id && derived.ids.is_some() {
                 container_spec.userns = Some("keep-id".into());
+            }
+            if let Some(display) = &display {
+                let keep_groups = backend.keep_id().await?;
+                give_display(&mut container_spec, display, keep_groups);
+                // Under a rootless engine, the host's sockets and cookie belong to the Workspace's
+                // user only where it took the host's IDs.
+                if container_spec.userns.is_none() && backend.rootless().await? {
+                    progress(Phase::NotApplied(
+                        "the display for a user that is not the host's here: the host's sockets \
+                         and its X11 cookie can refuse it, as a Git URL's Workspace in a volume \
+                         under a rootless engine has"
+                            .into(),
+                    ));
+                }
             }
             for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
                 progress(Phase::NotApplied(line));
@@ -1059,6 +1298,12 @@ pub async fn remove<B: Backend>(
 ) -> Result<Workspace, CoreError> {
     let workspace = find(backend, name).await?;
     backend.remove(&workspace.container).await?;
+    // The X11 cookie of a display goes with it (SEC-host-display-for-workspace §3).
+    let env = |n: &str| std::env::var(n).ok();
+    let _ = std::fs::remove_file(crate::display::cookie_file(
+        &crate::display::state_dir(&env),
+        name,
+    ));
     match std::fs::read_to_string(file) {
         Ok(current) if current.trim() == name => {
             std::fs::remove_file(file).map_err(CoreError::Io)?;
@@ -1553,6 +1798,174 @@ mod tests {
                 .await
                 .is_empty()
         );
+    }
+
+    // Verifies: SEC-host-display-for-workspace
+    #[test]
+    fn the_display_is_asked_by_flag_or_a_local_definition_and_given_with_its_label() {
+        let source = folder(
+            "display",
+            "alpha",
+            r#"{ "image": "debian", "customizations": { "brood": { "display": true } } }"#,
+        );
+        let mut planned = plan(&source, &no_env).unwrap();
+        assert!(wants_display(&planned));
+        planned.from_url = true;
+        assert!(
+            !wants_display(&planned),
+            "a Git URL's Definition asks for nothing"
+        );
+        planned.display = true;
+        assert!(wants_display(&planned));
+
+        let display = crate::display::Display {
+            mounts: vec![crate::Mount {
+                kind: crate::MountKind::Bind,
+                source: Some("/run/user/1000/wayland-0".into()),
+                target: crate::display::WAYLAND_TARGET.into(),
+                read_only: false,
+                subpath: None,
+                tmpfs: Default::default(),
+            }],
+            env: vec![format!(
+                "WAYLAND_DISPLAY={}",
+                crate::display::WAYLAND_TARGET
+            )],
+            devices: vec!["/dev/dri/renderD128".into()],
+            groups: vec![105],
+            notes: Vec::new(),
+        };
+        let mut given = spec(&planned);
+        give_display(&mut given, &display, false);
+        assert_eq!(given.labels[crate::display::DISPLAY_LABEL], "1");
+        assert!(given.mounts.contains(&display.mounts[0]));
+        assert!(given.env.contains(&display.env[0]));
+        assert_eq!(
+            (given.devices.clone(), given.group_add.clone()),
+            (display.devices.clone(), vec!["105".to_string()])
+        );
+        let mut rootless = spec(&planned);
+        give_display(&mut rootless, &display, true);
+        assert_eq!(rootless.group_add, ["keep-groups"]);
+    }
+
+    fn a_display(_: &str) -> Result<crate::display::Display, CoreError> {
+        Ok(crate::display::Display {
+            mounts: Vec::new(),
+            env: vec!["DISPLAY=:0".into()],
+            devices: vec!["/dev/dri/renderD128".into()],
+            groups: vec![105],
+            notes: vec!["a note of the display".into()],
+        })
+    }
+
+    fn no_display(_: &str) -> Result<crate::display::Display, CoreError> {
+        Err(refuse(
+            "the host has neither a Wayland socket nor a local X11 display to give".into(),
+        ))
+    }
+
+    // Verifies: SEC-host-display-for-workspace
+    #[tokio::test]
+    async fn a_new_container_asked_for_the_display_is_created_with_it_and_a_definitions_ask_never_fails()
+     {
+        let source = folder("display-create", "alpha", IMAGE);
+        let mut planned = plan(&source, &no_env).unwrap();
+        planned.display = true;
+        planned.display_reader = DisplayReader(a_display);
+        let backend = FakeBackend::default();
+        up_with(&backend, planned, &|_| {}).await.unwrap();
+        let created = backend.created.lock().unwrap()[0].clone();
+        assert_eq!(created.labels[crate::display::DISPLAY_LABEL], "1");
+        assert!(created.env.contains(&"DISPLAY=:0".to_string()));
+        assert_eq!(created.devices, ["/dev/dri/renderD128"]);
+        assert_eq!(created.group_add, ["105"]);
+
+        // A definition's ask on a host without a display is named, and the Workspace starts.
+        let asking = folder(
+            "display-headless",
+            "beta",
+            r#"{ "image": "debian", "customizations": { "brood": { "display": true } } }"#,
+        );
+        let mut planned = plan(&asking, &no_env).unwrap();
+        planned.display_reader = DisplayReader(no_display);
+        let backend = FakeBackend::default();
+        let notes = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            if let Phase::NotApplied(text) = p {
+                notes.lock().unwrap().push(text);
+            }
+        };
+        let up = up_with(&backend, planned.clone(), &progress).await.unwrap();
+        assert_eq!(up.outcome, Outcome::Created);
+        assert!(
+            notes
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|n| n.contains("cannot give")),
+            "{:?}",
+            notes.lock().unwrap()
+        );
+        // The user's own ask on such a host refuses the start.
+        planned.display = true;
+        let error = up_with(&FakeBackend::default(), planned, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("neither"), "{error}");
+    }
+
+    // Verifies: SEC-host-display-for-workspace
+    #[tokio::test]
+    async fn a_container_without_the_display_is_started_as_it_is_and_the_way_to_it_is_named() {
+        let source = folder("display-hint", "alpha", IMAGE);
+        let mut planned = plan(&source, &no_env).unwrap();
+        planned.display = true;
+        let backend = FakeBackend::default();
+        backend
+            .containers
+            .lock()
+            .unwrap()
+            .push(crate::ContainerSummary {
+                id: "c1".into(),
+                labels: HashMap::from([
+                    (NAME_LABEL.to_string(), "alpha".to_string()),
+                    (SOURCE_LABEL.to_string(), planned.source.clone()),
+                ]),
+                state: "exited".into(),
+            });
+        let notes = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            if let Phase::NotApplied(text) = p {
+                notes.lock().unwrap().push(text);
+            }
+        };
+        let up = up_with(&backend, planned, &progress).await.unwrap();
+        assert_eq!(up.outcome, Outcome::Started);
+        let notes = notes.lock().unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("brood rm alpha") && n.contains("--display")),
+            "{notes:?}"
+        );
+    }
+
+    // Verifies: SEC-host-ports-reachable-from-workspace
+    #[test]
+    fn a_local_folders_host_ports_are_recorded_and_a_git_urls_only_where_allowed() {
+        let source = folder(
+            "host-ports",
+            "alpha",
+            r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#,
+        );
+        let mut planned = plan(&source, &no_env).unwrap();
+        assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
+        assert_eq!(host_ports_of(&spec(&planned).labels), [9222]);
+        planned.from_url = true;
+        assert!(!spec(&planned).labels.contains_key(HOST_PORTS_LABEL));
+        planned.allow_host_ports = true;
+        assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
     }
 
     #[test]

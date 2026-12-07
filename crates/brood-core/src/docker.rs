@@ -196,6 +196,18 @@ impl Backend for DockerBackend {
                 nano_cpus: spec.run_args.nano_cpus,
                 tmpfs: Some(spec.run_args.tmpfs.into_iter().collect())
                     .filter(|t: &std::collections::HashMap<String, String>| !t.is_empty()),
+                devices: Some(
+                    spec.devices
+                        .iter()
+                        .map(|path| bollard::models::DeviceMapping {
+                            path_on_host: Some(path.clone()),
+                            path_in_container: Some(path.clone()),
+                            cgroup_permissions: Some("rwm".into()),
+                        })
+                        .collect::<Vec<_>>(),
+                )
+                .filter(|d| !d.is_empty()),
+                group_add: Some(spec.group_add).filter(|g| !g.is_empty()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -257,6 +269,7 @@ impl Backend for DockerBackend {
             forward_ports,
             ports_attributes,
             host_network,
+            labels: labels.into_iter().collect(),
         })
     }
 

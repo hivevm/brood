@@ -3,18 +3,20 @@
 
 mod build;
 pub mod claude;
+pub mod display;
 mod docker;
 #[cfg(test)]
 mod fake;
 pub mod features;
 pub mod git;
 pub mod ids;
+pub mod opener;
 mod place;
 mod socket;
 pub mod workspace;
 
 pub use brood_devcontainer::{
-    Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol, PortsAttributes,
+    Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol, PortsAttributes, vscode,
 };
 pub use docker::DockerBackend;
 pub use place::{BROOD_VERSION, open_tunnel, restart_server, server_dir, target_for};
@@ -235,6 +237,9 @@ pub struct ContainerInfo {
     /// Whether it shares the host's network, where its ports are the host's already and none is
     /// forwarded as found.
     pub host_network: bool,
+    /// Its labels, as the engine names them: Brood's own records of what the holder of its
+    /// forwards reads, such as `appPort` (API-host-browser-opened-for-ports §3).
+    pub labels: std::collections::HashMap<String, String>,
 }
 
 /// An image's id and the configuration a container of it starts with.
@@ -290,6 +295,11 @@ pub struct ContainerSpec {
     /// The extra hosts, the host's network, the limit of processes, and the hostname
     /// (API-run-args-from-named-list).
     pub run_args: brood_devcontainer::RunArgs,
+    /// Host paths of devices the container is given, such as the GPU for the host's display
+    /// (SEC-host-display-for-workspace §4).
+    pub devices: Vec<String>,
+    /// Groups the container's user joins, by number, or `keep-groups` under rootless Podman.
+    pub group_add: Vec<String>,
 }
 
 /// A tar archive as the engine sends it.

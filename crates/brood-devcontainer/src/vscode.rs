@@ -1,0 +1,713 @@
+//! The subset of VS Code's `.vscode/tasks.json` and `.vscode/launch.json` that Brood runs
+//! (API-vscode-tasks-and-launch-run §1, §2, §4, §5, §6). It reads the files and substitutes their
+//! variables; `brood-api` runs what they describe.
+
+use serde_json::{Map, Value};
+
+/// Where the files lie in a Workspace's folder.
+pub const TASKS_FILE: &str = ".vscode/tasks.json";
+pub const LAUNCH_FILE: &str = ".vscode/launch.json";
+
+/// A task of `tasks.json`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Task {
+    pub label: String,
+    pub kind: TaskKind,
+    pub cwd: Option<String>,
+    pub env: Vec<(String, String)>,
+    pub depends_on: Vec<String>,
+    /// `dependsOrder` is `sequence`: the dependencies run one after another.
+    pub in_sequence: bool,
+    /// `isBackground`: it runs on, and is ready once `ends_pattern` matches a line.
+    pub background: bool,
+    /// The problem matcher's `background.endsPattern`.
+    pub ends_pattern: Option<String>,
+}
+
+/// What a task runs (§2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskKind {
+    /// A command line in the login shell, with its arguments quoted.
+    Shell { command: String, args: Vec<String> },
+    /// A program with its arguments.
+    Process { command: String, args: Vec<String> },
+    /// `cargo <command> <args>`.
+    Cargo { command: String, args: Vec<String> },
+    /// `npm run <script>`.
+    Npm { script: String },
+    /// Nothing of its own: a task that only gathers what it depends on.
+    Nothing,
+    /// A type a VS Code extension runs, such as `gradle`, which Brood names and does not run.
+    Extension(String),
+}
+
+/// A configuration of `launch.json` (§4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launch {
+    pub name: String,
+    /// Its `type`, as written.
+    pub kind_name: String,
+    pub kind: LaunchKind,
+    pub args: Vec<String>,
+    pub cwd: Option<String>,
+    pub env: Vec<(String, String)>,
+    pub pre_launch_task: Option<String>,
+    pub server_ready: Option<ServerReady>,
+}
+
+/// What a configuration runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchKind {
+    /// `lldb` with `cargo`: the build's arguments, and the filter of the executable it reports.
+    Cargo {
+        args: Vec<String>,
+        name: Option<String>,
+        kind: Option<String>,
+    },
+    /// A program, as `lldb` with `program` names it.
+    Program(String),
+    /// A command line, as `node-terminal` runs it.
+    Command(String),
+    /// A URL for the host's browser, as `chrome` and `msedge` open it.
+    Url(String),
+    /// A type Brood does not run: only its `preLaunchTask` runs.
+    NotRun,
+}
+
+/// `serverReadyAction` (§5).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerReady {
+    pub pattern: String,
+    pub uri_format: String,
+    /// `openExternally` or `debugWithChrome` open the URL; `false` for `startDebugging`.
+    pub opens: bool,
+    pub action: String,
+}
+
+/// A `compounds` entry: configurations launched together.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Compound {
+    pub name: String,
+    pub configurations: Vec<String>,
+}
+
+/// An entry of `inputs`, which `${input:id}` asks of the user (§6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Input {
+    pub id: String,
+    pub description: String,
+    pub default: Option<String>,
+    /// The choices of a `pickString`; empty for a `promptString`.
+    pub options: Vec<String>,
+    pub password: bool,
+}
+
+/// What the two files hold.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Runnables {
+    pub tasks: Vec<Task>,
+    pub launches: Vec<Launch>,
+    pub compounds: Vec<Compound>,
+    pub inputs: Vec<Input>,
+}
+
+fn parse(file: &str, text: &str) -> Result<Map<String, Value>, String> {
+    let value: Value = serde_json::from_str(&crate::jsonc::strip(text))
+        .map_err(|e| format!("{file} is no JSON: {e}"))?;
+    match value {
+        Value::Object(object) => Ok(object),
+        _ => Err(format!("{file} is no object")),
+    }
+}
+
+/// `entry` with the keys of its `linux` block over its own, as VS Code reads it on Linux.
+fn on_linux(entry: &Map<String, Value>) -> Map<String, Value> {
+    let mut merged = entry.clone();
+    if let Some(Value::Object(linux)) = entry.get("linux") {
+        for (k, v) in linux {
+            merged.insert(k.clone(), v.clone());
+        }
+    }
+    merged
+}
+
+fn strings(value: Option<&Value>, what: &str) -> Result<Vec<String>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(s)) => Ok(vec![s.clone()]),
+        Some(Value::Array(list)) => list
+            .iter()
+            .map(|v| match v {
+                Value::String(s) => Ok(s.clone()),
+                // VS Code quotes an argument given as `{ value, quoting }`; Brood takes its value.
+                Value::Object(o) => o
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .map(String::from)
+                    .ok_or_else(|| format!("{what} holds {v}, which is no string")),
+                other => Err(format!("{what} holds {other}, which is no string")),
+            })
+            .collect(),
+        Some(other) => Err(format!("{what} {other} is neither a string nor a list")),
+    }
+}
+
+fn text(object: &Map<String, Value>, key: &str, what: &str) -> Result<Option<String>, String> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Ok(Some(s.clone())),
+        Some(other) => Err(format!("{what}: {key} {other} is no string")),
+    }
+}
+
+fn env(object: &Map<String, Value>, what: &str) -> Result<Vec<(String, String)>, String> {
+    match object.get("env") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Object(map)) => map
+            .iter()
+            .map(|(k, v)| match v {
+                Value::String(s) => Ok((k.clone(), s.clone())),
+                other => Err(format!("{what}: env {k} {other} is no string")),
+            })
+            .collect(),
+        Some(other) => Err(format!("{what}: env {other} is no object")),
+    }
+}
+
+fn inputs(object: &Map<String, Value>, file: &str) -> Result<Vec<Input>, String> {
+    let Some(list) = object.get("inputs").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut read = Vec::new();
+    for entry in list {
+        let entry = entry
+            .as_object()
+            .ok_or_else(|| format!("{file}: an input is no object"))?;
+        let id =
+            text(entry, "id", "an input")?.ok_or_else(|| format!("{file}: an input has no id"))?;
+        let what = format!("{file}: input {id}");
+        let kind = text(entry, "type", &what)?.unwrap_or_default();
+        let options = match kind.as_str() {
+            "promptString" => Vec::new(),
+            "pickString" => {
+                let list = entry
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| format!("{what}: pickString has no options"))?;
+                list.iter()
+                    .map(|o| {
+                        o.as_str()
+                            .map(String::from)
+                            .or_else(|| o.get("value").and_then(Value::as_str).map(String::from))
+                            .ok_or_else(|| format!("{what}: an option {o} is no string"))
+                    })
+                    .collect::<Result<_, _>>()?
+            }
+            other => {
+                return Err(format!(
+                    "{what} is of type '{other}'; brood asks promptString and pickString"
+                ));
+            }
+        };
+        read.push(Input {
+            id,
+            description: text(entry, "description", &what)?.unwrap_or_default(),
+            default: text(entry, "default", &what)?,
+            options,
+            password: entry.get("password").and_then(Value::as_bool) == Some(true),
+        });
+    }
+    Ok(read)
+}
+
+/// Reads `tasks.json`, where its text is given.
+pub fn read_tasks(content: &str) -> Result<(Vec<Task>, Vec<Input>), String> {
+    let file = TASKS_FILE;
+    let object = parse(file, content)?;
+    let mut tasks = Vec::new();
+    for entry in object
+        .get("tasks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let entry = &on_linux(
+            entry
+                .as_object()
+                .ok_or_else(|| format!("{file}: a task is no object"))?,
+        );
+        let kind_name = text(entry, "type", "a task")?.unwrap_or_else(|| "process".into());
+        let label = text(entry, "label", "a task")?;
+        let what = format!(
+            "{file}: task {}",
+            label.clone().unwrap_or_else(|| kind_name.clone())
+        );
+        let command = text(entry, "command", &what)?;
+        let args = strings(entry.get("args"), &format!("{what}: args"))?;
+        let gathers = command.is_none() && entry.get("dependsOn").is_some();
+        let (kind, default_label) = match kind_name.as_str() {
+            // A task that names what it depends on and no command of its own.
+            _ if gathers => (TaskKind::Nothing, None),
+            "shell" | "process" => {
+                let command = command.ok_or_else(|| format!("{what} has no command"))?;
+                let kind = if kind_name == "shell" {
+                    TaskKind::Shell { command, args }
+                } else {
+                    TaskKind::Process { command, args }
+                };
+                (kind, None)
+            }
+            "cargo" => {
+                let command = command.ok_or_else(|| format!("{what} has no command"))?;
+                let label = format!("cargo: {command}");
+                (TaskKind::Cargo { command, args }, Some(label))
+            }
+            "npm" => {
+                let script =
+                    text(entry, "script", &what)?.ok_or_else(|| format!("{what} has no script"))?;
+                let label = format!("npm: {script}");
+                (TaskKind::Npm { script }, Some(label))
+            }
+            // A task of another extension's type is listed, and named where it would run.
+            other => (TaskKind::Extension(other.to_string()), None),
+        };
+        let Some(label) = label.or(default_label) else {
+            return Err(format!("{what} has no label"));
+        };
+        let options = entry.get("options").and_then(Value::as_object);
+        let (cwd, task_env) = match options {
+            Some(options) => (text(options, "cwd", &what)?, env(options, &what)?),
+            None => (None, Vec::new()),
+        };
+        let depends_on = strings(entry.get("dependsOn"), &format!("{what}: dependsOn"))?;
+        // The `endsPattern` of the problem matcher, or of the first of a list that has one; a
+        // matcher named by a string, such as `$tsc-watch`, gives none.
+        let matchers: Vec<&Value> = match entry.get("problemMatcher") {
+            Some(Value::Array(list)) => list.iter().collect(),
+            Some(one) => vec![one],
+            None => Vec::new(),
+        };
+        let ends_pattern = matchers
+            .iter()
+            .filter_map(|m| m.get("background")?.get("endsPattern"))
+            .find_map(|p| {
+                p.as_str()
+                    .or_else(|| p.get("regexp").and_then(Value::as_str))
+            })
+            .map(String::from);
+        tasks.push(Task {
+            label,
+            kind,
+            cwd,
+            env: task_env,
+            depends_on,
+            in_sequence: text(entry, "dependsOrder", &what)?.as_deref() == Some("sequence"),
+            background: entry.get("isBackground").and_then(Value::as_bool) == Some(true),
+            ends_pattern,
+        });
+    }
+    Ok((tasks, inputs(&object, file)?))
+}
+
+/// The task `label` names: one of `tasks`, or the `cargo` or `npm` task that the label's form
+/// stands for where none is named so (§2).
+pub fn find_task(tasks: &[Task], label: &str) -> Option<Task> {
+    if let Some(task) = tasks.iter().find(|t| t.label == label) {
+        return Some(task.clone());
+    }
+    let task = |kind| Task {
+        label: label.to_string(),
+        kind,
+        cwd: None,
+        env: Vec::new(),
+        depends_on: Vec::new(),
+        in_sequence: false,
+        background: false,
+        ends_pattern: None,
+    };
+    if let Some(rest) = label.strip_prefix("cargo: ") {
+        let mut words = rest.split_whitespace().map(String::from);
+        let command = words.next()?;
+        return Some(task(TaskKind::Cargo {
+            command,
+            args: words.collect(),
+        }));
+    }
+    label.strip_prefix("npm: ").map(|script| {
+        task(TaskKind::Npm {
+            script: script.trim().to_string(),
+        })
+    })
+}
+
+/// Reads `launch.json`, where its text is given.
+/// What `launch.json` holds: its configurations, its compounds, and its inputs.
+pub type LaunchFile = (Vec<Launch>, Vec<Compound>, Vec<Input>);
+
+pub fn read_launch(content: &str) -> Result<LaunchFile, String> {
+    let file = LAUNCH_FILE;
+    let object = parse(file, content)?;
+    let mut launches = Vec::new();
+    for entry in object
+        .get("configurations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let entry = &on_linux(
+            entry
+                .as_object()
+                .ok_or_else(|| format!("{file}: a configuration is no object"))?,
+        );
+        let name = text(entry, "name", "a configuration")?
+            .ok_or_else(|| format!("{file}: a configuration has no name"))?;
+        let what = format!("{file}: configuration {name}");
+        let kind_name = text(entry, "type", &what)?.unwrap_or_default();
+        let request = text(entry, "request", &what)?.unwrap_or_else(|| "launch".into());
+        let kind = match kind_name.as_str() {
+            "lldb" if request == "launch" => {
+                match (entry.get("cargo"), text(entry, "program", &what)?) {
+                    (Some(cargo), _) => {
+                        let args = strings(cargo.get("args"), &format!("{what}: cargo.args"))?;
+                        let filter = cargo.get("filter").and_then(Value::as_object);
+                        let field = |key: &str| {
+                            filter
+                                .and_then(|f| f.get(key))
+                                .and_then(Value::as_str)
+                                .map(String::from)
+                        };
+                        LaunchKind::Cargo {
+                            args,
+                            name: field("name"),
+                            kind: field("kind"),
+                        }
+                    }
+                    (None, Some(program)) => LaunchKind::Program(program),
+                    (None, None) => return Err(format!("{what} names neither cargo nor program")),
+                }
+            }
+            "node-terminal" => LaunchKind::Command(
+                text(entry, "command", &what)?.ok_or_else(|| format!("{what} has no command"))?,
+            ),
+            "chrome" | "msedge" | "pwa-chrome" | "pwa-msedge" if request == "launch" => {
+                LaunchKind::Url(
+                    text(entry, "url", &what)?.ok_or_else(|| format!("{what} has no url"))?,
+                )
+            }
+            _ => LaunchKind::NotRun,
+        };
+        let server_ready = match entry.get("serverReadyAction").and_then(Value::as_object) {
+            None => None,
+            Some(ready) => {
+                let action =
+                    text(ready, "action", &what)?.unwrap_or_else(|| "openExternally".into());
+                Some(ServerReady {
+                    pattern: text(ready, "pattern", &what)?
+                        .unwrap_or_else(|| "listening on.* (https?://\\S+|[0-9]+)".into()),
+                    uri_format: text(ready, "uriFormat", &what)?
+                        .unwrap_or_else(|| "http://localhost:%s".into()),
+                    opens: matches!(action.as_str(), "openExternally" | "debugWithChrome"),
+                    action,
+                })
+            }
+        };
+        launches.push(Launch {
+            name,
+            kind_name,
+            kind,
+            args: strings(entry.get("args"), &format!("{what}: args"))?,
+            cwd: text(entry, "cwd", &what)?,
+            env: env(entry, &what)?,
+            pre_launch_task: text(entry, "preLaunchTask", &what)?,
+            server_ready,
+        });
+    }
+    let mut compounds = Vec::new();
+    for entry in object
+        .get("compounds")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let entry = entry
+            .as_object()
+            .ok_or_else(|| format!("{file}: a compound is no object"))?;
+        let name = text(entry, "name", "a compound")?
+            .ok_or_else(|| format!("{file}: a compound has no name"))?;
+        let configurations = strings(
+            entry.get("configurations"),
+            &format!("{file}: compound {name}"),
+        )?;
+        compounds.push(Compound {
+            name,
+            configurations,
+        });
+    }
+    Ok((launches, compounds, inputs(&object, file)?))
+}
+
+/// What `${...}` reads: the Workspace's folder, its environment, and the inputs, asked of the
+/// user as each is needed (§6).
+pub struct Variables<'a> {
+    pub folder: &'a str,
+    pub env: &'a dyn Fn(&str) -> Option<String>,
+    pub input: &'a mut dyn FnMut(&str) -> Result<String, String>,
+}
+
+/// `text` with each variable substituted; an unknown variable is refused by name.
+pub fn substitute(text: &str, vars: &mut Variables<'_>) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        let end = after
+            .find('}')
+            .ok_or_else(|| format!("'{text}' holds an unclosed variable"))?;
+        let name = &after[..end];
+        let value = if name == "workspaceFolder" || name == "workspaceRoot" {
+            vars.folder.to_string()
+        } else if name == "workspaceFolderBasename" {
+            vars.folder
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_string()
+        } else if name == "pathSeparator" || name == "/" {
+            "/".to_string()
+        } else if let Some(variable) = name.strip_prefix("env:") {
+            (vars.env)(variable).unwrap_or_default()
+        } else if let Some(id) = name.strip_prefix("input:") {
+            (vars.input)(id)?
+        } else {
+            return Err(format!(
+                "the variable ${{{name}}} is not interpreted by brood; it reads workspaceFolder, \
+                 workspaceFolderBasename, env, input, and pathSeparator"
+            ));
+        };
+        out.push_str(&value);
+        rest = &after[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Each `${input:id}` that `texts` hold, in order and once each.
+pub fn inputs_in<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for text in texts {
+        let mut rest = text;
+        while let Some(start) = rest.find("${input:") {
+            let after = &rest[start + 8..];
+            let Some(end) = after.find('}') else { break };
+            let id = after[..end].to_string();
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+            rest = &after[end + 1..];
+        }
+    }
+    ids
+}
+
+/// A command line of `command` and `args` as VS Code writes it for bash: an argument with a space
+/// that is not quoted already is quoted in single quotes; any other goes as it is, so that the
+/// shell expands it (§2, Latitude).
+pub fn shell_line(command: &str, args: &[String]) -> String {
+    let mut line = command.to_string();
+    for arg in args {
+        line.push(' ');
+        let quoted = arg.len() >= 2
+            && ((arg.starts_with('\'') && arg.ends_with('\''))
+                || (arg.starts_with('"') && arg.ends_with('"')));
+        if arg.is_empty() {
+            line.push_str("''");
+        } else if arg.chars().any(char::is_whitespace) && !quoted {
+            line.push('\'');
+            line.push_str(&arg.replace('\'', "'\\''"));
+            line.push('\'');
+        } else {
+            line.push_str(arg);
+        }
+    }
+    line
+}
+
+/// The variables of `text` that Brood does not interpret, each by its name (§6).
+pub fn unknown_variables(text: &str) -> Vec<String> {
+    let mut unknown = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find('}') else { break };
+        let name = &after[..end];
+        let known = matches!(
+            name,
+            "workspaceFolder" | "workspaceRoot" | "workspaceFolderBasename" | "pathSeparator" | "/"
+        ) || name.starts_with("env:")
+            || name.starts_with("input:");
+        if !known && !unknown.iter().any(|u| u == name) {
+            unknown.push(name.to_string());
+        }
+        rest = &after[end + 1..];
+    }
+    unknown
+}
+
+#[cfg(test)]
+mod tests {
+    //! Verifies: API-vscode-tasks-and-launch-run
+    use super::*;
+
+    const TASKS: &str = r#"{
+      // As tauri-container writes it.
+      "version": "2.0.0",
+      "tasks": [
+        { "label": "ui:dev", "type": "shell", "isBackground": true,
+          "problemMatcher": { "background": { "beginsPattern": "^x", "endsPattern": "ready in \\d+\\s*ms" } },
+          "command": "bun", "args": ["run", "--cwd", "src-web", "dev"] },
+        { "label": "web", "type": "shell", "command": "bun run dev",
+          "options": { "cwd": "${workspaceFolder}/web", "env": { "A": "1" } } },
+        { "label": "all", "dependsOn": ["ui:dev", "web"], "dependsOrder": "sequence", "type": "shell", "command": "true" },
+        { "type": "cargo", "command": "build", "args": ["--release"] },
+        { "type": "gradle", "label": "other" },
+      ],
+      "inputs": [
+        { "id": "who", "type": "promptString", "description": "Who?", "default": "me" },
+        { "id": "mode", "type": "pickString", "options": ["a", { "value": "b", "label": "B" }] }
+      ]
+    }"#;
+
+    #[test]
+    fn tasks_are_read_with_their_dependencies_background_and_inputs() {
+        let (tasks, inputs) = read_tasks(TASKS).unwrap();
+        let labels: Vec<&str> = tasks.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["ui:dev", "web", "all", "cargo: build", "other"]);
+        assert!(tasks[0].background);
+        assert_eq!(
+            tasks[0].ends_pattern.as_deref(),
+            Some("ready in \\d+\\s*ms")
+        );
+        assert_eq!(tasks[1].cwd.as_deref(), Some("${workspaceFolder}/web"));
+        assert_eq!(tasks[1].env, [("A".to_string(), "1".to_string())]);
+        assert_eq!(tasks[2].depends_on, ["ui:dev", "web"]);
+        assert!(tasks[2].in_sequence);
+        assert_eq!(inputs[1].options, ["a", "b"]);
+        assert_eq!(inputs[0].default.as_deref(), Some("me"));
+        // A label of the form `cargo: …` or `npm: …` stands for its task where none is named so.
+        assert_eq!(
+            find_task(&tasks, "cargo: check").unwrap().kind,
+            TaskKind::Cargo {
+                command: "check".into(),
+                args: Vec::new()
+            }
+        );
+        assert_eq!(
+            find_task(&tasks, "npm: dev").unwrap().kind,
+            TaskKind::Npm {
+                script: "dev".into()
+            }
+        );
+        assert!(find_task(&tasks, "nothing").is_none());
+        assert_eq!(
+            find_task(&tasks, "other").unwrap().kind,
+            TaskKind::Extension("gradle".into())
+        );
+        let error = read_tasks(r#"{ "tasks": [ { "type": "shell" } ] }"#).unwrap_err();
+        assert!(error.contains("has no command"), "{error}");
+    }
+
+    #[test]
+    fn launch_configurations_are_read_by_their_type_with_server_ready() {
+        let (launches, compounds, _) = read_launch(
+            r#"{ "configurations": [
+              { "name": "Tauri", "type": "lldb", "request": "launch",
+                "cargo": { "args": ["build", "--manifest-path=src-tauri/Cargo.toml"], "filter": { "name": "app", "kind": "bin" } },
+                "preLaunchTask": "ui:dev", "env": { "RUST_LOG": "debug" } },
+              { "name": "CLI", "type": "lldb", "request": "launch", "program": "${workspaceFolder}/target/debug/x", "args": ["-v"] },
+              { "name": "Example", "type": "node-terminal", "request": "launch", "command": "bun run example",
+                "serverReadyAction": { "pattern": "localhost:([0-9]+)", "uriFormat": "http://localhost:%s", "action": "openExternally" } },
+              { "name": "Web", "type": "chrome", "request": "launch", "url": "http://localhost:5173" },
+              { "name": "Java", "type": "java", "request": "launch", "mainClass": "X", "preLaunchTask": "build" }
+            ], "compounds": [ { "name": "Both", "configurations": ["CLI", "Web"] } ] }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            launches[0].kind,
+            LaunchKind::Cargo {
+                args: vec![
+                    "build".into(),
+                    "--manifest-path=src-tauri/Cargo.toml".into()
+                ],
+                name: Some("app".into()),
+                kind: Some("bin".into())
+            }
+        );
+        assert_eq!(launches[0].pre_launch_task.as_deref(), Some("ui:dev"));
+        assert_eq!(
+            launches[1].kind,
+            LaunchKind::Program("${workspaceFolder}/target/debug/x".into())
+        );
+        assert_eq!(
+            launches[2].kind,
+            LaunchKind::Command("bun run example".into())
+        );
+        let ready = launches[2].server_ready.clone().unwrap();
+        assert!(ready.opens);
+        assert_eq!(ready.pattern, "localhost:([0-9]+)");
+        assert_eq!(
+            launches[3].kind,
+            LaunchKind::Url("http://localhost:5173".into())
+        );
+        assert_eq!(launches[4].kind, LaunchKind::NotRun);
+        assert_eq!(compounds[0].configurations, ["CLI", "Web"]);
+    }
+
+    #[test]
+    fn variables_are_substituted_and_an_unknown_one_is_refused_by_name() {
+        let env = |name: &str| (name == "HOME").then(|| "/home/vscode".to_string());
+        let mut asked = Vec::new();
+        let mut input = |id: &str| {
+            asked.push(id.to_string());
+            Ok(format!("<{id}>"))
+        };
+        let mut vars = Variables {
+            folder: "/workspaces/app",
+            env: &env,
+            input: &mut input,
+        };
+        assert_eq!(
+            substitute(
+                "${workspaceFolder}/x ${workspaceFolderBasename} ${env:HOME} ${input:who}${pathSeparator}",
+                &mut vars
+            )
+            .unwrap(),
+            "/workspaces/app/x app /home/vscode <who>/"
+        );
+        let error = substitute("${file}", &mut vars).unwrap_err();
+        assert!(error.contains("${file}"), "{error}");
+        assert_eq!(asked, ["who"]);
+        assert_eq!(
+            inputs_in(["a ${input:x} ${input:y}", "${input:x}"]),
+            ["x", "y"]
+        );
+    }
+
+    #[test]
+    fn a_shell_line_quotes_what_bash_would_read() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            shell_line("bun", &args(&["run", "--cwd", "src web", "it's x"])),
+            "bun run --cwd 'src web' 'it'\\''s x'"
+        );
+        // As VS Code: what the shell expands stays bare, and a quoted argument stays as it is.
+        assert_eq!(
+            shell_line("ls", &args(&["$HOME/x", "*.ts", "'a b'"])),
+            "ls $HOME/x *.ts 'a b'"
+        );
+        assert_eq!(
+            unknown_variables("${env:A} ${file} ${workspaceFolder} ${command:x}"),
+            ["file", "command:x"]
+        );
+    }
+}

@@ -77,7 +77,11 @@ fn listening(dir: &Path, clients: Option<&std::ops::RangeInclusive<u16>>) -> BTr
 
 /// Streams each port that starts or stops listening in the tables under `dir`, read every
 /// `every`, until the client drops the call. The first round names every port that listens.
-pub(crate) fn watch(dir: impl Into<PathBuf>, every: Duration) -> WatchPortsStream {
+pub(crate) fn watch(
+    dir: impl Into<PathBuf>,
+    every: Duration,
+    own: Option<std::sync::Arc<crate::forward::Pending>>,
+) -> WatchPortsStream {
     let dir = dir.into();
     let clients = std::fs::read_to_string(EPHEMERAL)
         .ok()
@@ -91,11 +95,18 @@ pub(crate) fn watch(dir: impl Into<PathBuf>, every: Duration) -> WatchPortsStrea
             tick.tick().await;
             let read = dir.clone();
             let range = clients.clone();
-            let Ok(now) =
+            let Ok(mut now) =
                 tokio::task::spawn_blocking(move || listening(&read, range.as_ref())).await
             else {
                 return;
             };
+            // The server's own listeners of `Listen` are no port of the Workspace
+            // (SEC-host-ports-reachable-from-workspace §1).
+            if let Some(own) = &own {
+                now.retain(|(transport, port)| {
+                    *transport != Transport::Tcp as i32 || !own.listens(*port)
+                });
+            }
             let stopped = known.difference(&now).map(|p| (*p, false));
             let started = now.difference(&known).map(|p| (*p, true));
             let changes: Vec<_> = stopped.chain(started).collect();
@@ -138,6 +149,27 @@ mod tests {
         // A connected UDP socket is a client's, not a server's.
         assert_eq!(ports(UDP, UDP_UNCONNECTED), BTreeSet::from([5353]));
         assert!(ports("", TCP_LISTEN).is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_servers_own_listener_of_listen_is_no_port_of_the_workspace() {
+        //! Verifies: SEC-host-ports-reachable-from-workspace
+        let dir = std::env::temp_dir().join(format!("brood-proc-own-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tcp"), TCP).unwrap();
+        std::fs::write(dir.join("tcp6"), TCP6).unwrap();
+        std::fs::write(dir.join("udp"), UDP).unwrap();
+        let own = std::sync::Arc::new(crate::forward::Pending::default());
+        own.listen_on(8080);
+        let mut events = watch(&dir, Duration::from_millis(10), Some(own));
+        use tokio_stream::StreamExt;
+        let mut seen = BTreeSet::new();
+        for _ in 0..2 {
+            let event = events.next().await.unwrap().unwrap();
+            seen.insert(event.port);
+        }
+        assert_eq!(seen, BTreeSet::from([3000, 5353]));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

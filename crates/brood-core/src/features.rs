@@ -404,6 +404,8 @@ fn spec(command: Vec<String>) -> ContainerSpec {
         }],
         userns: None,
         run_args: Default::default(),
+        devices: Vec::new(),
+        group_add: Vec::new(),
     }
 }
 
@@ -562,6 +564,8 @@ async fn install<B: Backend>(
             }],
             userns: None,
             run_args: Default::default(),
+            devices: Vec::new(),
+            group_add: Vec::new(),
         })
         .await?;
     let built = async {

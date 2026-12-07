@@ -259,6 +259,42 @@ A headless run detached by a lost connection keeps running in its Session; `broo
 prints what it printed meanwhile and ends with its status. A NUC project, for example, works each
 ticket in a clone and a Workspace of its own.
 
+### VS Code's tasks and launch configurations
+
+A project's `.vscode/tasks.json` and `.vscode/launch.json` run in its Workspace without VS Code,
+and without a debugger:
+
+```console
+$ brood task
+ui:dev  (background)
+ui:build
+$ brood launch
+Tauri dev  [lldb]
+Example: metric tree  [node-terminal]
+$ brood launch "Example: metric tree"
+brood: opening http://localhost:5173
+```
+
+- `brood task <label>` runs the task after those it depends on, one after another, attached as
+  `brood exec` runs a command. A `shell` task's line runs in your shell, as `SHELL` names it. A
+  task with `isBackground` runs on as a Session once a line matches its `background.endsPattern`,
+  such as Vite's `ready in … ms`; after 2 minutes without it, the run goes on. A background task
+  that runs already is reused.
+- `brood launch <name>` runs the `preLaunchTask` first. Then `lldb` with `cargo` builds and runs
+  the executable the build reports, and `lldb` with `program` runs that program. `node-terminal`
+  runs its `command`, and `chrome` opens its `url` on the host. A Java configuration, or another
+  type that needs a debugger, runs its `preLaunchTask` alone.
+- `serverReadyAction` with `openExternally` or `debugWithChrome` opens its address in the host's
+  browser at the first line its `pattern` matches; only an `http` or `https` address opens. A
+  compound starts each configuration as a Session, and `brood launch` waits for their addresses.
+- `shell`, `process`, `cargo`, and `npm` tasks run; a label `cargo: build` runs `cargo build` where
+  no task is labelled so. A task of another type, such as `gradle`, needs its extension of VS Code;
+  brood lists it and names it where it would run. `${workspaceFolder}`,
+  `${workspaceFolderBasename}`, `${env:NAME}`, and `${input:id}` are read; an input is asked on the
+  terminal. Any other variable is refused by name.
+- The web UI lists both in the tab Run, and shows what it starts in the tab Sessions
+  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)).
+
 ## 5. Git URLs and the host's logins
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
@@ -273,6 +309,8 @@ the host's access from it unless you ask
 | `initializeCommand` on the host | runs | only with `--allow-host-command` |
 | A mount of a login folder, or of one that holds it, such as `source=${localEnv:HOME}` | allowed | refused without `--share-logins` |
 | `${localEnv:GH_TOKEN}` and other login variables | read | refused without `--share-logins` |
+| Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
+| The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
 | A mount of the engine's socket | refused | refused |
 
@@ -317,16 +355,18 @@ definition with any other property by name, before it calls the engine
 | `onCreateCommand`, `postCreateCommand` | run once in a new container, as the Workspace's user |
 | `postStartCommand` | runs at each start |
 | `forwardPorts`, `portsAttributes`, `otherPortsAttributes` | ports forwarded to the host, see [chapter 7](#7-forwarded-ports) |
+| `appPort` | forwarded as `forwardPorts`; `"8080:80"` serves port 80 at the host's 8080 |
 | `runArgs` | eight flags of `docker run`, see below |
 | `hostRequirements` | `cpus` and `memory` checked against the engine; `storage` and `gpu` named as not acted on |
 | `shutdownAction` | accepted, named as not acted on |
-| `$schema`, `customizations` | ignored, as settings for other tools |
+| `customizations` | `brood` read: `hostPorts`, see [chapter 7](#7-forwarded-ports), and `display`, see below; the other tools' ignored |
+| `$schema` | ignored |
 
 Variables: `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`,
 `${containerWorkspaceFolder}`, and `${localEnv:NAME}` with an optional default after a colon.
 `${containerEnv:NAME}` stands only in `remoteEnv`
 ([API-container-env-in-remote-env](adr/API-container-env-in-remote-env.md)). Not supported yet:
-Docker Compose, `postAttachCommand`, `appPort`, and every property not in the table.
+Docker Compose, `postAttachCommand`, and every property not in the table.
 
 **`build`.** A definition with `build` in place of `image` builds from `dockerfile`. The folder
 `context`, the definition's own by default, goes to the engine, less what a `.dockerignore` at its
@@ -357,6 +397,32 @@ engine offers, its virtual machine's on macOS. Where it offers less, the phase `
 names it, and the Workspace starts all the same. `storage` and a `gpu` asked for are named as not
 acted on.
 
+**Windows on the host's display.** A Tauri application, or any other program with a window,
+shows it on the host's screen where the Workspace asks for the display: with `brood up --display`,
+the switch of the web UI's start, or in the definition:
+
+```json
+"customizations": { "brood": { "display": true } }
+```
+
+Brood then gives the new container the host's Wayland socket, and its X11 sockets with a cookie
+from `xauth`. It gives `/dev/dri` with its groups too, where the host has a GPU; otherwise WebKit
+renders in software. `bun tauri dev` in the Workspace then opens its window on your desktop.
+
+- It takes effect when the container is created. A container made without it starts as it is, and
+  `brood up` names `brood rm <name>` and `brood up --display`, which create it anew.
+- The display is the one of the environment `brood up` or `brood serve` runs in. Where it has none,
+  as over SSH, `--display` refuses, and a definition's ask is named and the Workspace starts
+  without it. The X11 cookie is written again at each start, and `brood rm` removes it.
+- Under rootless Podman, a Git URL's Workspace in a volume runs as another user than yours, and
+  the display can refuse it; `brood up` names that.
+- Any process in a Workspace with X11 can read the host's screen and every key typed. Give the
+  display to the Workspaces that need it. A Git URL's definition asks for it only with
+  `--display`.
+- Only a Linux host gives its display. A socket path that changes after your next login leaves the
+  container's binds stale until it is created anew
+  ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)).
+
 **Features.** `features` names Features such as `ghcr.io/devcontainers/features/github-cli:1`
 with their options. Brood installs them and their dependencies in order into an image derived
 from `image` or the build, kept for the next Workspace of an equal definition. A
@@ -377,11 +443,34 @@ listen on, within a second or two.
 
 - A host port that is taken falls back to the next free one, unless `requireLocalPort` is set.
 - `portsAttributes` gives a port a `label` and a `protocol`. `onAutoForward: ignore` keeps it
-  closed, and `silent` serves it unannounced.
+  closed, and `silent` serves it unannounced. `openBrowser` and `openPreview` open
+  `http://localhost:<port>` in the host's browser once the port is served, once per port while
+  the container runs. The browser is the one `BROWSER` names, else `xdg-open`, or `open` on macOS
+  ([API-host-browser-opened-for-ports](adr/API-host-browser-opened-for-ports.md)).
+- `appPort` is forwarded as `forwardPorts` is. A pair `"<host>:<container>"` serves the port in
+  the container at that host port, or not at all.
 - A UDP port a process binds is served as UDP, and so is a port of `forwardPorts` whose
   `protocol` is `udp`. A UDP port in the ephemeral range, 32768 to 60999 by default, is found
   only when `forwardPorts` names it.
 - A Workspace on the host's network gets no found port forwarded; its ports are the host's.
+
+### Ports of the host
+
+A test in a Workspace can reach a service on the host, such as a browser's debugging port. Name
+the port in the definition, and the brood daemon holds it while the Workspace runs:
+
+```json
+"customizations": { "brood": { "hostPorts": [9222] } }
+```
+
+Or for one run: `brood forward --host-port 9222`, held until Ctrl-C. Either way `localhost:9222` in
+the Workspace reaches `127.0.0.1:9222` of the host, through the tunnel, under every engine. No
+`socat` and no bridge address is needed, and a server that checks its `Host` sees `localhost`.
+Only the ports named are reached, and only on the host's loopback. A Git URL's `hostPorts` hold
+only with `brood up --allow-host-ports`. A port taken in the Workspace is shown with its error
+([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)).
+
+### The daemon
 
 The forwards outlive `brood`. `brood up`, `brood forward`, and `brood serve` start a
 `brood daemon` in the background where none runs. It holds the forwards of every running
@@ -431,11 +520,11 @@ brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 ```
 
 `brood serve` serves the web UI on `127.0.0.1` with a one-time token, on a port the system picks
-unless `--port` names one. It lists every Workspace
-with its state, kept live, and starts new ones from a folder or a Git URL. For the one selected it
-opens a terminal, runs Claude Code interactively or with a prompt, shows its files read-only, and
-lists its Sessions to open again. The UI starts a Git URL without the host's logins and without
-its host command; use `brood up` with the options for those.
+unless `--port` names one. It lists every Workspace with its state and its forwarded ports, kept
+live; a port served over TCP is a link that opens it in a new tab. It starts new ones from a folder
+or a Git URL. For the one selected it opens a terminal, runs Claude Code interactively or with a
+prompt, shows its files read-only, and lists its Sessions to open again. The UI starts a Git URL
+without the host's logins and without its host command; use `brood up` with the options for those.
 
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.
@@ -539,7 +628,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 
 | Command | What it does |
 |---|---|
-| `brood up <folder or url>` | start a Workspace; `--into`, `--no-claude`, `--allow-host-command`, `--share-logins` |
+| `brood up <folder or url>` | start a Workspace; `--into`, `--no-claude`, `--allow-host-command`, `--share-logins`, `--allow-host-ports`, `--display` |
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
 | `brood rm <name>` | remove a Workspace's container; `--force` |
@@ -551,9 +640,11 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood sessions [<container>]` | list the Sessions |
 | `brood attach <id> [<container>]` | attach to a Session again; `--watch` |
 | `brood kill <id> [<container>]` | end a Session; `--signal` |
-| `brood forward [<container>]` | show a Workspace's forwards |
+| `brood forward [<container>]` | show a Workspace's forwards; `--host-port` lets it reach a host port |
 | `brood daemon` | hold the forwards in the foreground |
 | `brood daemon status` | list the forwards the daemon holds |
 | `brood daemon stop` | end the daemon and its forwards |
 | `brood serve` | serve the web UI and the local API; `--port`, `--otlp` |
 | `brood stats [<name or container>]` | what the running Workspaces use; one in full with its peaks |
+| `brood task [<label>]` | list or run a task of `.vscode/tasks.json`; `--container` |
+| `brood launch [<name>]` | list or run a configuration of `.vscode/launch.json` without a debugger; `--container` |

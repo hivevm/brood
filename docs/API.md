@@ -79,7 +79,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `source` | The local folder, or the Git URL of a clone in the volume `dc-projects`. |
 | `state` | The engine's state of its container: `running`, `exited`, `created`, `paused`, and so on. |
 | `container` | The id of its container. |
-| `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)). |
+| `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)). |
 
 Status `502` with an error says the container engine could not be reached.
 
@@ -152,6 +152,41 @@ writes no file.
 | `403` | The Workspace's user may not read it. |
 | `404` | No file lies there. |
 | `413` | The file is larger than 1 MiB. |
+
+### `GET /api/v1/workspaces/{name}/run`
+
+The tasks, launch configurations, compounds, and inputs of the Workspace's `.vscode`, each with the
+inputs it asks ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)):
+
+```json
+{ "tasks": [ { "label": "ui:dev", "background": true, "runs": true, "inputs": [] } ],
+  "launches": [ { "name": "Tauri dev", "type": "lldb", "runs": true, "inputs": [] } ],
+  "compounds": [ { "name": "Both", "configurations": ["Tauri dev", "Web"], "inputs": [] } ],
+  "inputs": [ { "id": "who", "description": "Who?", "default": "me", "options": [], "password": false } ] }
+```
+
+A task's `runs` is false for a type an extension of VS Code runs, such as `gradle`. A
+configuration's `runs` is false for a type that needs a debugger, which runs its
+`preLaunchTask` alone. A file
+Brood cannot read answers `400` with its `error`.
+
+### `POST /api/v1/workspaces/{name}/run`
+
+Runs one of `task`, `launch`, or `compound`, after what it needs first, each as a process Session
+that runs on. `inputs` answers the inputs it asks; an input left out takes its default, or the
+request is refused naming it.
+
+```json
+{ "launch": "Example: metric tree", "inputs": { "who": "you" } }
+```
+
+```json
+{ "sessions": [7], "opened": [], "notes": [], "log": "brood: running 'prep'\n…" }
+```
+
+`sessions` are the Sessions started, which the process socket opens. `opened` are the URLs opened
+on the host, and `notes` what was not run. `log` holds what ran before, and the error's answer
+holds it too.
 
 ### `GET /api/v1/usage`
 
@@ -229,7 +264,7 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "shareLogins": false }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "shareLogins": false, "display": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
@@ -242,7 +277,9 @@ Workspace's user lacks it
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `shareLogins` is
 optional and false where left out: only with it does a Git URL's new Workspace get the host's
 logins of Claude Code and `gh`
-([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)). A
+([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
+`display` is optional and false where left out: with it, a new container shows its windows on the
+host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
 relative path is refused, since the server runs in no folder the client knows. A first message
 that is no such request gets an error. The server then sends text messages:
 

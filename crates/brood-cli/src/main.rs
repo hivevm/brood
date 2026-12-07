@@ -10,6 +10,7 @@ use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir
 use clap::{Parser, Subcommand};
 
 mod daemon;
+mod run;
 mod session;
 
 #[derive(Parser)]
@@ -51,6 +52,15 @@ enum Command {
         /// folder's gets them; read its definition first.
         #[arg(long)]
         share_logins: bool,
+        /// Let a Git URL's Workspace reach the ports of this host's loopback that its
+        /// definition's customizations.brood.hostPorts names; read its definition first.
+        #[arg(long)]
+        allow_host_ports: bool,
+        /// Show the Workspace's windows on this host's display: its Wayland socket, its X11
+        /// display, and its GPU. Any process in the Workspace can then read an X11 screen and
+        /// its keys. Linux hosts only; takes effect when the container is created.
+        #[arg(long)]
+        display: bool,
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
@@ -110,6 +120,10 @@ enum Command {
         /// The Workspace's name, or its container's name or id; the current Workspace's where
         /// none is given.
         container: Option<String>,
+        /// A port of this host's 127.0.0.1 that the Workspace reaches as localhost:<PORT> while
+        /// this command runs, such as a browser's debugging port; given once or more.
+        #[arg(long = "host-port", value_name = "PORT")]
+        host_ports: Vec<u16>,
     },
     /// Run a command in the container without a terminal, as a Session that runs on when brood
     /// ends: its output on brood's own streams, brood's input on its input. brood ends with the
@@ -133,6 +147,26 @@ enum Command {
         /// More arguments for Claude Code, after `--`.
         #[arg(last = true)]
         args: Vec<String>,
+    },
+    /// Run a task of the Workspace's .vscode/tasks.json, after the tasks it depends on, attached as
+    /// brood exec runs a command; a background task runs on as a Session. Lists the tasks where
+    /// none is given.
+    Task {
+        /// The task's label.
+        label: Option<String>,
+        /// The name or id of a running container; the current Workspace's where none is given.
+        #[arg(long)]
+        container: Option<String>,
+    },
+    /// Run a configuration of the Workspace's .vscode/launch.json without a debugger, after its
+    /// preLaunchTask, and open the host's browser where its serverReadyAction asks. Lists the
+    /// configurations and compounds where none is given.
+    Launch {
+        /// The configuration's or the compound's name.
+        name: Option<String>,
+        /// The name or id of a running container; the current Workspace's where none is given.
+        #[arg(long)]
+        container: Option<String>,
     },
     /// Show what the running Workspaces use now, as the engine counts it: CPU, memory, and
     /// processes. Given a Workspace or a container, show it alone, with the peaks since it started
@@ -196,10 +230,14 @@ async fn main() -> ExitCode {
             no_claude,
             allow_host_command,
             share_logins,
+            allow_host_ports,
+            display,
         } => {
             let request = workspace::Request {
                 allow_host_command,
                 share_logins,
+                allow_host_ports,
+                display,
             };
             up(&source, into.as_deref(), !no_claude, request).await
         }
@@ -214,7 +252,10 @@ async fn main() -> ExitCode {
         } => kill(id, container.as_deref(), &signal).await,
         Command::Ping { container } => ping(container.as_deref()).await,
         Command::RestartServer { container } => restart(container.as_deref()).await,
-        Command::Forward { container } => forward(container.as_deref()).await,
+        Command::Forward {
+            container,
+            host_ports,
+        } => forward(container.as_deref(), &host_ports).await,
         Command::Daemon { action } => daemon_command(action).await,
         Command::Claude {
             container,
@@ -244,6 +285,26 @@ async fn main() -> ExitCode {
         }
         Command::Sessions { container } => sessions(container.as_deref()).await,
         Command::Stats { container } => stats(container.as_deref()).await,
+        Command::Task { label, container } => {
+            let status = match task(label.as_deref(), container.as_deref()).await {
+                Ok(status) => status,
+                Err(error) => {
+                    eprintln!("brood: {error}");
+                    1
+                }
+            };
+            std::process::exit(status);
+        }
+        Command::Launch { name, container } => {
+            let status = match launch(name.as_deref(), container.as_deref()).await {
+                Ok(status) => status,
+                Err(error) => {
+                    eprintln!("brood: {error}");
+                    1
+                }
+            };
+            std::process::exit(status);
+        }
         Command::Attach {
             id,
             watch,
@@ -314,7 +375,13 @@ async fn up(
         (_, None) => eprintln!("brood: {}", phase.key()),
     };
     let up = match checked {
-        Some(plan) => workspace::up_with(&backend, plan, &progress).await?,
+        Some(mut plan) => {
+            // A local folder takes the request as `workspace::start` gives it to a Git URL's.
+            plan.allow_host_command = request.allow_host_command;
+            plan.allow_host_ports = request.allow_host_ports;
+            plan.display = request.display;
+            workspace::up_with(&backend, plan, &progress).await?
+        }
         None => {
             let host_user = brood_core::git::host_user();
             workspace::start(&backend, source, into, &host_user, &env, request, &progress).await?
@@ -538,7 +605,7 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
 
 /// Shows the forwards the daemon holds of a Workspace, starting the daemon where none runs. It
 /// holds none itself (API-forwards-held-by-daemon §9, §10, §11).
-async fn forward(given: Option<&str>) -> Done {
+async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let backend = DockerBackend::connect()?;
     // A Workspace's name first, as `brood forward [<name>]` takes it; otherwise its container.
     let container = match given {
@@ -562,7 +629,42 @@ async fn forward(given: Option<&str>) -> Done {
     if start_daemon().await.is_none() {
         return Err("no brood daemon runs, so no port is forwarded".into());
     }
-    show_forwards(&backend, &workspace.name, &info.ports_attributes).await
+    if host_ports.is_empty() {
+        return show_forwards(&backend, &workspace.name, &info.ports_attributes).await;
+    }
+    // The host's ports the Workspace reaches are held by this command, until it ends
+    // (SEC-host-ports-reachable-from-workspace §3).
+    let (_, connection) = session::connect(Some(&workspace.container)).await?;
+    let mut reaching = tokio::task::JoinSet::new();
+    for &port in host_ports {
+        let connection = connection.clone_handle();
+        reaching.spawn(async move {
+            let opened = || {
+                println!(
+                    "the Workspace reaches this host's 127.0.0.1:{port} as localhost:{port} until \
+                     Ctrl-C"
+                )
+            };
+            let failed = move |e: String| eprintln!("brood forward: {e}");
+            brood_client::forward::reach_host(&connection, port, opened, failed)
+                .await
+                .map_err(|e| format!("host port {port}: {e}"))
+        });
+    }
+    // The first host port that cannot be reached ends the command with its error.
+    let failed = async {
+        while let Some(ended) = reaching.join_next().await {
+            if let Ok(Err(e)) = ended {
+                return e;
+            }
+        }
+        std::future::pending().await
+    };
+    tokio::select! {
+        shown = show_forwards(&backend, &workspace.name, &info.ports_attributes) => shown,
+        e = failed => Err(e.into()),
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    }
 }
 
 /// Prints the forwards of the Workspace `name` as the daemon holds them, each once, and each found
@@ -818,6 +920,164 @@ async fn exec(
     let (container, mut connection) = session::connect(given).await?;
     let process = connection.run_session(command, &[], cwd, login).await?;
     drive_command(&container, process, false, input, true).await
+}
+
+/// The Workspace's folder, its tasks and launch configurations, and the connection that reads
+/// them (API-vscode-tasks-and-launch-run §1).
+async fn runnables_of(
+    given: Option<&str>,
+) -> Result<(String, Connection, String, brood_core::vscode::Runnables), Box<dyn std::error::Error>>
+{
+    let backend = DockerBackend::connect()?;
+    let given = match given {
+        Some(given) => Some(workspace::container_of(&backend, given).await?),
+        None => None,
+    };
+    let (container, mut connection) = session::connect(given.as_deref()).await?;
+    let folder = backend.inspect(&container).await?.working_dir;
+    let runnables = brood_api::run::load(&mut connection, &folder).await?;
+    Ok((container, connection, folder, runnables))
+}
+
+/// `brood task [<label>]`: lists the tasks, or runs one after what it depends on.
+async fn task(label: Option<&str>, given: Option<&str>) -> Result<i32, Box<dyn std::error::Error>> {
+    let (container, mut connection, folder, runnables) = runnables_of(given).await?;
+    let Some(label) = label else {
+        run::list_tasks(&runnables);
+        return Ok(0);
+    };
+    let env = brood_api::run::environment(&mut connection, &folder).await?;
+    let mut values = run::values(&folder, env, &runnables);
+    let main =
+        brood_api::run::prepare_task(&connection, &runnables, label, &mut values, &run::Terminal)
+            .await?;
+    for note in &main.notes {
+        eprintln!("brood: {note}");
+    }
+    if main.background {
+        let id = brood_api::run::start_background(&connection, &main, &run::Terminal).await?;
+        eprintln!("brood: '{label}' runs on as Session {id}; `brood attach {id}` attaches to it");
+        return Ok(0);
+    }
+    let process = connection
+        .run_session(&main.argv, &main.env, &main.cwd, true)
+        .await?;
+    drive_command(&container, process, false, true, true).await
+}
+
+/// `brood launch [<name>]`: lists the configurations, or runs one after its `preLaunchTask`,
+/// opening the host's browser where its `serverReadyAction` asks. A compound starts each of its
+/// configurations as a Session that runs on.
+async fn launch(
+    name: Option<&str>,
+    given: Option<&str>,
+) -> Result<i32, Box<dyn std::error::Error>> {
+    use brood_api::run::Launched;
+    let (container, mut connection, folder, runnables) = runnables_of(given).await?;
+    let Some(name) = name else {
+        run::list_launches(&runnables);
+        return Ok(0);
+    };
+    let env = brood_api::run::environment(&mut connection, &folder).await?;
+    let mut values = run::values(&folder, env, &runnables);
+    let opener = brood_core::opener::host();
+    let open = |url: &str| {
+        eprintln!("brood: opening {url}");
+        if let Err(e) = opener(url) {
+            eprintln!("brood: {e}");
+        }
+    };
+    if let Some(compound) = runnables.compounds.iter().find(|c| c.name == name) {
+        let mut watching = tokio::task::JoinSet::new();
+        for configuration in &compound.configurations {
+            let prepared = brood_api::run::prepare_launch(
+                &connection,
+                &runnables,
+                configuration,
+                &mut values,
+                &run::Terminal,
+            )
+            .await?;
+            match prepared {
+                Launched::Run(main, ready) => {
+                    let id = brood_api::run::start_detached(&connection, &main).await?;
+                    eprintln!("brood: '{configuration}' runs on as Session {id}");
+                    if let Some(ready) = ready {
+                        watching.spawn(brood_api::open_when_ready(
+                            connection.clone_handle(),
+                            id,
+                            ready,
+                            opener.clone(),
+                        ));
+                    }
+                }
+                Launched::Open(url) => open(&url),
+                Launched::NotRun(note) => eprintln!("brood: {configuration}: {note}"),
+            }
+        }
+        // brood waits for each serverReadyAction to open its address, or for its Session to end;
+        // Ctrl-C leaves the Sessions running.
+        if !watching.is_empty() {
+            eprintln!("brood: waiting for the servers to be ready; Ctrl-C leaves them running");
+            tokio::select! {
+                _ = async { while watching.join_next().await.is_some() {} } => {}
+                _ = tokio::signal::ctrl_c() => {}
+            }
+        }
+        return Ok(0);
+    }
+    let prepared =
+        brood_api::run::prepare_launch(&connection, &runnables, name, &mut values, &run::Terminal)
+            .await?;
+    let (main, ready) = match prepared {
+        Launched::Run(main, ready) => (main, ready),
+        Launched::Open(url) => {
+            open(&url);
+            return Ok(0);
+        }
+        Launched::NotRun(note) => {
+            eprintln!("brood: {note}");
+            return Ok(0);
+        }
+    };
+    let process = connection
+        .run_session(&main.argv, &main.env, &main.cwd, true)
+        .await?;
+    use session::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    let signals = session::signals(&[SIGINT, SIGTERM, SIGHUP, SIGQUIT])?;
+    // The URL opens once, at the first line of either stream that names it.
+    let once: brood_core::opener::Opener = {
+        let opened = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let opener = opener.clone();
+        std::sync::Arc::new(move |url: &str| {
+            if opened.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                return Ok(());
+            }
+            eprintln!("brood: opening {url}");
+            opener(url)
+        })
+    };
+    let watching = |inner| run::Watching {
+        inner,
+        ready: ready.clone(),
+        lines: Default::default(),
+        opener: once.clone(),
+    };
+    session::drive_process(
+        process,
+        false,
+        Some(tokio::io::stdin()),
+        true,
+        session::Outputs {
+            output: watching(Box::pin(tokio::io::stdout())
+                as std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>),
+            errors: watching(Box::pin(tokio::io::stderr())),
+            notes: std::io::stderr(),
+        },
+        signals,
+        reconnect(&container),
+    )
+    .await
 }
 
 /// Opens a new tunnel to the Brood Server of `container`, as a Session's loop does after its

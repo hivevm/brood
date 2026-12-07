@@ -65,7 +65,10 @@ The seven crates and the edges allowed between them are
   started as one, with its kept output, the client attached, and its exit until a client
   confirms it ([API-sessions-resume-where-stopped](adr/API-sessions-resume-where-stopped.md)). Its
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
-  module `forward` connects a forwarded port's call to a server inside the container. Its module
+  module `forward` connects a forwarded port's call to a server inside the container. It also
+  listens for the call `Listen` and joins each connection it accepts to a call `Accept`
+  ([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)). Its
+  module
   `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
   by the call `WatchPorts`. Built static
   for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
@@ -94,7 +97,12 @@ The seven crates and the edges allowed between them are
   the engine's socket out of every Workspace
   ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
   Its module `git` clones a Git URL by a helper container
-  ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). It speaks no gRPC.
+  ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
+  reads the host's Wayland socket, X11 display, and GPU for a container that asks for them
+  ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)), and its module
+  `opener` opens a URL in the host's browser
+  ([API-host-browser-opened-for-ports](adr/API-host-browser-opened-for-ports.md)). It speaks no
+  gRPC.
 - **brood-client** — `Connection`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
   `Connection::terminal` or the `Process` of `Connection::run_session`; `attach` and
@@ -118,7 +126,11 @@ The seven crates and the edges allowed between them are
   `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
   ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)). Its
   `Holder` holds the forwards of every running Workspace, for `brood daemon` and for a `brood serve`
-  without one, and its `found_rule` decides which found port a holder serves.
+  without one, and its `found_rule` decides which found port a holder serves. It opens the host's
+  browser where a port's attributes ask, and holds the host's ports a Workspace reaches. Its module
+  `run` runs the tasks and launch configurations of a Workspace's `.vscode`, which the module
+  `vscode` of `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API alike
+  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)).
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and

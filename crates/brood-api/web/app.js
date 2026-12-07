@@ -50,15 +50,25 @@ function render() {
           className: "usage",
           textContent: usage[w.name] ? usageLine(usage[w.name]) : "",
         })] : []),
-        ...(w.forwards ?? []).map((f) => element("div", {
-          className: f.error ? "forward error" : "forward",
-          textContent: forwardText(f),
-        })),
       );
       button.setAttribute("aria-current", String(w.name === selected?.name));
       button.dataset.name = w.name;
       button.addEventListener("click", () => select(w));
-      return element("li", {}, button);
+      // Each forward beside the button: one served over TCP is a link to its address on the host,
+      // opened in a new tab (API-host-browser-opened-for-ports §4).
+      const forwards = (w.forwards ?? []).map((f) => {
+        const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
+        return served
+          ? element("a", {
+            className: "forward",
+            href: forwardUrl(f),
+            target: "_blank",
+            rel: "noopener noreferrer",
+            textContent: forwardText(f),
+          })
+          : element("div", { className: f.error ? "forward error" : "forward", textContent: forwardText(f) });
+      });
+      return element("li", {}, button, ...forwards);
     }),
   );
 }
@@ -114,7 +124,11 @@ $("start").addEventListener("submit", (event) => {
   const socket = new WebSocket(`${wsBase}/api/v1/start`);
   let ended = false;
   socket.addEventListener("open", () => {
-    socket.send(JSON.stringify({ source: $("source").value.trim(), into: $("into").value.trim() || null }));
+    socket.send(JSON.stringify({
+      source: $("source").value.trim(),
+      into: $("into").value.trim() || null,
+      display: $("display").checked,
+    }));
   });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
@@ -179,6 +193,7 @@ function select(workspace) {
   if (!session) openTerminal({});
   if (current() === "files") browse(null);
   if (current() === "sessions") loadSessions();
+  if (current() === "run") loadRunnables();
 }
 
 function current() {
@@ -193,6 +208,7 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
     }
     if (tab.dataset.tab === "files" && !$("entries").childElementCount) browse(null);
     if (tab.dataset.tab === "sessions") loadSessions();
+    if (tab.dataset.tab === "run") loadRunnables();
   });
 }
 
@@ -390,9 +406,20 @@ setInterval(() => {
   if (selected && current() === "sessions" && !document.hidden) loadSessions();
 }, 3000);
 
+// The address of a forward on the host, as the browser there opens it.
+function forwardUrl(f) {
+  return `${f.protocol === "https" ? "https" : "http"}://localhost:${f.host_port}`;
+}
+
 // A forward in one line: its host port, the port in the Workspace, its label and protocol, or
 // the error that keeps it closed (API-forwards-held-by-daemon §11).
 function forwardText(f) {
+  // A port of the host the Workspace reaches (SEC-host-ports-reachable-from-workspace §5).
+  if (f.toHost) {
+    return f.error
+      ? `host port ${f.port}: ${f.error}`
+      : `localhost:${f.port} in the Workspace → host 127.0.0.1:${f.port}`;
+  }
   const about = [f.label, f.found ? "found" : null].filter(Boolean).join(", ");
   const named = `port ${f.port}${about ? ` (${about})` : ""}`;
   if (f.error) return `${named}: ${f.error}`;
@@ -622,6 +649,91 @@ function size(bytes) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 }
+
+// The tab Run: the Workspace's VS Code tasks and launch configurations, each run as a process
+// Session shown in the tab Sessions (API-vscode-tasks-and-launch-run §7).
+
+let runInputs = [];
+
+async function loadRunnables() {
+  const workspace = selected;
+  if (!workspace) return;
+  $("run-status").textContent = "reading .vscode …";
+  let response, listed;
+  try {
+    response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`);
+    listed = await response.json();
+  } catch (e) {
+    $("run-status").textContent = `could not read the Workspace's tasks: ${e}`;
+    return;
+  }
+  if (selected?.name !== workspace.name) return;
+  if (!response.ok) {
+    $("run-status").textContent = listed.error;
+    $("run-tasks").replaceChildren();
+    $("run-launches").replaceChildren();
+    return;
+  }
+  runInputs = listed.inputs;
+  $("run-status").textContent = "";
+  const item = (text, about, request, inputs) => {
+    const button = element("button", { type: "button", textContent: text, title: about });
+    button.addEventListener("click", () => runOne(request, inputs));
+    return element("li", {}, button, about ? element("span", { className: "muted", textContent: ` ${about}` }) : "");
+  };
+  $("run-tasks").replaceChildren(
+    ...listed.tasks.map((t) => item(t.label, !t.runs ? "an extension of VS Code runs it" : t.background ? "background" : "", { task: t.label }, t.inputs)),
+  );
+  $("run-launches").replaceChildren(
+    ...listed.launches.map((l) => item(l.name, l.runs ? l.type : `${l.type}: its preLaunchTask alone`, { launch: l.name }, l.inputs)),
+    ...listed.compounds.map((c) => item(c.name, `compound: ${c.configurations.join(", ")}`, { compound: c.name }, c.inputs)),
+  );
+}
+
+async function runOne(request, needed) {
+  const workspace = selected;
+  const inputs = {};
+  for (const id of needed) {
+    const input = runInputs.find((i) => i.id === id);
+    const about = input?.description || id;
+    const options = input?.options?.length ? ` (${input.options.join(", ")})` : "";
+    const answer = window.prompt(`${about}${options}`, input?.default ?? "");
+    if (answer === null) return;
+    if (input?.options?.length && !input.options.includes(answer)) {
+      $("run-status").textContent = `'${answer}' is none of the options of ${id}`;
+      return;
+    }
+    inputs[id] = answer;
+  }
+  $("run-status").textContent = "running …";
+  $("run-out").textContent = "";
+  let response, answer;
+  try {
+    response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...request, inputs }),
+    });
+    answer = await response.json();
+  } catch (e) {
+    $("run-status").textContent = `the run failed: ${e}`;
+    return;
+  }
+  if (selected?.name !== workspace.name) return;
+  const lines = [answer.log ?? "", ...(answer.notes ?? []).map((n) => `brood: ${n}`), ...(answer.opened ?? []).map((u) => `brood: opened ${u} on the host`)];
+  $("run-out").textContent = lines.join("\n").trim();
+  if (!response.ok) {
+    $("run-status").textContent = answer.error;
+    return;
+  }
+  $("run-status").textContent = answer.sessions?.length ? `started Session ${answer.sessions.join(", ")}` : "done";
+  if (answer.sessions?.length) {
+    document.querySelector('[role="tab"][data-tab="sessions"]').click();
+    showProcess(answer.sessions[answer.sessions.length - 1], true);
+  }
+}
+
+$("refresh-run").addEventListener("click", () => loadRunnables());
 
 watch();
 pollUsage();

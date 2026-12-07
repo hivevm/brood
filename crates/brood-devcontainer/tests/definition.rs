@@ -156,17 +156,17 @@ fn properties_outside_the_subset_are_refused_each_by_name() {
         "unsupported",
         &[(
             ".devcontainer/devcontainer.json",
-            r#"{ "image": "debian", "updateContentCommand": "x", "appPort": [] }"#,
+            r#"{ "image": "debian", "updateContentCommand": "x", "postAttachCommand": "y" }"#,
         )],
     );
     let error = read(&folder, &env).unwrap_err();
     assert!(
-        matches!(&error, DefinitionError::Unsupported(_, p) if p == &["appPort", "updateContentCommand"]),
+        matches!(&error, DefinitionError::Unsupported(_, p) if p == &["postAttachCommand", "updateContentCommand"]),
         "{error:?}"
     );
     let message = error.to_string();
     assert!(
-        message.contains("appPort, updateContentCommand"),
+        message.contains("postAttachCommand, updateContentCommand"),
         "{message}"
     );
 }

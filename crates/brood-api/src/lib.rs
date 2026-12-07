@@ -6,6 +6,7 @@
 //! it, or from a foreign `Origin`, is refused with 401 before anything else happens.
 
 pub mod after_start;
+pub mod run;
 pub mod telemetry;
 pub mod usage;
 
@@ -93,6 +94,9 @@ pub struct Settings {
     pub daemon_pid: DaemonPid,
     /// The export to a collector, where one is named (OPS-serve-exports-telemetry-over-otlp).
     pub telemetry: Option<Arc<telemetry::Telemetry>>,
+    /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
+    /// (API-vscode-tasks-and-launch-run §4, §5).
+    pub opener: brood_core::opener::Opener,
 }
 
 /// Asks for the process id of the brood daemon that runs; `None` where none answers.
@@ -110,6 +114,7 @@ impl Settings {
             host_user: brood_core::git::host_user(),
             daemon_pid: Arc::new(|| Box::pin(async { None })),
             telemetry: None,
+            opener: brood_core::opener::host(),
         }
     }
 }
@@ -129,6 +134,7 @@ struct Shared<B> {
     host_user: String,
     daemon_pid: DaemonPid,
     telemetry: Option<Arc<telemetry::Telemetry>>,
+    opener: brood_core::opener::Opener,
     /// The origins a browser sends from the server's own pages.
     origins: [String; 2],
     /// The `Host` headers a request to this server sends; a rebound name sends another.
@@ -557,6 +563,7 @@ fn router_with<B: Backend + 'static>(
         host_user: settings.host_user,
         daemon_pid: settings.daemon_pid,
         telemetry: settings.telemetry,
+        opener: settings.opener,
         origins: [
             format!("http://127.0.0.1:{port}"),
             format!("http://localhost:{port}"),
@@ -580,6 +587,10 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))
         .route("/api/v1/workspaces/{name}/file", get(read_file::<B>))
+        .route(
+            "/api/v1/workspaces/{name}/run",
+            get(runnables::<B>).post(run_one::<B>),
+        )
         .route("/api/v1/usage", get(usage_of_all::<B>))
         .route("/api/v1/usage/brood", get(usage_of_brood::<B>))
         .route("/api/v1/workspaces/{name}/usage", get(usage_of_one::<B>));
@@ -714,6 +725,10 @@ pub struct ForwardView {
     /// Whether a process in the Workspace opened it, rather than its Definition naming it.
     pub found: bool,
     pub error: Option<String>,
+    /// A port of the host's loopback the Workspace reaches as `localhost:<port>`, rather than a
+    /// port of the Workspace the host reaches (SEC-host-ports-reachable-from-workspace §5).
+    #[serde(default, rename = "toHost", skip_serializing_if = "std::ops::Not::not")]
+    pub to_host: bool,
 }
 
 impl From<forward::Forward> for ForwardView {
@@ -725,6 +740,7 @@ impl From<forward::Forward> for ForwardView {
             protocol: f.protocol,
             found: f.found,
             error: f.error,
+            to_host: false,
         }
     }
 }
@@ -775,14 +791,31 @@ pub struct Holder<B> {
     backend: B,
     server_dir: std::path::PathBuf,
     forwards: std::sync::Mutex<Forwards>,
+    /// Opens the host's browser where a port's attributes ask (API-host-browser-opened-for-ports
+    /// §2).
+    opener: brood_core::opener::Opener,
+    /// The ports whose browser opened, by container: once per port while the container runs,
+    /// across the tunnels the holder opens to it.
+    opened: std::sync::Mutex<std::collections::HashSet<(String, u16)>>,
 }
 
 impl<B: Backend + 'static> Holder<B> {
     pub fn new(backend: B, server_dir: std::path::PathBuf) -> Arc<Self> {
+        Self::with_opener(backend, server_dir, brood_core::opener::host())
+    }
+
+    /// `new`, opening the browser through `opener`.
+    pub fn with_opener(
+        backend: B,
+        server_dir: std::path::PathBuf,
+        opener: brood_core::opener::Opener,
+    ) -> Arc<Self> {
         Arc::new(Self {
             backend,
             server_dir,
             forwards: Default::default(),
+            opener,
+            opened: Default::default(),
         })
     }
 
@@ -849,6 +882,17 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             .unwrap()
             .insert(w.name.clone(), views);
     };
+    let app_ports = workspace::app_ports_of(&info.labels);
+    // The ports `appPort` names are forwarded as `forwardPorts` are, a pair at its host port
+    // (API-host-browser-opened-for-ports §3).
+    let mut named = info.forward_ports.clone();
+    for pair in &app_ports {
+        if !named.contains(&pair.container) {
+            named.push(pair.container);
+        }
+    }
+    // The host's ports the Workspace reaches (SEC-host-ports-reachable-from-workspace §3).
+    let reached = workspace::host_ports_of(&info.labels);
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
     let connection = loop {
@@ -861,7 +905,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             Ok(connection) => break connection,
             Err(e) => {
                 record(
-                    info.forward_ports
+                    named
                         .iter()
                         .map(|port| ForwardView {
                             port: *port,
@@ -870,6 +914,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
                             protocol: None,
                             found: false,
                             error: Some(e.clone()),
+                            to_host: false,
                         })
                         .collect(),
                 );
@@ -879,7 +924,20 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     };
     record(Vec::new());
     let attributes = info.ports_attributes.clone();
+    let open_attributes = attributes.clone();
     let report = |notice: forward::Notice| {
+        // Once per port while the container runs (API-host-browser-opened-for-ports §2).
+        if let forward::Notice::Opened { forward, .. } = &notice
+            && let Some(url) = browser_url(&open_attributes, forward)
+            && shared
+                .opened
+                .lock()
+                .unwrap()
+                .insert((w.container.clone(), forward.port))
+            && let Err(e) = (shared.opener)(&url)
+        {
+            eprintln!("brood daemon: {}: {e}", w.name);
+        }
         let mut forwards = shared.forwards.lock().unwrap();
         let views = forwards.entry(w.name.clone()).or_default();
         match notice {
@@ -891,20 +949,125 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
                         describe(&forward.clone().into())
                     );
                 }
-                views.retain(|v| v.port != forward.port || v.protocol != forward.protocol);
+                views.retain(|v| {
+                    v.to_host || v.port != forward.port || v.protocol != forward.protocol
+                });
                 views.push(forward.into());
                 views.sort_by_key(|v| v.port);
             }
-            forward::Notice::Closed { port, udp } => {
-                views.retain(|v| v.port != port || (v.protocol.as_deref() == Some("udp")) != udp)
-            }
+            forward::Notice::Closed { port, udp } => views.retain(|v| {
+                v.to_host || v.port != port || (v.protocol.as_deref() == Some("udp")) != udp
+            }),
             forward::Notice::Failed(e) => eprintln!("brood daemon: {}: {e}", w.name),
         }
     };
     let host_network = info.host_network;
-    let rule = move |port| found_rule(&attributes, host_network, port);
-    let _ = forward::hold(&connection, &info.forward_ports, rule, POLL * 2, report).await;
+    let ignored = reached.clone();
+    let rule = move |port| {
+        let mut rule = found_rule(&attributes, host_network, port);
+        // A pair serves at its host port, or not at all; a port alone as `forwardPorts` does.
+        if let Some(pair) = app_ports.iter().find(|p| p.container == port)
+            && pair.host != pair.container
+        {
+            rule.host_port = Some(pair.host);
+            rule.require_local_port = true;
+        }
+        // A port the Workspace reaches on the host is the Brood Server's own listener there,
+        // which no forward serves back (SEC-host-ports-reachable-from-workspace §1).
+        if ignored.contains(&port) {
+            rule.auto = forward::Auto::Ignore;
+        }
+        rule
+    };
+    // The host's ports the Workspace reaches, held beside its forwards until the tunnel ends
+    // (SEC-host-ports-reachable-from-workspace §3). On the host's network they are the host's
+    // already.
+    let mut reaching = tokio::task::JoinSet::new();
+    for port in reached {
+        reaching.spawn(reach_host(
+            shared.clone(),
+            connection.clone_handle(),
+            w.name.clone(),
+            port,
+            host_network,
+        ));
+    }
+    let _ = forward::hold(&connection, &named, rule, POLL * 2, report).await;
+    reaching.abort_all();
     shared.forwards.lock().unwrap().remove(&w.name);
+}
+
+/// Holds the host's `port` that the Workspace `name` reaches, and shows it beside the forwards,
+/// with the error that keeps it closed; one that fails or ends is tried again a few seconds later
+/// (SEC-host-ports-reachable-from-workspace §2, §5).
+async fn reach_host<B: Backend + 'static>(
+    shared: Arc<Holder<B>>,
+    connection: Connection,
+    name: String,
+    port: u16,
+    host_network: bool,
+) {
+    let show = |error: Option<String>| {
+        let mut forwards = shared.forwards.lock().unwrap();
+        let views = forwards.entry(name.clone()).or_default();
+        views.retain(|v| !(v.to_host && v.port == port));
+        views.push(ForwardView {
+            port,
+            host_port: error.is_none().then_some(port),
+            label: None,
+            protocol: None,
+            found: false,
+            error,
+            to_host: true,
+        });
+        views.sort_by_key(|v| v.port);
+    };
+    if host_network {
+        show(Some(
+            "the Workspace shares the host's network, where it reaches the host's ports already"
+                .into(),
+        ));
+        return;
+    }
+    loop {
+        let failed = {
+            let name = name.clone();
+            move |e: String| eprintln!("brood daemon: {name}: {e}")
+        };
+        let ended = forward::reach_host(&connection, port, || show(None), failed).await;
+        let error = match ended {
+            Err(e) if e.contains("unimplemented") || e.contains("Unimplemented") => {
+                format!(
+                    "{e}; the Workspace's Brood Server predates it, `brood restart-server` starts the new one"
+                )
+            }
+            Err(e) => e,
+            Ok(()) => "the tunnel ended".into(),
+        };
+        show(Some(error));
+        tokio::time::sleep(POLL * 5).await;
+    }
+}
+
+/// The address the host's browser opens for `forward`, where its attributes ask for one: a TCP
+/// port served on the host whose `onAutoForward` is `openBrowser` or `openPreview`
+/// (API-host-browser-opened-for-ports §2).
+pub fn browser_url(
+    attributes: &brood_core::PortsAttributes,
+    forward: &forward::Forward,
+) -> Option<String> {
+    use brood_core::OnAutoForward;
+    let host_port = forward.host_port?;
+    let asks = matches!(
+        attributes.of(forward.port).on_auto_forward,
+        OnAutoForward::OpenBrowser | OnAutoForward::OpenPreview
+    );
+    let scheme = match forward.protocol.as_deref() {
+        Some("udp") => return None,
+        Some("https") => "https",
+        _ => "http",
+    };
+    asks.then(|| format!("{scheme}://localhost:{host_port}"))
 }
 
 /// The rule a holder forwards `port` of a Workspace by. Under the host's own network no found port
@@ -936,6 +1099,7 @@ pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
         },
         require_local_port: attributes.require_local_port,
         protocol: attributes.protocol.map(|p| p.name().to_string()),
+        host_port: None,
     }
 }
 
@@ -943,6 +1107,14 @@ pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
 /// the error that keeps it closed (API-forwards-held-by-daemon §11).
 pub fn describe(forward: &ForwardView) -> String {
     let port = forward.port;
+    if forward.to_host {
+        return match &forward.error {
+            Some(e) => format!("host port {port} is not reached from the Workspace: {e}"),
+            None => {
+                format!("the Workspace reaches the host's 127.0.0.1:{port} as localhost:{port}")
+            }
+        };
+    }
     let mut about = Vec::new();
     if let Some(label) = &forward.label {
         about.push(label.clone());
@@ -1038,6 +1210,265 @@ async fn usage_of_one<B: Backend>(
     axum::Json(value).into_response()
 }
 
+/// `GET /api/v1/workspaces/{name}/run`: the tasks, launch configurations, compounds, and inputs
+/// of the Workspace's `.vscode` (API-vscode-tasks-and-launch-run §7).
+async fn runnables<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+) -> Response {
+    let (mut connection, folder) = match connection(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    let runnables = match run::load(&mut connection, &folder).await {
+        Ok(runnables) => runnables,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let tasks: Vec<serde_json::Value> = runnables
+        .tasks
+        .iter()
+        .map(|t| {
+            serde_json::json!({
+                "label": t.label,
+                "background": t.background,
+                "runs": !matches!(t.kind, brood_core::vscode::TaskKind::Extension(_)),
+                "inputs": run::task_inputs(&runnables, &t.label),
+            })
+        })
+        .collect();
+    let launches: Vec<serde_json::Value> = runnables
+        .launches
+        .iter()
+        .map(|l| {
+            serde_json::json!({
+                "name": l.name,
+                "type": l.kind_name,
+                "runs": l.kind != brood_core::vscode::LaunchKind::NotRun,
+                "inputs": run::launch_inputs(&runnables, &l.name),
+            })
+        })
+        .collect();
+    let compounds: Vec<serde_json::Value> = runnables
+        .compounds
+        .iter()
+        .map(|c| {
+            let mut inputs: Vec<String> = Vec::new();
+            for name in &c.configurations {
+                for id in run::launch_inputs(&runnables, name) {
+                    if !inputs.contains(&id) {
+                        inputs.push(id);
+                    }
+                }
+            }
+            serde_json::json!({ "name": c.name, "configurations": c.configurations, "inputs": inputs })
+        })
+        .collect();
+    let inputs: Vec<serde_json::Value> = runnables
+        .inputs
+        .iter()
+        .map(|i| {
+            serde_json::json!({
+                "id": i.id,
+                "description": i.description,
+                "default": i.default,
+                "options": i.options,
+                "password": i.password,
+            })
+        })
+        .collect();
+    axum::Json(serde_json::json!({
+        "tasks": tasks,
+        "launches": launches,
+        "compounds": compounds,
+        "inputs": inputs,
+    }))
+    .into_response()
+}
+
+/// The request of `POST /api/v1/workspaces/{name}/run`: one of `task`, `launch`, or `compound`,
+/// and the answers to its inputs.
+#[derive(Deserialize)]
+struct RunRequest {
+    task: Option<String>,
+    launch: Option<String>,
+    compound: Option<String>,
+    #[serde(default)]
+    inputs: std::collections::HashMap<String, String>,
+}
+
+/// What runs before the main command, kept for the answer: brood's own lines and the output.
+#[derive(Default)]
+struct Kept(std::sync::Mutex<String>);
+
+impl run::Report for Kept {
+    fn note(&self, line: &str) {
+        let mut kept = self.0.lock().unwrap();
+        kept.push_str("brood: ");
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    fn output(&self, data: &[u8], _error: bool) {
+        let mut kept = self.0.lock().unwrap();
+        // The last MAX_OUTPUT bytes are kept.
+        kept.push_str(&String::from_utf8_lossy(data));
+        if kept.len() > MAX_OUTPUT {
+            let cut = kept.len() - MAX_OUTPUT;
+            let cut = (cut..kept.len())
+                .find(|i| kept.is_char_boundary(*i))
+                .unwrap_or(cut);
+            kept.drain(..cut);
+        }
+    }
+}
+
+/// `POST /api/v1/workspaces/{name}/run`: runs a task, a launch configuration, or a compound as
+/// process Sessions, after what each needs first, and answers with their ids, the URLs opened,
+/// and what ran before them (API-vscode-tasks-and-launch-run §7).
+async fn run_one<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    let request: RunRequest = match serde_json::from_slice(&body) {
+        Ok(request) => request,
+        Err(e) => return error(StatusCode::BAD_REQUEST, format!("not a run request: {e}")),
+    };
+    let (mut connection, folder) = match connection(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    let runnables = match run::load(&mut connection, &folder).await {
+        Ok(runnables) => runnables,
+        Err(e) => return error(StatusCode::BAD_REQUEST, e),
+    };
+    let env = run::environment(&mut connection, &folder)
+        .await
+        .unwrap_or_default();
+    let ask = |input: &brood_core::vscode::Input| -> Result<String, String> {
+        input
+            .default
+            .clone()
+            .ok_or_else(|| format!("the input '{}' is needed: {}", input.id, input.description))
+    };
+    let mut values = run::Values {
+        folder: folder.clone(),
+        env,
+        inputs: runnables.inputs.clone(),
+        answers: request.inputs.clone(),
+        ask: &ask,
+        done: Vec::new(),
+    };
+    let kept = Kept::default();
+    let ran = run_request(
+        &shared,
+        &connection,
+        &runnables,
+        &request,
+        &mut values,
+        &kept,
+    )
+    .await;
+    let log = kept.0.into_inner().unwrap();
+    match ran {
+        Ok((sessions, opened, notes)) => axum::Json(serde_json::json!({
+            "sessions": sessions,
+            "opened": opened,
+            "notes": notes,
+            "log": log,
+        }))
+        .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            axum::Json(serde_json::json!({ "error": e, "log": log })),
+        )
+            .into_response(),
+    }
+}
+
+/// The Sessions, URLs, and notes of what `request` runs.
+async fn run_request<B: Backend>(
+    shared: &Shared<B>,
+    connection: &Connection,
+    runnables: &brood_core::vscode::Runnables,
+    request: &RunRequest,
+    values: &mut run::Values<'_>,
+    kept: &Kept,
+) -> Result<(Vec<u64>, Vec<String>, Vec<String>), String> {
+    let (mut sessions, mut opened, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    if let Some(label) = &request.task {
+        let main = run::prepare_task(connection, runnables, label, values, kept).await?;
+        notes.extend(main.notes.clone());
+        let id = if main.background {
+            run::start_background(connection, &main, kept).await?
+        } else {
+            run::start_detached(connection, &main).await?
+        };
+        sessions.push(id);
+        return Ok((sessions, opened, notes));
+    }
+    let names: Vec<String> = match (&request.launch, &request.compound) {
+        (Some(name), _) => vec![name.clone()],
+        (None, Some(compound)) => runnables
+            .compounds
+            .iter()
+            .find(|c| &c.name == compound)
+            .ok_or_else(|| format!("no compound is named '{compound}'"))?
+            .configurations
+            .clone(),
+        (None, None) => return Err("a run names a task, a launch, or a compound".into()),
+    };
+    for name in names {
+        match run::prepare_launch(connection, runnables, &name, values, kept).await? {
+            run::Launched::Run(main, ready) => {
+                let id = run::start_detached(connection, &main).await?;
+                sessions.push(id);
+                if let Some(ready) = ready {
+                    tokio::spawn(open_when_ready(
+                        connection.clone_handle(),
+                        id,
+                        ready,
+                        shared.opener.clone(),
+                    ));
+                }
+            }
+            run::Launched::Open(url) => {
+                if let Err(e) = (shared.opener)(&url) {
+                    notes.push(e);
+                }
+                opened.push(url);
+            }
+            run::Launched::NotRun(note) => notes.push(format!("{name}: {note}")),
+        }
+    }
+    Ok((sessions, opened, notes))
+}
+
+/// Watches the Session `id` and opens the URL of the first line `ready` matches, on the host
+/// (API-vscode-tasks-and-launch-run §5).
+pub async fn open_when_ready(
+    mut connection: Connection,
+    id: u64,
+    ready: run::ServerReady,
+    opener: brood_core::opener::Opener,
+) {
+    let Ok(mut process) = connection.watch_process(id).await else {
+        return;
+    };
+    // Each stream is cut into lines of its own.
+    let (mut out, mut err) = (telemetry::Lines::default(), telemetry::Lines::default());
+    while let Ok(Some(event)) = process.next().await {
+        let (lines, data) = match event {
+            ProcessEvent::Stdout(data) => (&mut out, data),
+            ProcessEvent::Stderr(data) => (&mut err, data),
+            _ => return,
+        };
+        if let Some(url) = lines.push(&data).iter().find_map(|l| ready.url(l)) {
+            let _ = opener(&url);
+            return;
+        }
+    }
+}
+
 /// `GET /api/v1/events`: a WebSocket that sends every Workspace first, and again each time their
 /// list or a state changes.
 async fn events<B: Backend + 'static>(
@@ -1091,6 +1522,9 @@ struct StartRequest {
     /// Share the host's logins with a Git URL's Workspace (SEC-logins-shared-with-local-sources §2).
     #[serde(rename = "shareLogins", default)]
     share_logins: bool,
+    /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
+    #[serde(default)]
+    display: bool,
 }
 
 /// `GET /api/v1/start`: a WebSocket that starts a local folder or a Git URL as a Workspace, as
@@ -1196,6 +1630,8 @@ async fn run_start_steps<B: Backend>(
         workspace::Request {
             allow_host_command: request.allow_host_command,
             share_logins: request.share_logins,
+            allow_host_ports: false,
+            display: request.display,
         },
         &progress,
     )
