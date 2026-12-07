@@ -109,8 +109,15 @@ pub(crate) async fn open(
         Some(TerminalInput {
             input: Some(Input::Open(open)),
         }) => {
+            let mut open = open;
             if !open.cwd.is_empty() {
-                crate::files::checked(&open.cwd)?;
+                if open.command.is_empty() && !enterable(Path::new(&open.cwd)) {
+                    // A login shell whose folder is gone or closed to its user starts in the home,
+                    // rather than not at all.
+                    open.cwd.clear();
+                } else {
+                    crate::files::checked(&open.cwd)?;
+                }
             }
             let account = Account::of_this_process();
             let shell = account.login_shell().ok_or_else(|| {
@@ -363,6 +370,11 @@ fn pump_input(mut master: File, typed: std::sync::mpsc::Receiver<Vec<u8>>) {
             break;
         }
     }
+}
+
+/// Whether this process's user can enter the folder `path`.
+fn enterable(path: &Path) -> bool {
+    path.is_dir() && rustix::fs::access(path, rustix::fs::Access::EXEC_OK).is_ok()
 }
 
 #[cfg(test)]

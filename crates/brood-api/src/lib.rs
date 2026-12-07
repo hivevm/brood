@@ -1489,21 +1489,23 @@ async fn terminal<B: Backend + 'static>(
         rows: opening.rows.unwrap_or(24).max(1),
         cols: opening.cols.unwrap_or(80).max(1),
     };
-    // The shell and Claude Code both start in the Workspace's folder, the container's working
-    // folder.
-    let cwd = match shared.backend.inspect(&container).await {
-        Ok(info) => info.working_dir,
-        Err(e) => return error(StatusCode::BAD_GATEWAY, e),
-    };
-    let command = if opening.claude == Some(true) {
-        claude_argv(&shared.claude, &[])
-    } else {
-        Vec::new()
-    };
     let start = match (opening.session, opening.watch == Some(true)) {
         (Some(id), true) => Start::Watch(id),
         (Some(id), false) => Start::Attach(id),
-        (None, _) => Start::Open(command, cwd),
+        (None, _) => {
+            // The shell and Claude Code both start in the Workspace's folder, the container's
+            // working folder.
+            let cwd = match shared.backend.inspect(&container).await {
+                Ok(info) => info.working_dir,
+                Err(e) => return error(StatusCode::BAD_GATEWAY, e),
+            };
+            let command = if opening.claude == Some(true) {
+                claude_argv(&shared.claude, &[])
+            } else {
+                Vec::new()
+            };
+            Start::Open(command, cwd)
+        }
     };
     upgrade.on_upgrade(move |socket| run_terminal(socket, shared, container, size, start))
 }

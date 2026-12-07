@@ -170,3 +170,42 @@ async fn a_command_the_shell_does_not_find_ends_with_127() {
         .expect("terminal");
     assert_eq!(read_exit(&mut terminal).await.as_shell_status(), 127);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_login_shell_starts_in_its_folder_and_in_the_home_where_the_folder_is_gone() {
+    let dir = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let dir = dir.display().to_string();
+    let home = std::env::var("HOME").unwrap();
+    for (cwd, expected) in [
+        (dir.as_str(), dir.as_str()),
+        ("/brood-no-such-folder", &home),
+    ] {
+        let mut connection = connection().await;
+        let mut terminal = connection
+            .terminal_running("", Size { rows: 24, cols: 80 }, &[], cwd)
+            .await
+            .expect("terminal");
+        terminal
+            .keys()
+            .write(b"echo \"in [$(pwd)] [$((6*7))]\"; exit\n")
+            .await
+            .unwrap();
+        let seen = read_until(&mut terminal, "[42]").await;
+        assert!(
+            seen.contains(&format!("in [{expected}]")),
+            "{cwd}: {seen:?}"
+        );
+    }
+    // A command in a folder that is gone is refused, as before.
+    let mut connection = connection().await;
+    let command = vec!["true".to_string()];
+    let opened = connection
+        .terminal_running(
+            "",
+            Size { rows: 24, cols: 80 },
+            &command,
+            "/brood-no-such-folder",
+        )
+        .await;
+    assert!(opened.is_err());
+}

@@ -258,7 +258,16 @@ async fn main() -> ExitCode {
             std::process::exit(status);
         }
         Command::Shell { container } => {
-            let status = match shell(container.as_deref(), &[], "").await {
+            // The shell starts in the Workspace's folder, the container's working folder.
+            let opened = async {
+                let backend = DockerBackend::connect()?;
+                let container =
+                    workspace::resolve(&backend, container.as_deref(), &workspace::current_file()?)
+                        .await?;
+                let folder = backend.inspect(&container).await?.working_dir;
+                shell(Some(&container), &[], &folder).await
+            };
+            let status = match opened.await {
                 Ok(status) => status,
                 Err(error) => {
                     eprintln!("brood: {error}");
@@ -852,8 +861,7 @@ async fn drive_command(
 /// Starts a terminal Session in the container given, or in the current Workspace's, and connects
 /// the local terminal to it. Returns the shell's exit status, or a status of brood's own once
 /// brood left it (API-sessions-resume-where-stopped §9). A `command` runs in the login shell in
-/// place of an interactive shell. It starts in `cwd`, or in the Workspace's folder where `cwd` is
-/// empty.
+/// place of an interactive shell, in `cwd` where it is not empty.
 async fn shell(
     given: Option<&str>,
     command: &[String],
@@ -921,17 +929,8 @@ async fn terminal(
     let terminal = match attach {
         Attach::Open { command, cwd } => {
             let term = std::env::var("TERM").unwrap_or_default();
-            // A shell starts in the Workspace's folder, the container's working folder.
-            let folder = if cwd.is_empty() {
-                DockerBackend::connect()?
-                    .inspect(&container)
-                    .await?
-                    .working_dir
-            } else {
-                cwd.to_string()
-            };
             connection
-                .terminal_running(&term, local_size(), command, &folder)
+                .terminal_running(&term, local_size(), command, cwd)
                 .await?
         }
         Attach::Session(id) => connection.attach(id, local_size()).await?,
