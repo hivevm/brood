@@ -44,12 +44,13 @@ those of the [glossary](GLOSSARY.md).
 
 A release on [GitHub](https://github.com/hivevm/brood/releases) holds one archive for x86_64
 Linux: `brood`, linked static, with the Brood Server for x86_64 and aarch64 containers beside it.
-Check it against `SHA256SUMS` and its build provenance, then unpack it:
+Check it against `SHA256SUMS` and its build provenance, then unpack it. A release from 0.2.0 on
+is built from its tag; 0.1.0 was built from `refs/heads/main`:
 
 ```console
 $ sha256sum -c SHA256SUMS
 $ gh attestation verify brood-<version>-x86_64-unknown-linux-musl.tar.gz --repo hivevm/brood \
-    --signer-workflow hivevm/brood/.github/workflows/release.yml --source-ref refs/heads/main
+    --signer-workflow hivevm/brood/.github/workflows/release.yml --source-ref refs/tags/v<version>
 $ tar -xzf brood-<version>-x86_64-unknown-linux-musl.tar.gz
 ```
 
