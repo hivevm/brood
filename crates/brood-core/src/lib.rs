@@ -1,6 +1,7 @@
 //! The core of `brood`: the Backends that reach a container platform, the start of a Workspace
 //! from its Definition, the placement of the Brood Server, and the Exec Tunnel to it.
 
+mod build;
 pub mod claude;
 mod docker;
 #[cfg(test)]
@@ -52,6 +53,16 @@ pub trait Backend: Send + Sync {
         config: ImageInfo,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    /// Builds the image `request.tag` from `archive`, a tar of the build's context, with the
+    /// classic builder. Each line the builder writes goes to `output`; a build that fails returns
+    /// the builder's message (ARC-images-built-from-dockerfile §5).
+    fn build(
+        &self,
+        archive: Vec<u8>,
+        request: &BuildRequest,
+        output: &(dyn Fn(String) + Send + Sync),
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
     /// Creates a container and returns its id.
     fn create(&self, spec: ContainerSpec)
     -> impl Future<Output = Result<String, CoreError>> + Send;
@@ -98,6 +109,14 @@ pub trait Backend: Send + Sync {
         container: &str,
         path: &str,
     ) -> impl Future<Output = Result<Option<u64>, CoreError>> + Send;
+
+    /// Where the symbolic link at `path` in the container points, by the engine's stat of it;
+    /// `None` where `path` is no link, or nothing lies there.
+    fn link_target(
+        &self,
+        container: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<String>, CoreError>> + Send;
 
     /// The tar archive of the file or folder at `path` in the container, its volumes included;
     /// `None` where nothing lies there. The container need not run.
@@ -185,6 +204,17 @@ pub struct ContainerSummary {
     pub state: String,
 }
 
+/// What an image is built with, beside its context.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BuildRequest {
+    /// The Dockerfile's path in the context's archive.
+    pub dockerfile: String,
+    pub tag: String,
+    pub args: std::collections::BTreeMap<String, String>,
+    /// The stage the image is; the last where `None`.
+    pub target: Option<String>,
+}
+
 /// What a container is created from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ContainerSpec {
@@ -201,6 +231,9 @@ pub struct ContainerSpec {
     /// The user namespace of the container, such as `keep-id` under rootless Podman
     /// (ARC-host-ids-under-every-engine); the engine's own where `None`.
     pub userns: Option<String>,
+    /// The extra hosts, the host's network, the limit of processes, and the hostname
+    /// (API-run-args-from-named-list).
+    pub run_args: brood_devcontainer::RunArgs,
 }
 
 /// The byte stream of an Exec Tunnel: the exec's standard input and output.

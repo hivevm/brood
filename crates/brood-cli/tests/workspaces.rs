@@ -6,6 +6,7 @@
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands API-forwards-held-by-daemon
 //! Verifies: ARC-host-ids-under-every-engine Q-4
+//! Verifies: ARC-images-built-from-dockerfile G-23 API-run-args-from-named-list
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -350,6 +351,135 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
         labels_of(&pinned_name)["brood.features"],
         format!(r#"["ghcr.io/devcontainers/features/github-cli@{OLD}"]"#)
     );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
+    let scratch = Scratch::new("build");
+    let pid = std::process::id();
+    let definition = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
+    let dockerfile = "FROM debian:bookworm-slim\nRUN echo built-by-brood > /built\nCOPY . /ctx\n";
+    let first_name = format!("brood-it-build1-{pid}");
+    let second_name = format!("brood-it-build2-{pid}");
+    let first = scratch.definition_of("a", &first_name, definition);
+    let second = scratch.definition_of("b", &second_name, definition);
+    for folder in [&first, &second] {
+        let dir = folder.join(".devcontainer");
+        std::fs::write(dir.join("Dockerfile"), dockerfile).unwrap();
+        std::fs::write(dir.join(".dockerignore"), "notes.txt\n").unwrap();
+        std::fs::write(dir.join("notes.txt"), "not for the engine\n").unwrap();
+    }
+
+    let (ok, _, stderr) = scratch.up(&first);
+    assert!(ok, "brood up with a Dockerfile failed: {stderr}");
+    assert!(stderr.contains("building"), "{stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &first_name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch.shell("echo \"[$(cat /built)] [$(ls -A /ctx | tr '\\n' ' ')]\"; exit\n");
+    assert!(shown.contains("[built-by-brood]"), "{shown}");
+    // The Dockerfile in its context is copied, and what .dockerignore names is not.
+    assert!(
+        shown.contains("Dockerfile") && shown.contains("devcontainer.json "),
+        "{shown}"
+    );
+    assert!(!shown.contains("notes.txt"), "{shown}");
+
+    // The same Dockerfile and context start from the image built before.
+    let (ok, _, stderr) = scratch.up(&second);
+    assert!(ok, "brood up of the second folder failed: {stderr}");
+    assert!(!stderr.contains("building"), "{stderr}");
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_build_takes_its_arguments_its_target_and_its_dockerignore() {
+    let scratch = Scratch::new("build-args");
+    let name = format!("brood-it-buildargs-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{ "build": { "dockerfile": "../Dockerfile", "context": ".", "target": "wanted",
+                        "args": { "GREETING": "hello-from-args" } } }"#,
+    );
+    let dir = folder.join(".devcontainer");
+    // The Dockerfile lies outside the context, beside the folder of the definition.
+    std::fs::write(
+        folder.join("Dockerfile"),
+        "FROM debian:bookworm-slim AS base\nARG GREETING\nRUN echo \"$GREETING\" > /greeting\n\
+         COPY . /ctx\nFROM base AS wanted\nRUN echo wanted > /stage\n\
+         FROM base AS other\nRUN echo other > /stage\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join(".dockerignore"), "secret.txt\n").unwrap();
+    std::fs::write(dir.join("secret.txt"), "not for the engine\n").unwrap();
+
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up with build arguments failed: {stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch
+        .shell("echo \"[$(cat /greeting)] [$(cat /stage)] [$(ls /ctx | tr '\\n' ' ')]\"; exit\n");
+    assert!(shown.contains("[hello-from-args]"), "{shown}");
+    assert!(shown.contains("[wanted]"), "{shown}");
+    assert!(shown.contains("devcontainer.json"), "{shown}");
+    assert!(
+        !shown.contains("secret.txt") && !shown.contains(".brood.Dockerfile"),
+        "{shown}"
+    );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_workspace_on_the_hosts_network_starts_and_is_named() {
+    let scratch = Scratch::new("host-net");
+    let name = format!("brood-it-hostnet-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{ "image": "debian:bookworm-slim", "runArgs": [ "--network=host" ] }"#,
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up on the host's network failed: {stderr}");
+    assert!(stderr.contains("host-network"), "{stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    // On the host's network the container sees the host's interfaces, the engine's bridge among
+    // them, which a container of its own network never does.
+    let shown = scratch.shell("echo \"[$(ls /sys/class/net | tr '\\n' ' ')]\"; exit\n");
+    let host: Vec<String> = std::fs::read_dir("/sys/class/net")
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        host.iter().all(|i| shown.contains(i.as_str())),
+        "{shown} / {host:?}"
+    );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn the_run_args_reach_the_container() {
+    let scratch = Scratch::new("run-args");
+    let name = format!("brood-it-runargs-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{ "image": "debian:bookworm-slim", "runArgs": [
+            "--add-host=host.docker.internal:host-gateway", "--hostname", "hivevm-test",
+            "--pids-limit=4096", "--tmpfs", "/scratch:mode=1777" ] }"#,
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up with run arguments failed: {stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch.shell(
+        "echo \"[$(hostname)] [$(stat -c %a /scratch)] \
+         [$(grep -c host.docker.internal /etc/hosts)]\"; exit\n",
+    );
+    assert!(shown.contains("[hivevm-test]"), "{shown}");
+    assert!(shown.contains("[1777]"), "{shown}");
+    assert!(shown.contains("[1]"), "{shown}");
 }
 
 #[test]

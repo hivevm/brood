@@ -100,6 +100,7 @@ pub async fn clone<B: Backend>(
                 target: MOUNTED_AT.into(),
                 read_only: false,
                 subpath: None,
+                tmpfs: Default::default(),
             };
             // Under a rootless engine the container's root is the host's user (§1).
             let user = if backend.rootless().await? {
@@ -195,6 +196,37 @@ pub async fn read_file<B: Backend>(
     held?.map(|archive| first_file(&archive)).transpose()
 }
 
+/// The tar archive of the file or folder at `relative` in the clone `name` in the volume; `None`
+/// where nothing lies there. A symbolic link on the way is refused, so that no path leaves the
+/// clone: the engine would follow it into another clone (ARC-images-built-from-dockerfile §3).
+pub(crate) async fn download_from_clone<B: Backend>(
+    backend: &B,
+    name: &str,
+    relative: &str,
+) -> Result<Option<Vec<u8>>, CoreError> {
+    let container = park(backend, volume_mount()).await?;
+    let held = async {
+        let mut path = format!("{MOUNTED_AT}/{name}");
+        let parts = relative.split('/').filter(|p| !p.is_empty() && *p != ".");
+        for part in std::iter::once("").chain(parts) {
+            if !part.is_empty() {
+                path = format!("{path}/{part}");
+            }
+            if backend.link_target(&container, &path).await?.is_some() {
+                let shown = path.replacen(MOUNTED_AT, VOLUME, 1);
+                return Err(CoreError::Workspace(format!(
+                    "{shown} is a symbolic link; brood sends nothing through one from a clone"
+                )));
+            }
+        }
+        // Nothing else writes to the clone while `brood up` runs, so the path stays as checked.
+        backend.download(&container, &path).await
+    }
+    .await;
+    let _ = backend.remove(&container).await;
+    held
+}
+
 fn volume_mount() -> Mount {
     Mount {
         kind: MountKind::Volume,
@@ -202,6 +234,7 @@ fn volume_mount() -> Mount {
         target: MOUNTED_AT.into(),
         read_only: false,
         subpath: None,
+        tmpfs: Default::default(),
     }
 }
 
@@ -277,6 +310,7 @@ fn spec(mount: Mount, user: Option<String>, command: Vec<String>) -> ContainerSp
         entrypoint: command,
         mounts: vec![mount],
         userns: None,
+        run_args: Default::default(),
     }
 }
 

@@ -8,10 +8,10 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
 use crate::claude::{self, Shared};
-use crate::features;
 use crate::git::{self, Target};
 use crate::ids::HostIds;
 use crate::{Backend, ContainerSpec, CoreError};
+use crate::{build, features};
 
 /// The label that marks a container as a Workspace and holds its name.
 pub const NAME_LABEL: &str = "brood.workspace";
@@ -146,12 +146,17 @@ pub enum Phase {
     ReadingDefinition,
     /// Pulling the image where the engine lacks it.
     Pulling(String),
+    /// Building the image from the Dockerfile, by its path, where the engine lacks it.
+    Building(String),
     /// Resolving a Feature's digest and fetching it where the volume lacks it.
     FetchingFeature(String),
     /// Installing the Features into the derived image, by their digest references.
     InstallingFeature(String),
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),
+    /// The Workspace shares the host's network, by `--network host`
+    /// (API-run-args-from-named-list §4).
+    HostNetwork,
     /// Running a lifecycle command, by its property and the entry of an object.
     RunningCommand(String),
     /// Output of a lifecycle command, as it comes.
@@ -171,9 +176,11 @@ impl Phase {
             Self::Cloning(_) => "cloning",
             Self::ReadingDefinition => "reading-definition",
             Self::Pulling(_) => "pulling",
+            Self::Building(_) => "building",
             Self::FetchingFeature(_) => "fetching-feature",
             Self::InstallingFeature(_) => "installing-feature",
             Self::NotApplied(_) => "not-applied",
+            Self::HostNetwork => "host-network",
             Self::RunningCommand(_) => "running-command",
             Self::Output(_) => "output",
             Self::Creating => "creating",
@@ -187,11 +194,15 @@ impl Phase {
         match self {
             Self::Cloning(what)
             | Self::Pulling(what)
+            | Self::Building(what)
             | Self::FetchingFeature(what)
             | Self::InstallingFeature(what)
             | Self::NotApplied(what)
             | Self::RunningCommand(what)
             | Self::Output(what) => Some(what),
+            Self::HostNetwork => Some(
+                "the Workspace shares the host's network, and reaches each port on its loopback",
+            ),
             _ => None,
         }
     }
@@ -390,6 +401,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
         ],
         mounts,
         userns: None,
+        run_args: d.run_args.clone(),
     }
 }
 
@@ -445,6 +457,9 @@ pub async fn up_with<B: Backend>(
             "{property} of the definition, which brood does not act on"
         )));
     }
+    if plan.definition.run_args.host_network {
+        progress(Phase::HostNetwork);
+    }
     let (container, outcome) = match decision.step {
         Step::Running(container) => (container, Outcome::Running),
         Step::Start(container) => {
@@ -458,8 +473,22 @@ pub async fn up_with<B: Backend>(
             (container, Outcome::Started)
         }
         Step::Create => {
-            progress(Phase::Pulling(plan.definition.image.clone()));
-            backend.pull(&plan.definition.image).await?;
+            // The image of the Definition: pulled, or built from its Dockerfile where the engine
+            // lacks it (ARC-images-built-from-dockerfile).
+            let mut definition = plan.definition.clone();
+            if definition.build.is_some() {
+                // A Definition from a Git URL reads nothing outside its clone into the build.
+                let bounds = match (&plan.host_folder, plan.volume_clone, plan.from_url) {
+                    (_, true, _) => build::Bounds::Clone(plan.name.clone()),
+                    (Some(folder), false, true) => build::Bounds::Folder(folder.clone()),
+                    _ => build::Bounds::Host,
+                };
+                definition.image =
+                    build::image(backend, &plan.definition, &bounds, progress).await?;
+            } else {
+                progress(Phase::Pulling(definition.image.clone()));
+                backend.pull(&definition.image).await?;
+            }
             // The image with the Definition's Features installed, built where the engine lacks
             // it (ARC-features-fetched-and-committed).
             // A bind of a host folder under a rootful engine, or under one that keeps the host
@@ -470,7 +499,7 @@ pub async fn up_with<B: Backend>(
                 Some(ids) if bound && (keep_id || !backend.rootless().await?) => Some(ids),
                 _ => None,
             };
-            let derived = features::derive(backend, &plan.definition, ids, progress).await?;
+            let derived = features::derive(backend, &definition, ids, progress).await?;
             for line in derived.not_applied {
                 progress(Phase::NotApplied(line));
             }
@@ -1289,6 +1318,7 @@ mod tests {
             target: target.into(),
             read_only: false,
             subpath: None,
+            tmpfs: Default::default(),
         };
         let mut mounts = vec![mount("mine", "/cache/")];
         let named = merge_mounts(
@@ -1324,6 +1354,32 @@ mod tests {
         assert_eq!(notes.len(), 2, "{notes:?}");
         assert!(notes[0].starts_with("shutdownAction"), "{notes:?}");
         assert!(notes[1].starts_with("hostRequirements"), "{notes:?}");
+    }
+
+    #[tokio::test]
+    async fn up_creates_the_container_with_the_run_args_and_names_the_host_network() {
+        // Verifies: API-run-args-from-named-list G-23
+        let source = folder(
+            "run-args",
+            "alpha",
+            r#"{ "image": "debian", "runArgs": [
+                 "--add-host=host.docker.internal:host-gateway", "--network=host",
+                 "--pids-limit=8192", "--hostname=HiveVM", "--tmpfs", "/tmp:mode=1777" ] }"#,
+        );
+        let backend = FakeBackend::default();
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+        up_with(&backend, plan(&source, &no_env).unwrap(), &progress)
+            .await
+            .unwrap();
+        let created = backend.created.lock().unwrap();
+        let run_args = &created[0].run_args;
+        assert_eq!(run_args.add_hosts, ["host.docker.internal:host-gateway"]);
+        assert!(run_args.host_network);
+        assert_eq!(run_args.pids_limit, Some(8192));
+        assert_eq!(run_args.hostname.as_deref(), Some("HiveVM"));
+        assert_eq!(run_args.tmpfs["/tmp"], "mode=1777");
+        assert_eq!(phases.lock().unwrap()[0], "host-network");
     }
 
     #[tokio::test]

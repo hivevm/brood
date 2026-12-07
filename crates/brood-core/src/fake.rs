@@ -4,7 +4,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use crate::{
-    Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo, Tunnel,
+    Backend, BuildRequest, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo,
+    Tunnel,
 };
 
 /// An exec as the fake recorded it: the command, the user, and the environment.
@@ -45,6 +46,12 @@ pub(crate) struct FakeBackend {
     pub keep_id: bool,
     /// The images the engine holds, by name; `pull` adds one with the id `id-<name>`.
     pub images: Mutex<HashMap<String, ImageInfo>>,
+    /// The symbolic links `link_target` answers, by path.
+    pub links: Mutex<HashMap<String, String>>,
+    /// The builds, in order: the archive, and what it was built with.
+    pub builds: Mutex<Vec<(Vec<u8>, BuildRequest)>>,
+    /// The message a build fails with, where it fails.
+    pub build_fails: Option<String>,
     /// What `run` answers, by a text its command's last part contains, as exit code and output;
     /// `id -un` and any other command answer as before.
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
@@ -64,6 +71,29 @@ impl Backend for FakeBackend {
             .filter(|c| c.labels.contains_key(label))
             .cloned()
             .collect())
+    }
+
+    async fn build(
+        &self,
+        archive: Vec<u8>,
+        request: &BuildRequest,
+        output: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<(), CoreError> {
+        let tag = &request.tag;
+        self.call(format!("build {tag}"));
+        output("Step 1/1 : FROM debian\n".into());
+        if let Some(message) = &self.build_fails {
+            return Err(CoreError::Engine(format!("building {tag}: {message}")));
+        }
+        self.builds.lock().unwrap().push((archive, request.clone()));
+        self.images.lock().unwrap().insert(
+            tag.to_string(),
+            ImageInfo {
+                id: format!("id-{tag}"),
+                ..Default::default()
+            },
+        );
+        Ok(())
     }
 
     async fn pull(&self, image: &str) -> Result<(), CoreError> {
@@ -175,6 +205,10 @@ impl Backend for FakeBackend {
             .get(path)
             .and_then(|archive| crate::place::file_in_archive(archive))
             .map(|content| content.len() as u64))
+    }
+
+    async fn link_target(&self, _: &str, path: &str) -> Result<Option<String>, CoreError> {
+        Ok(self.links.lock().unwrap().get(path).cloned())
     }
 
     async fn download(&self, _container: &str, path: &str) -> Result<Option<Vec<u8>>, CoreError> {

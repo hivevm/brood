@@ -3,24 +3,28 @@
 //! (API-devcontainer-json-subset-with-features). It knows no container engine
 //! (ARC-crates-with-local-api §4); `brood-core` starts the container from the model.
 
+mod build;
 mod feature;
 mod jsonc;
 mod lifecycle;
 mod mount;
 mod ports;
+mod run_args;
 mod vars;
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub use build::{Build, normal};
 pub use feature::{
     Feature, FeatureMetadata, FeatureRef, Lock, Version, install_order, is_digest, lock_path,
     locked_digest, option_variable, option_variables, parse_metadata,
 };
 pub use lifecycle::{Command, Lifecycle};
-pub use mount::{Mount, MountKind};
+pub use mount::{Mount, MountKind, Tmpfs};
 pub use ports::{OnAutoForward, PortAttributes, PortProtocol, PortsAttributes};
+pub use run_args::RunArgs;
 use serde_json::{Map, Value};
 use vars::Variables;
 
@@ -28,6 +32,7 @@ use vars::Variables;
 pub const SUBSET: &[&str] = &[
     "name",
     "image",
+    "build",
     "workspaceFolder",
     "workspaceMount",
     "remoteUser",
@@ -44,6 +49,7 @@ pub const SUBSET: &[&str] = &[
     "forwardPorts",
     "portsAttributes",
     "otherPortsAttributes",
+    "runArgs",
 ];
 
 /// The properties Brood accepts and names as not acted on (§14).
@@ -61,7 +67,10 @@ pub struct Definition {
     /// The file the Definition was read from.
     pub file: PathBuf,
     pub name: Option<String>,
+    /// The image to pull; empty where `build` names a Dockerfile, whose image Brood builds.
     pub image: String,
+    /// The Dockerfile the image is built from (ARC-images-built-from-dockerfile).
+    pub build: Option<Build>,
     /// The folder in the container that tools open, `/workspaces/<folder>` by default.
     pub workspace_folder: String,
     /// The mount of the source, a bind of the folder at `/workspaces/<folder>` by default.
@@ -74,6 +83,9 @@ pub struct Definition {
     /// The environment of the processes Brood starts; `None` unsets a variable.
     pub remote_env: BTreeMap<String, Option<String>>,
     pub mounts: Vec<Mount>,
+    /// What the run arguments of the named list ask of the container
+    /// (API-run-args-from-named-list).
+    pub run_args: RunArgs,
     /// The Features to install into the image (API-devcontainer-json-subset-with-features §8).
     pub features: Vec<Feature>,
     /// The repositories, in lower case, `overrideFeatureInstallOrder` puts first (§13).
@@ -237,6 +249,17 @@ pub fn resolve_from(
         })
         .cloned()
         .collect();
+    // The older names of a Dockerfile's build, which `build` holds now
+    // (ARC-images-built-from-dockerfile §1).
+    for older in ["dockerFile", "context"] {
+        if unsupported.iter().any(|p| p == older) {
+            return Err(invalid(
+                older,
+                "brood reads a Dockerfile's build from build.dockerfile and build.context; move \
+                 it there",
+            ));
+        }
+    }
     if !unsupported.is_empty() {
         return Err(DefinitionError::Unsupported(file.into(), unsupported));
     }
@@ -274,6 +297,7 @@ pub fn resolve_from(
                 target: default_folder,
                 read_only: false,
                 subpath: None,
+                tmpfs: Default::default(),
             },
             // Only its own subfolder: no Workspace sees another one's clone.
             Origin::Volume { volume, name } => Mount {
@@ -282,13 +306,30 @@ pub fn resolve_from(
                 target: default_folder,
                 read_only: false,
                 subpath: Some(name.to_string()),
+                tmpfs: Default::default(),
             },
         },
     };
-    let image = string(&object, "image")?.ok_or_else(|| DefinitionError::Invalid {
-        property: "image".into(),
-        message: "brood starts only a Definition with an image".into(),
-    })?;
+    let build = object
+        .get("build")
+        .map(|value| build::read(value, file, &sub))
+        .transpose()?;
+    let image = match (string(&object, "image")?, &build) {
+        (Some(_), Some(_)) => {
+            return Err(invalid(
+                "build",
+                "a Definition names an image or a build, not both",
+            ));
+        }
+        (Some(image), None) => image,
+        (None, Some(_)) => String::new(),
+        (None, None) => {
+            return Err(invalid(
+                "image",
+                "brood starts only a Definition with an image or a build",
+            ));
+        }
+    };
 
     let mut container_env = BTreeMap::new();
     for (key, value) in object_of(&object, "containerEnv")? {
@@ -330,6 +371,8 @@ pub fn resolve_from(
         }
     }
 
+    let run_args = run_args::read(object.get("runArgs"), &sub)?;
+
     let features = feature::parse_features(object.get("features"))?;
     let override_order = feature::parse_override(object.get("overrideFeatureInstallOrder"))?;
     let mut forward_ports = Vec::new();
@@ -368,6 +411,7 @@ pub fn resolve_from(
         file: file.into(),
         name: string(&object, "name")?.map(|n| sub(&n)).transpose()?,
         image: sub(&image)?,
+        build,
         workspace_folder: workspace_folder.clone(),
         workspace_mount,
         remote_user: string(&object, "remoteUser")?
@@ -379,6 +423,7 @@ pub fn resolve_from(
         container_env,
         remote_env,
         mounts,
+        run_args,
         features,
         override_order,
         lock: None,

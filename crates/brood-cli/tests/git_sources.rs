@@ -4,6 +4,7 @@
 //! repository. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR.
 //! Verifies: G-4 G-16 ARC-git-urls-cloned-by-helper ARC-workspace-paths-and-clone-targets
+//! Verifies: ARC-images-built-from-dockerfile G-23
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -54,7 +55,13 @@ struct Fixture {
 impl Fixture {
     /// Makes one repository per name, each with a `.devcontainer.json`, and serves them.
     fn new(names: &[&str]) -> Self {
-        let root = std::env::temp_dir().join(format!("brood-git-{}", std::process::id()));
+        let definition = format!(r#"{{ "image": "{IMAGE}", "remoteUser": "nobody" }}"#);
+        Self::with(names, &[(".devcontainer.json", &definition)])
+    }
+
+    /// Makes one repository per name, each holding `files` and a `README`, and serves them.
+    fn with(names: &[&str], files: &[(&str, &str)]) -> Self {
+        let root = std::env::temp_dir().join(format!("brood-git-{}", names[0]));
         let _ = std::fs::remove_dir_all(&root);
         let served = root.join("served");
         std::fs::create_dir_all(&served).unwrap();
@@ -62,11 +69,9 @@ impl Fixture {
         for name in names {
             let work = root.join("work").join(name);
             std::fs::create_dir_all(&work).unwrap();
-            std::fs::write(
-                work.join(".devcontainer.json"),
-                format!(r#"{{ "image": "{IMAGE}", "remoteUser": "nobody" }}"#),
-            )
-            .unwrap();
+            for (path, text) in files {
+                std::fs::write(work.join(path), text).unwrap();
+            }
             std::fs::write(work.join("README"), "first\n").unwrap();
             git(&work, &["init", "-q", "-b", "main"]);
             git(&work, &["add", "."]);
@@ -438,6 +443,35 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
         std::os::unix::fs::MetadataExt::uid(&readme),
         rustix::process::getuid().as_raw()
     );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context() {
+    let name = format!("built-{}", std::process::id());
+    let dockerfile = format!("FROM {IMAGE}\nCOPY . /ctx\nRUN echo built-from-clone > /built\n");
+    let fixture = Fixture::with(
+        &[&name],
+        &[
+            (
+                ".devcontainer.json",
+                r#"{ "build": { "dockerfile": "Dockerfile" }, "remoteUser": "nobody" }"#,
+            ),
+            ("Dockerfile", &dockerfile),
+            (".dockerignore", "README\n"),
+        ],
+    );
+    let url = fixture.url(&name);
+    let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", &url]);
+    assert!(ok, "brood up {url} with a Dockerfile failed: {stderr}");
+    assert!(stderr.contains("building"), "{stderr}");
+    let (ok, _, stderr) = fixture.brood(&["use", &name]);
+    assert!(ok, "{stderr}");
+    let (ok, stdout, stderr) = fixture.brood(&["exec", "--", "sh", "-c", "cat /built; ls -A /ctx"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.starts_with("built-from-clone\n"), "{stdout}");
+    assert!(stdout.contains("Dockerfile"), "{stdout}");
+    assert!(!stdout.contains("README"), "{stdout}");
 }
 
 #[test]

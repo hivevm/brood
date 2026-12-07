@@ -7,9 +7,10 @@ use bollard::exec::{StartExecOptions, StartExecResults};
 use bollard::models::{
     ContainerConfig, ContainerCreateBody, ExecConfig, HostConfig, Mount as EngineMount, MountType,
 };
-use bollard::models::{MountVolumeOptions, VolumeCreateRequest};
+use bollard::models::{MountTmpfsOptions, MountVolumeOptions, VolumeCreateRequest};
 use bollard::query_parameters::{
-    CommitContainerOptionsBuilder, ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder,
+    BuildImageOptionsBuilder, BuilderVersion, CommitContainerOptionsBuilder,
+    ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder,
     DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder, LogsOptionsBuilder,
     RemoveContainerOptionsBuilder, UploadToContainerOptionsBuilder,
 };
@@ -17,8 +18,8 @@ use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
-    Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo, Mount,
-    MountKind, Tunnel,
+    Backend, BuildRequest, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo,
+    Mount, MountKind, Tunnel,
 };
 
 /// The Docker Backend, connected to the socket `DOCKER_HOST` or the platform's default names.
@@ -82,6 +83,47 @@ impl Backend for DockerBackend {
         .map_err(|e| CoreError::Engine(format!("pulling {image}: {e}")))
     }
 
+    async fn build(
+        &self,
+        archive: Vec<u8>,
+        request: &BuildRequest,
+        output: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<(), CoreError> {
+        let tag = &request.tag;
+        // The classic builder, which Docker and Podman's compatible API both run
+        // (ARC-images-built-from-dockerfile §5).
+        let args: std::collections::HashMap<&str, &str> = request
+            .args
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let mut options = BuildImageOptionsBuilder::new()
+            .dockerfile(&request.dockerfile)
+            .t(tag)
+            .rm(true)
+            .forcerm(true)
+            .buildargs(&args)
+            .version(BuilderVersion::BuilderV1);
+        if let Some(target) = &request.target {
+            options = options.target(target);
+        }
+        let options = options.build();
+        let failed = |message: String| CoreError::Engine(format!("building {tag}: {message}"));
+        let mut steps =
+            self.docker
+                .build_image(options, None, Some(bollard::body_full(archive.into())));
+        while let Some(step) = steps.next().await {
+            let step = step.map_err(|e| failed(e.to_string()))?;
+            if let Some(detail) = step.error_detail {
+                return Err(failed(detail.message.unwrap_or_default()));
+            }
+            if let Some(text) = step.stream {
+                output(text);
+            }
+        }
+        Ok(())
+    }
+
     async fn image(&self, image: &str) -> Result<Option<ImageInfo>, CoreError> {
         let inspect = match self.docker.inspect_image(image).await {
             Ok(inspect) => inspect,
@@ -142,9 +184,15 @@ impl Backend for DockerBackend {
             working_dir: Some(spec.working_dir),
             entrypoint: Some(spec.entrypoint),
             cmd: Some(Vec::new()),
+            hostname: spec.run_args.hostname,
             host_config: Some(HostConfig {
                 mounts: Some(spec.mounts.iter().map(engine_mount).collect()),
                 userns_mode: spec.userns,
+                extra_hosts: Some(spec.run_args.add_hosts).filter(|h| !h.is_empty()),
+                network_mode: spec.run_args.host_network.then(|| "host".to_string()),
+                pids_limit: spec.run_args.pids_limit,
+                tmpfs: Some(spec.run_args.tmpfs.into_iter().collect())
+                    .filter(|t: &std::collections::HashMap<String, String>| !t.is_empty()),
                 ..Default::default()
             }),
             ..Default::default()
@@ -291,6 +339,26 @@ impl Backend for DockerBackend {
             .await
         {
             Ok(stat) => Ok(u64::try_from(stat.size).ok()),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(None),
+            Err(e) => Err(engine(e)),
+        }
+    }
+
+    async fn link_target(&self, container: &str, path: &str) -> Result<Option<String>, CoreError> {
+        let options = ContainerArchiveInfoOptionsBuilder::new().path(path).build();
+        match self
+            .docker
+            .get_container_archive_info(container, Some(options))
+            .await
+        {
+            // Docker names a target only for a link, from its lstat; Podman names one for every
+            // path, the path itself where it is none. So a link is one by its mode's bit, or by
+            // a target that is not the path asked.
+            Ok(stat) => {
+                Ok(is_link(stat.file_mode, &stat.link_target, path).then_some(stat.link_target))
+            }
             Err(bollard::errors::Error::DockerResponseServerError {
                 status_code: 404, ..
             }) => Ok(None),
@@ -464,6 +532,16 @@ fn pull_reference(image: &str) -> (&str, Option<&str>) {
     }
 }
 
+/// The bit of a symbolic link in a mode as Go's `os.FileMode` writes it, which the engine's stat
+/// of a path answers.
+const MODE_SYMLINK: u32 = 1 << 27;
+
+/// Whether the engine's stat of `path`, its `mode` and `target`, names a symbolic link.
+fn is_link(mode: u32, target: &str, path: &str) -> bool {
+    mode & MODE_SYMLINK != 0
+        || (!target.is_empty() && target.trim_end_matches('/') != path.trim_end_matches('/'))
+}
+
 fn engine_mount(mount: &Mount) -> EngineMount {
     EngineMount {
         typ: Some(match mount.kind {
@@ -476,6 +554,11 @@ fn engine_mount(mount: &Mount) -> EngineMount {
         read_only: Some(mount.read_only),
         volume_options: mount.subpath.as_ref().map(|subpath| MountVolumeOptions {
             subpath: Some(subpath.clone()),
+            ..Default::default()
+        }),
+        tmpfs_options: (mount.tmpfs != Default::default()).then(|| MountTmpfsOptions {
+            size_bytes: mount.tmpfs.size.map(|s| s as i64),
+            mode: mount.tmpfs.mode.map(|m| m as i64),
             ..Default::default()
         }),
         ..Default::default()
@@ -621,13 +704,48 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        forward_ports, metadata, ports_attributes, pull_reference, remote_settings, transient,
-        with_retries,
+        Mount, MountKind, engine_mount, forward_ports, is_link, metadata, ports_attributes,
+        pull_reference, remote_settings, transient, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
+
+    #[test]
+    fn a_link_is_told_by_its_mode_or_by_a_target_that_is_not_its_path() {
+        // Docker: a target and the bit for a link alone.
+        assert!(is_link(1 << 27 | 0o777, "/target/other", "/target/a/ctx"));
+        assert!(!is_link(1 << 31 | 0o755, "", "/target/a"));
+        // Podman: a target for every path, the path itself where it is no link.
+        assert!(!is_link(1 << 31 | 0o755, "/target/a", "/target/a"));
+        assert!(!is_link(1 << 31 | 0o755, "/target/a/", "/target/a"));
+        assert!(is_link(1 << 31 | 0o755, "/target/other", "/target/a/ctx"));
+    }
+
+    #[test]
+    fn a_tmpfs_takes_its_mode_and_size_to_the_engine_and_another_mount_none() {
+        // Verifies: API-run-args-from-named-list
+        let tmpfs = Mount {
+            kind: MountKind::Tmpfs,
+            source: None,
+            target: "/tmp".into(),
+            read_only: false,
+            subpath: None,
+            tmpfs: brood_devcontainer::Tmpfs {
+                mode: Some(0o1777),
+                size: Some(64 << 20),
+            },
+        };
+        let options = engine_mount(&tmpfs).tmpfs_options.expect("options");
+        assert_eq!(options.mode, Some(0o1777));
+        assert_eq!(options.size_bytes, Some(64 << 20));
+        let plain = Mount {
+            tmpfs: Default::default(),
+            ..tmpfs
+        };
+        assert!(engine_mount(&plain).tmpfs_options.is_none());
+    }
 
     /// The error CI met once, when the engine broke off the stream of a pull.
     fn broken_stream() -> Error {

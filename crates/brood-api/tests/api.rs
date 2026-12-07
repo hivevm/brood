@@ -70,6 +70,17 @@ impl Backend for Fake {
             .cloned()
             .collect())
     }
+    async fn build(
+        &self,
+        _: Vec<u8>,
+        _: &brood_core::BuildRequest,
+        _: &(dyn Fn(String) + Send + Sync),
+    ) -> Result<(), CoreError> {
+        unreachable!("the API's tests start no Definition with a build")
+    }
+    async fn link_target(&self, _: &str, _: &str) -> Result<Option<String>, CoreError> {
+        unreachable!("the API's tests start no Definition with a build")
+    }
     async fn pull(&self, _: &str) -> Result<(), CoreError> {
         Ok(())
     }

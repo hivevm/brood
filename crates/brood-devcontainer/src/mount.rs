@@ -22,6 +22,43 @@ pub struct Mount {
     /// The folder inside a volume that the mount brings in, in place of the whole volume.
     /// Brood sets it for a clone in a volume; a Definition cannot.
     pub subpath: Option<String>,
+    /// The options of a tmpfs (API-run-args-from-named-list §2, §5).
+    pub tmpfs: Tmpfs,
+}
+
+/// The options of a tmpfs mount; the engine's own where `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tmpfs {
+    /// Its mode, as `chmod` takes it.
+    pub mode: Option<u32>,
+    /// Its size in bytes.
+    pub size: Option<u64>,
+}
+
+impl Tmpfs {
+    /// The mode `text` names in octal, such as `1777`.
+    pub(crate) fn mode_of(text: &str) -> Result<u32, String> {
+        u32::from_str_radix(text, 8)
+            .ok()
+            .filter(|m| *m <= 0o7777)
+            .ok_or_else(|| format!("'{text}' is no mode in octal, such as 1777"))
+    }
+
+    /// The size `text` names in bytes, or with a suffix `k`, `m`, or `g`.
+    pub(crate) fn size_of(text: &str) -> Result<u64, String> {
+        let lower = text.to_ascii_lowercase();
+        let (digits, unit) = match lower.char_indices().last() {
+            Some((at, 'k')) => (&lower[..at], 1 << 10),
+            Some((at, 'm')) => (&lower[..at], 1 << 20),
+            Some((at, 'g')) => (&lower[..at], 1 << 30),
+            _ => (lower.as_str(), 1),
+        };
+        digits
+            .parse::<u64>()
+            .ok()
+            .and_then(|n| n.checked_mul(unit))
+            .ok_or_else(|| format!("'{text}' is no size, such as 64m"))
+    }
 }
 
 impl Mount {
@@ -33,6 +70,7 @@ impl Mount {
             message: format!("'{text}': {why}"),
         };
         let (mut kind, mut source, mut target, mut read_only) = (None, None, None, false);
+        let mut tmpfs = Tmpfs::default();
         for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             let (key, value) = match part.split_once('=') {
                 Some((k, v)) => (k.trim(), Some(v.trim())),
@@ -50,6 +88,8 @@ impl Mount {
                 ("readonly" | "ro", Some("false" | "0")) => read_only = false,
                 // A hint for Docker Desktop on macOS that changes nothing in the container.
                 ("consistency", Some(_)) => {}
+                ("tmpfs-mode", Some(v)) => tmpfs.mode = Some(Tmpfs::mode_of(v).map_err(&invalid)?),
+                ("tmpfs-size", Some(v)) => tmpfs.size = Some(Tmpfs::size_of(v).map_err(&invalid)?),
                 _ => {
                     return Err(invalid(format!(
                         "the mount option '{part}' is not interpreted"
@@ -57,7 +97,14 @@ impl Mount {
                 }
             }
         }
-        Self::build(kind, source, target, read_only).map_err(invalid)
+        let mut mount = Self::build(kind, source, target, read_only).map_err(&invalid)?;
+        if tmpfs != Tmpfs::default() && mount.kind != MountKind::Tmpfs {
+            return Err(invalid(
+                "tmpfs-mode and tmpfs-size belong to a mount of type tmpfs".into(),
+            ));
+        }
+        mount.tmpfs = tmpfs;
+        Ok(mount)
     }
 
     /// A mount in the object form `{ "type": "bind", "source": "/a", "target": "/b" }`.
@@ -121,6 +168,7 @@ impl Mount {
             target,
             read_only,
             subpath: None,
+            tmpfs: Default::default(),
         })
     }
 }
@@ -144,6 +192,7 @@ mod tests {
                 target: "/home/vscode/.claude".into(),
                 read_only: true,
                 subpath: None,
+                tmpfs: Default::default(),
             }
         );
         let volume = Mount::parse("source=cache,dst=/cache", "mounts").unwrap();
