@@ -100,8 +100,8 @@ None.
 
 ## Enforcement
 
-The unit tests of `brood-devcontainer` keep the variable in `remoteEnv`, refuse it elsewhere and
-without a name, and resolve it with its default and without, a host's value included. Tests of
+The unit tests of `brood-devcontainer` keep the variable in `remoteEnv`, and refuse it elsewhere
+and without a name. They resolve it with its default and without, a host's value included. Tests of
 `brood-core` read the inspect's environment and start a server with the resolved one. They refuse
 to start one where the engine names none. The engine test of two Workspaces reads a
 resolved variable in a shell. They cite this ADR with a `Verifies:` marker.
