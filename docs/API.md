@@ -181,7 +181,7 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "shareLogins": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
@@ -191,9 +191,12 @@ Workspace's user lacks it
 ([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host
-([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). A relative path
-is refused, since the server runs in no folder the client knows. A first message that is no such
-request gets an error. The server then sends text messages:
+([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `shareLogins` is
+optional and false where left out: only with it does a Git URL's new Workspace get the host's
+logins of Claude Code and `gh`
+([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)). A
+relative path is refused, since the server runs in no folder the client knows. A first message
+that is no such request gets an error. The server then sends text messages:
 
 | Message | Meaning |
 |---------|---------|
@@ -204,6 +207,7 @@ request gets an error. The server then sends text messages:
 | `{"phase":"fetching-feature","detail":"<reference>"}` | Resolving a Feature's digest, and fetching it where Brood lacks it. |
 | `{"phase":"installing-feature","detail":"<repository>@<digest>, …"}` | Installing the Features, in their order, into the derived image, which the engine lacked. |
 | `{"phase":"host-network","detail":"<sentence>"}` | The Workspace shares the host's network, by `--network host` in `runArgs`. |
+| `{"phase":"logins-withheld","detail":"<sentence>"}` | A Git URL's new Workspace gets none of the host's logins, since `shareLogins` was not given. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"starting","detail":null}` | Starting the container. |

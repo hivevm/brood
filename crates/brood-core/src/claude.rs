@@ -1,6 +1,6 @@
-//! The logins every Workspace shares with the host: the configuration folders of Claude Code and
-//! of `gh`, mounted where the Definition does not mount them itself
-//! (SEC-claude-config-shared-by-default).
+//! The logins a Workspace shares with the host: the configuration folders of Claude Code and of
+//! `gh`, mounted where the Definition does not mount them itself. A local folder shares them; a
+//! Git URL's source only on request (SEC-logins-shared-with-local-sources).
 
 use std::path::{Component, Path, PathBuf};
 
@@ -68,6 +68,9 @@ pub struct Shared {
     pub env: Vec<(String, String)>,
     /// The host folders the mounts need, which `brood up` creates where they are missing.
     pub folders: Vec<PathBuf>,
+    /// The logins are kept from the Workspace: its source came from a Git URL, and the user did
+    /// not ask to share them (SEC-logins-shared-with-local-sources §2).
+    pub withheld: bool,
 }
 
 /// `path` with its symbolic links resolved where it exists, otherwise as written without `.`.
@@ -182,6 +185,44 @@ pub fn share(
         });
     }
     Ok(shared)
+}
+
+/// What a Workspace of `definition` gets where its logins are withheld: nothing. Refuses, before
+/// any call to the engine, a bind of the Definition's own whose source is a host login folder,
+/// lies in one, or holds one, as `$HOME` does (SEC-logins-shared-with-local-sources §3).
+pub fn withhold(
+    definition: &Definition,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Shared, CoreError> {
+    let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
+    for mount in own.filter(|m| m.kind == MountKind::Bind) {
+        let Some(source) = mount.source.as_deref() else {
+            continue;
+        };
+        let source = resolved(Path::new(source));
+        for login in Login::ALL {
+            let Some(host) = login.host_folder(env).filter(|h| h.is_absolute()) else {
+                continue;
+            };
+            let host = resolved(&host);
+            if source.starts_with(&host) || host.starts_with(&source) {
+                return Err(CoreError::Workspace(format!(
+                    "{}: the mount {} → {} reaches the host's {} login ({}), which brood shares \
+                     with a Git URL's Workspace only on request (--share-logins, or shareLogins \
+                     in the API); read the definition first",
+                    definition.file.display(),
+                    mount.source.as_deref().unwrap_or_default(),
+                    mount.target,
+                    login.name(),
+                    host.display()
+                )));
+            }
+        }
+    }
+    Ok(Shared {
+        withheld: true,
+        ..Shared::default()
+    })
 }
 
 /// Creates each missing folder with the mode `0700`, since the engine binds no missing source

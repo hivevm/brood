@@ -270,10 +270,12 @@ The files and processes services ride the same tunnel (G-7):
 `brood up <folder>`:
 
 1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer`
-   reads its Definition. A property outside the subset ends it here. The module `claude`
-   adds the host's logins: a bind of the host's Claude Code and `gh` folders for each the
-   Definition does not mount itself. Another mount at the place of a login ends it here
-   ([SEC-claude-config-shared-by-default](adr/SEC-claude-config-shared-by-default.md)).
+   reads its Definition. A property outside the subset ends it here. For a local folder, and for
+   a Git URL with `--share-logins`, the module `claude` adds the host's logins: a bind of the
+   host's Claude Code and `gh` folders for each the Definition does not mount itself. Another
+   mount at the place of a login ends it here. For any other Git URL it adds none, and a bind of
+   the Definition's own that reaches a login ends it
+   ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with

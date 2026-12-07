@@ -663,6 +663,9 @@ struct StartRequest {
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
+    /// Share the host's logins with a Git URL's Workspace (SEC-logins-shared-with-local-sources §2).
+    #[serde(rename = "shareLogins", default)]
+    share_logins: bool,
 }
 
 /// `GET /api/v1/start`: a WebSocket that starts a local folder or a Git URL as a Workspace, as
@@ -745,7 +748,10 @@ async fn run_start_steps<B: Backend>(
         into.as_deref(),
         &shared.host_user,
         &|name| env(name),
-        request.allow_host_command,
+        workspace::Request {
+            allow_host_command: request.allow_host_command,
+            share_logins: request.share_logins,
+        },
         &progress,
     )
     .await
