@@ -177,6 +177,10 @@ pub struct ContainerInfo {
     /// The `remoteEnv` of that label: the environment of the processes Brood starts, `None` to
     /// unset a variable.
     pub remote_env: Vec<(String, Option<String>)>,
+    /// Its own environment, as the engine's inspect names it: the image's, `containerEnv`, and
+    /// the Features', which `${containerEnv:...}` in `remote_env` reads
+    /// (API-container-env-in-remote-env §3).
+    pub container_env: Vec<(String, String)>,
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
     /// The `forwardPorts` of its `devcontainer.metadata` label

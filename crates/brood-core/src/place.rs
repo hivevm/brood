@@ -207,10 +207,21 @@ async fn place<B: Backend>(
     let uploaded = !same;
     let mut env = Vec::new();
     let mut unset = Vec::new();
-    for (name, value) in info.remote_env {
+    // `${containerEnv:...}` is read from the container's own environment as each server starts
+    // (API-container-env-in-remote-env §3).
+    let lookup = |name: &str| {
+        info.container_env
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+    };
+    for (name, value) in &info.remote_env {
         match value {
-            Some(value) => env.push(format!("{name}={value}")),
-            None => unset.push(name),
+            Some(value) => env.push(format!(
+                "{name}={}",
+                brood_devcontainer::container_substitute(value, &lookup)
+            )),
+            None => unset.push(name.clone()),
         }
     }
     // Not every engine reads a bare name in an exec's environment as an unset, so the server
@@ -339,6 +350,7 @@ mod tests {
                 architecture: architecture.into(),
                 remote_user: remote_user.map(String::from),
                 remote_env: Vec::new(),
+                container_env: Vec::new(),
                 working_dir: String::new(),
                 forward_ports: Vec::new(),
                 ports_attributes: Default::default(),
@@ -618,6 +630,33 @@ mod tests {
         assert_eq!(
             backend.detached.lock().unwrap()[0].2,
             ["A=1", "BROOD_UNSET=B,C"]
+        );
+    }
+
+    // Verifies: API-container-env-in-remote-env
+    #[tokio::test]
+    async fn the_remote_environment_reads_the_containers_own() {
+        let mut backend = backend("amd64", None);
+        backend.info.container_env = vec![
+            ("PATH".into(), "/usr/bin:/bin".into()),
+            ("EMPTY".into(), String::new()),
+        ];
+        backend.info.remote_env = vec![
+            (
+                "PATH".into(),
+                Some("${containerEnv:PATH}:/home/vscode/.bun/bin".into()),
+            ),
+            (
+                "D".into(),
+                Some("${containerEnv:NONE:x}|${containerEnv:NONE}|${containerEnv:EMPTY:y}".into()),
+            ),
+        ];
+        backend.relay_answers.lock().unwrap().push_back(0);
+        let dir = server_dir_with_binary("container-env");
+        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        assert_eq!(
+            backend.detached.lock().unwrap()[0].2,
+            ["PATH=/usr/bin:/bin:/home/vscode/.bun/bin", "D=x||"]
         );
     }
 

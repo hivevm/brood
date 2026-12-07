@@ -236,6 +236,15 @@ impl Backend for DockerBackend {
         let working_dir = config.working_dir.unwrap_or_default();
         let labels = config.labels.unwrap_or_default();
         let (remote_user, remote_env) = remote_settings(&labels);
+        let container_env = config
+            .env
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| {
+                e.split_once('=')
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+            })
+            .collect();
         let metadata = labels.get(crate::workspace::METADATA_LABEL);
         let forward_ports = metadata
             .map(|label| forward_ports(label))
@@ -248,6 +257,7 @@ impl Backend for DockerBackend {
             architecture,
             remote_user,
             remote_env,
+            container_env,
             working_dir,
             forward_ports,
             ports_attributes,

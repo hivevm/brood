@@ -190,7 +190,11 @@ fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
             "image": "mcr.microsoft.com/devcontainers/base:debian",
             "remoteUser": "vscode",
             "containerEnv": { "BROOD_A": "a", "BROOD_C": "c" },
-            "remoteEnv": { "BROOD_B": "${containerWorkspaceFolder}", "BROOD_C": null },
+            "remoteEnv": {
+                "BROOD_B": "${containerWorkspaceFolder}",
+                "BROOD_C": null,
+                "BROOD_D": "${containerEnv:BROOD_A}-${containerEnv:BROOD_NONE:dflt}",
+            },
         }"#,
     );
     std::fs::write(alpha.join("marker"), "here\n").unwrap();
@@ -243,12 +247,14 @@ fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
         );
     }
 
-    // The folder lies at /workspaces/<name>, with the environment of the definition.
+    // The folder lies at /workspaces/<name>, with the environment of the definition, and
+    // `${containerEnv:...}` read from the container's own.
+    // Verifies: API-container-env-in-remote-env
     let shown = scratch.shell(&format!(
-        "echo \"[$(cat /workspaces/{alpha_name}/marker) $BROOD_A $BROOD_B ${{BROOD_C-unset}}]\"; exit\n"
+        "echo \"[$(cat /workspaces/{alpha_name}/marker) $BROOD_A $BROOD_B ${{BROOD_C-unset}} $BROOD_D]\"; exit\n"
     ));
     assert!(
-        shown.contains(&format!("[here a /workspaces/{alpha_name} unset]")),
+        shown.contains(&format!("[here a /workspaces/{alpha_name} unset a-dflt]")),
         "{shown}"
     );
 
