@@ -852,7 +852,8 @@ async fn drive_command(
 /// Starts a terminal Session in the container given, or in the current Workspace's, and connects
 /// the local terminal to it. Returns the shell's exit status, or a status of brood's own once
 /// brood left it (API-sessions-resume-where-stopped §9). A `command` runs in the login shell in
-/// place of an interactive shell, in `cwd` where it is not empty.
+/// place of an interactive shell. It starts in `cwd`, or in the Workspace's folder where `cwd` is
+/// empty.
 async fn shell(
     given: Option<&str>,
     command: &[String],
@@ -920,8 +921,17 @@ async fn terminal(
     let terminal = match attach {
         Attach::Open { command, cwd } => {
             let term = std::env::var("TERM").unwrap_or_default();
+            // A shell starts in the Workspace's folder, the container's working folder.
+            let folder = if cwd.is_empty() {
+                DockerBackend::connect()?
+                    .inspect(&container)
+                    .await?
+                    .working_dir
+            } else {
+                cwd.to_string()
+            };
             connection
-                .terminal_running(&term, local_size(), command, cwd)
+                .terminal_running(&term, local_size(), command, &folder)
                 .await?
         }
         Attach::Session(id) => connection.attach(id, local_size()).await?,

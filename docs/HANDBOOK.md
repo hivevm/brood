@@ -200,8 +200,8 @@ what a Git URL's Workspace gets.
 ### Sessions run on
 
 Each terminal and each command is a Session in the container, and runs on when `brood` ends.
-`brood shell` opens the login shell of the container's user, on a terminal that follows the size
-of yours:
+`brood shell` opens the login shell of the container's user in the Workspace's folder, on a
+terminal that follows the size of yours:
 
 ```console
 $ brood shell

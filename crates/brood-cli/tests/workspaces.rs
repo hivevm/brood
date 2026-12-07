@@ -250,11 +250,16 @@ fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
     // The folder lies at /workspaces/<name>, with the environment of the definition, and
     // `${containerEnv:...}` read from the container's own.
     // Verifies: API-container-env-in-remote-env
-    let shown = scratch.shell(&format!(
-        "echo \"[$(cat /workspaces/{alpha_name}/marker) $BROOD_A $BROOD_B ${{BROOD_C-unset}} $BROOD_D]\"; exit\n"
-    ));
+    // The shell starts in the Workspace's folder.
+    let shown = scratch.shell(
+        "echo \"[$(cat marker) $BROOD_A $BROOD_B ${BROOD_C-unset} $BROOD_D] [$(pwd)]\"; exit\n",
+    );
     assert!(
         shown.contains(&format!("[here a /workspaces/{alpha_name} unset a-dflt]")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("[/workspaces/{alpha_name}]")),
         "{shown}"
     );
 

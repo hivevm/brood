@@ -275,9 +275,9 @@ half made. An install of Claude Code ends within 15 minutes; past that, it is `u
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>&watch=<bool>`
 
-An interactive terminal: the login shell of the Workspace's user, on a pseudo-terminal of the
-size given (24 by 80 where none is given). With `claude=true`, the login shell runs Claude Code in
-the Workspace's folder in place of an interactive shell. With `session=<id>`, the socket attaches
+An interactive terminal: the login shell of the Workspace's user in the Workspace's folder, on a
+pseudo-terminal of the size given (24 by 80 where none is given). With `claude=true`, the login
+shell runs Claude Code in place of an interactive shell. With `session=<id>`, the socket attaches
 to that terminal Session instead, takes it over from the client that writes to it, and receives
 what it kept first. With `watch=true` as well, it watches the Session: it receives the same
 output, its input and resizes are ignored, and it takes nothing over. A watcher that reads slower

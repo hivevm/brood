@@ -1489,13 +1489,16 @@ async fn terminal<B: Backend + 'static>(
         rows: opening.rows.unwrap_or(24).max(1),
         cols: opening.cols.unwrap_or(80).max(1),
     };
-    let (command, cwd) = if opening.claude == Some(true) {
-        match shared.backend.inspect(&container).await {
-            Ok(info) => (claude_argv(&shared.claude, &[]), info.working_dir),
-            Err(e) => return error(StatusCode::BAD_GATEWAY, e),
-        }
+    // The shell and Claude Code both start in the Workspace's folder, the container's working
+    // folder.
+    let cwd = match shared.backend.inspect(&container).await {
+        Ok(info) => info.working_dir,
+        Err(e) => return error(StatusCode::BAD_GATEWAY, e),
+    };
+    let command = if opening.claude == Some(true) {
+        claude_argv(&shared.claude, &[])
     } else {
-        (Vec::new(), String::new())
+        Vec::new()
     };
     let start = match (opening.session, opening.watch == Some(true)) {
         (Some(id), true) => Start::Watch(id),

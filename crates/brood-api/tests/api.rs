@@ -600,12 +600,17 @@ async fn a_terminal_of_a_running_workspace_takes_input_and_follows_its_size() {
         .unwrap();
     socket
         .send(Message::Binary(
-            b"stty size; echo \"[$((6*7))]\"\n".to_vec().into(),
+            b"stty size; echo \"in [$(pwd)] [$((6*7))]\"\n"
+                .to_vec()
+                .into(),
         ))
         .await
         .unwrap();
     let seen = read_until(&mut socket, "[42]").await;
     assert!(seen.contains("30 100"), "{seen:?}");
+    // The shell starts in the Workspace's folder, not in the home.
+    let folder = scratch().join("work").display().to_string();
+    assert!(seen.contains(&format!("in [{folder}]")), "{seen:?}");
     socket
         .send(Message::Text(r#"{"resize":{"rows":40,"cols":120}}"#.into()))
         .await
