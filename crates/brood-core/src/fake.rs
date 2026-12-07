@@ -46,6 +46,8 @@ pub(crate) struct FakeBackend {
     pub capacity: crate::Capacity,
     /// What `usage` answers, for every container.
     pub usage: crate::Usage,
+    /// What `follow_logs` streams of every container, after which its stream ends.
+    pub log_parts: Vec<crate::LogPart>,
     /// Whether the engine maps the host user by `keep-id`, as rootless Podman does.
     pub keep_id: bool,
     /// The images the engine holds, by name; `pull` adds one with the id `id-<name>`.
@@ -199,6 +201,11 @@ impl Backend for FakeBackend {
 
     async fn logs(&self, _container: &str) -> Result<String, CoreError> {
         Ok(self.log.clone())
+    }
+
+    async fn follow_logs(&self, _: &str, _: i64) -> Result<crate::LogStream, CoreError> {
+        let parts = self.log_parts.clone().into_iter().map(Ok);
+        Ok(Box::pin(futures_util::stream::iter(parts)))
     }
 
     async fn remove(&self, container: &str) -> Result<(), CoreError> {

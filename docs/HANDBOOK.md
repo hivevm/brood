@@ -439,6 +439,40 @@ its host command; use `brood up` with the options for those.
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.
 
+### Telemetry to a collector
+
+`brood serve` sends metrics, logs, and traces to an OpenTelemetry collector over OTLP/HTTP, where
+you name one:
+
+```console
+$ brood serve --otlp http://localhost:4318
+brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
+brood serve: listens on 127.0.0.1:41873
+brood serve: the token is new at each start; stop with Ctrl-C
+brood serve: sends telemetry to http://localhost:4318/v1/traces, …/v1/metrics, …/v1/logs
+```
+
+Without `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT` names the collector, or
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and its siblings name one signal each. Without either,
+nothing is sent. The other `OTEL_*` variables apply as usual. `OTEL_SERVICE_NAME` defaults to
+`brood`, `OTEL_METRIC_EXPORT_INTERVAL` to 60 seconds, and `OTEL_SDK_DISABLED=true` turns the
+export off. Only `http://` and `http/protobuf` are sent; another scheme or protocol stops
+`brood serve` as it starts.
+
+What is sent:
+
+| Signal | What |
+|---|---|
+| Metrics | each running Workspace's `container.cpu.usage`, `container.memory.usage`, `brood.container.memory.limit`, `brood.container.pids`, `container.network.io`, and `container.disk.io`, as `brood stats` counts them; `process.memory.usage` and `process.cpu.time` of `brood serve` and the brood daemon |
+| Logs | each running Workspace's container log, line by line; the output of each process Session that starts while `brood serve` runs, such as `brood exec` and Claude Code with a prompt, and its exit; the messages `brood serve` prints |
+| Traces | a span per request of the API, and one per start of a Workspace in the UI, with its phases as events |
+
+The output of a terminal is never sent, since it echoes what you type. The output of a process
+is, with any secret it prints. A collector that is down costs nothing but the data of that time:
+nothing is printed, and no request waits for it. Nothing is passed into the Workspaces; software
+in one that sends telemetry of its own is set up in its `devcontainer.json`
+([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)).
+
 ## 10. When `brood up` refuses
 
 `brood up` checks a definition before it calls the engine, and every command names the cause of
@@ -518,5 +552,5 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood daemon` | hold the forwards in the foreground |
 | `brood daemon status` | list the forwards the daemon holds |
 | `brood daemon stop` | end the daemon and its forwards |
-| `brood serve` | serve the web UI and the local API; `--port` |
+| `brood serve` | serve the web UI and the local API; `--port`, `--otlp` |
 | `brood stats [<container>]` | what the running Workspaces use; one in full with its peaks |

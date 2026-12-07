@@ -166,6 +166,10 @@ impl Backend for Fake {
     async fn logs(&self, _: &str) -> Result<String, CoreError> {
         Ok(self.helper.lock().unwrap().1.clone())
     }
+    async fn follow_logs(&self, _: &str, _: i64) -> Result<brood_core::LogStream, CoreError> {
+        let line = brood_core::LogPart::Stdout(b"hello from the container\n".to_vec());
+        Ok(Box::pin(futures_util::stream::iter([Ok(line)])))
+    }
     async fn remove(&self, container: &str) -> Result<(), CoreError> {
         self.containers
             .lock()
@@ -285,6 +289,16 @@ impl Served {
     /// `start_with`; where `daemon` asks for it, the forwards come from a `Holder` over the fake,
     /// as the daemon holds them, and `serve` shows them.
     async fn start_from(fake: Fake, claude: &str, daemon: bool) -> Self {
+        Self::start_exporting(fake, claude, daemon, None).await
+    }
+
+    /// `start_from`, sending to the collector of `telemetry` where there is one.
+    async fn start_exporting(
+        fake: Fake,
+        claude: &str,
+        daemon: bool,
+        telemetry: Option<Arc<brood_api::telemetry::Telemetry>>,
+    ) -> Self {
         // `open_tunnel` reads a server binary before it execs; the fake's exec ignores it.
         let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
@@ -301,6 +315,7 @@ impl Served {
         let home = scratch().join("home").display().to_string();
         settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
         settings.claude = claude.to_string();
+        settings.telemetry = telemetry;
         let source: brood_api::ForwardSource = if daemon {
             let holder = brood_api::Holder::new(fake.clone(), dir.clone());
             tokio::spawn(std::sync::Arc::clone(&holder).hold());
@@ -1595,4 +1610,137 @@ async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
         std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(),
         "serve held the port itself"
     );
+}
+
+/// The bodies a collector received, each with its path.
+type Received = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+
+/// A collector of the test's own: it keeps the body of each export it receives, by its path.
+async fn collector() -> (String, Received) {
+    let received: Received = Arc::default();
+    let kept = received.clone();
+    let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: axum::body::Bytes| {
+        let kept = kept.clone();
+        async move {
+            kept.lock()
+                .unwrap()
+                .push((uri.path().to_string(), body.to_vec()));
+            (
+                [(axum::http::header::CONTENT_TYPE, "application/x-protobuf")],
+                Vec::<u8>::new(),
+            )
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    (url, received)
+}
+
+/// The collector named by `url`, its metrics read every 200 ms.
+fn collector_at(url: &str) -> brood_api::telemetry::Collector {
+    brood_api::telemetry::Collector {
+        traces: Some(format!("{url}/v1/traces")),
+        metrics: Some(format!("{url}/v1/metrics")),
+        logs: Some(format!("{url}/v1/logs")),
+        interval: std::time::Duration::from_millis(200),
+    }
+}
+
+/// Whether some body received at `path` holds `needle`; OTLP's protobuf keeps strings as they are.
+fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle: &str) -> bool {
+    received
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(p, body)| p == path && body.windows(needle.len()).any(|w| w == needle.as_bytes()))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp
+    let (url, received) = collector().await;
+    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let served = Served::start_exporting(
+        Fake::with(TWO),
+        &stub().display().to_string(),
+        false,
+        Some(telemetry.clone()),
+    )
+    .await;
+    let auth = [("Authorization", served.bearer())];
+    let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (status, _, _) = served.get("/api/v1/workspaces", &auth).await;
+    assert_eq!(status, 200);
+    // A process Session's output: the stub of Claude Code names its arguments.
+    let (status, _) = served
+        .post(
+            "/api/v1/workspaces/alpha/claude",
+            r#"{"prompt":"sent-to-the-collector"}"#,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let wanted = [
+        ("/v1/traces", "GET /api/v1/workspaces"),
+        ("/v1/traces", "http.route"),
+        ("/v1/metrics", "container.memory.usage"),
+        ("/v1/metrics", "process.memory.usage"),
+        ("/v1/logs", "hello from the container"),
+        ("/v1/logs", "sent-to-the-collector"),
+    ];
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    loop {
+        let flushed = telemetry.clone();
+        tokio::task::spawn_blocking(move || flushed.flush())
+            .await
+            .unwrap();
+        let missing: Vec<_> = wanted
+            .iter()
+            .filter(|(path, needle)| !holds(&received, path, needle))
+            .collect();
+        if missing.is_empty() {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the collector did not receive {missing:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collector_out_of_reach_leaves_every_request_answered() {
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp
+    let url = format!("http://127.0.0.1:{}", free_port());
+    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let served = Served::start_exporting(
+        Fake::with(TWO),
+        &stub().display().to_string(),
+        false,
+        Some(telemetry.clone()),
+    )
+    .await;
+    let auth = [("Authorization", served.bearer())];
+    let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        let (status, _, _) = served.get("/api/v1/workspaces", &auth).await;
+        assert_eq!(status, 200);
+        let (status, _, _) = served.get("/api/v1/usage", &auth).await;
+        assert_eq!(status, 200);
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    // A flush to no collector returns, with nothing to show for it.
+    let flushed = telemetry.clone();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        tokio::task::spawn_blocking(move || flushed.flush()),
+    )
+    .await
+    .expect("the flush returned")
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), telemetry.shutdown())
+        .await
+        .expect("the shutdown returned within its bound");
 }

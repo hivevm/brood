@@ -6,6 +6,7 @@
 //! it, or from a foreign `Origin`, is refused with 401 before anything else happens.
 
 pub mod after_start;
+pub mod telemetry;
 pub mod usage;
 
 mod lifecycle;
@@ -90,6 +91,8 @@ pub struct Settings {
     pub host_user: String,
     /// The process id of the brood daemon that runs, where one does (API-workspace-usage §5).
     pub daemon_pid: DaemonPid,
+    /// The export to a collector, where one is named (OPS-serve-exports-telemetry-over-otlp).
+    pub telemetry: Option<Arc<telemetry::Telemetry>>,
 }
 
 /// Asks for the process id of the brood daemon that runs; `None` where none answers.
@@ -106,6 +109,7 @@ impl Settings {
             claude: "claude".into(),
             host_user: brood_core::git::host_user(),
             daemon_pid: Arc::new(|| Box::pin(async { None })),
+            telemetry: None,
         }
     }
 }
@@ -124,6 +128,7 @@ struct Shared<B> {
     claude: String,
     host_user: String,
     daemon_pid: DaemonPid,
+    telemetry: Option<Arc<telemetry::Telemetry>>,
     /// The origins a browser sends from the server's own pages.
     origins: [String; 2],
     /// The `Host` headers a request to this server sends; a rebound name sends another.
@@ -170,6 +175,17 @@ pub async fn serve<B: Backend + 'static>(
     source: ForwardSource,
 ) -> std::io::Result<()> {
     let (app, shared) = router_with(&listener, backend, settings)?;
+    if let Some(telemetry) = shared.telemetry.clone() {
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if telemetry.counts_wanted() {
+            tokio::spawn(count_for_export(shared.clone(), telemetry.clone()));
+        }
+        if telemetry.logs_wanted() {
+            tokio::spawn(follow_for_export(shared.clone(), telemetry, since));
+        }
+    }
     tokio::spawn(async move {
         loop {
             *shared.forwards.lock().unwrap() = source().await.unwrap_or_default();
@@ -177,6 +193,300 @@ pub async fn serve<B: Backend + 'static>(
         }
     });
     axum::serve(listener, app).await
+}
+
+/// A span for each request of the API: its method, its route, and its status
+/// (OPS-serve-exports-telemetry-over-otlp §6).
+async fn traced<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    request: axum::extract::Request,
+    next: middleware::Next,
+) -> Response {
+    let Some(telemetry) = &shared.telemetry else {
+        return next.run(request).await;
+    };
+    let method = request.method().to_string();
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or_else(
+            || request.uri().path().to_string(),
+            |p| p.as_str().to_string(),
+        );
+    let span = telemetry.span(
+        format!("{method} {route}"),
+        vec![
+            opentelemetry::KeyValue::new("http.request.method", method),
+            opentelemetry::KeyValue::new("http.route", route),
+        ],
+    );
+    let response = next.run(request).await;
+    if let Some(span) = span {
+        let status = response.status();
+        span.set(opentelemetry::KeyValue::new(
+            "http.response.status_code",
+            i64::from(status.as_u16()),
+        ));
+        if status.is_server_error() {
+            span.fail(status.to_string());
+        }
+    }
+    response
+}
+
+/// Reads each running Workspace's count, and Brood's own processes, once per interval of the
+/// metrics (OPS-serve-exports-telemetry-over-otlp §4).
+async fn count_for_export<B: Backend>(
+    shared: Arc<Shared<B>>,
+    telemetry: Arc<telemetry::Telemetry>,
+) {
+    loop {
+        let mut counts = telemetry::Counts::default();
+        if let Ok(all) = usage::of_all(&shared.backend).await {
+            counts.workspaces = all
+                .into_iter()
+                .filter_map(|(w, counted)| Some((w.name, w.container, counted.ok()?)))
+                .collect();
+        }
+        counts
+            .processes
+            .extend(usage::process(std::process::id()).map(|p| ("serve", p)));
+        if let Some(pid) = (shared.daemon_pid)().await {
+            counts
+                .processes
+                .extend(usage::process(pid).map(|p| ("daemon", p)));
+        }
+        telemetry.set_counts(counts);
+        tokio::time::sleep(telemetry.interval).await;
+    }
+}
+
+/// Follows each running Workspace's log and process Sessions, as each starts running, and sends
+/// what they write (OPS-serve-exports-telemetry-over-otlp §5). `since` is the start of
+/// `brood serve`, in seconds since the Unix epoch.
+async fn follow_for_export<B: Backend + 'static>(
+    shared: Arc<Shared<B>>,
+    telemetry: Arc<telemetry::Telemetry>,
+    since: u64,
+) {
+    let followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
+    loop {
+        if let Ok(all) = workspace::list(&shared.backend).await {
+            let running: std::collections::HashSet<String> = all
+                .iter()
+                .filter(|w| w.state == "running")
+                .map(|w| w.container.clone())
+                .collect();
+            followed.lock().unwrap().retain(|c| running.contains(c));
+            for w in all.into_iter().filter(|w| w.state == "running") {
+                if !followed.lock().unwrap().insert(w.container.clone()) {
+                    continue;
+                }
+                tokio::spawn(follow_log(
+                    shared.clone(),
+                    telemetry.clone(),
+                    w.clone(),
+                    since,
+                ));
+                tokio::spawn(follow_sessions(
+                    shared.clone(),
+                    telemetry.clone(),
+                    followed.clone(),
+                    w,
+                    since,
+                ));
+            }
+        }
+        tokio::time::sleep(EXPORT_POLL).await;
+    }
+}
+
+/// How often `brood serve` looks for Workspaces and Sessions to follow for the export.
+const EXPORT_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Sends each line of the engine's log of the Workspace `w`.
+async fn follow_log<B: Backend>(
+    shared: Arc<Shared<B>>,
+    telemetry: Arc<telemetry::Telemetry>,
+    w: workspace::Workspace,
+    since: u64,
+) {
+    use futures_util::StreamExt;
+    let Ok(mut parts) = shared
+        .backend
+        .follow_logs(&w.container, i64::try_from(since).unwrap_or(0))
+        .await
+    else {
+        return;
+    };
+    let (mut out, mut err) = (telemetry::Lines::default(), telemetry::Lines::default());
+    let send = |line: String, stream: &'static str| {
+        telemetry.log(
+            None,
+            &line,
+            vec![
+                ("brood.workspace.name", w.name.clone().into()),
+                ("container.id", w.container.clone().into()),
+                ("log.iostream", stream.into()),
+            ],
+        );
+    };
+    while let Some(Ok(part)) = parts.next().await {
+        let (lines, stream) = match &part {
+            brood_core::LogPart::Stdout(bytes) => (out.push(bytes), "stdout"),
+            brood_core::LogPart::Stderr(bytes) => (err.push(bytes), "stderr"),
+        };
+        for line in lines {
+            send(line, stream);
+        }
+    }
+    for (rest, stream) in [(out.rest(), "stdout"), (err.rest(), "stderr")] {
+        if let Some(line) = rest {
+            send(line, stream);
+        }
+    }
+}
+
+/// Watches each process Session of the Workspace `w` that starts while `brood serve` runs, and
+/// sends its output, until the Workspace leaves `followed`.
+async fn follow_sessions<B: Backend>(
+    shared: Arc<Shared<B>>,
+    telemetry: Arc<telemetry::Telemetry>,
+    followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    w: workspace::Workspace,
+    since: u64,
+) {
+    let mut connection = None;
+    while followed.lock().unwrap().contains(&w.container) {
+        if connection.is_none() {
+            connection = connection_to(&shared, &w.container)
+                .await
+                .ok()
+                .map(|(c, _)| c);
+        }
+        if let Some(open) = connection.as_mut() {
+            match open.sessions().await {
+                Ok(sessions) => {
+                    for info in sessions {
+                        if info.kind != "process"
+                            || info.started < since
+                            || info.exit.is_some()
+                            || !telemetry.claim(&w.container, info.id)
+                        {
+                            continue;
+                        }
+                        if let Ok(process) = open.watch_process(info.id).await {
+                            tokio::spawn(send_process(
+                                telemetry.clone(),
+                                w.clone(),
+                                info.id,
+                                process,
+                            ));
+                        }
+                    }
+                }
+                Err(_) => connection = None,
+            }
+        }
+        tokio::time::sleep(EXPORT_POLL).await;
+    }
+}
+
+/// Sends each line `process` writes, and its exit, as records of the Session `id` of `w`.
+async fn send_process(
+    telemetry: Arc<telemetry::Telemetry>,
+    w: workspace::Workspace,
+    id: u64,
+    mut process: brood_client::Process,
+) {
+    let mut lines = SessionLines::new(&telemetry, &w, id);
+    while let Ok(Some(event)) = process.next().await {
+        if !lines.event(event) {
+            break;
+        }
+    }
+    lines.end();
+}
+
+/// The lines of a process Session's output, sent as records (OPS-serve-exports-telemetry-over-otlp
+/// §5).
+struct SessionLines<'a> {
+    telemetry: &'a telemetry::Telemetry,
+    workspace: String,
+    container: String,
+    id: u64,
+    out: telemetry::Lines,
+    err: telemetry::Lines,
+}
+
+impl<'a> SessionLines<'a> {
+    fn new(telemetry: &'a telemetry::Telemetry, w: &workspace::Workspace, id: u64) -> Self {
+        Self {
+            telemetry,
+            workspace: w.name.clone(),
+            container: w.container.clone(),
+            id,
+            out: Default::default(),
+            err: Default::default(),
+        }
+    }
+
+    fn send(&self, line: &str, stream: &'static str) {
+        self.telemetry
+            .log(None, line, self.attributes(Some(stream)));
+    }
+
+    fn attributes(&self, stream: Option<&'static str>) -> Vec<(&'static str, telemetry::AnyValue)> {
+        let mut attributes = vec![
+            ("brood.workspace.name", self.workspace.clone().into()),
+            ("container.id", self.container.clone().into()),
+            ("brood.session.id", (self.id as i64).into()),
+        ];
+        if let Some(stream) = stream {
+            attributes.push(("log.iostream", stream.into()));
+        }
+        attributes
+    }
+
+    /// Sends the lines `event` completes; `false` once it was the last.
+    fn event(&mut self, event: ProcessEvent) -> bool {
+        match event {
+            ProcessEvent::Stdout(data) => {
+                for line in self.out.push(&data) {
+                    self.send(&line, "stdout");
+                }
+                true
+            }
+            ProcessEvent::Stderr(data) => {
+                for line in self.err.push(&data) {
+                    self.send(&line, "stderr");
+                }
+                true
+            }
+            ProcessEvent::Exit(status) => {
+                self.end();
+                let mut attributes = self.attributes(None);
+                attributes.push(("process.exit.code", i64::from(status.code).into()));
+                self.telemetry.log(
+                    Some(telemetry::Severity::Info),
+                    &format!("Session {} ended with {}", self.id, status.code),
+                    attributes,
+                );
+                false
+            }
+            ProcessEvent::TakenOver => false,
+        }
+    }
+
+    /// Sends what is left of a line.
+    fn end(&mut self) {
+        if let Some(line) = self.out.rest() {
+            self.send(&line, "stdout");
+        }
+        if let Some(line) = self.err.rest() {
+            self.send(&line, "stderr");
+        }
+    }
 }
 
 /// The routes of the API and the web UI, behind the check of token and origin.
@@ -202,6 +512,7 @@ fn router_with<B: Backend + 'static>(
         claude: settings.claude,
         host_user: settings.host_user,
         daemon_pid: settings.daemon_pid,
+        telemetry: settings.telemetry,
         origins: [
             format!("http://127.0.0.1:{port}"),
             format!("http://localhost:{port}"),
@@ -232,6 +543,7 @@ fn router_with<B: Backend + 'static>(
         app = app.route(path, get(move || async move { file(kind, body) }));
     }
     let app = app
+        .route_layer(middleware::from_fn_with_state(shared.clone(), traced::<B>))
         .layer(middleware::from_fn_with_state(shared.clone(), guard::<B>))
         .with_state(shared.clone());
     Ok((app, shared))
@@ -768,9 +1080,23 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
     // cut off between two steps would leave a container half made.
     let (messages, mut forwarded) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
     tokio::spawn(async move {
-        let last = match run_start_steps(&shared, request, &messages).await {
+        let trace = shared.telemetry.as_ref().and_then(|t| {
+            t.span(
+                "brood up".into(),
+                vec![opentelemetry::KeyValue::new(
+                    "brood.source",
+                    request.source.clone(),
+                )],
+            )
+        });
+        let last = match run_start_steps(&shared, request, &messages, trace.as_ref()).await {
             Ok(done) => done,
-            Err(e) => serde_json::json!({ "error": e }),
+            Err(e) => {
+                if let Some(trace) = &trace {
+                    trace.fail(e.clone());
+                }
+                serde_json::json!({ "error": e })
+            }
         };
         let _ = messages.send(last);
     });
@@ -804,9 +1130,13 @@ async fn run_start_steps<B: Backend>(
     shared: &Shared<B>,
     request: StartRequest,
     messages: &tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
+    trace: Option<&telemetry::Trace>,
 ) -> Result<serde_json::Value, String> {
     let phases = messages.clone();
     let progress = move |phase: workspace::Phase| {
+        if let Some(trace) = trace {
+            trace.event(phase.key(), phase.detail().map(str::to_string));
+        }
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
     let env = shared.env.clone();
@@ -827,6 +1157,9 @@ async fn run_start_steps<B: Backend>(
     .map_err(|e| e.to_string())?;
     let notices = messages.clone();
     let notice = move |key: &'static str| {
+        if let Some(trace) = trace {
+            trace.event(key, None);
+        }
         let _ = notices.send(serde_json::json!({ "phase": key, "detail": null }));
     };
     // A program in place of `claude` needs no install.
@@ -888,9 +1221,19 @@ async fn claude<B: Backend>(
             );
         }
     };
-    let (mut connection, folder) = match connection(&shared, &name).await {
+    let container = match running(&shared, &name).await {
+        Ok(container) => container,
+        Err(refused) => return refused.into_response(),
+    };
+    let (mut connection, folder) = match connection_to(&shared, &container).await {
         Ok(opened) => opened,
         Err(refused) => return refused.into_response(),
+    };
+    let workspace = workspace::Workspace {
+        name: name.clone(),
+        source: String::new(),
+        state: "running".into(),
+        container: container.clone(),
     };
     let mut args = vec!["-p".to_string(), request.prompt];
     args.extend(request.args);
@@ -900,6 +1243,15 @@ async fn claude<B: Backend>(
     let ran = async {
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
+        // Its output is sent from here, where it is read, and the watcher of Sessions passes it
+        // by (OPS-serve-exports-telemetry-over-otlp §5).
+        let telemetry = shared.telemetry.as_ref().filter(|t| t.logs_wanted());
+        let mut lines = match (telemetry, session) {
+            (Some(telemetry), Some(id)) if telemetry.claim(&container, id) => {
+                Some(SessionLines::new(telemetry, &workspace, id))
+            }
+            _ => None,
+        };
         // Claude Code reads a piped input up to its end; it gets none.
         process.control().close_stdin().await?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -911,7 +1263,11 @@ async fn claude<B: Backend>(
             into.extend_from_slice(&data[..data.len().min(room)]);
         };
         loop {
-            match process.next().await? {
+            let event = process.next().await?;
+            if let (Some(lines), Some(event)) = (lines.as_mut(), event.clone()) {
+                lines.event(event);
+            }
+            match event {
                 Some(ProcessEvent::Stdout(data)) => keep(&mut stdout, data),
                 Some(ProcessEvent::Stderr(data)) => keep(&mut stderr, data),
                 Some(ProcessEvent::Exit(status)) => {

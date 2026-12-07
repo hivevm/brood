@@ -107,6 +107,14 @@ pub trait Backend: Send + Sync {
     /// What the container wrote to its standard output and error.
     fn logs(&self, container: &str) -> impl Future<Output = Result<String, CoreError>> + Send;
 
+    /// What the container writes to its standard output and error from `since`, in seconds since
+    /// the Unix epoch, as it writes it, until it stops (OPS-serve-exports-telemetry-over-otlp §5).
+    fn follow_logs(
+        &self,
+        container: &str,
+        since: i64,
+    ) -> impl Future<Output = Result<LogStream, CoreError>> + Send;
+
     /// Removes the container, running or not.
     fn remove(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
@@ -286,6 +294,16 @@ pub struct ContainerSpec {
 
 /// A tar archive as the engine sends it.
 pub type Archive = Pin<Box<dyn AsyncRead + Send>>;
+
+/// A part of what a container wrote, and the stream it wrote it to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogPart {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
+}
+
+/// What a container writes, as the engine streams it.
+pub type LogStream = Pin<Box<dyn futures_util::Stream<Item = Result<LogPart, CoreError>> + Send>>;
 
 /// The byte stream of an Exec Tunnel: the exec's standard input and output.
 pub type Tunnel = Pin<Box<dyn TunnelIo>>;

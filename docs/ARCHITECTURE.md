@@ -114,7 +114,10 @@ The seven crates and the edges allowed between them are
   ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)). Its module `usage` reads
   what a Workspace uses, for `brood stats` and the API alike: the engine's count through the
   Backend, and its peaks and the Brood Server's own share through a `Connection`, from the
-  container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its `Holder`
+  container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
+  `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
+  ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)). Its
+  `Holder`
   holds the forwards of every running Workspace, for `brood daemon` and for a `brood serve` without
   one, and its `found_rule` decides which found port a holder serves.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
@@ -383,6 +386,12 @@ except that no file of it is read through a symbolic link, and a build reads not
    `run_in_login_shell`, `list_dir`, and `read_file`.
 6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
    its error, as the daemon reports them. The API holds no forward itself.
+7. Where `--otlp` or the `OTEL_*` variables name a collector, the module `telemetry` of
+   `brood-api` exports over OTLP/HTTP from the SDK's threads. A layer makes a span of each
+   request, and the start stream one with its phases as events. One task reads the counts of
+   `usage` at each interval of the metrics. Another follows each running Workspace: the engine's
+   log stream, and each new process Session through a watcher on a tunnel of its own
+   ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)).
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,

@@ -352,6 +352,34 @@ impl Backend for DockerBackend {
         Ok(text)
     }
 
+    async fn follow_logs(
+        &self,
+        container: &str,
+        since: i64,
+    ) -> Result<crate::LogStream, CoreError> {
+        use bollard::container::LogOutput;
+        let options = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .follow(true)
+            .since(i32::try_from(since).unwrap_or(0))
+            .build();
+        let frames = self.docker.logs(container, Some(options));
+        Ok(Box::pin(frames.filter_map(|frame| async move {
+            match frame {
+                Ok(LogOutput::StdErr { message }) => {
+                    Some(Ok(crate::LogPart::Stderr(message.to_vec())))
+                }
+                // A container with a terminal writes one stream, its console.
+                Ok(LogOutput::StdOut { message } | LogOutput::Console { message }) => {
+                    Some(Ok(crate::LogPart::Stdout(message.to_vec())))
+                }
+                Ok(LogOutput::StdIn { .. }) => None,
+                Err(e) => Some(Err(engine(e))),
+            }
+        })))
+    }
+
     async fn remove(&self, container: &str) -> Result<(), CoreError> {
         let options = RemoveContainerOptionsBuilder::new().force(true).build();
         self.docker

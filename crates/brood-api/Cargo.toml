@@ -8,10 +8,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "matched-path", "query", "tokio", "ws"] }
 brood-client = { path = "../brood-client" }
 brood-core = { path = "../brood-core" }
 futures-util = "0.3.34"
+opentelemetry = { version = "0.33.1", default-features = false, features = ["trace", "metrics", "logs"] }
+opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "reqwest-blocking-client", "trace", "metrics", "logs"] }
+opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace", "metrics", "logs"] }
 rustix = { version = "1.1.6", features = ["param"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.154"
