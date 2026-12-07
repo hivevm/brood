@@ -622,7 +622,7 @@ async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let workspace = workspace::list(&backend)
         .await?
         .into_iter()
-        .find(|w| w.container.starts_with(&container) || given == Some(w.name.as_str()))
+        .find(|w| w.container.starts_with(&container))
         .ok_or_else(|| {
             format!(
                 "'{}' is no Workspace brood started; brood forwards only those",

@@ -110,8 +110,15 @@ fn find_and_choose_workspaces_names_every_command_that_takes_a_workspaces_name()
         .map(|c| format!("brood {c}"))
         .collect();
     for c in [
+        "brood ping",
+        "brood restart-server",
         "brood shell",
         "brood exec",
+        "brood claude",
+        "brood sessions",
+        "brood attach",
+        "brood kill",
+        "brood forward",
         "brood stats",
         "brood task",
         "brood launch",
