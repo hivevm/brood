@@ -328,22 +328,37 @@ releases of its own may run the sensor for their notes.
 
 ### Releases of Brood
 
-Brood's own releases are cut by hand in the workflow `Release`
-([OPS-releases-by-manual-workflow](docs/adr/OPS-releases-by-manual-workflow.md)):
+Brood's own releases are cut by pushing a tag, which the workflow `Release` builds and publishes
+([OPS-releases-on-version-tags](docs/adr/OPS-releases-on-version-tags.md)):
 
 1. Open a pull request into `main` that moves `version` under `[workspace.package]` of
    `Cargo.toml` to `X.Y.Z`, with the `Cargo.lock` it updates. The crates name each other by path
    alone, so that line is the one version to move.
-2. Once it has merged, start the workflow on `main`: under *Actions*, *Release*, *Run workflow*,
-   or `gh workflow run release.yml -f version=X.Y.Z`.
-3. The job `build` refuses a version other than the one in `Cargo.toml`, and a tag that exists.
-   It runs the build checks and builds the archive with `scripts/build-release.sh`, with read
-   rights alone. The job `publish` attests the archive's provenance and publishes the tag
-   `vX.Y.Z` with its GitHub Release, the archive, and `SHA256SUMS`.
+2. Once it has merged, tag the head of `main` and push the tag alone; GitHub starts no workflow
+   for more than three tags pushed at once. The tag's message, kept verbatim, becomes the
+   release's notes:
 
-The job `publish` runs in the environment `release`. Under *Settings*, *Environments*, its
-deployment branches are limited to `main`, so that a run from another branch cannot publish.
-The environment has to exist with that rule before the first release.
+   ```console
+   $ git fetch origin && git tag -a --cleanup=verbatim vX.Y.Z -F .scratch/<notes>.md origin/main
+   $ git push origin vX.Y.Z
+   ```
+
+3. The job `build` refuses a tag whose version is not the one in `Cargo.toml`, and one whose
+   commit is not on `main`. It runs the build checks and builds the archive with
+   `scripts/build-release.sh`, with read rights alone. The job `publish` attests the archive's
+   provenance and publishes the GitHub Release of the tag with the archive and `SHA256SUMS`; it
+   fails where that release exists.
+4. Where a run failed before it published, run it again: *Actions*, *Release*, *Re-run*, or
+   `gh workflow run release.yml --ref vX.Y.Z`. A release left as a draft by a failed upload is
+   deleted by hand first.
+
+Two repository settings must hold before a release:
+
+- The job `publish` runs in the environment `release`. Under *Settings*, *Environments*, its
+  deployment branches and tags are limited to the tags `v*`.
+- Under *Settings*, *Rules*, a tag ruleset for `v*` lets only the maintainers create, move, or
+  delete such a tag. A tag runs the workflow file of its own commit, so without the ruleset a
+  tag on a branch nobody reviewed could publish.
 
 `scripts/build-release.sh X.Y.Z` builds the same archive locally, under `target/dist/`. Its
 actions are pinned by commit SHA, which Dependabot moves

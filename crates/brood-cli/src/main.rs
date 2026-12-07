@@ -60,6 +60,11 @@ enum Command {
         /// The port to listen on; one the system picks where it is 0.
         #[arg(long, default_value_t = 0)]
         port: u16,
+        /// Send the metrics, logs, and traces of brood serve and its Workspaces to the OTLP/HTTP
+        /// collector at this base URL, such as http://localhost:4318. Without it, the OTEL_*
+        /// variables name the collector; without either, nothing is sent.
+        #[arg(long, value_name = "URL")]
+        otlp: Option<String>,
     },
     /// Remove a Workspace's container with all it runs. Its clone or host folder stays, so that
     /// `brood up` brings it back. Where Sessions run, brood asks first on a terminal and refuses
@@ -129,6 +134,14 @@ enum Command {
         #[arg(last = true)]
         args: Vec<String>,
     },
+    /// Show what the running Workspaces use now, as the engine counts it: CPU, memory, and
+    /// processes. Given a Workspace or a container, show it alone, with the peaks since it started
+    /// and its limits.
+    Stats {
+        /// The name of a running Workspace, or the name or id of a running container; every
+        /// running Workspace where none is given.
+        container: Option<String>,
+    },
     /// List the Sessions in the container: the terminals and processes that run on there,
     /// attached or not.
     Sessions {
@@ -191,7 +204,7 @@ async fn main() -> ExitCode {
             up(&source, into.as_deref(), !no_claude, request).await
         }
         Command::Ls => ls().await,
-        Command::Serve { port } => serve(port).await,
+        Command::Serve { port, otlp } => serve(port, otlp.as_deref()).await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Rm { name, force } => rm(&name, force).await,
         Command::Kill {
@@ -230,6 +243,7 @@ async fn main() -> ExitCode {
             std::process::exit(status);
         }
         Command::Sessions { container } => sessions(container.as_deref()).await,
+        Command::Stats { container } => stats(container.as_deref()).await,
         Command::Attach {
             id,
             watch,
@@ -246,7 +260,16 @@ async fn main() -> ExitCode {
             std::process::exit(status);
         }
         Command::Shell { container } => {
-            let status = match shell(container.as_deref(), &[], "").await {
+            // The shell starts in the Workspace's folder, the container's working folder.
+            let opened = async {
+                let backend = DockerBackend::connect()?;
+                let container =
+                    workspace::resolve(&backend, container.as_deref(), &workspace::current_file()?)
+                        .await?;
+                let folder = backend.inspect(&container).await?.working_dir;
+                shell(Some(&container), &[], &folder).await
+            };
+            let status = match opened.await {
                 Ok(status) => status,
                 Err(error) => {
                     eprintln!("brood: {error}");
@@ -425,27 +448,91 @@ async fn ls() -> Done {
     Ok(())
 }
 
-async fn serve(port: u16) -> Done {
+async fn serve(port: u16, otlp: Option<&str>) -> Done {
+    use brood_api::telemetry::{self, Severity};
+    // A collector named wrongly ends serve before it listens; one out of reach never does
+    // (OPS-serve-exports-telemetry-over-otlp §1, §2, §3).
+    let collector = telemetry::collector(otlp, &|name| std::env::var(name).ok())
+        .map_err(|e| format!("serve: {e}"))?;
+    let exported = match &collector {
+        Some(collector) => Some(telemetry::Telemetry::start(collector)?),
+        None => None,
+    };
+    let say = |severity: Severity, text: String| {
+        if severity == Severity::Info {
+            println!("{text}");
+        } else {
+            eprintln!("{text}");
+        }
+        if let Some(exported) = &exported {
+            exported.message(severity, &text);
+        }
+    };
     let backend = DockerBackend::connect()?;
     let listener = brood_api::bind(port).await?;
     let token = brood_api::new_token()?;
+    // The URL carries the token, which the collector does not get.
     println!("brood serve: open {}", brood_api::url(&listener, &token)?);
-    println!("brood serve: the token is new at each start; stop with Ctrl-C");
-    let settings = brood_api::Settings::new(server_dir()?, token);
+    say(
+        Severity::Info,
+        format!("brood serve: listens on {}", listener.local_addr()?),
+    );
+    say(
+        Severity::Info,
+        "brood serve: the token is new at each start; stop with Ctrl-C".into(),
+    );
+    if let Some(collector) = &collector {
+        let to = [&collector.traces, &collector.metrics, &collector.logs]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(", ");
+        say(
+            Severity::Info,
+            format!("brood serve: sends telemetry to {to}"),
+        );
+    }
+    let mut settings = brood_api::Settings::new(server_dir()?, token);
+    settings.telemetry = exported.clone();
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
     // (API-forwards-held-by-daemon §9, §11).
     if start_daemon().await.is_some() {
-        println!("brood serve: brood daemon holds the forwards");
+        say(
+            Severity::Info,
+            "brood serve: brood daemon holds the forwards".into(),
+        );
     } else {
-        eprintln!("brood serve: no brood daemon runs, so no port is forwarded");
+        say(
+            Severity::Warn,
+            "brood serve: no brood daemon runs, so no port is forwarded".into(),
+        );
     }
     let dir = daemon::dir().ok();
+    settings.daemon_pid = std::sync::Arc::new({
+        let dir = dir.clone();
+        move || {
+            let dir = dir.clone();
+            Box::pin(async move { daemon::status(&dir?).await.map(|s| s.pid) })
+        }
+    });
     let source: brood_api::ForwardSource = Box::new(move || {
         let dir = dir.clone();
         Box::pin(async move { daemon::status(&dir?).await.map(|s| s.forwards) })
     });
-    brood_api::serve(listener, backend, settings, source).await?;
+    let Some(exported) = exported else {
+        brood_api::serve(listener, backend, settings, source).await?;
+        return Ok(());
+    };
+    // At Ctrl-C, the last export is sent, waited for at most 2 seconds.
+    tokio::select! {
+        served = brood_api::serve(listener, backend, settings, source) => served?,
+        _ = tokio::signal::ctrl_c() => {
+            exported.message(Severity::Info, "brood serve: stopped");
+        }
+    }
+    exported.shutdown().await;
     Ok(())
 }
 
@@ -879,6 +966,111 @@ async fn terminal(
         reconnect(&container),
     )
     .await
+}
+
+/// `brood stats`: every running Workspace's use in a table, or one container's in full, with the
+/// peaks its Brood Server reads (API-workspace-usage §4).
+async fn stats(given: Option<&str>) -> Done {
+    let backend = DockerBackend::connect()?;
+    let Some(given) = given else {
+        println!("  NAME                  CPU    MEMORY                  PIDS");
+        for (w, counted) in brood_api::usage::of_all(&backend).await? {
+            match counted {
+                Ok(u) => println!(
+                    "  {:<20}  {:>5}  {:<22}  {:>4}",
+                    w.name,
+                    percent(u.cpu_percent),
+                    format!("{} / {}", bytes(u.memory), bytes(u.memory_limit)),
+                    u.pids.map_or("-".into(), |p| p.to_string()),
+                ),
+                Err(e) => println!("  {:<20}  {e}", w.name),
+            }
+        }
+        // Brood's own process on the host that runs on: the daemon, where one runs.
+        let daemon = match daemon::dir() {
+            Ok(dir) => daemon::status(&dir).await.map(|s| s.pid),
+            Err(_) => None,
+        };
+        match daemon.and_then(brood_api::usage::process) {
+            Some(p) => println!(
+                "brood daemon (pid {}): {} memory, peak {}, {} cpu time",
+                p.pid,
+                bytes(p.memory),
+                bytes(p.memory_peak),
+                p.cpu_seconds.map_or("-".into(), |s| format!("{s:.1} s"))
+            ),
+            None => println!("brood daemon: none runs"),
+        }
+        return Ok(());
+    };
+    // A Workspace's name first, as `brood forward` takes it; otherwise a container.
+    let given = workspace::container_of(&backend, given).await?;
+    let (container, mut connection) = session::connect(Some(&given)).await?;
+    let u = backend.usage(&container).await?;
+    let peaks = brood_api::usage::peaks(&mut connection).await;
+    let count = |n: Option<u64>| n.map_or("-".into(), |n| n.to_string());
+    println!("cpu:       {}", percent(u.cpu_percent));
+    println!(
+        "cpus:      {}",
+        peaks
+            .cpu_limit
+            .map_or("no limit".into(), |c| format!("{c:.2} at most"))
+    );
+    println!(
+        "cpu time:  {}",
+        peaks
+            .cpu_seconds
+            .map_or("-".into(), |s| format!("{s:.1} s"))
+    );
+    println!(
+        "memory:    {} of {}",
+        bytes(u.memory),
+        bytes(u.memory_limit)
+    );
+    println!("peak:      {}", bytes(peaks.memory));
+    println!("pids:      {} (peak {})", count(u.pids), count(peaks.pids));
+    println!("net:       {} in, {} out", bytes(u.net_rx), bytes(u.net_tx));
+    println!(
+        "block:     {} read, {} written",
+        bytes(u.block_read),
+        bytes(u.block_write)
+    );
+    if let Some(server) = &peaks.server {
+        println!(
+            "server:    brood-server (pid {}): {} memory, peak {}, {} cpu time",
+            server.pid,
+            bytes(server.memory),
+            bytes(server.memory_peak),
+            server
+                .cpu_seconds
+                .map_or("-".into(), |s| format!("{s:.1} s"))
+        );
+    }
+    Ok(())
+}
+
+/// A share of CPU as `docker stats` shows it, or `-` where none was counted.
+fn percent(share: Option<f64>) -> String {
+    share.map_or("-".into(), |p| format!("{p:.1}%"))
+}
+
+/// A number of bytes in binary units, or `-` where none was counted.
+fn bytes(count: Option<u64>) -> String {
+    let Some(count) = count else {
+        return "-".into();
+    };
+    let units = ["B", "KiB", "MiB", "GiB", "TiB"];
+    let mut value = count as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < units.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{count} B")
+    } else {
+        format!("{value:.1} {}", units[unit])
+    }
 }
 
 /// Prints the Sessions of the container given, or of the current Workspace's.

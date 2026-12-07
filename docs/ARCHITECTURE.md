@@ -106,14 +106,19 @@ The seven crates and the edges allowed between them are
   it. It knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
-  Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API
-  alone ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints
-  are in [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the
-  API's start and for `brood up` alike: it places the server, installs Claude Code, and runs the
-  lifecycle commands through a `Connection`
-  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)). Its `Holder` holds the
-  forwards of every running Workspace, for `brood daemon` and for a `brood serve` without one,
-  and its `found_rule` decides which found port a holder serves.
+  Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API alone
+  ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints are in
+  [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the API's start
+  and for `brood up` alike: it places the server, installs Claude Code, and runs the lifecycle
+  commands through a `Connection`
+  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)). Its module `usage` reads
+  what a Workspace uses, for `brood stats` and the API alike: the engine's count through the
+  Backend, and its peaks and the Brood Server's own share through a `Connection`, from the
+  container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
+  `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
+  ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)). Its
+  `Holder` holds the forwards of every running Workspace, for `brood daemon` and for a `brood serve`
+  without one, and its `found_rule` decides which found port a holder serves.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
@@ -203,8 +208,10 @@ The terminal is a Session, which the module `sessions` of `brood-server` holds i
 every connection shares
 ([API-sessions-resume-where-stopped](adr/API-sessions-resume-where-stopped.md)):
 
-1. The client sends `open` with its `$TERM` and size. The server opens a pseudo-terminal of that
-   size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`. The shell leads
+1. The client sends `open` with its `$TERM`, its size, and the Workspace's folder, the container's
+   working folder. The server opens a pseudo-terminal of that size and starts the login shell of
+   its user from `/etc/passwd`, or `/bin/sh`, in that folder. Where its user cannot enter the
+   folder, the shell starts in the home. The shell leads
    a new session whose controlling terminal it is. The server opens the terminal with
    `O_NOCTTY`, since under runc the server leads a session of its own.
    It holds the shell as a Session with the next id, and answers with that id first.
@@ -280,6 +287,9 @@ The files and processes services ride the same tunnel (G-7):
    the Definition's own that reaches a login, or a `${localEnv:...}` of a login's variable, ends
    it. For every source, a mount that reaches the engine's socket ends it, in the module `socket`
    ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
+   Before it creates or starts a container, it compares `hostRequirements` with the CPUs and
+   memory the engine offers, and names a shortfall in a phase
+   ([API-resource-limits-and-host-requirements](adr/API-resource-limits-and-host-requirements.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
@@ -363,13 +373,12 @@ except that no file of it is read through a symbolic link, and a build reads not
    page's own requests and WebSockets carry. No response may be framed by another page.
 3. The stream of the Workspaces asks the engine once a second, and sends the list when it changed.
 4. A terminal's WebSocket opens the Exec Tunnel as `brood shell` does, and joins its bytes and
-   resizes to the terminal of the Brood Server. With `claude=true` the terminal runs Claude Code
-   in the Workspace's folder, as `brood claude` does; with `session=<id>` it attaches to a
-   terminal Session, as `brood attach` does, and with `watch=true` too it watches one. Its first
-   message names the Session. Selecting a
-   Workspace opens a new shell. The tab Sessions lists the Sessions through `ListSessions`, and
-   opens a terminal there or a process Session on a WebSocket of its own. Closing the page
-   detaches.
+   resizes to the terminal of the Brood Server. Its shell starts in the Workspace's folder. With
+   `claude=true` the terminal runs Claude Code there, as `brood claude` does; with `session=<id>`
+   it attaches to a terminal Session, as `brood attach` does, and with `watch=true` too it
+   watches one. Its first message names the Session. Selecting a Workspace opens a new shell.
+   The tab Sessions lists the Sessions through `ListSessions`, and opens a terminal there or a
+   process Session on a WebSocket of its own. Closing the page detaches.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
    forwards each `Phase` it reports as it begins. It then calls `after_start`, as `brood up` does,
    which places the server, installs Claude Code, and runs the lifecycle commands. The
@@ -377,6 +386,13 @@ except that no file of it is read through a symbolic link, and a build reads not
    `run_in_login_shell`, `list_dir`, and `read_file`.
 6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
    its error, as the daemon reports them. The API holds no forward itself.
+7. Where `--otlp` or the `OTEL_*` variables name a collector, the module `telemetry` of
+   `brood-api` exports over OTLP/HTTP from the SDK's threads. A layer makes a span of each
+   request, and the start stream one with its phases as events. One task reads the counts of
+   `usage` at least every 10 seconds. Another follows each running Workspace: the engine's log
+   stream, resumed after a stop, and each process Session found running through a watcher on a
+   tunnel of its own
+   ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)).
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,

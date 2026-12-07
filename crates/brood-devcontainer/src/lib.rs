@@ -5,6 +5,7 @@
 
 mod build;
 mod feature;
+mod host_requirements;
 mod jsonc;
 mod lifecycle;
 mod mount;
@@ -21,6 +22,7 @@ pub use feature::{
     Feature, FeatureMetadata, FeatureRef, Lock, Version, install_order, is_digest, lock_path,
     locked_digest, option_variable, option_variables, parse_metadata,
 };
+pub use host_requirements::HostRequirements;
 pub use lifecycle::{Command, Lifecycle};
 pub use mount::{Mount, MountKind, Tmpfs};
 pub use ports::{OnAutoForward, PortAttributes, PortProtocol, PortsAttributes};
@@ -51,10 +53,12 @@ pub const SUBSET: &[&str] = &[
     "portsAttributes",
     "otherPortsAttributes",
     "runArgs",
+    "hostRequirements",
 ];
 
-/// The properties Brood accepts and names as not acted on (§14).
-pub const NOT_ACTED_ON: &[&str] = &["shutdownAction", "hostRequirements"];
+/// The properties Brood accepts and names as not acted on (§14); of `hostRequirements`, its
+/// `storage` and `gpu` are named so too (API-resource-limits-and-host-requirements).
+pub const NOT_ACTED_ON: &[&str] = &["shutdownAction"];
 
 /// The properties for other tools, which Brood ignores (§5).
 pub const IGNORED: &[&str] = &["$schema", "customizations"];
@@ -99,7 +103,11 @@ pub struct Definition {
     pub forward_ports: Vec<u16>,
     /// How each port is forwarded (API-forwards-held-by-daemon §1).
     pub ports_attributes: PortsAttributes,
-    /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14).
+    /// The CPUs and memory `hostRequirements` asks of the host
+    /// (API-resource-limits-and-host-requirements).
+    pub host_requirements: HostRequirements,
+    /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14),
+    /// then the keys of `hostRequirements` Brood does not check.
     pub not_acted_on: Vec<String>,
 }
 
@@ -380,6 +388,7 @@ pub fn resolve_from(
     }
 
     let run_args = run_args::read(object.get("runArgs"), &sub)?;
+    let (host_requirements, not_checked) = host_requirements::read(object.get("hostRequirements"))?;
 
     let features = feature::parse_features(object.get("features"))?;
     let override_order = feature::parse_override(object.get("overrideFeatureInstallOrder"))?;
@@ -438,10 +447,12 @@ pub fn resolve_from(
         lifecycle,
         forward_ports,
         ports_attributes,
+        host_requirements,
         not_acted_on: NOT_ACTED_ON
             .iter()
             .filter(|p| object.contains_key(**p))
             .map(|p| p.to_string())
+            .chain(not_checked)
             .collect(),
     })
 }

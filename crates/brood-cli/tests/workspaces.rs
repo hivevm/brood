@@ -250,11 +250,16 @@ fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
     // The folder lies at /workspaces/<name>, with the environment of the definition, and
     // `${containerEnv:...}` read from the container's own.
     // Verifies: API-container-env-in-remote-env
-    let shown = scratch.shell(&format!(
-        "echo \"[$(cat /workspaces/{alpha_name}/marker) $BROOD_A $BROOD_B ${{BROOD_C-unset}} $BROOD_D]\"; exit\n"
-    ));
+    // The shell starts in the Workspace's folder.
+    let shown = scratch.shell(
+        "echo \"[$(cat marker) $BROOD_A $BROOD_B ${BROOD_C-unset} $BROOD_D] [$(pwd)]\"; exit\n",
+    );
     assert!(
         shown.contains(&format!("[here a /workspaces/{alpha_name} unset a-dflt]")),
+        "{shown}"
+    );
+    assert!(
+        shown.contains(&format!("[/workspaces/{alpha_name}]")),
         "{shown}"
     );
 
@@ -473,19 +478,42 @@ fn the_run_args_reach_the_container() {
         &name,
         r#"{ "image": "debian:bookworm-slim", "runArgs": [
             "--add-host=host.docker.internal:host-gateway", "--hostname", "hivevm-test",
-            "--pids-limit=4096", "--tmpfs", "/scratch:mode=1777" ] }"#,
+            "--pids-limit=4096", "--tmpfs", "/scratch:mode=1777",
+            "--memory=256m", "--memory-swap=512m", "--cpus=0.5" ] }"#,
     );
     let (ok, _, stderr) = scratch.up(&folder);
     assert!(ok, "brood up with run arguments failed: {stderr}");
     let (ok, _, stderr) = scratch.brood(&["use", &name]);
     assert!(ok, "brood use failed: {stderr}");
+    // The limits read in the container's own cgroup (API-resource-limits-and-host-requirements).
+    // Verifies: API-resource-limits-and-host-requirements
     let shown = scratch.shell(
         "echo \"[$(hostname)] [$(stat -c %a /scratch)] \
-         [$(grep -c host.docker.internal /etc/hosts)]\"; exit\n",
+         [$(grep -c host.docker.internal /etc/hosts)] \
+         [$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo v1)] \
+         [$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo v1)]\"; exit\n",
     );
     assert!(shown.contains("[hivevm-test]"), "{shown}");
     assert!(shown.contains("[1777]"), "{shown}");
     assert!(shown.contains("[1]"), "{shown}");
+    // Under cgroup v1 the container has no files of cgroup v2 to read the limits from.
+    let v2 = !shown.contains("[v1]");
+    if v2 {
+        assert!(shown.contains("[268435456]"), "{shown}");
+        assert!(shown.contains("[50000 100000]"), "{shown}");
+    }
+
+    // brood stats reads the Workspace's use, its peaks, and its limit of CPUs.
+    // Verifies: API-workspace-usage
+    let (ok, stdout, stderr) = scratch.brood(&["stats", &name]);
+    assert!(ok, "brood stats failed: {stderr}");
+    if v2 {
+        assert!(stdout.contains("cpus:      0.50 at most"), "{stdout}");
+    }
+    assert!(stdout.contains("of 256.0 MiB"), "{stdout}");
+    let (ok, stdout, stderr) = scratch.brood(&["stats"]);
+    assert!(ok, "brood stats of all failed: {stderr}");
+    assert!(stdout.contains(&name), "{stdout}");
 }
 
 #[test]
@@ -545,7 +573,7 @@ fn brood_starts_its_own_repository_with_its_tools_and_its_hooks_setting() {
         "{stderr}"
     );
     assert!(
-        stderr.contains("hostRequirements of the definition"),
+        stderr.contains("hostRequirements.storage of the definition"),
         "{stderr}"
     );
     let (ok, _, stderr) = scratch.brood(&["use", &name]);

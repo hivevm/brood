@@ -456,19 +456,22 @@ fn an_option_reaches_install_sh_by_the_specifications_variable_name() {
 }
 
 #[test]
-fn shutdown_action_and_host_requirements_are_accepted_and_kept_as_not_acted_on() {
+fn shutdown_action_and_the_storage_of_host_requirements_are_named_as_not_acted_on() {
+    //! Verifies: API-resource-limits-and-host-requirements
     let folder = folder(
         "not-acted-on",
         &[(
             ".devcontainer/devcontainer.json",
-            r#"{ "image": "debian", "hostRequirements": { "cpus": 2 },
+            r#"{ "image": "debian", "hostRequirements": { "cpus": 2, "storage": "32gb" },
                  "shutdownAction": "stopContainer" }"#,
         )],
     );
     let definition = read(&folder, &no_env).unwrap();
+    // The CPUs are checked when the Workspace starts; the storage is named as not acted on.
+    assert_eq!(definition.host_requirements.cpus, Some(2));
     assert_eq!(
         definition.not_acted_on,
-        ["shutdownAction", "hostRequirements"]
+        ["shutdownAction", "hostRequirements.storage"]
     );
 
     let plain = folder_plain("acted-on");
@@ -513,8 +516,9 @@ fn brood_s_own_definition_is_read_with_its_features_commands_and_logins() {
     assert!(definition.lifecycle.post_start.is_some());
     assert_eq!(
         definition.not_acted_on,
-        ["shutdownAction", "hostRequirements"]
+        ["shutdownAction", "hostRequirements.storage"]
     );
+    assert_eq!(definition.host_requirements.memory, Some(8 << 30));
     assert!(
         definition
             .mounts

@@ -368,6 +368,7 @@ mod tests {
             lifecycle: Default::default(),
             forward_ports: Vec::new(),
             ports_attributes: Default::default(),
+            host_requirements: Default::default(),
             not_acted_on: Vec::new(),
         }
     }

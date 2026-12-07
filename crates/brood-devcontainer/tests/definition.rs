@@ -433,6 +433,54 @@ fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
 }
 
 #[test]
+fn the_limits_of_memory_and_cpus_are_read_and_a_bad_one_is_refused() {
+    //! Verifies: API-resource-limits-and-host-requirements G-23
+    let read_args = |case: &str, args: &str| {
+        let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
+        let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
+        read(&folder, &env).map(|d| d.run_args)
+    };
+    let args = read_args(
+        "limits",
+        r#"["--memory=4g", "--memory-swap", "6GB", "--cpus=1.5"]"#,
+    )
+    .unwrap();
+    assert_eq!(args.memory, Some(4 << 30));
+    assert_eq!(args.memory_swap, Some(6 << 30));
+    assert_eq!(args.nano_cpus, Some(1_500_000_000));
+    let args = read_args(
+        "limits-bytes",
+        r#"["--memory=536870912", "--memory-swap=-1"]"#,
+    )
+    .unwrap();
+    assert_eq!(args.memory, Some(512 << 20));
+    assert_eq!(args.memory_swap, Some(-1));
+    // No limit of swap needs no limit of memory, as `docker run` takes it.
+    let args = read_args("limits-swap-only", r#"["--memory-swap=-1"]"#).unwrap();
+    assert_eq!((args.memory, args.memory_swap), (None, Some(-1)));
+    for (case, args, named) in [
+        ("lim-mem", r#"["--memory=lots"]"#, "--memory lots"),
+        ("lim-zero", r#"["--memory=0"]"#, "--memory 0"),
+        ("lim-cpus", r#"["--cpus=0"]"#, "--cpus 0"),
+        ("lim-cpus-nan", r#"["--cpus=two"]"#, "--cpus two"),
+        (
+            "lim-swap-alone",
+            r#"["--memory-swap=1g"]"#,
+            "needs --memory",
+        ),
+        (
+            "lim-swap-less",
+            r#"["--memory=2g", "--memory-swap=1g"]"#,
+            "less than --memory",
+        ),
+    ] {
+        let message = read_args(case, args).unwrap_err().to_string();
+        assert!(message.starts_with("runArgs:"), "{case}: {message}");
+        assert!(message.contains(named), "{case}: {message}");
+    }
+}
+
+#[test]
 fn a_tmpfs_mount_takes_its_mode_and_size_and_another_mount_refuses_them() {
     //! Verifies: API-run-args-from-named-list G-23
     let tmpfs = folder(

@@ -1,5 +1,6 @@
 //! The run arguments of a named list, each read into what the engine's API takes
-//! (API-run-args-from-named-list).
+//! (API-run-args-from-named-list), its limits of memory and CPUs included
+//! (API-resource-limits-and-host-requirements).
 
 use serde_json::Value;
 
@@ -21,6 +22,12 @@ pub struct RunArgs {
     /// Each tmpfs by its path, with its options as `docker run --tmpfs` takes them: `mode` and
     /// `size`, on top of the engine's own, `noexec`, `nosuid`, and `nodev`.
     pub tmpfs: BTreeMap<String, String>,
+    /// The limit of memory, in bytes.
+    pub memory: Option<i64>,
+    /// The limit of memory and swap together, in bytes; `-1` for no limit of swap.
+    pub memory_swap: Option<i64>,
+    /// The limit of CPUs, in billionths of a CPU, as the engine takes it.
+    pub nano_cpus: Option<i64>,
 }
 
 /// The flags Brood interprets (§2).
@@ -30,6 +37,9 @@ const FLAGS: &[&str] = &[
     "--pids-limit",
     "--hostname",
     "--tmpfs",
+    "--memory",
+    "--memory-swap",
+    "--cpus",
 ];
 
 fn invalid(message: String) -> DefinitionError {
@@ -107,6 +117,24 @@ pub(crate) fn read(
                     .ok_or_else(|| refuse("is neither a positive number nor -1"))?;
                 args.pids_limit = Some(limit);
             }
+            "--memory" => {
+                args.memory = Some(memory(&value).map_err(|why| refuse(&why))?);
+            }
+            "--memory-swap" => {
+                args.memory_swap = Some(if value == "-1" {
+                    -1
+                } else {
+                    memory(&value).map_err(|why| refuse(&why))?
+                });
+            }
+            "--cpus" => {
+                let cpus = value
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|c| c.is_finite() && *c > 0.0 && *c <= 4096.0)
+                    .ok_or_else(|| refuse("is no positive number of CPUs, such as 1.5"))?;
+                args.nano_cpus = Some((cpus * 1e9).round() as i64);
+            }
             "--hostname" => {
                 if value.is_empty() || value.contains(char::is_whitespace) {
                     return Err(refuse("is no hostname"));
@@ -121,7 +149,32 @@ pub(crate) fn read(
             }
         }
     }
+    if let Some(swap) = args.memory_swap.filter(|swap| *swap != -1) {
+        let Some(memory) = args.memory else {
+            return Err(invalid(format!(
+                "--memory-swap {swap} needs --memory, which it bounds from below"
+            )));
+        };
+        if swap < memory {
+            return Err(invalid(format!(
+                "--memory-swap {swap} is less than --memory {memory}; it counts memory and swap \
+                 together"
+            )));
+        }
+    }
     Ok(args)
+}
+
+/// A size of memory as `docker run --memory` takes it: a number of bytes, or with a suffix `b`,
+/// `k`, `m`, or `g`, the last three optionally followed by `b`.
+fn memory(text: &str) -> Result<i64, String> {
+    let lower = text.to_ascii_lowercase();
+    let trimmed = lower.strip_suffix('b').unwrap_or(&lower);
+    Tmpfs::size_of(trimmed)
+        .ok()
+        .filter(|n| *n > 0)
+        .and_then(|n| i64::try_from(n).ok())
+        .ok_or_else(|| format!("'{text}' is no size of memory, such as 512m or 4g"))
 }
 
 /// The path and options `<path>[:<options>]` names, its options `mode` and `size` (§2).

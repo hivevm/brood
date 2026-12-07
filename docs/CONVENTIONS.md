@@ -44,6 +44,5 @@ skimmed. The design revision drops what prevented nothing
   std::process and `tokio::fs`, never `tokio::process`, and starts it as a session leader, as
   runc starts every exec.
 - **An integration test reads a terminal as a terminal** — a test that drives `brood shell`
-  changes into the Workspace's folder first and compares a line without its end. The login shell
-  starts in the user's home, and the pseudo-terminal ends each line with CR LF. The Dev Container
-  has no engine and skips the engine tests, so a slip made there costs a round of CI.
+  compares a line without its end, since the pseudo-terminal ends each line with CR LF. The Dev
+  Container has no engine and skips the engine tests, so a slip made there costs a round of CI.

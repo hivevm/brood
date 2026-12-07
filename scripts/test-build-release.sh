@@ -3,14 +3,14 @@
 # shellcheck disable=SC2016
 #
 # Self-test of scripts/build-release.sh.
-# Verifies: OPS-releases-by-manual-workflow
+# Verifies: OPS-releases-on-version-tags
 #
 # Each case builds a fixture repository under a temporary directory: a Cargo.toml with a
 # workspace version, the licences and the README, a fake scripts/build-server.sh that writes the
 # two server binaries, and a PATH whose cargo writes the brood binary. It checks the refusals of
-# --check-version (a version not of the form X.Y.Z, one that is not the workspace's, a tag that
-# exists), --check-inputs, and, for a build, the archive's layout, its modes, and that SHA256SUMS
-# checks it.
+# --check-tag (a version not of the form X.Y.Z, one that is not the workspace's, no tag, a tag on
+# another commit, no origin/main, a commit off main), --check-inputs, and, for a build, the
+# archive's layout, its modes, and that SHA256SUMS checks it.
 #
 # Inputs: scripts/build-release.sh scripts/lib/
 #
@@ -19,6 +19,9 @@
 # Exit code 0 when every case passes, 1 otherwise.
 
 set -uo pipefail
+
+# The fixtures commit and tag as an identity of their own: a runner has no git identity.
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
@@ -36,7 +39,7 @@ for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
   mkdir -p "target/brood-server/$t" && echo "server $t" > "target/brood-server/$t/brood-server"
 done
 EOF
-  git -C "$1" init -q && git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$1" init -q && git -C "$1" add -A && git -C "$1" commit -qm init
 }
 
 bin="$work/bin"
@@ -60,14 +63,20 @@ refused() {
 
 d="$work/repo"
 repo "$d"
-refused "a version not of the form X.Y.Z is refused" "release/version:form" --root "$d" --check-version 1.2
-refused "a version not the workspace's is refused" "release/version:cargo" --root "$d" --check-version 1.2.4
-git -C "$d" tag v1.2.3
-refused "a version whose tag exists is refused" "release/version:tagged" --root "$d" --check-version 1.2.3
-refused "a build checks the version too" "release/version:tagged" --root "$d" 1.2.3
-git -C "$d" tag -d v1.2.3 >/dev/null
-check "a version that is the workspace's and untagged passes" \
-  bash -c 'bash "$1" --root "$2" --check-version 1.2.3 >/dev/null' _ "$SCRIPT" "$d"
+refused "a version not of the form X.Y.Z is refused" "release/version:form" --root "$d" --check-tag 1.2
+refused "a version not the workspace's is refused" "release/version:cargo" --root "$d" --check-tag 1.2.4
+refused "a build checks the version too" "release/version:cargo" --root "$d" 1.2.4
+refused "a version without its tag is refused" "release/tag:missing" --root "$d" --check-tag 1.2.3
+git -C "$d" tag -a v1.2.3 -m "notes"
+refused "a tag without origin/main fetched is refused" "release/tag:no-main" --root "$d" --check-tag 1.2.3
+git -C "$d" update-ref refs/remotes/origin/main HEAD
+check "an annotated tag on the commit checked out, on main, passes" \
+  bash -c 'bash "$1" --root "$2" --check-tag 1.2.3 >/dev/null' _ "$SCRIPT" "$d"
+git -C "$d" commit -q --allow-empty -m later
+refused "a tag on another commit is refused" "release/tag:elsewhere" --root "$d" --check-tag 1.2.3
+git -C "$d" tag -f -a v1.2.3 -m "notes" >/dev/null
+refused "a tag on a commit off main is refused" "release/tag:off-main" --root "$d" --check-tag 1.2.3
+git -C "$d" update-ref refs/remotes/origin/main HEAD
 
 out="$(bash "$SCRIPT" --root "$d" 1.2.3 2>&1)"
 check "a build passes" bash -c '[[ "$1" == *"release/build:passed"* ]]' _ "$out"
