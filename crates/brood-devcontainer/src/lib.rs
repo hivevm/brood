@@ -27,6 +27,7 @@ pub use ports::{OnAutoForward, PortAttributes, PortProtocol, PortsAttributes};
 pub use run_args::RunArgs;
 use serde_json::{Map, Value};
 use vars::Variables;
+pub use vars::container_substitute;
 
 /// The properties Brood interprets (API-devcontainer-json-subset-with-features §3).
 pub const SUBSET: &[&str] = &[
@@ -117,6 +118,8 @@ pub enum DefinitionError {
     Invalid { property: String, message: String },
     /// A variable Brood does not interpret.
     UnknownVariable(String),
+    /// `${containerEnv:...}` outside `remoteEnv` (API-container-env-in-remote-env §1).
+    OnlyInRemoteEnv(String),
     /// `${localWorkspaceFolder}` in the Definition of a clone in a volume, which no host folder
     /// holds (ARC-git-urls-cloned-by-helper §5).
     NoLocalFolder,
@@ -153,6 +156,11 @@ impl fmt::Display for DefinitionError {
             Self::UnknownVariable(variable) => {
                 write!(f, "the variable {variable} is not interpreted by brood")
             }
+            Self::OnlyInRemoteEnv(variable) => write!(
+                f,
+                "the variable {variable} stands only in remoteEnv, whose processes take it from \
+                 the container"
+            ),
         }
     }
 }
@@ -342,7 +350,7 @@ pub fn resolve_from(
     for (key, value) in object_of(&object, "remoteEnv")? {
         let text = match value {
             Value::Null => None,
-            Value::String(text) => Some(sub(&text)?),
+            Value::String(text) => Some(vars.substitute_remote(&text)?),
             _ => {
                 return Err(invalid(
                     "remoteEnv",

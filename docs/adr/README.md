@@ -100,6 +100,7 @@ is the table a session reads.
 
 | ADR | Title | Applies to | Status |
 |-----|-------|------------|--------|
+| [API-container-env-in-remote-env](API-container-env-in-remote-env.md) | Brood resolves `${containerEnv:...}` in `remoteEnv` from the container's own environment when its server starts | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that starts a process in a Workspace | 🟡 |
 | [API-devcontainer-json-subset-with-features](API-devcontainer-json-subset-with-features.md) | Brood interprets devcontainer.json itself, its subset grown by Features from a registry, and refuses the rest | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | 🟢 |
 | [API-forwards-held-by-daemon](API-forwards-held-by-daemon.md) | The brood daemon alone holds the forwards of every Workspace, the ports it names and the ports it opens | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood daemon`, `brood up`, `brood forward`, and `brood serve` | 🟢 |
 | [API-run-args-from-named-list](API-run-args-from-named-list.md) | Brood applies the run arguments of a named list, and the options of a tmpfs mount | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | 🟢 |

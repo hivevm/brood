@@ -139,9 +139,10 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 
 `brood ping <container>`:
 
-1. `brood-core` inspects the container: its id, its image's architecture, and the `remoteUser`
-   of its `devcontainer.metadata` label. It reads that label's `remoteEnv` only on a container
-   that carries `brood.workspace`, since another tool may leave variables in it unresolved.
+1. `brood-core` inspects the container: its id, its environment, its image's architecture, and
+   the `remoteUser` of its `devcontainer.metadata` label. It reads that label's `remoteEnv` only on
+   a container that carries `brood.workspace`, since another tool may leave variables in it that
+   Brood does not resolve.
 2. It takes a lock of the host's user for the container, `brood-<uid>/place-<container>.lock` in
    the temporary directory, so that the CLI and the UI place and start one after the other. After
    ten seconds it goes on without it. It reads the Brood Server for that architecture from the
@@ -156,13 +157,14 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
    answered, `0` where none did. Then it carries bytes only. Its standard output and input form
    the Exec Tunnel; standard error goes to `brood`'s standard error.
 4. Where none answered, it starts `brood-server serve` by a detached exec, as the remote user and
-   with the remote environment, and opens a tunnel through `brood-server relay --wait`, which
-   waits up to five seconds for the socket. A variable the remote environment unsets goes by
-   name in `BROOD_UNSET`, and the server removes it from its own environment before it starts
-   anything. The server makes `/run/brood/<uid>/` with the mode `0700`, or refuses one that is a
-   link or has another owner or mode. It takes the lock `server.lock` there, or returns at once
-   where another server holds it. It writes its process id to `server.pid` and listens on
-   `server.sock`.
+   with the remote environment, and opens a tunnel through `brood-server relay --wait`, which waits
+   up to five seconds for the socket. Each `${containerEnv:...}` in the remote environment takes its
+   value from the container's environment, as the inspect of step 1 names it. A variable the remote
+   environment unsets goes by name in `BROOD_UNSET`, and the server removes it from its own
+   environment before it starts anything. The server makes `/run/brood/<uid>/` with the mode `0700`,
+   or refuses one that is a link or has another owner or mode. It takes the lock `server.lock`
+   there, or returns at once where another server holds it. It writes its process id to `server.pid`
+   and listens on `server.sock`.
    Once a tunnel answers after an upload or a start, `brood-core` runs `brood-server prune` as
    root. It removes each folder under `/opt/brood/` of the form `<version>-<digest>` that no
    process runs from, as `/proc/<pid>/cmdline` and `exe` name them, its own excepted, and keeps
