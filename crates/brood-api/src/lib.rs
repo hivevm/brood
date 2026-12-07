@@ -1035,12 +1035,8 @@ async fn reach_host<B: Backend + 'static>(
             move |e: String| eprintln!("brood daemon: {name}: {e}")
         };
         let ended = forward::reach_host(&connection, port, || show(None), failed).await;
+        // A Brood Server that predates `Listen` is named in the error itself.
         let error = match ended {
-            Err(e) if e.contains("unimplemented") || e.contains("Unimplemented") => {
-                format!(
-                    "{e}; the Workspace's Brood Server predates it, `brood restart-server` starts the new one"
-                )
-            }
             Err(e) => e,
             Ok(()) => "the tunnel ended".into(),
         };

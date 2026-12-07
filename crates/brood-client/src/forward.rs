@@ -478,7 +478,7 @@ pub async fn reach_host_at(
     let mut events = client
         .listen(ListenRequest { port: port.into() })
         .await
-        .map_err(|e| e.message().to_string())?
+        .map_err(|e| refused_listen(&e))?
         .into_inner();
     opened();
     // The connections end with the forward: a `JoinSet` aborts its tasks when it is dropped.
@@ -565,4 +565,31 @@ async fn carry_to_host(connection: Connection, host: SocketAddr, id: u64) -> Res
     };
     let ((), result) = tokio::join!(down, up);
     result
+}
+
+/// The error of a `Listen` the Brood Server refused. A server that predates the call answers it
+/// as unimplemented, with no message of its own, so the error names the call and how the new
+/// server is taken up (SEC-host-ports-reachable-from-workspace §1).
+fn refused_listen(status: &tonic::Status) -> String {
+    if status.code() == tonic::Code::Unimplemented {
+        return "the Workspace's Brood Server predates the call Listen; \
+                `brood restart-server` starts the new one"
+            .into();
+    }
+    status.message().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Verifies: SEC-host-ports-reachable-from-workspace
+    use super::refused_listen;
+
+    #[test]
+    fn a_server_without_listen_is_named_with_the_restart_and_another_refusal_keeps_its_message() {
+        let old = refused_listen(&tonic::Status::unimplemented(""));
+        assert!(old.contains("predates the call Listen"), "{old}");
+        assert!(old.contains("`brood restart-server`"), "{old}");
+        let taken = refused_listen(&tonic::Status::already_exists("port 5432 is listened on"));
+        assert_eq!(taken, "port 5432 is listened on");
+    }
 }
