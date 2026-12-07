@@ -1,6 +1,6 @@
 # SEC-url-sources-read-within-clone: Brood reads a source from a Git URL only within its clone, and follows no symbolic link there
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, every command that starts a Workspace from a Git URL
