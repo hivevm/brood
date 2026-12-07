@@ -80,8 +80,8 @@ These are the documents as known; the links were not opened again for this recor
 
 Tests of `brood-devcontainer` read `appPort` in each form and refuse another. A test of
 `brood-api` with the fake Backend finds the opener called once for a port with `openBrowser` and
-not for one with `notify`. A test of `brood-client` serves a pair at its host port. Each cites
-this ADR with a `Verifies:` marker.
+not for one with `notify`. The same test finds a pair of `appPort` served at its host port. A test
+of `brood-core` runs the program `BROWSER` names. Each cites this ADR with a `Verifies:` marker.
 
 **Not mechanically decidable:** clause 4. The links of the UI are checked by the review of each
 change to the web UI.
