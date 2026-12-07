@@ -2,9 +2,10 @@ name: Checks
 
 # Enforces the repository's rules as CI. Pure bash + coreutils — nothing is installed but nuc,
 # the Rust toolchain, and the engines the jobs podman and kiri measure (ShellCheck, used by the
-# shell job, ships preinstalled on the GitHub-hosted runner image). The git hooks hand their work to nuc, so each job that runs a hook, through the
-# self-test of the hooks or one that runs it again, installs nuc first by the Action of
-# hivevm/nuc-tools, which verifies it against the checksums of its release (NUC-hooks-run-nuc §4).
+# shell job, ships preinstalled on the GitHub-hosted runner image). The git hooks hand their work
+# to nuc, so each job that runs a hook, through the self-test of the hooks or one that runs it
+# again, installs nuc first by the Action of hivevm/nuc-tools, which verifies it against the
+# checksums of its release (NUC-hooks-run-nuc §4).
 # scripts/check-all.sh is the local equivalent; the rule docs/check-lists of
 # scripts/check-docs.sh holds its list, the jobs of this workflow, and the required checks
 # named in CONTRIBUTING.md together. Each job runs a check after its own self-test, and each

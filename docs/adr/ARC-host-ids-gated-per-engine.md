@@ -106,8 +106,8 @@ None.
   repeats.
 - **Keep `podman.yml` and `kiri.yml`, and call them from jobs of `checks.yml`** — a called
   workflow's check runs report as `<job> / <called job>`. The rule `docs/check-lists` of
-  `scripts/check-docs.sh` reads neither that name nor a job that only calls a workflow. So does
-  `scripts/sensor-repo-settings.sh`. Both scripts come from the template, which the project
+  `scripts/check-docs.sh` reads neither that name nor a job that only calls a workflow. Neither
+  does `scripts/sensor-repo-settings.sh`. Both scripts come from the template, which the project
   has not changed so far.
 - **Keep the Podman and Kiri measures optional** — Q-4 says the CI matrix measures it, while a
   pull request that breaks Podman or Kiri still merges. The measure then reports and gates
@@ -144,5 +144,8 @@ None.
 A test of `brood-core` on the fake Backend gives the IDs and `keep-id` under rootless Podman, and
 neither under rootless Docker. The integration test of Q-4's checklist runs in the jobs
 `integration`, `podman`, and `kiri` of `checks.yml`. Each test cites this ADR with a `Verifies:`
-marker. The rule `docs/check-lists` of `scripts/check-docs.sh` fails where a check run of these
-jobs is missing from the required checks of `CONTRIBUTING.md`.
+marker. The rule `docs/check-lists` of `scripts/check-docs.sh` fails where one of these jobs is
+missing from the required checks of `CONTRIBUTING.md`.
+
+**Not mechanically decidable:** which entries of the matrix of `podman` the required checks name.
+The rule reads a job's name alone, so a review checks that both entries stay listed.
