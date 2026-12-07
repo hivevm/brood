@@ -56,7 +56,11 @@ pub(crate) fn read(
                 size(text).map_err(invalid)?;
                 not_checked.push("hostRequirements.storage".into());
             }
-            "gpu" => not_checked.push("hostRequirements.gpu".into()),
+            "gpu" => {
+                if gpu(value).map_err(invalid)? {
+                    not_checked.push("hostRequirements.gpu".into());
+                }
+            }
             other => {
                 return Err(invalid(format!(
                     "the key '{other}' is not interpreted by brood; it reads cpus, memory, \
@@ -68,8 +72,37 @@ pub(crate) fn read(
     Ok((requirements, not_checked))
 }
 
-/// A size as the specification writes one: a number with `tb`, `gb`, `mb`, or `kb`, each a power
-/// of 1024, as the reference implementation reads them.
+/// Whether `gpu` asks for a GPU: `true`, `"optional"`, or an object of `cores` and `memory` do;
+/// `false` does not. Any other value is refused.
+fn gpu(value: &Value) -> Result<bool, String> {
+    match value {
+        Value::Bool(asks) => Ok(*asks),
+        Value::String(text) if text == "optional" => Ok(true),
+        Value::Object(object) => {
+            for (key, value) in object {
+                match key.as_str() {
+                    "cores" if value.as_u64().is_some_and(|n| n > 0) => {}
+                    "memory" if value.as_str().is_some_and(|text| size(text).is_ok()) => {}
+                    "cores" | "memory" => {
+                        return Err(format!("gpu.{key} {value} is no valid value"));
+                    }
+                    other => {
+                        return Err(format!(
+                            "gpu has the key '{other}'; it reads cores and memory"
+                        ));
+                    }
+                }
+            }
+            Ok(true)
+        }
+        other => Err(format!(
+            "gpu {other} is neither true, false, \"optional\", nor an object"
+        )),
+    }
+}
+
+/// A size as the specification writes one: a number of bytes, or one with `tb`, `gb`, `mb`, or
+/// `kb`, each a power of 1024, as the reference implementation reads them.
 fn size(text: &str) -> Result<u64, String> {
     let lower = text.trim().to_ascii_lowercase();
     let units: [(&str, u64); 4] = [
@@ -81,7 +114,7 @@ fn size(text: &str) -> Result<u64, String> {
     let (digits, unit) = units
         .iter()
         .find_map(|(suffix, unit)| lower.strip_suffix(suffix).map(|d| (d.trim(), *unit)))
-        .ok_or_else(|| format!("'{text}' is no size such as 8gb; it ends in tb, gb, mb, or kb"))?;
+        .unwrap_or((lower.as_str(), 1));
     let number: f64 = digits
         .parse()
         .ok()
@@ -108,6 +141,29 @@ mod tests {
         );
         assert_eq!(size("1.5GB").unwrap(), 3 << 29);
         assert_eq!(size("512mb").unwrap(), 512 << 20);
+        assert_eq!(size("8589934592").unwrap(), 8 << 30);
+    }
+
+    #[test]
+    fn a_gpu_of_false_asks_for_nothing_and_one_of_another_form_is_refused() {
+        let (_, not_checked) = read(Some(&serde_json::json!({ "gpu": false }))).unwrap();
+        assert!(not_checked.is_empty(), "{not_checked:?}");
+        for gpu in [
+            serde_json::json!("optional"),
+            serde_json::json!({ "cores": 2, "memory": "4gb" }),
+        ] {
+            let (_, not_checked) = read(Some(&serde_json::json!({ "gpu": gpu }))).unwrap();
+            assert_eq!(not_checked, ["hostRequirements.gpu"]);
+        }
+        for gpu in [
+            serde_json::json!(42),
+            serde_json::json!("yes"),
+            serde_json::json!({ "cores": 0 }),
+            serde_json::json!({ "vram": "4gb" }),
+        ] {
+            let error = read(Some(&serde_json::json!({ "gpu": gpu }))).unwrap_err();
+            assert!(error.to_string().contains("gpu"), "{error}");
+        }
     }
 
     #[test]
@@ -115,7 +171,7 @@ mod tests {
         for (value, named) in [
             (serde_json::json!({ "cpus": 0 }), "cpus 0"),
             (serde_json::json!({ "cpus": "2" }), "cpus \"2\""),
-            (serde_json::json!({ "memory": "8" }), "'8'"),
+            (serde_json::json!({ "memory": "8 pb" }), "'8 pb'"),
             (serde_json::json!({ "memory": "lots gb" }), "'lots gb'"),
             (serde_json::json!({ "network": 1 }), "'network'"),
             (serde_json::json!([]), "no object"),

@@ -347,13 +347,14 @@ nothing
 - `--tmpfs <path>[:mode=<octal>,size=<size>]`, `noexec`, `nosuid`, and `nodev` as with
   `docker run`. A tmpfs in `mounts` takes `tmpfs-mode` and `tmpfs-size`;
 - `--memory <size>`, such as `4g`;
-- `--memory-swap <size>`, memory and swap together, or `-1` for no limit of swap; it needs
-  `--memory`;
+- `--memory-swap <size>`, memory and swap together, with `--memory`; or `-1` for no limit of
+  swap;
 - `--cpus <n>`, such as `1.5`.
 
 **`hostRequirements`.** `brood up` compares `cpus` and `memory`, such as `"8gb"`, with what the
 engine offers, its virtual machine's on macOS. Where it offers less, the phase `host-requirements`
-names it, and the Workspace starts all the same. `storage` and `gpu` are named as not acted on.
+names it, and the Workspace starts all the same. `storage` and a `gpu` asked for are named as not
+acted on.
 
 **Features.** `features` names Features such as `ghcr.io/devcontainers/features/github-cli:1`
 with their options. Brood installs them and their dependencies in order into an image derived
@@ -393,8 +394,8 @@ Ctrl-C on `brood forward` leaves them held. Its socket lies in `$XDG_RUNTIME_DIR
 
 ```console
 $ brood stats
-  NAME                  CPU    MEMORY            PIDS
-  hello                 12.5%  256.0 MiB / 7.6 GiB    9
+  NAME                  CPU    MEMORY                  PIDS
+  hello                 12.5%  256.0 MiB / 7.6 GiB        9
 brood daemon (pid 4690): 12.0 MiB memory, peak 14.0 MiB, 0.8 s cpu time
 $ brood stats 3f2a9c81d0e4
 cpu:       12.5%
@@ -412,8 +413,9 @@ server:    brood-server (pid 214): 8.0 MiB memory, peak 12.0 MiB, 0.4 s cpu time
 each CPU kept busy, memory without the page cache, and processes. Its last line is the brood
 daemon's own use on the host. `brood stats <container>` shows one Workspace in full. That adds
 the peaks since its container started and its limit of CPUs, which the Brood Server reads in the
-container's cgroup. It also adds the Brood Server's own share. A peak stays `-` under cgroup v1
-or a kernel older than 5.19. Each count waits about a second, while the engine samples twice. The
+container's cgroup. It also adds the Brood Server's own share. A peak stays `-` where the kernel
+does not offer it: under cgroup v1, with an older kernel, or in a container that shares the host's
+cgroup namespace. Each count waits about a second, while the engine samples twice. The
 web UI shows the same, and `brood serve`'s own use beside the daemon's
 ([API-workspace-usage](adr/API-workspace-usage.md)).
 

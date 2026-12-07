@@ -455,6 +455,9 @@ fn the_limits_of_memory_and_cpus_are_read_and_a_bad_one_is_refused() {
     .unwrap();
     assert_eq!(args.memory, Some(512 << 20));
     assert_eq!(args.memory_swap, Some(-1));
+    // No limit of swap needs no limit of memory, as `docker run` takes it.
+    let args = read_args("limits-swap-only", r#"["--memory-swap=-1"]"#).unwrap();
+    assert_eq!((args.memory, args.memory_swap), (None, Some(-1)));
     for (case, args, named) in [
         ("lim-mem", r#"["--memory=lots"]"#, "--memory lots"),
         ("lim-zero", r#"["--memory=0"]"#, "--memory 0"),

@@ -664,12 +664,12 @@ async fn usage_of_one<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
 ) -> Response {
-    let (mut connection, _) = match connection(&shared, &name).await {
-        Ok(opened) => opened,
-        Err(refused) => return refused.into_response(),
-    };
     let container = match running(&shared, &name).await {
         Ok(container) => container,
+        Err(refused) => return refused.into_response(),
+    };
+    let (mut connection, _) = match connection_to(&shared, &container).await {
+        Ok(opened) => opened,
         Err(refused) => return refused.into_response(),
     };
     let counted = match shared.backend.usage(&container).await {
@@ -1424,14 +1424,22 @@ async fn connection<B: Backend>(
     name: &str,
 ) -> Result<(Connection, String), Refusal> {
     let container = running(shared, name).await?;
+    connection_to(shared, &container).await
+}
+
+/// A Connection to the Brood Server of the running `container`, with its working folder.
+async fn connection_to<B: Backend>(
+    shared: &Shared<B>,
+    container: &str,
+) -> Result<(Connection, String), Refusal> {
     let bad = |e: &dyn std::fmt::Display| Refusal(StatusCode::BAD_GATEWAY, e.to_string());
     let folder = shared
         .backend
-        .inspect(&container)
+        .inspect(container)
         .await
         .map_err(|e| bad(&e))?
         .working_dir;
-    let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
+    let tunnel = open_tunnel(&shared.backend, container, &shared.server_dir)
         .await
         .map_err(|e| bad(&e))?;
     let connection = Connection::connect(tunnel).await.map_err(|e| bad(&e))?;

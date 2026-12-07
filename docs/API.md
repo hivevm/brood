@@ -185,7 +185,8 @@ reads in the container's cgroup:
 `memoryPeak` and `pidsPeak` are the most at once since the container started; `cpuSeconds` the
 CPU time it used; `cpuLimit` the CPUs `--cpus` allows it, `null` without a limit. `server` is
 what the Brood Server itself uses of it, read from `/proc` in the container. Each is `null`
-where the kernel does not offer it, under cgroup v1 or an older kernel. It refuses as the
+where the kernel does not offer it: under cgroup v1, with an older kernel, or where the container
+shares the host's cgroup namespace. It refuses as the
 terminal does: `404`, `409`, or `502`.
 
 ### `GET /api/v1/usage/brood`

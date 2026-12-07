@@ -895,17 +895,16 @@ async fn terminal(
     .await
 }
 
-/// Prints the Sessions of the container given, or of the current Workspace's.
 /// `brood stats`: every running Workspace's use in a table, or one container's in full, with the
 /// peaks its Brood Server reads (API-workspace-usage §4).
 async fn stats(given: Option<&str>) -> Done {
     let backend = DockerBackend::connect()?;
     let Some(given) = given else {
-        println!("  NAME                  CPU    MEMORY            PIDS");
+        println!("  NAME                  CPU    MEMORY                  PIDS");
         for (w, counted) in brood_api::usage::of_all(&backend).await? {
             match counted {
                 Ok(u) => println!(
-                    "  {:<20}  {:>5}  {:<16}  {:>4}",
+                    "  {:<20}  {:>5}  {:<22}  {:>4}",
                     w.name,
                     percent(u.cpu_percent),
                     format!("{} / {}", bytes(u.memory), bytes(u.memory_limit)),
@@ -999,6 +998,7 @@ fn bytes(count: Option<u64>) -> String {
     }
 }
 
+/// Prints the Sessions of the container given, or of the current Workspace's.
 async fn sessions(given: Option<&str>) -> Done {
     let (_, mut connection) = session::connect(given).await?;
     let now = std::time::SystemTime::now()

@@ -713,10 +713,20 @@ async fn the_usage_of_each_running_workspace_and_the_peaks_of_one_are_answered()
     let one: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(one["name"], "alpha");
     assert_eq!(one["pids"], 9);
-    // The peaks are read in the container's cgroup, here the test's own; each key is there.
-    for key in ["memoryPeak", "pidsPeak", "cpuSeconds", "cpuLimit", "server"] {
+    // The peaks are read in the container's cgroup; here, outside a container, each key is there.
+    for key in ["memoryPeak", "pidsPeak", "cpuSeconds", "cpuLimit"] {
         assert!(one.get(key).is_some(), "{key} missing: {one}");
     }
+    // The Brood Server's own process is read from /proc by the pid of its Handshake.
+    assert!(
+        one["server"]["pid"].as_u64().is_some_and(|pid| pid > 0),
+        "{one}"
+    );
+    assert!(
+        one["server"]["memory"].as_u64().is_some_and(|m| m > 0),
+        "{one}"
+    );
+    assert!(one["server"]["cpuSeconds"].is_number(), "{one}");
     let (status, _, _) = served.get("/api/v1/workspaces/beta/usage", &auth).await;
     assert_eq!(status, 409);
 }

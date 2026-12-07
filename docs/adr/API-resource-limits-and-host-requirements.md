@@ -33,16 +33,18 @@ We will apply limits of memory and CPUs from `runArgs`, and check the CPUs and m
    translated to the engine's API:
    - `--memory <size>`, a positive number of bytes, or with a suffix `b`, `k`, `m`, or `g`, the
      last three optionally followed by `b`;
-   - `--memory-swap <size>` in the same form, or `-1` for no limit of swap. It must come with
-     `--memory`, and must not be less than it, since it counts memory and swap together;
+   - `--memory-swap <size>` in the same form, or `-1` for no limit of swap. A size must come
+     with `--memory`, and must not be less than it, since it counts memory and swap together;
    - `--cpus <n>`, a positive decimal number of CPUs.
 2. **Subset.** `hostRequirements` joins the subset of
    [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md),
-   and leaves its clause 14. Brood reads `cpus` as a positive whole number, and `memory` and
-   `storage` as a number with `tb`, `gb`, `mb`, or `kb`, each a power of 1024. Any other key, or a
-   value of another form, must be refused by name.
+   and leaves its clause 14. Brood reads `cpus` as a positive whole number. It reads `memory` and
+   `storage` as a number of bytes, or one with `tb`, `gb`, `mb`, or `kb`, each a power of 1024.
+   It reads `gpu` as `true`, `false`, `"optional"`, or an object of `cores` and `memory`. Any
+   other key, or a value of another form, must be refused by name.
 3. **Not acted on.** `storage` and `gpu` are read and not checked. `brood up` names each in the
-   phase `not-applied`, as `hostRequirements.storage` and `hostRequirements.gpu`.
+   phase `not-applied`, as `hostRequirements.storage` and `hostRequirements.gpu`. A `gpu` of
+   `false` asks for nothing and is not named.
 4. **Check.** Before `brood up` creates or starts a container, it asks the engine for its CPUs and
    memory. For each of `cpus` and `memory` the engine offers less of, it names the shortfall in
    the phase `host-requirements`, and starts the Workspace all the same. An engine that does not
@@ -85,7 +87,11 @@ These are the documents as known; the links were not opened again for this recor
 - Positive: a Definition bounds what its agents may take of the host.
 - Positive: a host too small is named as the Workspace starts, not found by what fails.
 - Negative / trade-offs: under rootless Podman a limit applies only where the user's cgroup
-  delegates its controller; the engine refuses one it cannot apply.
+  delegates its controller. Under cgroup v2 without it, the runtime refuses to create the
+  container. Under cgroup v1, rootless Podman drops the limits with a warning, and Brood does not
+  name it.
+- Negative / trade-offs: Brood reads fewer forms of a size than `docker run`, such as `1.5g` or
+  `4GiB`, and refuses them by name.
 - Negative / trade-offs: a host of 8 GB that offers a little less than 8 GiB is named as falling
   short of `"memory": "8gb"`, as the reference implementation names it.
 - Follow-ups: checking `storage` against the engine's disk, where a project needs it.
@@ -93,6 +99,7 @@ These are the documents as known; the links were not opened again for this recor
 ## Enforcement
 
 Tests of `brood-devcontainer` read the three flags and refuse each bad value, and read
-`hostRequirements` and refuse a bad key or value. A test of `brood-core` with the fake Backend
-names a shortfall of CPUs and the storage not acted on. The engine test of the run arguments reads
-the limits in the container's cgroup. Each cites this ADR with a `Verifies:` marker.
+`hostRequirements` and refuse a bad key or value. Tests of `brood-core` with the fake Backend name
+a shortfall of CPUs and of memory, and the storage not acted on, and skip an engine without an
+answer. The engine test of the run arguments reads the limits in the container's cgroup v2. Each
+cites this ADR with a `Verifies:` marker.

@@ -26,47 +26,52 @@ pub struct Peaks {
 }
 
 /// Reads the peaks of the container that `connection` reaches, through its Brood Server.
+///
+/// The files are read only where the Brood Server's cgroup is the root of its namespace, `0::/`:
+/// in a container that shares the host's cgroup namespace, `/sys/fs/cgroup` is the host's, and its
+/// `cpu.stat` would count the whole host.
 pub async fn peaks(connection: &mut Connection) -> Peaks {
-    let mut read = async |name: &str| {
+    let pid = connection.hello().pid;
+    let mut read = async |path: String| {
         connection
-            .read_file_up_to(&format!("{CGROUP}/{name}"), 64 * 1024)
+            .read_file_up_to(&path, 64 * 1024)
             .await
             .ok()
             .flatten()
             .and_then(|bytes| String::from_utf8(bytes).ok())
     };
+    let status = read(format!("/proc/{pid}/status")).await;
+    let stat = read(format!("/proc/{pid}/stat")).await;
+    let ticks = rustix::param::clock_ticks_per_second() as f64;
+    let server = status
+        .zip(stat)
+        .map(|(status, stat)| process_of(pid, &status, &stat, ticks));
+    let mut peaks = Peaks {
+        server,
+        ..Peaks::default()
+    };
+    let own = read(format!("/proc/{pid}/cgroup")).await;
+    if !own.as_deref().is_some_and(is_namespace_root) {
+        return peaks;
+    }
     let number = |text: Option<String>| text.and_then(|t| t.trim().parse::<u64>().ok());
-    let memory = number(read("memory.peak").await);
-    let pids = number(read("pids.peak").await);
-    let cpu_seconds = read("cpu.stat").await.and_then(|stat| {
+    peaks.memory = number(read(format!("{CGROUP}/memory.peak")).await);
+    peaks.pids = number(read(format!("{CGROUP}/pids.peak")).await);
+    peaks.cpu_seconds = read(format!("{CGROUP}/cpu.stat")).await.and_then(|stat| {
         stat.lines()
             .find_map(|l| l.strip_prefix("usage_usec "))
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map(|usec| usec as f64 / 1e6)
     });
-    let cpu_limit = read("cpu.max").await.and_then(|max| cpu_limit_of(&max));
-    let pid = connection.hello().pid;
-    let mut read_proc = async |name: &str| {
-        connection
-            .read_file_up_to(&format!("/proc/{pid}/{name}"), 64 * 1024)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-    };
-    let status = read_proc("status").await;
-    let stat = read_proc("stat").await;
-    let ticks = rustix::param::clock_ticks_per_second() as f64;
-    let server = status
-        .zip(stat)
-        .map(|(status, stat)| process_of(pid, &status, &stat, ticks));
-    Peaks {
-        memory,
-        pids,
-        cpu_seconds,
-        cpu_limit,
-        server,
-    }
+    peaks.cpu_limit = read(format!("{CGROUP}/cpu.max"))
+        .await
+        .and_then(|max| cpu_limit_of(&max));
+    peaks
+}
+
+/// Whether `/proc/<pid>/cgroup` names the process's cgroup as the root of a cgroup v2 namespace.
+fn is_namespace_root(cgroup: &str) -> bool {
+    cgroup.lines().any(|line| line.trim_end() == "0::/")
 }
 
 /// The CPUs `cpu.max` allows, `<quota> <period>`; `None` where its quota is `max`.
@@ -182,6 +187,14 @@ mod tests {
         assert_eq!(cpu_limit_of("150000 100000\n"), Some(1.5));
         assert_eq!(cpu_limit_of("max 100000\n"), None);
         assert_eq!(cpu_limit_of(""), None);
+    }
+
+    #[test]
+    fn the_cgroup_is_read_only_at_the_root_of_its_own_namespace() {
+        assert!(is_namespace_root("0::/\n"));
+        // The host's namespace names the container's scope; cgroup v1 names each controller.
+        assert!(!is_namespace_root("0::/system.slice/docker-1234.scope\n"));
+        assert!(!is_namespace_root("12:memory:/docker/1234\n"));
     }
 
     #[test]

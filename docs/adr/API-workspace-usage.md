@@ -35,7 +35,9 @@ processes from `/proc`.
    value the engine does not report stays empty.
 2. **Peaks.** For one Workspace, Brood reads through its Brood Server `memory.peak`, `pids.peak`,
    the `usage_usec` of `cpu.stat`, and `cpu.max` in `/sys/fs/cgroup`. A file the kernel does not
-   offer leaves its value empty. No call is added to the protocol.
+   offer leaves its value empty. No call is added to the protocol. The files are read only where
+   `/proc/<pid>/cgroup` of the Brood Server reads `0::/`. Elsewhere `/sys/fs/cgroup` is not the
+   container's own, and the peaks stay empty.
    The Brood Server's own process in the container is read the same way, from `/proc/<pid>/` of
    the process id its Handshake names.
 3. **API.** `GET /api/v1/usage` answers the engine's count of each running Workspace, read at
@@ -46,7 +48,8 @@ processes from `/proc`.
 5. **Brood's own processes.** Their resident memory, its peak, and their CPU time are read from
    `/proc/<pid>/status` and `/proc/<pid>/stat`. The daemon is found by its status.
 6. **UI.** The web UI shows the count in its list of Workspaces, and the full values of the
-   Workspace selected, with Brood's own processes. It asks every 5 seconds while the page is seen.
+   Workspace selected, with Brood's own processes. It asks again 5 seconds after each answer while
+   the page is seen, and writes the values in place.
 
 **Out of scope:**
 
@@ -86,13 +89,17 @@ These are the documents as known; the links were not opened again for this recor
 - Positive: Brood's own cost is shown beside its Workspaces': its processes on the host, and the
   Brood Server's share of each Workspace.
 - Negative / trade-offs: each count waits about a second for the engine's second sample.
-- Negative / trade-offs: under cgroup v1, or a kernel older than 5.19, the peaks stay empty.
+- Negative / trade-offs: under cgroup v1, the peaks stay empty. So does each file an older kernel
+  does not offer: `memory.peak` came with Linux 5.19, and `pids.peak` later.
+- Negative / trade-offs: each round of the UI for the Workspace selected opens a tunnel, a process
+  in the container, which the count of its processes includes.
 - Follow-ups: a history of the counts, where a maintainer needs one.
 
 ## Enforcement
 
 A unit test of `brood-core` reads a report of the engine as `docker stats` does. Unit tests of
-`brood-api` read the limit of CPUs from `cpu.max` and a process from `/proc`. A test of the API
+`brood-api` read the limit of CPUs from `cpu.max`, a process from `/proc`, and the root of the
+cgroup namespace. A test of the API
 answers each running Workspace's count and one Workspace's peaks. Each cites this ADR with a
 `Verifies:` marker.
 

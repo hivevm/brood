@@ -190,4 +190,5 @@ pre {
 .forward { font-size: 0.75rem; color: var(--muted); }
 .forward.error { color: #b3261e; }
 .usage { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.usage.stale, .stale .usage { opacity: 0.5; }
 #brood-usage { margin: 0.5rem 0.75rem; }

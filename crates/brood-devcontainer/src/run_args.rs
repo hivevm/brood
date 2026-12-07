@@ -149,13 +149,13 @@ pub(crate) fn read(
             }
         }
     }
-    if let Some(swap) = args.memory_swap {
+    if let Some(swap) = args.memory_swap.filter(|swap| *swap != -1) {
         let Some(memory) = args.memory else {
             return Err(invalid(format!(
                 "--memory-swap {swap} needs --memory, which it bounds from below"
             )));
         };
-        if swap != -1 && swap < memory {
+        if swap < memory {
             return Err(invalid(format!(
                 "--memory-swap {swap} is less than --memory {memory}; it counts memory and swap \
                  together"

@@ -456,7 +456,7 @@ fn an_option_reaches_install_sh_by_the_specifications_variable_name() {
 }
 
 #[test]
-fn shutdown_action_and_host_requirements_are_accepted_and_kept_as_not_acted_on() {
+fn shutdown_action_and_the_storage_of_host_requirements_are_named_as_not_acted_on() {
     //! Verifies: API-resource-limits-and-host-requirements
     let folder = folder(
         "not-acted-on",

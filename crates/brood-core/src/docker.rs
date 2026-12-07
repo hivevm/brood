@@ -633,16 +633,27 @@ fn usage_of(report: &bollard::models::ContainerStatsResponse) -> crate::Usage {
     let cpu_percent = (|| {
         let used = total(cpu)?.checked_sub(total(pre)?)?;
         let system = cpu?.system_cpu_usage?.checked_sub(pre?.system_cpu_usage?)?;
-        let cpus = cpu?.online_cpus.filter(|n| *n > 0)? as f64;
+        // As `docker stats`, the CPUs online, else the number of CPUs the usage is counted for.
+        let per_cpu = cpu?
+            .cpu_usage
+            .as_ref()
+            .and_then(|u| u.percpu_usage.as_ref())
+            .map(|p| p.len() as u32);
+        let cpus = cpu?
+            .online_cpus
+            .filter(|n| *n > 0)
+            .or(per_cpu)
+            .filter(|n| *n > 0)? as f64;
         (system > 0).then(|| used as f64 / system as f64 * cpus * 100.0)
     })();
     let memory_stats = report.memory_stats.as_ref();
     let memory = memory_stats.and_then(|m| {
         let usage = m.usage?;
-        // The page cache the kernel may drop counts as free, under cgroup v2 and v1.
+        // The page cache the kernel may drop counts as free: under cgroup v1 the hierarchical
+        // count first, as `docker stats` takes it, then cgroup v2's.
         let cache = m.stats.as_ref().and_then(|s| {
-            s.get("inactive_file")
-                .or_else(|| s.get("total_inactive_file"))
+            s.get("total_inactive_file")
+                .or_else(|| s.get("inactive_file"))
                 .copied()
         });
         Some(usage.saturating_sub(cache.unwrap_or(0)))
@@ -986,6 +997,21 @@ mod tests {
         assert_eq!(usage.pids, Some(7));
         assert_eq!((usage.net_rx, usage.net_tx), (Some(11), Some(22)));
         assert_eq!((usage.block_read, usage.block_write), (Some(6), Some(6)));
+        // Without the CPUs online, those the usage is counted for; cgroup v1's cache first.
+        let older: bollard::models::ContainerStatsResponse =
+            serde_json::from_value(serde_json::json!({
+                "cpu_stats": { "cpu_usage": { "total_usage": 3_000_000_000u64,
+                                              "percpu_usage": [1, 2] },
+                               "system_cpu_usage": 20_000_000_000u64, "online_cpus": 0 },
+                "precpu_stats": { "cpu_usage": { "total_usage": 2_000_000_000u64 },
+                                  "system_cpu_usage": 10_000_000_000u64 },
+                "memory_stats": { "usage": 600,
+                                  "stats": { "inactive_file": 50, "total_inactive_file": 100 } }
+            }))
+            .unwrap();
+        let usage = super::usage_of(&older);
+        assert_eq!(usage.cpu_percent, Some(20.0));
+        assert_eq!(usage.memory, Some(500));
         // A first report without an earlier sample has no share of CPU.
         let first: bollard::models::ContainerStatsResponse =
             serde_json::from_value(serde_json::json!({ "memory_stats": {} })).unwrap();

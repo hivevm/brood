@@ -1487,7 +1487,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn up_starts_with_shutdown_action_and_host_requirements_and_names_both() {
+    async fn up_names_what_it_does_not_act_on_and_the_cpus_the_engine_lacks() {
         //! Verifies: API-resource-limits-and-host-requirements
         let source = folder(
             "not-acted-on",
@@ -1523,6 +1523,35 @@ mod tests {
         assert_eq!(
             notes[2],
             "hostRequirements asks for 8 CPUs, and the engine offers 4"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_shortfall_of_memory_is_named_in_gib_and_an_engine_without_an_answer_is_not_checked()
+    {
+        //! Verifies: API-resource-limits-and-host-requirements
+        let source = folder(
+            "memory-short",
+            "alpha",
+            r#"{ "image": "debian", "hostRequirements": { "cpus": 2, "memory": "8gb" } }"#,
+        );
+        let definition = plan(&source, &no_env).unwrap().definition;
+        let small = FakeBackend {
+            capacity: crate::Capacity {
+                cpus: 8,
+                memory: (7 << 30) + (1 << 29),
+            },
+            ..Default::default()
+        };
+        assert_eq!(
+            host_shortfalls(&small, &definition).await,
+            ["hostRequirements asks for 8.0 GiB of memory, and the engine offers 7.5 GiB"]
+        );
+        // An engine that reports neither its CPUs nor its memory is not checked.
+        assert!(
+            host_shortfalls(&FakeBackend::default(), &definition)
+                .await
+                .is_empty()
         );
     }
 
@@ -2311,7 +2340,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_clone_into_a_host_folder_runs_as_the_host_user_and_starts_as_a_folder() {
-        let root = folder("into", "unused", IMAGE)
+        let root = folder("into-host-user", "unused", IMAGE)
             .parent()
             .unwrap()
             .join("into");
