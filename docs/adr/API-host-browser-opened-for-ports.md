@@ -30,16 +30,19 @@ ports, and link each forward in the web UI.
 1. **The opener.** Brood opens a URL on the host with the program `BROWSER` names, where it is
    set. Otherwise it uses `xdg-open` on Linux and `open` on macOS. The program starts detached. A
    program that is missing or fails is named once in the log of the process that called it, and
-   nothing else fails.
+   nothing else fails. Only a URL of `http` or `https`, without a space, is opened. Any other is
+   refused by name, since a URL can come from a repository's files or from what a program prints.
 2. **`onAutoForward`.** Once the daemon serves a port whose attributes say `openBrowser` or
    `openPreview`, it opens `http://localhost:<host port>`, or `https://` where the port's
-   `protocol` is `https`. It does so once per port while the container runs. `openPreview` opens
-   the browser too, since Brood has no preview of its own. A UDP port opens nothing.
+   `protocol` is `https`. It does so once per port while the container runs, across the tunnels
+   it opens to it, and again after the daemon itself restarts. `openPreview` opens the browser
+   too, since Brood has no preview of its own. A UDP port opens nothing.
 3. **`appPort`.** `appPort` joins the subset of
    [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md).
    It is a port, a string of a port, a string `<host>:<container>`, or a list of these. Each port
-   is forwarded as one of `forwardPorts`. A pair serves the port in the container at the host
-   port given, and refuses another one, as `requireLocalPort` does. The engine publishes nothing.
+   is forwarded as one of `forwardPorts`. A pair of two numbers serves the port in the container
+   at the host port given, and refuses another one, as `requireLocalPort` does. Two pairs of one
+   host port are refused. The engine publishes nothing.
 4. **The web UI.** Each forward the daemon serves over TCP is a link to its address on the host.
    It opens in a new tab.
 
@@ -77,11 +80,11 @@ These are the documents as known; the links were not opened again for this recor
   started from a terminal without a display opens nothing, and names it once.
 
 ## Enforcement
-
-Tests of `brood-devcontainer` read `appPort` in each form and refuse another. A test of
-`brood-api` with the fake Backend finds the opener called once for a port with `openBrowser` and
-not for one with `notify`. The same test finds a pair of `appPort` served at its host port. A test
-of `brood-core` runs the program `BROWSER` names. Each cites this ADR with a `Verifies:` marker.
+ Tests of `brood-devcontainer` read `appPort` in each form and refuse another. A test of `brood-api`
+with the fake Backend finds the opener called once for a port with `openBrowser` and not for one
+with `notify`. The same test finds a pair of `appPort` served at its host port. A test of
+`brood-core` runs the program `BROWSER` names, and refuses a URL of another scheme. Each cites this
+ADR with a `Verifies:` marker.
 
 **Not mechanically decidable:** clause 4. The links of the UI are checked by the review of each
 change to the web UI.

@@ -32,10 +32,12 @@ We will let a Workspace reach a port of the host's loopback that its Definition 
 names, through its Exec Tunnel.
 
 1. **The call.** The protocol gains `Listen`. The client names a port. The Brood Server listens on
-   that port of the container's `127.0.0.1` and `::1`. It announces each connection it
-   accepts by an id. The call `Accept` joins one such connection to the client's stream. The
-   server closes the listener and its connections when `Listen` ends. `PROTOCOL_VERSION` becomes
-   7.
+   that port of the container's `127.0.0.1` and `::1`. It announces each connection it accepts by
+   an id. The call `Accept` joins one such connection to the client's stream. The server closes
+   the listener and its connections when `Listen` ends. `WatchPorts` passes its own listeners by,
+   so that no holder serves them back to the host. The calls break none an older client makes,
+   so the protocol's version stays. An older server answers `Listen` as unimplemented, which is
+   shown as the port's error.
 2. **The host's end.** For each connection, the holder dials `127.0.0.1:<port>` of the host and
    joins both. A refused dial closes the connection in the container. No other address of the
    host is dialed.
@@ -81,11 +83,14 @@ These are the documents as known; the links were not opened again for this recor
   without a tool on the host, and as `localhost`.
 - Negative / trade-offs: any process in the Workspace reaches the ports named, with the rights of
   whoever listens there on the host.
-- Negative / trade-offs: a Brood Server of version 6 is restarted once, as any other version is.
+- Negative / trade-offs: a Workspace on the host's network reaches no port this way. Its ports are
+  the host's already, and the holder names that.
 
 ## Enforcement
 
-Tests of `brood-server` and `brood-client` join a connection in the container to a listener of
-the test's own, and close it where the host refuses. Tests of `brood-devcontainer` read
+Tests of `brood-server` and `brood-client` join a connection in the container to a listener of the
+test's own. They close it where the host refuses, and free the port when `Listen` ends. A test of
+`brood-server` finds `WatchPorts` passing its own listener by. A test of `brood-api` finds the
+holder showing the ports the label names beside the forwards. Tests of `brood-devcontainer` read
 `hostPorts` and refuse another value. A test of `brood-core` records the label for a local folder
 and leaves a Git URL's out unless allowed. Each cites this ADR with a `Verifies:` marker.
