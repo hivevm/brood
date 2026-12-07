@@ -3,7 +3,7 @@
 # shellcheck disable=SC2016
 #
 # Self-test of scripts/build-release.sh.
-# Verifies: OPS-releases-on-version-tags
+# Verifies: OPS-releases-on-version-path-tags
 #
 # Each case builds a fixture repository under a temporary directory: a Cargo.toml with a
 # workspace version, the licences and the README, a fake scripts/build-server.sh that writes the
