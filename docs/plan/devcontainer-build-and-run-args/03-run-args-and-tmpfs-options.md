@@ -32,7 +32,8 @@ mount of type `tmpfs` in `mounts` takes `tmpfs-mode` and `tmpfs-size`.
 - API-run-args-from-named-list; API-devcontainer-json-subset-with-features, clauses 4 and 5;
   API-forwards-held-by-daemon, clause 5.
 - G-23 and Q-1 of the specification.
-- The ADR the ticket implements is accepted before its work starts.
+- The maintainer accepted API-run-args-from-named-list on 2026-12-07. Its status flips in a
+  commit of ADRs only, with the maintainer, on the branch that lands the first test citing it.
 - Golden path: the reading of `mounts` in `mount.rs`, and its tests.
 - Seam: unit tests of `brood-devcontainer`; the fake Backend's container specification; one
   engine test in CI that reads the hosts file, the hostname, and the tmpfs's mode.

@@ -34,7 +34,8 @@ start.
 - ARC-images-built-from-dockerfile; API-devcontainer-json-subset-with-features;
   ARC-features-fetched-and-committed; ARC-host-ids-under-every-engine.
 - G-23 of the specification.
-- The ADRs the ticket implements are accepted before its work starts.
+- The maintainer accepted both ADRs on 2026-12-07. Their status flips in a commit of ADRs only,
+  with the maintainer, on the branch that lands the first test citing them.
 - Golden path: the derivation of a Features image and its tag, in `features.rs`.
 - Seam: the fake Backend's tests in `brood-core`; the engine tests of Features in
   `crates/brood-cli/tests/workspaces.rs`, in CI.
