@@ -141,8 +141,8 @@ lives between them. Only what a newcomer would otherwise reconstruct from code.
 
 1. `brood-core` inspects the container: its id, its environment, its image's architecture, and
    the `remoteUser` of its `devcontainer.metadata` label. It reads that label's `remoteEnv` only on
-   a container that carries `brood.workspace`, since another tool may leave variables in it
-   unresolved.
+   a container that carries `brood.workspace`, since another tool may leave variables in it that
+   Brood does not resolve.
 2. It takes a lock of the host's user for the container, `brood-<uid>/place-<container>.lock` in
    the temporary directory, so that the CLI and the UI place and start one after the other. After
    ten seconds it goes on without it. It reads the Brood Server for that architecture from the

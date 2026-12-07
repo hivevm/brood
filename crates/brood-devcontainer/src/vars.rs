@@ -200,6 +200,22 @@ mod tests {
             assert!(error.to_string().contains("names no variable"), "{error}");
         }
         assert!(v.substitute_remote("${containerEnvX}").is_err());
+        assert!(v.substitute("${containerEnv}").is_err());
+    }
+
+    // Verifies: API-container-env-in-remote-env
+    #[test]
+    fn a_container_env_variable_a_local_env_value_holds_is_read_too() {
+        let host = |name: &str| (name == "FOO").then(|| "${containerEnv:A}".to_string());
+        let v = Variables {
+            local_folder: Some("/src/alpha"),
+            local_basename: "alpha",
+            container_folder: Some("/w"),
+            env: &host,
+        };
+        let kept = v.substitute_remote("${localEnv:FOO}").unwrap();
+        let container = |name: &str| (name == "A").then(|| "a".to_string());
+        assert_eq!(container_substitute(&kept, &container), "a");
     }
 
     // Verifies: API-container-env-in-remote-env

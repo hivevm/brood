@@ -236,15 +236,7 @@ impl Backend for DockerBackend {
         let working_dir = config.working_dir.unwrap_or_default();
         let labels = config.labels.unwrap_or_default();
         let (remote_user, remote_env) = remote_settings(&labels);
-        let container_env = config
-            .env
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|e| {
-                e.split_once('=')
-                    .map(|(k, v)| (k.to_string(), v.to_string()))
-            })
-            .collect();
+        let container_env = config.env.map(container_env);
         let metadata = labels.get(crate::workspace::METADATA_LABEL);
         let forward_ports = metadata
             .map(|label| forward_ports(label))
@@ -603,8 +595,8 @@ fn engine_mount(mount: &Mount) -> EngineMount {
 }
 
 /// The remote user and environment of a container, from the labels of its metadata. The
-/// environment counts only on a container Brood created: another tool may leave variables such as
-/// `${containerEnv:PATH}` in it as written, to resolve when it starts a process.
+/// environment counts only on a container Brood created: another tool may leave variables in it
+/// that Brood does not resolve, such as `${devcontainerId}`, or expect its `userEnvProbe`.
 fn remote_settings(
     labels: &std::collections::HashMap<String, String>,
 ) -> (Option<String>, Vec<(String, Option<String>)>) {
@@ -617,6 +609,21 @@ fn remote_settings(
     } else {
         (user, Vec::new())
     }
+}
+
+/// A container's environment from the `NAME=value` entries of its inspect, the value running from
+/// the first `=`. An entry without one is dropped; of a name given twice, the last counts, as an
+/// exec reads it (API-container-env-in-remote-env §3).
+fn container_env(entries: Vec<String>) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = Vec::new();
+    for entry in entries {
+        let Some((name, value)) = entry.split_once('=') else {
+            continue;
+        };
+        env.retain(|(k, _)| k != name);
+        env.push((name.to_string(), value.to_string()));
+    }
+    env
 }
 
 /// The `remoteUser` and `remoteEnv` of a `devcontainer.metadata` label, a JSON array of objects
@@ -856,6 +863,18 @@ mod tests {
             brood_devcontainer::OnAutoForward::Silent
         );
         assert!(ports_attributes("not json").is_empty());
+    }
+
+    // Verifies: API-container-env-in-remote-env
+    #[test]
+    fn the_containers_environment_runs_from_the_first_equals_and_the_last_entry_counts() {
+        let env = super::container_env(
+            ["PATH=/usr/bin", "OPTS=a=b=c", "BARE", "EMPTY=", "PATH=/bin"]
+                .map(String::from)
+                .to_vec(),
+        );
+        let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (&k[..], &v[..])).collect();
+        assert_eq!(pairs, [("OPTS", "a=b=c"), ("EMPTY", ""), ("PATH", "/bin")]);
     }
 
     #[test]

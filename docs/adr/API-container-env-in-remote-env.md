@@ -24,12 +24,15 @@ The reference implementation reads the variable from the engine's inspect of the
 `Config.Env`. That is the image's environment, `containerEnv`, and the Features' `containerEnv`,
 not what a login shell adds. It resolves the variable each time it sets up a process, after the
 container exists. A variable not set takes the default, else the empty string. A name left out is
-an error. It writes `remoteEnv` into the label `devcontainer.metadata` as the Definition gives it.
+an error. A value that `${localEnv:...}` gave is read for the variable as well, since both
+passes run over the whole value. It writes `remoteEnv` into the label `devcontainer.metadata` as
+the Definition gives it.
 
 Brood starts each process of a Workspace through its Brood Server. The server starts with the
 remote environment, read from that label
 ([API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md)). The label's `remoteEnv` is
-read only from a container Brood created, since another tool may leave such variables in it.
+read only from a container Brood created. Another tool may leave variables in it that Brood does
+not resolve, such as `${devcontainerId}`.
 
 On 2026-12-07 the maintainer chose to resolve the variable as each server starts, and to take the
 empty string for a variable not set.
@@ -48,9 +51,13 @@ time Brood starts its Brood Server.
 2. **Record.** Resolving the Definition leaves each such variable as written. The other variables
    of the value are substituted then. The label `devcontainer.metadata` carries the value so.
 3. **Value.** Before Brood starts a Brood Server, it replaces each such variable from the
-   container's environment as the engine's inspect names it. A variable set there, even empty,
-   gives its value. Otherwise the default stands, else the empty string. The processes the server
-   starts inherit the result.
+   container's environment as the engine's inspect names it. Of a name given twice there, the
+   last counts. A variable set there, even empty, gives its value. Otherwise the default stands,
+   else the empty string. The processes the server starts inherit the result.
+4. **No environment.** Where the inspect names no environment at all, Brood must refuse to start
+   the server, naming the variable of `remoteEnv`. Read as unset, `PATH` would lose the image's.
+5. **Host values.** A `${containerEnv:...}` that a `${localEnv:...}` gave is resolved too, as the
+   reference implementation resolves it. The host's environment is the user's own.
 
 **Out of scope:**
 
@@ -94,6 +101,7 @@ None.
 ## Enforcement
 
 The unit tests of `brood-devcontainer` keep the variable in `remoteEnv`, refuse it elsewhere and
-without a name, and resolve it with its default and without. A test of `brood-core` with the fake
-Backend starts a server with the resolved environment. The engine test of two Workspaces reads a
+without a name, and resolve it with its default and without, a host's value included. Tests of
+`brood-core` read the inspect's environment and start a server with the resolved one. They refuse
+to start one where the engine names none. The engine test of two Workspaces reads a
 resolved variable in a shell. They cite this ADR with a `Verifies:` marker.

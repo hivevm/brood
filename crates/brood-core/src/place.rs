@@ -208,19 +208,30 @@ async fn place<B: Backend>(
     let mut env = Vec::new();
     let mut unset = Vec::new();
     // `${containerEnv:...}` is read from the container's own environment as each server starts
-    // (API-container-env-in-remote-env §3).
+    // (API-container-env-in-remote-env §3). Where the engine named none, a variable of it is
+    // refused rather than read as unset: `PATH` would lose the image's.
+    let asked = std::cell::Cell::new(false);
     let lookup = |name: &str| {
+        asked.set(true);
         info.container_env
+            .as_ref()?
             .iter()
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.clone())
     };
     for (name, value) in &info.remote_env {
         match value {
-            Some(value) => env.push(format!(
-                "{name}={}",
-                brood_devcontainer::container_substitute(value, &lookup)
-            )),
+            Some(value) => {
+                let value = brood_devcontainer::container_substitute(value, &lookup);
+                if asked.get() && info.container_env.is_none() {
+                    return Err(CoreError::Workspace(format!(
+                        "remoteEnv: {name} reads ${{containerEnv:...}}, but the engine names no \
+                         environment of the container {}",
+                        info.id
+                    )));
+                }
+                env.push(format!("{name}={value}"));
+            }
             None => unset.push(name.clone()),
         }
     }
@@ -350,7 +361,7 @@ mod tests {
                 architecture: architecture.into(),
                 remote_user: remote_user.map(String::from),
                 remote_env: Vec::new(),
-                container_env: Vec::new(),
+                container_env: Some(Vec::new()),
                 working_dir: String::new(),
                 forward_ports: Vec::new(),
                 ports_attributes: Default::default(),
@@ -637,10 +648,10 @@ mod tests {
     #[tokio::test]
     async fn the_remote_environment_reads_the_containers_own() {
         let mut backend = backend("amd64", None);
-        backend.info.container_env = vec![
+        backend.info.container_env = Some(vec![
             ("PATH".into(), "/usr/bin:/bin".into()),
             ("EMPTY".into(), String::new()),
-        ];
+        ]);
         backend.info.remote_env = vec![
             (
                 "PATH".into(),
@@ -658,6 +669,22 @@ mod tests {
             backend.detached.lock().unwrap()[0].2,
             ["PATH=/usr/bin:/bin:/home/vscode/.bun/bin", "D=x||"]
         );
+    }
+
+    // Verifies: API-container-env-in-remote-env
+    #[tokio::test]
+    async fn a_container_env_variable_is_refused_where_the_engine_names_no_environment() {
+        let mut backend = backend("amd64", None);
+        backend.info.container_env = None;
+        backend.info.remote_env = vec![("PATH".into(), Some("${containerEnv:PATH}:/x".into()))];
+        backend.relay_answers.lock().unwrap().push_back(0);
+        let dir = server_dir_with_binary("no-env");
+        let error = match open_tunnel(&backend, "c", &dir).await {
+            Ok(_) => panic!("started a server without the container's environment"),
+            Err(e) => e,
+        };
+        assert!(error.to_string().contains("remoteEnv: PATH"), "{error}");
+        assert!(backend.detached.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
