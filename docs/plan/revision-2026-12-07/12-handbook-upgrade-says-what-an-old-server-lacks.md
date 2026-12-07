@@ -48,3 +48,6 @@ Evidence, from the design revision of `user-handbook`:
 
 with the human: whether examples show real versions or placeholders, and whether a test holds
 them, is the maintainer's choice.
+
+Decided by the maintainer on 2026-12-07: the examples show placeholders such as `<version>` and
+`<protocol>`, and no test holds them.

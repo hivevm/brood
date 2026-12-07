@@ -57,3 +57,6 @@ Evidence, from the design revision of `user-handbook`:
 with the human: it changes what an argument of ten commands means. A container whose name equals
 another Workspace's name would then reach the Workspace, and the maintainer decides whether that
 holds.
+
+Decided by the maintainer on 2026-12-07: a Workspace's name first, then a container's name or id.
+A container whose name equals another Workspace's name reaches the Workspace.

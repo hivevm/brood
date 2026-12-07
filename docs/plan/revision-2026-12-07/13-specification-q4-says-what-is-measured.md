@@ -56,3 +56,5 @@ The human chooses one of two directions:
 ## Mode
 
 with the human: the specification is the human's (NUC-documents-are-fixed §2).
+
+Decided by the maintainer on 2026-12-07: direction 1, Q-4 says what is measured.
