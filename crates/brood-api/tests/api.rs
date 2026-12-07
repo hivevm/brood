@@ -859,6 +859,45 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
+// Verifies: SEC-logins-shared-with-local-sources
+#[tokio::test(flavor = "multi_thread")]
+async fn share_logins_reaches_the_start_of_a_git_url() {
+    // A clone made before into a host folder, whose Definition binds the host's Claude Code
+    // folder itself: refused without shareLogins, started with it.
+    let url = "https://example.com/team/shared.git";
+    let into = scratch().join("into-logins");
+    let clone = into.join("shared");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    std::fs::write(
+        clone.join(".git/config"),
+        format!("[remote \"origin\"]\n\turl = {url}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        clone.join(".devcontainer.json"),
+        r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude,target=/c,type=bind" ] }"#,
+    )
+    .unwrap();
+    let served = Served::start(Fake::default()).await;
+    let request = |share: bool| {
+        serde_json::json!({
+            "source": url, "into": into.display().to_string(), "claude": false,
+            "shareLogins": share,
+        })
+    };
+    let (_, refused) = start_over(&served, request(false)).await;
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("--share-logins"),
+        "{refused}"
+    );
+    let (phases, done) = start_over(&served, request(true)).await;
+    assert_eq!(done["done"]["name"], "shared", "{done}");
+    assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
+}
+
 /// Sends a start request, and returns the phases reported and the last message.
 async fn start_over(
     served: &Served,
