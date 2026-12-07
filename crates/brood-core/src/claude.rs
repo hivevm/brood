@@ -330,7 +330,7 @@ pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-claude-config-shared-by-default
+    //! Verifies: SEC-logins-shared-with-local-sources
     use super::*;
     use std::collections::{BTreeMap, HashMap};
 

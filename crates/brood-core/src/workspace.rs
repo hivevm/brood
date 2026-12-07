@@ -1069,7 +1069,7 @@ pub async fn resolve<B: Backend>(
 mod tests {
     //! Verifies: ARC-workspace-paths-and-clone-targets API-devcontainer-json-subset-with-features G-13
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-start-containers
-    //! Verifies: SEC-claude-config-shared-by-default ARC-git-urls-cloned-by-helper G-4
+    //! Verifies: SEC-logins-shared-with-local-sources ARC-git-urls-cloned-by-helper G-4
     //! Verifies: SEC-logins-shared-with-local-sources
     //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
     //! Verifies: SEC-lifecycle-and-host-commands

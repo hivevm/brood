@@ -2,7 +2,7 @@
 //! the `claude` command in the Workspace and a host home of the test's own, so that the user's
 //! own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh, which builds the server
 //! binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-claude-config-shared-by-default
+//! Verifies: G-8 SEC-logins-shared-with-local-sources
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
