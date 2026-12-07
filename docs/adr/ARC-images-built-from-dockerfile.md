@@ -1,6 +1,6 @@
 # ARC-images-built-from-dockerfile: Brood builds a definition's Dockerfile through the engine's API, tagged by a hash of its inputs
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace
