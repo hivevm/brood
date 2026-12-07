@@ -57,7 +57,7 @@ function render() {
       // Each forward beside the button: one served over TCP is a link to its address on the host,
       // opened in a new tab (API-host-browser-opened-for-ports §4).
       const forwards = (w.forwards ?? []).map((f) => {
-        const served = !f.error && f.host_port != null && f.protocol !== "udp";
+        const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
         return served
           ? element("a", {
             className: "forward",
@@ -408,6 +408,12 @@ function forwardUrl(f) {
 }
 
 function forwardText(f) {
+  // A port of the host the Workspace reaches (SEC-host-ports-reachable-from-workspace §5).
+  if (f.toHost) {
+    return f.error
+      ? `host port ${f.port}: ${f.error}`
+      : `localhost:${f.port} in the Workspace → host 127.0.0.1:${f.port}`;
+  }
   const about = [f.label, f.found ? "found" : null].filter(Boolean).join(", ");
   const named = `port ${f.port}${about ? ` (${about})` : ""}`;
   if (f.error) return `${named}: ${f.error}`;

@@ -51,6 +51,10 @@ enum Command {
         /// folder's gets them; read its definition first.
         #[arg(long)]
         share_logins: bool,
+        /// Let a Git URL's Workspace reach the ports of this host's loopback that its
+        /// definition's customizations.brood.hostPorts names; read its definition first.
+        #[arg(long)]
+        allow_host_ports: bool,
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
@@ -110,6 +114,10 @@ enum Command {
         /// The Workspace's name, or its container's name or id; the current Workspace's where
         /// none is given.
         container: Option<String>,
+        /// A port of this host's 127.0.0.1 that the Workspace reaches as localhost:<PORT> while
+        /// this command runs, such as a browser's debugging port; given once or more.
+        #[arg(long = "host-port", value_name = "PORT")]
+        host_ports: Vec<u16>,
     },
     /// Run a command in the container without a terminal, as a Session that runs on when brood
     /// ends: its output on brood's own streams, brood's input on its input. brood ends with the
@@ -196,10 +204,12 @@ async fn main() -> ExitCode {
             no_claude,
             allow_host_command,
             share_logins,
+            allow_host_ports,
         } => {
             let request = workspace::Request {
                 allow_host_command,
                 share_logins,
+                allow_host_ports,
             };
             up(&source, into.as_deref(), !no_claude, request).await
         }
@@ -214,7 +224,10 @@ async fn main() -> ExitCode {
         } => kill(id, container.as_deref(), &signal).await,
         Command::Ping { container } => ping(container.as_deref()).await,
         Command::RestartServer { container } => restart(container.as_deref()).await,
-        Command::Forward { container } => forward(container.as_deref()).await,
+        Command::Forward {
+            container,
+            host_ports,
+        } => forward(container.as_deref(), &host_ports).await,
         Command::Daemon { action } => daemon_command(action).await,
         Command::Claude {
             container,
@@ -538,7 +551,7 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
 
 /// Shows the forwards the daemon holds of a Workspace, starting the daemon where none runs. It
 /// holds none itself (API-forwards-held-by-daemon §9, §10, §11).
-async fn forward(given: Option<&str>) -> Done {
+async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let backend = DockerBackend::connect()?;
     // A Workspace's name first, as `brood forward [<name>]` takes it; otherwise its container.
     let container = match given {
@@ -562,7 +575,33 @@ async fn forward(given: Option<&str>) -> Done {
     if start_daemon().await.is_none() {
         return Err("no brood daemon runs, so no port is forwarded".into());
     }
-    show_forwards(&backend, &workspace.name, &info.ports_attributes).await
+    if host_ports.is_empty() {
+        return show_forwards(&backend, &workspace.name, &info.ports_attributes).await;
+    }
+    // The host's ports the Workspace reaches are held by this command, until it ends
+    // (SEC-host-ports-reachable-from-workspace §3).
+    let (_, connection) = session::connect(Some(&workspace.container)).await?;
+    let mut reaching = tokio::task::JoinSet::new();
+    for &port in host_ports {
+        let connection = connection.clone_handle();
+        reaching.spawn(async move {
+            let opened = || {
+                println!(
+                    "the Workspace reaches this host's 127.0.0.1:{port} as localhost:{port} until \
+                     Ctrl-C"
+                )
+            };
+            let failed = move |e: String| eprintln!("brood forward: {e}");
+            brood_client::forward::reach_host(&connection, port, opened, failed)
+                .await
+                .map_err(|e| format!("host port {port}: {e}"))
+        });
+    }
+    tokio::select! {
+        shown = show_forwards(&backend, &workspace.name, &info.ports_attributes) => shown,
+        Some(Ok(Err(e))) = reaching.join_next() => Err(e.into()),
+        _ = tokio::signal::ctrl_c() => Ok(()),
+    }
 }
 
 /// Prints the forwards of the Workspace `name` as the daemon holds them, each once, and each found

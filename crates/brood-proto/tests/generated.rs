@@ -4,11 +4,11 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    ConnectInput, ConnectOutput, Datagram, DatagramInput, FileChunk, HelloReply, HelloRequest,
-    KillSessionReply, KillSessionRequest, ListDirReply, ListDirRequest, ListSessionsReply,
-    ListSessionsRequest, PingReply, PingRequest, PortEvent, ProcessInput, ProcessOutput,
-    ReadFileRequest, TerminalInput, TerminalOutput, WatchPortsRequest, WriteFileInput,
-    WriteFileReply,
+    AcceptInput, ConnectInput, ConnectOutput, Datagram, DatagramInput, FileChunk, HelloReply,
+    HelloRequest, KillSessionReply, KillSessionRequest, ListDirReply, ListDirRequest,
+    ListSessionsReply, ListSessionsRequest, ListenEvent, ListenRequest, PingReply, PingRequest,
+    PortEvent, ProcessInput, ProcessOutput, ReadFileRequest, TerminalInput, TerminalOutput,
+    WatchPortsRequest, WriteFileInput, WriteFileReply,
 };
 use tonic::codegen::tokio_stream::{self, Empty};
 use tonic::server::NamedService;
@@ -105,6 +105,24 @@ impl Brood for Every {
         &self,
         _: Request<WatchPortsRequest>,
     ) -> Result<Response<Self::WatchPortsStream>, Status> {
+        Ok(Response::new(tokio_stream::empty()))
+    }
+
+    type ListenStream = Empty<Result<ListenEvent, Status>>;
+
+    async fn listen(
+        &self,
+        _: Request<ListenRequest>,
+    ) -> Result<Response<Self::ListenStream>, Status> {
+        Ok(Response::new(tokio_stream::empty()))
+    }
+
+    type AcceptStream = Empty<Result<ConnectOutput, Status>>;
+
+    async fn accept(
+        &self,
+        _: Request<Streaming<AcceptInput>>,
+    ) -> Result<Response<Self::AcceptStream>, Status> {
         Ok(Response::new(tokio_stream::empty()))
     }
 }

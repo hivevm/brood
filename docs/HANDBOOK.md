@@ -273,6 +273,7 @@ the host's access from it unless you ask
 | `initializeCommand` on the host | runs | only with `--allow-host-command` |
 | A mount of a login folder, or of one that holds it, such as `source=${localEnv:HOME}` | allowed | refused without `--share-logins` |
 | `${localEnv:GH_TOKEN}` and other login variables | read | refused without `--share-logins` |
+| Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
 | Files read outside the clone, or through a symbolic link | read | refused |
 | A mount of the engine's socket | refused | refused |
 
@@ -321,7 +322,8 @@ definition with any other property by name, before it calls the engine
 | `runArgs` | eight flags of `docker run`, see below |
 | `hostRequirements` | `cpus` and `memory` checked against the engine; `storage` and `gpu` named as not acted on |
 | `shutdownAction` | accepted, named as not acted on |
-| `$schema`, `customizations` | ignored, as settings for other tools |
+| `customizations` | `brood` read: `hostPorts`, see [chapter 7](#7-forwarded-ports); the other tools' ignored |
+| `$schema` | ignored |
 
 Variables: `${localWorkspaceFolder}`, `${localWorkspaceFolderBasename}`,
 `${containerWorkspaceFolder}`, and `${localEnv:NAME}` with an optional default after a colon.
@@ -388,6 +390,24 @@ listen on, within a second or two.
   `protocol` is `udp`. A UDP port in the ephemeral range, 32768 to 60999 by default, is found
   only when `forwardPorts` names it.
 - A Workspace on the host's network gets no found port forwarded; its ports are the host's.
+
+### Ports of the host
+
+A test in a Workspace can reach a service on the host, such as a browser's debugging port. Name
+the port in the definition, and the brood daemon holds it while the Workspace runs:
+
+```json
+"customizations": { "brood": { "hostPorts": [9222] } }
+```
+
+Or for one run: `brood forward --host-port 9222`, held until Ctrl-C. Either way `localhost:9222` in
+the Workspace reaches `127.0.0.1:9222` of the host, through the tunnel, under every engine. No
+`socat` and no bridge address is needed, and a server that checks its `Host` sees `localhost`.
+Only the ports named are reached, and only on the host's loopback. A Git URL's `hostPorts` hold
+only with `brood up --allow-host-ports`. A port taken in the Workspace is shown with its error
+([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)).
+
+### The daemon
 
 The forwards outlive `brood`. `brood up`, `brood forward`, and `brood serve` start a
 `brood daemon` in the background where none runs. It holds the forwards of every running
@@ -545,7 +565,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 
 | Command | What it does |
 |---|---|
-| `brood up <folder or url>` | start a Workspace; `--into`, `--no-claude`, `--allow-host-command`, `--share-logins` |
+| `brood up <folder or url>` | start a Workspace; `--into`, `--no-claude`, `--allow-host-command`, `--share-logins`, `--allow-host-ports` |
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
 | `brood rm <name>` | remove a Workspace's container; `--force` |
@@ -557,7 +577,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood sessions [<container>]` | list the Sessions |
 | `brood attach <id> [<container>]` | attach to a Session again; `--watch` |
 | `brood kill <id> [<container>]` | end a Session; `--signal` |
-| `brood forward [<container>]` | show a Workspace's forwards |
+| `brood forward [<container>]` | show a Workspace's forwards; `--host-port` lets it reach a host port |
 | `brood daemon` | hold the forwards in the foreground |
 | `brood daemon status` | list the forwards the daemon holds |
 | `brood daemon stop` | end the daemon and its forwards |

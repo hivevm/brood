@@ -4,10 +4,10 @@
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
-    ConnectInput, DatagramInput, HelloReply, HelloRequest, KillSessionReply, KillSessionRequest,
-    ListDirReply, ListDirRequest, ListSessionsReply, ListSessionsRequest, PingReply, PingRequest,
-    ProcessInput, ReadFileRequest, TerminalInput, WatchPortsRequest, WriteFileInput,
-    WriteFileReply,
+    AcceptInput, ConnectInput, DatagramInput, HelloReply, HelloRequest, KillSessionReply,
+    KillSessionRequest, ListDirReply, ListDirRequest, ListSessionsReply, ListSessionsRequest,
+    ListenRequest, PingReply, PingRequest, ProcessInput, ReadFileRequest, TerminalInput,
+    WatchPortsRequest, WriteFileInput, WriteFileReply,
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::service::TowerToHyperService;
@@ -41,6 +41,8 @@ pub struct BroodService {
     protocol_version: u32,
     identity: Identity,
     sessions: std::sync::Arc<sessions::Sessions>,
+    /// The connections `Listen` accepted, until `Accept` takes them.
+    pending: std::sync::Arc<forward::Pending>,
 }
 
 /// What the Handshake reports about the server's side.
@@ -58,6 +60,7 @@ impl BroodService {
             protocol_version,
             identity,
             sessions: Default::default(),
+            pending: Default::default(),
         }
     }
 }
@@ -188,6 +191,31 @@ impl Brood for BroodService {
         request: Request<Streaming<DatagramInput>>,
     ) -> Result<Response<Self::DatagramsStream>, Status> {
         forward::datagrams_call(request.into_inner())
+            .await
+            .map(Response::new)
+    }
+
+    type ListenStream = forward::ListenStream;
+
+    async fn listen(
+        &self,
+        request: Request<ListenRequest>,
+    ) -> Result<Response<Self::ListenStream>, Status> {
+        forward::listen_call(
+            request.into_inner().port,
+            std::sync::Arc::clone(&self.pending),
+        )
+        .await
+        .map(Response::new)
+    }
+
+    type AcceptStream = forward::ConnectStream;
+
+    async fn accept(
+        &self,
+        request: Request<Streaming<AcceptInput>>,
+    ) -> Result<Response<Self::AcceptStream>, Status> {
+        forward::accept_call(request.into_inner(), std::sync::Arc::clone(&self.pending))
             .await
             .map(Response::new)
     }

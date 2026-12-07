@@ -714,6 +714,10 @@ pub struct ForwardView {
     /// Whether a process in the Workspace opened it, rather than its Definition naming it.
     pub found: bool,
     pub error: Option<String>,
+    /// A port of the host's loopback the Workspace reaches as `localhost:<port>`, rather than a
+    /// port of the Workspace the host reaches (SEC-host-ports-reachable-from-workspace §5).
+    #[serde(default, rename = "toHost", skip_serializing_if = "std::ops::Not::not")]
+    pub to_host: bool,
 }
 
 impl From<forward::Forward> for ForwardView {
@@ -725,6 +729,7 @@ impl From<forward::Forward> for ForwardView {
             protocol: f.protocol,
             found: f.found,
             error: f.error,
+            to_host: false,
         }
     }
 }
@@ -883,6 +888,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
                             protocol: None,
                             found: false,
                             error: Some(e.clone()),
+                            to_host: false,
                         })
                         .collect(),
                 );
@@ -943,8 +949,53 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
         }
         rule
     };
+    // The host's ports the Workspace reaches, held beside its forwards until the tunnel ends
+    // (SEC-host-ports-reachable-from-workspace §3).
+    let mut reaching = tokio::task::JoinSet::new();
+    for port in workspace::host_ports_of(&info.labels) {
+        reaching.spawn(reach_host(
+            shared.clone(),
+            connection.clone_handle(),
+            w.name.clone(),
+            port,
+        ));
+    }
     let _ = forward::hold(&connection, &named, rule, POLL * 2, report).await;
+    reaching.abort_all();
     shared.forwards.lock().unwrap().remove(&w.name);
+}
+
+/// Holds the host's `port` that the Workspace `name` reaches, and shows it beside the forwards,
+/// with the error that keeps it closed (SEC-host-ports-reachable-from-workspace §2, §5).
+async fn reach_host<B: Backend + 'static>(
+    shared: Arc<Holder<B>>,
+    connection: Connection,
+    name: String,
+    port: u16,
+) {
+    let show = |error: Option<String>| {
+        let mut forwards = shared.forwards.lock().unwrap();
+        let views = forwards.entry(name.clone()).or_default();
+        views.retain(|v| !(v.to_host && v.port == port));
+        views.push(ForwardView {
+            port,
+            host_port: error.is_none().then_some(port),
+            label: None,
+            protocol: None,
+            found: false,
+            error,
+            to_host: true,
+        });
+        views.sort_by_key(|v| v.port);
+    };
+    let failed = {
+        let name = name.clone();
+        move |e: String| eprintln!("brood daemon: {name}: {e}")
+    };
+    let ended = forward::reach_host(&connection, port, || show(None), failed).await;
+    if let Err(e) = ended {
+        show(Some(e));
+    }
 }
 
 /// The address the host's browser opens for `forward`, where its attributes ask for one: a TCP
@@ -1005,6 +1056,14 @@ pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
 /// the error that keeps it closed (API-forwards-held-by-daemon §11).
 pub fn describe(forward: &ForwardView) -> String {
     let port = forward.port;
+    if forward.to_host {
+        return match &forward.error {
+            Some(e) => format!("host port {port} is not reached from the Workspace: {e}"),
+            None => {
+                format!("the Workspace reaches the host's 127.0.0.1:{port} as localhost:{port}")
+            }
+        };
+    }
     let mut about = Vec::new();
     if let Some(label) = &forward.label {
         about.push(label.clone());
@@ -1258,6 +1317,7 @@ async fn run_start_steps<B: Backend>(
         workspace::Request {
             allow_host_command: request.allow_host_command,
             share_logins: request.share_logins,
+            allow_host_ports: false,
         },
         &progress,
     )

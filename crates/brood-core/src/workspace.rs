@@ -23,6 +23,21 @@ pub const METADATA_LABEL: &str = "devcontainer.metadata";
 /// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
 /// commas (API-host-browser-opened-for-ports §3).
 pub const APP_PORTS_LABEL: &str = "brood.app-ports";
+/// The label that records the ports of the host's loopback the Workspace reaches, separated by
+/// commas (SEC-host-ports-reachable-from-workspace §4).
+pub const HOST_PORTS_LABEL: &str = "brood.host-ports";
+
+/// The ports of `HOST_PORTS_LABEL`; an entry it cannot read is passed by.
+pub fn host_ports_of(labels: &HashMap<String, String>) -> Vec<u16> {
+    labels
+        .get(HOST_PORTS_LABEL)
+        .map(|text| {
+            text.split(',')
+                .filter_map(|p| p.trim().parse().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
 
 /// The pairs of `host:container` of `APP_PORTS_LABEL`; an entry it cannot read is passed by.
 pub fn app_ports_of(labels: &HashMap<String, String>) -> Vec<brood_devcontainer::AppPort> {
@@ -108,6 +123,9 @@ pub struct Plan {
     /// The user asked for the host command of a source from a Git URL
     /// (SEC-lifecycle-and-host-commands §4).
     pub allow_host_command: bool,
+    /// The user let a Git URL's Definition reach the host's ports it names
+    /// (SEC-host-ports-reachable-from-workspace §4).
+    pub allow_host_ports: bool,
     /// Where the host command runs: the source folder, or the user's home for a clone in the
     /// volume.
     pub host_folder: Option<PathBuf>,
@@ -155,6 +173,7 @@ fn plan_folder(
         volume_clone: false,
         from_url: false,
         allow_host_command: false,
+        allow_host_ports: false,
         host_folder: Some(source),
         host_ids: HostIds::of_this_user(),
     })
@@ -342,6 +361,9 @@ pub struct Request {
     pub allow_host_command: bool,
     /// Share the host's logins with it (SEC-logins-shared-with-local-sources §2).
     pub share_logins: bool,
+    /// Let a Git URL's Definition reach the host's ports it names
+    /// (SEC-host-ports-reachable-from-workspace §4).
+    pub allow_host_ports: bool,
 }
 
 /// Where `brood up` reports each phase as it begins; it may be called from any thread.
@@ -378,6 +400,7 @@ pub async fn start<B: Backend>(
         plan(Path::new(source), env)?
     };
     plan.allow_host_command = request.allow_host_command;
+    plan.allow_host_ports = request.allow_host_ports;
     up_with(backend, plan, progress).await
 }
 
@@ -473,6 +496,7 @@ pub async fn plan_url_with<B: Backend>(
         volume_clone: true,
         from_url: true,
         allow_host_command: false,
+        allow_host_ports: false,
         host_folder: env("HOME").map(PathBuf::from),
         host_ids: None,
     })
@@ -514,6 +538,17 @@ fn check_env_names(d: &Definition) -> Result<(), CoreError> {
 
 /// The container a planned Workspace is created from: its Definition's image, mounts, user, and
 /// environment, with the labels that record it.
+/// The ports of the host's loopback the Workspace of `plan` reaches: its Definition's
+/// `hostPorts`, for a Git URL's only where the user allowed them
+/// (SEC-host-ports-reachable-from-workspace §4).
+pub fn host_ports(plan: &Plan) -> Vec<u16> {
+    if plan.from_url && !plan.allow_host_ports {
+        Vec::new()
+    } else {
+        plan.definition.brood.host_ports.clone()
+    }
+}
+
 pub fn spec(plan: &Plan) -> ContainerSpec {
     let d = &plan.definition;
     let mut metadata = serde_json::Map::new();
@@ -546,6 +581,11 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             serde_json::Value::Array(vec![metadata.into()]).to_string(),
         ),
     ]);
+    let reached = host_ports(plan);
+    if !reached.is_empty() {
+        let ports: Vec<String> = reached.iter().map(u16::to_string).collect();
+        labels.insert(HOST_PORTS_LABEL.to_string(), ports.join(","));
+    }
     if !d.app_ports.is_empty() {
         let pairs: Vec<String> = d
             .app_ports
@@ -634,6 +674,13 @@ pub async fn up_with<B: Backend>(
     }
     if plan.definition.run_args.host_network {
         progress(Phase::HostNetwork);
+    }
+    if plan.from_url && !plan.allow_host_ports && !plan.definition.brood.host_ports.is_empty() {
+        progress(Phase::NotApplied(
+            "customizations.brood.hostPorts of a Git URL's definition, which a Workspace reaches \
+             only with --allow-host-ports"
+                .into(),
+        ));
     }
     if !matches!(decision.step, Step::Running(_)) {
         for shortfall in host_shortfalls(backend, &plan.definition).await {
@@ -1582,6 +1629,23 @@ mod tests {
                 .await
                 .is_empty()
         );
+    }
+
+    // Verifies: SEC-host-ports-reachable-from-workspace
+    #[test]
+    fn a_local_folders_host_ports_are_recorded_and_a_git_urls_only_where_allowed() {
+        let source = folder(
+            "host-ports",
+            "alpha",
+            r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#,
+        );
+        let mut planned = plan(&source, &no_env).unwrap();
+        assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
+        assert_eq!(host_ports_of(&spec(&planned).labels), [9222]);
+        planned.from_url = true;
+        assert!(!spec(&planned).labels.contains_key(HOST_PORTS_LABEL));
+        planned.allow_host_ports = true;
+        assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
     }
 
     #[test]

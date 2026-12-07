@@ -10,7 +10,9 @@ use std::sync::mpsc as sync;
 use std::time::Duration;
 
 use brood_proto::v1::connect_input::Input;
-use brood_proto::v1::{ConnectInput, ConnectOutput, Datagram, DatagramInput, datagram_input};
+use brood_proto::v1::{
+    AcceptInput, ConnectInput, ConnectOutput, Datagram, DatagramInput, ListenEvent, datagram_input,
+};
 use tokio::sync::mpsc;
 use tonic::{Status, Streaming};
 
@@ -52,14 +54,58 @@ pub(crate) async fn connect_call(
                 "nothing in the Workspace answers on port {port}: {e}"
             ))
         })?;
+    let (stream, feed) = join(socket)?;
+    tokio::spawn(async move {
+        loop {
+            match input.message().await {
+                Ok(Some(ConnectInput {
+                    input: Some(Input::Data(data)),
+                })) => {
+                    if !feed.send(data) {
+                        return;
+                    }
+                }
+                // The client stopped sending: the socket's sending side shuts, the reading goes
+                // on until the server inside closes.
+                Ok(None) => return,
+                // A cancelled call, or a message out of place: the connection ends both ways,
+                // so that no thread waits on a socket nobody reads.
+                _ => {
+                    feed.abort();
+                    return;
+                }
+            }
+        }
+    });
+    Ok(stream)
+}
+
+/// What the client's end of a joined connection sends to the socket inside.
+struct Feed {
+    sent: sync::Sender<Vec<u8>>,
+    aborting: TcpStream,
+}
+
+impl Feed {
+    /// Sends `data` to the socket; `false` once it is gone.
+    fn send(&self, data: Vec<u8>) -> bool {
+        self.sent.send(data).is_ok()
+    }
+
+    /// Ends the connection both ways.
+    fn abort(&self) {
+        let _ = self.aborting.shutdown(Shutdown::Both);
+    }
+}
+
+/// Joins `socket` to a call: what it sends becomes the call's stream, and what the returned
+/// `Feed` is given goes to it. Dropping the `Feed` shuts the socket's sending side.
+fn join(socket: TcpStream) -> Result<(ConnectStream, Feed), Status> {
     let reading = socket
         .try_clone()
         .map_err(|e| Status::internal(e.to_string()))?;
     let (output, stream) = mpsc::channel(64);
     std::thread::spawn(move || pump(reading, output));
-
-    // What the host's connection sends goes to the socket by a thread of its own; the end of the
-    // client's stream shuts the socket's sending side.
     let (sent, received) = sync::channel::<Vec<u8>>();
     let aborting = socket
         .try_clone()
@@ -73,29 +119,129 @@ pub(crate) async fn connect_call(
         }
         let _ = writing.shutdown(Shutdown::Write);
     });
+    Ok((
+        tokio_stream::wrappers::ReceiverStream::new(stream),
+        Feed { sent, aborting },
+    ))
+}
+
+/// The connections `Listen` accepted that no `Accept` took yet, by their id.
+#[derive(Default)]
+pub struct Pending {
+    next: std::sync::atomic::AtomicU64,
+    sockets: std::sync::Mutex<std::collections::HashMap<u64, TcpStream>>,
+}
+
+/// The stream of the connections a `Listen` accepts, as the generated service returns it.
+pub type ListenStream = tokio_stream::wrappers::ReceiverStream<Result<ListenEvent, Status>>;
+
+/// Listens on `port` of the container's loopback and announces each connection
+/// (SEC-host-ports-reachable-from-workspace §1).
+pub(crate) async fn listen_call(
+    port: u32,
+    pending: std::sync::Arc<Pending>,
+) -> Result<ListenStream, Status> {
+    let port = u16::try_from(port)
+        .ok()
+        .filter(|p| *p != 0)
+        .ok_or_else(|| Status::invalid_argument(format!("{port} is no port")))?;
+    let v4 = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .await
+        .map_err(|e| {
+            Status::already_exists(format!("port {port} in the Workspace cannot listen: {e}"))
+        })?;
+    // `::1` too, where the container has it, since `localhost` is `::1` first for some clients.
+    let v6 = tokio::net::TcpListener::bind((Ipv6Addr::LOCALHOST, port))
+        .await
+        .ok();
+    let (output, stream) = mpsc::channel(16);
+    tokio::spawn(async move {
+        let mut taken = Vec::new();
+        let accept_v6 = async |listener: &Option<tokio::net::TcpListener>| match listener {
+            Some(listener) => listener.accept().await,
+            None => std::future::pending().await,
+        };
+        loop {
+            let accepted = tokio::select! {
+                accepted = v4.accept() => accepted,
+                accepted = accept_v6(&v6) => accepted,
+                () = output.closed() => break,
+            };
+            let Ok((socket, _)) = accepted else { continue };
+            let Ok(socket) = socket.into_std().and_then(|s| {
+                s.set_nonblocking(false)?;
+                Ok(s)
+            }) else {
+                continue;
+            };
+            let id = pending
+                .next
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            pending.sockets.lock().unwrap().insert(id, socket);
+            taken.push(id);
+            if output
+                .send(Ok(ListenEvent { connection: id }))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+        // The call ended: the listeners close as they drop, and so do the connections nobody
+        // took.
+        let mut sockets = pending.sockets.lock().unwrap();
+        for id in taken {
+            if let Some(socket) = sockets.remove(&id) {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+        }
+    });
+    Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
+}
+
+/// Joins the connection the client's first message names to the call
+/// (SEC-host-ports-reachable-from-workspace §1).
+pub(crate) async fn accept_call(
+    mut input: Streaming<AcceptInput>,
+    pending: std::sync::Arc<Pending>,
+) -> Result<ConnectStream, Status> {
+    use brood_proto::v1::accept_input::Input as Accept;
+    let id = match input.message().await? {
+        Some(AcceptInput {
+            input: Some(Accept::Connection(id)),
+        }) => id,
+        _ => {
+            return Err(Status::invalid_argument(
+                "an accept starts with `connection`",
+            ));
+        }
+    };
+    let socket = pending
+        .sockets
+        .lock()
+        .unwrap()
+        .remove(&id)
+        .ok_or_else(|| Status::not_found(format!("no connection {id} waits")))?;
+    let (stream, feed) = join(socket)?;
     tokio::spawn(async move {
         loop {
             match input.message().await {
-                Ok(Some(ConnectInput {
-                    input: Some(Input::Data(data)),
+                Ok(Some(AcceptInput {
+                    input: Some(Accept::Data(data)),
                 })) => {
-                    if sent.send(data).is_err() {
+                    if !feed.send(data) {
                         return;
                     }
                 }
-                // The client stopped sending: the socket's sending side shuts, the reading goes
-                // on until the server inside closes.
                 Ok(None) => return,
-                // A cancelled call, or a message out of place: the connection ends both ways,
-                // so that no thread waits on a socket nobody reads.
                 _ => {
-                    let _ = aborting.shutdown(Shutdown::Both);
+                    feed.abort();
                     return;
                 }
             }
         }
     });
-    Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
+    Ok(stream)
 }
 
 /// Sends what the server inside the container sends, until it closes.

@@ -8,7 +8,8 @@ use std::net::{Ipv4Addr, SocketAddr};
 
 use brood_proto::v1::connect_input::Input;
 use brood_proto::v1::{
-    ConnectInput, Datagram, DatagramInput, Transport, WatchPortsRequest, datagram_input,
+    AcceptInput, ConnectInput, Datagram, DatagramInput, ListenRequest, Transport,
+    WatchPortsRequest, accept_input, datagram_input,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -445,5 +446,123 @@ async fn carry(connection: Connection, port: u16, socket: TcpStream) -> Result<(
         result
     };
     let ((), result) = tokio::join!(up, down);
+    result
+}
+
+/// Holds a port of the host's loopback that the Workspace reaches: `localhost:<port>` in the
+/// container, carried through the Exec Tunnel to `127.0.0.1:<port>` of the host
+/// (SEC-host-ports-reachable-from-workspace §1, §2). It returns when the tunnel ends, or at once
+/// with the error that kept it from listening, such as a port taken in the container. `opened`
+/// is called once it listens; `failed` with each connection the host refused.
+pub async fn reach_host(
+    connection: &Connection,
+    port: u16,
+    opened: impl FnOnce(),
+    failed: impl Fn(String) + Clone + Send + 'static,
+) -> Result<(), String> {
+    let host = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    reach_host_at(connection, port, host, opened, failed).await
+}
+
+/// `reach_host`, dialing `host` on the host: a test in one process listens and dials on one
+/// machine, where the same port would reach the listener itself.
+#[doc(hidden)]
+pub async fn reach_host_at(
+    connection: &Connection,
+    port: u16,
+    host: SocketAddr,
+    opened: impl FnOnce(),
+    failed: impl Fn(String) + Clone + Send + 'static,
+) -> Result<(), String> {
+    let mut client = connection.client.clone();
+    let mut events = client
+        .listen(ListenRequest { port: port.into() })
+        .await
+        .map_err(|e| e.message().to_string())?
+        .into_inner();
+    opened();
+    // The connections end with the forward: a `JoinSet` aborts its tasks when it is dropped.
+    let mut connections = tokio::task::JoinSet::new();
+    loop {
+        tokio::select! {
+            event = events.message() => match event {
+                Ok(Some(event)) => {
+                    let connection = connection.clone_handle();
+                    let failed = failed.clone();
+                    connections.spawn(async move {
+                        if let Err(e) = carry_to_host(connection, host, event.connection).await {
+                            failed(e);
+                        }
+                    });
+                }
+                Ok(None) => return Ok(()),
+                Err(e) => return Err(e.message().to_string()),
+            },
+            Some(_) = connections.join_next(), if !connections.is_empty() => {}
+        }
+    }
+}
+
+/// Carries the connection `id` the container accepted to `127.0.0.1:<port>` of the host, both
+/// ways, until both sides closed. A host that refuses closes it in the container.
+async fn carry_to_host(connection: Connection, host: SocketAddr, id: u64) -> Result<(), String> {
+    let port = host.port();
+    let (sent, received) = mpsc::channel(64);
+    sent.send(AcceptInput {
+        input: Some(accept_input::Input::Connection(id)),
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut client = connection.client;
+    let dialed = TcpStream::connect(host).await;
+    let mut output = client
+        .accept(tokio_stream::wrappers::ReceiverStream::new(received))
+        .await
+        .map_err(|e| format!("host port {port}: {}", e.message()))?
+        .into_inner();
+    let socket = match dialed {
+        Ok(socket) => socket,
+        Err(e) => {
+            // A message out of place makes the server close the connection both ways.
+            let _ = sent
+                .send(AcceptInput {
+                    input: Some(accept_input::Input::Connection(id)),
+                })
+                .await;
+            let _ = output.message().await;
+            return Err(format!("host port {port} refused a connection: {e}"));
+        }
+    };
+    let (mut from_host, mut to_host) = socket.into_split();
+    let down = async move {
+        let mut buffer = vec![0u8; 32 * 1024];
+        while let Ok(n) = from_host.read(&mut buffer).await {
+            if n == 0 {
+                break;
+            }
+            let data = AcceptInput {
+                input: Some(accept_input::Input::Data(buffer[..n].to_vec())),
+            };
+            if sent.send(data).await.is_err() {
+                break;
+            }
+        }
+    };
+    let up = async move {
+        let result = loop {
+            match output.message().await {
+                Ok(Some(chunk)) => {
+                    if to_host.write_all(&chunk.data).await.is_err() {
+                        break Ok(());
+                    }
+                }
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(format!("host port {port}: {}", e.message())),
+            }
+        };
+        let _ = to_host.shutdown().await;
+        result
+    };
+    let ((), result) = tokio::join!(down, up);
     result
 }
