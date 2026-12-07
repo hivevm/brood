@@ -265,6 +265,7 @@ message ProcessAttach {
   uint64 after = 3;
   // As for a terminal.
   string client = 4;
+  // As for a terminal.
   bool reclaim = 5;
 }
 

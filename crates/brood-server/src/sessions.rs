@@ -79,9 +79,6 @@ const EXIT_TO_WATCHER: Duration = Duration::from_secs(2);
 /// Why the call of a watcher that fell behind ends.
 pub(crate) const FELL_BEHIND: &str = "this watcher fell behind the Session's output";
 
-/// Why a reattach is refused: a client of another identity writes to the Session.
-pub(crate) const TAKEN: &str = "another client writes to this Session";
-
 /// What the server tells the client attached.
 enum Message {
     Session(u64),
@@ -417,7 +414,7 @@ impl Session {
                     && let Some(earlier) = &state.attached
                     && earlier.identity != attached.identity
                 {
-                    return Err(Status::failed_precondition(TAKEN));
+                    return Err(Status::failed_precondition(brood_proto::TAKEN));
                 }
                 if let Some(earlier) = state.attached.take() {
                     // The earlier client may lag behind; its notice waits for room off this lock.

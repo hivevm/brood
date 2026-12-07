@@ -107,7 +107,9 @@ impl ClientError {
     /// Whether the server refused a reattach because a client of another identity writes to the
     /// Session (API-sessions-resume-where-stopped §9).
     pub fn is_taken(&self) -> bool {
-        matches!(self, Self::Call(status) if status.code() == tonic::Code::FailedPrecondition)
+        matches!(self, Self::Call(status)
+            if status.code() == tonic::Code::FailedPrecondition
+                && status.message() == brood_proto::TAKEN)
     }
 }
 

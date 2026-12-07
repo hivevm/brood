@@ -266,7 +266,9 @@ impl Reattach {
                 match listed.iter().find(|s| s.id == id) {
                     None => return Err(Left::Gone),
                     // A writer of another identity keeps the Session; this client's own old
-                    // attach, which the server still holds, is taken back at once.
+                    // attach, which the server still holds, is taken back at once. The server
+                    // decides this too, by `reclaim`; the list decides it for an older server,
+                    // which ignores `reclaim` under the same protocol version.
                     Some(info)
                         if writer && info.attached && info.writer != connection.identity() =>
                     {

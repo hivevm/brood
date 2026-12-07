@@ -251,6 +251,9 @@ async fn a_reattach_takes_back_only_an_attach_of_its_own_identity() {
     assert!(refused.is_taken(), "{refused}");
     let listed = b.sessions().await.unwrap();
     assert_eq!(listed[0].writer, "run-a");
+    // A watcher of another identity reclaims nothing, and is not refused.
+    let watching = b.reattach(id, SIZE, true, 0).await.expect("watch");
+    drop(watching);
 
     // The same identity over a new connection takes its own old attach back.
     let mut again = connect(&server).await;

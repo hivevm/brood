@@ -470,7 +470,7 @@ impl Drop for AbortOnDrop {
 /// Holds the forwards of one running Workspace until its Exec Tunnel ends: the ports its
 /// Definition names, and those its processes open (API-forwards-held-by-daemon §5, §8).
 async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspace) {
-    let Ok(info) = &shared.backend.inspect(&w.container).await else {
+    let Ok(info) = shared.backend.inspect(&w.container).await else {
         return;
     };
     let record = |views: Vec<ForwardView>| {
