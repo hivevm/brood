@@ -35,19 +35,23 @@ subset described here, each as a process Session.
 1. **Reading.** Brood reads `.vscode/tasks.json` and `.vscode/launch.json` of the Workspace's
    folder through its Brood Server, with comments and trailing commas allowed. A file that is
    missing holds nothing. A key outside this subset is ignored, and a value of a key in it that
-   Brood cannot use is refused by name.
-2. **Tasks.** A task of type `shell` runs its `command` and quoted `args` in the login shell, and
-   one of type `process` runs its `command` with its `args`. Each reads `options.cwd` and
-   `options.env`. `dependsOn` runs first, one task after another, each to its end or until it is
-   ready. A task of type `cargo` runs `cargo <command> <args>`, and one of type `npm` runs `npm run
-   <script>`. Without a `label`, such a task is named `cargo: <command>` or `npm: <script>`. A label
-   of that form that no task names runs as such a task.
-3. **Background.** A task with `isBackground` is ready once a line matches its problem matcher's
-   `background.endsPattern`, or at its first line where it has none. A task whose command runs
-   already as a Session of the Workspace is reused, and counts as ready.
+   Brood cannot use is refused by name. The keys of an entry's `linux` block stand over its own.
+2. **Tasks.** A task of type `shell` runs its `command` and quoted `args` in the user's shell, as
+   `SHELL` names it in the login shell, else `sh`. One of type `process` runs its `command` with its
+   `args`. Each reads `options.cwd` and `options.env`. `dependsOn` runs first, one task after
+   another, each to its end or until it is ready, and each once in a run. A task without a command
+   of its own gathers what it depends on. A task of type `cargo` runs `cargo <command> <args>`, and
+   one of type `npm` runs `npm run <script>`. Without a `label`, such a task is named `cargo:
+   <command>` or `npm: <script>`. A label of that form that no task names runs as such a task.
+3. **Background.** A task with `isBackground` is ready once a line, its escapes of colour taken
+   out, matches its problem matcher's `background.endsPattern`. Where it has none, it is ready at
+   its first line, which is named. A task not ready within 2 minutes runs on, and the run goes
+   on with a note. Its command names its label, and a Session of that command that runs already
+   is reused, and counts as ready.
 4. **Launch.** A configuration first runs its `preLaunchTask`. Then:
    - `lldb` with `cargo` runs `cargo` with its `args` and JSON messages, and runs the executable
-     the build reports, filtered by `cargo.filter`. With `program`, it runs that program.
+     the build reports, filtered by `cargo.filter`. Several that pass the filter are refused, as
+     CodeLLDB refuses them. With `program`, it runs that program.
    - `node-terminal` runs its `command`.
    - `chrome` and `msedge` open their `url` on the host.
    - Any other type runs its `preLaunchTask` alone, and names the type as not run.
@@ -66,8 +70,9 @@ subset described here, each as a process Session.
    Any other variable is refused by name before anything runs.
 7. **Commands and UI.** `brood task [<label>]` and `brood launch [<name>]` list what there is
    without an argument. With one, they run it attached, as `brood exec` does. A background task
-   that is needed first runs detached. The web UI lists both in a tab `Run`, and runs one as a
-   process Session it shows.
+   that is needed first runs detached. A compound runs each configuration detached, and the
+   command waits for each `serverReadyAction`. The web UI lists both in a tab `Run`, and runs one
+   as a process Session it shows.
 
 **Out of scope:**
 
@@ -78,8 +83,8 @@ subset described here, each as a process Session.
 
 ## Latitude
 
-The quoting of a `shell` task's `args` follows VS Code's for `bash` where Brood cannot tell the
-shell.
+The quoting of a `shell` task's `args` follows VS Code's for `bash`: an argument with a space that
+is not quoted already is quoted, and any other goes as it is.
 
 ## Alternatives considered
 

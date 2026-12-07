@@ -37,14 +37,20 @@ We will show a Workspace's windows on the host's display only where it is asked 
    at `/tmp/brood-wayland-0`, and `WAYLAND_DISPLAY` is set to that path.
 3. **X11.** Where `DISPLAY` names a local display, `:<n>`, `/tmp/.X11-unix` is bound at the same
    path, and `DISPLAY` is set as on the host. Brood writes a cookie of that display for any host
-   name with `xauth`. It keeps it in its state folder, binds it at `/tmp/brood-xauthority`, and
-   sets `XAUTHORITY` to it. Without `xauth`, Brood binds no cookie and names it.
+   name with `xauth`. It keeps it in its state folder, readable by its owner alone, binds it at
+   `/tmp/brood-xauthority`, and sets `XAUTHORITY` to it. It writes the cookie again in place at
+   each start, since a login of the host makes a new one, and `brood rm` removes it. Without
+   `xauth`, Brood binds no cookie and names it.
 4. **GPU.** Where `/dev/dri` exists, it is given to the container with the groups of its devices,
    `keep-groups` under rootless Podman.
 5. **Record.** The container carries the label `brood.display`. `brood up` asked for the display
    of a container without it names the commands that create it anew, `brood rm` and
    `brood up --display`, and starts it as it is.
-6. **Hosts.** Only a Linux host gives its display. On another, asking is refused by name.
+6. **Hosts.** Only a Linux host with a Wayland socket or a local X11 display gives it, read from
+   the environment of `brood up` or `brood serve`. On another host, the user's ask is refused by
+   name. A Definition's ask is named as not given, and the Workspace starts without the display.
+7. **Users.** Under a rootless engine, a Workspace whose user did not take the host's IDs is named
+   as one the host's sockets and cookie can refuse.
 
 **Out of scope:**
 
@@ -79,10 +85,13 @@ These are the documents as known; the links were not opened again for this recor
   handbook names.
 - Negative / trade-offs: a socket path that changes after the host's next login leaves the
   container's binds stale until it is created anew.
+- Negative / trade-offs: a Git URL's Workspace in a volume, under a rootless engine, runs as
+  another user than the host's, so the display can refuse it.
 
 ## Enforcement
 
-Tests of `brood-core` build the container asked for the display: its binds, its
-variables, its devices and groups, and its label. They also find a Git URL's Definition alone
-asking for nothing. Tests of `brood-devcontainer` read `customizations.brood.display`. Each cites
-this ADR with a `Verifies:` marker.
+Tests of `brood-core` create a container asked for the display, through a display of the test's own.
+They name a Definition's ask on a host without one. They build the container asked for the display:
+its binds, its variables, its devices and groups, and its label. They also find a Git URL's
+Definition alone asking for nothing. Tests of `brood-devcontainer` read
+`customizations.brood.display`. Each cites this ADR with a `Verifies:` marker.
