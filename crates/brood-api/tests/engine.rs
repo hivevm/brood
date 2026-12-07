@@ -84,6 +84,7 @@ async fn the_api_opens_a_terminal_of_a_real_workspace() {
         listener,
         backend,
         brood_api::Settings::new(brood_core::server_dir().unwrap(), token.clone()),
+        Box::new(|| Box::pin(async { None })),
     ));
 
     let mut request = format!("ws://{address}/api/v1/workspaces/{name}/terminal?rows=24&cols=80")
@@ -106,7 +107,7 @@ async fn the_api_opens_a_terminal_of_a_real_workspace() {
         loop {
             match socket.next().await {
                 Some(Ok(Message::Binary(data))) => seen.push_str(&String::from_utf8_lossy(&data)),
-                // The terminal names its Session first (API-sessions-with-watchers §10).
+                // The terminal names its Session first (API-sessions-resume-where-stopped §10).
                 Some(Ok(Message::Text(text))) if text.starts_with(r#"{"session":"#) => {}
                 Some(Ok(Message::Text(text))) => return text.to_string(),
                 other => panic!("the terminal ended without its exit: {other:?}; seen {seen:?}"),
@@ -206,6 +207,7 @@ async fn the_api_starts_a_workspace_and_runs_claude_code_in_it() {
         listener,
         DockerBackend::connect().expect("engine"),
         settings,
+        Box::new(|| Box::pin(async { None })),
     ));
 
     // Start the folder through the API's stream.

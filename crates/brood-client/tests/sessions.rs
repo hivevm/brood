@@ -1,7 +1,7 @@
 //! Terminal Sessions in one process, after the test pattern of `handshake.rs`: several
 //! connections to one Brood Server's service, each joined by an in-memory duplex stream, and a
 //! real pseudo-terminal and shell of the user who runs the test.
-//! Verifies: API-sessions-with-watchers G-14 G-15
+//! Verifies: API-sessions-resume-where-stopped G-14 G-15
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -233,6 +233,61 @@ async fn a_second_client_takes_the_session_over_and_the_first_is_told() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_reattach_takes_back_only_an_attach_of_its_own_identity() {
+    //! Verifies: API-sessions-resume-where-stopped G-19
+    let server = server();
+    let mut a = connect(&server).await;
+    a.set_identity("run-a");
+    let first = a.terminal("", SIZE).await.expect("terminal");
+    let id = first.id();
+
+    // Another client writes: a reattach of `run-b`, terminal or process alike, is refused, and
+    // the writer keeps the Session.
+    let mut b = connect(&server).await;
+    b.set_identity("run-b");
+    let Err(refused) = b.reattach(id, SIZE, false, 0).await else {
+        panic!("a reattach of another identity took the Session");
+    };
+    assert!(refused.is_taken(), "{refused}");
+    let listed = b.sessions().await.unwrap();
+    assert_eq!(listed[0].writer, "run-a");
+    // A watcher of another identity reclaims nothing, and is not refused.
+    let watching = b.reattach(id, SIZE, true, 0).await.expect("watch");
+    drop(watching);
+
+    // The same identity over a new connection takes its own old attach back.
+    let mut again = connect(&server).await;
+    again.set_identity("run-a");
+    let mut second = again.reattach(id, SIZE, false, 0).await.expect("reattach");
+    assert_eq!(again.sessions().await.unwrap()[0].writer, "run-a");
+    second.keys().write(b"echo ba''ck\n").await.unwrap();
+    read_until(&mut second, "back").await;
+    second.keys().write(b"exit\n").await.unwrap();
+    drop(first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_reattach_of_another_identity_is_refused() {
+    //! Verifies: API-sessions-resume-where-stopped G-19
+    let server = server();
+    let mut a = connect(&server).await;
+    a.set_identity("run-a");
+    let first = process(&mut a, "sleep 30").await;
+    let id = first.id().expect("a Session");
+    let mut b = connect(&server).await;
+    b.set_identity("run-b");
+    let Err(refused) = b.reattach_process(id, false, 0).await else {
+        panic!("a reattach of another identity took the Session");
+    };
+    assert!(refused.is_taken(), "{refused}");
+    // A plain attach still takes it over, as `brood attach` does.
+    let _taken = b.attach_process(id).await.expect("attach");
+    assert_eq!(b.sessions().await.unwrap()[0].writer, "run-b");
+    b.kill(id, 9).await.ok();
+    drop(first);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_exit_while_no_client_is_attached_reaches_the_next_attach_once() {
     let server = server();
     let mut connection = connect(&server).await;
@@ -444,7 +499,7 @@ async fn the_end_of_the_server_ends_its_sessions() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_ends_by_its_id_without_an_attach() {
-    //! Verifies: API-sessions-with-watchers G-17
+    //! Verifies: API-sessions-resume-where-stopped G-17
     let server = server();
     let mut connection = connect(&server).await;
     let ran = process(
@@ -476,7 +531,7 @@ async fn a_session_ends_by_its_id_without_an_attach() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_watcher_sees_what_the_writer_sees_and_cannot_type() {
-    //! Verifies: API-sessions-with-watchers G-18
+    //! Verifies: API-sessions-resume-where-stopped G-18
     let server = server();
     let mut writer_connection = connect(&server).await;
     let mut writer = writer_connection
@@ -520,7 +575,7 @@ async fn a_watcher_sees_what_the_writer_sees_and_cannot_type() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_watcher_that_falls_behind_loses_its_attach_and_the_writer_goes_on() {
-    //! Verifies: API-sessions-with-watchers G-18
+    //! Verifies: API-sessions-resume-where-stopped G-18
     let server = server();
     let mut writer_connection = connect(&server).await;
     let mut ran = process(
@@ -560,7 +615,7 @@ async fn a_watcher_that_falls_behind_loses_its_attach_and_the_writer_goes_on() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reattach_receives_the_kept_output_without_the_bytes_it_had() {
-    //! Verifies: API-sessions-with-watchers G-19
+    //! Verifies: API-sessions-resume-where-stopped G-19
     let server = server();
     let mut connection = connect(&server).await;
     // Of 3,000,000 bytes the server keeps the last 1 MiB. A client that had 2,500,000 receives

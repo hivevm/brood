@@ -6,7 +6,7 @@
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
 //! BROOD_MISMATCH_SERVER_DIR.
 //! Verifies: G-1 G-2 G-11 Q-1 Q-2 Q-5 API-server-relay-and-stop-byte SEC-server-placed-by-digest
-//! Verifies: API-sessions-with-watchers G-14 G-15
+//! Verifies: API-sessions-resume-where-stopped G-14 G-15
 //! Verifies: OPS-server-linked-static-musl OPS-devcontainer-rust-without-engine G-6 G-7
 
 use std::io::Write;
@@ -1038,7 +1038,7 @@ async fn a_reader_that_goes_away_ends_the_command_of_brood_exec() {
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn brood_kill_ends_a_detached_session_by_its_id_while_a_client_watches_it() {
-    //! Verifies: API-sessions-with-watchers G-17 G-18
+    //! Verifies: API-sessions-resume-where-stopped G-17 G-18
     let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "kill").await;
     let child = brood_exec(
@@ -1095,4 +1095,60 @@ async fn brood_kill_ends_a_detached_session_by_its_id_while_a_client_watches_it(
     );
     let (_, listed, _, _) = brood(&["sessions", &container.id], &server_dir);
     assert!(!listed.contains("exited 7"), "{listed}");
+}
+
+#[tokio::test]
+#[ignore = "needs a container engine"]
+async fn a_started_server_prunes_an_old_folder_past_its_grace_and_keeps_its_own() {
+    //! Verifies: G-22
+    let _serial = SERIAL.lock().await;
+    let container = Container::sleeping(PLAIN_IMAGE, "prune").await;
+    let server_dir = env_dir("BROOD_SERVER_DIR");
+    let (ok, _, stderr, _) = brood(&["ping", &container.id], &server_dir);
+    assert!(ok, "brood ping failed: {stderr}");
+    let own = container.run(&["sh", "-c", "ls -d /opt/brood/*/"]).await;
+    let own = own.trim().to_string();
+    assert!(
+        own.ends_with('/') && !own.contains('\n'),
+        "one placed folder: {own:?}"
+    );
+
+    // An old folder of another build, which no process runs from.
+    let old = "/opt/brood/0.0.0-0000000000000000";
+    container
+        .run(&[
+            "sh",
+            "-c",
+            &format!("mkdir -p {old} && touch {old}/brood-server"),
+        ])
+        .await;
+    let exists = async |path: &str| {
+        container
+            .run(&["sh", "-c", &format!("test -e {path} && echo yes")])
+            .await
+            .trim()
+            == "yes"
+    };
+
+    // A server that starts prunes; the old folder arrived within the grace, and stays.
+    let (ok, _, stderr, _) = brood(&["restart-server", &container.id], &server_dir);
+    assert!(ok, "brood restart-server failed: {stderr}");
+    let (ok, _, stderr, _) = brood(&["ping", &container.id], &server_dir);
+    assert!(ok, "brood ping failed: {stderr}");
+    assert!(exists(old).await, "a folder within the grace was removed");
+
+    // Past the grace, here none, the prune as root removes it and keeps the running server's.
+    let pruned = container
+        .run(&[
+            "sh",
+            "-c",
+            &format!("{own}brood-server prune --grace 0 2>&1"),
+        ])
+        .await;
+    assert!(pruned.contains(old), "the prune named nothing: {pruned}");
+    assert!(!exists(old).await, "the old folder stayed: {pruned}");
+    assert!(
+        exists(&format!("{own}brood-server")).await,
+        "its own folder went"
+    );
 }

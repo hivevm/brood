@@ -239,8 +239,19 @@ impl Served {
         Self::start_with(fake, &stub().display().to_string()).await
     }
 
+    /// `start`, with no daemon: no source gives forwards.
+    async fn start_without_daemon(fake: Fake) -> Self {
+        Self::start_from(fake, &stub().display().to_string(), false).await
+    }
+
     /// `start`, with `claude` as the program of Claude Code.
     async fn start_with(fake: Fake, claude: &str) -> Self {
+        Self::start_from(fake, claude, true).await
+    }
+
+    /// `start_with`; where `daemon` asks for it, the forwards come from a `Holder` over the fake,
+    /// as the daemon holds them, and `serve` shows them.
+    async fn start_from(fake: Fake, claude: &str, daemon: bool) -> Self {
         // `open_tunnel` reads a server binary before it execs; the fake's exec ignores it.
         let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
@@ -252,12 +263,22 @@ impl Served {
         let listener = brood_api::bind(0).await.unwrap();
         let address = listener.local_addr().unwrap();
         let token = brood_api::new_token().unwrap();
-        let mut settings = brood_api::Settings::new(dir, token.clone());
+        let mut settings = brood_api::Settings::new(dir.clone(), token.clone());
         // A home of the test's own, where the shared logins' folders are made.
         let home = scratch().join("home").display().to_string();
         settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
         settings.claude = claude.to_string();
-        tokio::spawn(brood_api::serve(listener, fake, settings));
+        let source: brood_api::ForwardSource = if daemon {
+            let holder = brood_api::Holder::new(fake.clone(), dir.clone());
+            tokio::spawn(std::sync::Arc::clone(&holder).hold());
+            Box::new(move || {
+                let forwards = holder.forwards_now();
+                Box::pin(async move { Some(forwards) })
+            })
+        } else {
+            Box::new(|| Box::pin(async { None }))
+        };
+        tokio::spawn(brood_api::serve(listener, fake, settings, source));
         Self { address, token }
     }
 
@@ -672,7 +693,7 @@ async fn closing_the_terminal_detaches_and_its_shell_runs_on() {
         .next()
         .unwrap_or_else(|| panic!("no pid in {seen:?}"));
     socket.close(None).await.unwrap();
-    // A closed view detaches; the Session runs on (API-sessions-with-watchers §10).
+    // A closed view detaches; the Session runs on (API-sessions-resume-where-stopped §10).
     tokio::time::sleep(Duration::from_millis(500)).await;
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     assert!(
@@ -1027,8 +1048,8 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn serve_holds_a_running_workspaces_forwards_and_frees_them_when_it_stops() {
-    //! Verifies: API-ports-found-and-forwarded
+async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_frees_them_on_stop() {
+    //! Verifies: API-forwards-held-by-daemon
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
@@ -1104,7 +1125,7 @@ async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
-    //! Verifies: API-ports-found-and-forwarded
+    //! Verifies: API-forwards-held-by-daemon
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -1127,7 +1148,7 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
-    //! Verifies: API-ports-found-and-forwarded G-20
+    //! Verifies: API-forwards-held-by-daemon G-20
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -1161,7 +1182,7 @@ async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output() {
-    //! Verifies: API-sessions-with-watchers G-12 G-15
+    //! Verifies: API-sessions-resume-where-stopped G-12 G-15
     let served = Served::start(Fake::with(TWO)).await;
     let mut socket = served
         .socket("/api/v1/workspaces/alpha/terminal")
@@ -1219,7 +1240,7 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_arrived() {
-    //! Verifies: API-sessions-with-watchers G-15
+    //! Verifies: API-sessions-resume-where-stopped G-15
     let served = Served::start(Fake::with(TWO)).await;
     // A Session that the request outlives: its kept output stays until a client took its exit.
     let (status, body) = served
@@ -1316,7 +1337,7 @@ async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_with_its_exit() {
-    //! Verifies: API-sessions-with-watchers G-12 G-15
+    //! Verifies: API-sessions-resume-where-stopped G-12 G-15
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     // A tunnel makes the one server of the fake; a client of its own starts Sessions in it.
@@ -1447,4 +1468,20 @@ async fn a_session_ends_through_the_api_by_its_id() {
         .await;
     assert_eq!(status, 400);
     assert!(String::from_utf8_lossy(&body).contains("NOPE"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
+    //! Verifies: API-forwards-held-by-daemon G-21
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    let port = free_port();
+    *fake.ports.lock().unwrap() = vec![port];
+    let served = Served::start_without_daemon(fake.clone()).await;
+    // Several rounds of finding Workspaces pass: no forward is shown, and the port stays free.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(forwards_of(&served).await, serde_json::json!([]));
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(),
+        "serve held the port itself"
+    );
 }

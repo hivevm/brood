@@ -35,6 +35,18 @@ pub const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Connection {
     client: BroodClient<Http2>,
     hello: HelloReply,
+    /// The identity this client names when it writes to a Session
+    /// (API-sessions-resume-where-stopped §3).
+    identity: String,
+}
+
+/// An identity of a client that no other client is likely to have: this process and the time.
+/// It tells a client's own attaches apart, and guards nothing.
+pub fn new_identity() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{:x}-{nanos:x}", std::process::id())
 }
 
 /// Why a connection could not be opened or a call failed.
@@ -87,9 +99,17 @@ impl ClientError {
     }
 
     /// Whether the server ended the call of a watcher that fell behind the Session's output
-    /// (API-sessions-with-watchers §4).
+    /// (API-sessions-resume-where-stopped §4).
     pub fn fell_behind(&self) -> bool {
         matches!(self, Self::Call(status) if status.code() == tonic::Code::ResourceExhausted)
+    }
+
+    /// Whether the server refused a reattach because a client of another identity writes to the
+    /// Session (API-sessions-resume-where-stopped §9).
+    pub fn is_taken(&self) -> bool {
+        matches!(self, Self::Call(status)
+            if status.code() == tonic::Code::FailedPrecondition
+                && status.message() == brood_proto::TAKEN)
     }
 }
 
@@ -123,7 +143,11 @@ impl Connection {
                 sessions: hello.sessions,
             });
         }
-        Ok(Self { client, hello })
+        Ok(Self {
+            client,
+            hello,
+            identity: new_identity(),
+        })
     }
 
     /// A second handle on the same connection, for a call that runs beside the others, such as a
@@ -132,7 +156,20 @@ impl Connection {
         Connection {
             client: self.client.clone(),
             hello: self.hello.clone(),
+            identity: self.identity.clone(),
         }
+    }
+
+    /// The identity this client names when it writes to a Session, one of its own by default.
+    pub fn identity(&self) -> &str {
+        &self.identity
+    }
+
+    /// Names this client by `identity`, as `brood` does with one identity per run, so that a
+    /// reattach over a new connection takes back its own attach
+    /// (API-sessions-resume-where-stopped §9).
+    pub fn set_identity(&mut self, identity: impl Into<String>) {
+        self.identity = identity.into();
     }
 
     /// What the server reported in the Handshake.
@@ -173,31 +210,44 @@ impl Connection {
             size: Some(size.into()),
             command: command.to_vec(),
             cwd: cwd.to_string(),
+            client: self.identity.clone(),
         });
         self.terminal_call(input, typed, open).await
     }
 
     /// Attaches to the Session `id` with the local terminal's `size`: its kept output comes
-    /// first, then its output as it comes (API-sessions-with-watchers §3, §4).
+    /// first, then its output as it comes (API-sessions-resume-where-stopped §3, §4).
     pub async fn attach(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
-        self.reattach(id, size, false, 0).await
+        self.attach_terminal(id, size, (false, false), 0).await
     }
 
     /// Watches the terminal Session `id`: its output as an attach receives it, without input,
-    /// resize, or takeover (API-sessions-with-watchers §3). A watcher that falls behind loses its
+    /// resize, or takeover (API-sessions-resume-where-stopped §3). A watcher that falls behind loses its
     /// attach, and its stream ends.
     pub async fn watch(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
-        self.reattach(id, size, true, 0).await
+        self.attach_terminal(id, size, (true, false), 0).await
     }
 
     /// Attaches to the terminal Session `id` again, to write or to watch, as a client whose
     /// tunnel broke does: the kept output comes without the first `after` bytes, which the client
-    /// received before ([`Terminal::received`]) (API-sessions-with-watchers §9).
+    /// received before ([`Terminal::received`]). A writer takes back only an attach of its own
+    /// identity: where another client writes, the server refuses it, which
+    /// [`ClientError::is_taken`] tells (API-sessions-resume-where-stopped §9).
     pub async fn reattach(
         &mut self,
         id: u64,
         size: Size,
         watch: bool,
+        after: u64,
+    ) -> Result<Terminal, ClientError> {
+        self.attach_terminal(id, size, (watch, !watch), after).await
+    }
+
+    async fn attach_terminal(
+        &mut self,
+        id: u64,
+        size: Size,
+        (watch, reclaim): (bool, bool),
         after: u64,
     ) -> Result<Terminal, ClientError> {
         let (input, typed) = mpsc::channel(64);
@@ -206,6 +256,8 @@ impl Connection {
             size: Some(size.into()),
             watch,
             after,
+            client: self.identity.clone(),
+            reclaim,
         });
         self.terminal_call(input, typed, attach).await
     }
@@ -241,7 +293,7 @@ impl Connection {
     }
 
     /// Sends the signal `number` to the process group of the Session `id`, without an attach;
-    /// 0 is SIGTERM (API-sessions-with-watchers §7).
+    /// 0 is SIGTERM (API-sessions-resume-where-stopped §7).
     pub async fn kill(&mut self, id: u64, number: i32) -> Result<(), ClientError> {
         self.client
             .kill_session(KillSessionRequest {
@@ -271,6 +323,7 @@ impl Connection {
                 started: info.started,
                 attached: info.attached,
                 watchers: info.watchers,
+                writer: info.writer,
                 exit: info.exit.map(|exit| ExitStatus {
                     code: exit.code,
                     signal: exit.signal,
@@ -404,7 +457,7 @@ impl Connection {
 
     /// Starts `argv` as a process Session, through the user's login shell where `login_shell`
     /// asks for it. The Session outlives this call, and [`Connection::attach_process`] attaches
-    /// to it again (API-sessions-with-watchers §1).
+    /// to it again (API-sessions-resume-where-stopped §1).
     pub async fn run_session(
         &mut self,
         argv: &[String],
@@ -417,12 +470,12 @@ impl Connection {
 
     /// Attaches to the process Session `id`: its kept output first, then its output as it comes.
     pub async fn attach_process(&mut self, id: u64) -> Result<Process, ClientError> {
-        self.reattach_process(id, false, 0).await
+        self.attach_to_process(id, (false, false), 0).await
     }
 
     /// Watches the process Session `id`, as [`Connection::watch`] watches a terminal.
     pub async fn watch_process(&mut self, id: u64) -> Result<Process, ClientError> {
-        self.reattach_process(id, true, 0).await
+        self.attach_to_process(id, (true, false), 0).await
     }
 
     /// Attaches to the process Session `id` again, as [`Connection::reattach`] does to a
@@ -433,6 +486,15 @@ impl Connection {
         watch: bool,
         after: u64,
     ) -> Result<Process, ClientError> {
+        self.attach_to_process(id, (watch, !watch), after).await
+    }
+
+    async fn attach_to_process(
+        &mut self,
+        id: u64,
+        (watch, reclaim): (bool, bool),
+        after: u64,
+    ) -> Result<Process, ClientError> {
         let (input, sent) = mpsc::channel(64);
         let control = Control(input);
         control
@@ -440,6 +502,8 @@ impl Connection {
                 session: id,
                 watch,
                 after,
+                client: self.identity.clone(),
+                reclaim,
             }))
             .await?;
         self.process_call(control, sent, true).await
@@ -462,6 +526,7 @@ impl Connection {
                 cwd: cwd.to_string(),
                 login_shell,
                 session,
+                client: self.identity.clone(),
             }))
             .await?;
         self.process_call(control, sent, session).await
@@ -596,7 +661,7 @@ impl Process {
     }
 
     /// The next event, or `None` once the stream ended without one. An exit of a Session is
-    /// confirmed to the server, which lets the Session go then (API-sessions-with-watchers
+    /// confirmed to the server, which lets the Session go then (API-sessions-resume-where-stopped
     /// §6).
     ///
     /// It is cancel safe: an exit whose receipt a caller stopped waiting for comes from the next
@@ -717,6 +782,8 @@ pub struct SessionInfo {
     pub attached: bool,
     /// How many clients watch it.
     pub watchers: u32,
+    /// The identity of the client that writes, where it named one.
+    pub writer: String,
     /// How the process ended, once it did.
     pub exit: Option<ExitStatus>,
 }
@@ -788,7 +855,7 @@ impl Terminal {
     }
 
     /// Detaches from the Session once every key typed before reached it, and waits up to two
-    /// seconds for the server to say so (API-sessions-with-watchers §9). The shell runs
+    /// seconds for the server to say so (API-sessions-resume-where-stopped §9). The shell runs
     /// on.
     pub async fn detach(mut self) {
         if self.keys.send(Input::Detach(true)).await.is_err() {
@@ -820,7 +887,7 @@ impl Terminal {
     }
 
     /// The next event, or `None` once the stream ended without one. An exit is confirmed to the
-    /// server, which lets the Session go then (API-sessions-with-watchers §6). It is
+    /// server, which lets the Session go then (API-sessions-resume-where-stopped §6). It is
     /// cancel safe: an exit whose receipt a caller stopped waiting for comes from the next call.
     pub async fn next(&mut self) -> Result<Option<Event>, ClientError> {
         if let Some(status) = self.exit {

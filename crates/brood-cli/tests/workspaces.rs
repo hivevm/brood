@@ -4,7 +4,7 @@
 //! Verifies: G-3 G-5 G-11 G-13 API-devcontainer-json-subset-with-features
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
-//! Verifies: SEC-lifecycle-and-host-commands API-ports-found-and-forwarded
+//! Verifies: SEC-lifecycle-and-host-commands API-forwards-held-by-daemon
 //! Verifies: ARC-host-ids-under-every-engine Q-4
 
 use std::io::Write;
@@ -619,7 +619,7 @@ fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
 #[test]
 #[ignore = "needs a container engine"]
 fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
-    //! Verifies: ARC-host-daemon-holds-forwards G-21
+    //! Verifies: API-forwards-held-by-daemon G-21
     use std::io::{Read, Write};
     const PORT: u16 = 18767;
     let scratch = Scratch::new("daemon");
@@ -680,7 +680,7 @@ fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
 #[test]
 #[ignore = "needs a container engine"]
 fn brood_forward_finds_a_port_a_process_opens_and_serves_it_under_its_label() {
-    //! Verifies: API-ports-found-and-forwarded G-20
+    //! Verifies: API-forwards-held-by-daemon G-20
     use std::io::{BufRead, BufReader, Read, Write};
     const PORT: u16 = 18766;
     let scratch = Scratch::new("found");

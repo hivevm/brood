@@ -121,7 +121,8 @@ struct Shared<B> {
     hosts: [String; 2],
     /// The name of this server's cookie.
     cookie: String,
-    /// The forwards `serve` holds, by Workspace (API-ports-found-and-forwarded §8).
+    /// The forwards the daemon holds, as `serve` last read them, by Workspace
+    /// (API-forwards-held-by-daemon §11).
     forwards: std::sync::Mutex<Forwards>,
 }
 
@@ -144,26 +145,16 @@ pub fn url(listener: &TcpListener, token: &str) -> std::io::Result<String> {
     Ok(format!("http://{}/?token={token}", listener.local_addr()?))
 }
 
-/// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
-/// through `backend` and placing the Brood Server from `server_dir`.
-pub async fn serve<B: Backend + 'static>(
-    listener: TcpListener,
-    backend: B,
-    settings: Settings,
-) -> std::io::Result<()> {
-    let app = router_holding_forwards(&listener, backend, settings)?;
-    axum::serve(listener, app).await
-}
-
-/// Where `serve` shows the forwards of a holder of its own from, such as `brood daemon`: each call
-/// returns them, or `None` once that holder is gone.
+/// Where `serve` shows the forwards from, the `brood daemon`'s: each call returns them, or `None`
+/// where no daemon answers.
 pub type ForwardSource =
     Box<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Option<Forwards>> + Send>> + Send + Sync>;
 
-/// `serve`, showing the forwards `source` gives, asked once a second, and none while it gives
-/// none. It holds none itself, so that a daemon that starts again finds its ports free
-/// (API-ports-found-and-forwarded §8).
-pub async fn serve_showing<B: Backend + 'static>(
+/// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
+/// through `backend` and placing the Brood Server from `server_dir`. It shows the forwards
+/// `source` gives, asked once a second, and none while it gives none. It holds no forward itself:
+/// the daemon alone does (API-forwards-held-by-daemon §9, §11).
+pub async fn serve<B: Backend + 'static>(
     listener: TcpListener,
     backend: B,
     settings: Settings,
@@ -177,18 +168,6 @@ pub async fn serve_showing<B: Backend + 'static>(
         }
     });
     axum::serve(listener, app).await
-}
-
-/// `router`, with the forwards of each running Workspace held while the runtime runs
-/// (API-ports-found-and-forwarded §8).
-pub fn router_holding_forwards<B: Backend + 'static>(
-    listener: &TcpListener,
-    backend: B,
-    settings: Settings,
-) -> std::io::Result<Router> {
-    let (app, shared) = router_with(listener, backend, settings)?;
-    tokio::spawn(hold_forwards(shared));
-    Ok(app)
 }
 
 /// The routes of the API and the web UI, behind the check of token and origin.
@@ -351,12 +330,12 @@ pub struct WorkspaceView {
     pub source: String,
     pub state: String,
     pub container: String,
-    /// The ports `brood serve` forwards for it, each with the error that keeps it closed.
+    /// The ports the daemon forwards for it, each with the error that keeps it closed.
     pub forwards: Vec<ForwardView>,
 }
 
 /// A forwarded port as the API shows it: the port in the Workspace, served on the host's
-/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-ports-found-and-forwarded §8).
+/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-forwards-held-by-daemon §11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ForwardView {
     pub port: u16,
@@ -418,38 +397,11 @@ async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>
         .collect())
 }
 
-/// What holds the forwards of the running Workspaces: `brood serve`, or `brood daemon`
-/// (API-ports-found-and-forwarded §8).
-trait Holds: Send + Sync + 'static {
-    type Engine: Backend;
-    fn backend(&self) -> &Self::Engine;
-    fn server_dir(&self) -> &std::path::Path;
-    fn forwards(&self) -> &std::sync::Mutex<Forwards>;
-    /// The holder's name in its lines.
-    fn who(&self) -> &'static str;
-}
-
 /// The forwards of each Workspace, by its name.
 pub type Forwards = std::collections::HashMap<String, Vec<ForwardView>>;
 
-impl<B: Backend + 'static> Holds for Shared<B> {
-    type Engine = B;
-    fn backend(&self) -> &B {
-        &self.backend
-    }
-    fn server_dir(&self) -> &std::path::Path {
-        &self.server_dir
-    }
-    fn forwards(&self) -> &std::sync::Mutex<Forwards> {
-        &self.forwards
-    }
-    fn who(&self) -> &'static str {
-        "brood serve"
-    }
-}
-
 /// The forwards of every running Workspace, held by `brood daemon`
-/// (ARC-host-daemon-holds-forwards §3).
+/// (API-forwards-held-by-daemon §9).
 pub struct Holder<B> {
     backend: B,
     server_dir: std::path::PathBuf,
@@ -477,38 +429,22 @@ impl<B: Backend + 'static> Holder<B> {
     }
 }
 
-impl<B: Backend + 'static> Holds for Holder<B> {
-    type Engine = B;
-    fn backend(&self) -> &B {
-        &self.backend
-    }
-    fn server_dir(&self) -> &std::path::Path {
-        &self.server_dir
-    }
-    fn forwards(&self) -> &std::sync::Mutex<Forwards> {
-        &self.forwards
-    }
-    fn who(&self) -> &'static str {
-        "brood daemon"
-    }
-}
-
-/// Holds the forwards of each running Workspace while `serve` or `brood daemon` runs, and closes a
-/// Workspace's once it stops (API-ports-found-and-forwarded §8, §7).
-async fn hold_forwards<H: Holds>(shared: Arc<H>) {
+/// Holds the forwards of each running Workspace while `brood daemon` runs, and closes a
+/// Workspace's once it stops (API-forwards-held-by-daemon §9, §7).
+async fn hold_forwards<B: Backend + 'static>(shared: Arc<Holder<B>>) {
     // The task of each Workspace, aborted with this future, which closes its host ports.
     let mut held: std::collections::HashMap<String, AbortOnDrop> = Default::default();
     let mut tick = tokio::time::interval(POLL * 3);
     loop {
         tick.tick().await;
-        let Ok(list) = workspace::list(shared.backend()).await else {
+        let Ok(list) = workspace::list(&shared.backend).await else {
             continue;
         };
         let running: Vec<Workspace> = list.into_iter().filter(|w| w.state == "running").collect();
         held.retain(|name, task| {
             let keep = !task.0.is_finished() && running.iter().any(|w| &w.name == name);
             if !keep {
-                shared.forwards().lock().unwrap().remove(name);
+                shared.forwards.lock().unwrap().remove(name);
             }
             keep
         });
@@ -532,14 +468,14 @@ impl Drop for AbortOnDrop {
 }
 
 /// Holds the forwards of one running Workspace until its Exec Tunnel ends: the ports its
-/// Definition names, and those its processes open (API-ports-found-and-forwarded §5, §8).
-async fn hold_workspace<H: Holds>(shared: Arc<H>, w: Workspace) {
-    let Ok(info) = shared.backend().inspect(&w.container).await else {
+/// Definition names, and those its processes open (API-forwards-held-by-daemon §5, §8).
+async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspace) {
+    let Ok(info) = shared.backend.inspect(&w.container).await else {
         return;
     };
     let record = |views: Vec<ForwardView>| {
         shared
-            .forwards()
+            .forwards
             .lock()
             .unwrap()
             .insert(w.name.clone(), views);
@@ -547,11 +483,11 @@ async fn hold_workspace<H: Holds>(shared: Arc<H>, w: Workspace) {
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
     let connection = loop {
-        let connection =
-            match open_tunnel(shared.backend(), &w.container, shared.server_dir()).await {
-                Ok(tunnel) => Connection::connect(tunnel).await.map_err(|e| e.to_string()),
-                Err(e) => Err(e.to_string()),
-            };
+        let connection = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await
+        {
+            Ok(tunnel) => Connection::connect(tunnel).await.map_err(|e| e.to_string()),
+            Err(e) => Err(e.to_string()),
+        };
         match connection {
             Ok(connection) => break connection,
             Err(e) => {
@@ -575,14 +511,13 @@ async fn hold_workspace<H: Holds>(shared: Arc<H>, w: Workspace) {
     record(Vec::new());
     let attributes = info.ports_attributes.clone();
     let report = |notice: forward::Notice| {
-        let mut forwards = shared.forwards().lock().unwrap();
+        let mut forwards = shared.forwards.lock().unwrap();
         let views = forwards.entry(w.name.clone()).or_default();
         match notice {
             forward::Notice::Opened { forward, notify } => {
                 if notify {
                     eprintln!(
-                        "{}: {}: {}",
-                        shared.who(),
+                        "brood daemon: {}: {}",
                         w.name,
                         describe(&forward.clone().into())
                     );
@@ -594,13 +529,13 @@ async fn hold_workspace<H: Holds>(shared: Arc<H>, w: Workspace) {
             forward::Notice::Closed { port, udp } => {
                 views.retain(|v| v.port != port || (v.protocol.as_deref() == Some("udp")) != udp)
             }
-            forward::Notice::Failed(e) => eprintln!("{}: {}: {e}", shared.who(), w.name),
+            forward::Notice::Failed(e) => eprintln!("brood daemon: {}: {e}", w.name),
         }
     };
     let host_network = info.host_network;
     let rule = move |port| found_rule(&attributes, host_network, port);
     let _ = forward::hold(&connection, &info.forward_ports, rule, POLL * 2, report).await;
-    shared.forwards().lock().unwrap().remove(&w.name);
+    shared.forwards.lock().unwrap().remove(&w.name);
 }
 
 /// The rule a holder forwards `port` of a Workspace by. Under the host's own network no found port
@@ -617,7 +552,7 @@ pub fn found_rule(
     rule
 }
 
-/// The rule a holder forwards `port` by, from its attributes (API-ports-found-and-forwarded §5,
+/// The rule a holder forwards `port` by, from its attributes (API-forwards-held-by-daemon §5,
 /// §6, §7).
 pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
     use brood_core::OnAutoForward;
@@ -636,7 +571,7 @@ pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
 }
 
 /// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-/// the error that keeps it closed (API-ports-found-and-forwarded §8).
+/// the error that keeps it closed (API-forwards-held-by-daemon §11).
 pub fn describe(forward: &ForwardView) -> String {
     let port = forward.port;
     let mut about = Vec::new();
@@ -886,7 +821,7 @@ async fn claude<B: Backend>(
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);
     // A Session, which runs on when the request goes, as when the page closes
-    // (API-sessions-with-watchers §10).
+    // (API-sessions-resume-where-stopped §10).
     let ran = async {
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
@@ -1059,7 +994,7 @@ struct Resize {
 
 /// `GET /api/v1/workspaces/{name}/terminal?rows=&cols=&claude=&session=`: a WebSocket to the
 /// login shell of the running Workspace `name`, to Claude Code in its folder where `claude=true`,
-/// or to the terminal Session `session` (API-sessions-with-watchers §10). Binary messages
+/// or to the terminal Session `session` (API-sessions-resume-where-stopped §10). Binary messages
 /// carry the terminal's bytes both ways. Text messages carry JSON: `{"resize":{"rows":..,"cols":..}}`
 /// from the client; `{"session":<id>}` first from the server, and last `{"exit":{..}}`,
 /// `{"taken_over":true}`, or `{"error":..}`, after which it closes.
@@ -1101,7 +1036,7 @@ enum Start {
 }
 
 /// `GET /api/v1/workspaces/{name}/sessions`: the Sessions of the running Workspace `name`, by id
-/// (API-sessions-with-watchers §8, §9).
+/// (API-sessions-resume-where-stopped §8, §9).
 async fn sessions<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -1205,7 +1140,7 @@ struct Kill {
 
 /// `POST /api/v1/workspaces/{name}/sessions/{id}/kill`, with an optional body
 /// `{"signal":"KILL"}`: sends a signal to the process group of a Session, `SIGTERM` by default,
-/// without an attach (API-sessions-with-watchers §7, §10).
+/// without an attach (API-sessions-resume-where-stopped §7, §10).
 async fn kill<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path((name, id)): Path<(String, u64)>,
@@ -1524,7 +1459,7 @@ async fn run_terminal<B: Backend>(
                     break;
                 }
                 // Another client attached to the Session, which runs on there
-                // (API-sessions-with-watchers §3).
+                // (API-sessions-resume-where-stopped §3).
                 Ok(Some(Event::TakenOver)) => {
                     let notice = serde_json::json!({ "taken_over": true });
                     let _ = socket.send(Message::Text(notice.to_string().into())).await;
@@ -1541,7 +1476,7 @@ async fn run_terminal<B: Backend>(
 mod tests {
     #[test]
     fn under_the_hosts_own_network_no_found_port_is_forwarded() {
-        //! Verifies: API-ports-found-and-forwarded G-20
+        //! Verifies: API-forwards-held-by-daemon G-20
         let attributes = brood_core::PortsAttributes::default();
         assert_eq!(
             crate::found_rule(&attributes, false, 3000).auto,

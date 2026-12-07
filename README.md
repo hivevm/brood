@@ -130,8 +130,8 @@ acted on. It refuses a definition with any other property, such as `appPort`, by
   `brood daemon stop` or the host's restart. `brood forward` then shows the daemon's forwards of
   its Workspace, and Ctrl-C leaves them held. `brood daemon status` lists them all, and
   `brood serve` starts it too and shows them. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
-  `/tmp/brood-<uid>/`. Without a daemon, `brood forward` and `brood serve` hold the forwards
-  themselves while they run.
+  `/tmp/brood-<uid>/`. The daemon alone holds forwards: where it cannot start, no port is
+  forwarded, and `brood forward` and `brood serve` say so.
 
 The Workspace is named after the folder and lies at `/workspaces/<name>`. `brood ls` lists the
 Workspaces, and `brood use <name>` makes one current:
@@ -221,7 +221,7 @@ Session over, and the first is told so. `brood attach --watch <id>` watches a Se
 typing into it, and any number of clients may watch. `brood kill <id> [--signal <name>]` ends a
 Session without attaching to it, with SIGTERM unless another signal is named. `--detach-keys`, or
 the variable `BROOD_DETACH_KEYS`, sets other detach keys in `docker`'s form, such as `ctrl-x,x`
-([API-sessions-with-watchers](docs/adr/API-sessions-with-watchers.md)):
+([API-sessions-resume-where-stopped](docs/adr/API-sessions-resume-where-stopped.md)):
 
 ```console
 $ brood shell

@@ -435,7 +435,9 @@ fn changed_within(path: &Path, grace: Duration) -> bool {
     [path.to_path_buf(), path.join("brood-server")]
         .iter()
         .filter_map(|p| std::fs::symlink_metadata(p).ok())
-        .any(|meta| now.saturating_sub(meta.ctime()) < grace.as_secs() as i64)
+        .any(|meta| {
+            now.saturating_sub(meta.ctime()) < i64::try_from(grace.as_secs()).unwrap_or(i64::MAX)
+        })
 }
 
 /// Removes each placed folder under `root` that no process of `proc_dir` runs from and that

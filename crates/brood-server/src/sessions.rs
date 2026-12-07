@@ -1,5 +1,5 @@
 //! The Sessions of a Brood Server: terminals and processes that outlive the call that started
-//! them, which one client at a time attaches to (API-sessions-with-watchers).
+//! them, which one client at a time attaches to (API-sessions-resume-where-stopped).
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
@@ -15,7 +15,7 @@ use rustix::process::{Pid, Signal};
 use tokio::sync::mpsc;
 use tonic::Status;
 
-/// How much output a Session keeps for the next attach (API-sessions-with-watchers §4).
+/// How much output a Session keeps for the next attach (API-sessions-resume-where-stopped §4).
 pub const KEPT: usize = 1024 * 1024;
 
 /// How long the end of the server gives its Sessions after `SIGHUP`, before `SIGKILL`.
@@ -194,7 +194,7 @@ struct State {
     written: u64,
     /// The client that writes, where one is attached.
     attached: Option<Attached>,
-    /// The clients that watch (API-sessions-with-watchers §3).
+    /// The clients that watch (API-sessions-resume-where-stopped §3).
     watchers: Vec<Attached>,
     next_token: u64,
     exit: Option<Exit>,
@@ -205,6 +205,8 @@ struct State {
 struct Attached {
     token: u64,
     client: Client,
+    /// The identity its attach named, which a reattach of the same client names again.
+    identity: String,
     live: bool,
     /// Wakes the client's call to end it, as a watcher that fell behind loses its attach.
     ended: Arc<tokio::sync::Notify>,
@@ -284,6 +286,11 @@ impl Sessions {
                     started: session.started,
                     attached: state.attached.is_some(),
                     watchers: state.watchers.len() as u32,
+                    writer: state
+                        .attached
+                        .as_ref()
+                        .map(|a| a.identity.clone())
+                        .unwrap_or_default(),
                     exit: state.exit.map(|exit| TerminalExit {
                         code: exit.code,
                         signal: exit.signal,
@@ -371,20 +378,23 @@ impl Session {
     /// comes. An earlier client is told it was taken over. A terminal takes `size` where given,
     /// and its foreground process group gets `SIGWINCH` to redraw. An exited Session sends its
     /// exit, and is gone once the client says it received it
-    /// (API-sessions-with-watchers §3, §4, §6).
+    /// (API-sessions-resume-where-stopped §3, §4, §6).
     ///
     /// A client that watches takes nothing over, and its input, resizes, and signals go nowhere.
     /// The `Notify` it gets back wakes when it fell behind and lost its attach.
     ///
-    /// A client that received `after` bytes of the output before, as one that reattaches, is sent
-    /// the kept output without them (API-sessions-with-watchers §9).
+    /// A client that received the output up to `after`, as one that reattaches, is sent the kept
+    /// output without it. `identity` names the client, as the list shows its writer. A writer
+    /// that `reclaim`s takes the Session only from no writer or one of its own identity, and is
+    /// refused where another writes (API-sessions-resume-where-stopped §3, §4, §9).
     pub(crate) fn attach(
         self: &Arc<Self>,
         client: Client,
         size: Option<TerminalSize>,
-        watch: bool,
+        (watch, reclaim): (bool, bool),
         after: u64,
-    ) -> (u64, Arc<tokio::sync::Notify>) {
+        identity: String,
+    ) -> Result<(u64, Arc<tokio::sync::Notify>), Status> {
         let ended = Arc::new(tokio::sync::Notify::new());
         let token = {
             let mut state = self.state.lock().unwrap();
@@ -393,12 +403,19 @@ impl Session {
             let attached = Attached {
                 token,
                 client: client.clone(),
+                identity,
                 live: false,
                 ended: Arc::clone(&ended),
             };
             if watch {
                 state.watchers.push(attached);
             } else {
+                if reclaim
+                    && let Some(earlier) = &state.attached
+                    && earlier.identity != attached.identity
+                {
+                    return Err(Status::failed_precondition(brood_proto::TAKEN));
+                }
                 if let Some(earlier) = state.attached.take() {
                     // The earlier client may lag behind; its notice waits for room off this lock.
                     tokio::spawn(async move { earlier.client.send(Message::TakenOver).await });
@@ -416,7 +433,7 @@ impl Session {
             // Where in all the output the client's bytes end: first where it said, or where the
             // kept output begins if that dropped more. The client hears of it first, and again
             // wherever the kept output dropped bytes before it sent them, so that its count of
-            // the output stays true (API-sessions-with-watchers §9).
+            // the output stays true (API-sessions-resume-where-stopped §9).
             let mut told: Option<u64> = None;
             loop {
                 let (chunks, start, exit, live) = {
@@ -484,7 +501,7 @@ impl Session {
             }
             self.redraw();
         }
-        (token, ended)
+        Ok((token, ended))
     }
 
     /// Asks the program in the foreground of the terminal to redraw its screen.
@@ -539,7 +556,7 @@ impl Session {
     }
 
     /// Sends `signal` to the process group without an attach, where the process runs
-    /// (API-sessions-with-watchers §7). Returns whether it ran.
+    /// (API-sessions-resume-where-stopped §7). Returns whether it ran.
     pub(crate) fn kill(&self, signal: Signal) -> bool {
         if self.has_exited() {
             return false;
@@ -702,7 +719,7 @@ fn keep(state: &mut State, mut chunk: Chunk) {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-sessions-with-watchers
+    //! Verifies: API-sessions-resume-where-stopped
     use super::*;
 
     fn bytes(state: &State) -> Vec<u8> {

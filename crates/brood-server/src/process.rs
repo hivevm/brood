@@ -3,7 +3,7 @@
 //!
 //! As the terminal does, the command runs under `std::process` and its pipes are served by plain
 //! threads, so the service needs no process driver of tokio. A command with `session` is a
-//! Session (API-sessions-with-watchers); one without is bound to its call.
+//! Session (API-sessions-resume-where-stopped); one without is bound to its call.
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -46,12 +46,16 @@ pub(crate) async fn run(
     mut input: Streaming<ProcessInput>,
     sessions: Arc<Sessions>,
 ) -> Result<RunStream, Status> {
-    let mut watch = false;
+    let (mut watch, mut reclaim) = (false, false);
     let mut after = 0;
+    let identity;
     let session = match input.message().await? {
         Some(ProcessInput {
             input: Some(Input::Start(start)),
-        }) if start.session => start_session(&start, &sessions)?,
+        }) if start.session => {
+            identity = start.client.clone();
+            start_session(&start, &sessions)?
+        }
         Some(ProcessInput {
             input: Some(Input::Start(start)),
         }) => return bound(input, start),
@@ -59,8 +63,9 @@ pub(crate) async fn run(
             input: Some(Input::Attach(attach)),
         }) => {
             let id = attach.session;
-            watch = attach.watch;
+            (watch, reclaim) = (attach.watch, attach.reclaim);
             after = attach.after;
+            identity = attach.client;
             sessions
                 .get(id)
                 .filter(|session| !session.is_terminal())
@@ -75,7 +80,13 @@ pub(crate) async fn run(
         }
     };
     let (output, stream) = mpsc::channel(64);
-    let (token, ended) = session.attach(Client::Process(output.clone()), None, watch, after);
+    let (token, ended) = session.attach(
+        Client::Process(output.clone()),
+        None,
+        (watch, reclaim),
+        after,
+        identity,
+    )?;
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -110,7 +121,7 @@ pub(crate) async fn run(
                     Err(_) => break,
                 },
                 // A watcher that fell behind lost its attach; its call ends, and says why
-                // (API-sessions-with-watchers §4).
+                // (API-sessions-resume-where-stopped §4).
                 () = ended.notified() => {
                     // Its queue is full: the status waits behind what it holds.
                     let output = output.clone();
@@ -122,7 +133,7 @@ pub(crate) async fn run(
                 () = output.closed() => break,
             }
         }
-        // A detach sends the Session no signal (API-sessions-with-watchers §2).
+        // A detach sends the Session no signal (API-sessions-resume-where-stopped §2).
         session.detach(token);
     });
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
@@ -197,7 +208,7 @@ fn keep_output(
 }
 
 /// Runs a command bound to its call: a dropped call sends it `SIGHUP`, as Brood's own steps
-/// after a start want it (API-sessions-with-watchers §2).
+/// after a start want it (API-sessions-resume-where-stopped §2).
 fn bound(mut input: Streaming<ProcessInput>, start: ProcessStart) -> Result<RunStream, Status> {
     let mut child = spawn(&start)?;
     let group = Pid::from_child(&child);
@@ -407,7 +418,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_exit_of_a_session_waits_for_a_chunk_a_slow_client_has_not_taken() {
-        //! Verifies: API-sessions-with-watchers
+        //! Verifies: API-sessions-resume-where-stopped
         let sessions = Arc::new(Sessions::default());
         let start = ProcessStart {
             argv: vec![
@@ -421,7 +432,15 @@ mod tests {
         let session = start_session(&start, &sessions).expect("a Session");
         // Room for the id and `a`; `b` waits for a client that does not read.
         let (output, mut read) = mpsc::channel(2);
-        session.attach(Client::Process(output), None, false, 0);
+        session
+            .attach(
+                Client::Process(output),
+                None,
+                (false, false),
+                0,
+                String::new(),
+            )
+            .unwrap();
         tokio::time::sleep(Duration::from_millis(900)).await;
         assert!(
             sessions.list()[0].exit.is_none(),

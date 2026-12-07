@@ -345,7 +345,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     if !d.forward_ports.is_empty() {
         metadata.insert("forwardPorts".into(), d.forward_ports.clone().into());
     }
-    // How each port is forwarded, as the Definition gives it (API-ports-found-and-forwarded §2).
+    // How each port is forwarded, as the Definition gives it (API-forwards-held-by-daemon §2).
     d.ports_attributes.insert_into(&mut metadata);
     if !d.remote_env.is_empty() {
         let env = d
@@ -1394,7 +1394,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_workspaces_name_gives_its_container_and_another_name_stays_a_container() {
-        // Verifies: API-ports-found-and-forwarded
+        // Verifies: API-forwards-held-by-daemon
         let backend = FakeBackend::with(&[("abcdef0123456789", "alpha", "/src/alpha")]);
         assert_eq!(
             container_of(&backend, "alpha").await.unwrap(),

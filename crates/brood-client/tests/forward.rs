@@ -1,7 +1,7 @@
 //! Forwarded ports in one process: a host listener of the client, the call `Connect` over an
 //! in-memory duplex stream in place of the Exec Tunnel, and the Brood Server connecting to a
 //! local server. The test against a real container is in `crates/brood-cli/tests/workspaces.rs`.
-//! Verifies: API-ports-found-and-forwarded
+//! Verifies: API-forwards-held-by-daemon
 
 use std::time::Duration;
 
@@ -137,7 +137,7 @@ fn free_port() -> u16 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with_the_tunnel() {
-    //! Verifies: API-ports-found-and-forwarded G-20
+    //! Verifies: API-forwards-held-by-daemon G-20
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     let server = tokio::spawn(brood_server::serve(server_end, service));
@@ -216,7 +216,7 @@ async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_not() {
-    //! Verifies: API-ports-found-and-forwarded G-20
+    //! Verifies: API-forwards-held-by-daemon G-20
     let connection = connection().await;
     // Servers of the "Workspace": in this test, on this machine, so that the host port of each is
     // taken and the holder serves the next free one.
@@ -330,7 +330,7 @@ async fn ask(client: &tokio::net::UdpSocket, host: u16, text: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_udp_port_carries_each_host_clients_datagrams_and_answers_to_it() {
-    //! Verifies: API-ports-found-and-forwarded G-20
+    //! Verifies: API-forwards-held-by-daemon G-20
     let connection = connection().await;
     let (port, _echo) = udp_echo().await;
     let rule = move |p: u16| Rule {
@@ -371,9 +371,9 @@ async fn a_udp_port_carries_each_host_clients_datagrams_and_answers_to_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_udp_port_a_process_binds_is_found_and_served() {
-    //! Verifies: API-ports-found-and-forwarded G-20
+    //! Verifies: API-forwards-held-by-daemon G-20
     let connection = connection().await;
-    let (port, _echo) = udp_echo().await;
+    let (port, echo) = udp_echo().await;
     let rule = move |p: u16| Rule {
         auto: if p == port {
             Auto::Silent
@@ -400,9 +400,17 @@ async fn a_udp_port_a_process_binds_is_found_and_served() {
     );
     assert_eq!(forward.protocol.as_deref(), Some("udp"));
     let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    assert_eq!(
-        ask(&client, forward.host_port.unwrap(), "found").await,
-        "FOUND"
+    let host = forward.host_port.unwrap();
+    assert_eq!(ask(&client, host, "found").await, "FOUND");
+
+    // The echo's socket closes: the notice follows the close of the host's socket.
+    echo.abort();
+    let _ = echo.await;
+    let closed = next_notice(&mut notices, |n| matches!(n, Notice::Closed { .. })).await;
+    assert_eq!(closed, Notice::Closed { port, udp: true });
+    assert!(
+        std::net::UdpSocket::bind(("127.0.0.1", host)).is_ok(),
+        "the host's socket stayed bound"
     );
     holding.abort();
 }

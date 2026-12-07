@@ -1,6 +1,6 @@
 # API-sessions-with-watchers: A Session has one client that writes and any number that watch, ends by its id, and survives a broken tunnel
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [API-sessions-resume-where-stopped](API-sessions-resume-where-stopped.md)
 - **Date:** 2026-12-06
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood shell`, `brood exec`, `brood claude`, `brood sessions`, `brood attach`, and `brood kill`, and every UI

@@ -37,7 +37,7 @@ loopback, where a browser or another UI drives Brood
 ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). A `brood daemon` on the
 host serves each forwarded port of a Workspace on the host's loopback, and answers its clients on
 a Unix socket of the host's user
-([ARC-host-daemon-holds-forwards](adr/ARC-host-daemon-holds-forwards.md)). The engine pulls images
+([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)). The engine pulls images
 from their registries, and short-lived helper containers fetch Features from a registry and clone
 Git URLs from their remotes. In a Workspace without Claude Code, Anthropic's installer downloads
 it.
@@ -63,7 +63,7 @@ The seven crates and the edges allowed between them are
   that keeps one server per user, and finds the folders `prune` removes. Its
   module `sessions` holds the Sessions every connection shares: each terminal and each command
   started as one, with its kept output, the client attached, and its exit until a client
-  confirms it ([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)). Its
+  confirms it ([API-sessions-resume-where-stopped](adr/API-sessions-resume-where-stopped.md)). Its
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
   module `forward` connects a forwarded port's call to a server inside the container. Its module
   `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
@@ -190,7 +190,7 @@ A server that does not answer is restarted all the same. The next tunnel starts 
 `brood shell <container>` opens the tunnel as above, then calls `Terminal`, a stream each way.
 The terminal is a Session, which the module `sessions` of `brood-server` holds in a table that
 every connection shares
-([API-sessions-with-watchers](adr/API-sessions-with-watchers.md)):
+([API-sessions-resume-where-stopped](adr/API-sessions-resume-where-stopped.md)):
 
 1. The client sends `open` with its `$TERM` and size. The server opens a pseudo-terminal of that
    size and starts the login shell of its user from `/etc/passwd`, or `/bin/sh`. The shell leads
@@ -212,11 +212,14 @@ every connection shares
    server tells each client `from`, where in all the Session's output the bytes it sends start,
    and again wherever the kept output dropped bytes before they went out. The client counts on
    from there; its `attach` names that count in `after`, and the server leaves the kept output
-   before it out, so that nothing comes twice. A writer that finds another client writing waits,
-   and leaves after 30 seconds as taken over; it takes nothing back. A Session the server no
-   longer holds ends the tries. What is typed meanwhile waits for the new tunnel; a signal or the
-   detach keys end the tries. A watcher that fell behind ends with its own status, and attaches
-   no more.
+   before it out, so that nothing comes twice. Each connection names an identity of its client
+   when it writes: `brood` one per run, the API one per view. The list of the Sessions names the
+   writer's. A reattach whose identity writes takes its own old attach back at once. One that
+   finds another identity writing waits, and leaves after 30 seconds as taken over; it takes
+   nothing back. Its attach says `reclaim`, so the server refuses it where another identity came
+   to write since the list. A Session the server no longer holds ends the tries. What is typed
+   meanwhile waits for the new tunnel; a signal or the detach keys end the tries. A watcher that
+   fell behind ends with its own status, and attaches no more.
 6. `brood attach <id>` sends `attach` with the id and its size in place of `open`. The server
    sends the id, the kept output, and then the output as it comes. It sets the size and sends
    `SIGWINCH` to the terminal's foreground process group, so that a full-screen program redraws.
@@ -304,7 +307,7 @@ With `--into <folder>` the helper mounts that host folder and runs as the host's
 under a rootless engine, whose root is the host's user. The clone then starts as a local folder.
 
 `brood daemon`
-([ARC-host-daemon-holds-forwards](adr/ARC-host-daemon-holds-forwards.md)):
+([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)):
 
 1. The module `daemon` of `brood-cli` makes its directory, `$XDG_RUNTIME_DIR/brood/` or
    `/tmp/brood-<uid>/`, with the mode `0700`, and refuses one of another owner or mode. It takes
@@ -320,8 +323,8 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    answer. A daemon of another version is stopped first. `brood forward` then prints the
    daemon's forwards of its Workspace as they come and go, until the Workspace stopped.
 5. `brood serve` starts the daemon too, and shows its forwards, asked once a second, and none
-   while no daemon answers, as after `brood daemon stop`. Only where the daemon does not start
-   does `brood serve` hold the forwards itself.
+   while no daemon answers, as after `brood daemon stop`. The daemon alone holds forwards: where
+   it does not start, `brood serve` and `brood forward` hold none, and say so.
 6. The daemon answers each client on a task of its own.
 
 `brood serve`:
@@ -346,9 +349,7 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    endpoints for Claude Code and the files open a session per request and call
    `run_in_login_shell`, `list_dir`, and `read_file`.
 6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
-   its error, as the daemon reports them. Only where the daemon does not start does a task for
-   each running Workspace hold the forwards through the holder of `brood-client`, as `brood
-   forward` does below; a tunnel that fails to open is tried again.
+   its error, as the daemon reports them. The API holds no forward itself.
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,
@@ -357,15 +358,16 @@ Backend, which keeps the volume `dc-projects` and the derived images, and clears
 current Workspace where it names this one. The API's `DELETE` does the same with `force`.
 
 `brood forward [<name>]`
-([API-ports-found-and-forwarded](adr/API-ports-found-and-forwarded.md)) starts the daemon and
-prints its forwards of the Workspace, as above. Steps 2 to 6 are the holder's, which the daemon
-runs for each running Workspace; `brood forward` runs them itself only where the daemon does not
-start:
+([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) takes the argument as a
+Workspace's name first, otherwise as its container's name or id; without an argument, it takes
+the current Workspace's. It refuses a container that is no Workspace, or one that is stopped,
+starts the daemon, and prints the daemon's forwards of the Workspace. It holds none itself. The
+daemon alone runs the holder, for each running Workspace; a tunnel that fails to open is tried
+again:
 
-1. `brood-core` takes the argument as a Workspace's name first, otherwise as a container; without an
-   argument, it takes the current Workspace's container, as the other commands do. It reads
-   `forwardPorts`, `portsAttributes`, and `otherPortsAttributes` from the container's
-   `devcontainer.metadata` label; of several entries, a later one's attributes of a port win.
+1. The holder reads `forwardPorts`, `portsAttributes`, and `otherPortsAttributes` from the
+   container's `devcontainer.metadata` label; of several entries, a later one's attributes of a
+   port win.
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
    port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
    a taken port stays closed, named.
