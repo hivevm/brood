@@ -682,7 +682,7 @@ async function loadRunnables() {
     return element("li", {}, button, about ? element("span", { className: "muted", textContent: ` ${about}` }) : "");
   };
   $("run-tasks").replaceChildren(
-    ...listed.tasks.map((t) => item(t.label, t.background ? "background" : "", { task: t.label }, t.inputs)),
+    ...listed.tasks.map((t) => item(t.label, !t.runs ? "an extension of VS Code runs it" : t.background ? "background" : "", { task: t.label }, t.inputs)),
   );
   $("run-launches").replaceChildren(
     ...listed.launches.map((l) => item(l.name, l.runs ? l.type : `${l.type}: its preLaunchTask alone`, { launch: l.name }, l.inputs)),

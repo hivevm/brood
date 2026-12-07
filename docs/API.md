@@ -159,13 +159,15 @@ The tasks, launch configurations, compounds, and inputs of the Workspace's `.vsc
 inputs it asks ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)):
 
 ```json
-{ "tasks": [ { "label": "ui:dev", "background": true, "inputs": [] } ],
+{ "tasks": [ { "label": "ui:dev", "background": true, "runs": true, "inputs": [] } ],
   "launches": [ { "name": "Tauri dev", "type": "lldb", "runs": true, "inputs": [] } ],
   "compounds": [ { "name": "Both", "configurations": ["Tauri dev", "Web"], "inputs": [] } ],
   "inputs": [ { "id": "who", "description": "Who?", "default": "me", "options": [], "password": false } ] }
 ```
 
-`runs` is false for a type that needs a debugger, which runs its `preLaunchTask` alone. A file
+A task's `runs` is false for a type an extension of VS Code runs, such as `gradle`. A
+configuration's `runs` is false for a type that needs a debugger, which runs its
+`preLaunchTask` alone. A file
 Brood cannot read answers `400` with its `error`.
 
 ### `POST /api/v1/workspaces/{name}/run`

@@ -288,8 +288,10 @@ brood: opening http://localhost:5173
   browser at the first line its `pattern` matches; only an `http` or `https` address opens. A
   compound starts each configuration as a Session, and `brood launch` waits for their addresses.
 - `shell`, `process`, `cargo`, and `npm` tasks run; a label `cargo: build` runs `cargo build` where
-  no task is labelled so. `${workspaceFolder}`, `${workspaceFolderBasename}`, `${env:NAME}`, and
-  `${input:id}` are read; an input is asked on the terminal. Any other variable is refused by name.
+  no task is labelled so. A task of another type, such as `gradle`, needs its extension of VS Code;
+  brood lists it and names it where it would run. `${workspaceFolder}`,
+  `${workspaceFolderBasename}`, `${env:NAME}`, and `${input:id}` are read; an input is asked on the
+  terminal. Any other variable is refused by name.
 - The web UI lists both in the tab Run, and shows what it starts in the tab Sessions
   ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)).
 

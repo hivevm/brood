@@ -220,6 +220,13 @@ pub fn task_run(task: &Task, values: &mut Values<'_>) -> Result<Run, String> {
             vec![shell_of(values), "-c".to_string(), line]
         }
         TaskKind::Nothing => vec!["true".to_string()],
+        TaskKind::Extension(kind) => {
+            return Err(format!(
+                "the task '{}' is of type '{kind}', which a VS Code extension runs; brood runs \
+                 shell, process, cargo, and npm tasks",
+                task.label
+            ));
+        }
         TaskKind::Process { command, args } => {
             let mut argv = vec![values.substitute(command)?];
             argv.extend(values.all(args)?);

@@ -37,6 +37,8 @@ pub enum TaskKind {
     Npm { script: String },
     /// Nothing of its own: a task that only gathers what it depends on.
     Nothing,
+    /// A type a VS Code extension runs, such as `gradle`, which Brood names and does not run.
+    Extension(String),
 }
 
 /// A configuration of `launch.json` (§4).
@@ -266,8 +268,8 @@ pub fn read_tasks(content: &str) -> Result<(Vec<Task>, Vec<Input>), String> {
                 let label = format!("npm: {script}");
                 (TaskKind::Npm { script }, Some(label))
             }
-            // A task of another extension's type cannot run; it is listed by nothing.
-            _ => continue,
+            // A task of another extension's type is listed, and named where it would run.
+            other => (TaskKind::Extension(other.to_string()), None),
         };
         let Some(label) = label.or(default_label) else {
             return Err(format!("{what} has no label"));
@@ -580,7 +582,7 @@ mod tests {
     fn tasks_are_read_with_their_dependencies_background_and_inputs() {
         let (tasks, inputs) = read_tasks(TASKS).unwrap();
         let labels: Vec<&str> = tasks.iter().map(|t| t.label.as_str()).collect();
-        assert_eq!(labels, ["ui:dev", "web", "all", "cargo: build"]);
+        assert_eq!(labels, ["ui:dev", "web", "all", "cargo: build", "other"]);
         assert!(tasks[0].background);
         assert_eq!(
             tasks[0].ends_pattern.as_deref(),
@@ -607,6 +609,10 @@ mod tests {
             }
         );
         assert!(find_task(&tasks, "nothing").is_none());
+        assert_eq!(
+            find_task(&tasks, "other").unwrap().kind,
+            TaskKind::Extension("gradle".into())
+        );
         let error = read_tasks(r#"{ "tasks": [ { "type": "shell" } ] }"#).unwrap_err();
         assert!(error.contains("has no command"), "{error}");
     }

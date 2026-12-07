@@ -1231,6 +1231,7 @@ async fn runnables<B: Backend>(
             serde_json::json!({
                 "label": t.label,
                 "background": t.background,
+                "runs": !matches!(t.kind, brood_core::vscode::TaskKind::Extension(_)),
                 "inputs": run::task_inputs(&runnables, &t.label),
             })
         })

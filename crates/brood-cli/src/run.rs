@@ -84,12 +84,14 @@ pub(crate) fn list_tasks(runnables: &Runnables) {
         println!("no task in .vscode/tasks.json");
     }
     for task in &runnables.tasks {
-        let background = if task.background {
-            "  (background)"
-        } else {
-            ""
+        let about = match &task.kind {
+            brood_core::vscode::TaskKind::Extension(kind) => {
+                format!("  (type {kind}: an extension of VS Code runs it)")
+            }
+            _ if task.background => "  (background)".into(),
+            _ => String::new(),
         };
-        println!("{}{background}", task.label);
+        println!("{}{about}", task.label);
     }
 }
 
