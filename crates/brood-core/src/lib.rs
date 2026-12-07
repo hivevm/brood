@@ -126,6 +126,14 @@ pub trait Backend: Send + Sync {
         path: &str,
     ) -> impl Future<Output = Result<Option<Vec<u8>>, CoreError>> + Send;
 
+    /// The tar archive of the file or folder at `path` in the container as the engine sends it,
+    /// to read entry by entry; `None` where nothing lies there. The container need not run.
+    fn download_stream(
+        &self,
+        container: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<Archive>, CoreError>> + Send;
+
     /// Runs a command in a running container as `user`, waits for it, and returns its exit code
     /// and what it wrote.
     fn run(
@@ -235,6 +243,9 @@ pub struct ContainerSpec {
     /// (API-run-args-from-named-list).
     pub run_args: brood_devcontainer::RunArgs,
 }
+
+/// A tar archive as the engine sends it.
+pub type Archive = Pin<Box<dyn AsyncRead + Send>>;
 
 /// The byte stream of an Exec Tunnel: the exec's standard input and output.
 pub type Tunnel = Pin<Box<dyn TunnelIo>>;

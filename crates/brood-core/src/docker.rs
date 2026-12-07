@@ -18,8 +18,8 @@ use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
-    Backend, BuildRequest, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo,
-    Mount, MountKind, Tunnel,
+    Archive, Backend, BuildRequest, ContainerInfo, ContainerSpec, ContainerSummary, CoreError,
+    ImageInfo, Mount, MountKind, Tunnel,
 };
 
 /// The Docker Backend, connected to the socket `DOCKER_HOST` or the platform's default names.
@@ -384,6 +384,33 @@ impl Backend for DockerBackend {
             }
         }
         Ok(Some(archive))
+    }
+
+    async fn download_stream(
+        &self,
+        container: &str,
+        path: &str,
+    ) -> Result<Option<Archive>, CoreError> {
+        let options = DownloadFromContainerOptionsBuilder::new()
+            .path(path)
+            .build();
+        let mut chunks = self
+            .docker
+            .download_from_container(container, Some(options));
+        // The first chunk tells a missing path from an archive.
+        let first = match chunks.next().await {
+            None => return Ok(Some(Box::pin(std::io::Cursor::new(Vec::new())))),
+            Some(Ok(bytes)) => bytes,
+            Some(Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404,
+                ..
+            })) => return Ok(None),
+            Some(Err(e)) => return Err(engine(e)),
+        };
+        let rest = futures_util::stream::once(async move { Ok(first) })
+            .chain(chunks)
+            .map(|chunk| chunk.map_err(std::io::Error::other));
+        Ok(Some(Box::pin(StreamReader::new(rest))))
     }
 
     async fn run(

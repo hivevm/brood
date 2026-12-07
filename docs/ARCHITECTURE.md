@@ -6,7 +6,7 @@
 > is updated in the same change as the structure it describes
 > ([NUC-documents-are-fixed](adr/NUC-documents-are-fixed.md)).
 >
-> **Last design revision:** 2026-12-06, due after 50 changes. The revision that took the count
+> **Last design revision:** 2026-12-07, due after 50 changes. The revision that took the count
 > moves the date; the number is this project's to set; a sensor counts the changes outside
 > `docs/` since the commit that set the date and says when the next is due
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
@@ -73,8 +73,12 @@ The seven crates and the edges allowed between them are
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
   comments, substitutes its variables, and resolves the subset Brood interprets into a model. It
   refuses every other property by name
-  ([API-devcontainer-json-subset-with-features](adr/API-devcontainer-json-subset-with-features.md)),
-  and knows no engine and no async runtime.
+  ([API-devcontainer-json-subset-with-features](adr/API-devcontainer-json-subset-with-features.md)).
+  Its module `build` reads the Dockerfile's build
+  ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and `run_args`
+  the run arguments of the named list
+  ([API-run-args-from-named-list](adr/API-run-args-from-named-list.md)). It knows no engine and no
+  async runtime.
 - **brood-core** — the `Backend` trait and the Docker Backend
   ([ARC-backends-start-containers](adr/ARC-backends-start-containers.md)), and `open_tunnel`,
   which places the Brood Server, starts it where none runs, and opens a tunnel through its relay,
@@ -274,9 +278,10 @@ The files and processes services ride the same tunnel (G-7):
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
    leaves out, and builds it with the classic builder and the arguments and target. The image is
    `brood-build:<hash>` of the Dockerfile, the context, the arguments, and the target, built only
-   where the engine lacks that tag. A clone in the volume sends its context through a helper
-   container, refusing a symbolic link on the way; a Definition from a Git URL reads nothing
-   outside its clone
+   where the engine lacks that tag. A clone in the volume reads its `.dockerignore` first, then
+   its context through a helper container, as the engine streams it, keeping nothing of what is
+   left out, and refusing a symbolic link on the way and a hard link to a file left out; a
+   Definition from a Git URL reads nothing outside its clone
    ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)). Then it installs
    the Definition's Features into a derived image through the module `features`
    ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)). For a
@@ -309,12 +314,16 @@ The files and processes services ride the same tunnel (G-7):
    image, with the volume mounted, runs `git clone` as root, and is removed. A subfolder that
    exists is reused; git's message ends a clone that fails.
 3. A container of the same image, created but never started, reads the Definition from the
-   volume through the engine's archive API. `${localWorkspaceFolder}` ends it here.
+   volume through the engine's archive API. It stats each part of the path first, and refuses a
+   symbolic link on the way, here and for the lockfile and a build's files
+   ([SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
+   `${localWorkspaceFolder}` ends it here.
 4. The Workspace mounts the volume with the subpath `<name>`. After the first start of a fresh
    clone, an exec as root gives the clone to the remote user.
 
 With `--into <folder>` the helper mounts that host folder and runs as the host's user, or as root
-under a rootless engine, whose root is the host's user. The clone then starts as a local folder.
+under a rootless engine, whose root is the host's user. The clone then starts as a local folder,
+except that no file of it is read through a symbolic link, and a build reads nothing outside it.
 
 `brood daemon`
 ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)):

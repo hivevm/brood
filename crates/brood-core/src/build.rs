@@ -101,7 +101,7 @@ pub(crate) fn read_folder(dir: &Path, ignore: &Ignore) -> Result<Vec<Entry>, Cor
 
 /// The path of an entry of the engine's archive of a folder, without the folder's own name,
 /// which comes first; `None` for the folder itself.
-fn below(item: &tar::Entry<'_, &[u8]>) -> Result<Option<String>, CoreError> {
+fn below<R: Read>(item: &tar::Entry<'_, R>) -> Result<Option<String>, CoreError> {
     let bytes = item.path_bytes();
     let path = std::str::from_utf8(&bytes).map_err(|_| {
         CoreError::Workspace(format!(
@@ -115,62 +115,35 @@ fn below(item: &tar::Entry<'_, &[u8]>) -> Result<Option<String>, CoreError> {
         .map(|(_, below)| below.to_string()))
 }
 
-/// The entries of `archive`, the engine's archive of a folder, that its `.dockerignore` and
-/// `keep` keep, in the order of their paths. A hard link takes the bytes of the file it names.
-pub(crate) fn read_archive(
-    archive: &[u8],
-    keep: impl Fn(&Ignore, &str) -> bool,
-) -> Result<Vec<Entry>, CoreError> {
-    // The `.dockerignore` first, wherever the archive holds it, and the files a hard link names.
-    let mut ignore = Ignore::default();
-    let mut linked = std::collections::HashSet::new();
-    for item in tar::Archive::new(archive)
-        .entries()
-        .map_err(CoreError::Io)?
-    {
-        let mut item = item.map_err(CoreError::Io)?;
-        let kind = item.header().entry_type();
-        if kind == tar::EntryType::Link
-            && let Some(name) = item.link_name_bytes()
-        {
-            let name = String::from_utf8_lossy(&name).into_owned();
-            let named = name.trim_end_matches('/').split_once('/');
-            linked.extend(named.map(|(_, below)| below.to_string()));
-        }
-        if below(&item)?.as_deref() == Some(ignore::FILE) {
-            if kind != tar::EntryType::Regular {
-                return Err(link_refused(ignore::FILE));
-            }
-            let mut text = String::new();
-            item.read_to_string(&mut text).map_err(CoreError::Io)?;
-            ignore = Ignore::parse(&text);
-        }
-    }
-    let mut entries = Vec::new();
-    let mut files: HashMap<String, Vec<u8>> = HashMap::new();
-    for item in tar::Archive::new(archive)
-        .entries()
-        .map_err(CoreError::Io)?
-    {
+/// The entries of `archive`, the engine's archive of a folder as it comes, that `ignore` keeps,
+/// in the order of their paths. An entry left out is passed over and its bytes are not kept. A
+/// hard link takes the bytes of the file it names, which must be kept too.
+pub(crate) fn read_archive(archive: impl Read, ignore: &Ignore) -> Result<Vec<Entry>, CoreError> {
+    let mut entries: Vec<Entry> = Vec::new();
+    // Where each kept file lies in `entries`, and the files left out, for the hard links.
+    let mut kept_at: HashMap<String, usize> = HashMap::new();
+    let mut left_out = std::collections::HashSet::new();
+    let mut tar = tar::Archive::new(archive);
+    for item in tar.entries().map_err(CoreError::Io)? {
         let mut item = item.map_err(CoreError::Io)?;
         let Some(relative) = below(&item)? else {
             continue;
         };
-        let kept = keep(&ignore, &relative);
-        // A file a hard link names is read even where it is left out, for the link's sake.
-        if !kept && !linked.contains(&relative) {
+        let kind = item.header().entry_type();
+        if relative == ignore::FILE && kind != tar::EntryType::Regular {
+            return Err(link_refused(ignore::FILE));
+        }
+        if !ignore.keeps(&relative) {
+            left_out.insert(relative);
             continue;
         }
-        let header = item.header();
-        let mode = header.mode().map_err(CoreError::Io)? & 0o7777;
-        let kind = match header.entry_type() {
+        let mode = item.header().mode().map_err(CoreError::Io)? & 0o7777;
+        let kind = match kind {
             tar::EntryType::Directory => Kind::Folder,
             tar::EntryType::Regular => {
                 let mut bytes = Vec::new();
                 item.read_to_end(&mut bytes).map_err(CoreError::Io)?;
-                if linked.contains(&relative) {
-                    files.insert(relative.clone(), bytes.clone());
-                }
+                kept_at.insert(relative.clone(), entries.len());
                 Kind::File(bytes)
             }
             tar::EntryType::Link => {
@@ -178,12 +151,22 @@ pub(crate) fn read_archive(
                     .link_name_bytes()
                     .map(|n| String::from_utf8_lossy(&n).into_owned())
                     .unwrap_or_default();
-                let named = name.trim_end_matches('/').split_once('/').map(|(_, b)| b);
-                match named.and_then(|n| files.get(n)) {
-                    Some(bytes) => Kind::File(bytes.clone()),
-                    None => {
+                let named = name
+                    .trim_end_matches('/')
+                    .split_once('/')
+                    .map(|(_, b)| b.to_string())
+                    .unwrap_or_default();
+                match kept_at.get(&named).map(|at| &entries[*at].kind) {
+                    Some(Kind::File(bytes)) => Kind::File(bytes.clone()),
+                    _ if left_out.contains(&named) => {
                         return Err(CoreError::Workspace(format!(
-                            "{relative} is a hard link to {name}, which the archive does not hold"
+                            "{relative} is a hard link to {named}, which .dockerignore leaves out; \
+                             leave out both, or keep both"
+                        )));
+                    }
+                    _ => {
+                        return Err(CoreError::Workspace(format!(
+                            "{relative} is a hard link to {named}, which the archive does not hold"
                         )));
                     }
                 }
@@ -196,13 +179,11 @@ pub(crate) fn read_archive(
             ),
             _ => continue,
         };
-        if kept {
-            entries.push(Entry {
-                path: relative,
-                mode,
-                kind,
-            });
-        }
+        entries.push(Entry {
+            path: relative,
+            mode,
+            kind,
+        });
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(entries)
@@ -336,26 +317,37 @@ async fn entries<B: Backend>(
     };
     if let Bounds::Clone(name) = bounds {
         let path = in_clone(&build.context, name, "the build's context")?;
-        // The engine sends the whole folder; what `.dockerignore` leaves out is dropped as the
-        // archive is read.
-        let archive = git::download_from_clone(backend, name, &path)
+        // The `.dockerignore` first, through the same check, then the context as the engine
+        // sends it, what is left out passed over as it comes.
+        let file = if path.is_empty() {
+            ignore::FILE.to_string()
+        } else {
+            format!("{path}/{}", ignore::FILE)
+        };
+        let text = git::read_file(backend, name, &file)
+            .await?
+            .unwrap_or_default();
+        let ignore = Ignore::parse(&text).keeping(dockerfile);
+        let read = |archive: crate::Archive| async move {
+            let archive = tokio_util::io::SyncIoBridge::new(archive);
+            tokio::task::spawn_blocking(move || read_archive(archive, &ignore))
+                .await
+                .map_err(blocking)?
+        };
+        return git::stream_from_clone(backend, name, &path, read)
             .await?
             .ok_or_else(|| {
                 CoreError::Workspace(format!(
                     "the build's context {} is missing",
                     build.context.display()
                 ))
-            })?;
-        return tokio::task::spawn_blocking(move || {
-            read_archive(&archive, |ignore: &Ignore, path: &str| {
-                Some(path) == dockerfile.as_deref() || path == ignore::FILE || ignore.keeps(path)
-            })
-        })
-        .await
-        .map_err(blocking)?;
+            });
     }
     let context = match bounds {
-        Bounds::Folder(folder) => within(&build.context, folder, "the build's context")?,
+        Bounds::Folder(folder) => {
+            git::refuse_host_links(folder, &build.context)?;
+            within(&build.context, folder, "the build's context")?
+        }
         _ => build.context.clone(),
     };
     let bounded = matches!(bounds, Bounds::Folder(_));
@@ -390,6 +382,7 @@ async fn dockerfile_outside<B: Backend>(
             Ok(git::first_file(&archive)?.into_bytes())
         }
         Bounds::Folder(folder) => {
+            git::refuse_host_links(folder, &build.dockerfile)?;
             let path = within(&build.dockerfile, folder, "the Dockerfile").map_err(|e| {
                 if build.dockerfile.exists() {
                     e
@@ -480,7 +473,7 @@ pub(crate) async fn image<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-images-built-from-dockerfile G-23
+    //! Verifies: ARC-images-built-from-dockerfile G-23 SEC-url-sources-read-within-clone
     use super::*;
     use crate::fake::FakeBackend;
     use crate::workspace::{Outcome, plan, up_with};
@@ -923,6 +916,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_url_clones_context_or_outside_dockerfile_reached_through_a_link_is_refused() {
+        let folder = source(
+            "url-ctx-link",
+            &[(
+                "devcontainer.json",
+                r#"{ "build": { "dockerfile": "../Dockerfile", "context": "ctx" } }"#,
+            )],
+        );
+        let dir = folder.join(".devcontainer");
+        std::fs::create_dir_all(dir.join("real")).unwrap();
+        std::os::unix::fs::symlink("real", dir.join("ctx")).unwrap();
+        std::fs::write(folder.join("Dockerfile"), "FROM debian\n").unwrap();
+        let definition = plan(&folder, &no_env).unwrap().definition;
+        let bounds = Bounds::Folder(folder.clone());
+        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("ctx is a symbolic link"),
+            "{error}"
+        );
+
+        // The context a folder, the Dockerfile outside it a link.
+        std::fs::remove_file(dir.join("ctx")).unwrap();
+        std::fs::create_dir_all(dir.join("ctx")).unwrap();
+        std::fs::remove_file(folder.join("Dockerfile")).unwrap();
+        std::fs::write(dir.join("real/Dockerfile"), "FROM debian\n").unwrap();
+        std::os::unix::fs::symlink(".devcontainer/real/Dockerfile", folder.join("Dockerfile"))
+            .unwrap();
+        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("Dockerfile is a symbolic link"),
+            "{error}"
+        );
+        // The user's own folder may link either.
+        image(&FakeBackend::default(), &definition, &Bounds::Host, &|_| {})
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
     async fn a_dockerfile_that_links_within_the_context_is_sent_as_a_link() {
         let folder = source(
             "linked",
@@ -980,14 +1016,14 @@ mod tests {
         add("ctx/big", tar::EntryType::Regular, b"left out", None);
         add("ctx/.dockerignore", tar::EntryType::Regular, b"big\n", None);
         let bytes = held.into_inner().unwrap();
-        let entries = read_archive(&bytes, |i, p| i.keeps(p)).unwrap();
+        let entries = read_archive(bytes.as_slice(), &Ignore::parse("big\n")).unwrap();
         let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
         assert_eq!(paths, [".dockerignore", "a", "b"]);
         assert_eq!(entries[2].kind, Kind::File(b"same".to_vec()));
     }
 
     #[test]
-    fn a_hard_link_to_a_file_left_out_keeps_its_bytes_and_a_linked_ignore_file_is_refused() {
+    fn a_hard_link_to_a_file_left_out_and_a_linked_ignore_file_are_refused() {
         let held = |files: &[(&str, tar::EntryType, &[u8], Option<&str>)]| {
             let mut held = tar::Builder::new(Vec::new());
             for (path, kind, body, link) in files {
@@ -1008,13 +1044,15 @@ mod tests {
             ("ctx/b", Link, b"", Some("ctx/a")),
             ("ctx/.dockerignore", Regular, b"a\n", None),
         ]);
-        let entries = read_archive(&bytes, |i, p| i.keeps(p)).unwrap();
-        let paths: Vec<&str> = entries.iter().map(|e| e.path.as_str()).collect();
-        assert_eq!(paths, [".dockerignore", "b"]);
-        assert_eq!(entries[1].kind, Kind::File(b"same".to_vec()));
+        // The bytes of what is left out are never kept, so a link to it is named, not dropped.
+        let error = read_archive(bytes.as_slice(), &Ignore::parse("a\n")).unwrap_err();
+        assert!(
+            error.to_string().contains("b is a hard link to a"),
+            "{error}"
+        );
 
         let linked = held(&[("ctx/.dockerignore", Symlink, b"", Some("/etc/passwd"))]);
-        let error = read_archive(&linked, |i, p| i.keeps(p)).unwrap_err();
+        let error = read_archive(linked.as_slice(), &Ignore::parse("")).unwrap_err();
         assert!(error.to_string().contains("is a symbolic link"), "{error}");
     }
 
@@ -1065,6 +1103,74 @@ mod tests {
         std::fs::write(dir.join(std::ffi::OsStr::from_bytes(b"bad\xff")), "x").unwrap();
         let error = read_folder(&dir, &Ignore::default()).unwrap_err();
         assert!(error.to_string().contains("no UTF-8"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_clones_context_comes_as_it_streams_without_what_its_ignore_file_leaves_out() {
+        //! Verifies: SEC-url-sources-read-within-clone
+        let one_file = |name: &str, text: &[u8]| {
+            let mut held = tar::Builder::new(Vec::new());
+            let mut header = tar::Header::new_gnu();
+            header.set_mode(0o644);
+            header.set_size(text.len() as u64);
+            held.append_data(&mut header, name, text).unwrap();
+            held.into_inner().unwrap()
+        };
+        let context = archive(&[
+            Entry {
+                path: "Dockerfile".into(),
+                mode: 0o644,
+                kind: Kind::File(b"FROM debian\n".to_vec()),
+            },
+            Entry {
+                path: "big".into(),
+                mode: 0o644,
+                kind: Kind::File(vec![0; 1 << 20]),
+            },
+        ])
+        .unwrap();
+        // The engine names the folder first.
+        let mut held = tar::Builder::new(Vec::new());
+        for item in tar::Archive::new(context.as_slice()).entries().unwrap() {
+            let mut item = item.unwrap();
+            let mut header = item.header().clone();
+            let path = format!("ctx/{}", item.path().unwrap().display());
+            held.append_data(&mut header, path, &mut item).unwrap();
+        }
+        let backend = FakeBackend::default();
+        let files = [
+            ("/target/alpha/ctx".to_string(), held.into_inner().unwrap()),
+            (
+                "/target/alpha/ctx/.dockerignore".to_string(),
+                one_file(".dockerignore", b"big\n"),
+            ),
+        ];
+        backend.files.lock().unwrap().extend(files);
+        let definition = Definition {
+            build: Some(Build {
+                dockerfile: "dc-projects/alpha/ctx/Dockerfile".into(),
+                context: "dc-projects/alpha/ctx".into(),
+                ..Default::default()
+            }),
+            ..plan(&source("stream", &[("devcontainer.json", BUILD)]), &no_env)
+                .unwrap()
+                .definition
+        };
+        let alpha = Bounds::Clone("alpha".into());
+        image(&backend, &definition, &alpha, &|_| {}).await.unwrap();
+        let sent = backend.builds.lock().unwrap()[0].0.clone();
+        assert_eq!(read_archive_flat(&sent), ["Dockerfile"]);
+
+        // A .dockerignore that is a link is refused before the context is read.
+        let linked = FakeBackend::default();
+        linked.links.lock().unwrap().insert(
+            "/target/alpha/ctx/.dockerignore".into(),
+            "/target/other/.dockerignore".into(),
+        );
+        let error = image(&linked, &definition, &alpha, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("is a symbolic link"), "{error}");
     }
 
     #[test]

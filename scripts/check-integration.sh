@@ -20,9 +20,11 @@
 # keeps its base's config, and whose remote user writes into the folder as the host user; and a
 # Brood Server that a detached exec starts and that outlives brood
 # (API-server-relay-and-stop-byte §1); and a terminal and a process Session that outlive their
-# client (API-sessions-resume-where-stopped). Its output shows the checklist's lines. The
-# workflow podman.yml runs it on rootful and on rootless Podman, which DOCKER_HOST names
-# (ARC-host-ids-under-every-engine §8); it needs no server of another protocol version.
+# client (API-sessions-resume-where-stopped); and an image built from a Dockerfile, from a folder
+# and from a clone in the volume (ARC-images-built-from-dockerfile,
+# SEC-url-sources-read-within-clone). Its output shows the checklist's lines. The workflows
+# podman.yml and kiri.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST
+# names (ARC-host-ids-under-every-engine §8); it needs no server of another protocol version.
 #
 # The Dev Container has no engine (OPS-devcontainer-rust-without-engine §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
@@ -74,9 +76,11 @@ if ((idle)); then
   exit 0
 fi
 if ((checklist)); then
-  cargo test -p brood-cli --test workspaces --test exec_tunnel --locked --no-fail-fast -- \
-    --ignored --exact \
+  cargo test -p brood-cli --test workspaces --test exec_tunnel --test git_sources --locked \
+    --no-fail-fast -- --ignored --exact \
     a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_user \
+    a_dockerfile_is_built_once_and_its_workspace_runs_from_it \
+    a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context \
     the_server_outlives_brood_and_two_pings_reach_the_same_process \
     a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it \
     brood_exec_detaches_on_sigterm_and_brood_attach_collects_the_output_and_exit --nocapture \

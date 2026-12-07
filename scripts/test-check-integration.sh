@@ -59,7 +59,7 @@ while IFS= read -r line; do
   fake "$bin/docker" "$engine"
   # shellcheck disable=SC2016 # $* is the fake script's own arguments.
   if ((idle)); then want_args='*"--test idle_tunnel"*"--ignored"*'
-  elif ((checklist)); then want_args='*"--test workspaces"*"--no-fail-fast"*"--ignored --exact a_derived_image_"*'
+  elif ((checklist)); then want_args='*"--test workspaces"*"--test git_sources"*"--no-fail-fast"*"--ignored --exact a_derived_image_"*"a_clone_in_the_volume_builds_"*'
   else want_args='*"--no-fail-fast -- --ignored --skip idle_tunnel"*'; fi
   printf '#!/usr/bin/env bash\n[[ "$*" == %s ]] || exit 9\nexit %s\n' "$want_args" "$tests" > "$bin/cargo"
   chmod +x "$bin/cargo"
