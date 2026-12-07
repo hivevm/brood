@@ -1,6 +1,6 @@
 # OPS-serve-exports-telemetry-over-otlp: brood serve sends its own and its Workspaces' metrics, logs, and traces to a collector over OTLP/HTTP, and never fails for it
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, `crates/brood-core/`, the command `brood serve`
