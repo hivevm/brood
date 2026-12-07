@@ -1,0 +1,119 @@
+# API-vscode-tasks-and-launch-run: Brood runs a Workspace's VS Code tasks and launch configurations without a debugger, from a subset it reads
+
+- **Status:** 🟡 proposed
+- **Date:** 2026-12-07
+- **Deciders:** Brood maintainers
+- **Applies to:** `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood task` and `brood launch`, the web UI
+
+## Context
+
+The maintainer's projects keep how they build and start in `.vscode/tasks.json` and
+`.vscode/launch.json`. In VS Code a launch configuration first runs its `preLaunchTask`, such as a
+Vite server in the background. It then starts the program, and opens the host's browser once the
+output names its address (`serverReadyAction`). Outside VS Code a user types each command again.
+
+Most of the projects' launch configurations debug a Rust program built by `cargo`, through the
+CodeLLDB extension's `cargo` key. Others run a command in a terminal (`node-terminal`), or open a
+URL in Chrome. Debugging needs an extension's debug adapter and an editor to show its breakpoints.
+Running the same program needs neither.
+
+A background task tells VS Code it is ready by its problem matcher's `background.endsPattern`.
+VS Code reuses a background task that runs already.
+
+A process Session outlives its client
+([API-sessions-outlive-their-client](API-sessions-outlive-their-client.md)), and the host's
+browser opens through [API-host-browser-opened-for-ports §1](API-host-browser-opened-for-ports.md).
+
+On 2026-12-07 the maintainer asked to run both files in a Workspace, without a debugger, from the
+command line and the web UI.
+
+## Decision
+
+We will run a Workspace's VS Code tasks and launch configurations without a debugger, from the
+subset described here, each as a process Session.
+
+1. **Reading.** Brood reads `.vscode/tasks.json` and `.vscode/launch.json` of the Workspace's
+   folder through its Brood Server, with comments and trailing commas allowed. A file that is
+   missing holds nothing. A key outside this subset is ignored, and a value of a key in it that
+   Brood cannot use is refused by name.
+2. **Tasks.** A task of type `shell` runs its `command` and quoted `args` in the login shell, and
+   one of type `process` runs its `command` with its `args`. Each reads `options.cwd` and
+   `options.env`. `dependsOn` runs first, at once unless `dependsOrder` is `sequence`. A task of
+   type `cargo` runs `cargo <command> <args>`, and one of type `npm` runs `npm run <script>`.
+   Without a `label`, such a task is named `cargo: <command>` or `npm: <script>`. A label of that
+   form that no task names runs as such a task.
+3. **Background.** A task with `isBackground` is ready once a line matches its problem matcher's
+   `background.endsPattern`, or at its first line where it has none. A task whose command runs
+   already as a Session of the Workspace is reused, and counts as ready.
+4. **Launch.** A configuration first runs its `preLaunchTask`. Then:
+   - `lldb` with `cargo` runs `cargo` with its `args` and JSON messages, and runs the executable
+     the build reports, filtered by `cargo.filter`. With `program`, it runs that program.
+   - `node-terminal` runs its `command`.
+   - `chrome` and `msedge` open their `url` on the host.
+   - Any other type runs its `preLaunchTask` alone, and names the type as not run.
+
+   `args`, `cwd`, and `env` apply where the type has them. A `compounds` entry launches each of
+   its configurations.
+5. **Server ready.** Where `serverReadyAction.action` is `openExternally` or `debugWithChrome`,
+   the first line that matches its `pattern` opens its `uriFormat`, or `http://localhost:%s`, on
+   the host. `%s` takes the pattern's first group. `startDebugging` is named as not run.
+6. **Variables.** Brood substitutes these variables:
+   - `${workspaceFolder}` and `${workspaceFolderBasename}`;
+   - `${env:NAME}`, from the Workspace's environment;
+   - `${input:id}`, from `inputs` of type `promptString` or `pickString`, asked of the user;
+   - `${pathSeparator}`.
+
+   Any other variable is refused by name before anything runs.
+7. **Commands and UI.** `brood task [<label>]` and `brood launch [<name>]` list what there is
+   without an argument. With one, they run it attached, as `brood exec` does. A background task
+   that is needed first runs detached. The web UI lists both in a tab `Run`, and runs one as a
+   process Session it shows.
+
+**Out of scope:**
+
+- debugging: breakpoints, attach, and the debug adapters of extensions;
+- problem matchers beyond `background.endsPattern`;
+- `.code-workspace` files, and the tasks and launch keys of `settings.json`;
+- other task types of extensions than `cargo` and `npm`.
+
+## Latitude
+
+The quoting of a `shell` task's `args` follows VS Code's for `bash` where Brood cannot tell the
+shell.
+
+## Alternatives considered
+
+- **Run VS Code's own task runner** — it lives in the editor, which Brood does not start.
+- **Forward a debug port to a VS Code on the host** — a debugger on the host needs the sources at
+  the same paths, and the maintainer chose against it.
+- **Translate every task type of every extension** — each needs its extension's rules; `cargo`
+  and `npm` cover the projects.
+
+## Sources / Prior art
+
+These are the documents as known; the links were not opened again for this record.
+
+- VS Code, *Tasks* and *Variables reference* — <https://code.visualstudio.com/docs/editor/tasks>,
+  <https://code.visualstudio.com/docs/editor/variables-reference>.
+- VS Code, *Debugging*, `serverReadyAction` —
+  <https://code.visualstudio.com/docs/editor/debugging>.
+- CodeLLDB, *Cargo support* — <https://github.com/vadimcn/codelldb/blob/master/MANUAL.md>.
+
+## Consequences
+
+- Positive: a project starts in Brood as its maintainer starts it in VS Code.
+- Positive: a dev server started first runs on as a Session, and its port is forwarded.
+- Negative / trade-offs: a regular expression that Rust's `regex` crate does not read, such as
+  one with a lookahead, is refused by name. The task then counts as ready at its first line.
+- Negative / trade-offs: a configuration of Java, or of another debugger, runs its task alone.
+
+## Enforcement
+
+Unit tests of `brood-devcontainer` read each part of the subset, substitute the variables, and
+refuse an unknown one. Tests of `brood-api` use a Brood Server of the test's own. They run a task
+with its dependencies and a background task. They launch a `node-terminal` and a `cargo`
+configuration, and open the URL of `serverReadyAction`. Each cites this ADR with a `Verifies:`
+marker.
+
+**Not mechanically decidable:** the tab `Run` of clause 7, checked by the review of each change
+to the web UI.
