@@ -200,8 +200,10 @@ request gets an error. The server then sends text messages:
 | `{"phase":"cloning","detail":"<url>"}` | Cloning the URL, or finding the clone made before. |
 | `{"phase":"reading-definition","detail":null}` | Reading the Definition of a clone in the volume. |
 | `{"phase":"pulling","detail":"<image>"}` | Pulling the image; quick where the engine holds it already. |
+| `{"phase":"building","detail":"<dockerfile>"}` | Building the image from the Dockerfile, which the engine lacked under the tag of its inputs. |
 | `{"phase":"fetching-feature","detail":"<reference>"}` | Resolving a Feature's digest, and fetching it where Brood lacks it. |
 | `{"phase":"installing-feature","detail":"<repository>@<digest>, …"}` | Installing the Features, in their order, into the derived image, which the engine lacked. |
+| `{"phase":"host-network","detail":"<sentence>"}` | The Workspace shares the host's network, by `--network host` in `runArgs`. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"starting","detail":null}` | Starting the container. |
@@ -209,7 +211,7 @@ request gets an error. The server then sends text messages:
 | `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |
 | `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked. |
 | `{"phase":"running-command","detail":"<property> [<entry>]"}` | Running a lifecycle command; `initializeCommand` on the host, before `creating` or `starting`. |
-| `{"phase":"output","detail":"<text>"}` | Output of the lifecycle command running, as it comes. |
+| `{"phase":"output","detail":"<text>"}` | Output of the build or of the lifecycle command running, as it comes. |
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 
