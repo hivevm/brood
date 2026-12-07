@@ -278,8 +278,9 @@ The files and processes services ride the same tunnel (G-7):
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
    leaves out, and builds it with the classic builder and the arguments and target. The image is
    `brood-build:<hash>` of the Dockerfile, the context, the arguments, and the target, built only
-   where the engine lacks that tag. A clone in the volume sends its context through a helper
-   container, refusing a symbolic link on the way; a Definition from a Git URL reads nothing
+   where the engine lacks that tag. A clone in the volume reads its `.dockerignore` first, then
+   its context through a helper container, as the engine streams it, keeping nothing of what is
+   left out, and refusing a symbolic link on the way; a Definition from a Git URL reads nothing
    outside its clone
    ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)). Then it installs
    the Definition's Features into a derived image through the module `features`

@@ -222,33 +222,72 @@ pub(crate) async fn download_from_clone<B: Backend>(
 ) -> Result<Option<Vec<u8>>, CoreError> {
     let container = park(backend, volume_mount()).await?;
     let held = async {
-        let mut path = format!("{MOUNTED_AT}/{name}");
-        let parts: Vec<&str> = relative
-            .split('/')
-            .filter(|p| !p.is_empty() && *p != ".")
-            .collect();
-        if parts.contains(&"..") {
-            return Err(CoreError::Workspace(format!(
-                "{VOLUME}/{name}/{relative} leaves the clone"
-            )));
-        }
-        for part in std::iter::once("").chain(parts) {
-            if !part.is_empty() {
-                path = format!("{path}/{part}");
-            }
-            if backend.link_target(&container, &path).await?.is_some() {
-                let shown = path.replacen(MOUNTED_AT, VOLUME, 1);
-                return Err(CoreError::Workspace(format!(
-                    "{shown} is a symbolic link; brood follows none in a clone of a Git URL"
-                )));
-            }
-        }
-        // Nothing else writes to the clone while `brood up` runs, so the path stays as checked.
+        let path = checked(backend, &container, name, relative).await?;
         backend.download(&container, &path).await
     }
     .await;
     let _ = backend.remove(&container).await;
     held
+}
+
+/// `read` of the archive of the file or folder at `relative` in the clone `name`, as the engine
+/// sends it; `None` where nothing lies there. The path is checked as `download_from_clone`
+/// checks it (SEC-url-sources-read-within-clone §3).
+pub(crate) async fn stream_from_clone<B, T, F, R>(
+    backend: &B,
+    name: &str,
+    relative: &str,
+    read: F,
+) -> Result<Option<T>, CoreError>
+where
+    B: Backend,
+    F: FnOnce(crate::Archive) -> R,
+    R: std::future::Future<Output = Result<T, CoreError>>,
+{
+    let container = park(backend, volume_mount()).await?;
+    let held = async {
+        let path = checked(backend, &container, name, relative).await?;
+        match backend.download_stream(&container, &path).await? {
+            Some(archive) => read(archive).await.map(Some),
+            None => Ok(None),
+        }
+    }
+    .await;
+    let _ = backend.remove(&container).await;
+    held
+}
+
+/// The path in `container`, where the volume is mounted, of `relative` in the clone `name`,
+/// refused where it climbs out of the clone or a symbolic link lies on the way.
+async fn checked<B: Backend>(
+    backend: &B,
+    container: &str,
+    name: &str,
+    relative: &str,
+) -> Result<String, CoreError> {
+    let mut path = format!("{MOUNTED_AT}/{name}");
+    let parts: Vec<&str> = relative
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
+    if parts.contains(&"..") {
+        return Err(CoreError::Workspace(format!(
+            "{VOLUME}/{name}/{relative} leaves the clone"
+        )));
+    }
+    for part in std::iter::once("").chain(parts) {
+        if !part.is_empty() {
+            path = format!("{path}/{part}");
+        }
+        if backend.link_target(container, &path).await?.is_some() {
+            let shown = path.replacen(MOUNTED_AT, VOLUME, 1);
+            return Err(CoreError::Workspace(format!(
+                "{shown} is a symbolic link; brood follows none in a clone of a Git URL"
+            )));
+        }
+    }
+    // Nothing else writes to the clone while `brood up` runs, so the path stays as checked.
+    Ok(path)
 }
 
 fn volume_mount() -> Mount {

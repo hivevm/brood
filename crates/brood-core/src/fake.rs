@@ -211,6 +211,15 @@ impl Backend for FakeBackend {
         Ok(self.links.lock().unwrap().get(path).cloned())
     }
 
+    async fn download_stream(
+        &self,
+        container: &str,
+        path: &str,
+    ) -> Result<Option<crate::Archive>, CoreError> {
+        let held = self.download(container, path).await?;
+        Ok(held.map(|bytes| Box::pin(std::io::Cursor::new(bytes)) as crate::Archive))
+    }
+
     async fn download(&self, _container: &str, path: &str) -> Result<Option<Vec<u8>>, CoreError> {
         self.downloads.lock().unwrap().push(path.to_string());
         Ok(self.files.lock().unwrap().get(path).cloned())
