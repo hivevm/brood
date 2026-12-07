@@ -239,8 +239,19 @@ impl Served {
         Self::start_with(fake, &stub().display().to_string()).await
     }
 
+    /// `start`, with no daemon: no source gives forwards.
+    async fn start_without_daemon(fake: Fake) -> Self {
+        Self::start_from(fake, &stub().display().to_string(), false).await
+    }
+
     /// `start`, with `claude` as the program of Claude Code.
     async fn start_with(fake: Fake, claude: &str) -> Self {
+        Self::start_from(fake, claude, true).await
+    }
+
+    /// `start_with`; where `daemon` asks for it, the forwards come from a `Holder` over the fake,
+    /// as the daemon holds them, and `serve` shows them.
+    async fn start_from(fake: Fake, claude: &str, daemon: bool) -> Self {
         // `open_tunnel` reads a server binary before it execs; the fake's exec ignores it.
         let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
@@ -252,12 +263,22 @@ impl Served {
         let listener = brood_api::bind(0).await.unwrap();
         let address = listener.local_addr().unwrap();
         let token = brood_api::new_token().unwrap();
-        let mut settings = brood_api::Settings::new(dir, token.clone());
+        let mut settings = brood_api::Settings::new(dir.clone(), token.clone());
         // A home of the test's own, where the shared logins' folders are made.
         let home = scratch().join("home").display().to_string();
         settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
         settings.claude = claude.to_string();
-        tokio::spawn(brood_api::serve(listener, fake, settings));
+        let source: brood_api::ForwardSource = if daemon {
+            let holder = brood_api::Holder::new(fake.clone(), dir.clone());
+            tokio::spawn(std::sync::Arc::clone(&holder).hold());
+            Box::new(move || {
+                let forwards = holder.forwards_now();
+                Box::pin(async move { Some(forwards) })
+            })
+        } else {
+            Box::new(|| Box::pin(async { None }))
+        };
+        tokio::spawn(brood_api::serve(listener, fake, settings, source));
         Self { address, token }
     }
 
@@ -1447,4 +1468,20 @@ async fn a_session_ends_through_the_api_by_its_id() {
         .await;
     assert_eq!(status, 400);
     assert!(String::from_utf8_lossy(&body).contains("NOPE"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
+    //! Verifies: API-forwards-held-by-daemon G-21
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    let port = free_port();
+    *fake.ports.lock().unwrap() = vec![port];
+    let served = Served::start_without_daemon(fake.clone()).await;
+    // Several rounds of finding Workspaces pass: no forward is shown, and the port stays free.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(forwards_of(&served).await, serde_json::json!([]));
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", port)).is_ok(),
+        "serve held the port itself"
+    );
 }

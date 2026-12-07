@@ -323,8 +323,8 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    answer. A daemon of another version is stopped first. `brood forward` then prints the
    daemon's forwards of its Workspace as they come and go, until the Workspace stopped.
 5. `brood serve` starts the daemon too, and shows its forwards, asked once a second, and none
-   while no daemon answers, as after `brood daemon stop`. Only where the daemon does not start
-   does `brood serve` hold the forwards itself.
+   while no daemon answers, as after `brood daemon stop`. The daemon alone holds forwards: where
+   it does not start, `brood serve` and `brood forward` hold none, and say so.
 6. The daemon answers each client on a task of its own.
 
 `brood serve`:
@@ -349,9 +349,7 @@ under a rootless engine, whose root is the host's user. The clone then starts as
    endpoints for Claude Code and the files open a session per request and call
    `run_in_login_shell`, `list_dir`, and `read_file`.
 6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
-   its error, as the daemon reports them. Only where the daemon does not start does a task for
-   each running Workspace hold the forwards through the holder of `brood-client`, as `brood
-   forward` does below; a tunnel that fails to open is tried again.
+   its error, as the daemon reports them. The API holds no forward itself.
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,
@@ -362,8 +360,7 @@ current Workspace where it names this one. The API's `DELETE` does the same with
 `brood forward [<name>]`
 ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) starts the daemon and
 prints its forwards of the Workspace, as above. Steps 2 to 6 are the holder's, which the daemon
-runs for each running Workspace; `brood forward` runs them itself only where the daemon does not
-start:
+alone runs, for each running Workspace; a tunnel that fails to open is tried again:
 
 1. `brood-core` takes the argument as a Workspace's name first, otherwise as a container; without an
    argument, it takes the current Workspace's container, as the other commands do. It reads

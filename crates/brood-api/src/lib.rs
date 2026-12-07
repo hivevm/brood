@@ -144,26 +144,16 @@ pub fn url(listener: &TcpListener, token: &str) -> std::io::Result<String> {
     Ok(format!("http://{}/?token={token}", listener.local_addr()?))
 }
 
-/// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
-/// through `backend` and placing the Brood Server from `server_dir`.
-pub async fn serve<B: Backend + 'static>(
-    listener: TcpListener,
-    backend: B,
-    settings: Settings,
-) -> std::io::Result<()> {
-    let app = router_holding_forwards(&listener, backend, settings)?;
-    axum::serve(listener, app).await
-}
-
-/// Where `serve` shows the forwards of a holder of its own from, such as `brood daemon`: each call
-/// returns them, or `None` once that holder is gone.
+/// Where `serve` shows the forwards from, the `brood daemon`'s: each call returns them, or `None`
+/// where no daemon answers.
 pub type ForwardSource =
     Box<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Option<Forwards>> + Send>> + Send + Sync>;
 
-/// `serve`, showing the forwards `source` gives, asked once a second, and none while it gives
-/// none. It holds none itself, so that a daemon that starts again finds its ports free
-/// (API-forwards-held-by-daemon §11).
-pub async fn serve_showing<B: Backend + 'static>(
+/// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
+/// through `backend` and placing the Brood Server from `server_dir`. It shows the forwards
+/// `source` gives, asked once a second, and none while it gives none. It holds no forward itself:
+/// the daemon alone does (API-forwards-held-by-daemon §9, §11).
+pub async fn serve<B: Backend + 'static>(
     listener: TcpListener,
     backend: B,
     settings: Settings,
@@ -177,18 +167,6 @@ pub async fn serve_showing<B: Backend + 'static>(
         }
     });
     axum::serve(listener, app).await
-}
-
-/// `router`, with the forwards of each running Workspace held while the runtime runs
-/// (API-forwards-held-by-daemon §11).
-pub fn router_holding_forwards<B: Backend + 'static>(
-    listener: &TcpListener,
-    backend: B,
-    settings: Settings,
-) -> std::io::Result<Router> {
-    let (app, shared) = router_with(listener, backend, settings)?;
-    tokio::spawn(hold_forwards(shared));
-    Ok(app)
 }
 
 /// The routes of the API and the web UI, behind the check of token and origin.
@@ -418,8 +396,8 @@ async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>
         .collect())
 }
 
-/// What holds the forwards of the running Workspaces: `brood serve`, or `brood daemon`
-/// (API-forwards-held-by-daemon §11).
+/// What holds the forwards of the running Workspaces: the `brood daemon` alone
+/// (API-forwards-held-by-daemon §9).
 trait Holds: Send + Sync + 'static {
     type Engine: Backend;
     fn backend(&self) -> &Self::Engine;
@@ -431,22 +409,6 @@ trait Holds: Send + Sync + 'static {
 
 /// The forwards of each Workspace, by its name.
 pub type Forwards = std::collections::HashMap<String, Vec<ForwardView>>;
-
-impl<B: Backend + 'static> Holds for Shared<B> {
-    type Engine = B;
-    fn backend(&self) -> &B {
-        &self.backend
-    }
-    fn server_dir(&self) -> &std::path::Path {
-        &self.server_dir
-    }
-    fn forwards(&self) -> &std::sync::Mutex<Forwards> {
-        &self.forwards
-    }
-    fn who(&self) -> &'static str {
-        "brood serve"
-    }
-}
 
 /// The forwards of every running Workspace, held by `brood daemon`
 /// (API-forwards-held-by-daemon §9).
