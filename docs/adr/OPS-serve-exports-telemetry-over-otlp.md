@@ -52,7 +52,7 @@ collector over OTLP/HTTP. What does not arrive is dropped without an error.
 3. **No error.** The export runs beside the API, in threads of the SDK. A collector out of reach,
    a refusal, or a timeout drops what was not sent. Nothing is printed, and no request of the API
    waits for it. Each queue is bounded. At its end, `brood serve` waits at most 2 seconds for the
-   last export.
+   last export, on a thread it does not wait for beyond that.
 4. **Metrics.** At each interval of the export, the engine's count of each running Workspace is
    sent:
    - `container.cpu.usage`, in CPUs;
@@ -60,19 +60,23 @@ collector over OTLP/HTTP. What does not arrive is dropped without an error.
    - `brood.container.pids`;
    - `container.network.io` and `container.disk.io`, by direction.
 
-   Each carries `container.id` and `brood.workspace.name`. `brood serve` and the
-   brood daemon send `process.memory.usage` and `process.cpu.time`, with `process.pid` and
+   Each carries `container.id` and `brood.workspace.name`. `brood serve` and the brood daemon
+   send `process.memory.usage` and `process.cpu.time`, with `process.pid` and
    `brood.process`.
 5. **Logs.** Three sources send logs:
-   - The engine's log stream of each running Workspace, from the later of its start and that of
-     `brood serve`. Each line is a record with `log.iostream`.
-   - The output of each process Session that starts while `brood serve` runs, read as a watcher
-     reads it. Each line is a record with `brood.session.id`, and its exit is a record of its own.
-     The output of a terminal Session is never sent.
+   - The engine's log stream of each running Workspace, from the start of `brood serve`. A
+     stream that ends while the container runs on, or starts again, resumes where it ended.
+     Each line is a record with `log.iostream`.
+   - The output of each process Session that `brood serve` finds running, looking every 2
+     seconds, read as a watcher reads it. A Session that started before `brood serve`, or ended
+     before it was found, is not sent. Claude Code with a prompt through the API is sent from
+     its start, where the API reads it. Each line is a record with `brood.session.id`, and its
+     exit is a record of its own. The output of a terminal Session is never sent.
    - The messages `brood serve` prints itself.
 6. **Traces.** Each request of the API is a span, with its method, its route, and its status.
-   Each start of a Workspace through the API is a span, with each phase as an event. No trace
-   context is passed into a Workspace.
+   Each start of a Workspace through the API is a span, with each phase as an event named by its
+   key alone. Its source carries no user or password of a URL. No trace context is passed into a
+   Workspace.
 7. **The Workspaces.** No `OTEL_*` variable is passed into a Workspace. Software in it that sends
    telemetry of its own is set up by its Definition.
 
@@ -123,17 +127,24 @@ not opened again for this record.
 - Positive: a collector down or missing costs nothing but the data of that time.
 - Negative / trade-offs: the output of a process Session reaches the collector, with any secret it
   prints.
-- Negative / trade-offs: `brood serve` holds a tunnel to each running Workspace while it exports,
-  and a watcher for each process Session. It reads each container's log stream as well.
+- Negative / trade-offs: `brood serve` holds a tunnel to each running Workspace while it exports.
+  It places and starts the Brood Server where none runs, and opens a failed tunnel again after a
+  wait that doubles up to a minute. Each process Session it reads lists one watcher more. It
+  reads each container's log stream as well.
+- Negative / trade-offs: a process Session shorter than about 2 seconds is not sent, unless the
+  API ran it. Sending each would need the Brood Server to announce new Sessions, a call of its
+  own in the protocol.
 - Negative / trade-offs: about 20 crates join the build, among them `reqwest` without TLS.
 - Negative / trade-offs: a `brood serve` that restarts misses what was printed while it was down.
-- Follow-ups: `https` and gRPC, where a collector asks for them.
+- Follow-ups: `https` and gRPC, where a collector asks for them; an announcement of new Sessions
+  by the Brood Server, where short ones are to be sent.
 
 ## Enforcement
 
 Unit tests of `brood-api` read the collector from the flag and from the variables, and refuse a URL
-of another scheme. A test of the API starts `brood serve` with the fake Backend against a
-collector of the test's own. That collector receives a span of a request and the metrics of a
-running Workspace. It receives a line of its container's log and a line of a process Session. A
-test with a collector out of reach finds every request of the API answered. Each cites this ADR
-with a `Verifies:` marker.
+of another scheme. They take a protocol variable only where the variables name the collector, and
+drop the user and password of a source. A test of the API starts `brood serve` with the fake Backend
+against a collector of the test's own. That collector receives a span of a request and the metrics
+of a running Workspace. It receives a line of its container's log, a line of a process Session
+another client started, and none with the token. A test with a collector out of reach finds every
+request of the API answered. Each cites this ADR with a `Verifies:` marker.
