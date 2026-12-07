@@ -184,15 +184,21 @@ container of a pinned git image clones, so the host needs no git. Private reposi
 and removing a clone are not supported yet
 ([ARC-git-urls-cloned-by-helper](docs/adr/ARC-git-urls-cloned-by-helper.md)).
 
-Every Workspace shares the host's logins of Claude Code and `gh`: one login serves them all.
-`brood up` mounts the host's `~/.claude` and `~/.config/gh` into the container, at the place the
-definition's `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR` name, or at `/brood/claude` and `/brood/gh`
-with those variables set. A definition that mounts one of them itself, as a NUC project does with
-`~/.claude`, keeps its mount. `brood up` creates a missing host folder, and refuses a definition
-that would hide a login, such as one setting `CLAUDE_CONFIG_DIR` in `remoteEnv`. Every agent in
-every Workspace can read these credentials
-([SEC-claude-config-shared-by-default](docs/adr/SEC-claude-config-shared-by-default.md)). A
-Workspace created before gets the mounts once its container is removed and brought up again.
+The Workspace of a local folder shares the host's logins of Claude Code and `gh`: one login
+serves them all. `brood up` mounts the host's `~/.claude` and `~/.config/gh` into the container,
+at the place the definition's `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR` name, or at
+`/brood/claude` and `/brood/gh` with those variables set. A definition that mounts one of them
+itself, as a NUC project does with `~/.claude`, keeps its mount. `brood up` creates a missing host
+folder, and refuses a definition that would hide a login, such as one setting
+`CLAUDE_CONFIG_DIR` in `remoteEnv`. Every agent in such a Workspace can read these credentials.
+
+A Git URL's new Workspace gets none of them, unless `brood up --share-logins` asks for them; read
+its definition first. Without the option, `brood up` refuses a definition of a Git URL that mounts
+a login folder itself, or a folder that holds one, such as the home folder. A login made in such a
+Workspace stays in its container
+([SEC-logins-shared-with-local-sources](docs/adr/SEC-logins-shared-with-local-sources.md)). A
+Workspace keeps the mounts it was created with until its container is removed and brought up
+again.
 
 Given no container, `brood ping`, `brood restart-server`, `brood shell`, `brood exec`, and
 `brood claude` act on the current Workspace.

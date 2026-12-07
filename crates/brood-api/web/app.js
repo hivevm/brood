@@ -88,6 +88,7 @@ const phaseNames = {
   "installing-feature": "Installing the Features",
   "not-applied": "Not applied",
   "host-network": "On the host's network",
+  "logins-withheld": "Without the host's logins",
   "running-command": "Running",
   creating: "Creating the container",
   starting: "Starting the container",

@@ -47,6 +47,10 @@ enum Command {
         /// Run the initializeCommand of a Git URL's definition on this host; read it first.
         #[arg(long)]
         allow_host_command: bool,
+        /// Share the host's logins of Claude Code and gh with a Git URL's Workspace, as a local
+        /// folder's gets them; read its definition first.
+        #[arg(long)]
+        share_logins: bool,
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
@@ -178,7 +182,14 @@ async fn main() -> ExitCode {
             into,
             no_claude,
             allow_host_command,
-        } => up(&source, into.as_deref(), !no_claude, allow_host_command).await,
+            share_logins,
+        } => {
+            let request = workspace::Request {
+                allow_host_command,
+                share_logins,
+            };
+            up(&source, into.as_deref(), !no_claude, request).await
+        }
         Command::Ls => ls().await,
         Command::Serve { port } => serve(port).await,
         Command::Use { name } => use_workspace(&name).await,
@@ -261,7 +272,7 @@ async fn up(
     source: &str,
     into: Option<&std::path::Path>,
     with_claude: bool,
-    allow_host_command: bool,
+    request: workspace::Request,
 ) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     // The checks that need no engine come first, so that a refused definition starts nothing.
@@ -283,16 +294,7 @@ async fn up(
         Some(plan) => workspace::up_with(&backend, plan, &progress).await?,
         None => {
             let host_user = brood_core::git::host_user();
-            workspace::start(
-                &backend,
-                source,
-                into,
-                &host_user,
-                &env,
-                allow_host_command,
-                &progress,
-            )
-            .await?
+            workspace::start(&backend, source, into, &host_user, &env, request, &progress).await?
         }
     };
     let notice = |key: &'static str| eprintln!("brood: {key}");
