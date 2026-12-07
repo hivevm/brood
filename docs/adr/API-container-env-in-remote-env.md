@@ -1,6 +1,6 @@
 # API-container-env-in-remote-env: Brood resolves `${containerEnv:...}` in `remoteEnv` from the container's own environment when its server starts
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that starts a process in a Workspace
