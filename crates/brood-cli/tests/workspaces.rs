@@ -384,6 +384,42 @@ fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
 
 #[test]
 #[ignore = "needs a container engine"]
+fn a_build_takes_its_arguments_its_target_and_its_dockerignore() {
+    let scratch = Scratch::new("build-args");
+    let name = format!("brood-it-buildargs-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{ "build": { "dockerfile": "Dockerfile", "target": "wanted",
+                        "args": { "GREETING": "hello-from-args" } } }"#,
+    );
+    let dir = folder.join(".devcontainer");
+    std::fs::write(
+        dir.join("Dockerfile"),
+        "FROM debian:bookworm-slim AS base\nARG GREETING\nRUN echo \"$GREETING\" > /greeting\n\
+         COPY . /ctx\nFROM base AS wanted\nRUN echo wanted > /stage\n\
+         FROM base AS other\nRUN echo other > /stage\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join(".dockerignore"), "secret.txt\n").unwrap();
+    std::fs::write(dir.join("secret.txt"), "not for the engine\n").unwrap();
+
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up with build arguments failed: {stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch
+        .shell("echo \"[$(cat /greeting)] [$(cat /stage)] [$(ls /ctx | tr '\\n' ' ')]\"; exit\n");
+    assert!(shown.contains("[hello-from-args]"), "{shown}");
+    assert!(shown.contains("[wanted]"), "{shown}");
+    assert!(
+        shown.contains("Dockerfile") && !shown.contains("secret.txt"),
+        "{shown}"
+    );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
 fn the_run_args_reach_the_container() {
     let scratch = Scratch::new("run-args");
     let name = format!("brood-it-runargs-{}", std::process::id());

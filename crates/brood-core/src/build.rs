@@ -9,7 +9,9 @@ use brood_devcontainer::{Build, Definition};
 use sha2::{Digest, Sha256};
 
 use crate::workspace::{Phase, Progress};
-use crate::{Backend, CoreError, git};
+
+mod ignore;
+use crate::{Backend, BuildRequest, CoreError, git};
 
 /// The repository of the images Brood builds (§4).
 pub const REPOSITORY: &str = "brood-build";
@@ -144,12 +146,12 @@ pub fn archive(entries: &[Entry]) -> Result<Vec<u8>, CoreError> {
     tar.into_inner().map_err(CoreError::Io)
 }
 
-/// The tag of the image built from the Dockerfile at `dockerfile` in `entries`: the SHA-256 over
-/// the Dockerfile's path and the entries' paths, modes, and contents, in order (§4).
-pub fn tag(dockerfile: &str, entries: &[Entry]) -> String {
+/// The tag of the image `request` builds from `entries`: the SHA-256 over the Dockerfile's path,
+/// the entries' paths, modes, and contents in order, the arguments, and the target (§4).
+pub fn tag(request: &BuildRequest, entries: &[Entry]) -> String {
     let mut hash = Sha256::new();
     hash.update(b"dockerfile\0");
-    hash.update(dockerfile.as_bytes());
+    hash.update(request.dockerfile.as_bytes());
     for entry in entries {
         hash.update(b"\0entry\0");
         hash.update(entry.path.as_bytes());
@@ -166,8 +168,33 @@ pub fn tag(dockerfile: &str, entries: &[Entry]) -> String {
             }
         }
     }
+    for (name, value) in &request.args {
+        hash.update(format!("\0arg\0{}\0{name}\0{}\0", name.len(), value.len()).as_bytes());
+        hash.update(value.as_bytes());
+    }
+    if let Some(target) = &request.target {
+        hash.update(b"\0target\0");
+        hash.update(target.as_bytes());
+    }
     let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     format!("{REPOSITORY}:{hex}")
+}
+
+/// Where a Dockerfile outside the context lies in the archive: a name of Brood's own (§3).
+pub const OUTSIDE: &str = ".brood.Dockerfile";
+
+/// The path in the volume of `path`, a path under the volume's name, refused where it lies
+/// outside the clone.
+fn in_volume(path: &Path, what: &str) -> Result<String, CoreError> {
+    let text = path.to_string_lossy();
+    text.strip_prefix(&format!("{}/", git::VOLUME))
+        .filter(|p| !p.starts_with(".."))
+        .map(String::from)
+        .ok_or_else(|| {
+            CoreError::Workspace(format!(
+                "{what} {text} lies outside the clone in the volume"
+            ))
+        })
 }
 
 /// The context's entries of `build`: from the host, or from the clone in the volume, whose paths
@@ -180,23 +207,38 @@ async fn entries<B: Backend>(
     if !volume_clone {
         return read_folder(&build.context);
     }
-    let context = build.context.to_string_lossy();
-    let in_volume = context
-        .strip_prefix(&format!("{}/", git::VOLUME))
-        .filter(|p| !p.starts_with(".."))
+    let path = in_volume(&build.context, "the build's context")?;
+    let archive = git::download_from_volume(backend, &path)
+        .await?
         .ok_or_else(|| {
             CoreError::Workspace(format!(
-                "the build's context {context} lies outside the clone in the volume"
+                "the build's context {} is missing",
+                build.context.display()
             ))
         })?;
-    let archive = git::download_from_volume(backend, in_volume)
-        .await?
-        .ok_or_else(|| CoreError::Workspace(format!("the build's context {context} is missing")))?;
     read_archive(&archive)
 }
 
+/// The bytes of the Dockerfile of `build`, where it lies outside the context.
+async fn dockerfile_outside<B: Backend>(
+    backend: &B,
+    build: &Build,
+    volume_clone: bool,
+) -> Result<Vec<u8>, CoreError> {
+    let missing =
+        || CoreError::Workspace(format!("no Dockerfile at {}", build.dockerfile.display()));
+    if !volume_clone {
+        return std::fs::read(&build.dockerfile).map_err(|_| missing());
+    }
+    let path = in_volume(&build.dockerfile, "the Dockerfile")?;
+    let archive = git::download_from_volume(backend, &path)
+        .await?
+        .ok_or_else(missing)?;
+    Ok(git::first_file(&archive)?.into_bytes())
+}
+
 /// The tag of the image the Definition's Dockerfile builds, built where the engine lacks it,
-/// its output reported to `progress` (§3 to §5).
+/// its output reported to `progress` (§2 to §5).
 pub async fn image<B: Backend>(
     backend: &B,
     definition: &Definition,
@@ -207,18 +249,27 @@ pub async fn image<B: Backend>(
         .build
         .as_ref()
         .ok_or_else(|| CoreError::Workspace("the Definition names no build".into()))?;
-    let dockerfile = build
+    let mut entries = entries(backend, build, volume_clone).await?;
+    let inside = build
         .dockerfile
         .strip_prefix(&build.context)
-        .map(|p| p.to_string_lossy().into_owned())
-        .map_err(|_| {
-            CoreError::Workspace(format!(
-                "the Dockerfile {} lies outside the build's context {}",
-                build.dockerfile.display(),
-                build.context.display()
-            ))
-        })?;
-    let entries = entries(backend, build, volume_clone).await?;
+        .ok()
+        .map(|p| p.to_string_lossy().into_owned());
+    let dockerfile = match inside {
+        Some(path) => path,
+        None => {
+            let bytes = dockerfile_outside(backend, build, volume_clone).await?;
+            entries.retain(|e| e.path != OUTSIDE);
+            entries.push(Entry {
+                path: OUTSIDE.into(),
+                mode: 0o644,
+                kind: Kind::File(bytes),
+            });
+            entries.sort_by(|a, b| a.path.cmp(&b.path));
+            OUTSIDE.to_string()
+        }
+    };
+    let entries = ignore::apply(entries, &dockerfile);
     if !entries
         .iter()
         .any(|e| e.path == dockerfile && matches!(e.kind, Kind::File(_)))
@@ -228,16 +279,20 @@ pub async fn image<B: Backend>(
             build.dockerfile.display()
         )));
     }
-    let tag = tag(&dockerfile, &entries);
-    if backend.image(&tag).await?.is_some() {
-        return Ok(tag);
+    let mut request = BuildRequest {
+        dockerfile,
+        args: build.args.clone(),
+        target: build.target.clone(),
+        ..Default::default()
+    };
+    request.tag = tag(&request, &entries);
+    if backend.image(&request.tag).await?.is_some() {
+        return Ok(request.tag);
     }
     progress(Phase::Building(build.dockerfile.display().to_string()));
     let output = |text: String| progress(Phase::Output(text));
-    backend
-        .build(archive(&entries)?, &dockerfile, &tag, &output)
-        .await?;
-    Ok(tag)
+    backend.build(archive(&entries)?, &request, &output).await?;
+    Ok(request.tag)
 }
 
 #[cfg(test)]
@@ -289,8 +344,9 @@ mod tests {
             .unwrap();
         assert_eq!(up.outcome, Outcome::Created);
         let builds = backend.builds.lock().unwrap();
-        let (archive, dockerfile, tag) = &builds[0];
-        assert_eq!(dockerfile, "Dockerfile");
+        let (archive, request) = &builds[0];
+        let tag = &request.tag;
+        assert_eq!(request.dockerfile, "Dockerfile");
         assert!(tag.starts_with("brood-build:"), "{tag}");
         // The context is the Definition's folder, sent whole.
         let sent: Vec<String> = read_archive_flat(archive);
@@ -367,7 +423,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_missing_dockerfile_or_one_outside_the_context_is_named() {
+    async fn a_missing_dockerfile_is_named_inside_the_context_or_outside() {
         let missing = source("missing", &[("devcontainer.json", BUILD)]);
         let definition = plan(&missing, &no_env).unwrap().definition;
         let error = image(&FakeBackend::default(), &definition, false, &|_| {})
@@ -388,10 +444,80 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-        assert!(
-            error.contains("lies outside the build's context"),
-            "{error}"
+        assert!(error.contains("no Dockerfile at"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn the_arguments_the_target_and_a_dockerfile_outside_the_context_reach_the_build() {
+        let folder = source(
+            "args",
+            &[(
+                "devcontainer.json",
+                r#"{ "build": { "dockerfile": "../Dockerfile", "context": ".",
+                                "args": { "GREETING": "hi-${localEnv:HOME}" },
+                                "target": "wanted" } }"#,
+            )],
         );
+        std::fs::write(folder.join("Dockerfile"), "FROM debian AS wanted\n").unwrap();
+        let backend = FakeBackend::default();
+        let definition = plan(&folder, &no_env).unwrap().definition;
+        let first = image(&backend, &definition, false, &|_| {}).await.unwrap();
+        let (sent, request) = backend.builds.lock().unwrap()[0].clone();
+        assert_eq!(request.dockerfile, OUTSIDE);
+        assert_eq!(request.target.as_deref(), Some("wanted"));
+        assert_eq!(
+            request.args["GREETING"],
+            format!("hi-{}", no_env("HOME").unwrap())
+        );
+        assert_eq!(read_archive_flat(&sent), [OUTSIDE, "devcontainer.json"]);
+
+        // A change of an argument or of the target alone builds a new tag.
+        let mut other = definition.clone();
+        other
+            .build
+            .as_mut()
+            .unwrap()
+            .args
+            .insert("GREETING".into(), "ho".into());
+        let by_arg = image(&backend, &other, false, &|_| {}).await.unwrap();
+        other.build.as_mut().unwrap().target = Some("base".into());
+        let by_target = image(&backend, &other, false, &|_| {}).await.unwrap();
+        assert!(first != by_arg && by_arg != by_target && first != by_target);
+    }
+
+    #[tokio::test]
+    async fn what_the_dockerignore_leaves_out_is_neither_sent_nor_counted() {
+        let folder = source(
+            "ignore",
+            &[
+                ("devcontainer.json", BUILD),
+                ("Dockerfile", "FROM debian\n"),
+                (".dockerignore", "cache\n*.log\n!keep.log\n"),
+                ("keep.log", "kept\n"),
+                ("noise.log", "left out\n"),
+            ],
+        );
+        std::fs::create_dir_all(folder.join(".devcontainer/cache")).unwrap();
+        std::fs::write(folder.join(".devcontainer/cache/blob"), "1").unwrap();
+        let backend = FakeBackend::default();
+        let definition = plan(&folder, &no_env).unwrap().definition;
+        let first = image(&backend, &definition, false, &|_| {}).await.unwrap();
+        let sent = backend.builds.lock().unwrap()[0].0.clone();
+        assert_eq!(
+            read_archive_flat(&sent),
+            [
+                ".dockerignore",
+                "Dockerfile",
+                "devcontainer.json",
+                "keep.log"
+            ]
+        );
+        // A change in what is left out builds nothing new.
+        std::fs::write(folder.join(".devcontainer/cache/blob"), "2").unwrap();
+        std::fs::write(folder.join(".devcontainer/noise.log"), "more\n").unwrap();
+        let again = image(&backend, &definition, false, &|_| {}).await.unwrap();
+        assert_eq!(again, first);
+        assert_eq!(backend.builds.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -443,13 +569,18 @@ mod tests {
             build: Some(Build {
                 dockerfile: "dc-projects/alpha/.devcontainer/Dockerfile".into(),
                 context: "dc-projects/alpha/.devcontainer".into(),
+                ..Default::default()
             }),
             ..plan(&source("volume", &[("devcontainer.json", BUILD)]), &no_env)
                 .unwrap()
                 .definition
         };
         let tag_built = image(&backend, &definition, true, &|_| {}).await.unwrap();
-        assert_eq!(tag_built, tag("Dockerfile", &entries));
+        let request = BuildRequest {
+            dockerfile: "Dockerfile".into(),
+            ..Default::default()
+        };
+        assert_eq!(tag_built, tag(&request, &entries));
         let sent = backend.builds.lock().unwrap()[0].0.clone();
         assert_eq!(read_archive_flat(&sent), ["Dockerfile", "bin/", "bin/run"]);
 
@@ -458,6 +589,7 @@ mod tests {
             build: Some(Build {
                 dockerfile: "dc-projects/Dockerfile".into(),
                 context: "dc-projects".into(),
+                ..Default::default()
             }),
             ..definition.clone()
         };
@@ -498,7 +630,7 @@ mod tests {
         up_with(&backend, plan(&folder, &no_env).unwrap(), &|_| {})
             .await
             .unwrap();
-        let built = backend.builds.lock().unwrap()[0].2.clone();
+        let built = backend.builds.lock().unwrap()[0].1.tag.clone();
         let created = backend.created.lock().unwrap();
         // The container that installs the Feature runs the built image, and the Workspace the
         // derived one.

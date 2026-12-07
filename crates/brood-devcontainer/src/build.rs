@@ -1,5 +1,6 @@
 //! The image a Definition builds from a Dockerfile (ARC-images-built-from-dockerfile §1, §2).
 
+use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
@@ -7,17 +8,21 @@ use serde_json::Value;
 use crate::DefinitionError;
 
 /// What the image of a Definition is built from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Build {
     /// The Dockerfile, beside the Definition's file as that file is named: a host path, or a path
     /// under the volume's name for a clone in the volume.
     pub dockerfile: PathBuf,
     /// The folder sent to the engine as the build's context, named as `dockerfile` is.
     pub context: PathBuf,
+    /// The build's arguments, each substituted.
+    pub args: BTreeMap<String, String>,
+    /// The stage the image is, where the Dockerfile has several; its last where `None`.
+    pub target: Option<String>,
 }
 
 /// The keys of `build` Brood reads; any other is refused by name (§1).
-const KEYS: &[&str] = &["dockerfile", "context"];
+const KEYS: &[&str] = &["dockerfile", "context", "args", "target"];
 
 /// Reads `build` of the Definition at `file`, its strings substituted by `substitute`.
 pub(crate) fn read(
@@ -50,9 +55,24 @@ pub(crate) fn read(
         .filter(|d| !d.is_empty())
         .ok_or_else(|| invalid("names no dockerfile".into()))?;
     let context = text("context")?.unwrap_or_else(|| ".".into());
+    let mut args = BTreeMap::new();
+    match object.get("args") {
+        None => {}
+        Some(Value::Object(map)) => {
+            for (name, value) in map {
+                let value = value
+                    .as_str()
+                    .ok_or_else(|| invalid(format!("the argument '{name}' is no string")))?;
+                args.insert(name.clone(), substitute(value)?);
+            }
+        }
+        Some(_) => return Err(invalid("'args' is no object".into())),
+    }
     Ok(Build {
         dockerfile: normal(&beside.join(dockerfile)),
         context: normal(&beside.join(context)),
+        args,
+        target: text("target")?.filter(|t| !t.is_empty()),
     })
 }
 

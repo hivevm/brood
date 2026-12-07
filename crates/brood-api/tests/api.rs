@@ -73,8 +73,7 @@ impl Backend for Fake {
     async fn build(
         &self,
         _: Vec<u8>,
-        _: &str,
-        _: &str,
+        _: &brood_core::BuildRequest,
         _: &(dyn Fn(String) + Send + Sync),
     ) -> Result<(), CoreError> {
         unreachable!("the API's tests start no Definition with a build")

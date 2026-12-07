@@ -53,15 +53,13 @@ pub trait Backend: Send + Sync {
         config: ImageInfo,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
-    /// Builds the image `tag` from `archive`, a tar of the build's context, with the classic
-    /// builder and the Dockerfile at `dockerfile` in it. Each line the builder writes goes to
-    /// `output`; a build that fails returns the builder's message
-    /// (ARC-images-built-from-dockerfile §5).
+    /// Builds the image `request.tag` from `archive`, a tar of the build's context, with the
+    /// classic builder. Each line the builder writes goes to `output`; a build that fails returns
+    /// the builder's message (ARC-images-built-from-dockerfile §5).
     fn build(
         &self,
         archive: Vec<u8>,
-        dockerfile: &str,
-        tag: &str,
+        request: &BuildRequest,
         output: &(dyn Fn(String) + Send + Sync),
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
@@ -196,6 +194,17 @@ pub struct ContainerSummary {
     pub labels: HashMap<String, String>,
     /// The state the engine reports: `running`, `exited`, and so on.
     pub state: String,
+}
+
+/// What an image is built with, beside its context.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BuildRequest {
+    /// The Dockerfile's path in the context's archive.
+    pub dockerfile: String,
+    pub tag: String,
+    pub args: std::collections::BTreeMap<String, String>,
+    /// The stage the image is; the last where `None`.
+    pub target: Option<String>,
 }
 
 /// What a container is created from.

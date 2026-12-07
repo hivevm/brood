@@ -18,8 +18,8 @@ use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
-    Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo, Mount,
-    MountKind, Tunnel,
+    Backend, BuildRequest, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo,
+    Mount, MountKind, Tunnel,
 };
 
 /// The Docker Backend, connected to the socket `DOCKER_HOST` or the platform's default names.
@@ -86,19 +86,28 @@ impl Backend for DockerBackend {
     async fn build(
         &self,
         archive: Vec<u8>,
-        dockerfile: &str,
-        tag: &str,
+        request: &BuildRequest,
         output: &(dyn Fn(String) + Send + Sync),
     ) -> Result<(), CoreError> {
+        let tag = &request.tag;
         // The classic builder, which Docker and Podman's compatible API both run
         // (ARC-images-built-from-dockerfile §5).
-        let options = BuildImageOptionsBuilder::new()
-            .dockerfile(dockerfile)
+        let args: std::collections::HashMap<&str, &str> = request
+            .args
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        let mut options = BuildImageOptionsBuilder::new()
+            .dockerfile(&request.dockerfile)
             .t(tag)
             .rm(true)
             .forcerm(true)
-            .version(BuilderVersion::BuilderV1)
-            .build();
+            .buildargs(&args)
+            .version(BuilderVersion::BuilderV1);
+        if let Some(target) = &request.target {
+            options = options.target(target);
+        }
+        let options = options.build();
         let failed = |message: String| CoreError::Engine(format!("building {tag}: {message}"));
         let mut steps =
             self.docker

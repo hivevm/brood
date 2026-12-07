@@ -271,9 +271,11 @@ The files and processes services ride the same tunnel (G-7):
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
-   `build`, the module `build` sends the context as a tar archive and builds it with the classic
-   builder, under `brood-build:<hash>` of the Dockerfile and the context, where the engine lacks
-   that tag; a clone in the volume sends its context through a helper container
+   `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
+   leaves out, and builds it with the classic builder and the arguments and target. The image is
+   `brood-build:<hash>` of the Dockerfile, the context, the arguments, and the target, built only
+   where the engine lacks that tag; a clone in the volume sends its context through a helper
+   container
    ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)). Then it installs
    the Definition's Features into a derived image through the module `features`
    ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)). For a

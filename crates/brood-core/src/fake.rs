@@ -4,7 +4,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
 use crate::{
-    Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo, Tunnel,
+    Backend, BuildRequest, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo,
+    Tunnel,
 };
 
 /// An exec as the fake recorded it: the command, the user, and the environment.
@@ -45,8 +46,8 @@ pub(crate) struct FakeBackend {
     pub keep_id: bool,
     /// The images the engine holds, by name; `pull` adds one with the id `id-<name>`.
     pub images: Mutex<HashMap<String, ImageInfo>>,
-    /// The builds, in order: the archive, the Dockerfile's path in it, and the tag.
-    pub builds: Mutex<Vec<(Vec<u8>, String, String)>>,
+    /// The builds, in order: the archive, and what it was built with.
+    pub builds: Mutex<Vec<(Vec<u8>, BuildRequest)>>,
     /// The message a build fails with, where it fails.
     pub build_fails: Option<String>,
     /// What `run` answers, by a text its command's last part contains, as exit code and output;
@@ -73,19 +74,16 @@ impl Backend for FakeBackend {
     async fn build(
         &self,
         archive: Vec<u8>,
-        dockerfile: &str,
-        tag: &str,
+        request: &BuildRequest,
         output: &(dyn Fn(String) + Send + Sync),
     ) -> Result<(), CoreError> {
+        let tag = &request.tag;
         self.call(format!("build {tag}"));
         output("Step 1/1 : FROM debian\n".into());
         if let Some(message) = &self.build_fails {
             return Err(CoreError::Engine(format!("building {tag}: {message}")));
         }
-        self.builds
-            .lock()
-            .unwrap()
-            .push((archive, dockerfile.to_string(), tag.to_string()));
+        self.builds.lock().unwrap().push((archive, request.clone()));
         self.images.lock().unwrap().insert(
             tag.to_string(),
             ImageInfo {

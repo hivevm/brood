@@ -105,11 +105,12 @@ and `runArgs`. It accepts `shutdownAction` and `hostRequirements` and names them
 refuses a definition with any other property, such as `appPort`, by name.
 
 A definition with `build` in place of `image` builds its image from the Dockerfile `dockerfile`,
-with the folder `context` (the definition's own by default) sent to the engine. It is built through
-the engine's API with the classic builder, which Docker and Podman both run, so syntax only BuildKit
-reads, such as `RUN --mount`, fails. The image is tagged `brood-build:<hash>` of the Dockerfile and
-the context; a later `brood up` with the same inputs starts from it without a build. Features
-install on top of it.
+with the folder `context` (the definition's own by default) sent to the engine, less what a
+`.dockerignore` at its root leaves out. `args` and `target` reach the build. A Dockerfile outside
+the context is sent with it. It is built through the engine's API with the classic builder, which
+Docker and Podman both run, so syntax only BuildKit reads, such as `RUN --mount`, fails. The image
+is tagged `brood-build:<hash>` of the Dockerfile, the context, the arguments, and the target; a
+later `brood up` with the same inputs starts from it without a build. Features install on top of it.
 
 `runArgs` takes five flags of `docker run`, as `--flag=value` or as two elements: `--add-host
 <name>:<address>`, the address an IP address or `host-gateway`; `--network host`; `--pids-limit`;

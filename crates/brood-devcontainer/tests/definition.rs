@@ -466,3 +466,37 @@ fn a_tmpfs_mount_takes_its_mode_and_size_and_another_mount_refuses_them() {
     let message = read(&bad, &env).unwrap_err().to_string();
     assert!(message.contains("no mode in octal"), "{message}");
 }
+
+#[test]
+fn a_build_reads_its_arguments_and_target_with_variables() {
+    //! Verifies: ARC-images-built-from-dockerfile G-23
+    let with = folder(
+        "build-args",
+        &[(
+            ".devcontainer.json",
+            r#"{ "build": { "dockerfile": "Dockerfile", "target": "dev",
+                            "args": { "HOME_IS": "${localEnv:HOME}", "PLAIN": "1" } } }"#,
+        )],
+    );
+    let build = read_ok(&with).build.unwrap();
+    assert_eq!(build.target.as_deref(), Some("dev"));
+    assert_eq!(
+        build.args,
+        BTreeMap::from([
+            ("HOME_IS".to_string(), "/home/me".to_string()),
+            ("PLAIN".to_string(), "1".to_string()),
+        ])
+    );
+    let bad = folder(
+        "build-bad-arg",
+        &[(
+            ".devcontainer.json",
+            r#"{ "build": { "dockerfile": "Dockerfile", "args": { "N": 1 } } }"#,
+        )],
+    );
+    let message = read(&bad, &env).unwrap_err().to_string();
+    assert!(
+        message.contains("the argument 'N' is no string"),
+        "{message}"
+    );
+}
