@@ -1617,7 +1617,7 @@ async fn run_start_steps<B: Backend>(
     let env = shared.env.clone();
     let into = request.into.filter(|i| !i.is_empty()).map(PathBuf::from);
     let up = workspace::start(
-        &shared.backend,
+        || Ok(&shared.backend),
         &request.source,
         into.as_deref(),
         &shared.host_user,

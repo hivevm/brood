@@ -120,14 +120,9 @@ pub struct Plan {
     pub volume_clone: bool,
     /// The source came from a Git URL, cloned into the volume or into a host folder.
     pub from_url: bool,
-    /// The user asked for the host command of a source from a Git URL
-    /// (SEC-lifecycle-and-host-commands §4).
-    pub allow_host_command: bool,
-    /// The user let a Git URL's Definition reach the host's ports it names
-    /// (SEC-host-ports-reachable-from-workspace §4).
-    pub allow_host_ports: bool,
-    /// The user asked for the host's display (SEC-host-display-for-workspace §1).
-    pub display: bool,
+    /// What the user asked of the start, whole: `start` hands a request on as one value, so that
+    /// no source's path copies its flags one by one.
+    pub request: Request,
     /// Reads the host's display for a Workspace of the name given; this process's own by default.
     pub display_reader: DisplayReader,
     /// Where the host command runs: the source folder, or the user's home for a clone in the
@@ -143,15 +138,16 @@ pub struct Plan {
 /// leaves room for the host's logins (SEC-logins-shared-with-local-sources §3). `env` answers
 /// `${localEnv:...}` and names the host's folders.
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
-    plan_folder(folder, env, true)
+    plan_folder(folder, env, true, Request::default())
 }
 
-/// `plan`, sharing the host's logins only where `share` holds
+/// `plan` for `request`, sharing the host's logins only where `share` holds
 /// (SEC-logins-shared-with-local-sources §1, §2).
 fn plan_folder(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
     share: bool,
+    request: Request,
 ) -> Result<Plan, CoreError> {
     // One spelling per folder: a trailing slash, `..`, or a symbolic link names the same source.
     let source = std::fs::canonicalize(folder)
@@ -176,9 +172,7 @@ fn plan_folder(
         logins,
         volume_clone: false,
         from_url: false,
-        allow_host_command: false,
-        allow_host_ports: false,
-        display: false,
+        request,
         display_reader: DisplayReader::default(),
         host_folder: Some(source),
         host_ids: HostIds::of_this_user(),
@@ -385,11 +379,13 @@ pub struct Request {
 /// Where `brood up` reports each phase as it begins; it may be called from any thread.
 pub type Progress<'a> = &'a (dyn Fn(Phase) + Send + Sync);
 
-/// Starts `source`, a local folder or a Git URL, as a Workspace, as `brood up` does: plans it,
-/// cloning a URL into the volume or into `into`, and brings it up, reporting each phase to
-/// `progress`.
-pub async fn start<B: Backend>(
-    backend: &B,
+/// Starts `source`, a local folder or a Git URL, as a Workspace, as `brood up` and the API's
+/// start do: plans it for `request`, cloning a URL into the volume or into `into`, and brings it
+/// up, reporting each phase to `progress`. It calls `connect` for the engine only after the
+/// checks that need none, so that a refused local folder reaches no engine
+/// (API-subset-grown-by-accepted-adrs §9, SEC-logins-shared-with-local-sources §3, §6).
+pub async fn start<'b, B: Backend + 'b>(
+    connect: impl FnOnce() -> Result<&'b B, CoreError>,
     source: &str,
     into: Option<&Path>,
     host_user: &str,
@@ -397,28 +393,34 @@ pub async fn start<B: Backend>(
     request: Request,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
-    let mut plan = if git::is_url(source) {
-        plan_url_with(
-            backend,
-            source,
-            into,
-            host_user,
-            env,
-            request.share_logins,
-            progress,
-        )
-        .await?
-    } else if into.is_some() {
-        return Err(refuse(format!(
-            "--into clones a Git URL, and {source} is none"
-        )));
-    } else {
-        plan(Path::new(source), env)?
-    };
-    plan.allow_host_command = request.allow_host_command;
-    plan.allow_host_ports = request.allow_host_ports;
-    plan.display = request.display;
+    let (backend, plan) =
+        plan_source(connect, source, into, host_user, env, request, progress).await?;
     up_with(backend, plan, progress).await
+}
+
+/// The plan of `start`, which carries `request` whole for every source, and the engine `connect`
+/// gave.
+async fn plan_source<'b, B: Backend + 'b>(
+    connect: impl FnOnce() -> Result<&'b B, CoreError>,
+    source: &str,
+    into: Option<&Path>,
+    host_user: &str,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    request: Request,
+    progress: Progress<'_>,
+) -> Result<(&'b B, Plan), CoreError> {
+    if git::is_url(source) {
+        let backend = connect()?;
+        let plan = plan_url_with(backend, source, into, host_user, env, request, progress).await?;
+        Ok((backend, plan))
+    } else if into.is_some() {
+        Err(refuse(format!(
+            "--into clones a Git URL, and {source} is none"
+        )))
+    } else {
+        let plan = plan_folder(Path::new(source), env, true, request)?;
+        Ok((connect()?, plan))
+    }
 }
 
 /// Refuses a symbolic link on the way to the Definition or its lockfile in `folder`, a clone of a
@@ -443,10 +445,19 @@ pub async fn plan_url<B: Backend>(
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Plan, CoreError> {
-    plan_url_with(backend, url, into, host_user, env, false, &|_| {}).await
+    plan_url_with(
+        backend,
+        url,
+        into,
+        host_user,
+        env,
+        Request::default(),
+        &|_| {},
+    )
+    .await
 }
 
-/// `plan_url`, sharing the host's logins where `share_logins` asks for it
+/// `plan_url` for `request`, sharing the host's logins where it asks for them
 /// (SEC-logins-shared-with-local-sources §2), and reporting each phase to `progress`.
 pub async fn plan_url_with<B: Backend>(
     backend: &B,
@@ -454,16 +465,17 @@ pub async fn plan_url_with<B: Backend>(
     into: Option<&Path>,
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
-    share_logins: bool,
+    request: Request,
     progress: Progress<'_>,
 ) -> Result<Plan, CoreError> {
+    let share_logins = request.share_logins;
     let name = git::repo_name(url)?;
     if let Some(dir) = into {
         progress(Phase::Cloning(url.to_string()));
         let cloned = git::clone(backend, url, &Target::Host(dir.to_path_buf()), host_user).await?;
         let folder = cloned.folder.expect("a clone on the host has a folder");
         refuse_links_to_definition(&folder)?;
-        return plan_folder(&folder, env, share_logins).map(|plan| Plan {
+        return plan_folder(&folder, env, share_logins, request).map(|plan| Plan {
             from_url: true,
             ..plan
         });
@@ -512,9 +524,7 @@ pub async fn plan_url_with<B: Backend>(
         logins,
         volume_clone: true,
         from_url: true,
-        allow_host_command: false,
-        allow_host_ports: false,
-        display: false,
+        request,
         display_reader: DisplayReader::default(),
         host_folder: env("HOME").map(PathBuf::from),
         host_ids: None,
@@ -559,7 +569,7 @@ fn check_env_names(d: &Definition) -> Result<(), CoreError> {
 /// `hostPorts`, for a Git URL's only where the user allowed them
 /// (SEC-host-ports-reachable-from-workspace §4).
 pub fn host_ports(plan: &Plan) -> Vec<u16> {
-    if plan.from_url && !plan.allow_host_ports {
+    if plan.from_url && !plan.request.allow_host_ports {
         Vec::new()
     } else {
         plan.definition.brood.host_ports.clone()
@@ -569,7 +579,7 @@ pub fn host_ports(plan: &Plan) -> Vec<u16> {
 /// Whether the Workspace of `plan` shows its windows on the host's display: as the user asked, or
 /// as a local folder's Definition asks (SEC-host-display-for-workspace §1).
 pub fn wants_display(plan: &Plan) -> bool {
-    plan.display || (plan.definition.brood.display && !plan.from_url)
+    plan.request.display || (plan.definition.brood.display && !plan.from_url)
 }
 
 /// Gives `spec` the host's `display`: its binds, its variables, its devices with their groups,
@@ -785,7 +795,7 @@ pub async fn up_with<B: Backend>(
     let display = if wants_display(&plan) && matches!(decision.step, Step::Create) {
         match (plan.display_reader.0)(&plan.name) {
             Ok(display) => Some(display),
-            Err(e) if plan.display => return Err(e),
+            Err(e) if plan.request.display => return Err(e),
             Err(e) => {
                 progress(Phase::NotApplied(format!(
                     "customizations.brood.display, which this host cannot give: {e}"
@@ -796,7 +806,7 @@ pub async fn up_with<B: Backend>(
     } else {
         None
     };
-    if plan.from_url && !plan.display && plan.definition.brood.display {
+    if plan.from_url && !plan.request.display && plan.definition.brood.display {
         progress(Phase::NotApplied(
             "customizations.brood.display of a Git URL's definition, which shows its windows \
              only with --display"
@@ -828,7 +838,10 @@ pub async fn up_with<B: Backend>(
     for note in display.iter().flat_map(|d| d.notes.iter()) {
         progress(Phase::NotApplied(note.clone()));
     }
-    if plan.from_url && !plan.allow_host_ports && !plan.definition.brood.host_ports.is_empty() {
+    if plan.from_url
+        && !plan.request.allow_host_ports
+        && !plan.definition.brood.host_ports.is_empty()
+    {
         progress(Phase::NotApplied(
             "customizations.brood.hostPorts of a Git URL's definition, which a Workspace reaches \
              only with --allow-host-ports"
@@ -999,7 +1012,7 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
         Step::Running(_) => None,
         Step::Create | Step::Start(_) => plan.definition.lifecycle.initialize.clone(),
     };
-    if host_command.is_some() && plan.from_url && !plan.allow_host_command {
+    if host_command.is_some() && plan.from_url && !plan.request.allow_host_command {
         return Err(refuse(format!(
             "{}: initializeCommand runs on the host, and brood runs it for a Git URL only on \
              request (--allow-host-command, or allowHostCommand in the API); read the definition \
@@ -1664,7 +1677,7 @@ mod tests {
         assert_eq!(running.step, Step::Running("c1".into()));
         assert_eq!(running.host_command, None);
 
-        from_url.allow_host_command = true;
+        from_url.request.allow_host_command = true;
         let asked = decide(&from_url, Some(&existing(&source, "exited"))).unwrap();
         assert_eq!(asked.step, Step::Start("c1".into()));
         assert!(asked.host_command.is_some());
@@ -1832,7 +1845,7 @@ mod tests {
             !wants_display(&planned),
             "a Git URL's Definition asks for nothing"
         );
-        planned.display = true;
+        planned.request.display = true;
         assert!(wants_display(&planned));
 
         let display = crate::display::Display {
@@ -1888,7 +1901,7 @@ mod tests {
      {
         let source = folder("display-create", "alpha", IMAGE);
         let mut planned = plan(&source, &no_env).unwrap();
-        planned.display = true;
+        planned.request.display = true;
         planned.display_reader = DisplayReader(a_display);
         let backend = FakeBackend::default();
         up_with(&backend, planned, &|_| {}).await.unwrap();
@@ -1925,7 +1938,7 @@ mod tests {
             notes.lock().unwrap()
         );
         // The user's own ask on such a host refuses the start.
-        planned.display = true;
+        planned.request.display = true;
         let error = up_with(&FakeBackend::default(), planned, &|_| {})
             .await
             .unwrap_err();
@@ -1937,7 +1950,7 @@ mod tests {
     async fn a_container_without_the_display_is_started_as_it_is_and_the_way_to_it_is_named() {
         let source = folder("display-hint", "alpha", IMAGE);
         let mut planned = plan(&source, &no_env).unwrap();
-        planned.display = true;
+        planned.request.display = true;
         let backend = FakeBackend::default();
         backend
             .containers
@@ -1981,7 +1994,7 @@ mod tests {
         assert_eq!(host_ports_of(&spec(&planned).labels), [9222]);
         planned.from_url = true;
         assert!(!spec(&planned).labels.contains_key(HOST_PORTS_LABEL));
-        planned.allow_host_ports = true;
+        planned.request.allow_host_ports = true;
         assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
     }
 
@@ -2441,7 +2454,7 @@ mod tests {
                 ..Request::default()
             };
             start(
-                &backend,
+                || Ok(&backend),
                 URL,
                 None,
                 "1000:1000",
@@ -2484,7 +2497,7 @@ mod tests {
             );
             let backend = volume_with(&definition);
             let error = start(
-                &backend,
+                || Ok(&backend),
                 URL,
                 None,
                 "1000:1000",
@@ -2502,9 +2515,17 @@ mod tests {
                 ..Request::default()
             };
             let backend = volume_with(&definition);
-            start(&backend, URL, None, "1000:1000", &no_env, shared, &|_| {})
-                .await
-                .unwrap_or_else(|e| panic!("{source} with --share-logins: {e}"));
+            start(
+                || Ok(&backend),
+                URL,
+                None,
+                "1000:1000",
+                &no_env,
+                shared,
+                &|_| {},
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{source} with --share-logins: {e}"));
         }
         // A bind elsewhere on the host passes without the request.
         let other = format!(
@@ -2513,7 +2534,7 @@ mod tests {
         );
         let backend = volume_with(&other);
         start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",
@@ -2537,10 +2558,18 @@ mod tests {
             share_logins: share,
             ..Request::default()
         };
-        start(&backend, URL, None, "1000:1000", env, request, &|_| {})
-            .await
-            .err()
-            .map(|e| e.to_string())
+        start(
+            || Ok(&backend),
+            URL,
+            None,
+            "1000:1000",
+            env,
+            request,
+            &|_| {},
+        )
+        .await
+        .err()
+        .map(|e| e.to_string())
     }
 
     // Verifies: SEC-logins-shared-with-local-sources
@@ -2964,7 +2993,7 @@ mod tests {
             ),
         );
         let error = start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",
@@ -2989,7 +3018,7 @@ mod tests {
             ),
         );
         let error = start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",
@@ -3075,7 +3104,7 @@ mod tests {
         let source = folder("phases", "alpha", IMAGE);
         let backend = FakeBackend::default();
         start(
-            &backend,
+            || Ok(&backend),
             source.to_str().unwrap(),
             None,
             "1000:1000",
@@ -3090,7 +3119,7 @@ mod tests {
         phases.lock().unwrap().clear();
         let backend = volume_with_definition(false);
         start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",
@@ -3114,13 +3143,95 @@ mod tests {
         );
 
         let error = start(
-            &backend,
+            || Ok(&backend),
             "/tmp",
             Some(Path::new("/x")),
             "",
             &no_env,
             Request::default(),
             &progress,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("--into clones a Git URL"), "{error}");
+    }
+
+    // Verifies: SEC-host-display-for-workspace G-26
+    // Verifies: SEC-lifecycle-and-host-commands G-22
+    // Verifies: SEC-host-ports-reachable-from-workspace G-25
+    #[tokio::test]
+    async fn every_source_carries_the_request_whole_into_its_plan() {
+        let request = Request {
+            allow_host_command: true,
+            share_logins: true,
+            allow_host_ports: true,
+            display: true,
+        };
+        let local = folder("request", "hello", IMAGE);
+        let into = local.parent().unwrap().join("into");
+        std::fs::create_dir_all(into.join("hello/.git")).unwrap();
+        std::fs::write(into.join("hello/.devcontainer.json"), IMAGE).unwrap();
+        std::fs::write(
+            into.join("hello/.git/config"),
+            format!("[remote \"origin\"]\n\turl = {URL}\n"),
+        )
+        .unwrap();
+        let in_volume = volume_with_definition(false);
+        let on_host = FakeBackend::default();
+        let local_source = local.to_str().unwrap();
+        for (source, backend, target) in [
+            (local_source, &on_host, None),
+            (URL, &in_volume, None),
+            (URL, &on_host, Some(into.as_path())),
+        ] {
+            let (_, planned) = plan_source(
+                || Ok(backend),
+                source,
+                target,
+                "1000:1000",
+                &no_env,
+                request,
+                &|_| {},
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{source} into {target:?}: {e}"));
+            assert_eq!(planned.request, request, "{source} into {target:?}");
+        }
+    }
+
+    // Verifies: API-subset-grown-by-accepted-adrs
+    // Verifies: SEC-logins-shared-with-local-sources
+    #[tokio::test]
+    async fn start_refuses_a_local_folder_before_it_connects_to_the_engine() {
+        let outside = folder(
+            "before-engine",
+            "alpha",
+            r#"{ "image": "debian", "unknown": 1 }"#,
+        );
+        let unreached =
+            || -> Result<&FakeBackend, CoreError> { panic!("the engine was connected") };
+        let error = start(
+            unreached,
+            outside.to_str().unwrap(),
+            None,
+            "",
+            &no_env,
+            Request::default(),
+            &|_| {},
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("unknown"), "{error}");
+        let error = start(
+            unreached,
+            outside.to_str().unwrap(),
+            Some(Path::new("/x")),
+            "",
+            &no_env,
+            Request::default(),
+            &|_| {},
         )
         .await
         .unwrap_err()
@@ -3158,7 +3269,7 @@ mod tests {
         let phases = std::sync::Mutex::new(Vec::new());
         let progress = |p: Phase| phases.lock().unwrap().push(p.key());
         start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",

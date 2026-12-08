@@ -369,34 +369,25 @@ async fn up(
     request: workspace::Request,
 ) -> Done {
     let env = |name: &str| std::env::var(name).ok();
-    // The checks that need no engine come first, so that a refused definition starts nothing.
-    let checked = if brood_core::git::is_url(source) {
-        None
-    } else if into.is_some() {
-        return Err(format!("--into clones a Git URL, and {source} is none").into());
-    } else {
-        Some(workspace::plan(std::path::Path::new(source), &env)?)
-    };
-    let backend = DockerBackend::connect()?;
     let progress = |phase: workspace::Phase| match (&phase, phase.detail()) {
         // A command's output goes out as it came.
         (workspace::Phase::Output(text), _) => eprint!("{text}"),
         (_, Some(detail)) => eprintln!("brood: {} {detail}", phase.key()),
         (_, None) => eprintln!("brood: {}", phase.key()),
     };
-    let up = match checked {
-        Some(mut plan) => {
-            // A local folder takes the request as `workspace::start` gives it to a Git URL's.
-            plan.allow_host_command = request.allow_host_command;
-            plan.allow_host_ports = request.allow_host_ports;
-            plan.display = request.display;
-            workspace::up_with(&backend, plan, &progress).await?
-        }
-        None => {
-            let host_user = brood_core::git::host_user();
-            workspace::start(&backend, source, into, &host_user, &env, request, &progress).await?
-        }
+    // `start` connects to the engine only after the checks that need none, so that a refused
+    // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
+    // SEC-logins-shared-with-local-sources §3, §6).
+    let mut connected = None;
+    let slot = &mut connected;
+    let connect = move || {
+        // Moved, not reborrowed: the backend outlives the call that connects it.
+        let slot = slot;
+        Ok(&*slot.insert(DockerBackend::connect()?))
     };
+    let host_user = brood_core::git::host_user();
+    let up = workspace::start(connect, source, into, &host_user, &env, request, &progress).await?;
+    let backend = connected.expect("a started Workspace has connected to the engine");
     let notice = |key: &'static str| eprintln!("brood: {key}");
     let ready = brood_api::after_start::run(
         &backend,
