@@ -566,6 +566,23 @@ fn check_env_names(d: &Definition) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// `ports` sorted, each once, so that their order and a repeat make no difference.
+fn port_set(mut ports: Vec<u16>) -> Vec<u16> {
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
+/// The ports of the host's loopback in `ports`, or that there are none, for a note.
+fn port_list(ports: &[u16]) -> String {
+    if ports.is_empty() {
+        "no port".into()
+    } else {
+        let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+        format!("port {}", ports.join(", "))
+    }
+}
+
 /// The ports of the host's loopback the Workspace of `plan` reaches: its Definition's
 /// `hostPorts`, for a Git URL's only where the user allowed them
 /// (SEC-host-ports-reachable-from-workspace §4).
@@ -708,24 +725,46 @@ pub async fn up_with<B: Backend>(
     if plan.definition.run_args.host_network {
         progress(Phase::HostNetwork);
     }
-    // The host's display, read before anything is pulled or created where a new container asks
-    // for it (SEC-host-display-for-workspace).
-    let display = crate::display::start(backend, &plan, &decision.step, progress).await?;
-    // A container keeps what it was created with: the host's ports it reaches are named where the
-    // start asks for others (SEC-host-ports-reachable-from-workspace §4). A start that wants the
-    // display compares them too, where it asks for no port.
-    if let Step::Start(container) | Step::Running(container) = &decision.step
-        && (display.wanted() || !host_ports(&plan).is_empty())
-    {
-        let labels = backend.inspect(container).await?.labels;
-        if host_ports_of(&labels) != host_ports(&plan) {
+    // A container keeps what it was created with, and the daemon holds the ports of its label
+    // (SEC-host-ports-refuse-the-engine §4). A start refuses a port the label holds and the
+    // Definition or the request of this start does not allow, and names a port it allows that the
+    // container lacks.
+    if let Step::Start(container) | Step::Running(container) = &decision.step {
+        let held = port_set(host_ports_of(&backend.inspect(container).await?.labels));
+        let allowed = port_set(host_ports(&plan));
+        let unallowed: Vec<u16> = held
+            .iter()
+            .copied()
+            .filter(|p| !allowed.contains(p))
+            .collect();
+        if !unallowed.is_empty() {
+            let allow = if plan.from_url && !plan.request.allow_host_ports {
+                ", or `brood up --allow-host-ports` allows them"
+            } else {
+                ""
+            };
+            return Err(refuse(format!(
+                "Workspace '{}' reaches {} of the host, which this start does not allow; \
+                 `brood rm {}` and `brood up` create it anew{allow}",
+                plan.name,
+                port_list(&unallowed),
+                plan.name
+            )));
+        }
+        if held != allowed {
             progress(Phase::NotApplied(format!(
-                "customizations.brood.hostPorts, which a container gets only when it is created; \
-                 `brood rm {}` and `brood up` create it anew",
+                "customizations.brood.hostPorts, which a container gets only when it is created: \
+                 it reaches {} of the host, and this start allows {}; `brood rm {}` and \
+                 `brood up` create it anew",
+                port_list(&held),
+                port_list(&allowed),
                 plan.name
             )));
         }
     }
+    // The host's display, read before anything is pulled or created where a new container asks
+    // for it (SEC-host-display-for-workspace).
+    let display = crate::display::start(backend, &plan, &decision.step, progress).await?;
     if plan.from_url
         && !plan.request.allow_host_ports
         && !plan.definition.brood.host_ports.is_empty()
@@ -1863,6 +1902,145 @@ mod tests {
                 .any(|n| n.contains("brood rm alpha") && n.contains("--display")),
             "{notes:?}"
         );
+    }
+
+    /// Starts an existing container whose label `brood.host-ports` holds `held`, once from each
+    /// source whose Definition is `definition`: a local folder, a clone in the volume, and a clone
+    /// in a host folder. A Git URL's start carries `allow_host_ports`. Each yields the source, the
+    /// Workspace's name, the outcome, the engine's calls, and the notes of the start.
+    async fn start_holding_host_ports(
+        case: &str,
+        definition: &str,
+        held: &str,
+        allow_host_ports: bool,
+    ) -> Vec<(
+        String,
+        String,
+        Result<Up, CoreError>,
+        Vec<String>,
+        Vec<String>,
+    )> {
+        let local = folder(case, "alpha", definition);
+        let into = local.parent().unwrap().join("into");
+        std::fs::create_dir_all(into.join("hello/.git")).unwrap();
+        std::fs::write(into.join("hello/.devcontainer.json"), definition).unwrap();
+        std::fs::write(
+            into.join("hello/.git/config"),
+            format!("[remote \"origin\"]\n\turl = {URL}\n"),
+        )
+        .unwrap();
+        let local_source = local.to_str().unwrap();
+        let mut results = Vec::new();
+        for (source, mut backend, target) in [
+            (local_source, FakeBackend::default(), None),
+            (URL, volume_with(definition), None),
+            (URL, FakeBackend::default(), Some(into.as_path())),
+        ] {
+            backend
+                .info
+                .labels
+                .insert(HOST_PORTS_LABEL.to_string(), held.to_string());
+            let request = Request {
+                allow_host_ports: allow_host_ports && source == URL,
+                ..Request::default()
+            };
+            let (_, planned) = plan_source(
+                || Ok(&backend),
+                source,
+                target,
+                "1000:1000",
+                &no_env,
+                request,
+                &|_| {},
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{source} into {target:?}: {e}"));
+            let name = planned.name.clone();
+            backend
+                .containers
+                .lock()
+                .unwrap()
+                .push(crate::ContainerSummary {
+                    id: "c1".into(),
+                    labels: HashMap::from([
+                        (NAME_LABEL.to_string(), name.clone()),
+                        (SOURCE_LABEL.to_string(), planned.source.clone()),
+                    ]),
+                    state: "exited".into(),
+                });
+            let notes = std::sync::Mutex::new(Vec::new());
+            let progress = |p: Phase| {
+                if let Phase::NotApplied(text) = p {
+                    notes.lock().unwrap().push(text);
+                }
+            };
+            let outcome = up_with(&backend, planned, &progress).await;
+            let calls = backend.calls.lock().unwrap().clone();
+            let notes = notes.into_inner().unwrap();
+            results.push((
+                format!("{source} into {target:?}"),
+                name,
+                outcome,
+                calls,
+                notes,
+            ));
+        }
+        results
+    }
+
+    // Verifies: SEC-host-ports-refuse-the-engine G-25
+    #[tokio::test]
+    async fn a_container_that_reaches_host_ports_its_start_no_longer_allows_is_refused_per_source()
+    {
+        // A container created when its Definition named 9222, which no Definition or request of
+        // this start names (SEC-host-ports-refuse-the-engine §4).
+        for (source, name, outcome, calls, _) in
+            start_holding_host_ports("host-ports-dropped", IMAGE, "9222", false).await
+        {
+            let error = outcome.err().unwrap_or_else(|| panic!("{source}: started"));
+            let text = error.to_string();
+            assert!(
+                text.contains("9222") && text.contains(&format!("brood rm {name}")),
+                "{source}: {text}"
+            );
+            assert!(
+                !calls.contains(&"start c1".to_string()),
+                "{source}: {calls:?}"
+            );
+        }
+        // A Git URL's Definition names it, and the start lacks --allow-host-ports.
+        let named =
+            r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#;
+        for (source, _, outcome, _, _) in
+            start_holding_host_ports("host-ports-unallowed", named, "9222", false).await
+        {
+            if source.starts_with(URL) {
+                let error = outcome.err().unwrap_or_else(|| panic!("{source}: started"));
+                assert!(
+                    error.to_string().contains("--allow-host-ports"),
+                    "{source}: {error}"
+                );
+            } else {
+                assert_eq!(outcome.unwrap().outcome, Outcome::Started, "{source}");
+            }
+        }
+    }
+
+    // Verifies: SEC-host-ports-refuse-the-engine G-25
+    #[tokio::test]
+    async fn host_ports_reordered_or_repeated_are_no_difference_per_source() {
+        let named = r#"{ "image": "debian",
+            "customizations": { "brood": { "hostPorts": [9223, 9222, 9222] } } }"#;
+        for (source, _, outcome, _, notes) in
+            start_holding_host_ports("host-ports-reordered", named, "9222,9223", true).await
+        {
+            let up = outcome.unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert_eq!(up.outcome, Outcome::Started, "{source}");
+            assert!(
+                !notes.iter().any(|n| n.contains("hostPorts")),
+                "{source}: {notes:?}"
+            );
+        }
     }
 
     // Verifies: SEC-host-ports-reachable-from-workspace G-25

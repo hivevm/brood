@@ -250,11 +250,6 @@ pub async fn start<B: Backend>(
 }
 
 impl Start {
-    /// Whether the Workspace shows its windows on the host's display.
-    pub fn wanted(&self) -> bool {
-        self.wanted
-    }
-
     /// Writes the X11 cookie of a container with the display again as it starts again, since a
     /// login of the host makes a new one (§3). It writes only where the host has a local display
     /// and the Workspace's cookie file exists; nothing fails where it cannot.

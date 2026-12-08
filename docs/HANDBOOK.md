@@ -485,8 +485,14 @@ Or for one run: `brood forward --host-port 9222`, held until Ctrl-C. Either way 
 the Workspace reaches `127.0.0.1:9222` of the host, through the tunnel, under every engine. No
 `socat` and no bridge address is needed, and a server that checks its `Host` sees `localhost`.
 Only the ports named are reached, and only on the host's loopback. A Git URL's `hostPorts` hold
-only with `brood up --allow-host-ports`. A port taken in the Workspace is shown with its error
-([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)).
+only with `brood up --allow-host-ports`. A port taken in the Workspace is shown with its error.
+A container keeps the ports it was created with. Where it reaches a port that the definition and
+the flags no longer allow, a port dropped from `hostPorts` or a Git URL's port without
+`--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rm <name>` and
+`brood up` create it anew, and for a Git URL `brood up --allow-host-ports` starts it as it is.
+The order of `hostPorts` and a port named twice make no difference. A port the definition adds is
+named, and the container reaches it once created anew
+([SEC-host-ports-refuse-the-engine §4](adr/SEC-host-ports-refuse-the-engine.md)).
 
 ### The daemon
 
