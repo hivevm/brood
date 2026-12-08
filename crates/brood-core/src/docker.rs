@@ -229,11 +229,11 @@ impl Backend for DockerBackend {
     }
 
     async fn inspect(&self, container: &str) -> Result<ContainerInfo, CoreError> {
-        let inspect = self
-            .docker
-            .inspect_container(container, None)
-            .await
-            .map_err(engine)?;
+        let inspect = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker.inspect_container(container, None)
+        })
+        .await
+        .map_err(engine)?;
         let id = inspect.id.unwrap_or_else(|| container.to_string());
         let host_network = inspect
             .host_config
@@ -871,8 +871,9 @@ fn transient(error: &bollard::errors::Error) -> bool {
 const LIST_ATTEMPTS: u32 = 5;
 const LIST_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Whether `error` is the list of containers that Podman answers while one has stopped and is not
-/// yet cleaned up: its state `stopped` is none the Docker API knows, and it turns `exited` soon.
+/// Whether `error` is the answer Podman 4 gives, to a list or an inspect, while a container has
+/// stopped and is not yet cleaned up: its state `stopped` is none the Docker API knows, and it
+/// turns `exited` soon. Later Podman answers `exited` itself.
 fn passing_state(error: &bollard::errors::Error) -> bool {
     matches!(
         error,
@@ -1009,20 +1010,30 @@ mod tests {
         assert_eq!(tries.load(Ordering::SeqCst), 1);
     }
 
+    /// The error bollard makes of an answer it cannot read, as its `decode_response` does.
+    fn undecodable(e: serde_json::Error) -> Error {
+        Error::JsonDataError {
+            message: e.to_string(),
+            column: e.column(),
+        }
+    }
+
     /// The error CI met on rootful Podman, listing while a container had just stopped.
     fn stopped_state() -> Error {
-        Error::JsonDataError {
-            message: "unknown variant `stopped`, expected one of ``, `created`, `running`, \
-                      `paused`, `restarting`, `exited`, `removing`, `dead`, `stopping` at line 1 \
-                      column 530"
-                .into(),
-            column: 530,
-        }
+        let answer = r#"[{"Id":"a","State":"stopped"}]"#;
+        undecodable(
+            serde_json::from_str::<Vec<bollard::models::ContainerSummary>>(answer).unwrap_err(),
+        )
     }
 
     #[tokio::test]
     async fn a_list_meeting_podmans_state_stopped_is_tried_again_and_another_answer_is_not() {
         assert!(passing_state(&stopped_state()));
+        let inspected = r#"{"Id":"a","State":{"Status":"stopped"}}"#;
+        assert!(passing_state(&undecodable(
+            serde_json::from_str::<bollard::models::ContainerInspectResponse>(inspected)
+                .unwrap_err()
+        )));
         assert!(!passing_state(&broken_stream()));
         assert!(!passing_state(&Error::JsonDataError {
             message: "unknown variant `frozen`".into(),
