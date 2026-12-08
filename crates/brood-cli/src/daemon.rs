@@ -1,6 +1,6 @@
 //! The host's `brood daemon`: one per user, on a Unix socket in a directory of the user's own,
 //! holding the forwards of every running Workspace until it is stopped
-//! (API-forwards-held-by-daemon).
+//! (API-daemon-holds-ports-both-ways).
 //!
 //! Its clients send one line, `status` or `stop`, and read one line back: the [`Status`] as JSON,
 //! or the same before the daemon ends.
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn the_directory_is_made_private_and_another_mode_or_owner_or_a_link_is_refused() {
-        //! Verifies: API-forwards-held-by-daemon G-19
+        //! Verifies: API-daemon-holds-ports-both-ways G-19
         use std::os::unix::fs::PermissionsExt;
         let base = base("dir");
         let dir = base.join("brood");
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn one_daemon_holds_the_lock() {
-        //! Verifies: API-forwards-held-by-daemon G-19
+        //! Verifies: API-daemon-holds-ports-both-ways G-19
         let dir = base("lock");
         let first = lock(&dir).unwrap();
         assert!(first.is_some());

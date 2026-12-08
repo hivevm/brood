@@ -1,7 +1,7 @@
 //! Forwarded ports on the host: each listens on `127.0.0.1` at the container's port, or the next
 //! free one, and carries each connection through the Exec Tunnel by the call `Connect`. The ports
 //! a process in the container opens are found by the call `WatchPorts`
-//! (API-forwards-held-by-daemon §3, §5, §6).
+//! (API-daemon-holds-ports-both-ways §3, §5, §6).
 
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -44,7 +44,7 @@ pub async fn listen(port: u16) -> Result<TcpListener, PortTaken> {
 }
 
 /// How a holder forwards a port, from `portsAttributes` and `otherPortsAttributes`
-/// (API-forwards-held-by-daemon §5, §6, §7).
+/// (API-daemon-holds-ports-both-ways §5, §6, §7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rule {
     pub label: Option<String>,
@@ -54,7 +54,7 @@ pub struct Rule {
     /// The protocol shown with the port, such as `http`.
     pub protocol: Option<String>,
     /// The host port that serves it, where it is not the same number: a pair of `appPort`
-    /// (API-host-browser-opened-for-ports §3).
+    /// (API-daemon-holds-ports-both-ways §15).
     pub host_port: Option<u16>,
 }
 
@@ -451,7 +451,7 @@ async fn carry(connection: Connection, port: u16, socket: TcpStream) -> Result<(
 
 /// Holds a port of the host's loopback that the Workspace reaches: `localhost:<port>` in the
 /// container, carried through the Exec Tunnel to `127.0.0.1:<port>` of the host
-/// (SEC-host-ports-reachable-from-workspace §1, §2). It returns when the tunnel ends, or at once
+/// (SEC-host-ports-refuse-the-engine §1, §2). It returns when the tunnel ends, or at once
 /// with the error that kept it from listening, such as a port taken in the container. A port
 /// where the container engine answers is refused at `Listen` and again before each connection,
 /// and its connections close (SEC-host-ports-refuse-the-engine §6). `opened` is called once it
@@ -641,7 +641,7 @@ async fn carry_to_host(connection: Connection, host: SocketAddr, id: u64) -> Res
 
 /// The error of a `Listen` the Brood Server refused. A server that predates the call answers it
 /// as unimplemented, with no message of its own, so the error names the call and how the new
-/// server is taken up (SEC-host-ports-reachable-from-workspace §1).
+/// server is taken up (SEC-host-ports-refuse-the-engine §1).
 fn refused_listen(status: &tonic::Status) -> String {
     if status.code() == tonic::Code::Unimplemented {
         return "the Workspace's Brood Server predates the call Listen; \
@@ -656,7 +656,7 @@ fn refused_listen(status: &tonic::Status) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+    //! Verifies: SEC-host-ports-refuse-the-engine G-25
     use super::{engine_head, refused_listen};
 
     #[test]

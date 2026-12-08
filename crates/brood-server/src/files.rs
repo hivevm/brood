@@ -1,7 +1,7 @@
 //! The files service: reads, writes, and lists paths in the container (G-7).
 //!
 //! The file system calls run on tokio's blocking threads, which need no driver
-//! (API-server-relay-and-stop-byte §3).
+//! (API-server-relay-and-listen-ports §3).
 
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};

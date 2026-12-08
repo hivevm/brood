@@ -21,10 +21,10 @@ pub const SOURCE_LABEL: &str = "brood.source";
 /// (API-subset-grown-by-accepted-adrs §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
 /// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
-/// commas (API-host-browser-opened-for-ports §3).
+/// commas (API-daemon-holds-ports-both-ways §15).
 pub const APP_PORTS_LABEL: &str = "brood.app-ports";
 /// The label that records the ports of the host's loopback the Workspace reaches, separated by
-/// commas (SEC-host-ports-reachable-from-workspace §4).
+/// commas (SEC-host-ports-refuse-the-engine §4).
 pub const HOST_PORTS_LABEL: &str = "brood.host-ports";
 
 /// The ports of `HOST_PORTS_LABEL`; an entry it cannot read is passed by.
@@ -371,7 +371,7 @@ pub struct Request {
     /// Share the host's logins with it (SEC-logins-shared-with-local-sources §2).
     pub share_logins: bool,
     /// Let a Git URL's Definition reach the host's ports it names
-    /// (SEC-host-ports-reachable-from-workspace §4).
+    /// (SEC-host-ports-refuse-the-engine §4).
     pub allow_host_ports: bool,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
@@ -585,7 +585,7 @@ fn port_list(ports: &[u16]) -> String {
 
 /// The ports of the host's loopback the Workspace of `plan` reaches: its Definition's
 /// `hostPorts`, for a Git URL's only where the user allowed them
-/// (SEC-host-ports-reachable-from-workspace §4).
+/// (SEC-host-ports-refuse-the-engine §4).
 pub fn host_ports(plan: &Plan) -> Vec<u16> {
     if plan.from_url && !plan.request.allow_host_ports {
         Vec::new()
@@ -605,7 +605,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     if !d.forward_ports.is_empty() {
         metadata.insert("forwardPorts".into(), d.forward_ports.clone().into());
     }
-    // How each port is forwarded, as the Definition gives it (API-forwards-held-by-daemon §2).
+    // How each port is forwarded, as the Definition gives it (API-daemon-holds-ports-both-ways §2).
     d.ports_attributes.insert_into(&mut metadata);
     if !d.remote_env.is_empty() {
         let env = d
@@ -2043,7 +2043,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-host-ports-reachable-from-workspace G-25
+    // Verifies: SEC-host-ports-refuse-the-engine G-25
     #[test]
     fn a_local_folders_host_ports_are_recorded_and_a_git_urls_only_where_allowed() {
         let source = folder(
@@ -2182,7 +2182,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_workspaces_name_gives_its_container_and_another_name_stays_a_container() {
-        // Verifies: API-forwards-held-by-daemon
+        // Verifies: API-daemon-holds-ports-both-ways
         let backend = FakeBackend::with(&[
             ("abcdef0123456789", "alpha", "/src/alpha"),
             ("fedcba9876543210", "beta", "/src/beta"),
@@ -3221,7 +3221,7 @@ mod tests {
 
     // Verifies: SEC-host-display-for-workspace G-26
     // Verifies: SEC-lifecycle-and-host-commands G-22
-    // Verifies: SEC-host-ports-reachable-from-workspace G-25
+    // Verifies: SEC-host-ports-refuse-the-engine G-25
     #[tokio::test]
     async fn every_source_carries_the_request_whole_into_its_plan() {
         let request = Request {

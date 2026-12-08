@@ -232,7 +232,7 @@ impl Backend for Fake {
             return Err(CoreError::Engine("the exec failed".into()));
         }
         let (client_end, mut server_end) = tokio::io::duplex(64 * 1024);
-        // The relay's first byte: a server answered (API-server-relay-and-stop-byte §4).
+        // The relay's first byte: a server answered (API-server-relay-and-listen-ports §4).
         tokio::io::AsyncWriteExt::write_all(&mut server_end, &[1])
             .await
             .map_err(CoreError::Io)?;
@@ -1212,7 +1212,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_frees_them_on_stop() {
-    //! Verifies: API-forwards-held-by-daemon
+    //! Verifies: API-daemon-holds-ports-both-ways
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
@@ -1300,7 +1300,7 @@ async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
-    //! Verifies: API-forwards-held-by-daemon
+    //! Verifies: API-daemon-holds-ports-both-ways
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -1323,7 +1323,7 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
-    //! Verifies: API-forwards-held-by-daemon G-18
+    //! Verifies: API-daemon-holds-ports-both-ways G-18
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -1647,7 +1647,7 @@ async fn a_session_ends_through_the_api_by_its_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
-    //! Verifies: API-forwards-held-by-daemon G-19
+    //! Verifies: API-daemon-holds-ports-both-ways G-19
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -1816,7 +1816,7 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_port_pair_at_its_host_port()
  {
-    //! Verifies: API-host-browser-opened-for-ports G-27
+    //! Verifies: API-daemon-holds-ports-both-ways G-27
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let (browse, notify, inside, host) = (free_port(), free_port(), free_port(), free_port());
     *fake.ports.lock().unwrap() = vec![browse, notify];
@@ -1914,7 +1914,7 @@ async fn output_of(fake: &Fake, id: u64) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_the_hosts_browser() {
-    //! Verifies: API-vscode-tasks-and-launch-run G-28
+    //! Verifies: API-vscode-runs-with-aliases G-28
     let folder = std::env::temp_dir().join(format!("brood-api-run-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -2092,7 +2092,7 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_that_is_missing_holds_nothing_and_refuses_nothing() {
-    //! Verifies: API-vscode-tasks-and-launch-run
+    //! Verifies: API-vscode-runs-with-aliases
     let folder = std::env::temp_dir().join(format!("brood-api-missing-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -2155,7 +2155,7 @@ async fn a_file_that_is_missing_holds_nothing_and_refuses_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_compound_answers_once_its_parts_started_and_each_address_opens_after_the_answer() {
-    //! Verifies: API-vscode-tasks-and-launch-run API-vscode-runs-with-aliases
+    //! Verifies: API-vscode-runs-with-aliases
     let folder = std::env::temp_dir().join(format!("brood-api-compound-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -2216,7 +2216,7 @@ async fn a_compound_answers_once_its_parts_started_and_each_address_opens_after_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_the_forwards() {
-    //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+    //! Verifies: SEC-host-ports-refuse-the-engine G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     fake.labels
@@ -2250,7 +2250,7 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     // The server's own listener is no found port served back to the host, after rounds of
-    // `WatchPorts` that would have found it (SEC-host-ports-reachable-from-workspace §1).
+    // `WatchPorts` that would have found it (SEC-host-ports-refuse-the-engine §1).
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let views = holder
         .forwards_now()
@@ -2265,11 +2265,11 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_number_forwarded() {
-    //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+    //! Verifies: SEC-host-ports-refuse-the-engine G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     // A process of the Workspace listens at the port first, so that the server's `Listen` fails
     // there and `WatchPorts` finds the process's port, which no listener of the server's holds
-    // (SEC-host-ports-reachable-from-workspace §1).
+    // (SEC-host-ports-refuse-the-engine §1).
     let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = own.local_addr().unwrap().port();
     fake.labels

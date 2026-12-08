@@ -55,7 +55,7 @@ function render() {
       button.dataset.name = w.name;
       button.addEventListener("click", () => select(w));
       // Each forward beside the button: one served over TCP is a link to its address on the host,
-      // opened in a new tab (API-host-browser-opened-for-ports §4).
+      // opened in a new tab (API-daemon-holds-ports-both-ways §16).
       const forwards = (w.forwards ?? []).map((f) => {
         const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
         return served
@@ -413,9 +413,9 @@ function forwardUrl(f) {
 }
 
 // A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-// the error that keeps it closed (API-forwards-held-by-daemon §11).
+// the error that keeps it closed (API-daemon-holds-ports-both-ways §11).
 function forwardText(f) {
-  // A port of the host the Workspace reaches (SEC-host-ports-reachable-from-workspace §5).
+  // A port of the host the Workspace reaches (SEC-host-ports-refuse-the-engine §5).
   if (f.toHost) {
     return f.error
       ? `host port ${f.port}: ${f.error}`
@@ -652,7 +652,7 @@ function size(bytes) {
 }
 
 // The tab Run: the Workspace's VS Code tasks and launch configurations, each run as a process
-// Session shown in the tab Sessions (API-vscode-tasks-and-launch-run §7).
+// Session shown in the tab Sessions (API-vscode-runs-with-aliases §7).
 
 let runInputs = [];
 

@@ -177,7 +177,7 @@ pub trait Backend: Send + Sync {
     ) -> impl Future<Output = Result<Tunnel, CoreError>> + Send;
 
     /// Starts a command in a running container as `user` with `env`, detached: the engine owns
-    /// the process, which outlives every client's exec (API-server-relay-and-stop-byte §1).
+    /// the process, which outlives every client's exec (API-server-relay-and-listen-ports §1).
     fn exec_detached(
         &self,
         container: &str,
@@ -234,15 +234,15 @@ pub struct ContainerInfo {
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
     /// The `forwardPorts` of its `devcontainer.metadata` label
-    /// (API-forwards-held-by-daemon §2).
+    /// (API-daemon-holds-ports-both-ways §2).
     pub forward_ports: Vec<u16>,
-    /// Its `portsAttributes` and `otherPortsAttributes` (API-forwards-held-by-daemon §2).
+    /// Its `portsAttributes` and `otherPortsAttributes` (API-daemon-holds-ports-both-ways §2).
     pub ports_attributes: brood_devcontainer::PortsAttributes,
     /// Whether it shares the host's network, where its ports are the host's already and none is
     /// forwarded as found.
     pub host_network: bool,
     /// Its labels, as the engine names them: Brood's own records of what the holder of its
-    /// forwards reads, such as `appPort` (API-host-browser-opened-for-ports §3).
+    /// forwards reads, such as `appPort` (API-daemon-holds-ports-both-ways §15).
     pub labels: std::collections::HashMap<String, String>,
 }
 

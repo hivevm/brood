@@ -1,6 +1,6 @@
 //! What a Definition asks of Brood beyond the ports it forwards: `appPort`
-//! (API-host-browser-opened-for-ports §3), and `customizations.brood`, with the host's ports a
-//! Workspace reaches (SEC-host-ports-reachable-from-workspace §3) and the host's display
+//! (API-daemon-holds-ports-both-ways §15), and `customizations.brood`, with the host's ports a
+//! Workspace reaches (SEC-host-ports-refuse-the-engine §3) and the host's display
 //! (SEC-host-display-for-workspace §1).
 
 use serde_json::{Map, Value};
@@ -151,7 +151,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // Verifies: API-host-browser-opened-for-ports G-27
+    // Verifies: API-daemon-holds-ports-both-ways G-27
     #[test]
     fn app_port_is_read_in_each_form_and_another_is_refused() {
         let pair = |host, container| AppPort { host, container };
@@ -176,7 +176,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-host-ports-reachable-from-workspace G-25 SEC-host-display-for-workspace G-26 API-subset-grown-by-accepted-adrs
+    // Verifies: SEC-host-ports-refuse-the-engine G-25 SEC-host-display-for-workspace G-26 API-subset-grown-by-accepted-adrs
     #[test]
     fn customizations_brood_reads_host_ports_and_display_and_refuses_another_key() {
         let object = |value: Value| value.as_object().unwrap().clone();

@@ -304,7 +304,7 @@ brood: opening http://localhost:5173
   `${workspaceFolderBasename}`, `${env:NAME}`, and `${input:id}` are read; an input is asked on the
   terminal. Any other variable is refused by name.
 - The web UI lists both in the tab Run, and shows what it starts in the tab Sessions
-  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)).
+  ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)).
 
 ## 5. Git URLs and the host's logins
 
@@ -464,7 +464,7 @@ listen on, within a second or two.
   closed, and `silent` serves it unannounced. `openBrowser` and `openPreview` open
   `http://localhost:<port>` in the host's browser once the port is served, once per port while
   the container runs. The browser is the one `BROWSER` names, else `xdg-open`, or `open` on macOS
-  ([API-host-browser-opened-for-ports](adr/API-host-browser-opened-for-ports.md)).
+  ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)).
 - `appPort` is forwarded as `forwardPorts` is. A pair `"<host>:<container>"` serves the port in
   the container at that host port, or not at all.
 - A UDP port a process binds is served as UDP, and so is a port of `forwardPorts` whose
@@ -506,7 +506,7 @@ Workspace until `brood daemon stop` or the host's restart. `brood daemon status`
 Ctrl-C on `brood forward` leaves them held. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
 `/tmp/brood-<uid>/`. Where it cannot start, no port is forwarded, and `brood forward` and
 `brood serve` say so
-([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)).
+([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)).
 
 ## 8. What a Workspace uses
 

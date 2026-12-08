@@ -1,6 +1,6 @@
 //! The test pattern of the golden path: the client and the Brood Server's service in one process,
 //! joined by an in-memory duplex stream in place of the Exec Tunnel.
-//! Verifies: API-server-relay-and-stop-byte G-1 G-2
+//! Verifies: API-server-relay-and-listen-ports G-1 G-2
 
 use brood_client::{ClientError, Connection};
 use brood_server::{BroodService, Identity, SERVER_VERSION, serve};
@@ -43,7 +43,7 @@ async fn handshake_refuses_another_protocol_version_and_names_both() {
         if client == brood_proto::PROTOCOL_VERSION && server == other)
     );
     // The message names both versions, the Sessions, and the command that restarts the server
-    // (API-server-relay-and-stop-byte §8).
+    // (API-server-relay-and-listen-ports §8).
     let message = error.to_string();
     assert!(message.contains("0 Session(s)"), "{message}");
     assert!(message.contains("brood restart-server"), "{message}");

@@ -1,5 +1,5 @@
 //! The subset of VS Code's `.vscode/tasks.json` and `.vscode/launch.json` that Brood runs
-//! (API-vscode-tasks-and-launch-run §1, §2, §4, §5, §6). It reads the files and substitutes their
+//! (API-vscode-runs-with-aliases §1, §2, §4, §5, §6). It reads the files and substitutes their
 //! variables; `brood-api` runs what they describe.
 
 use serde_json::{Map, Value};
@@ -657,7 +657,7 @@ pub fn unclosed_variable(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-vscode-tasks-and-launch-run G-28
+    //! Verifies: API-vscode-runs-with-aliases G-28
     use super::*;
 
     const TASKS: &str = r#"{

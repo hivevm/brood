@@ -1,7 +1,7 @@
 //! The Brood Server binary over the pipes of a child process, as an exec gives them: it answers
 //! the Handshake on its standard streams, runs a terminal on its runtime without the I/O driver,
 //! holds no socket, and reports the ports that listen on its timer.
-//! Verifies: API-server-relay-and-stop-byte Q-5 G-6
+//! Verifies: API-server-relay-and-listen-ports Q-5 G-6
 //!
 //! The child is started with std, not tokio::process: tokio's process feature brings its signal
 //! driver. The binary builds its runtime without the I/O driver, so it holds no socket pair even
@@ -105,7 +105,7 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
 
 #[tokio::test]
 async fn the_binary_reports_a_port_that_starts_listening() {
-    //! Verifies: API-forwards-held-by-daemon G-18
+    //! Verifies: API-daemon-holds-ports-both-ways G-18
     // `WatchPorts` reads the ports on the binary's timer; a test's runtime has every driver, so
     // only a run of the binary shows a runtime without it.
     let (_server, connection) = start().await;

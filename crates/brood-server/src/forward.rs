@@ -1,8 +1,8 @@
 //! Forwarded ports: a connection of the host, carried by the call `Connect`, to a server inside
-//! the container (API-forwards-held-by-daemon §3, §4).
+//! the container (API-daemon-holds-ports-both-ways §3, §4).
 //!
 //! As the processes service does, the socket is served by plain threads, and it listens on no
-//! port (API-server-relay-and-stop-byte §3).
+//! port (API-server-relay-and-listen-ports §3).
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpStream};
@@ -138,7 +138,7 @@ pub struct Pending {
 }
 
 /// The ports of the server's own `Listen` calls at one moment, which `WatchPorts` passes by
-/// (SEC-host-ports-reachable-from-workspace §1).
+/// (SEC-host-ports-refuse-the-engine §1).
 #[derive(Default)]
 pub(crate) struct Own {
     /// The ports a call listens on.
@@ -181,7 +181,7 @@ impl Drop for Held {
 }
 
 impl Pending {
-    /// The ports of the `Listen` calls now (SEC-host-ports-reachable-from-workspace §1).
+    /// The ports of the `Listen` calls now (SEC-host-ports-refuse-the-engine §1).
     pub(crate) fn own(&self) -> Own {
         // Binding is read before listening, as `listen_call` records listening before it forgets
         // binding: a port whose binding this misses is found listening.
@@ -219,7 +219,7 @@ impl Pending {
 pub type ListenStream = tokio_stream::wrappers::ReceiverStream<Result<ListenEvent, Status>>;
 
 /// Listens on `port` of the container's loopback and announces each connection
-/// (SEC-host-ports-reachable-from-workspace §1).
+/// (SEC-host-ports-refuse-the-engine §1).
 pub(crate) async fn listen_call(
     port: u32,
     pending: std::sync::Arc<Pending>,
@@ -230,7 +230,7 @@ pub(crate) async fn listen_call(
         .ok_or_else(|| Status::invalid_argument(format!("{port} is no port")))?;
     // Recorded before the bind, so that `WatchPorts` never finds the listener as a port of the
     // Workspace, and forgotten after the listeners on a failure
-    // (SEC-host-ports-reachable-from-workspace §1).
+    // (SEC-host-ports-refuse-the-engine §1).
     let binding = pending.bind_on(port);
     let v4 = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
@@ -311,7 +311,7 @@ pub(crate) async fn listen_call(
 }
 
 /// Joins the connection the client's first message names to the call
-/// (SEC-host-ports-reachable-from-workspace §1).
+/// (SEC-host-ports-refuse-the-engine §1).
 pub(crate) async fn accept_call(
     mut input: Streaming<AcceptInput>,
     pending: std::sync::Arc<Pending>,
@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn one_moment_of_own_finds_a_port_its_listen_call_binds_or_listens_on() {
-        //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+        //! Verifies: SEC-host-ports-refuse-the-engine G-25
         let pending = Arc::new(Pending::default());
         // Calls bind, then listen as `listen_call` does, and the last few listen on: each call
         // from `ended` to below `started` binds or listens at each moment.

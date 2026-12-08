@@ -1,5 +1,5 @@
 //! Runs a Workspace's VS Code tasks and launch configurations without a debugger, as `brood task`,
-//! `brood launch`, and the web UI's tab `Run` do (API-vscode-tasks-and-launch-run). The files are
+//! `brood launch`, and the web UI's tab `Run` do (API-vscode-runs-with-aliases). The files are
 //! read by `brood_devcontainer::vscode`; here their commands run through the Brood Server.
 
 use std::collections::HashMap;
@@ -920,7 +920,7 @@ pub fn launch_inputs(runnables: &Runnables, name: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-vscode-tasks-and-launch-run G-28
+    //! Verifies: API-vscode-runs-with-aliases G-28
     use super::*;
 
     #[test]

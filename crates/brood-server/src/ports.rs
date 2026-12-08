@@ -1,5 +1,5 @@
 //! The ports processes in the container listen on, read from `/proc/net` and streamed as they
-//! start and stop (API-forwards-held-by-daemon §3). The server itself listens on no port.
+//! start and stop (API-daemon-holds-ports-both-ways §3). The server itself listens on no port.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -96,7 +96,7 @@ pub(crate) fn watch(
             let read = dir.clone();
             let range = clients.clone();
             // The server's own listeners of `Listen` are no port of the Workspace
-            // (SEC-host-ports-reachable-from-workspace §1). They are taken before and after the
+            // (SEC-host-ports-refuse-the-engine §1). They are taken before and after the
             // read, so that a listener seen in the tables is one of them, even where its call
             // began or ended during the read.
             let before = own.as_ref().map(|own| own.own());
@@ -161,7 +161,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_servers_own_listener_of_listen_is_no_port_of_the_workspace() {
-        //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+        //! Verifies: SEC-host-ports-refuse-the-engine G-25
         let dir = std::env::temp_dir().join(format!("brood-proc-own-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tcp"), TCP).unwrap();
@@ -182,7 +182,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_listener_a_listen_call_opens_is_never_reported() {
-        //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+        //! Verifies: SEC-host-ports-refuse-the-engine G-25
         let pending = std::sync::Arc::new(crate::forward::Pending::default());
         let port = std::net::TcpListener::bind("127.0.0.1:0")
             .unwrap()
@@ -215,7 +215,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_port_of_the_workspaces_stays_found_while_a_listen_call_fails_to_bind_it() {
-        //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+        //! Verifies: SEC-host-ports-refuse-the-engine G-25
         let dir = std::env::temp_dir().join(format!("brood-proc-bind-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tcp"), TCP).unwrap();
@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn the_tables_of_a_folder_are_read_by_transport() {
-        //! Verifies: API-forwards-held-by-daemon G-18
+        //! Verifies: API-daemon-holds-ports-both-ways G-18
         let dir = std::env::temp_dir().join(format!("brood-proc-net-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tcp"), TCP).unwrap();

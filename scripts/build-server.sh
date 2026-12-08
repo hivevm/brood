@@ -11,7 +11,7 @@
 #
 # With --protocol-mismatch it builds, for the target of this machine only, a server that speaks
 # another protocol version, the feature protocol-mismatch, into target/brood-server-mismatch/,
-# for the integration test of the Handshake (API-server-relay-and-stop-byte §8).
+# for the integration test of the Handshake (API-server-relay-and-listen-ports §8).
 #
 # Usage:
 #     scripts/build-server.sh [--root <dir>] [--protocol-mismatch]

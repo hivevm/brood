@@ -1,5 +1,5 @@
 //! `brood task` and `brood launch`: a Workspace's VS Code tasks and launch configurations, run
-//! attached as `brood exec` runs a command (API-vscode-tasks-and-launch-run §7).
+//! attached as `brood exec` runs a command (API-vscode-runs-with-aliases §7).
 
 use std::future::Future;
 use std::io::{BufRead, IsTerminal, Write};
@@ -166,7 +166,7 @@ impl Watch {
     }
 
     /// The URL of the first line that `data` completes on its stream and `ready` matches, once,
-    /// with the opener to open it by (API-vscode-tasks-and-launch-run §5).
+    /// with the opener to open it by (API-vscode-runs-with-aliases §5).
     fn saw(&mut self, data: &[u8], error: bool) -> Option<(String, brood_core::opener::Opener)> {
         let ready = self.ready.as_ref()?;
         let url = self

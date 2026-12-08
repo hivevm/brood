@@ -103,14 +103,14 @@ pub struct Definition {
     pub lock: Option<Lock>,
     /// The lifecycle commands (SEC-lifecycle-and-host-commands).
     pub lifecycle: Lifecycle,
-    /// The ports served on the host's loopback (API-forwards-held-by-daemon §1).
+    /// The ports served on the host's loopback (API-daemon-holds-ports-both-ways §1).
     pub forward_ports: Vec<u16>,
-    /// How each port is forwarded (API-forwards-held-by-daemon §1).
+    /// How each port is forwarded (API-daemon-holds-ports-both-ways §1).
     pub ports_attributes: PortsAttributes,
-    /// The ports of `appPort`, forwarded as `forwardPorts` (API-host-browser-opened-for-ports §3).
+    /// The ports of `appPort`, forwarded as `forwardPorts` (API-daemon-holds-ports-both-ways §15).
     pub app_ports: Vec<AppPort>,
     /// What `customizations.brood` asks: the host's ports and display
-    /// (SEC-host-ports-reachable-from-workspace §3, SEC-host-display-for-workspace §1).
+    /// (SEC-host-ports-refuse-the-engine §3, SEC-host-display-for-workspace §1).
     pub brood: BroodCustomizations,
     /// The CPUs and memory `hostRequirements` asks of the host
     /// (API-run-args-and-host-requirements).

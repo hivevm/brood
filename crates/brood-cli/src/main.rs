@@ -425,7 +425,7 @@ async fn up(
 }
 
 /// Starts `brood daemon` where none runs, so that the forwards outlive brood; a daemon that does
-/// not start is named, and fails nothing (API-forwards-held-by-daemon §10).
+/// not start is named, and fails nothing (API-daemon-holds-ports-both-ways §10).
 async fn start_daemon() -> Option<daemon::Status> {
     let started = match daemon::dir() {
         Ok(dir) => daemon::ensure(&dir).await,
@@ -448,7 +448,7 @@ async fn start_daemon() -> Option<daemon::Status> {
 }
 
 /// `brood daemon`: holds the forwards in the foreground, or tells of the daemon that runs, or
-/// stops it (API-forwards-held-by-daemon §10, §5).
+/// stops it (API-daemon-holds-ports-both-ways §10, §5).
 async fn daemon_command(action: Option<DaemonAction>) -> Done {
     let dir = daemon::dir()?;
     match action {
@@ -566,7 +566,7 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
     settings.telemetry = exported.clone();
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
-    // (API-forwards-held-by-daemon §9, §11).
+    // (API-daemon-holds-ports-both-ways §9, §11).
     if start_daemon().await.is_some() {
         say(
             Severity::Info,
@@ -606,8 +606,8 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
 }
 
 /// Shows the forwards the daemon holds of a Workspace, starting the daemon where none runs. It
-/// holds no forward itself (API-forwards-held-by-daemon §9, §10, §11); with `host_ports`, it holds
-/// those host ports while it runs (SEC-host-ports-reachable-from-workspace §3).
+/// holds no forward itself (API-daemon-holds-ports-both-ways §9, §10, §11); with `host_ports`, it holds
+/// those host ports while it runs (SEC-host-ports-refuse-the-engine §3).
 async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
@@ -632,7 +632,7 @@ async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
         return show_forwards(&backend, &workspace.name, &info.ports_attributes).await;
     }
     // The host's ports the Workspace reaches are held by this command, until it ends
-    // (SEC-host-ports-reachable-from-workspace §3). A port where the container engine answers
+    // (SEC-host-ports-refuse-the-engine §3). A port where the container engine answers
     // ends it with that error (SEC-host-ports-refuse-the-engine §6).
     let (_, connection) = session::connect(Some(&workspace.container)).await?;
     let mut reaching = tokio::task::JoinSet::new();
@@ -669,7 +669,7 @@ async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
 
 /// Prints the forwards of the Workspace `name` as the daemon holds them, each once, and each found
 /// port that closes, until the Workspace stopped and the daemon closed its ports
-/// (API-forwards-held-by-daemon §11).
+/// (API-daemon-holds-ports-both-ways §11).
 async fn show_forwards(
     backend: &DockerBackend,
     name: &str,
@@ -809,7 +809,7 @@ async fn ping(given: Option<&str>) -> Done {
 }
 
 /// Names the Brood Server that runs in the container and the Sessions it ends, ends it, and
-/// starts the one of this brood (API-server-relay-and-stop-byte §9).
+/// starts the one of this brood (API-server-relay-and-listen-ports §9).
 async fn restart(given: Option<&str>) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
@@ -820,7 +820,7 @@ async fn restart(given: Option<&str>) -> Done {
         .unwrap_or(Err(ClientError::Closed));
     let (version, protocol, sessions) = match hello {
         Ok(mut connection) => {
-            // The Sessions this ends, by name (API-server-relay-and-stop-byte §9).
+            // The Sessions this ends, by name (API-server-relay-and-listen-ports §9).
             let listed = tokio::time::timeout(Duration::from_secs(10), connection.sessions())
                 .await
                 .ok()
@@ -924,7 +924,7 @@ async fn exec(
 }
 
 /// The Workspace's folder, its tasks and launch configurations, and the connection that reads
-/// them (API-vscode-tasks-and-launch-run §1).
+/// them (API-vscode-runs-with-aliases §1).
 async fn runnables_of(
     given: Option<&str>,
 ) -> Result<(String, Connection, String, brood_core::vscode::Runnables), Box<dyn std::error::Error>>

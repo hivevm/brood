@@ -1,6 +1,6 @@
 # API-daemon-holds-ports-both-ways: The brood daemon holds every port between host and Workspace in both directions, `brood forward --host-port` alone beside it, and opens the host's browser where a port asks
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-08
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood daemon`, `brood up`, `brood forward`, and `brood serve`, the web UI

@@ -1,6 +1,6 @@
 # SEC-host-ports-refuse-the-engine: A Workspace reaches a port of the host's loopback that its Definition or the user names, through its Exec Tunnel, and never the container engine's
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-08
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-core/`, the commands `brood up` and `brood forward`

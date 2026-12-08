@@ -29,7 +29,8 @@ than anywhere else, and none beats one that has stopped being true.
 
 `brood` runs on the host and alone holds the engine's API. The Brood Server runs in the Workspace
 as long as the container does. Each Exec Tunnel reaches it through a relay on a Unix socket that
-only its user enters ([API-server-relay-and-stop-byte](adr/API-server-relay-and-stop-byte.md)).
+only its user enters
+([API-server-relay-and-listen-ports](adr/API-server-relay-and-listen-ports.md)).
 The trust boundary between host and Workspace is the specification's *Threats*.
 
 More crossings sit beside the diagram. `brood serve` offers the local API on the host's
@@ -37,10 +38,10 @@ loopback, where a browser or another UI drives Brood
 ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). A `brood daemon` on the
 host serves each forwarded port of a Workspace on the host's loopback, and answers its clients on
 a Unix socket of the host's user
-([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)). The engine pulls images
-from their registries, and short-lived helper containers fetch Features from a registry and clone
-Git URLs from their remotes. In a Workspace without Claude Code, Anthropic's installer downloads
-it.
+([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)). The engine pulls
+images from their registries, and short-lived helper containers fetch Features from a registry
+and clone Git URLs from their remotes. In a Workspace without Claude Code, Anthropic's installer
+downloads it.
 
 ## Building blocks
 
@@ -67,7 +68,7 @@ The seven crates and the edges allowed between them are
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
   module `forward` connects a forwarded port's call to a server inside the container. It also
   listens for the call `Listen` and joins each connection it accepts to a call `Accept`
-  ([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)). Its
+  ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). Its
   module
   `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
   by the call `WatchPorts`. Built static for musl
@@ -105,7 +106,7 @@ The seven crates and the edges allowed between them are
   them to it, and writes and removes its X11 cookie
   ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)), and its module
   `opener` opens a URL in the host's browser
-  ([API-host-browser-opened-for-ports](adr/API-host-browser-opened-for-ports.md)). It speaks no
+  ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)). It speaks no
   gRPC.
 - **brood-client** — `Connection`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
@@ -135,13 +136,13 @@ The seven crates and the edges allowed between them are
   `Holder` holds the forwards of every running Workspace for `brood daemon`, and its `found_rule`
   decides which found port a holder serves. It opens the host's browser where a port's attributes
   ask, and holds the host's ports a Workspace reaches
-  ([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)).
+  ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
   Its module `run` runs the tasks and launch configurations of a Workspace's `.vscode`, which the
   module `vscode` of `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API
   alike. Its `dispatch` alone expands a compound and starts what runs detached; each part's
   address opens on its own, `brood launch` waits for them, and the API answers once the parts
   started. A caller runs only the main command it asked to attach
-  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)). Its module `lines`
+  ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)). Its module `lines`
   cuts a process's standard output and standard error into lines, with a buffer per stream, for
   `run`, for the log records of `telemetry`, and for the terminal's side of `brood launch`.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
@@ -154,7 +155,7 @@ The seven crates and the edges allowed between them are
   it lists the tasks and launch configurations, asks for their inputs on the terminal, and writes
   what runs, opening the host's browser where a configuration's `serverReadyAction` asks; the
   API's module `run` dispatches them
-  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)). Its tests hold the
+  ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)). Its tests hold the
   structural test of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
   `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
@@ -322,7 +323,7 @@ The files and processes services ride the same tunnel (G-7):
    ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
    The ports of `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only
    with `--allow-host-ports`
-   ([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)).
+   ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
    The host's display is asked for by `--display`, and for a local folder also by
    `customizations.brood.display`
    ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)).
@@ -390,7 +391,7 @@ under a rootless engine, whose root is the host's user. The clone then starts as
 except that no file of it is read through a symbolic link, and a build reads nothing outside it.
 
 `brood daemon`
-([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)):
+([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)):
 
 1. The module `daemon` of `brood-cli` makes its directory, `$XDG_RUNTIME_DIR/brood/` or
    `/tmp/brood-<uid>/`, with the mode `0700`, and refuses one of another owner or mode. It takes
@@ -454,11 +455,11 @@ container's name or id. Given none, it takes the current Workspace's
 `brood stats` alone, given none, shows every running Workspace.
 
 `brood forward [<name>]`
-([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) takes its argument so. It
-refuses a container that is no Workspace, or one that is stopped,
+([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)) takes its argument
+so. It refuses a container that is no Workspace, or one that is stopped,
 starts the daemon, and prints the daemon's forwards of the Workspace. It holds no forward itself;
 with `--host-port`, it holds the host's ports it names until it ends
-([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)). It
+([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). It
 calls `reach_host` of `brood-client` for each, with the calls and the probe of the holder's step 6
 below, outside the holder. The daemon alone runs the holder, for each running Workspace; a tunnel
 that fails to open is tried again:
@@ -467,7 +468,7 @@ that fails to open is tried again:
    container's `devcontainer.metadata` label; of several entries, a later one's attributes of a
    port win. The ports of `appPort`, from the label `brood.app-ports`, are named as
    `forwardPorts` are, a pair at its host port
-   ([API-host-browser-opened-for-ports](adr/API-host-browser-opened-for-ports.md)).
+   ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)).
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
    port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
    a taken port stays closed, named.
