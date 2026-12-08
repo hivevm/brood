@@ -54,6 +54,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../web/app.js"),
     ),
     (
+        "/markdown.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/markdown.js"),
+    ),
+    (
         "/style.css",
         "text/css; charset=utf-8",
         include_bytes!("../web/style.css"),

@@ -390,8 +390,8 @@ Sends a signal to the process group of a Session, without attaching to it. The b
 
 `signal` is a name, with or without `SIG`, or a number, as Linux numbers it; `TERM` where none is
 given. The answer is `{ "session": 3, "signal": 9 }`. A signal that cannot be read gets `400`; a
-Session that has ended or is unknown, the error of the Brood Server. The web UI's Sessions tab
-ends a Session by its button "End", and watches one by its button "Watch".
+Session that has ended or is unknown, the error of the Brood Server. The web UI's column of
+Sessions ends a Session by its button "End", and watches one by its button "Watch".
 
 ### `GET /api/v1/workspaces/{name}/process?session=<id>&watch=<bool>`
 

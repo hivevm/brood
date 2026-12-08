@@ -596,6 +596,7 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
     let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
     for asset in [
         "/app.js",
+        "/markdown.js",
         "/style.css",
         "/vendor/xterm.mjs",
         "/vendor/xterm.css",
@@ -1576,7 +1577,7 @@ async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_w
     assert!(text.contains(r#"{"stdout":"got=typed\n"}"#), "{text}");
     assert_eq!(seen.last().unwrap()["exit"]["code"], 4, "{text}");
 
-    // An exited command, as the Sessions tab opens it: its output, its exit, then gone.
+    // An exited command, as the column of Sessions opens it: its output, its exit, then gone.
     let mut socket = served
         .socket(&format!("/api/v1/workspaces/alpha/process?session={gone}"))
         .await

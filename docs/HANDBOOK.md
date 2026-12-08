@@ -303,7 +303,7 @@ brood: opening http://localhost:5173
   brood lists it and names it where it would run. `${workspaceFolder}`,
   `${workspaceFolderBasename}`, `${env:NAME}`, and `${input:id}` are read; an input is asked on the
   terminal. Any other variable is refused by name.
-- The web UI lists both in the tab Run, and shows what it starts in the tab Sessions
+- The web UI lists both in the tab Run, and shows there the output of what it starts
   ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)).
 
 ## 5. Git URLs and the host's logins
@@ -550,12 +550,14 @@ brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 `brood serve` serves the web UI on `127.0.0.1` with a one-time token, on a port the system picks
 unless `--port` names one. The sidebar lists every Workspace with its state and its use, kept live,
 and *New* starts one from a folder or a Git URL. For the one selected, the middle opens a terminal,
-runs Claude Code interactively or with a prompt, shows its files read-only, lists its Sessions to
-open again, and runs its tasks; the menu beside its name removes it. The column on the right, which
-the button at the top right shows and hides, holds its state, its source, its use and peaks, its
-forwarded ports, and its Sessions. A port served over TCP is a link that opens it in a new tab. The
-UI starts a Git URL without the host's logins and without its host command; use `brood up` with the
-options for those.
+runs Claude Code interactively, shows its files read-only, and runs its tasks; the menu beside its
+name removes it. Its tab Claude is a chat with Claude Code: Enter sends a prompt, Shift+Enter adds a
+line, each answer shows its Markdown, and each next prompt goes on with the same conversation until
+*New chat* starts another. The browser keeps each Workspace's chat, its last 100 messages. The
+column on the right, which the button at the top right shows and hides, holds its state, its source,
+its use and peaks, its forwarded ports, and its Sessions, each with buttons to open, watch, or end
+it. A port served over TCP is a link that opens it in a new tab. The UI starts a Git URL without the
+host's logins and without its host command; use `brood up` with the options for those.
 
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.
