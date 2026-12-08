@@ -131,20 +131,87 @@ fn join(socket: TcpStream) -> Result<(ConnectStream, Feed), Status> {
 pub struct Pending {
     next: std::sync::atomic::AtomicU64,
     sockets: std::sync::Mutex<std::collections::HashMap<u64, (u64, TcpStream)>>,
+    /// The ports a `Listen` call listens on, and those it binds and may fail on, each with the
+    /// number of calls.
     listening: std::sync::Mutex<std::collections::HashMap<u16, usize>>,
+    binding: std::sync::Mutex<std::collections::HashMap<u16, usize>>,
+}
+
+/// The ports of the server's own `Listen` calls at one moment, which `WatchPorts` passes by
+/// (SEC-host-ports-reachable-from-workspace §1).
+#[derive(Default)]
+pub(crate) struct Own {
+    /// The ports a call listens on.
+    pub listening: std::collections::BTreeSet<u16>,
+    /// The ports a call binds, which are its own only where the bind succeeds.
+    pub binding: std::collections::BTreeSet<u16>,
+}
+
+impl Own {
+    /// Joins the ports of `other`, a moment later.
+    pub(crate) fn join(mut self, other: Own) -> Own {
+        self.listening.extend(other.listening);
+        self.binding.extend(other.binding);
+        self
+    }
+}
+
+/// A port a `Listen` call binds or listens on, recorded until this drops.
+pub(crate) struct Held {
+    pending: std::sync::Arc<Pending>,
+    port: u16,
+    listening: bool,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let ports = if self.listening {
+            &self.pending.listening
+        } else {
+            &self.pending.binding
+        };
+        let mut ports = ports.lock().unwrap();
+        if let Some(count) = ports.get_mut(&self.port) {
+            *count -= 1;
+            if *count == 0 {
+                ports.remove(&self.port);
+            }
+        }
+    }
 }
 
 impl Pending {
-    /// Whether a `Listen` call listens on `port`: `WatchPorts` passes it by, so that no holder
-    /// forwards the server's own listener back to the host (SEC-host-ports-reachable-from-workspace
-    /// §1).
-    pub(crate) fn listens(&self, port: u16) -> bool {
-        self.listening.lock().unwrap().contains_key(&port)
+    /// The ports of the `Listen` calls now (SEC-host-ports-reachable-from-workspace §1).
+    pub(crate) fn own(&self) -> Own {
+        // Binding is read before listening, as `listen_call` records listening before it forgets
+        // binding: a port whose binding this misses is found listening.
+        let binding = self.binding.lock().unwrap().keys().copied().collect();
+        let listening = self.listening.lock().unwrap().keys().copied().collect();
+        Own { listening, binding }
     }
 
-    /// Records that a `Listen` call listens on `port`.
-    pub(crate) fn listen_on(&self, port: u16) {
-        *self.listening.lock().unwrap().entry(port).or_default() += 1;
+    /// Records that a `Listen` call listens on `port`, until the guard drops.
+    pub(crate) fn listen_on(self: &std::sync::Arc<Self>, port: u16) -> Held {
+        self.hold(port, true)
+    }
+
+    /// Records that a `Listen` call binds `port`, until the guard drops.
+    pub(crate) fn bind_on(self: &std::sync::Arc<Self>, port: u16) -> Held {
+        self.hold(port, false)
+    }
+
+    fn hold(self: &std::sync::Arc<Self>, port: u16, listening: bool) -> Held {
+        let ports = if listening {
+            &self.listening
+        } else {
+            &self.binding
+        };
+        *ports.lock().unwrap().entry(port).or_default() += 1;
+        Held {
+            pending: std::sync::Arc::clone(self),
+            port,
+            listening,
+        }
     }
 }
 
@@ -161,6 +228,10 @@ pub(crate) async fn listen_call(
         .ok()
         .filter(|p| *p != 0)
         .ok_or_else(|| Status::invalid_argument(format!("{port} is no port")))?;
+    // Recorded before the bind, so that `WatchPorts` never finds the listener as a port of the
+    // Workspace, and forgotten after the listeners on a failure
+    // (SEC-host-ports-reachable-from-workspace §1).
+    let binding = pending.bind_on(port);
     let v4 = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .await
         .map_err(|e| {
@@ -182,7 +253,9 @@ pub(crate) async fn listen_call(
     let call = pending
         .next
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    pending.listen_on(port);
+    // Listening is recorded before binding is forgotten, so that no moment finds neither.
+    let listening = pending.listen_on(port);
+    drop(binding);
     tokio::spawn(async move {
         let accept_v6 = async |listener: &Option<tokio::net::TcpListener>| match listener {
             Some(listener) => listener.accept().await,
@@ -217,8 +290,10 @@ pub(crate) async fn listen_call(
                 break;
             }
         }
-        // The call ended: the listeners close as they drop, and so do the connections nobody
-        // took.
+        // The call ended: the listeners close, and so do the connections nobody took. The port
+        // is forgotten only after its listeners closed.
+        drop(v4);
+        drop(v6);
         pending
             .sockets
             .lock()
@@ -230,13 +305,7 @@ pub(crate) async fn listen_call(
                 }
                 !mine
             });
-        let mut listening = pending.listening.lock().unwrap();
-        if let Some(count) = listening.get_mut(&port) {
-            *count -= 1;
-            if *count == 0 {
-                listening.remove(&port);
-            }
-        }
+        drop(listening);
     });
     Ok(tokio_stream::wrappers::ReceiverStream::new(stream))
 }
@@ -439,5 +508,60 @@ async fn peer(
                 Err(_) => return source,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// The port of the `n`th call of the test below.
+    fn port_of(n: u64) -> u16 {
+        (n % 50_000) as u16 + 1
+    }
+
+    #[test]
+    fn one_moment_of_own_finds_a_port_its_listen_call_binds_or_listens_on() {
+        //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+        let pending = Arc::new(Pending::default());
+        // Calls bind, then listen as `listen_call` does, and the last few listen on: each call
+        // from `ended` to below `started` binds or listens at each moment.
+        let started = Arc::new(AtomicU64::new(0));
+        let ended = Arc::new(AtomicU64::new(0));
+        let calls = {
+            let pending = Arc::clone(&pending);
+            let started = Arc::clone(&started);
+            let ended = Arc::clone(&ended);
+            std::thread::spawn(move || {
+                let mut held = std::collections::VecDeque::new();
+                for n in 0..1_000_000u64 {
+                    let binding = pending.bind_on(port_of(n));
+                    started.store(n + 1, Ordering::SeqCst);
+                    held.push_back(pending.listen_on(port_of(n)));
+                    drop(binding);
+                    if held.len() > 4 {
+                        ended.fetch_add(1, Ordering::SeqCst);
+                        held.pop_front();
+                    }
+                }
+                held
+            })
+        };
+        while !calls.is_finished() {
+            let below = started.load(Ordering::SeqCst);
+            let own = pending.own();
+            let from = ended.load(Ordering::SeqCst);
+            if let Some(n) = (from..below).find(|n| {
+                !own.listening.contains(&port_of(*n)) && !own.binding.contains(&port_of(*n))
+            }) {
+                panic!(
+                    "one moment found {} neither listened on nor bound",
+                    port_of(n)
+                );
+            }
+        }
+        drop(calls.join().unwrap());
     }
 }

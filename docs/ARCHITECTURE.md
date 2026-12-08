@@ -483,7 +483,9 @@ again:
 6. For each port of the label `brood.host-ports`, the holder calls `Listen`. The Brood Server
    listens at that port on the container's `127.0.0.1` and `::1`, and each connection it accepts
    becomes a call `Accept`, which the holder joins to the host's `127.0.0.1` at the same port.
-   `WatchPorts` passes these listeners by, so that none is served back to the host.
+   `WatchPorts` alone passes these listeners by, so that none is served back to the host. It
+   records a port from before the bind until the listeners closed. A port of the Workspace's own
+   at that number, where `Listen` failed, is found and forwarded as any other.
 7. Where a port's `onAutoForward` asks for the browser, the daemon opens the host's browser on
    it once while the container runs.
 8. A ping every two seconds tells when the tunnel ended with the Workspace; the listeners close

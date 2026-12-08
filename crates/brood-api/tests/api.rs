@@ -1267,6 +1267,18 @@ fn served_at(port: u16) -> serde_json::Value {
     })
 }
 
+/// The attributes that forward `port` where it is found, and ignore every other port the test
+/// process listens on.
+fn only_found(port: u16) -> brood_core::PortsAttributes {
+    brood_core::PortsAttributes {
+        entries: vec![((port, port), brood_core::PortAttributes::default())],
+        other: Some(brood_core::PortAttributes {
+            on_auto_forward: brood_core::OnAutoForward::Ignore,
+            ..Default::default()
+        }),
+    }
+}
+
 /// A port of 127.0.0.1 that nothing listens on now.
 fn free_port() -> u16 {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2211,6 +2223,8 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
         .lock()
         .unwrap()
         .insert("brood.host-ports".into(), port.to_string());
+    // The port would be forwarded if `WatchPorts` found it, as the test process's others are not.
+    *fake.attributes.lock().unwrap() = Some(only_found(port));
     let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
     std::fs::write(
@@ -2229,15 +2243,68 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
             .unwrap_or_default();
         if let Some(view) = views.iter().find(|v| v.to_host) {
             assert_eq!((view.port, view.host_port), (port, Some(port)), "{views:?}");
-            // The server's own listener is no found port served back to the host.
-            assert!(
-                !views.iter().any(|v| !v.to_host && v.port == port),
-                "{views:?}"
-            );
             assert!(brood_api::describe(view).contains("reaches the host's"));
             break;
         }
         assert!(Instant::now() < deadline, "no host port held: {views:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // The server's own listener is no found port served back to the host, after rounds of
+    // `WatchPorts` that would have found it (SEC-host-ports-reachable-from-workspace §1).
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let views = holder
+        .forwards_now()
+        .get("alpha")
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !views.iter().any(|v| !v.to_host && v.port == port),
+        "{views:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_number_forwarded() {
+    //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    // A process of the Workspace listens at the port first, so that the server's `Listen` fails
+    // there and `WatchPorts` finds the process's port, which no listener of the server's holds
+    // (SEC-host-ports-reachable-from-workspace §1).
+    let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = own.local_addr().unwrap().port();
+    fake.labels
+        .lock()
+        .unwrap()
+        .insert("brood.host-ports".into(), port.to_string());
+    *fake.attributes.lock().unwrap() = Some(only_found(port));
+    let dir = std::env::temp_dir().join(format!("brood-api-failed-listen-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
+    std::fs::write(
+        dir.join("x86_64-unknown-linux-musl/brood-server"),
+        b"binary",
+    )
+    .unwrap();
+    let holder = brood_api::Holder::with_opener(fake.clone(), dir, Arc::new(|_| Ok(())));
+    tokio::spawn(Arc::clone(&holder).hold());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let views = holder
+            .forwards_now()
+            .get("alpha")
+            .cloned()
+            .unwrap_or_default();
+        let failed = views.iter().any(|v| v.to_host && v.error.is_some());
+        let forwarded = views
+            .iter()
+            .any(|v| !v.to_host && v.port == port && v.found && v.host_port.is_some());
+        if failed && forwarded {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the Workspace's own port {port} is not forwarded: {views:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    drop(own);
 }

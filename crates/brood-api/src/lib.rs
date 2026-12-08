@@ -960,7 +960,9 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
         }
     };
     let host_network = info.host_network;
-    let ignored = reached.clone();
+    // The server's own listeners of `Listen` are passed by in `WatchPorts`, so that a port found
+    // here at a host port's number is a process of the Workspace's, whose `Listen` failed
+    // (SEC-host-ports-reachable-from-workspace §1).
     let rule = move |port| {
         let mut rule = found_rule(&attributes, host_network, port);
         // A pair serves at its host port, or not at all; a port alone as `forwardPorts` does.
@@ -969,11 +971,6 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
         {
             rule.host_port = Some(pair.host);
             rule.require_local_port = true;
-        }
-        // A port the Workspace reaches on the host is the Brood Server's own listener there,
-        // which no forward serves back (SEC-host-ports-reachable-from-workspace §1).
-        if ignored.contains(&port) {
-            rule.auto = forward::Auto::Ignore;
         }
         rule
     };
