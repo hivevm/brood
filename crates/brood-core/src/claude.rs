@@ -106,16 +106,6 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
     }
 }
 
-/// A container path without `.`, a doubled slash, and a trailing slash, to compare targets
-/// (SEC-logins-shared-with-local-sources §3). `workspace::merge_mounts` compares a Feature's target
-/// by its trailing slash alone, so `/a/./b` and `/a//b` are one target here and two there.
-fn normal(target: &str) -> PathBuf {
-    Path::new(target)
-        .components()
-        .filter(|c| *c != Component::CurDir)
-        .collect()
-}
-
 /// The mounts and variables that give the Workspace of `definition` the host's logins found
 /// through `env` (§3). A Definition that mounts a host folder itself keeps its mount, and
 /// gets none added for it. Refuses, before any call to the engine, what would leave a Workspace
@@ -160,12 +150,11 @@ pub fn share(
         // Made where it is missing, whoever mounts it: the engine binds no missing source.
         shared.folders.push(host.clone());
         let wanted = resolved(&host);
-        let mounted = own.iter().any(|m| {
-            m.kind == MountKind::Bind
-                && m.source
-                    .as_deref()
-                    .is_some_and(|s| resolved(Path::new(s)) == wanted)
-        });
+        // A mount from the host is a bind, or a volume whose source is an absolute path, by the
+        // one rule of `host_path` (§4), as `withhold` reads it.
+        let mounted = own
+            .iter()
+            .any(|m| crate::host_path(m).is_some_and(|s| resolved(s) == wanted));
         if mounted {
             continue;
         }
@@ -179,7 +168,10 @@ pub fn share(
                 login.default_target().to_string()
             }
         };
-        if let Some(other) = own.iter().find(|m| normal(&m.target) == normal(&target)) {
+        if let Some(other) = own
+            .iter()
+            .find(|m| crate::mount_target(&m.target) == crate::mount_target(&target))
+        {
             return Err(refuse(format!(
                 "the mount {} → {} takes the place where brood shares the host's {} login \
                  ({}); this Workspace shares it, so drop that mount or point {} in \
@@ -192,7 +184,7 @@ pub fn share(
             )));
         }
         if let Some(added) = shared.mounts.iter().find(|m| {
-            let (a, b) = (normal(&m.target), normal(&target));
+            let (a, b) = (crate::mount_target(&m.target), crate::mount_target(&target));
             a.starts_with(&b) || b.starts_with(&a)
         }) {
             return Err(refuse(format!(
@@ -463,6 +455,23 @@ mod tests {
                 PathBuf::from("/nonexistent/home/u/.claude"),
                 PathBuf::from("/nonexistent/home/u/.config/gh")
             ]
+        );
+    }
+
+    #[test]
+    fn a_login_mounted_by_a_volume_named_by_its_absolute_path_gets_no_second_mount() {
+        let volume = Mount {
+            kind: MountKind::Volume,
+            ..bind("/nonexistent/home/u/.claude", "/home/vscode/.claude")
+        };
+        let shared = share(&definition(vec![volume], &[]), &host(HOME)).unwrap();
+        assert_eq!(
+            shown(&shared.mounts),
+            [("/nonexistent/home/u/.config/gh", "/brood/gh")]
+        );
+        assert_eq!(
+            shared.env,
+            [("GH_CONFIG_DIR".to_string(), "/brood/gh".to_string())]
         );
     }
 

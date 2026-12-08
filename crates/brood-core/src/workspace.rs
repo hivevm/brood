@@ -362,7 +362,8 @@ impl Phase {
     }
 }
 
-/// What the user allows a Git URL's source beyond what a local folder gets.
+/// What the user asks of a start beyond the defaults. The first three give a Git URL's source what
+/// a local folder gets anyway; `display` applies to every source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Request {
     /// Run its `initializeCommand` on the host (SEC-lifecycle-and-host-commands §4).
@@ -1057,10 +1058,10 @@ pub fn commands(
 
 /// Adds the Features' `mounts` to the Definition's. A mount of the Definition wins over a
 /// Feature's at the same target; returns a line naming each Feature's mount it took the place
-/// of. Targets compare as written, without a trailing slash: unlike the targets of the logins
-/// (`claude::normal`), a `.` or a doubled slash makes another target here.
+/// of. Targets compare by the one rule of `mount_target`, as the targets of the logins do
+/// (API-subset-grown-by-accepted-adrs §11).
 pub fn merge_mounts(mounts: &mut Vec<crate::Mount>, features: Vec<crate::Mount>) -> Vec<String> {
-    let target = |m: &crate::Mount| m.target.trim_end_matches('/').to_string();
+    let target = |m: &crate::Mount| crate::mount_target(&m.target);
     let mut not_applied = Vec::new();
     for mount in features {
         if mounts.iter().any(|m| target(m) == target(&mount)) {
@@ -1759,6 +1760,26 @@ mod tests {
         assert_eq!(sources, ["mine", "extra"]);
         assert_eq!(named.len(), 1);
         assert!(named[0].contains("/cache"), "{named:?}");
+    }
+
+    #[test]
+    fn a_features_mount_spelled_with_a_dot_or_a_doubled_slash_merges_with_the_definitions() {
+        // Verifies: API-subset-grown-by-accepted-adrs
+        let mount = |source: &str, target: &str| crate::Mount {
+            kind: crate::MountKind::Volume,
+            source: Some(source.into()),
+            target: target.into(),
+            read_only: false,
+            subpath: None,
+            tmpfs: Default::default(),
+        };
+        for spelled in ["/x/./y", "/x//y"] {
+            let mut mounts = vec![mount("mine", "/x/y")];
+            let named = merge_mounts(&mut mounts, vec![mount("theirs", spelled)]);
+            let sources: Vec<_> = mounts.iter().map(|m| m.source.clone().unwrap()).collect();
+            assert_eq!(sources, ["mine"], "{spelled}");
+            assert_eq!(named.len(), 1, "{spelled}");
+        }
     }
 
     #[tokio::test]

@@ -325,6 +325,17 @@ pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     }
 }
 
+/// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
+/// these are equal. The one rule for the place of a login (SEC-logins-shared-with-local-sources
+/// §3) and for a Feature's mount against the Definition's (API-subset-grown-by-accepted-adrs §11).
+/// A `..` stays as written.
+pub fn mount_target(target: &str) -> PathBuf {
+    std::path::Path::new(target)
+        .components()
+        .filter(|c| *c != std::path::Component::CurDir)
+        .collect()
+}
+
 /// Gives `spec` the security option `label=disable` where one of its mounts binds a host path and
 /// the engine confines its containers by SELinux, and returns whether it did
 /// (SEC-selinux-off-for-host-paths §1).
