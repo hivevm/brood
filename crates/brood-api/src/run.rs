@@ -18,11 +18,15 @@ const MAX_FILE: usize = 1024 * 1024;
 /// missing holds nothing (§1).
 pub async fn load(connection: &mut Connection, folder: &str) -> Result<Runnables, String> {
     let mut read = async |file: &str| {
-        connection
+        match connection
             .read_file_up_to(&format!("{folder}/{file}"), MAX_FILE)
             .await
-            .map_err(|e| format!("{file}: {e}"))
-            .map(|bytes| bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
+        {
+            Ok(bytes) => Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned())),
+            // §1: "A file that is missing holds nothing."
+            Err(e) if e.is_not_found() => Ok(None),
+            Err(e) => Err(format!("{file}: {e}")),
+        }
     };
     let mut runnables = Runnables::default();
     if let Some(text) = read(vscode::TASKS_FILE).await? {

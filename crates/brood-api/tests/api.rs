@@ -2058,6 +2058,69 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_missing_holds_nothing_and_refuses_nothing() {
+    //! Verifies: API-vscode-tasks-and-launch-run
+    let folder = std::env::temp_dir().join(format!("brood-api-missing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join(".vscode")).unwrap();
+    let fake = Fake::with(TWO);
+    *fake.folder.lock().unwrap() = Some(std::fs::canonicalize(&folder).unwrap());
+    let served = Served::start(fake.clone()).await;
+    let list = async || {
+        let (status, _, body) = served
+            .get(
+                "/api/v1/workspaces/alpha/run",
+                &[("Authorization", &served.bearer())],
+            )
+            .await;
+        let listed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 200, "{listed}");
+        listed
+    };
+
+    // §1: "A file that is missing holds nothing." Neither file: the lists are empty.
+    let listed = list().await;
+    assert_eq!(listed["tasks"], serde_json::json!([]), "{listed}");
+    assert_eq!(listed["launches"], serde_json::json!([]), "{listed}");
+
+    // `.vscode/tasks.json` alone: its task is listed and runs.
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [ { "label": "only-task", "type": "shell", "command": "echo task-ran" } ] }"#,
+    )
+    .unwrap();
+    assert_eq!(list().await["tasks"][0]["label"], "only-task");
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"task":"only-task"}"#)
+        .await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    let out = output_of(&fake, answer["sessions"][0].as_u64().unwrap()).await;
+    assert!(out.contains("task-ran"), "{out}");
+
+    // `.vscode/launch.json` alone: its configuration is listed and runs.
+    std::fs::remove_file(folder.join(".vscode/tasks.json")).unwrap();
+    std::fs::write(
+        folder.join(".vscode/launch.json"),
+        r#"{ "configurations": [ { "name": "only-launch", "type": "node-terminal",
+          "request": "launch", "command": "echo launch-ran" } ] }"#,
+    )
+    .unwrap();
+    assert_eq!(list().await["launches"][0]["name"], "only-launch");
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/run",
+            r#"{"launch":"only-launch"}"#,
+        )
+        .await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    let out = output_of(&fake, answer["sessions"][0].as_u64().unwrap()).await;
+    assert!(out.contains("launch-ran"), "{out}");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_compound_answers_once_its_parts_started_and_each_address_opens_after_the_answer() {
     //! Verifies: API-vscode-tasks-and-launch-run API-vscode-runs-with-aliases
     let folder = std::env::temp_dir().join(format!("brood-api-compound-{}", std::process::id()));
