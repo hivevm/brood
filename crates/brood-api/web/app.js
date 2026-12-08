@@ -54,24 +54,73 @@ function render() {
       button.setAttribute("aria-current", String(w.name === selected?.name));
       button.dataset.name = w.name;
       button.addEventListener("click", () => select(w));
-      // Each forward beside the button: one served over TCP is a link to its address on the host,
-      // opened in a new tab (API-daemon-holds-ports-both-ways §16).
-      const forwards = (w.forwards ?? []).map((f) => {
-        const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
-        return served
-          ? element("a", {
-            className: "forward",
-            href: forwardUrl(f),
-            target: "_blank",
-            rel: "noopener noreferrer",
-            textContent: forwardText(f),
-          })
-          : element("div", { className: f.error ? "forward error" : "forward", textContent: forwardText(f) });
-      });
-      return element("li", {}, button, ...forwards);
+      return element("li", {}, button);
     }),
   );
+  renderDetails();
 }
+
+// The details column of the Workspace selected, as the events stream last told it.
+function renderDetails() {
+  const shown = Boolean(selected) && detailsWanted && !$("workspace").hidden;
+  $("details").hidden = !shown;
+  $("toggle-details").setAttribute("aria-pressed", String(shown));
+  if (!selected) return;
+  const w = workspaces.find((x) => x.name === selected.name) ?? selected;
+  $("env-state").textContent = w.state === "running" ? "Running" : w.state;
+  $("env-source").textContent = w.source;
+  $("env-container").textContent = (w.container ?? "").slice(0, 12);
+  $("env-container").title = w.container ?? "";
+  // Each forward: one served over TCP is a link to its address on the host, opened in a new tab
+  // (API-daemon-holds-ports-both-ways §16).
+  const forwards = (w.forwards ?? []).map((f) => {
+    const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
+    return element("li", {}, served
+      ? element("a", {
+        className: "forward",
+        href: forwardUrl(f),
+        target: "_blank",
+        rel: "noopener noreferrer",
+        textContent: forwardText(f),
+      })
+      : element("span", { className: f.error ? "forward error" : "forward", textContent: forwardText(f) }));
+  });
+  $("forwards").replaceChildren(...forwards);
+  $("no-forwards").hidden = forwards.length > 0;
+}
+
+// Whether the user wants the details column, kept across visits to the page.
+let detailsWanted = localStorage.getItem("brood.details") !== "hidden";
+
+$("toggle-details").addEventListener("click", () => {
+  detailsWanted = !detailsWanted;
+  localStorage.setItem("brood.details", detailsWanted ? "shown" : "hidden");
+  renderDetails();
+  if (detailsWanted) loadSessions();
+});
+
+// The menu of the Workspace selected, placed below its button.
+$("menu").addEventListener("beforetoggle", (event) => {
+  if (event.newState !== "open") return;
+  const at = $("menu-button").getBoundingClientRect();
+  Object.assign($("menu").style, { position: "fixed", inset: "auto", left: `${at.left}px`, top: `${at.bottom + 4}px` });
+});
+
+// The middle shows one of three: the placeholder, the start of a Workspace, or the Workspace.
+function showMiddle(which) {
+  $("placeholder").hidden = which !== "placeholder";
+  $("new-workspace").hidden = which !== "new";
+  $("workspace").hidden = which !== "workspace";
+  $("new").setAttribute("aria-current", String(which === "new"));
+  // A start opens its Workspace only while the user still looks at it.
+  if (which !== "new") startedName = null;
+}
+
+$("new").addEventListener("click", () => {
+  showMiddle("new");
+  $("details").hidden = true;
+  $("source").focus();
+});
 
 function watch() {
   const socket = new WebSocket(`${wsBase}/api/v1/events`);
@@ -83,6 +132,12 @@ function watch() {
       connection.title = "";
       workspaces = message.workspaces;
       render();
+      // A Workspace the page just started opens once the list shows it running.
+      const started = workspaces.find((w) => w.name === startedName && w.state === "running");
+      if (started && !$("new-workspace").hidden) {
+        startedName = null;
+        select(started);
+      }
     } else if (message.error) {
       connection.textContent = "engine error";
       connection.title = message.error;
@@ -115,6 +170,9 @@ const phaseNames = {
   placing: "Placing the Brood Server",
   "installing-claude": "Installing Claude Code",
 };
+
+// The name of the Workspace the page started last, until the list shows it running.
+let startedName = null;
 
 $("start").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -149,6 +207,8 @@ $("start").addEventListener("submit", (event) => {
       phases.append(element("li", { textContent: `${message.done.name} is ${message.done.outcome === "running" ? "running already" : "running"}` }));
       $("source").value = "";
       $("into").value = "";
+      const running = workspaces.find((w) => w.name === message.done.name && w.state === "running");
+      if (running) { if (!$("new-workspace").hidden) select(running); } else startedName = message.done.name;
     } else if (message.error) {
       ended = true;
       phases.append(element("li", { className: "error", textContent: message.error }));
@@ -164,8 +224,9 @@ $("start").addEventListener("submit", (event) => {
 
 function select(workspace) {
   if (workspace.state !== "running") {
-    if (!selected) {
+    if (!selected || !$("new-workspace").hidden) {
       $("placeholder").textContent = `${workspace.name} is ${workspace.state}; start it again to open it.`;
+      showMiddle("placeholder");
     }
     return;
   }
@@ -181,19 +242,23 @@ function select(workspace) {
     $("content").textContent = "";
     $("entries").replaceChildren();
     $("crumbs").replaceChildren();
+    $("session-list").replaceChildren();
+    $("sessions").tBodies[0].replaceChildren();
+    $("no-sessions").textContent = "";
+    sessionsShown = "";
+    showUsageDetail(null);
   }
   selected = workspace;
+  showMiddle("workspace");
   render();
-  $("placeholder").hidden = true;
-  $("workspace").hidden = false;
   $("title").textContent = workspace.name;
-  $("usage").textContent = "";
   status.textContent = workspace.source;
+  if (detailsWanted) loadSessions();
   // A new shell; a Session that runs on is opened from the Sessions tab, so that the page takes
   // over no client's Session unasked.
   if (!session) openTerminal({});
   if (current() === "files") browse(null);
-  if (current() === "sessions") loadSessions();
+  if (current() === "sessions" && !detailsWanted) loadSessions();
   if (current() === "run") loadRunnables();
 }
 
@@ -335,6 +400,14 @@ $("prompt").addEventListener("submit", async (event) => {
   }
 });
 
+// Ctrl+Enter, or Cmd+Enter, runs the prompt; Enter alone starts a new line.
+$("prompt-text").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    $("prompt").requestSubmit();
+  }
+});
+
 // The Sessions of the Workspace: terminals and commands that run on without a client.
 
 async function fetchSessions(workspace) {
@@ -351,24 +424,51 @@ function ago(seconds) {
   return `${Math.floor(seconds / 86400)}d`;
 }
 
+// What the column's list of Sessions shows, to build it again only when it changes.
+let sessionsShown = "";
+
+function sessionState(s) {
+  return s.exit ? `exited ${s.exit.signal ? 128 + s.exit.signal : s.exit.code}` : "running";
+}
+
+// Asks for the Sessions once and shows them both in the tab Sessions and in the details column.
 async function loadSessions() {
   const workspace = selected;
   if (!workspace) return;
-  $("sessions-status").textContent = "loading …";
+  if (!$("sessions").tBodies[0].childElementCount) $("sessions-status").textContent = "loading …";
   let listed;
   try {
     listed = await fetchSessions(workspace);
   } catch (e) {
-    if (still(workspace)) $("sessions-status").textContent = String(e);
+    if (still(workspace)) {
+      $("sessions-status").textContent = String(e);
+      $("no-sessions").textContent = String(e);
+    }
     return;
   }
   if (!still(workspace)) return;
   $("sessions-status").textContent = listed.length ? "" : "No Session runs.";
+  $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
+  // The column's list is built again only when it changed, so that a focus or a click stays.
+  const shown = JSON.stringify(listed.map((s) => [s.id, s.kind, s.exit, s.attached, s.command]));
+  if (shown !== sessionsShown) {
+    sessionsShown = shown;
+    $("session-list").replaceChildren(...listed.map((s) => {
+      const open = element("button", { type: "button", title: `${s.attached && !s.exit ? "Watch" : "Open"} Session ${s.id}` },
+        element("span", { className: `state ${s.exit ? "exited" : "running"}` }),
+        element("span", { className: "what", textContent: s.command.length ? s.command.join(" ") : "(login shell)" }),
+        element("span", { className: "muted", textContent: `#${s.id} ${s.kind}` }));
+      open.addEventListener("click", () => {
+        if (s.kind !== "terminal") document.querySelector('[role="tab"][data-tab="sessions"]').click();
+        // A Session another client holds is watched, so that one click takes nothing over.
+        openSession(s, s.attached && !s.exit);
+      });
+      return element("li", { title: sessionState(s) }, open);
+    }));
+  }
   const now = Math.floor(Date.now() / 1000);
   const rows = listed.map((s) => {
-    const state = s.exit
-      ? `exited ${s.exit.signal ? 128 + s.exit.signal : s.exit.code}`
-      : "running";
+    const state = sessionState(s);
     const open = element("button", { type: "button", textContent: "Open" });
     open.addEventListener("click", () => openSession(s, false));
     const watch = element("button", { type: "button", textContent: "Watch", disabled: Boolean(s.exit) });
@@ -404,7 +504,7 @@ async function endSession(workspace, info) {
   setTimeout(loadSessions, 500);
 }
 setInterval(() => {
-  if (selected && current() === "sessions" && !document.hidden) loadSessions();
+  if (selected && (current() === "sessions" || !$("details").hidden) && !document.hidden) loadSessions();
 }, 3000);
 
 // The address of a forward on the host, as the browser there opens it.
@@ -484,6 +584,7 @@ function showProcess(id, watch = false) {
 
 $("remove-workspace").addEventListener("click", async () => {
   const workspace = selected;
+  $("menu").hidePopover();
   if (!workspace) return;
   if (!confirm(`Remove ${workspace.name}? Its container goes; ${workspace.source} stays.`)) return;
   const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
@@ -507,8 +608,7 @@ $("remove-workspace").addEventListener("click", async () => {
   processView?.close();
   processView = null;
   selected = null;
-  $("workspace").hidden = true;
-  $("placeholder").hidden = false;
+  showMiddle("placeholder");
   $("placeholder").textContent = `${workspace.name} is removed; \`brood up ${workspace.source}\` brings it back.`;
   render();
 });
@@ -581,14 +681,39 @@ function usageLine(u) {
   return `CPU ${cpu} · ${amount(u.memory)} / ${amount(u.memoryLimit)}`;
 }
 
-function detailLine(u) {
-  const parts = [usageLine(u)];
-  if (u.cpuLimit != null) parts.push(`at most ${u.cpuLimit.toFixed(2)} CPUs`);
-  if (u.memoryPeak != null) parts.push(`peak ${amount(u.memoryPeak)}`);
-  if (u.pids != null) parts.push(`${u.pids} pids${u.pidsPeak != null ? ` (peak ${u.pidsPeak})` : ""}`);
-  if (u.cpuSeconds != null) parts.push(`${u.cpuSeconds.toFixed(1)} s CPU`);
-  if (u.server) parts.push(`brood-server ${amount(u.server.memory)}`);
-  return parts.join(" · ");
+// The full values of the Workspace selected, in the details column: CPU and memory as bars, the
+// rest as rows. `null` empties them; a failed count shows its error.
+function showUsageDetail(u) {
+  const bar = (id, fraction) => {
+    $(id).style.width = `${Math.min(100, Math.max(0, (fraction ?? 0) * 100)).toFixed(1)}%`;
+  };
+  if (!u) $("usage").classList.remove("stale");
+  if (!u || u.error) {
+    $("cpu-text").textContent = u?.error ?? "";
+    $("memory-text").textContent = "";
+    bar("cpu-bar", 0);
+    bar("memory-bar", 0);
+    $("usage-rows").replaceChildren();
+    return;
+  }
+  // The bar of the CPU fills at its limit, or at one CPU kept busy where it has none.
+  const cpus = u.cpuLimit ?? 1;
+  $("cpu-text").textContent = u.cpuPercent == null
+    ? "–"
+    : `${u.cpuPercent.toFixed(1)}%${u.cpuLimit != null ? ` of ${u.cpuLimit.toFixed(2)} CPUs` : ""}`;
+  bar("cpu-bar", u.cpuPercent == null ? 0 : u.cpuPercent / 100 / cpus);
+  $("memory-text").textContent = `${amount(u.memory)} / ${amount(u.memoryLimit)}`;
+  bar("memory-bar", u.memory != null && u.memoryLimit ? u.memory / u.memoryLimit : 0);
+  const rows = [
+    ["Memory peak", u.memoryPeak != null ? amount(u.memoryPeak) : null],
+    ["Processes", u.pids != null ? `${u.pids}${u.pidsPeak != null ? ` (peak ${u.pidsPeak})` : ""}` : null],
+    ["CPU time", u.cpuSeconds != null ? `${u.cpuSeconds.toFixed(1)} s` : null],
+    ["Network in / out", u.netRx != null ? `${amount(u.netRx)} / ${amount(u.netTx)}` : null],
+    ["Disk read / write", u.blockRead != null ? `${amount(u.blockRead)} / ${amount(u.blockWrite)}` : null],
+    ["Brood Server", u.server ? amount(u.server.memory) : null],
+  ].filter(([, value]) => value != null);
+  $("usage-rows").replaceChildren(
+    ...rows.flatMap(([name, value]) => [element("dt", { textContent: name }), element("dd", { textContent: value })]));
 }
 
 function amount(bytes) {
@@ -634,9 +759,13 @@ async function pollUsage() {
     const state = workspaces.find((w) => w.name === workspace?.name)?.state;
     if (state === "running") {
       const one = await answer(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/usage`);
-      if (selected?.name === workspace.name) showOrStale($("usage"), one && detailLine(one));
+      if (selected?.name === workspace.name) {
+        $("usage").classList.toggle("stale", !one);
+        if (one) showUsageDetail(one);
+      }
     } else {
-      $("usage").textContent = "";
+      $("usage").classList.remove("stale");
+      showUsageDetail(null);
     }
     const own = await answer("/api/v1/usage/brood");
     const line = (what, p) => p ? `${what} ${amount(p.memory)}, peak ${amount(p.memoryPeak)}` : `${what}: none runs`;
