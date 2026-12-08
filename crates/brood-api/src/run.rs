@@ -114,14 +114,11 @@ fn refuse_unknown(texts: &[String]) -> Result<(), String> {
         .collect();
     match unknown.first() {
         None => Ok(()),
-        Some(name) => Err(format!(
-            "the variable ${{{name}}} is not interpreted by brood; it reads workspaceFolder, \
-             workspaceFolderBasename, env, input, and pathSeparator"
-        )),
+        Some(name) => Err(vscode::refusal(name)),
     }
 }
 
-/// The texts of the task `label` and of what it depends on, as their records show them.
+/// The texts of the task `label` and of what it depends on, whose variables a run substitutes.
 fn task_texts(runnables: &Runnables, label: &str) -> Vec<String> {
     let mut texts = Vec::new();
     let mut seen: Vec<String> = Vec::new();
@@ -131,7 +128,7 @@ fn task_texts(runnables: &Runnables, label: &str) -> Vec<String> {
             continue;
         }
         if let Some(task) = vscode::find_task(&runnables.tasks, &label) {
-            texts.push(format!("{task:?}"));
+            texts.extend(task.texts().into_iter().map(String::from));
             next.extend(task.depends_on.iter().cloned());
         }
         seen.push(label);
@@ -719,7 +716,7 @@ async fn prepare_launch(
         .find(|l| l.name == name)
         .ok_or_else(|| format!("no launch configuration is named '{name}'"))?
         .clone();
-    let mut texts = vec![format!("{launch:?}")];
+    let mut texts: Vec<String> = launch.texts().into_iter().map(String::from).collect();
     if let Some(label) = &launch.pre_launch_task {
         texts.extend(task_texts(runnables, label));
     }
@@ -897,19 +894,7 @@ fn artifact(line: &str, name: Option<&str>, kind: Option<&str>) -> Option<String
 
 /// The inputs the task `label` asks, with those of what it depends on.
 pub fn task_inputs(runnables: &Runnables, label: &str) -> Vec<String> {
-    let mut texts = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    let mut next = vec![label.to_string()];
-    while let Some(label) = next.pop() {
-        if seen.contains(&label) {
-            continue;
-        }
-        if let Some(task) = vscode::find_task(&runnables.tasks, &label) {
-            texts.push(format!("{task:?}"));
-            next.extend(task.depends_on.iter().cloned());
-        }
-        seen.push(label);
-    }
+    let texts = task_texts(runnables, label);
     vscode::inputs_in(texts.iter().map(String::as_str))
 }
 
@@ -918,7 +903,7 @@ pub fn launch_inputs(runnables: &Runnables, name: &str) -> Vec<String> {
     let Some(launch) = runnables.launches.iter().find(|l| l.name == name) else {
         return Vec::new();
     };
-    let mut ids = vscode::inputs_in([format!("{launch:?}").as_str()]);
+    let mut ids = vscode::inputs_in(launch.texts());
     if let Some(task) = &launch.pre_launch_task {
         for id in task_inputs(runnables, task) {
             if !ids.contains(&id) {
@@ -933,6 +918,38 @@ pub fn launch_inputs(runnables: &Runnables, name: &str) -> Vec<String> {
 mod tests {
     //! Verifies: API-vscode-tasks-and-launch-run G-28
     use super::*;
+
+    #[test]
+    fn the_inputs_of_a_run_are_those_of_the_texts_it_substitutes() {
+        let (tasks, _) = vscode::read_tasks(
+            r#"{ "tasks": [
+              { "label": "pre ${input:label}", "type": "shell", "command": "echo ${input:command}",
+                "options": { "env": { "${input:key}": "${input:value}" } } } ] }"#,
+        )
+        .unwrap();
+        let (launches, _, _) = vscode::read_launch(
+            r#"{ "configurations": [
+              { "name": "web ${input:name}", "type": "chrome", "request": "launch",
+                "url": "http://localhost:${input:port}", "preLaunchTask": "pre ${input:label}",
+                "serverReadyAction": { "pattern": "${input:pattern}", "uriFormat": "${input:uri}",
+                  "action": "openExternally" } } ] }"#,
+        )
+        .unwrap();
+        let runnables = Runnables {
+            tasks,
+            launches,
+            ..Runnables::default()
+        };
+        // §6: a name, a label, a key, or a pattern is not substituted, so it asks nothing.
+        assert_eq!(
+            task_inputs(&runnables, "pre ${input:label}"),
+            ["command", "value"]
+        );
+        assert_eq!(
+            launch_inputs(&runnables, "web ${input:name}"),
+            ["port", "uri", "command", "value"]
+        );
+    }
 
     #[test]
     fn server_ready_takes_the_first_group_or_the_whole_match() {

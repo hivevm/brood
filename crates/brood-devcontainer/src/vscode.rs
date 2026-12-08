@@ -4,6 +4,8 @@
 
 use serde_json::{Map, Value};
 
+use crate::vars::{Piece, pieces};
+
 /// Where the files lie in a Workspace's folder.
 pub const TASKS_FILE: &str = ".vscode/tasks.json";
 pub const LAUNCH_FILE: &str = ".vscode/launch.json";
@@ -53,6 +55,50 @@ pub struct Launch {
     pub env: Vec<(String, String)>,
     pub pre_launch_task: Option<String>,
     pub server_ready: Option<ServerReady>,
+}
+
+impl Task {
+    /// The texts whose variables a run of the task substitutes (§6), in the order it reads them.
+    pub fn texts(&self) -> Vec<&str> {
+        let mut texts: Vec<&str> = match &self.kind {
+            TaskKind::Shell { command, args }
+            | TaskKind::Process { command, args }
+            | TaskKind::Cargo { command, args } => std::iter::once(command)
+                .chain(args)
+                .map(String::as_str)
+                .collect(),
+            TaskKind::Npm { script } => vec![script],
+            TaskKind::Nothing | TaskKind::Extension(_) => Vec::new(),
+        };
+        texts.extend(self.cwd.as_deref());
+        texts.extend(self.env.iter().map(|(_, value)| value.as_str()));
+        texts
+    }
+}
+
+impl Launch {
+    /// The texts whose variables a launch of the configuration substitutes (§6), without those of
+    /// its `preLaunchTask`. The `uriFormat` of a `serverReadyAction` is among them only where the
+    /// action opens the host's browser (§5).
+    pub fn texts(&self) -> Vec<&str> {
+        let mut texts: Vec<&str> = match &self.kind {
+            LaunchKind::Cargo { args, .. } => args.iter().map(String::as_str).collect(),
+            LaunchKind::Program(text) | LaunchKind::Command(text) | LaunchKind::Url(text) => {
+                vec![text]
+            }
+            LaunchKind::NotRun => Vec::new(),
+        };
+        texts.extend(self.args.iter().map(String::as_str));
+        texts.extend(self.cwd.as_deref());
+        texts.extend(self.env.iter().map(|(_, value)| value.as_str()));
+        texts.extend(
+            self.server_ready
+                .iter()
+                .filter(|ready| ready.opens)
+                .map(|ready| ready.uri_format.as_str()),
+        );
+        texts
+    }
 }
 
 /// What a configuration runs.
@@ -454,60 +500,113 @@ pub struct Variables<'a> {
     pub input: &'a mut dyn FnMut(&str) -> Result<String, String>,
 }
 
+/// A variable Brood substitutes (§6), by what stands between its braces.
+#[derive(Clone, Copy)]
+enum Known<'a> {
+    Folder,
+    Basename,
+    Separator,
+    Env(&'a str),
+    Input(&'a str),
+}
+
+/// A variable read from what follows its prefix.
+type Prefixed = for<'a> fn(&'a str) -> Known<'a>;
+
+/// The one list of the variables Brood substitutes (§6), with the aliases `workspaceRoot` and `/`
+/// that VS Code reads too: the names, then the prefixes before a name of its own.
+const NAMES: [(&str, Known<'static>); 5] = [
+    ("workspaceFolder", Known::Folder),
+    ("workspaceRoot", Known::Folder),
+    ("workspaceFolderBasename", Known::Basename),
+    ("pathSeparator", Known::Separator),
+    ("/", Known::Separator),
+];
+const PREFIXES: [(&str, &str, Prefixed); 2] = [
+    ("env:", "name", |n| Known::Env(n)),
+    ("input:", "id", |n| Known::Input(n)),
+];
+
+/// The variable of `name` from the one list; `None` for any other.
+fn known(name: &str) -> Option<Known<'_>> {
+    if let Some((_, known)) = NAMES.iter().find(|(n, _)| *n == name) {
+        return Some(*known);
+    }
+    PREFIXES
+        .iter()
+        .find_map(|(prefix, _, known)| name.strip_prefix(prefix).map(known))
+}
+
+/// The refusal of the variable `name`, which Brood does not interpret (§6).
+pub fn refusal(name: &str) -> String {
+    let read: Vec<String> = NAMES
+        .iter()
+        .map(|(n, _)| format!("${{{n}}}"))
+        .chain(
+            PREFIXES
+                .iter()
+                .map(|(p, what, _)| format!("${{{p}<{what}>}}")),
+        )
+        .collect();
+    let (last, rest) = read.split_last().expect("the list is not empty");
+    format!(
+        "the variable ${{{name}}} is not interpreted by brood; it reads {}, and {last}",
+        rest.join(", ")
+    )
+}
+
 /// `text` with each variable substituted; an unknown variable is refused by name.
 pub fn substitute(text: &str, vars: &mut Variables<'_>) -> Result<String, String> {
     let mut out = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("${") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let end = after
-            .find('}')
-            .ok_or_else(|| format!("'{text}' holds an unclosed variable"))?;
-        let name = &after[..end];
-        let value = if name == "workspaceFolder" || name == "workspaceRoot" {
-            vars.folder.to_string()
-        } else if name == "workspaceFolderBasename" {
-            vars.folder
+    for piece in pieces(text) {
+        let name = match piece {
+            Piece::Text(written) => {
+                out.push_str(written);
+                continue;
+            }
+            // No ADR decides an unclosed `${`; the VS Code files refuse it.
+            Piece::Unclosed(_) => return Err(format!("'{text}' holds an unclosed variable")),
+            Piece::Variable { name, .. } => name,
+        };
+        let value = match known(name).ok_or_else(|| refusal(name))? {
+            Known::Folder => vars.folder.to_string(),
+            Known::Basename => vars
+                .folder
                 .rsplit('/')
                 .next()
                 .unwrap_or_default()
-                .to_string()
-        } else if name == "pathSeparator" || name == "/" {
-            "/".to_string()
-        } else if let Some(variable) = name.strip_prefix("env:") {
-            (vars.env)(variable).unwrap_or_default()
-        } else if let Some(id) = name.strip_prefix("input:") {
-            (vars.input)(id)?
-        } else {
-            return Err(format!(
-                "the variable ${{{name}}} is not interpreted by brood; it reads workspaceFolder, \
-                 workspaceFolderBasename, env, input, and pathSeparator"
-            ));
+                .to_string(),
+            Known::Separator => "/".to_string(),
+            Known::Env(variable) => (vars.env)(variable).unwrap_or_default(),
+            Known::Input(id) => (vars.input)(id)?,
         };
         out.push_str(&value);
-        rest = &after[end + 1..];
     }
-    out.push_str(rest);
     Ok(out)
+}
+
+/// The names of the variables `texts` hold, in order and once each.
+fn names_in<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    let mut names: Vec<&str> = Vec::new();
+    for piece in texts.into_iter().flat_map(pieces) {
+        if let Piece::Variable { name, .. } = piece
+            && !names.contains(&name)
+        {
+            names.push(name);
+        }
+    }
+    names
 }
 
 /// Each `${input:id}` that `texts` hold, in order and once each.
 pub fn inputs_in<'a>(texts: impl IntoIterator<Item = &'a str>) -> Vec<String> {
-    let mut ids: Vec<String> = Vec::new();
-    for text in texts {
-        let mut rest = text;
-        while let Some(start) = rest.find("${input:") {
-            let after = &rest[start + 8..];
-            let Some(end) = after.find('}') else { break };
-            let id = after[..end].to_string();
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-            rest = &after[end + 1..];
-        }
-    }
-    ids
+    names_in(texts)
+        .into_iter()
+        .filter_map(|name| match known(name) {
+            Some(Known::Input(id)) => Some(id.to_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A command line of `command` and `args` as VS Code writes it for bash: an argument with a space
@@ -535,23 +634,11 @@ pub fn shell_line(command: &str, args: &[String]) -> String {
 
 /// The variables of `text` that Brood does not interpret, each by its name (§6).
 pub fn unknown_variables(text: &str) -> Vec<String> {
-    let mut unknown = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("${") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find('}') else { break };
-        let name = &after[..end];
-        let known = matches!(
-            name,
-            "workspaceFolder" | "workspaceRoot" | "workspaceFolderBasename" | "pathSeparator" | "/"
-        ) || name.starts_with("env:")
-            || name.starts_with("input:");
-        if !known && !unknown.iter().any(|u| u == name) {
-            unknown.push(name.to_string());
-        }
-        rest = &after[end + 1..];
-    }
-    unknown
+    names_in([text])
+        .into_iter()
+        .filter(|name| known(name).is_none())
+        .map(String::from)
+        .collect()
 }
 
 #[cfg(test)]
@@ -664,6 +751,22 @@ mod tests {
     }
 
     #[test]
+    fn a_server_ready_action_that_opens_no_browser_has_its_uri_format_unread() {
+        // §5, §6: only a URL the host's browser opens is substituted.
+        let (launches, _, _) = read_launch(
+            r#"{ "configurations": [
+              { "name": "Debug", "type": "node-terminal", "request": "launch", "command": "x",
+                "serverReadyAction": { "uriFormat": "${input:who} ${file}", "action": "startDebugging" } },
+              { "name": "Open", "type": "node-terminal", "request": "launch", "command": "x",
+                "serverReadyAction": { "uriFormat": "${input:who} ${file}", "action": "openExternally" } }
+            ] }"#,
+        )
+        .unwrap();
+        assert_eq!(launches[0].texts(), ["x"]);
+        assert_eq!(launches[1].texts(), ["x", "${input:who} ${file}"]);
+    }
+
+    #[test]
     fn variables_are_substituted_and_an_unknown_one_is_refused_by_name() {
         let env = |name: &str| (name == "HOME").then(|| "/home/vscode".to_string());
         let mut asked = Vec::new();
@@ -691,6 +794,71 @@ mod tests {
             inputs_in(["a ${input:x} ${input:y}", "${input:x}"]),
             ["x", "y"]
         );
+    }
+
+    #[test]
+    fn an_unclosed_variable_is_refused() {
+        // No ADR decides an unclosed `${`; the reader of the two files refuses it, as it did
+        // before one scanner read both kinds of file.
+        let env = |_: &str| None;
+        let mut input = |_: &str| Ok(String::new());
+        let mut vars = Variables {
+            folder: "/workspaces/app",
+            env: &env,
+            input: &mut input,
+        };
+        let error = substitute("a ${workspaceFolder} ${b", &mut vars).unwrap_err();
+        assert!(error.contains("unclosed"), "{error}");
+        assert_eq!(unknown_variables("${file} ${b"), ["file"]);
+        assert_eq!(inputs_in(["${input:x} ${input:y"]), ["x"]);
+    }
+
+    #[test]
+    fn what_substitute_reads_is_what_unknown_variables_lets_pass() {
+        // §6: one list of the variables Brood substitutes, the aliases read as before.
+        let env = |_: &str| None;
+        let mut input = |_: &str| Ok(String::new());
+        let mut vars = Variables {
+            folder: "/workspaces/app",
+            env: &env,
+            input: &mut input,
+        };
+        for name in [
+            "workspaceFolder",
+            "workspaceRoot",
+            "workspaceFolderBasename",
+            "pathSeparator",
+            "/",
+            "env:HOME",
+            "input:x",
+            "file",
+            "command:x",
+            "workspaceFolder:app",
+        ] {
+            let text = format!("${{{name}}}");
+            assert_eq!(
+                substitute(&text, &mut vars).is_ok(),
+                unknown_variables(&text).is_empty(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_refusal_of_a_variable_names_each_one_brood_substitutes() {
+        // Verifies: API-vscode-runs-with-aliases
+        let refused = refusal("file");
+        for name in [
+            "workspaceFolder",
+            "workspaceRoot",
+            "workspaceFolderBasename",
+            "pathSeparator",
+            "${/}",
+            "env:",
+            "input:",
+        ] {
+            assert!(refused.contains(name), "{name}: {refused}");
+        }
     }
 
     #[test]
