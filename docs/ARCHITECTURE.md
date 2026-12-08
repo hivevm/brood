@@ -24,7 +24,7 @@ than anywhere else, and none beats one that has stopped being true.
    │                                     └──────exec──► brood-server relay
    │                                                          ▲ stdin / stdout
    └─► brood-client ◄══ gRPC over HTTP/2 on the Exec Tunnel ══╝
-                                         │   no port, no host socket, no daemon in reach
+                                         │   no host socket, no daemon in reach; a port only for Listen
 ```
 
 `brood` runs on the host and alone holds the engine's API. The Brood Server runs in the Workspace
@@ -115,9 +115,10 @@ The seven crates and the edges allowed between them are
   finds, each at the same host port or the next free one. It carries each TCP connection as a
   call `Connect` and each UDP port's datagrams as a call `Datagrams`, and closes them all when the
   tunnel's ping fails. Its `reach_host` holds a port of the host's loopback the Workspace reaches,
-  through the calls `Listen` and `Accept`. `brood daemon` holds forwards through it, and
-  `brood forward --host-port` the host's ports. It refuses a host port where a container engine
-  answers `GET /_ping`, and otherwise knows no engine.
+  through the calls `Listen` and `Accept`. `brood daemon` holds forwards through this module, and
+  the ports of the label `brood.host-ports` through `reach_host`. `brood forward --host-port`
+  holds the ports it names through `reach_host`. `reach_host` refuses a host port where a
+  container engine answers `GET /_ping`, and otherwise knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API alone
@@ -137,8 +138,9 @@ The seven crates and the edges allowed between them are
   ([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)).
   Its module `run` runs the tasks and launch configurations of a Workspace's `.vscode`, which the
   module `vscode` of `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API
-  alike. Its `dispatch` alone expands a compound, starts what runs detached, and waits for the
-  addresses of a compound; a caller runs only the main command it asked to attach
+  alike. Its `dispatch` alone expands a compound and starts what runs detached; each part's
+  address opens on its own, `brood launch` waits for them, and the API answers once the parts
+  started. A caller runs only the main command it asked to attach
   ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)). Its module `lines`
   cuts a process's standard output and standard error into lines, with a buffer per stream, for
   `run`, for the log records of `telemetry`, and for the terminal's side of `brood launch`.
@@ -455,11 +457,11 @@ container's name or id. Given none, it takes the current Workspace's
 ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) takes its argument so. It
 refuses a container that is no Workspace, or one that is stopped,
 starts the daemon, and prints the daemon's forwards of the Workspace. It holds no forward itself;
-with `--host-port`, it holds the host's ports the Workspace reaches until it ends, through the
-holder's step 6 below
-([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)). The
-daemon alone runs the holder, for each running Workspace; a tunnel that fails to open is tried
-again:
+with `--host-port`, it holds the host's ports it names until it ends
+([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)). It
+calls `reach_host` of `brood-client` for each, with the calls and the probe of the holder's step 6
+below, outside the holder. The daemon alone runs the holder, for each running Workspace; a tunnel
+that fails to open is tried again:
 
 1. The holder reads `forwardPorts`, `portsAttributes`, and `otherPortsAttributes` from the
    container's `devcontainer.metadata` label; of several entries, a later one's attributes of a
