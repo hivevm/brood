@@ -1,6 +1,7 @@
 //! `brood task` and `brood launch`: a Workspace's VS Code tasks and launch configurations, run
 //! attached as `brood exec` runs a command (API-vscode-tasks-and-launch-run §7).
 
+use std::future::Future;
 use std::io::{BufRead, IsTerminal, Write};
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -23,6 +24,16 @@ impl Report for Terminal {
             let _ = std::io::stdout().write_all(data);
             let _ = std::io::stdout().flush();
         }
+    }
+    fn told(&self, line: &str) {
+        eprintln!("brood: {line}");
+    }
+    /// Ctrl-C ends the wait for a compound's servers and leaves them running.
+    fn waiting(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        eprintln!("brood: waiting for the servers to be ready; Ctrl-C leaves them running");
+        Box::pin(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
     }
 }
 
@@ -123,14 +134,13 @@ pub(crate) fn values(
     env: std::collections::HashMap<String, String>,
     runnables: &Runnables,
 ) -> Values<'static> {
-    Values {
-        folder: folder.to_string(),
+    Values::new(
+        folder.to_string(),
         env,
-        inputs: runnables.inputs.clone(),
-        answers: Default::default(),
-        ask: &ask,
-        done: Vec::new(),
-    }
+        runnables.inputs.clone(),
+        Default::default(),
+        &ask,
+    )
 }
 
 /// A writer that passes what it is given on, and opens the URL of the first line that

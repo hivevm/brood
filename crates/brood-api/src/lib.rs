@@ -1345,30 +1345,35 @@ async fn run_one<B: Backend>(
             .clone()
             .ok_or_else(|| format!("the input '{}' is needed: {}", input.id, input.description))
     };
-    let mut values = run::Values {
-        folder: folder.clone(),
+    let mut values = run::Values::new(
+        folder.clone(),
         env,
-        inputs: runnables.inputs.clone(),
-        answers: request.inputs.clone(),
-        ask: &ask,
-        done: Vec::new(),
-    };
+        runnables.inputs.clone(),
+        request.inputs.clone(),
+        &ask,
+    );
     let kept = Kept::default();
-    let ran = run_request(
-        &shared,
-        &connection,
-        &runnables,
-        &request,
-        &mut values,
-        &kept,
-    )
-    .await;
+    let ran = match run_target(&request) {
+        Ok(target) => {
+            run::dispatch(
+                &connection,
+                &runnables,
+                target,
+                false,
+                &mut values,
+                &kept,
+                &shared.opener,
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    };
     let log = kept.0.into_inner().unwrap();
     match ran {
-        Ok((sessions, opened, notes)) => axum::Json(serde_json::json!({
-            "sessions": sessions,
-            "opened": opened,
-            "notes": notes,
+        Ok(started) => axum::Json(serde_json::json!({
+            "sessions": started.sessions,
+            "opened": started.opened,
+            "notes": started.notes,
             "log": log,
         }))
         .into_response(),
@@ -1380,87 +1385,13 @@ async fn run_one<B: Backend>(
     }
 }
 
-/// The Sessions, URLs, and notes of what `request` runs.
-async fn run_request<B: Backend>(
-    shared: &Shared<B>,
-    connection: &Connection,
-    runnables: &brood_core::vscode::Runnables,
-    request: &RunRequest,
-    values: &mut run::Values<'_>,
-    kept: &Kept,
-) -> Result<(Vec<u64>, Vec<String>, Vec<String>), String> {
-    let (mut sessions, mut opened, mut notes) = (Vec::new(), Vec::new(), Vec::new());
-    if let Some(label) = &request.task {
-        let main = run::prepare_task(connection, runnables, label, values, kept).await?;
-        notes.extend(main.notes.clone());
-        let id = if main.background {
-            run::start_background(connection, &main, kept).await?
-        } else {
-            run::start_detached(connection, &main).await?
-        };
-        sessions.push(id);
-        return Ok((sessions, opened, notes));
-    }
-    let names: Vec<String> = match (&request.launch, &request.compound) {
-        (Some(name), _) => vec![name.clone()],
-        (None, Some(compound)) => runnables
-            .compounds
-            .iter()
-            .find(|c| &c.name == compound)
-            .ok_or_else(|| format!("no compound is named '{compound}'"))?
-            .configurations
-            .clone(),
-        (None, None) => return Err("a run names a task, a launch, or a compound".into()),
-    };
-    for name in names {
-        match run::prepare_launch(connection, runnables, &name, values, kept).await? {
-            run::Launched::Run(main, ready) => {
-                let id = run::start_detached(connection, &main).await?;
-                sessions.push(id);
-                if let Some(ready) = ready {
-                    tokio::spawn(open_when_ready(
-                        connection.clone_handle(),
-                        id,
-                        ready,
-                        shared.opener.clone(),
-                    ));
-                }
-            }
-            run::Launched::Open(url) => {
-                if let Err(e) = (shared.opener)(&url) {
-                    notes.push(e);
-                }
-                opened.push(url);
-            }
-            run::Launched::NotRun(note) => notes.push(format!("{name}: {note}")),
-        }
-    }
-    Ok((sessions, opened, notes))
-}
-
-/// Watches the Session `id` and opens the URL of the first line `ready` matches, on the host
-/// (API-vscode-tasks-and-launch-run §5).
-pub async fn open_when_ready(
-    mut connection: Connection,
-    id: u64,
-    ready: run::ServerReady,
-    opener: brood_core::opener::Opener,
-) {
-    let Ok(mut process) = connection.watch_process(id).await else {
-        return;
-    };
-    // Each stream is cut into lines of its own.
-    let (mut out, mut err) = (telemetry::Lines::default(), telemetry::Lines::default());
-    while let Ok(Some(event)) = process.next().await {
-        let (lines, data) = match event {
-            ProcessEvent::Stdout(data) => (&mut out, data),
-            ProcessEvent::Stderr(data) => (&mut err, data),
-            _ => return,
-        };
-        if let Some(url) = lines.push(&data).iter().find_map(|l| ready.url(l)) {
-            let _ = opener(&url);
-            return;
-        }
+/// What `request` names: a task before a launch configuration before a compound.
+fn run_target(request: &RunRequest) -> Result<run::Target<'_>, String> {
+    match (&request.task, &request.launch, &request.compound) {
+        (Some(label), _, _) => Ok(run::Target::Task(label)),
+        (None, Some(name), _) => Ok(run::Target::Launch(name)),
+        (None, None, Some(compound)) => Ok(run::Target::Compound(compound)),
+        (None, None, None) => Err("a run names a task, a launch, or a compound".into()),
     }
 }
 

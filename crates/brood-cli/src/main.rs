@@ -942,17 +942,25 @@ async fn task(label: Option<&str>, given: Option<&str>) -> Result<i32, Box<dyn s
     };
     let env = brood_api::run::environment(&mut connection, &folder).await?;
     let mut values = run::values(&folder, env, &runnables);
-    let main =
-        brood_api::run::prepare_task(&connection, &runnables, label, &mut values, &run::Terminal)
-            .await?;
-    for note in &main.notes {
-        eprintln!("brood: {note}");
-    }
-    if main.background {
-        let id = brood_api::run::start_background(&connection, &main, &run::Terminal).await?;
-        eprintln!("brood: '{label}' runs on as Session {id}; `brood attach {id}` attaches to it");
+    let started = brood_api::run::dispatch(
+        &connection,
+        &runnables,
+        brood_api::run::Target::Task(label),
+        true,
+        &mut values,
+        &run::Terminal,
+        &brood_core::opener::host(),
+    )
+    .await?;
+    // A background task runs on as its Session; any other is run attached here.
+    let Some((main, _)) = started.attach else {
+        for id in started.sessions {
+            eprintln!(
+                "brood: '{label}' runs on as Session {id}; `brood attach {id}` attaches to it"
+            );
+        }
         return Ok(0);
-    }
+    };
     let process = connection
         .run_session(&main.argv, &main.env, &main.cwd, true)
         .await?;
@@ -966,7 +974,6 @@ async fn launch(
     name: Option<&str>,
     given: Option<&str>,
 ) -> Result<i32, Box<dyn std::error::Error>> {
-    use brood_api::run::Launched;
     let (container, mut connection, folder, runnables) = runnables_of(given).await?;
     let Some(name) = name else {
         run::list_launches(&runnables);
@@ -975,64 +982,24 @@ async fn launch(
     let env = brood_api::run::environment(&mut connection, &folder).await?;
     let mut values = run::values(&folder, env, &runnables);
     let opener = brood_core::opener::host();
-    let open = |url: &str| {
-        eprintln!("brood: opening {url}");
-        if let Err(e) = opener(url) {
-            eprintln!("brood: {e}");
-        }
+    let target = if runnables.compounds.iter().any(|c| c.name == name) {
+        brood_api::run::Target::Compound(name)
+    } else {
+        brood_api::run::Target::Launch(name)
     };
-    if let Some(compound) = runnables.compounds.iter().find(|c| c.name == name) {
-        let mut watching = tokio::task::JoinSet::new();
-        for configuration in &compound.configurations {
-            let prepared = brood_api::run::prepare_launch(
-                &connection,
-                &runnables,
-                configuration,
-                &mut values,
-                &run::Terminal,
-            )
-            .await?;
-            match prepared {
-                Launched::Run(main, ready) => {
-                    let id = brood_api::run::start_detached(&connection, &main).await?;
-                    eprintln!("brood: '{configuration}' runs on as Session {id}");
-                    if let Some(ready) = ready {
-                        watching.spawn(brood_api::open_when_ready(
-                            connection.clone_handle(),
-                            id,
-                            ready,
-                            opener.clone(),
-                        ));
-                    }
-                }
-                Launched::Open(url) => open(&url),
-                Launched::NotRun(note) => eprintln!("brood: {configuration}: {note}"),
-            }
-        }
-        // brood waits for each serverReadyAction to open its address, or for its Session to end;
-        // Ctrl-C leaves the Sessions running.
-        if !watching.is_empty() {
-            eprintln!("brood: waiting for the servers to be ready; Ctrl-C leaves them running");
-            tokio::select! {
-                _ = async { while watching.join_next().await.is_some() {} } => {}
-                _ = tokio::signal::ctrl_c() => {}
-            }
-        }
+    let started = brood_api::run::dispatch(
+        &connection,
+        &runnables,
+        target,
+        true,
+        &mut values,
+        &run::Terminal,
+        &opener,
+    )
+    .await?;
+    // A compound ran detached and was waited for; a URL opened, or a type was not run.
+    let Some((main, ready)) = started.attach else {
         return Ok(0);
-    }
-    let prepared =
-        brood_api::run::prepare_launch(&connection, &runnables, name, &mut values, &run::Terminal)
-            .await?;
-    let (main, ready) = match prepared {
-        Launched::Run(main, ready) => (main, ready),
-        Launched::Open(url) => {
-            open(&url);
-            return Ok(0);
-        }
-        Launched::NotRun(note) => {
-            eprintln!("brood: {note}");
-            return Ok(0);
-        }
     };
     let process = connection
         .run_session(&main.argv, &main.env, &main.cwd, true)

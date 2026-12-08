@@ -3,8 +3,11 @@
 //! read by `brood_devcontainer::vscode`; here their commands run through the Brood Server.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 
 use brood_client::{Connection, ProcessEvent};
+use brood_core::opener::Opener;
 use brood_core::vscode::{self, Input, Launch, LaunchKind, Runnables, Task, TaskKind, Variables};
 use regex::Regex;
 
@@ -149,16 +152,35 @@ pub struct Run {
 
 /// The values of the variables, with the inputs asked through `ask` once each (§6).
 pub struct Values<'a> {
-    pub folder: String,
-    pub env: HashMap<String, String>,
-    pub inputs: Vec<Input>,
-    pub answers: HashMap<String, String>,
-    pub ask: &'a (dyn Fn(&Input) -> Result<String, String> + Send + Sync),
+    folder: String,
+    env: HashMap<String, String>,
+    inputs: Vec<Input>,
+    answers: HashMap<String, String>,
+    ask: &'a (dyn Fn(&Input) -> Result<String, String> + Send + Sync),
     /// The tasks run to their end or ready in this run, which a second `dependsOn` reuses.
-    pub done: Vec<String>,
+    done: Vec<String>,
 }
 
-impl Values<'_> {
+impl<'a> Values<'a> {
+    /// The values for the Workspace's `folder` and its environment `env`: an input that
+    /// `answers` holds is not asked.
+    pub fn new(
+        folder: String,
+        env: HashMap<String, String>,
+        inputs: Vec<Input>,
+        answers: HashMap<String, String>,
+        ask: &'a (dyn Fn(&Input) -> Result<String, String> + Send + Sync),
+    ) -> Self {
+        Self {
+            folder,
+            env,
+            inputs,
+            answers,
+            ask,
+            done: Vec::new(),
+        }
+    }
+
     /// `text` with its variables substituted.
     pub fn substitute(&mut self, text: &str) -> Result<String, String> {
         let env = self.env.clone();
@@ -213,7 +235,7 @@ impl Values<'_> {
 }
 
 /// The command of `task`, its variables substituted (§2).
-pub fn task_run(task: &Task, values: &mut Values<'_>) -> Result<Run, String> {
+fn task_run(task: &Task, values: &mut Values<'_>) -> Result<Run, String> {
     let argv = match &task.kind {
         TaskKind::Shell { command, args } => {
             let line = vscode::shell_line(&values.substitute(command)?, &values.all(args)?);
@@ -284,11 +306,160 @@ pub fn task_run(task: &Task, values: &mut Values<'_>) -> Result<Run, String> {
 pub trait Report: Send + Sync {
     fn note(&self, line: &str);
     fn output(&self, data: &[u8], error: bool);
+    /// A line on what `dispatch` started, opened, or did not run, for a caller that shows it as
+    /// it comes; `Started` holds the same.
+    fn told(&self, _line: &str) {}
+    /// Called once a compound waits for the addresses of its configurations; the wait ends
+    /// early when what this returns ends.
+    fn waiting(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// What a run names: a task, a launch configuration, or a compound (§7).
+#[derive(Clone, Copy, Debug)]
+pub enum Target<'a> {
+    Task(&'a str),
+    Launch(&'a str),
+    Compound(&'a str),
+}
+
+/// What `dispatch` started: the Sessions, the URLs opened, the notes, and the main command where
+/// the caller runs it attached.
+#[derive(Default)]
+pub struct Started {
+    pub sessions: Vec<u64>,
+    pub opened: Vec<String>,
+    pub notes: Vec<String>,
+    pub attach: Option<(Run, Option<ServerReady>)>,
+}
+
+/// Runs `target` after what it needs first, as `brood task`, `brood launch`, and the API do
+/// (§7). With `attach`, the main command of a task or a launch configuration is left to the
+/// caller, which runs it attached; otherwise it runs detached. A background task runs detached
+/// until it is ready. A compound runs each of its configurations detached and waits for each
+/// `serverReadyAction` to open its address, or for its Session to end (§5).
+pub async fn dispatch(
+    connection: &Connection,
+    runnables: &Runnables,
+    target: Target<'_>,
+    attach: bool,
+    values: &mut Values<'_>,
+    report: &dyn Report,
+    opener: &Opener,
+) -> Result<Started, String> {
+    let mut started = Started::default();
+    let (names, compound) = match target {
+        Target::Task(label) => {
+            let main = prepare_task(connection, runnables, label, values, report).await?;
+            for note in &main.notes {
+                report.told(note);
+            }
+            started.notes.extend(main.notes.clone());
+            if main.background {
+                started
+                    .sessions
+                    .push(start_background(connection, &main, report).await?);
+            } else if attach {
+                started.attach = Some((main, None));
+            } else {
+                started
+                    .sessions
+                    .push(start_detached(connection, &main).await?);
+            }
+            return Ok(started);
+        }
+        Target::Launch(name) => (vec![name.to_string()], false),
+        // §4: a compound launches each of its configurations.
+        Target::Compound(compound) => (
+            runnables
+                .compounds
+                .iter()
+                .find(|c| c.name == compound)
+                .ok_or_else(|| format!("no compound is named '{compound}'"))?
+                .configurations
+                .clone(),
+            true,
+        ),
+    };
+    let mut watching = tokio::task::JoinSet::new();
+    for name in &names {
+        match prepare_launch(connection, runnables, name, values, report).await? {
+            Launched::Run(main, ready) if attach && !compound => {
+                started.attach = Some((main, ready));
+            }
+            Launched::Run(main, ready) => {
+                let id = start_detached(connection, &main).await?;
+                report.told(&format!("'{name}' runs on as Session {id}"));
+                started.sessions.push(id);
+                if let Some(ready) = ready {
+                    let watch =
+                        open_when_ready(connection.clone_handle(), id, ready, opener.clone());
+                    if compound {
+                        watching.spawn(watch);
+                    } else {
+                        tokio::spawn(watch);
+                    }
+                }
+            }
+            Launched::Open(url) => {
+                report.told(&format!("opening {url}"));
+                if let Err(e) = opener(&url) {
+                    report.told(&e);
+                    started.notes.push(e);
+                }
+                started.opened.push(url);
+            }
+            Launched::NotRun(note) => {
+                let named = format!("{name}: {note}");
+                report.told(if compound { &named } else { &note });
+                started.notes.push(named);
+            }
+        }
+    }
+    // §7: a compound waits for each serverReadyAction to open its address, or for its Session to
+    // end; the caller may end the wait, and the Sessions run on.
+    if !watching.is_empty() {
+        tokio::select! {
+            _ = async { while watching.join_next().await.is_some() {} } => {}
+            _ = report.waiting() => {}
+        }
+    }
+    Ok(started)
+}
+
+/// Watches the Session `id` and opens the URL of the first line `ready` matches, on the host
+/// (§5).
+pub async fn open_when_ready(
+    mut connection: Connection,
+    id: u64,
+    ready: ServerReady,
+    opener: Opener,
+) {
+    let Ok(mut process) = connection.watch_process(id).await else {
+        return;
+    };
+    // Each stream is cut into lines of its own.
+    let (mut out, mut err) = (
+        crate::telemetry::Lines::default(),
+        crate::telemetry::Lines::default(),
+    );
+    while let Ok(Some(event)) = process.next().await {
+        let (lines, data) = match event {
+            ProcessEvent::Stdout(data) => (&mut out, data),
+            ProcessEvent::Stderr(data) => (&mut err, data),
+            _ => return,
+        };
+        if let Some(url) = lines.push(&data).iter().find_map(|l| ready.url(l)) {
+            let _ = opener(&url);
+            return;
+        }
+    }
 }
 
 /// Runs what `label` needs before it: its dependencies, at once or in sequence, each to its end
 /// or, in the background, until it is ready (§2, §3). Returns the task itself, unrun.
-pub async fn prepare_task(
+async fn prepare_task(
     connection: &Connection,
     runnables: &Runnables,
     label: &str,
@@ -372,7 +543,7 @@ async fn run_dependencies(
 }
 
 /// Runs `run` bound to the call, its output reported, and returns its exit status.
-pub async fn run_to_end(
+async fn run_to_end(
     connection: &Connection,
     run: &Run,
     report: &dyn Report,
@@ -401,7 +572,7 @@ pub async fn run_to_end(
 /// Starts the background task `run` as a Session and returns its id once it is ready: once a line
 /// matches its `endsPattern`, or at its first line. A Session of the same command that runs
 /// already is reused, and counts as ready (§3).
-pub async fn start_background(
+async fn start_background(
     connection: &Connection,
     run: &Run,
     report: &dyn Report,
@@ -475,7 +646,7 @@ pub async fn start_background(
 }
 
 /// Starts `main` as a process Session that runs on without a client, and returns its id.
-pub async fn start_detached(connection: &Connection, main: &Run) -> Result<u64, String> {
+async fn start_detached(connection: &Connection, main: &Run) -> Result<u64, String> {
     let mut connection = connection.clone_handle();
     let process = connection
         .run_session(&main.argv, &main.env, &main.cwd, true)
@@ -492,7 +663,7 @@ pub async fn start_detached(connection: &Connection, main: &Run) -> Result<u64, 
 }
 
 /// What a launch configuration comes to, once its `preLaunchTask` ran (§4).
-pub enum Launched {
+enum Launched {
     /// A command to run, with the URL its output opens where `serverReadyAction` asks.
     Run(Run, Option<ServerReady>),
     /// A URL for the host's browser.
@@ -524,7 +695,7 @@ impl ServerReady {
 }
 
 /// Runs the `preLaunchTask` of the configuration `name` and returns what it comes to (§4).
-pub async fn prepare_launch(
+async fn prepare_launch(
     connection: &Connection,
     runnables: &Runnables,
     name: &str,

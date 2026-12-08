@@ -296,7 +296,8 @@ brood: opening http://localhost:5173
   type that needs a debugger, runs its `preLaunchTask` alone.
 - `serverReadyAction` with `openExternally` or `debugWithChrome` opens its address in the host's
   browser at the first line its `pattern` matches; only an `http` or `https` address opens. A
-  compound starts each configuration as a Session, and `brood launch` waits for their addresses.
+  compound starts each configuration as a Session, and `brood launch` and the tab Run wait for
+  their addresses.
 - `shell`, `process`, `cargo`, and `npm` tasks run; a label `cargo: build` runs `cargo build` where
   no task is labelled so. A task of another type, such as `gradle`, needs its extension of VS Code;
   brood lists it and names it where it would run. `${workspaceFolder}`,

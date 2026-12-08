@@ -2058,6 +2058,45 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_compound_answers_once_each_of_its_addresses_opened() {
+    //! Verifies: API-vscode-tasks-and-launch-run
+    let folder = std::env::temp_dir().join(format!("brood-api-compound-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join(".vscode")).unwrap();
+    std::fs::write(folder.join(".vscode/tasks.json"), r#"{ "tasks": [] }"#).unwrap();
+    // Each server names its address a while after it started, so that only a run that waits
+    // has seen both when it answers.
+    std::fs::write(
+        folder.join(".vscode/launch.json"),
+        r#"{ "configurations": [
+          { "name": "One", "type": "node-terminal", "request": "launch",
+            "command": "sleep 1; echo 'Local: http://localhost:4181/'; sleep 30",
+            "serverReadyAction": { "pattern": "localhost:([0-9]+)", "action": "openExternally" } },
+          { "name": "Two", "type": "node-terminal", "request": "launch",
+            "command": "sleep 1; echo 'Local: http://localhost:4182/' >&2; sleep 30",
+            "serverReadyAction": { "pattern": "localhost:([0-9]+)", "action": "openExternally" } }
+        ], "compounds": [ { "name": "Both", "configurations": ["One", "Two"] } ] }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(TWO);
+    *fake.folder.lock().unwrap() = Some(std::fs::canonicalize(&folder).unwrap());
+    let served = Served::start(fake.clone()).await;
+
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"compound":"Both"}"#)
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    // §7: the run waits for each serverReadyAction, as `brood launch` does.
+    let opened = fake.opened.lock().unwrap().clone();
+    assert!(
+        opened.contains(&"http://localhost:4181".to_string())
+            && opened.contains(&"http://localhost:4182".to_string()),
+        "answered before each address opened: {opened:?}"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_the_forwards() {
     //! Verifies: SEC-host-ports-reachable-from-workspace G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);

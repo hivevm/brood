@@ -135,7 +135,9 @@ The seven crates and the edges allowed between them are
   ask, and holds the host's ports a Workspace reaches
   ([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)).
   Its module `run` runs the tasks and launch configurations of a Workspace's `.vscode`, which the
-  module `vscode` of `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API alike
+  module `vscode` of `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API
+  alike. Its `dispatch` alone expands a compound, starts what runs detached, and waits for the
+  addresses of a compound; a caller runs only the main command it asked to attach
   ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)).
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
@@ -145,8 +147,8 @@ The seven crates and the edges allowed between them are
   `brood daemon` and is its client: the socket's directory, the lock, the start on demand, and
   `status` and `stop`. Its module `run` is the terminal's side of `brood task` and `brood launch`:
   it lists the tasks and launch configurations, asks for their inputs on the terminal, and writes
-  what runs, opening the host's browser where a configuration's `serverReadyAction` asks; the API's
-  module `run` prepares and runs them
+  what runs, opening the host's browser where a configuration's `serverReadyAction` asks; the
+  API's module `run` dispatches them
   ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)). Its tests hold the
   structural test of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
