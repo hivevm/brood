@@ -25,25 +25,12 @@ skimmed. The design revision drops what prevented nothing
   checks is held to the same cases. A case expects a key, a rule identifier and a reason word that
   the message ends in, such as `[docs/adr-index:twice]`, and the data of the finding, never its
   wording, so that rewording a message breaks no port.
-- **The Brood Server builds only the drivers its mode needs** — its `main` builds a
-  current-thread runtime with the timer, which `WatchPorts` and the UDP peers need and which holds
-  no thread or socket. `serve` enables the I/O driver for its socket and its SIGTERM, which brings
-  the signal driver's socket pair, a pair that listens on nothing; the other modes enable no
-  more. Blocking work, such as a terminal, runs on plain threads. Cargo unifies tokio's features
-  across one build, so a driver enabled where no mode needs it opens sockets Q-5 would count.
-  `#[tokio::test]` builds a runtime with every driver the features allow, so a test of the
-  service never shows a driver the binary's runtime lacks; only a test of the binary does.
 - **A loop of `select!` polls only what it may poll again** — a receiver that a loop polls is an
   mpsc behind a refutable pattern, such as `Some(()) = rx.recv()`, never a oneshot: a oneshot
   panics when it is polled after it completed. A dropped sender then disables the branch for the
   round instead of firing it.
-- **A test that types into a Session reads the echo before it detaches** — dropping a call drops
-  the input it has not sent yet, so keys typed just before the drop never reach the shell.
 - **A change to what a stream sends first searches every reader of it** — the engine tests
   included, such as `crates/brood-api/tests/engine.rs`, which the Dev Container does not run.
-- **A test of a binary keeps its features** — a test that starts the Brood Server binary uses
-  std::process and `tokio::fs`, never `tokio::process`, and starts it as a session leader, as
-  runc starts every exec.
 - **An integration test reads a terminal as a terminal** — a test that drives `brood shell`
   compares a line without its end, since the pseudo-terminal ends each line with CR LF.
 - **A slip only an engine shows costs a round of CI** — the Dev Container has no engine and skips
