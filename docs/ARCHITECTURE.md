@@ -101,7 +101,8 @@ The seven crates and the edges allowed between them are
   ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
-  reads the host's Wayland socket, X11 display, and GPU for a container that asks for them
+  reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives
+  them to it, and writes and removes its X11 cookie
   ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)), and its module
   `opener` opens a URL in the host's browser
   ([API-host-browser-opened-for-ports](adr/API-host-browser-opened-for-ports.md)). It speaks no

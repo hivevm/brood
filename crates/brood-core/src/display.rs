@@ -1,9 +1,12 @@
 //! The host's display for a Workspace that asks for it: its Wayland socket, its X11 sockets with
-//! a cookie for any host name, and its GPU (SEC-host-display-for-workspace §2, §3, §4).
+//! a cookie for any host name, and its GPU (SEC-host-display-for-workspace §2, §3, §4). A start
+//! asks it here whether the Workspace wants the display, reads it, gives it to a new container,
+//! and writes its cookie again; `brood rm` removes the cookie here.
 
 use std::path::{Path, PathBuf};
 
-use crate::{Mount, MountKind};
+use crate::workspace::{Phase, Plan, Progress, Step};
+use crate::{Backend, ContainerSpec, CoreError, Mount, MountKind};
 
 /// Where the host's Wayland socket lies in the container; `WAYLAND_DISPLAY` names it by its path.
 pub const WAYLAND_TARGET: &str = "/tmp/brood-wayland-0";
@@ -122,6 +125,182 @@ pub fn of_host(workspace: &str, host: &Host<'_>) -> Result<Display, String> {
         }
     }
     Ok(display)
+}
+
+/// Whether the Workspace of `plan` shows its windows on the host's display: as the user asked, or
+/// as a local folder's Definition asks (SEC-host-display-for-workspace §1).
+pub fn wanted(plan: &Plan) -> bool {
+    plan.request.display || (plan.definition.brood.display && !plan.from_url)
+}
+
+/// Gives `spec` the host's `display`: its binds, its variables, its devices with their groups,
+/// and the label that records it (SEC-host-display-for-workspace §2 to §5). Under rootless Podman
+/// (`keep_groups`) the user keeps the host's groups in place of their numbers.
+pub fn give(spec: &mut ContainerSpec, display: &Display, keep_groups: bool) {
+    spec.mounts.extend(display.mounts.iter().cloned());
+    spec.env.extend(display.env.iter().cloned());
+    spec.devices.extend(display.devices.iter().cloned());
+    if !display.devices.is_empty() {
+        if keep_groups {
+            spec.group_add.push("keep-groups".into());
+        } else {
+            spec.group_add
+                .extend(display.groups.iter().map(u32::to_string));
+        }
+    }
+    spec.labels.insert(DISPLAY_LABEL.to_string(), "1".into());
+}
+
+/// Where a start reads the host's display from: this process's environment and files, those of
+/// `brood up` or of the `brood serve` that starts it; in a test, a display of the test's own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Reader {
+    #[default]
+    Host,
+    /// The display read, or why the host has none.
+    #[cfg(test)]
+    Given(Result<Display, String>),
+}
+
+impl Reader {
+    /// The host's display for the Workspace `name`.
+    fn read(&self, name: &str) -> Result<Display, CoreError> {
+        match self {
+            Self::Host => {
+                let env = |n: &str| std::env::var(n).ok();
+                let host = Host {
+                    env: &env,
+                    exists: &|p: &Path| p.exists(),
+                    gpu: &host_gpu,
+                    cookie: &host_cookie,
+                    state: state_dir(&env),
+                };
+                of_host(name, &host).map_err(CoreError::Workspace)
+            }
+            #[cfg(test)]
+            Self::Given(display) => display.clone().map_err(CoreError::Workspace),
+        }
+    }
+}
+
+/// The display of one start of a Workspace: read where a new container asks for it, given to
+/// that container, and its cookie written again where a container with it starts again.
+pub struct Start {
+    name: String,
+    wanted: bool,
+    display: Option<Display>,
+}
+
+/// Begins the start of `plan`, which goes on by `step`, before anything is pulled or created.
+/// It reads the host's display where a new container asks for it; a container that runs or starts
+/// again keeps what it was created with (§5), and one without the display is named with the
+/// commands that create it anew. A display the user asked for and the host lacks refuses the
+/// start; one a Definition asks for is named as not given, so that a Definition asks it of every
+/// host (§6). It names to `progress` what it does not give.
+pub async fn start<B: Backend>(
+    backend: &B,
+    plan: &Plan,
+    step: &Step,
+    progress: Progress<'_>,
+) -> Result<Start, CoreError> {
+    let wanted = wanted(plan);
+    let display = if wanted && matches!(step, Step::Create) {
+        match plan.display_reader.read(&plan.name) {
+            Ok(display) => Some(display),
+            Err(e) if plan.request.display => return Err(e),
+            Err(e) => {
+                progress(Phase::NotApplied(format!(
+                    "customizations.brood.display, which this host cannot give: {e}"
+                )));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    if plan.from_url && !plan.request.display && plan.definition.brood.display {
+        progress(Phase::NotApplied(
+            "customizations.brood.display of a Git URL's definition, which shows its windows \
+             only with --display"
+                .into(),
+        ));
+    }
+    if let Step::Start(container) | Step::Running(container) = step
+        && wanted
+        && !backend
+            .inspect(container)
+            .await?
+            .labels
+            .contains_key(DISPLAY_LABEL)
+    {
+        progress(Phase::NotApplied(format!(
+            "the display, which a container gets only when it is created; `brood rm {}` and \
+             `brood up --display` create it anew",
+            plan.name
+        )));
+    }
+    for note in display.iter().flat_map(|d| d.notes.iter()) {
+        progress(Phase::NotApplied(note.clone()));
+    }
+    Ok(Start {
+        name: plan.name.clone(),
+        wanted,
+        display,
+    })
+}
+
+impl Start {
+    /// Whether the Workspace shows its windows on the host's display.
+    pub fn wanted(&self) -> bool {
+        self.wanted
+    }
+
+    /// Writes the X11 cookie of a container with the display again as it starts again, since a
+    /// login of the host makes a new one (§3). It writes only where the host has a local display
+    /// and the Workspace's cookie file exists; nothing fails where it cannot.
+    pub fn refresh(&self) {
+        if !self.wanted {
+            return;
+        }
+        let env = |n: &str| std::env::var(n).ok();
+        let file = cookie_file(&state_dir(&env), &self.name);
+        if let Some(display) = env("DISPLAY").filter(|d| d.starts_with(':'))
+            && file.exists()
+        {
+            let _ = host_cookie(&display, &file);
+        }
+    }
+
+    /// Gives the display read to `spec` of the new container, where one was read. Under a rootless
+    /// engine, the host's sockets and cookie belong to the Workspace's user only where it took the
+    /// host's IDs, which `spec.userns` records; otherwise this is named to `progress` (§7).
+    pub async fn give<B: Backend>(
+        &self,
+        backend: &B,
+        spec: &mut ContainerSpec,
+        progress: Progress<'_>,
+    ) -> Result<(), CoreError> {
+        let Some(display) = &self.display else {
+            return Ok(());
+        };
+        let keep_groups = backend.keep_id().await?;
+        give(spec, display, keep_groups);
+        if spec.userns.is_none() && backend.rootless().await? {
+            progress(Phase::NotApplied(
+                "the display for a user that is not the host's here: the host's sockets \
+                 and its X11 cookie can refuse it, as a Git URL's Workspace in a volume \
+                 under a rootless engine has"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Removes the X11 cookie of the Workspace `name`, which goes with its container (§3).
+pub fn forget(name: &str) {
+    let env = |n: &str| std::env::var(n).ok();
+    let _ = std::fs::remove_file(cookie_file(&state_dir(&env), name));
 }
 
 /// The devices under `/dev/dri` of this host, each with its group.
