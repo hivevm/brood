@@ -4,7 +4,6 @@
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace
-- **Supersedes:** [API-devcontainer-json-subset-with-features](API-devcontainer-json-subset-with-features.md)
 
 ## Context
 
@@ -15,8 +14,8 @@ implementation.
 
 A host needs neither Node.js nor another implementation of the specification (*Constraints* of
 the specification). Brood speaks the Docker API through its Backend
-([ARC-backends-start-containers](ARC-backends-start-containers.md)). Pulling an image and creating
-a container with mounts, a user, and environment variables are calls of that API.
+([ARC-backends-open-to-new-operations](ARC-backends-open-to-new-operations.md)). Pulling an image
+and creating a container with mounts, a user, and environment variables are calls of that API.
 
 The specification is large: Features, Dockerfiles, Compose, lifecycle commands, port forwarding,
 and run arguments. Brood interprets the subset its Workspaces need. It accepts by name the few
@@ -39,14 +38,10 @@ is fetched and built.
 A Workspace that starts while silently ignoring part of its definition behaves unlike the same
 definition in VS Code. Its user finds out only when something is missing (G-11).
 
-The ADR this one supersedes let the list of clause 3 grow only in an ADR that superseded it.
-Six accepted ADRs added properties to it without superseding it: `runArgs`, `build`, the
-lifecycle commands, the forwarded ports, `appPort`, and `hostRequirements`. Each decided how
-Brood acts on its property, and each was reviewed and accepted on its own. Superseding this ADR
-for each would copy its fourteen clauses every time and leave one property per supersession. The
-same ADR said that Brood ignores `customizations`. Brood reads `customizations.brood`, and the
-code refuses any other key under it, which no clause stated. This ADR keeps every clause of the
-one it supersedes and changes clauses 5 and 6 to what the record and the code already do.
+Other accepted ADRs decide how Brood acts on a property they add: `runArgs`, `build`, the
+lifecycle commands, the forwarded ports, `appPort`, and `hostRequirements`. Each is reviewed and
+accepted on its own. Brood reads `customizations.brood` and refuses any other key under it, so
+that a mistyped key is named like every other property.
 
 ## Decision
 
@@ -71,8 +66,8 @@ OCI registry included, and refuse every other property.
    - `initializeCommand`, `onCreateCommand`, `postCreateCommand`, and `postStartCommand`, by
      [SEC-lifecycle-and-host-commands §1](SEC-lifecycle-and-host-commands.md);
    - `forwardPorts`, `portsAttributes`, and `otherPortsAttributes`, by
-     [API-forwards-held-by-daemon §1](API-forwards-held-by-daemon.md);
-   - `appPort`, by [API-host-browser-opened-for-ports §3](API-host-browser-opened-for-ports.md);
+     [API-daemon-holds-ports-both-ways §1](API-daemon-holds-ports-both-ways.md);
+   - `appPort`, by [API-daemon-holds-ports-both-ways §15](API-daemon-holds-ports-both-ways.md);
    - `runArgs`, by
      [API-run-args-and-host-requirements §1](API-run-args-and-host-requirements.md), its limits of
      memory and CPUs by
@@ -91,7 +86,7 @@ OCI registry included, and refuse every other property.
    `$schema` and `customizations` are no such property. They hold settings for editors and other
    tools, which the specification lets every other tool ignore. Brood must ignore them, except
    `customizations.brood`. Brood reads its keys `hostPorts` and `display`, as
-   [SEC-host-ports-reachable-from-workspace §3](SEC-host-ports-reachable-from-workspace.md) and
+   [SEC-host-ports-refuse-the-engine §3](SEC-host-ports-refuse-the-engine.md) and
    [SEC-host-display-for-workspace §1](SEC-host-display-for-workspace.md) decide. Any other key
    under it, or a value of another form, must be refused by name.
 6. **Growth.** A property joins the subset in the change that interprets it and tests it. The
@@ -167,11 +162,13 @@ None.
 - **A first subset without Features** — an earlier decision read the definition itself, with the
   nine properties of the first item of clause 3, and refused `features`. Its clauses live on
   here. It did not stand alone: a NUC project names Features, so its Definition was refused.
-- **Growth only by a superseding ADR** — the ADR this one supersedes held the list of clause 3
-  closed to all but an ADR that superseded it. Six accepted ADRs grew it without that, and a
-  supersession per property would copy every clause of this ADR each time.
-- **Ignore every key of `customizations`** — a mistyped key under `customizations.brood`, such as
-  `hostPort`, would leave a port or the display out without a word, unlike every other property.
+- **Growth only by a superseding ADR** — an earlier decision held the list of clause 3 closed to
+  all but an ADR that superseded it. Six accepted ADRs grew it without that, and a supersession
+  per property would copy every clause of this ADR each time.
+- **Ignore every key of `customizations`** — the same earlier decision said so, though Brood read
+  `customizations.brood` and refused any other key under it. A mistyped key under
+  `customizations.brood`, such as `hostPort`, would leave a port or the display out without a word,
+  unlike every other property.
 - **Ignore unknown properties with a warning** — a Workspace would start without its Features or
   its forwarded ports, and its user would learn of it only by what fails later.
 - **A full implementation from the start** — months of work before the first Workspace starts,

@@ -18,20 +18,20 @@ maintainer use it, with five flags:
 
 A seventh project mounts a tmpfs with the option `tmpfs-mode` in `mounts`. Brood refuses every
 property outside the subset of
-[API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md),
+[API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md),
 and every mount option it does not read (G-11).
 
 `docker run` has more than a hundred flags. Some open the host to the Workspace:
 `--privileged`, `--volume /var/run/docker.sock:…`, `--pid=host`. Brood keeps the engine's socket
 out of each Workspace (Q-1). It cannot do so for a list it hands to the engine unread. Brood
 creates containers through the engine's API, not the CLI
-([ARC-backends-start-containers](ARC-backends-start-containers.md)). Each flag must be translated
-to a field of that API in any case.
+([ARC-backends-open-to-new-operations](ARC-backends-open-to-new-operations.md)). Each flag must be
+translated to a field of that API in any case.
 
 `--network=host` gives the Workspace the host's network. A process in it reaches each port on the
 host's loopback, a container daemon's TCP port included, where one listens there. Brood forwards
 no found port of a Workspace on the host's network
-([API-forwards-held-by-daemon §5](API-forwards-held-by-daemon.md)).
+([API-daemon-holds-ports-both-ways §5](API-daemon-holds-ports-both-ways.md)).
 
 A Workspace without limits lets an agent that compiles take every CPU and all the memory of the
 host. `docker run` bounds a container by `--memory`, `--memory-swap`, and `--cpus`. The system
@@ -49,7 +49,7 @@ We will apply a named list of run arguments, limits of resources among them, ref
 other, and check `hostRequirements` against the engine.
 
 1. **Subset.** `runArgs` is in the subset of
-   [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md),
+   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md),
    as a list of strings. A flag takes its value after `=` or as the next element. Variables are
    substituted in each element, as clause 4 of that ADR says.
 2. **The list.** Brood must interpret these flags:
@@ -77,7 +77,7 @@ other, and check `hostRequirements` against the engine.
      with `--memory`, and must not be less than it, since it counts memory and swap together;
    - `--cpus <n>`, a positive decimal number of CPUs.
 7. **`hostRequirements`.** `hostRequirements` is in the subset of
-   [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md),
+   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md),
    and not among the properties not acted on of its clause 14.
    - Brood reads `cpus` as a positive whole number.
    - It reads `memory` and `storage` as a number of bytes, or one with `tb`, `gb`, `mb`, or `kb`,

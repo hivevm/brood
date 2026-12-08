@@ -4,7 +4,6 @@
 - **Date:** 2026-12-08
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`
-- **Supersedes:** [API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md)
 
 ## Context
 
@@ -14,13 +13,9 @@ every engine with a Docker-compatible API offers. gRPC brings typed services, st
 directions, and code generation for Rust through tonic and prost. It runs over any ordered byte
 stream that carries HTTP/2.
 
-This ADR restates [API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md), and carries
-each of its clauses at the same number. Its clause 3 said the Brood Server listens on no network
-port. Since [SEC-host-ports-reachable-from-workspace](SEC-host-ports-reachable-from-workspace.md),
-the Brood Server listens on the container's loopback at each port a client's `Listen` names
-([SEC-host-ports-refuse-the-engine §1](SEC-host-ports-refuse-the-engine.md)). The design revision
-of 2026-12-08 found the contradiction. The maintainer chose on 2026-12-08 to allow those ports in
-clause 3, and nothing else.
+The Brood Server listens on the container's loopback at each port a client's `Listen` names
+([SEC-host-ports-refuse-the-engine §1](SEC-host-ports-refuse-the-engine.md)), and on no other
+port (clause 3).
 
 Forces:
 
@@ -120,10 +115,12 @@ None.
 - **A relay that carries bytes only** — an earlier decision had each tunnel start `serve` before
   its relay connected. An upload raced an exec, and a losing `serve` lingered. Its restart ended
   the old server by a signal, which Kiri refuses between execs.
-- **No network port at all, as API-server-relay-and-stop-byte decided** — a Workspace would
-  reach no port of the host's loopback, which G-25 asks for.
-- **The ports of `Listen` as an exception that only SEC-host-ports-refuse-the-engine names** —
-  two ADRs in force would disagree on whether the Brood Server listens on a port.
+- **No network port at all** — an earlier decision kept the Brood Server off every port. A
+  Workspace would reach no port of the host's loopback, which G-25 asks for. The design revision
+  of 2026-12-08 found the contradiction, and the maintainer allowed the ports of `Listen`, and
+  nothing else.
+- **The ports of `Listen` as an exception that only the host ports' ADR names** — two ADRs in
+  force would disagree on whether the Brood Server listens on a port.
 - **A listener of `Listen` on every address of the container** — another container on its
   network would reach the host's port too.
 - **A TCP port forwarded into the container for the rendezvous** — opens a port in every
@@ -147,8 +144,8 @@ None.
 - **Sessions held by `brood` on the host** — they end when `brood` ends, which is the case to
   solve.
 - **A host daemon of Brood that holds tunnels and Sessions** — a second process on the host for
-  what the Workspace holds already. The brood daemon that exists holds forwards alone
-  ([API-forwards-held-by-daemon](API-forwards-held-by-daemon.md)).
+  what the Workspace holds already. The brood daemon that exists holds forwards and host ports
+  alone ([API-daemon-holds-ports-both-ways](API-daemon-holds-ports-both-ways.md)).
 - **One Brood Server per version, side by side** — the new client would start a new server and
   leave the old one's Sessions out of sight, which G-13 rules out.
 - **A gRPC call that stops the server** — a server of another protocol, the very case of a

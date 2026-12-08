@@ -8,7 +8,7 @@
 ## Context
 
 A definition may name a Feature from an OCI registry
-([API-devcontainer-json-subset-with-features §8](API-devcontainer-json-subset-with-features.md)).
+([API-subset-grown-by-accepted-adrs §8](API-subset-grown-by-accepted-adrs.md)).
 Its `install.sh` runs as root during an image build, and the Workspace starts from the image
 that results. The base image is the Definition's `image`, or the image Brood built from its
 Dockerfile ([ARC-images-built-from-dockerfile §6](ARC-images-built-from-dockerfile.md)).
@@ -33,7 +33,7 @@ first `install.sh`
 ([ARC-host-ids-gated-per-engine §4](ARC-host-ids-gated-per-engine.md),
 [ARC-host-ids-gated-per-engine §7](ARC-host-ids-gated-per-engine.md)). The helpers that fetch and
 install bind no host path, so they keep the engine's SELinux separation
-([SEC-selinux-off-for-host-binds §3](SEC-selinux-off-for-host-binds.md)).
+([SEC-selinux-off-for-host-paths §3](SEC-selinux-off-for-host-paths.md)).
 
 Installing a Feature takes minutes: the GitHub CLI Feature adds an apt repository and installs a
 package. A second Workspace of an equal definition must not pay that again.
@@ -54,7 +54,7 @@ We will fetch a Feature into a volume with an ORAS helper, and commit the contai
    `brood up` with the helper's message and leaves no subfolder behind.
 4. **Reading.** Brood must read the `devcontainer-feature.json` of each Feature and of its
    dependencies from the volume, through the engine's archive API. It must refuse what
-   [API-devcontainer-json-subset-with-features §11](API-devcontainer-json-subset-with-features.md)
+   [API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)
    refuses before anything is installed.
 5. **Tag.** The derived image's tag is `brood-features:<hash>`, a SHA-256 over what it was
    built from. That is the base image's id, the container and remote users, and the digest and

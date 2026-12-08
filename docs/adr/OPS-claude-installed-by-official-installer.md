@@ -9,10 +9,10 @@
 
 Claude Code runs in each Workspace (G-8, G-9). VS Code brings it into a container through an
 extension, which Brood does not interpret: `customizations` is ignored
-([API-devcontainer-json-subset-with-features §5](API-devcontainer-json-subset-with-features.md)).
+([API-subset-grown-by-accepted-adrs §5](API-subset-grown-by-accepted-adrs.md)).
 Anthropic's Dev Container Feature installs it through npm, with Node.js in the image. Brood builds
 a Feature that a Definition names
-([API-devcontainer-json-subset-with-features §8](API-devcontainer-json-subset-with-features.md)),
+([API-subset-grown-by-accepted-adrs §8](API-subset-grown-by-accepted-adrs.md)),
 but few Definitions name this one. So without a step of its own, a Workspace has Claude Code only
 where its image or its Definition brings it.
 

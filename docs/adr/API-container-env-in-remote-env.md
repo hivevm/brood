@@ -7,7 +7,7 @@
 
 ## Context
 
-[API-devcontainer-json-subset-with-features §4](API-devcontainer-json-subset-with-features.md)
+[API-subset-grown-by-accepted-adrs §4](API-subset-grown-by-accepted-adrs.md)
 substitutes four variables and refuses every other one by name. A Definition of the maintainer
 extends the `PATH` of the image with a variable outside these four:
 
@@ -29,8 +29,8 @@ the Definition gives it.
 
 Brood starts each process of a Workspace through its Brood Server. The server starts with the
 remote environment, read from that label
-([API-server-relay-and-stop-byte §1](API-server-relay-and-stop-byte.md)). Brood reads the label's
-`remoteEnv` only from a container Brood created. Another tool may leave variables in it that
+([API-server-relay-and-listen-ports §1](API-server-relay-and-listen-ports.md)). Brood reads the
+label's `remoteEnv` only from a container Brood created. Another tool may leave variables in it that
 Brood does not resolve, such as `${devcontainerId}`.
 
 The processes the Brood Server starts see the variable's value in the container's environment,
@@ -43,7 +43,7 @@ time Brood starts its Brood Server.
 
 1. **Where.** `${containerEnv:<name>}` and `${containerEnv:<name>:<default>}` may stand in a value
    of `remoteEnv`. This use is in the subset of
-   [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md),
+   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md),
    and narrows the refusal of its clause 4. Brood must refuse the variable in any other property,
    by name. Brood must refuse a `${containerEnv}` without a name by name too. The default runs to
    the closing brace, colons included, as with `${localEnv:...}`.

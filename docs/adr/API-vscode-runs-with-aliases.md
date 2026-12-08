@@ -4,7 +4,6 @@
 - **Date:** 2026-12-08
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood task` and `brood launch`, the web UI
-- **Supersedes:** [API-vscode-tasks-and-launch-run](API-vscode-tasks-and-launch-run.md)
 
 ## Context
 
@@ -28,13 +27,9 @@ VS Code reuses a background task that runs already.
 VS Code reads names it keeps for older files beside the documented ones: the launch types
 `pwa-chrome` and `pwa-msedge` for `chrome` and `msedge`, the variable `${workspaceRoot}` for
 `${workspaceFolder}`, and `${/}` for `${pathSeparator}`. Launch files written by older versions
-of VS Code or its templates still carry them. The code read them from the start, beyond the subset
-API-vscode-tasks-and-launch-run named; the design revision of 2026-12-08 found the gap, and the
-maintainer chose to name them.
+of VS Code or its templates still carry them. Brood reads them as VS Code does.
 
-A `${` that no `}` closes was refused only when a run reached its text. A dependency before that
-text had run by then. The maintainer chose to refuse it before anything runs, as an unknown
-variable is refused.
+Brood refuses a `${` that no `}` closes before anything runs, as it refuses an unknown variable.
 
 A process Session outlives its call
 ([API-sessions-resume-where-stopped §2](API-sessions-resume-where-stopped.md)), and the host's
@@ -106,13 +101,16 @@ is not quoted already is quoted, and any other goes as it is.
 ## Alternatives considered
 
 - **Run VS Code's own task runner** — it lives in the editor, which Brood does not start.
+- **Refuse an unclosed `${` when a run reaches its text** — an earlier reading did so. A dependency
+  before that text had run by then; the maintainer chose to refuse it before anything runs.
 - **Run `dependsOn` at once, as VS Code does** — two dependencies would ask their inputs at the
   same time, and a failure of one would leave the other running. A dependency that runs in the
   background is ready before the next starts, so a dev server still runs beside the program.
 - **Forward a debug port to a VS Code on the host** — a debugger on the host needs the sources at
   the same paths, and the maintainer chose against it.
-- **Refuse the aliases, as API-vscode-tasks-and-launch-run read** — a launch file that runs in VS
-  Code would be refused by Brood for a name VS Code reads alike.
+- **Refuse the aliases** — an earlier decision named a subset without them, though the code read
+  them from the start; the design revision of 2026-12-08 found the gap. A launch file that runs in
+  VS Code would be refused by Brood for a name VS Code reads alike.
 - **Translate every task type of every extension** — each needs its extension's rules; `cargo`
   and `npm` cover the projects.
 

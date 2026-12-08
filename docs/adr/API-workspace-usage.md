@@ -20,11 +20,11 @@ Forces:
   `pids.peak`, and `cpu.stat`, and `cpu.max` holds the limit of CPUs. Under cgroup v2, which
   Docker and Podman use by default, the container sees its own cgroup at `/sys/fs/cgroup`.
 - **The Brood Server reads files already.** It reads files in the container for any client
-  ([API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md)), so it reads these
+  ([API-server-relay-and-listen-ports](API-server-relay-and-listen-ports.md)), so it reads these
   without a call of its own.
 - **Brood's own processes run on the host.** `brood serve` and the brood daemon
-  ([API-forwards-held-by-daemon](API-forwards-held-by-daemon.md)) run outside every container;
-  the host's `/proc` counts them.
+  ([API-daemon-holds-ports-both-ways](API-daemon-holds-ports-both-ways.md)) run outside every
+  container; the host's `/proc` counts them.
 - **Every UI uses the local API**
   ([API-ui-through-local-http-api](API-ui-through-local-http-api.md)).
 

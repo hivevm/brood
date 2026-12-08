@@ -8,10 +8,10 @@
 ## Context
 
 The client and the Brood Server speak gRPC over the Exec Tunnel
-([API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md)). `brood-proto` generates its
-Rust code from Protocol Buffers with tonic's build crate. By default that build runs the `protoc`
-compiler, a C++ binary the host must provide. The Dev Container and the CI runner ship none, and a
-version that differs between machines changes the generated code.
+([API-server-relay-and-listen-ports](API-server-relay-and-listen-ports.md)). `brood-proto` generates
+its Rust code from Protocol Buffers with tonic's build crate. By default that build runs the
+`protoc` compiler, a C++ binary the host must provide. The Dev Container and the CI runner ship
+none, and a version that differs between machines changes the generated code.
 
 `protox` is a Protocol Buffers compiler written in Rust. It produces the file descriptor set that
 `tonic-prost-build` compiles from, so the build needs no binary outside Cargo. `brood-proto` uses

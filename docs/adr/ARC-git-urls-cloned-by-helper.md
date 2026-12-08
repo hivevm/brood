@@ -12,7 +12,7 @@
 ([ARC-workspace-paths-and-clone-targets §5](ARC-workspace-paths-and-clone-targets.md)). The
 engine's API writes no file into a volume by itself. A process in a container must do it. Brood
 reads the Definition itself
-([API-devcontainer-json-subset-with-features §1](API-devcontainer-json-subset-with-features.md)).
+([API-subset-grown-by-accepted-adrs §1](API-subset-grown-by-accepted-adrs.md)).
 It needs the clone's `devcontainer.json` before it creates the Workspace's container, since the
 image and mounts come from there.
 
@@ -25,7 +25,7 @@ clone and follows no symbolic link
 [SEC-url-sources-read-within-clone §3](SEC-url-sources-read-within-clone.md)). The helper that
 clones into a host folder binds that folder, so where the engine enforces SELinux it is created
 with `label=disable`
-([SEC-selinux-off-for-host-binds §3](SEC-selinux-off-for-host-binds.md)).
+([SEC-selinux-off-for-host-paths §3](SEC-selinux-off-for-host-paths.md)).
 
 ## Decision
 
