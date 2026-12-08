@@ -20,11 +20,11 @@
 
 set -uo pipefail
 
-# The fixtures commit and tag as an identity of their own: a runner has no git identity.
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
-
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
+# The fixtures commit and tag as an identity of their own: a runner has no git identity, and the
+# library drops one the environment set.
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 SCRIPT="$ROOT/scripts/build-release.sh"
 
 # repo <dir> — a fixture repository whose workspace version is 1.2.3.

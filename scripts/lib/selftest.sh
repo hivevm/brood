@@ -29,6 +29,18 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # The count starts at 0: the unset above drops a GIT_CONFIG_COUNT the environment set, with the
 # settings it counts, since they would reach every fixture as 'git -c' does.
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false
+# A self-test reads neither the global nor the system git configuration: a runner has neither, and
+# the Dev Container's identity, signing, and default branch would hide in it what fails in CI. A
+# self-test that commits or tags sets the identity it needs itself.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+# Git takes an identity from the environment too, and guesses one from the user and the host's
+# name where none is given; a runner may have neither. So the identity variables go, and git
+# takes an identity from its configuration only, at the next index of the count.
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL
+selftest_n="${GIT_CONFIG_COUNT:-0}"
+export "GIT_CONFIG_KEY_$selftest_n=user.useConfigOnly" "GIT_CONFIG_VALUE_$selftest_n=true"
+export GIT_CONFIG_COUNT=$((selftest_n + 1))
+unset selftest_n
 [[ " ${MSYS-} " == *" winsymlinks:nativestrict "* ]] || export MSYS="${MSYS:+$MSYS }winsymlinks:nativestrict"
 
 work="$(mktemp -d)"
