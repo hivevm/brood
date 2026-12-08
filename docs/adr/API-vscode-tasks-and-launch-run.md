@@ -11,21 +11,22 @@ The maintainer's projects keep how they build and start in `.vscode/tasks.json` 
 `.vscode/launch.json`. In VS Code a launch configuration first runs its `preLaunchTask`, such as a
 Vite server in the background. It then starts the program, and opens the host's browser once the
 output names its address (`serverReadyAction`). Outside VS Code a user types each command again.
+Brood runs a Workspace's task or launch configuration as a process Session, without a debugger,
+from the command line and the UI (G-28). It opens the host's browser where the output matches
+`serverReadyAction` (G-27).
 
 Most of the projects' launch configurations debug a Rust program built by `cargo`, through the
 CodeLLDB extension's `cargo` key. Others run a command in a terminal (`node-terminal`), or open a
 URL in Chrome. Debugging needs an extension's debug adapter and an editor to show its breakpoints.
-Running the same program needs neither.
+Running the same program needs neither. An editor or a debugger of Brood's own is a non-goal of
+the specification.
 
 A background task tells VS Code it is ready by its problem matcher's `background.endsPattern`.
 VS Code reuses a background task that runs already.
 
-A process Session outlives its client
-([API-sessions-outlive-their-client](API-sessions-outlive-their-client.md)), and the host's
+A process Session outlives its call
+([API-sessions-resume-where-stopped §2](API-sessions-resume-where-stopped.md)), and the host's
 browser opens through [API-host-browser-opened-for-ports §1](API-host-browser-opened-for-ports.md).
-
-On 2026-12-07 the maintainer asked to run both files in a Workspace, without a debugger, from the
-command line and the web UI.
 
 ## Decision
 
@@ -117,11 +118,11 @@ These are the documents as known; the links were not opened again for this recor
 
 ## Enforcement
 
-Unit tests of `brood-devcontainer` read each part of the subset, substitute the variables, and
-refuse an unknown one. Tests of `brood-api` use a Brood Server of the test's own. They run a task
-with its dependencies and a background task. They launch a `node-terminal` and a `cargo`
-configuration, and open the URL of `serverReadyAction`. Each cites this ADR with a `Verifies:`
-marker.
+Unit tests of `brood-devcontainer` in `src/vscode.rs` read each part of the subset, substitute the
+variables, and refuse an unknown one. Tests of `brood-api` in `src/run.rs` and `tests/api.rs` use
+a Brood Server of the test's own. They run a task with its dependencies and a background task.
+They launch a `node-terminal` and a `cargo` configuration, and open the URL of
+`serverReadyAction`. Each cites this ADR with a `Verifies:` marker.
 
 **Not mechanically decidable:** the tab `Run` of clause 7, checked by the review of each change
 to the web UI.

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
 # Integration tests against a real container engine (OPS-rust-workspace-with-cargo §5,
-# OPS-devcontainer-rust-without-engine §4).
+# OPS-engine-tests-only-in-ci §4).
 #
 # Builds the Brood Server for both musl targets with scripts/build-server.sh, and a server of
 # another protocol version with its --protocol-mismatch. It points the tests at the two builds
-# through BROOD_SERVER_DIR (OPS-server-binaries-beside-brood §2) and BROOD_MISMATCH_SERVER_DIR, and
+# through BROOD_SERVER_DIR (OPS-server-built-static-beside-brood §6) and BROOD_MISMATCH_SERVER_DIR, and
 # runs the tests marked #[ignore], all but the idle test of the Exec Tunnel:
 #
 #   cargo test --workspace --locked --no-fail-fast -- --ignored --skip idle_tunnel
@@ -26,7 +26,7 @@
 # and kiri of checks.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST
 # names (ARC-host-ids-gated-per-engine §8); it needs no server of another protocol version.
 #
-# The Dev Container has no engine (OPS-devcontainer-rust-without-engine §3). Where `docker info`
+# The Dev Container has no engine (OPS-engine-tests-only-in-ci §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
 # 'integration' of checks.yml gives it.
 #

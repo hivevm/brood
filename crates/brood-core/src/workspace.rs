@@ -294,10 +294,10 @@ pub enum Phase {
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),
     /// The Workspace shares the host's network, by `--network host`
-    /// (API-run-args-from-named-list §4).
+    /// (API-run-args-and-host-requirements §4).
     HostNetwork,
     /// The engine offers less than `hostRequirements` asks, as a sentence; the Workspace starts all
-    /// the same (API-resource-limits-and-host-requirements §4).
+    /// the same (API-run-args-and-host-requirements §9).
     HostRequirements(String),
     /// A new container of a Git URL's source gets none of the host's logins
     /// (SEC-logins-shared-with-local-sources §4).
@@ -1292,7 +1292,7 @@ pub async fn use_workspace<B: Backend>(
 }
 
 /// Removes the container of the Workspace `name` with all it runs, and keeps what lies outside it:
-/// its clone in `dc-projects` or its host folder, and its derived image (G-16). A Workspace that
+/// its clone in `dc-projects` or its host folder, and its derived image (G-14). A Workspace that
 /// was current is no longer. Returns the Workspace removed.
 pub async fn remove<B: Backend>(
     backend: &B,
@@ -1366,12 +1366,12 @@ pub async fn resolve<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-workspace-paths-and-clone-targets API-devcontainer-json-subset-with-features G-13
+    //! Verifies: ARC-workspace-paths-and-clone-targets API-devcontainer-json-subset-with-features G-11
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-start-containers
     //! Verifies: SEC-logins-shared-with-local-sources ARC-git-urls-cloned-by-helper G-4
     //! Verifies: SEC-logins-shared-with-local-sources
     //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
-    //! Verifies: SEC-lifecycle-and-host-commands
+    //! Verifies: SEC-lifecycle-and-host-commands G-22
     use super::*;
     use crate::fake::FakeBackend;
     use crate::{ContainerSummary, MountKind};
@@ -1640,7 +1640,7 @@ mod tests {
 
     #[test]
     fn a_git_urls_host_command_is_refused_where_it_would_run_and_skipped_where_it_runs_already() {
-        // Verifies: SEC-lifecycle-and-host-commands
+        // Verifies: SEC-lifecycle-and-host-commands G-22
         let source = folder(
             "decide-host",
             "alpha",
@@ -1695,7 +1695,7 @@ mod tests {
 
     #[test]
     fn the_create_commands_run_until_the_marker_and_the_start_command_at_each_start() {
-        // Verifies: SEC-lifecycle-and-host-commands
+        // Verifies: SEC-lifecycle-and-host-commands G-22
         let source = folder(
             "decide-commands",
             "alpha",
@@ -1749,7 +1749,7 @@ mod tests {
 
     #[tokio::test]
     async fn up_names_what_it_does_not_act_on_and_the_cpus_the_engine_lacks() {
-        //! Verifies: API-resource-limits-and-host-requirements
+        //! Verifies: API-run-args-and-host-requirements G-23
         let source = folder(
             "not-acted-on",
             "alpha",
@@ -1790,7 +1790,7 @@ mod tests {
     #[tokio::test]
     async fn a_shortfall_of_memory_is_named_in_gib_and_an_engine_without_an_answer_is_not_checked()
     {
-        //! Verifies: API-resource-limits-and-host-requirements
+        //! Verifies: API-run-args-and-host-requirements G-23
         let source = folder(
             "memory-short",
             "alpha",
@@ -1816,7 +1816,7 @@ mod tests {
         );
     }
 
-    // Verifies: SEC-host-display-for-workspace
+    // Verifies: SEC-host-display-for-workspace G-26
     #[test]
     fn the_display_is_asked_by_flag_or_a_local_definition_and_given_with_its_label() {
         let source = folder(
@@ -1881,7 +1881,7 @@ mod tests {
         ))
     }
 
-    // Verifies: SEC-host-display-for-workspace
+    // Verifies: SEC-host-display-for-workspace G-26
     #[tokio::test]
     async fn a_new_container_asked_for_the_display_is_created_with_it_and_a_definitions_ask_never_fails()
      {
@@ -1931,7 +1931,7 @@ mod tests {
         assert!(error.to_string().contains("neither"), "{error}");
     }
 
-    // Verifies: SEC-host-display-for-workspace
+    // Verifies: SEC-host-display-for-workspace G-26
     #[tokio::test]
     async fn a_container_without_the_display_is_started_as_it_is_and_the_way_to_it_is_named() {
         let source = folder("display-hint", "alpha", IMAGE);
@@ -1967,7 +1967,7 @@ mod tests {
         );
     }
 
-    // Verifies: SEC-host-ports-reachable-from-workspace
+    // Verifies: SEC-host-ports-reachable-from-workspace G-25
     #[test]
     fn a_local_folders_host_ports_are_recorded_and_a_git_urls_only_where_allowed() {
         let source = folder(
@@ -2014,7 +2014,7 @@ mod tests {
 
     #[tokio::test]
     async fn up_creates_the_container_with_the_run_args_and_names_the_host_network() {
-        // Verifies: API-run-args-from-named-list G-23
+        // Verifies: API-run-args-and-host-requirements G-21
         let source = folder(
             "run-args",
             "alpha",
@@ -2238,7 +2238,7 @@ mod tests {
 
     #[tokio::test]
     async fn remove_takes_the_container_and_the_current_workspace_with_it() {
-        //! Verifies: G-16
+        //! Verifies: G-14
         let backend =
             FakeBackend::with(&[("1", "alpha", "/src/alpha"), ("2", "beta", "/src/beta")]);
         let file = folder("remove", "state", "{}")

@@ -441,7 +441,7 @@ fn changed_within(path: &Path, grace: Duration) -> bool {
 }
 
 /// Removes each placed folder under `root` that no process of `proc_dir` runs from and that
-/// changed no sooner than `grace` ago, `own` excepted, and returns those it removed (G-22). A
+/// changed no sooner than `grace` ago, `own` excepted, and returns those it removed (G-20). A
 /// folder of another name stays.
 pub fn prune(
     root: &Path,
@@ -583,6 +583,7 @@ mod tests {
 
     #[test]
     fn prune_removes_the_placed_folders_no_process_runs_from() {
+        // Verifies: SEC-old-servers-pruned-as-root
         let base = base("prune");
         let root = base.join("opt-brood");
         let folder = |name: &str| {

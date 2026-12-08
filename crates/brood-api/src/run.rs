@@ -749,7 +749,7 @@ pub fn launch_inputs(runnables: &Runnables, name: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-vscode-tasks-and-launch-run
+    //! Verifies: API-vscode-tasks-and-launch-run G-28
     use super::*;
 
     #[test]

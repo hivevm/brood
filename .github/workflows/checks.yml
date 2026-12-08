@@ -21,7 +21,7 @@ name: Checks
 # The jobs build, integration, podman, and kiri install the toolchain of
 # OPS-rust-workspace-with-cargo: rustup, preinstalled on the runner, installs the release
 # rust-toolchain.toml pins. integration runs the tests that need a container engine, on the
-# runner's Docker (OPS-devcontainer-rust-without-engine §4).
+# runner's Docker (OPS-engine-tests-only-in-ci §4).
 #
 # podman and kiri run Q-4's checklist through scripts/check-integration.sh --checklist on the other
 # engines Q-4 names, as required checks like every job here (ARC-host-ids-gated-per-engine §8).

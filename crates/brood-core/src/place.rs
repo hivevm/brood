@@ -1,5 +1,5 @@
 //! The placement of the Brood Server into a container and the start of its Exec Tunnel
-//! (SEC-server-placed-by-digest, OPS-server-binaries-beside-brood).
+//! (SEC-server-placed-by-digest, OPS-server-built-static-beside-brood).
 
 use std::path::{Path, PathBuf};
 
@@ -66,7 +66,7 @@ pub async fn open_tunnel<B: Backend>(
 }
 
 /// Runs `brood-server prune` as root, which removes the folders of old Brood Servers no process
-/// runs from, once a binary was placed or a server started (G-22). A failure, as in an image whose
+/// runs from, once a binary was placed or a server started (G-20). A failure, as in an image whose
 /// root is out of reach, is named on standard error and fails nothing.
 async fn prune<B: Backend>(backend: &B, container: &str, path: &str) {
     let command = vec![path.to_string(), "prune".into()];
@@ -259,7 +259,7 @@ pub fn target_for(architecture: &str) -> Result<&'static str, CoreError> {
 }
 
 /// The server directory: `BROOD_SERVER_DIR` where it is set, otherwise `brood-server` beside the
-/// running binary (OPS-server-binaries-beside-brood §1, §2).
+/// running binary (OPS-server-built-static-beside-brood §5, §6).
 pub fn server_dir() -> Result<PathBuf, CoreError> {
     if let Some(dir) = std::env::var_os("BROOD_SERVER_DIR") {
         return Ok(PathBuf::from(dir));
@@ -347,7 +347,7 @@ fn directory(builder: &mut tar::Builder<Vec<u8>>, path: &str, mode: u32) -> Resu
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-server-placed-by-digest OPS-server-binaries-beside-brood ARC-backends-start-containers
+    //! Verifies: SEC-server-placed-by-digest OPS-server-built-static-beside-brood ARC-backends-start-containers
     //! Verifies: API-server-relay-and-stop-byte
     //! Verifies: API-devcontainer-json-subset-with-features
     use super::*;
@@ -432,7 +432,7 @@ mod tests {
             execs[1].0,
             vec![format!("/{expected}"), "relay".into(), "--wait".into()]
         );
-        // Once the server answers, the folders of old servers go, as root (G-22).
+        // Once the server answers, the folders of old servers go, as root (G-20).
         let runs = backend.runs.lock().unwrap();
         let prune: Vec<_> = runs
             .iter()
@@ -445,7 +445,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_prune_that_fails_fails_no_tunnel_and_a_placed_running_server_prunes_nothing() {
-        //! Verifies: G-22
+        //! Verifies: G-20 SEC-old-servers-pruned-as-root
         let failing = backend("amd64", Some("vscode"));
         failing.relay_answers.lock().unwrap().push_back(0);
         // The root of the image is out of reach, as a rootless engine may have it.
@@ -645,7 +645,7 @@ mod tests {
         );
     }
 
-    // Verifies: API-container-env-in-remote-env
+    // Verifies: API-container-env-in-remote-env G-24
     #[tokio::test]
     async fn the_remote_environment_reads_the_containers_own() {
         let mut backend = backend("amd64", None);
@@ -672,7 +672,7 @@ mod tests {
         );
     }
 
-    // Verifies: API-container-env-in-remote-env
+    // Verifies: API-container-env-in-remote-env G-24
     #[tokio::test]
     async fn a_container_env_variable_is_refused_where_the_engine_names_no_environment() {
         let mut backend = backend("amd64", None);

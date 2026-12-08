@@ -1,12 +1,12 @@
 //! `brood up`, `brood ls`, and `brood use` against a real engine. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR. The
 //! tests of refusals need no engine, since Brood refuses before it calls one.
-//! Verifies: G-3 G-5 G-11 G-13 API-devcontainer-json-subset-with-features
+//! Verifies: G-3 G-5 G-9 G-11 API-devcontainer-json-subset-with-features
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
-//! Verifies: SEC-lifecycle-and-host-commands API-forwards-held-by-daemon
+//! Verifies: SEC-lifecycle-and-host-commands G-22 API-forwards-held-by-daemon
 //! Verifies: ARC-host-ids-gated-per-engine Q-4
-//! Verifies: ARC-images-built-from-dockerfile G-23 API-run-args-from-named-list
+//! Verifies: ARC-images-built-from-dockerfile G-21 API-run-args-and-host-requirements
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -249,7 +249,7 @@ fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
 
     // The folder lies at /workspaces/<name>, with the environment of the definition, and
     // `${containerEnv:...}` read from the container's own.
-    // Verifies: API-container-env-in-remote-env
+    // Verifies: API-container-env-in-remote-env G-24
     // The shell starts in the Workspace's folder.
     let shown = scratch.shell(
         "echo \"[$(cat marker) $BROOD_A $BROOD_B ${BROOD_C-unset} $BROOD_D] [$(pwd)]\"; exit\n",
@@ -485,8 +485,8 @@ fn the_run_args_reach_the_container() {
     assert!(ok, "brood up with run arguments failed: {stderr}");
     let (ok, _, stderr) = scratch.brood(&["use", &name]);
     assert!(ok, "brood use failed: {stderr}");
-    // The limits read in the container's own cgroup (API-resource-limits-and-host-requirements).
-    // Verifies: API-resource-limits-and-host-requirements
+    // The limits read in the container's own cgroup (API-run-args-and-host-requirements).
+    // Verifies: API-run-args-and-host-requirements G-23
     let shown = scratch.shell(
         "echo \"[$(hostname)] [$(stat -c %a /scratch)] \
          [$(grep -c host.docker.internal /etc/hosts)] \
@@ -504,7 +504,7 @@ fn the_run_args_reach_the_container() {
     }
 
     // brood stats reads the Workspace's use, its peaks, and its limit of CPUs.
-    // Verifies: API-workspace-usage
+    // Verifies: API-workspace-usage G-29
     let (ok, stdout, stderr) = scratch.brood(&["stats", &name]);
     assert!(ok, "brood stats failed: {stderr}");
     if v2 {
@@ -783,7 +783,7 @@ fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
 #[test]
 #[ignore = "needs a container engine"]
 fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
-    //! Verifies: API-forwards-held-by-daemon G-21
+    //! Verifies: API-forwards-held-by-daemon G-19
     use std::io::{Read, Write};
     const PORT: u16 = 18767;
     let scratch = Scratch::new("daemon");
@@ -844,7 +844,7 @@ fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
 #[test]
 #[ignore = "needs a container engine"]
 fn brood_forward_finds_a_port_a_process_opens_and_serves_it_under_its_label() {
-    //! Verifies: API-forwards-held-by-daemon G-20
+    //! Verifies: API-forwards-held-by-daemon G-18
     use std::io::{BufRead, BufReader, Read, Write};
     const PORT: u16 = 18766;
     let scratch = Scratch::new("found");

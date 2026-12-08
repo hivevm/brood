@@ -1,5 +1,5 @@
 //! The lifecycle commands of a Definition in their three forms.
-//! Verifies: SEC-lifecycle-and-host-commands G-3 G-13
+//! Verifies: SEC-lifecycle-and-host-commands G-22 G-3 G-11
 
 use std::path::Path;
 

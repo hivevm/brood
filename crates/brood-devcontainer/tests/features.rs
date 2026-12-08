@@ -1,6 +1,6 @@
 //! Features in a Definition: their references, their digests in the lockfile, and their own
 //! metadata, read without an engine.
-//! Verifies: API-devcontainer-json-subset-with-features G-3 G-13
+//! Verifies: API-devcontainer-json-subset-with-features G-3 G-11
 
 use std::path::{Path, PathBuf};
 
@@ -457,7 +457,7 @@ fn an_option_reaches_install_sh_by_the_specifications_variable_name() {
 
 #[test]
 fn shutdown_action_and_the_storage_of_host_requirements_are_named_as_not_acted_on() {
-    //! Verifies: API-resource-limits-and-host-requirements
+    //! Verifies: API-run-args-and-host-requirements G-23
     let folder = folder(
         "not-acted-on",
         &[(

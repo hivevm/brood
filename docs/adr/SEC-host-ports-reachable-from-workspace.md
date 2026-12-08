@@ -7,21 +7,27 @@
 
 ## Context
 
-A test in a Workspace drives a browser on the host. The project comb measures its benchmark in a
-Chrome on the host, through its DevTools port on the host's `127.0.0.1`. The container does not
-reach that address. Today the maintainer starts `socat` on the host, bound to the Docker bridge,
-and the container dials `host.docker.internal`. Chrome refuses a request whose `Host` is not
-`localhost`, so the benchmark resolves the host's name first. Rootless Podman has no Docker
-bridge to bind.
+A test in a Workspace may drive a program on the host, such as a Chrome measured through its
+DevTools port on the host's `127.0.0.1`. The container does not reach that address. G-25 asks that
+a process in the Workspace reach a port of the host's loopback, which a local folder's Definition
+or the user names, at the same port of the container's loopback, through the Exec Tunnel.
 
-The brood daemon forwards the other way already: a port in the container is served on the host's
-loopback, through the Exec Tunnel
-([API-forwards-held-by-daemon](API-forwards-held-by-daemon.md)). The Brood Server dials inside
-the container and listens on no port.
+Forces:
 
-A port on the host's loopback is meant for the host alone. A Definition from a Git URL is code
-nobody on the host has read
-([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)).
+- **The way without Brood.** `socat` on the host, bound to the Docker bridge, and a container
+  that dials `host.docker.internal`. Chrome refuses a request whose `Host` is not `localhost`, so
+  a client in the container resolves the host's name first. Rootless Podman has no Docker bridge
+  to bind.
+- **The other direction exists.** The brood daemon serves a port of the container on the host's
+  loopback, through the Exec Tunnel
+  ([API-forwards-held-by-daemon](API-forwards-held-by-daemon.md)). The Brood Server dials inside
+  the container and listens on no network port
+  ([API-server-relay-and-stop-byte §3](API-server-relay-and-stop-byte.md)).
+- **Trust.** A port on the host's loopback is meant for the host alone. A Definition from a Git
+  URL is code nobody on the host has read
+  ([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)), and the
+  specification forbids opening a port of the host because such a Definition asks for it,
+  without the user's instruction.
 
 On 2026-12-07 the maintainer chose a reverse forward through the tunnel, named in the Definition
 and on the command line, for the ports named alone.
@@ -62,8 +68,8 @@ None.
 
 ## Alternatives considered
 
-- **`socat` on the host, as today** — it listens on the bridge, where every container reaches it,
-  and rootless Podman has no bridge.
+- **`socat` on the host, bound to the Docker bridge** — every container reaches it there, and
+  rootless Podman has no bridge.
 - **The host's network for the Workspace** — every port of the host, and none of the
   Workspace's own isolation.
 - **Every port of the host's loopback** — a database or an agent's socket on the host would be
@@ -88,9 +94,16 @@ These are the documents as known; the links were not opened again for this recor
 
 ## Enforcement
 
-Tests of `brood-server` and `brood-client` join a connection in the container to a listener of the
-test's own. They close it where the host refuses, and free the port when `Listen` ends. A test of
-`brood-server` finds `WatchPorts` passing its own listener by. A test of `brood-api` finds the
-holder showing the ports the label names beside the forwards. Tests of `brood-devcontainer` read
-`hostPorts` and refuse another value. A test of `brood-core` records the label for a local folder
-and leaves a Git URL's out unless allowed. Each cites this ADR with a `Verifies:` marker.
+Tests cite this ADR with a `Verifies:` marker:
+
+- Tests of `brood-server` and `brood-client` (`crates/brood-server/src/ports.rs`,
+  `crates/brood-client/src/forward.rs`, `crates/brood-client/tests/forward.rs`) join a connection
+  in the container to a listener of the test's own. They close it where the host refuses, and
+  free the port when `Listen` ends. A test of `brood-server` finds `WatchPorts` passing its own
+  listener by.
+- A test of `brood-api` (`crates/brood-api/tests/api.rs`) finds the holder showing the ports the
+  label names beside the forwards.
+- Tests of `brood-devcontainer` (`crates/brood-devcontainer/src/brood.rs`) read `hostPorts` and
+  refuse another value.
+- A test of `brood-core` (`crates/brood-core/src/workspace.rs`) records the label for a local
+  folder and leaves a Git URL's out unless allowed.

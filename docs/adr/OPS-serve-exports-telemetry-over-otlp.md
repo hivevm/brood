@@ -9,31 +9,28 @@
 
 A maintainer who runs `brood serve` as a service watches it with the tools of OpenTelemetry. A
 collector receives metrics, logs, and traces over OTLP, and forwards them to the maintainer's
-backends. Brood sends none today. A Workspace's container sends nothing of its own either: what it
-uses and what it prints are known to the engine.
+backends (G-30). A Workspace's container sends nothing of its own: what it uses and what it prints
+are known to the engine.
 
-Brood counts what a Workspace uses already
+Brood counts what a Workspace uses
 ([API-workspace-usage](API-workspace-usage.md)). The engine streams each container's standard
 output and error. A process Session keeps its output and takes watchers
-([API-sessions-with-watchers](API-sessions-with-watchers.md)). The web UI and every client reach
-Brood through the local API ([API-ui-through-local-http-api](API-ui-through-local-http-api.md)),
-which `brood serve` answers.
+([API-sessions-resume-where-stopped](API-sessions-resume-where-stopped.md)). The web UI and every
+client reach Brood through the local API
+([API-ui-through-local-http-api](API-ui-through-local-http-api.md)), which `brood serve` answers.
 
 The OpenTelemetry SDK for Rust exports over OTLP/HTTP from threads of its own, with a bounded
-queue. It reads the `OTEL_*` variables of the specification. Built without its internal logs, it
-prints nothing when an export fails.
+queue. It reads the `OTEL_*` variables of the OpenTelemetry specification. Built without its
+internal logs, it prints nothing when an export fails.
 
-No goal of [the specification](../SPECIFICATION.md) names telemetry.
-
-On 2026-12-07 the maintainer chose:
+The maintainer chose:
 
 - the collector named by a flag, with the `OTEL_*` variables beside it;
 - OTLP/HTTP;
 - the engine's counts and the containers' logs;
 - the output of process Sessions, and not of terminals.
 
-The maintainer asked that a collector out of reach cause no error. The maintainer declined to pass
-the collector into the Workspaces.
+A collector out of reach causes no error. The collector is not passed into the Workspaces.
 
 ## Decision
 
@@ -147,4 +144,5 @@ drop the user and password of a source. A test of the API starts `brood serve` w
 against a collector of the test's own. That collector receives a span of a request and the metrics
 of a running Workspace. It receives a line of its container's log, a line of a process Session
 another client started, and none with the token. A test with a collector out of reach finds every
-request of the API answered. Each cites this ADR with a `Verifies:` marker.
+request of the API answered. The tests stand in `crates/brood-api/src/telemetry.rs` and
+`crates/brood-api/tests/api.rs`. Each cites this ADR and G-30 with a `Verifies:` marker.

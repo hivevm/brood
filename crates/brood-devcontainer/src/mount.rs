@@ -22,7 +22,7 @@ pub struct Mount {
     /// The folder inside a volume that the mount brings in, in place of the whole volume.
     /// Brood sets it for a clone in a volume; a Definition cannot.
     pub subpath: Option<String>,
-    /// The options of a tmpfs (API-run-args-from-named-list §2, §5).
+    /// The options of a tmpfs (API-run-args-and-host-requirements §2, §5).
     pub tmpfs: Tmpfs,
 }
 

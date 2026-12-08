@@ -4,7 +4,6 @@
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace
-- **Supersedes:** [API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md)
 
 ## Context
 
@@ -13,14 +12,16 @@ specification defines that file. Its reference implementation is the `devcontain
 Containers project, a Node.js program. VS Code and Codespaces each carry their own
 implementation.
 
-The maintainer wants a host to need neither Node.js nor another implementation of the
-specification (*Constraints*). Brood already speaks the Docker API through its Backend
+A host needs neither Node.js nor another implementation of the specification (*Constraints* of
+the specification). Brood speaks the Docker API through its Backend
 ([ARC-backends-start-containers](ARC-backends-start-containers.md)). Pulling an image and creating
 a container with mounts, a user, and environment variables are calls of that API.
 
-[API-brood-interprets-devcontainer-json](API-brood-interprets-devcontainer-json.md) decided the
-own reading with a first subset. Its clause 6 lets the subset grow by an ADR that supersedes it.
-This one carries its clauses over and adds `features`.
+The specification is large: Features, Dockerfiles, Compose, lifecycle commands, port forwarding,
+and run arguments. Brood interprets the subset its Workspaces need. It accepts by name the few
+properties an ADR lists as not acted on, and refuses every other one (G-11, *Non-Goals*). This
+ADR holds the whole list of that subset. Where another ADR decides how Brood acts on a property,
+the list links it.
 
 A NUC project names Features, such as the GitHub CLI
 (`ghcr.io/devcontainers/features/github-cli:1`). A Feature is an OCI artifact: a tarball with
@@ -31,11 +32,11 @@ more of the container: `containerEnv`, `mounts`, `privileged`, `capAdd`, `securi
 not get it behaves unlike the same Feature in VS Code.
 
 `devcontainer-lock.json`, beside the definition, pins each Feature to a digest in `resolved`.
-How a Feature is fetched and built is decided by
-[ARC-features-fetched-and-committed](ARC-features-fetched-and-committed.md).
+[ARC-features-fetched-and-committed](ARC-features-fetched-and-committed.md) decides how a Feature
+is fetched and built.
 
 A Workspace that starts while silently ignoring part of its definition behaves unlike the same
-definition in VS Code. Its user finds out only when something is missing (G-13).
+definition in VS Code. Its user finds out only when something is missing (G-11).
 
 ## Decision
 
@@ -47,19 +48,42 @@ OCI registry included, and refuse every other property.
    call the `devcontainer` CLI or any other implementation of the specification.
 2. **Finding.** A definition is `.devcontainer/devcontainer.json` in the source folder, otherwise
    `.devcontainer.json`. The file is JSON with comments and trailing commas.
-3. **Subset.** The subset is `name`, `image`, `workspaceFolder`, `workspaceMount`, `remoteUser`,
-   `containerUser`, `containerEnv`, `remoteEnv`, `mounts`, `features`, and
-   `overrideFeatureInstallOrder`. The lifecycle commands join it by
-   [SEC-lifecycle-and-host-commands](SEC-lifecycle-and-host-commands.md).
+3. **Subset.** Brood interprets these properties, and no other. The ADR named with each decides
+   how Brood acts on it:
+   - `name`, `image`, `workspaceFolder`, `workspaceMount`, `remoteUser`, `containerUser`,
+     `containerEnv`, `remoteEnv`, and `mounts`, by this ADR;
+   - `features`, by clauses 8 to 12, and `overrideFeatureInstallOrder`, by clause 13;
+   - `${containerEnv:<name>}` in a value of `remoteEnv`, by
+     [API-container-env-in-remote-env §1](API-container-env-in-remote-env.md);
+   - the options `tmpfs-mode` and `tmpfs-size` of a tmpfs mount in `mounts`, by
+     [API-run-args-and-host-requirements §5](API-run-args-and-host-requirements.md);
+   - `build`, by [ARC-images-built-from-dockerfile §1](ARC-images-built-from-dockerfile.md);
+   - `initializeCommand`, `onCreateCommand`, `postCreateCommand`, and `postStartCommand`, by
+     [SEC-lifecycle-and-host-commands §1](SEC-lifecycle-and-host-commands.md);
+   - `forwardPorts`, `portsAttributes`, and `otherPortsAttributes`, by
+     [API-forwards-held-by-daemon §1](API-forwards-held-by-daemon.md);
+   - `appPort`, by [API-host-browser-opened-for-ports §3](API-host-browser-opened-for-ports.md);
+   - `runArgs`, by
+     [API-run-args-and-host-requirements §1](API-run-args-and-host-requirements.md), its limits of
+     memory and CPUs by
+     [API-run-args-and-host-requirements §6](API-run-args-and-host-requirements.md);
+   - `hostRequirements`, by
+     [API-run-args-and-host-requirements §7](API-run-args-and-host-requirements.md).
 4. **Variables.** Brood must substitute `${localWorkspaceFolder}`,
    `${localWorkspaceFolderBasename}`, `${containerWorkspaceFolder}`, and `${localEnv:<name>}`,
    with an optional default after a colon. The default runs to the closing brace, colons
-   included. Brood must refuse any other variable by name, such as `${containerEnv:PATH}`. The
-   reference implementation leaves such a variable as written.
+   included. Brood must refuse any other variable by name. The one exception is
+   `${containerEnv:<name>}` in `remoteEnv`, which
+   [API-container-env-in-remote-env §1](API-container-env-in-remote-env.md) allows. The
+   reference implementation leaves an unknown variable as written.
 5. **Refusal.** A definition that holds a property outside the subset must be refused before any
    call to the engine. The message must name each such property.
    `$schema` and `customizations` are no such property. They hold settings for editors and other
-   tools, which the specification lets every other tool ignore. Brood must ignore them.
+   tools, which the specification lets every other tool ignore. Brood must ignore them. Of
+   `customizations`, Brood reads `customizations.brood` alone, as
+   [SEC-host-display-for-workspace §1](SEC-host-display-for-workspace.md) and
+   [SEC-host-ports-reachable-from-workspace §3](SEC-host-ports-reachable-from-workspace.md)
+   decide.
 6. **Growth.** A property joins the subset in the change that interprets it and tests it. The
    list of clause 3 grows in an ADR that supersedes this one, or in this one while it is
    proposed.
@@ -76,29 +100,36 @@ OCI registry included, and refuse every other property.
     Feature's. Without an entry, the tag is resolved when the Workspace starts. Brood writes no
     lockfile.
 11. **Feature metadata.** From a Feature's `devcontainer-feature.json`, Brood must interpret
-    `options`, `containerEnv`, `mounts`, `dependsOn`, and `installsAfter`. The derived image
-    carries `containerEnv`. The Workspace's container gets `mounts`, which may hold no variable.
-    A Feature's bind of a host path must be refused. It reaches the host from a file the user
-    does not read, the engine's socket included (Q-1). Volume and tmpfs mounts pass.
-    Descriptive properties and `customizations` are ignored. `capAdd` and `securityOpt` are
-    accepted and not applied. `brood up` names each as not applied. Every other property
-    must refuse the definition by the Feature's reference and the property's name, before the
-    Workspace's container is created. Such properties are `privileged`, `init`, `entrypoint`, and
-    the lifecycle commands.
+    `options`, `containerEnv`, `mounts`, `dependsOn`, and `installsAfter`.
+    - The derived image carries `containerEnv`.
+    - The Workspace's container gets `mounts`, which may hold no variable.
+    - Brood must refuse a Feature's bind of a host path. It reaches the host from a file the user
+      does not read, the engine's socket included (Q-1). Volume and tmpfs mounts pass.
+    - Brood ignores descriptive properties and `customizations`.
+    - Brood accepts `capAdd` and `securityOpt` and does not apply them. `brood up` names each as
+      not applied.
+    - Every other property must refuse the definition by the Feature's reference and the
+      property's name, before the Workspace's container is created. Such properties are
+      `privileged`, `init`, `entrypoint`, and the lifecycle commands.
 12. **Dependencies.** A Feature that `dependsOn` names is installed with the options given there,
     whether or not the definition names it. The same digest with the same options is one
     Feature, however its reference is written.
-13. **Order.** Brood installs in rounds. A round holds each Feature whose `dependsOn` are
-    installed, and whose `installsAfter` are installed or not present at all. Where
-    `overrideFeatureInstallOrder` names Features of a round, only those of the highest priority,
-    the earliest in that list, install in it, and the rest wait. Otherwise the whole round
-    installs by reference. A cycle must be refused, naming its Features. `installsAfter`
-    and `overrideFeatureInstallOrder` match a Feature by its repository, without tag or digest.
-    `overrideFeatureInstallOrder` joins the subset of clause 3.
-14. **Not acted on.** `shutdownAction` and `hostRequirements` must be accepted, and Brood must
-    name each as not acted on in the phase `not-applied` of each `brood up`. Brood stops no
-    Workspace when a tool closes, and checks no host for its resources. Every other property
-    outside the subset stays refused, such as `postAttachCommand`.
+13. **Order.** Brood installs in rounds.
+    - A round holds each Feature whose `dependsOn` are installed, and whose `installsAfter` are
+      installed or not present at all.
+    - Where `overrideFeatureInstallOrder` names Features of a round, only those of the highest
+      priority, the earliest in that list, install in it, and the rest wait. Otherwise the whole
+      round installs by reference.
+    - Brood must refuse a cycle, naming its Features.
+    - `installsAfter` and `overrideFeatureInstallOrder` match a Feature by its repository,
+      without tag or digest.
+
+    `overrideFeatureInstallOrder` is in the subset of clause 3.
+14. **Not acted on.** Brood must accept `shutdownAction`. Brood must name it as not acted on in
+    the phase `not-applied` of each `brood up`. Brood stops no Workspace when a tool closes.
+    `hostRequirements` is in the subset of clause 3. Of it, `storage` and `gpu` are named so, as
+    [API-run-args-and-host-requirements §8](API-run-args-and-host-requirements.md)
+    decides. Every other property outside the subset stays refused, such as `postAttachCommand`.
 
 **Out of scope:**
 
@@ -106,9 +137,10 @@ OCI registry included, and refuse every other property.
   `securityOpt`;
 - variables such as `${devcontainerId}` in a Feature's `mounts`;
 - local Features, tarball URLs, and private registries;
-- image builds from a Dockerfile, Compose, lifecycle commands, and port forwarding;
+- Compose;
+- how Brood acts on a property of clause 3 that another ADR decides, which that ADR states;
 - stopping and removing a Workspace, which the Backend does;
-- acting on `shutdownAction` and `hostRequirements`.
+- acting on `shutdownAction`.
 
 ## Latitude
 
@@ -116,28 +148,37 @@ None.
 
 ## Alternatives considered
 
-- **The official `devcontainer` CLI**, decided first by API-devcontainer-cli-starts-workspaces —
-  it covers the whole specification, but every host needs Node.js and the CLI, and Brood depends
-  on the shape of its output.
+- **The official `devcontainer` CLI** — an earlier decision, rejected, chose to start every
+  Workspace through `devcontainer up` and to read the container, the remote user, and the remote
+  folder from its JSON result. It covers the whole specification, Features and Compose included.
+  It did not stand: every host needs Node.js and the CLI, against the *Constraints*, and Brood
+  would depend on the shape of the CLI's output.
+- **A first subset without Features** — an earlier decision read the definition itself, with the
+  nine properties of the first item of clause 3, and refused `features`. Its clauses live on
+  here. It did not stand alone: a NUC project names Features, so its Definition was refused.
 - **Ignore unknown properties with a warning** — a Workspace would start without its Features or
   its forwarded ports, and its user would learn of it only by what fails later.
 - **A full implementation from the start** — months of work before the first Workspace starts,
-  and most of it for properties no first user needs.
+  and most of it for properties no user of Brood needs.
+- **A list of clause 3 that names only this ADR's properties** — a reader would have to search
+  every ADR to learn what Brood interprets.
 - **Install several Features in the order the file names them** — the specification gives the
   object's order no meaning, so the same definition could install differently in VS Code.
 - **Ignore a Feature property Brood does not act on** — a Feature asking for `privileged` or an
-  `entrypoint` would start without it and fail later, as the second alternative.
+  `entrypoint` would start without it and fail later, as with unknown properties.
 - **Apply `capAdd` and `securityOpt` as VS Code does** — the Rust Feature asks for `SYS_PTRACE`
   and `seccomp=unconfined`, which would weaken every Workspace with it. Rust builds without
   them; only a debugger needs them.
 - **Refuse `capAdd` and `securityOpt`** — Brood could not start its own repository, whose Rust
   Feature asks for both.
-- **Refuse `shutdownAction` and `hostRequirements`** — Brood could not start its own repository,
-  whose definition holds both, though neither changes what the Workspace holds.
-- **Ignore `shutdownAction` and `hostRequirements` without a word** — a user who set a host
-  requirement would not learn that Brood checked none.
+- **Refuse `shutdownAction`** — Brood could not start its own repository, whose definition holds
+  it, though it does not change what the Workspace holds.
+- **Ignore `shutdownAction` without a word** — a user would not learn that Brood stops no
+  Workspace when a tool closes.
 - **Check `hostRequirements` against the host** — the engine's resources bound a container, not
   the host's; on macOS and Windows they are those of the engine's virtual machine.
+  [API-run-args-and-host-requirements §9](API-run-args-and-host-requirements.md)
+  checks what the engine offers instead.
 - **Refuse a dependency the definition does not name** — a definition that starts in VS Code
   would fail in Brood.
 
@@ -155,28 +196,35 @@ None.
 - The GitHub CLI Feature, whose metadata holds options, `customizations`, and `installsAfter`:
   <https://github.com/devcontainers/features/tree/main/src/github-cli>.
 - The `devcontainer` CLI, the reference implementation: <https://github.com/devcontainers/cli>.
+- Its metadata label: <https://containers.dev/implementors/reference/#labels>.
 - DevPod, which reads `devcontainer.json` in Go without Node.js:
   <https://github.com/loft-sh/devpod>.
 
 ## Consequences
 
+- Positive: `brood` is one binary plus its Brood Server; a host needs only a container engine.
 - Positive: a definition with Features from a registry starts without Node.js on the host.
 - Positive: every property Brood starts with is one it tests, Feature metadata included.
-- Negative: a definition with a Dockerfile or Compose is refused until the subset grows.
+- Positive: clause 3 names every property Brood interprets, and where its behaviour is decided.
+- Negative: a definition with Compose is refused until the subset grows.
 - Negative: a Feature that asks for `privileged`, `init`, or an `entrypoint` is refused, though
   VS Code would start it. One that asks for `capAdd` or `securityOpt` starts without them.
 - Negative: where Brood's reading and the reference implementation differ, the same definition
   starts differently in VS Code and in Brood.
+- Negative: each ADR that adds a property to the subset has to be linked in clause 3.
 - Follow-ups: the Feature properties Brood refuses, where a project's Features need them.
 
 ## Enforcement
 
-The unit tests of `brood-devcontainer` parse JSON with comments, resolve each property and
-variable of clauses 3 and 4, and refuse an unknown property by name. They parse a Feature's
-reference, its options, and the lockfile's digest, and order Features by clause 13. They refuse
-by name a local Feature, a cycle, and a Feature property of clause 11. They accept the properties
-of clause 14 and still refuse `postAttachCommand`. They cite this ADR with a `Verifies:` marker.
-In the job `integration`, one test starts a Workspace with the GitHub CLI Feature, and one with
-the Rust Feature and an option. One starts this repository's own definition and names
-`shutdownAction` and `hostRequirements` as not acted on (clause 14). The structural test of the
-crate graph keeps the engine out of the crate.
+The unit tests of `brood-devcontainer`, in `tests/definition.rs` and `tests/features.rs`, parse JSON
+with comments. They resolve each property and variable of clauses 3 and 4, and refuse an unknown
+property by name. They parse a Feature's reference, its options, and the lockfile's digest, and
+order Features by clause 13. They refuse by name a local Feature, a cycle, and a Feature property of
+clause 11. They accept `shutdownAction` of clause 14 and still refuse `postAttachCommand`. The tests
+of `brood-core` start a Workspace from a resolved definition with the fake Backend, in
+`src/workspace.rs`, `src/features.rs`, and `src/place.rs`. In CI, the integration test
+`crates/brood-cli/tests/workspaces.rs` starts a Workspace with the GitHub CLI Feature, and one with
+the Rust Feature and an option. It starts this repository's own definition and names
+`shutdownAction` as not acted on (clause 14). Each cites this ADR with a `Verifies:` marker. The
+structural test of the crate graph keeps the engine out of the crate. Each property of clause 3 that
+another ADR decides is verified by the tests that ADR names.

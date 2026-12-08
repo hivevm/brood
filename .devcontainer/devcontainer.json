@@ -60,7 +60,7 @@
     // of its release.
     "ghcr.io/hivevm/features/nuc:0": {},
     // Rust through rustup; the release, components, and targets come from rust-toolchain.toml
-    // (OPS-devcontainer-rust-without-engine §2). No engine and no socket come with it (§3).
+    // (OPS-engine-tests-only-in-ci §2). No engine and no socket come with it (§3).
     "ghcr.io/devcontainers/features/rust:1": {}
   },
 

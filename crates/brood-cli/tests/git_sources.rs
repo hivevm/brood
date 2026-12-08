@@ -3,8 +3,8 @@
 //! busybox container, so that the test needs neither the internet nor someone else's
 //! repository. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-4 G-16 ARC-git-urls-cloned-by-helper ARC-workspace-paths-and-clone-targets
-//! Verifies: ARC-images-built-from-dockerfile G-23
+//! Verifies: G-4 G-14 ARC-git-urls-cloned-by-helper ARC-workspace-paths-and-clone-targets
+//! Verifies: ARC-images-built-from-dockerfile G-21
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -361,7 +361,7 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
     );
     assert!(stdout.trim_end().ends_with("nobody"), "{stdout}");
 
-    // `brood rm` refuses while a Session runs, removes with --force, and keeps the clone (G-16).
+    // `brood rm` refuses while a Session runs, removes with --force, and keeps the clone (G-14).
     let mut running = std::process::Command::new(env!("CARGO_BIN_EXE_brood"))
         .args(["exec", "--", "sleep", "300"])
         .env("XDG_STATE_HOME", fixture.root.join("state"))

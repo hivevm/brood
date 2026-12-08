@@ -4,20 +4,19 @@
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/`, `.github/dependabot.yml`, `scripts/check-action-refs.sh`
-- **Supersedes:** [SEC-actions-by-major-tag](SEC-actions-by-major-tag.md)
 
 ## Context
 
-SEC-actions-by-major-tag keeps every action at its major version tag, with Dependabot raising the
-next major. It left out a release workflow that publishes binaries, which calls for the decision
-again. Such a workflow now exists
-([OPS-releases-by-manual-workflow](OPS-releases-by-manual-workflow.md)). It holds the rights to
-push a tag, publish a release, and attest provenance. A tag of an action can be moved to other
-code, and in that workflow the moved code would run with those rights. A commit SHA cannot be
-moved.
+Brood's workflows call actions published by others, first-party ones and the toolchain action
+`dtolnay/rust-toolchain`. An action's tag can be moved to other code, and the moved code then runs
+with the rights of the workflow that calls it. A commit SHA cannot be moved.
 
-The other workflows hold `contents: read` and publish nothing, so the reasons of the superseded
-ADR stand for them.
+The release workflow
+([OPS-releases-on-version-path-tags](OPS-releases-on-version-path-tags.md)) holds the rights to
+write the repository's contents, publish a release, and attest provenance. A moved tag there
+would run with those rights. The other workflows hold `contents: read`, hold no secret, and
+publish nothing. For them a major tag keeps the actions current at one pull request per major,
+and a moved tag reaches nothing worth guarding.
 
 ## Decision
 
@@ -43,8 +42,11 @@ None.
 
 ## Alternatives considered
 
-- **Major tags everywhere**, as before — a moved tag would run in the job that holds the rights
-  to publish.
+- **Major tags everywhere** — an earlier decision kept every action at its major tag, as the
+  template ships them, with Dependabot raising the next major. It held while CI held no secret
+  and published nothing, and it named a release workflow as the case that calls for the decision
+  again. In the release workflow a moved tag would run in the part that holds the rights to
+  publish.
 - **Commit SHAs everywhere** — every workflow's update becomes a pull request per release of each
   action, for workflows that hold no rights worth guarding.
 
@@ -57,13 +59,14 @@ None.
 
 ## Consequences
 
-- Positive: the actions of the job that publishes are the code their SHAs name. The job runs no
-  build, so no code of the dependencies runs with its rights
-  ([OPS-releases-by-manual-workflow §7](OPS-releases-by-manual-workflow.md)).
+- Positive: the actions of the part that publishes are the code their SHAs name. That part runs
+  no build, so no code of the dependencies runs with its rights
+  ([OPS-releases-on-version-path-tags §7](OPS-releases-on-version-path-tags.md)).
 - Negative / trade-offs: two forms side by side, which the check keeps apart by file.
 - Follow-ups: none.
 
 ## Enforcement
 
-`scripts/check-all.sh` and the job `sensors` run `scripts/check-action-refs.sh`, and
-`scripts/test-check-action-refs.sh` tests it. Both cite this ADR with a `Verifies:` marker.
+`scripts/check-all.sh` and the CI check `sensors` in `.github/workflows/checks.yml` run
+`scripts/check-action-refs.sh`, and `scripts/test-check-action-refs.sh` tests it. All three cite
+this ADR with a `Verifies:` marker.

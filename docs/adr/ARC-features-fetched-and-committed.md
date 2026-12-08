@@ -10,25 +10,33 @@
 A definition may name a Feature from an OCI registry
 ([API-devcontainer-json-subset-with-features §8](API-devcontainer-json-subset-with-features.md)).
 Its `install.sh` runs as root during an image build, and the Workspace starts from the image
-that results.
+that results. The base image is the Definition's `image`, or the image Brood built from its
+Dockerfile ([ARC-images-built-from-dockerfile §6](ARC-images-built-from-dockerfile.md)).
 
 `brood` is linked static with rust-lld and no C toolchain, and holds no TLS library. It downloads
 nothing over HTTPS itself. A Git URL reaches Brood through a short-lived helper container
-([ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md)). The engine's API writes no
-file into a volume by itself.
+([ARC-git-urls-cloned-by-helper §1](ARC-git-urls-cloned-by-helper.md)). The engine's API writes
+no file into a volume by itself.
 
 A Feature is an OCI artifact. Its manifest has one layer of the media type
 `application/vnd.devcontainers.layer.v1+tar`, a tarball `devcontainer-feature-<id>.tgz`. A tag
 such as `:1` is moved by its publisher, so it resolves to a digest only when asked. The registry
 `ghcr.io` serves public Features to an anonymous token.
 
-The Backend speaks the Docker API on Docker and Podman alike (Q-4). The API builds an image in two
-ways. A commit turns a container into an image. A build runs a Dockerfile on a tar context sent
-with the call, on Docker through BuildKit, on Podman through Buildah.
+The Backend speaks the Docker API on Docker, Podman, and Kiri alike (Q-4). The API builds an
+image in two ways. A commit turns a container into an image. A build runs a Dockerfile on a tar
+context sent with the call, on Docker through BuildKit or the classic builder, on Podman through
+Buildah.
+
+The installing container is also where the remote user takes the host user's IDs, before the
+first `install.sh`
+([ARC-host-ids-gated-per-engine §4](ARC-host-ids-gated-per-engine.md),
+[ARC-host-ids-gated-per-engine §7](ARC-host-ids-gated-per-engine.md)). The helpers that fetch and
+install bind no host path, so they keep the engine's SELinux separation
+([SEC-selinux-off-for-host-binds §3](SEC-selinux-off-for-host-binds.md)).
 
 Installing a Feature takes minutes: the GitHub CLI Feature adds an apt repository and installs a
-package. A second Workspace of an equal definition should not pay that again (user story 2 of the
-spec nuc-definitions).
+package. A second Workspace of an equal definition must not pay that again.
 
 ## Decision
 
@@ -50,8 +58,8 @@ We will fetch a Feature into a volume with an ORAS helper, and commit the contai
    refuses before anything is installed.
 5. **Tag.** The derived image's tag is `brood-features:<hash>`, a SHA-256 over what it was
    built from. That is the base image's id, the container and remote users, and the digest and
-   options of each Feature, in the order installed. Where the
-   engine holds that tag, Brood must start from it and install nothing.
+   options of each Feature, in the order installed. Where the engine holds that tag, Brood must
+   start from it and install nothing.
 6. **Install.** Otherwise Brood must create one container of the base image with the volume
    mounted read-only. It keeps the image's user, so that the commit keeps it too. In it, Brood
    runs each Feature's `install.sh` as root, in the order installed. Each runs from a copy of
@@ -111,7 +119,7 @@ None.
 
 - Positive: a Feature installs without TLS in `brood` and without Node.js on the host.
 - Positive: a second Workspace of an equal definition starts from the cached image.
-- Positive: the commit works the same on Docker and Podman, without a build context.
+- Positive: the commit works the same on every engine of Q-4, without a build context.
 - Negative / trade-offs: the ORAS image is one more image in the supply chain, from a second
   vendor next to the git helper.
 - Negative / trade-offs: a tag without a lockfile costs a registry call on every start.
@@ -119,8 +127,8 @@ None.
   Feature installs them all again, and derived images stay until the user removes them.
 - Negative / trade-offs: the metadata of every Feature is read on each start, to know its
   dependencies before the tag; a few short helper containers each time.
-- Negative / trade-offs: the Backend gains a commit and an image inspection, which a Kubernetes
-  Backend cannot offer in the same way.
+- Negative / trade-offs: the Backend carries a commit and an image's inspection, which a
+  Kubernetes Backend cannot offer in the same way.
 - Follow-ups: removing derived images and Features no Workspace uses.
 - Follow-ups: private registries through the host's credentials.
 

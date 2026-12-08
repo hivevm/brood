@@ -1,6 +1,6 @@
 //! `hostRequirements`: the CPUs and memory a Definition asks of the host, which `brood up` checks
 //! against the engine's; its storage and GPU are named as not acted on
-//! (API-resource-limits-and-host-requirements).
+//! (API-run-args-and-host-requirements).
 
 use serde_json::Value;
 
@@ -125,7 +125,7 @@ fn size(text: &str) -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-resource-limits-and-host-requirements
+    //! Verifies: API-run-args-and-host-requirements G-23
     use super::*;
 
     #[test]

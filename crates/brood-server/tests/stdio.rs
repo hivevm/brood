@@ -105,7 +105,7 @@ async fn the_binary_serves_on_its_standard_streams_and_opens_no_socket() {
 
 #[tokio::test]
 async fn the_binary_reports_a_port_that_starts_listening() {
-    //! Verifies: API-forwards-held-by-daemon G-20
+    //! Verifies: API-forwards-held-by-daemon G-18
     // `WatchPorts` reads the ports on the binary's timer; a test's runtime has every driver, so
     // only a run of the binary shows a runtime without it.
     let (_server, connection) = start().await;

@@ -151,7 +151,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // Verifies: API-host-browser-opened-for-ports
+    // Verifies: API-host-browser-opened-for-ports G-27
     #[test]
     fn app_port_is_read_in_each_form_and_another_is_refused() {
         let pair = |host, container| AppPort { host, container };
@@ -176,7 +176,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-host-ports-reachable-from-workspace SEC-host-display-for-workspace
+    // Verifies: SEC-host-ports-reachable-from-workspace G-25 SEC-host-display-for-workspace G-26 API-subset-grown-by-accepted-adrs
     #[test]
     fn customizations_brood_reads_host_ports_and_display_and_refuses_another_key() {
         let object = |value: Value| value.as_object().unwrap().clone();

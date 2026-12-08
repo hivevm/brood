@@ -4,22 +4,27 @@
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/`, `Cargo.toml`
-- **Supersedes:** [ARC-crates-with-devcontainer-model](ARC-crates-with-devcontainer-model.md)
 
 ## Context
 
-ARC-crates-with-devcontainer-model fixed six crates and the edges between them. Its clause 5 asks
-that a new crate enter the graph through a superseding ADR.
+Brood has two sides across a trust boundary (*Threats*). `brood` on the host holds the Docker
+API, and the Brood Server in a Workspace holds nothing of the host. The server must stay one small
+static binary (Q-5). A server that links the Docker client, or a client that links the server's
+PTY code, blurs that boundary and grows the binary.
+
+Brood reads the Definition itself
+([API-devcontainer-json-subset-with-features §1](API-devcontainer-json-subset-with-features.md)).
+That reading is parsing and resolution: comments in JSON, variables, defaults, and a refusal of
+unknown properties. None of it needs a container engine or an async runtime. Kept apart from the
+engine, it is tested by plain unit tests, and a Kubernetes Backend can reuse it later.
 
 Every UI drives Brood through a local HTTP and WebSocket API that `brood serve` offers
 ([API-ui-through-local-http-api](API-ui-through-local-http-api.md)). The server of that API needs
-the Backends of `brood-core` and the client of `brood-client`, and it carries the web UI. Kept
-in a crate of its own, it is tested without the CLI, and it can later run as a service of its
-own.
+the Backends of `brood-core` and the client of `brood-client`, and it carries the web UI. Kept in
+a crate of its own, it is tested without the CLI, and it can later run as a service of its own.
 
-The reasons of the superseded ADR stand: the definition model stays a leaf without an engine, the
-trust boundary keeps the Docker client out of the server, and `cargo metadata` decides the
-direction of each edge exactly.
+Brood's domain is thin glue between technologies. What matters is the direction of the edges
+between its crates, and `cargo metadata` decides that direction exactly.
 
 ## Decision
 
@@ -57,28 +62,54 @@ None.
 
 ## Alternatives considered
 
-- **The server as a module of `brood-cli`** — no crate more, but the API would be woven into the
-  CLI, and a service of its own would first have to cut it out.
+- **Five crates with the protocol at the root** — an earlier decision held `brood-proto`,
+  `brood-server`, `brood-core`, `brood-client`, and `brood-cli`, with `brood-core` a leaf. It did
+  not stand once Brood read the Definition itself, which needed a crate without an engine.
+- **Six crates with the definition model a leaf** — a later decision added `brood-devcontainer`
+  under `brood-core`. It did not stand once every UI reached Brood through a local API, which
+  needed a crate of its own.
+- **Ports and adapters with a technology-free core** — the
+  [catalogue](../../.agents/skills/propose-adr/concepts/ports-and-adapters.md) entry fits a domain
+  that outlives its technologies. Brood's glue code would pay more indirection than it gains.
+- **No prescribed shape** — the trust boundary between host and Workspace would rest on review
+  alone.
+- **One crate with feature flags** — feature unification in a workspace build would link the
+  Docker client into the server.
+- **The definition model as a module of `brood-core`** — one crate fewer, but the model would
+  compile with `bollard` and `tokio`, and nothing would keep engine calls out of it.
+- **The model with engine access, starting the container itself** — two crates would then hold
+  engine code, and the Backend trait would no longer be the one path to an engine.
+- **The server of the API as a module of `brood-cli`** — no crate more, but the API would be
+  woven into the CLI, and a service of its own would first have to cut it out.
 - **The web UI in a crate of its own, apart from the API** — the files of a web UI depend on no
-  crate, so a crate of their own enforces nothing that clause 1 of
-  [API-ui-through-local-http-api](API-ui-through-local-http-api.md) does not.
-- **The definition model as a module of `brood-core`**, as weighed in the superseded ADR — the
-  model would compile with bollard and tokio.
+  crate, so a crate of their own enforces nothing that
+  [API-ui-through-local-http-api §1](API-ui-through-local-http-api.md) does not.
 
 ## Sources / Prior art
 
 - Cargo, *cargo metadata* — <https://doc.rust-lang.org/cargo/commands/cargo-metadata.html>.
-- The superseded [ARC-crates-with-devcontainer-model](ARC-crates-with-devcontainer-model.md).
+- Cargo, *Feature unification* —
+  <https://doc.rust-lang.org/cargo/reference/features.html#feature-unification>.
+- The catalogue entry
+  [ports and adapters](../../.agents/skills/propose-adr/concepts/ports-and-adapters.md).
 
 ## Consequences
 
+- Positive: the server binary cannot grow a Docker client by accident, and a ticket names the
+  crate it works in.
+- Positive: the reading of a Definition is tested without an engine, and a later Backend reuses
+  it.
 - Positive: the API is tested without the CLI, and can later run as a service of its own.
-- Negative / trade-offs: one crate more, whose web UI files compile into the `brood` binary.
+- Negative / trade-offs: a type both client and core need lives in `brood-proto` or is passed
+  across `brood-cli` or `brood-api`.
+- Negative / trade-offs: `brood-core` translates the model into Docker calls, one more mapping to
+  keep in step.
+- Negative / trade-offs: the web UI's files compile into the `brood` binary.
 - Follow-ups: a binary of its own for the API, should remote access come.
 
 ## Enforcement
 
 The structural test in `brood-cli` reads `cargo metadata`. It fails on an edge between workspace
-crates outside clause 2. It also fails on `bollard` in the normal dependency tree of
-`brood-server`, and on `bollard` or `tokio` in that of `brood-devcontainer`. It cites this ADR
-with a `Verifies:` marker.
+crates outside clause 2. It also fails on `bollard` or `kube` in the normal dependency tree of
+`brood-server`, and on `bollard`, `kube`, or `tokio` in that of `brood-devcontainer`. It cites
+this ADR with a `Verifies:` marker.

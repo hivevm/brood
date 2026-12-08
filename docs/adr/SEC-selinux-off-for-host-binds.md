@@ -10,9 +10,9 @@
 On a Linux host with SELinux enforcing, the engine runs a container's processes in the type
 `container_t`. That type reads and writes only files of the type `container_file_t`. A folder
 under `/home` carries `user_home_t`, and one under `/data` carries `default_t`. The container
-reads neither. On 2026-12-07 the maintainer started a Workspace from a folder under `/data` on
-Fedora, SELinux enforcing, rootless Podman. Its user saw `ls: cannot open directory '.':
-Permission denied` in the Workspace's folder.
+reads neither. A Workspace started from a folder under `/data` on Fedora, SELinux enforcing,
+rootless Podman, fails in its own folder with `ls: cannot open directory '.': Permission
+denied`.
 
 Brood binds host paths into a Workspace's container in several places:
 
@@ -48,13 +48,15 @@ runs with `selinux-enabled`. It then neither labels its containers nor reports `
 The quality goals weigh in:
 
 - Q-4 asks that the same `brood` work with Docker and Podman on Linux hosts. Fedora and RHEL
-  enforce SELinux by default, and Podman is their engine. Every Workspace from a host folder
-  fails there today.
+  enforce SELinux by default, and Podman is their engine. Without a way out, every Workspace
+  from a host folder fails there.
 - Q-1 asks that a Workspace never reach the host's daemon. Brood binds no daemon socket, with
   SELinux or without it. SELinux is a second wall around what a process in the container reaches
   of the host. The binds then decide what the container reaches of the host's files.
 - The threats name `~/.claude` and the `gh` token as assets. A relabel would give them the label
   every container on the host reads.
+- The threats trust a Git URL's `devcontainer.json` with nothing beyond its own Workspace. A
+  switch its Definition sets could lower its own separation.
 
 ## Decision
 
@@ -81,7 +83,8 @@ reports SELinux, and name it in the start.
 5. **No relabel.** Brood must not relabel a bind with `:z` or `:Z`.
 6. **No switch.** Neither the Definition nor a flag of `brood up` turns this off.
 7. **Existing containers.** A container keeps what it was created with. A container created
-   before this change keeps its SELinux separation, and its user removes it to get the option.
+   without `label=disable` keeps its SELinux separation, and its user removes it to get the
+   option.
 
 **Out of scope:**
 
@@ -105,9 +108,9 @@ None.
 - **`label=disable` on every container, as VS Code does under Podman** — a Git URL's Workspace in
   a volume, without host binds, would lose SELinux for nothing. That Workspace holds code nobody
   on the host has read yet.
-- **A switch in `customizations.brood`** — the maintainer chose none for now. A switch that keeps
-  SELinux would leave such a Workspace failing, as today. A switch that a Definition sets would
-  let a Git URL's Definition lower its own separation.
+- **A switch in `customizations.brood`** — the maintainer chose none. A switch that keeps
+  SELinux would leave such a Workspace failing. A switch that a Definition sets would let a Git
+  URL's Definition lower its own separation.
 - **Do nothing** — every Workspace from a host folder fails on Fedora and RHEL with SELinux
   enforcing, and Q-4 fails there.
 - **A policy module of Brood's own for the host** — Brood would install SELinux policy as root on
@@ -130,7 +133,7 @@ None.
   configuration, as the crate `bollard-stubs` 1.53.1-rc.29.3.1 documents them.
 - Podman's `--security-opt label=disable` and the relabels `:z` and `:Z`:
   <https://docs.podman.io/en/latest/markdown/podman-run.1.html#security-opt-option>.
-- The maintainer's observation on Fedora of 2026-12-07, quoted in the Context.
+- The maintainer's observation on Fedora of 2026-12-07, restated in the Context.
 
 ## Consequences
 
@@ -148,7 +151,8 @@ None.
 
 ## Enforcement
 
-Tests of `brood-core` on the fake Backend cite this ADR with a `Verifies:` marker:
+Tests of `brood-core` on the fake Backend, in `crates/brood-core/src/workspace.rs`, cite this
+ADR with a `Verifies:` marker:
 
 - with SELinux and a host bind, the Workspace's container gets `label=disable`, and the start
   names the phase `selinux-off`;
@@ -156,5 +160,6 @@ Tests of `brood-core` on the fake Backend cite this ADR with a `Verifies:` marke
 - without SELinux, the container gets no security option;
 - with SELinux, the helper that clones into a host folder gets `label=disable`.
 
-A unit test of the Docker Backend finds SELinux in `name=selinux` among the engine's security
-options, and not in other entries.
+A unit test of the Docker Backend in `crates/brood-core/src/docker.rs` finds SELinux in
+`name=selinux` among the engine's security options, and not in other entries. It cites this ADR
+with a `Verifies:` marker too.

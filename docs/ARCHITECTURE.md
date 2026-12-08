@@ -70,9 +70,9 @@ The seven crates and the edges allowed between them are
   ([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)). Its
   module
   `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
-  by the call `WatchPorts`. Built static
-  for musl ([OPS-server-linked-static-musl](adr/OPS-server-linked-static-musl.md)). It knows no
-  engine.
+  by the call `WatchPorts`. Built static for musl
+  ([OPS-server-built-static-beside-brood](adr/OPS-server-built-static-beside-brood.md)). It knows
+  no engine.
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
   comments, substitutes its variables, and resolves the subset Brood interprets into a model. It
   refuses every other property by name
@@ -80,14 +80,14 @@ The seven crates and the edges allowed between them are
   Its module `build` reads the Dockerfile's build
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and `run_args`
   the run arguments of the named list
-  ([API-run-args-from-named-list](adr/API-run-args-from-named-list.md)). It knows no engine and no
-  async runtime.
+  ([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)). It knows no
+  engine and no async runtime.
 - **brood-core** — the `Backend` trait and the Docker Backend
   ([ARC-backends-start-containers](adr/ARC-backends-start-containers.md)), and `open_tunnel`,
   which places the Brood Server, starts it where none runs, and opens a tunnel through its relay,
   and `restart_server`, which ends it
   ([SEC-server-placed-by-digest](adr/SEC-server-placed-by-digest.md),
-  [OPS-server-binaries-beside-brood](adr/OPS-server-binaries-beside-brood.md)). Its module
+  [OPS-server-built-static-beside-brood](adr/OPS-server-built-static-beside-brood.md)). Its module
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
@@ -305,7 +305,7 @@ The files and processes services ride the same tunnel (G-7):
    ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
    Before it creates or starts a container, it compares `hostRequirements` with the CPUs and
    memory the engine offers, and names a shortfall in a phase
-   ([API-resource-limits-and-host-requirements](adr/API-resource-limits-and-host-requirements.md)).
+   ([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
@@ -327,7 +327,8 @@ The files and processes services ride the same tunnel (G-7):
    request ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). It
    creates a container with
    the Definition's mounts, user, environment, and working directory, the run arguments of the
-   named list ([API-run-args-from-named-list](adr/API-run-args-from-named-list.md)), and the labels
+   named list
+   ([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)), and the labels
    `brood.workspace`, `brood.source`, and `devcontainer.metadata`. It first creates a missing
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
    Where one of its mounts binds a host path and the engine reports SELinux, the container, and

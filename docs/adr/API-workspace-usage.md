@@ -8,16 +8,25 @@
 ## Context
 
 A maintainer who sizes a Dev Container asks what it uses: its CPU, its memory, its processes, and
-the most of each while an agent compiles. The engine's statistics answer for the moment, as
-`docker stats` shows them. Their peaks are kept by the kernel in the container's cgroup, in
-`memory.peak`, `pids.peak`, and `cpu.stat`, and `cpu.max` holds the limit of CPUs. Under cgroup
-v2, which Docker and Podman use by default, the container sees its own cgroup at `/sys/fs/cgroup`.
-The Brood Server reads files in the container already
-([API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md)), so it reads these without a
-call of its own. Brood's own processes on the host, `brood serve` and the brood daemon
-([API-forwards-held-by-daemon](API-forwards-held-by-daemon.md)), run outside every container; the
-host's `/proc` counts them. Every UI uses the local API
-([API-ui-through-local-http-api](API-ui-through-local-http-api.md)).
+the most of each while an agent compiles. G-29 asks `brood stats` and the UI to show each running
+Workspace's use of CPU, memory, processes, and I/O, the peaks of one Workspace, and what Brood's
+own processes use.
+
+Forces:
+
+- **The engine counts the moment.** Its statistics answer for now, as `docker stats` shows them,
+  and keep no peak.
+- **The kernel keeps the peaks.** The container's cgroup holds them in `memory.peak`,
+  `pids.peak`, and `cpu.stat`, and `cpu.max` holds the limit of CPUs. Under cgroup v2, which
+  Docker and Podman use by default, the container sees its own cgroup at `/sys/fs/cgroup`.
+- **The Brood Server reads files already.** It reads files in the container for any client
+  ([API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md)), so it reads these
+  without a call of its own.
+- **Brood's own processes run on the host.** `brood serve` and the brood daemon
+  ([API-forwards-held-by-daemon](API-forwards-held-by-daemon.md)) run outside every container;
+  the host's `/proc` counts them.
+- **Every UI uses the local API**
+  ([API-ui-through-local-http-api](API-ui-through-local-http-api.md)).
 
 On 2026-12-07 the maintainer chose the peaks from the cgroup through the Brood Server, a line per
 Workspace in the UI's list and the full values for the one selected, both asked every 5 seconds.
@@ -55,7 +64,8 @@ processes from `/proc`.
 
 - keeping a history, and alerts;
 - the containers that build an image or install Features;
-- an export to a collector of telemetry;
+- an export to a collector of telemetry, which
+  [OPS-serve-exports-telemetry-over-otlp](OPS-serve-exports-telemetry-over-otlp.md) decides;
 - hosts without `/proc`.
 
 ## Latitude
@@ -97,11 +107,16 @@ These are the documents as known; the links were not opened again for this recor
 
 ## Enforcement
 
-A unit test of `brood-core` reads a report of the engine as `docker stats` does. Unit tests of
-`brood-api` read the limit of CPUs from `cpu.max`, a process from `/proc`, and the root of the
-cgroup namespace. A test of the API
-answers each running Workspace's count and one Workspace's peaks. Each cites this ADR with a
-`Verifies:` marker.
+Tests cite this ADR with a `Verifies:` marker:
+
+- A unit test of `brood-core` (`crates/brood-core/src/docker.rs`) reads a report of the engine as
+  `docker stats` does.
+- Unit tests of `brood-api` (`crates/brood-api/src/usage.rs`) read the limit of CPUs from
+  `cpu.max`, a process from `/proc`, and the root of the cgroup namespace.
+- A test of the API (`crates/brood-api/tests/api.rs`) answers each running Workspace's count and
+  one Workspace's peaks.
+- An engine test (`crates/brood-cli/tests/workspaces.rs`) runs `brood stats` on a Workspace and
+  reads its use, its peaks, and its limit of CPUs.
 
 **Not mechanically decidable:** clause 6. The UI's display and its interval are checked by the
 review of each change to the web UI.

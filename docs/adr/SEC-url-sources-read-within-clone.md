@@ -22,10 +22,10 @@ The *Threats & Forbidden Actions* of the specification name each Workspace's sou
 So are the credentials of the agents and of git. Each Workspace sees its own clone alone
 ([ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md)).
 
-The reviews of #39 found the build's context escaping the clone, by a path and by a link. They
-also found the Definition and the lockfile read without a check. The build now refuses both.
-This ADR records that, and extends it to every read. On 2026-12-07 the maintainer chose to refuse
-every link on the way. A clone in a host folder is bounded as one in the volume.
+The specification trusts a repository cloned from a Git URL, with its `devcontainer.json`, with
+nothing beyond its own Workspace. A check at one read and not at another leaves a way out, so
+every read of a clone on the host's side meets the same bounds. On 2026-12-07 the maintainer
+chose to refuse every link on the way. A clone in a host folder is bounded as one in the volume.
 
 ## Decision
 
@@ -50,7 +50,7 @@ We will read a Git URL's source only within its clone, and refuse each symbolic 
 **Out of scope:**
 
 - what a Workspace's own processes read, which its mounts bound;
-- links that resolve within the clone, which a later ADR may allow;
+- links that resolve within the clone, which a later decision may allow;
 - the Git helper's own reads during the clone.
 
 ## Latitude
@@ -88,7 +88,13 @@ These are the documents as known; the links were not opened again for this recor
 
 ## Enforcement
 
-The unit tests of `brood-core` run with the fake Backend. In the volume, they refuse a link on the
-way to the Definition, to the lockfile, and to a build's context. They refuse a link to the
-Definition of a clone in a host folder, and a context outside it. They tell a link from Docker's and
-Podman's stat. They cite this ADR with a `Verifies:` marker.
+The unit tests of `brood-core` in `crates/brood-core/src/build.rs`,
+`crates/brood-core/src/git.rs`, and `crates/brood-core/src/workspace.rs` run with the fake
+Backend:
+
+- In the volume, they refuse a link on the way to the Definition, to the lockfile, and to a
+  build's context.
+- They refuse a link to the Definition of a clone in a host folder, and a context outside it.
+- They tell a link from Docker's and Podman's stat.
+
+They cite this ADR with a `Verifies:` marker.

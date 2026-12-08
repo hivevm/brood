@@ -584,7 +584,7 @@ fn refused_listen(status: &tonic::Status) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-host-ports-reachable-from-workspace
+    //! Verifies: SEC-host-ports-reachable-from-workspace G-25
     use super::refused_listen;
 
     #[test]

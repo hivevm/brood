@@ -1988,7 +1988,7 @@ struct Removal {
 }
 
 /// `DELETE /api/v1/workspaces/{name}?force=<bool>`: removes the Workspace's container with all it
-/// runs, and keeps its clone or host folder (G-16). Where Sessions run in it and `force` is not
+/// runs, and keeps its clone or host folder (G-14). Where Sessions run in it and `force` is not
 /// `true`, it answers `409` with them and removes nothing.
 async fn remove<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
@@ -2397,7 +2397,7 @@ async fn run_terminal<B: Backend>(
 mod tests {
     #[test]
     fn under_the_hosts_own_network_no_found_port_is_forwarded() {
-        //! Verifies: API-forwards-held-by-daemon G-20
+        //! Verifies: API-forwards-held-by-daemon G-18
         let attributes = brood_core::PortsAttributes::default();
         assert_eq!(
             crate::found_rule(&attributes, false, 3000).auto,
