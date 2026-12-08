@@ -9,8 +9,8 @@
 # holds each subject; the rest of its wording is free.
 #
 # The tree is a list of steps separated by '; ', or '-' for none, applied in order to an empty
-# directory whose PATH holds a fake cargo that passes, a fake docker whose 'docker info' fails,
-# and whose scripts/build-server.sh passes:
+# directory whose PATH holds a fake cargo that passes, a fake docker whose 'docker info' fails
+# and names no security option, and whose scripts/build-server.sh passes:
 #
 #   engine           — the fake 'docker info' passes
 #   require-engine   — run the check with --require-engine
@@ -19,6 +19,16 @@
 #   tests-fail       — the fake cargo fails
 #   idle             — run the check with --idle
 #   checklist        — run the check with --checklist
+#   selinux          — the fake 'docker info' names the security options 'name=seccomp,profile=default'
+#                      and 'name=selinux', in Docker's form
+#   other-options    — the fake 'docker info' names 'name=seccomp,profile=default' and
+#                      'name=selinuxish', and no SELinux, in Docker's form
+#   podman-selinux   — the fake 'docker info' is Podman's: it fails Docker's template of the
+#                      security options, and names SELinuxEnabled true
+#   podman-no-selinux — the fake 'docker info' is Podman's and names SELinuxEnabled false
+#   host-folder-fails — the fake cargo fails the test that writes into a bound host folder
+#
+# Without a Podman step, the fake 'docker info' is Docker's and fails Podman's template.
 
 pass | integration/engine:skipped | no engine, none required | -
 fail | integration/engine:missing | no engine, the engine required | require-engine
@@ -33,3 +43,13 @@ pass | integration/idle:passed | --idle needs no mismatch server | engine; idle;
 pass | integration/checklist:passed | an engine, the checklist passes | engine; checklist
 fail | integration/checklist:failed | an engine, the checklist fails | engine; checklist; tests-fail
 pass | integration/checklist:passed | --checklist needs no mismatch server | engine; checklist; mismatch-fails
+pass | integration/selinux:skipped | the checklist skips the host folder without SELinux | engine; checklist
+pass | integration/selinux:skipped | another security option names no SELinux | engine; other-options; checklist
+pass | integration/selinux:skipped | without SELinux the host folder test does not run | engine; checklist; host-folder-fails
+pass | integration/selinux:passed | with SELinux the checklist writes into a host folder | engine; selinux; checklist
+pass | integration/selinux:passed | Podman's form names SELinux, and the checklist writes into a host folder | engine; podman-selinux; checklist
+pass | integration/selinux:skipped | Podman's form names SELinux disabled | engine; podman-no-selinux; checklist
+fail | integration/selinux:failed | under Podman with SELinux the write into a host folder fails | engine; podman-selinux; checklist; host-folder-fails
+fail | integration/selinux:failed | with SELinux the write into a host folder fails | engine; selinux; checklist; host-folder-fails
+fail | integration/checklist:failed | with SELinux a failing checklist stops before the host folder | engine; selinux; checklist; tests-fail
+pass | !integration/selinux:skipped | the default run takes no SELinux step | engine
