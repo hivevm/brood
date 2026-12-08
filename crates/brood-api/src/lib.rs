@@ -6,6 +6,7 @@
 //! it, or from a foreign `Origin`, is refused with 401 before anything else happens.
 
 pub mod after_start;
+pub mod lines;
 pub mod run;
 pub mod telemetry;
 pub mod usage;
@@ -356,8 +357,9 @@ async fn follow_log<B: Backend>(
     else {
         return;
     };
-    let (mut out, mut err) = (telemetry::Lines::default(), telemetry::Lines::default());
-    let send = |line: String, stream: &'static str| {
+    let mut lines = lines::Lines::default();
+    let send = |line: String, error: bool| {
+        let stream = if error { "stderr" } else { "stdout" };
         telemetry.log(
             None,
             &line,
@@ -369,18 +371,16 @@ async fn follow_log<B: Backend>(
         );
     };
     while let Some(Ok(part)) = parts.next().await {
-        let (lines, stream) = match &part {
-            brood_core::LogPart::Stdout(bytes) => (out.push(bytes), "stdout"),
-            brood_core::LogPart::Stderr(bytes) => (err.push(bytes), "stderr"),
+        let (bytes, error) = match &part {
+            brood_core::LogPart::Stdout(bytes) => (bytes, false),
+            brood_core::LogPart::Stderr(bytes) => (bytes, true),
         };
-        for line in lines {
-            send(line, stream);
+        for line in lines.push(bytes, error) {
+            send(line, error);
         }
     }
-    for (rest, stream) in [(out.rest(), "stdout"), (err.rest(), "stderr")] {
-        if let Some(line) = rest {
-            send(line, stream);
-        }
+    for (line, error) in lines.rest() {
+        send(line, error);
     }
 }
 
@@ -461,8 +461,7 @@ struct SessionLines<'a> {
     workspace: String,
     container: String,
     id: u64,
-    out: telemetry::Lines,
-    err: telemetry::Lines,
+    lines: lines::Lines,
 }
 
 impl<'a> SessionLines<'a> {
@@ -472,12 +471,12 @@ impl<'a> SessionLines<'a> {
             workspace: w.name.clone(),
             container: w.container.clone(),
             id,
-            out: Default::default(),
-            err: Default::default(),
+            lines: Default::default(),
         }
     }
 
-    fn send(&self, line: &str, stream: &'static str) {
+    fn send(&self, line: &str, error: bool) {
+        let stream = if error { "stderr" } else { "stdout" };
         self.telemetry
             .log(None, line, self.attributes(Some(stream)));
     }
@@ -498,15 +497,11 @@ impl<'a> SessionLines<'a> {
     fn event(&mut self, event: ProcessEvent) -> bool {
         match event {
             ProcessEvent::Stdout(data) => {
-                for line in self.out.push(&data) {
-                    self.send(&line, "stdout");
-                }
+                self.output(&data, false);
                 true
             }
             ProcessEvent::Stderr(data) => {
-                for line in self.err.push(&data) {
-                    self.send(&line, "stderr");
-                }
+                self.output(&data, true);
                 true
             }
             ProcessEvent::Exit(status) => {
@@ -528,13 +523,16 @@ impl<'a> SessionLines<'a> {
         }
     }
 
+    fn output(&mut self, data: &[u8], error: bool) {
+        for line in self.lines.push(data, error) {
+            self.send(&line, error);
+        }
+    }
+
     /// Sends what is left of a line.
     fn end(&mut self) {
-        if let Some(line) = self.out.rest() {
-            self.send(&line, "stdout");
-        }
-        if let Some(line) = self.err.rest() {
-            self.send(&line, "stderr");
+        for (line, error) in self.lines.rest() {
+            self.send(&line, error);
         }
     }
 }

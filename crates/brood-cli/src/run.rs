@@ -4,6 +4,7 @@
 use std::future::Future;
 use std::io::{BufRead, IsTerminal, Write};
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
 use brood_api::run::{self, Report, Values};
@@ -143,13 +144,55 @@ pub(crate) fn values(
     )
 }
 
-/// A writer that passes what it is given on, and opens the URL of the first line that
-/// `ready` matches (API-vscode-tasks-and-launch-run §5).
+/// What the two streams of a launched program have shown: their lines, cut by the one splitter,
+/// and the `ServerReady` that no line has matched yet.
+pub(crate) struct Watch {
+    ready: Option<run::ServerReady>,
+    lines: brood_api::lines::Lines,
+    opener: brood_core::opener::Opener,
+}
+
+impl Watch {
+    /// A watch for `ready`, shared by the writers of both streams, that opens through `opener`.
+    pub(crate) fn shared(
+        ready: Option<run::ServerReady>,
+        opener: brood_core::opener::Opener,
+    ) -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
+            ready,
+            lines: Default::default(),
+            opener,
+        }))
+    }
+
+    /// The URL of the first line that `data` completes on its stream and `ready` matches, once,
+    /// with the opener to open it by (API-vscode-tasks-and-launch-run §5).
+    fn saw(&mut self, data: &[u8], error: bool) -> Option<(String, brood_core::opener::Opener)> {
+        let ready = self.ready.as_ref()?;
+        let url = self
+            .lines
+            .push(data, error)
+            .iter()
+            .find_map(|l| ready.url(l))?;
+        self.ready = None;
+        Some((url, self.opener.clone()))
+    }
+}
+
+/// Opens `url` through `opener`, which starts a process: the caller holds no lock of a `Watch`.
+fn open(url: &str, opener: &brood_core::opener::Opener) {
+    eprintln!("brood: opening {url}");
+    if let Err(e) = opener(url) {
+        eprintln!("brood: {e}");
+    }
+}
+
+/// A writer that passes what it is given on, and shows it to the `Watch` as the stream `error`
+/// names.
 pub(crate) struct Watching<W> {
     pub(crate) inner: W,
-    pub(crate) ready: Option<run::ServerReady>,
-    pub(crate) lines: brood_api::telemetry::Lines,
-    pub(crate) opener: brood_core::opener::Opener,
+    pub(crate) error: bool,
+    pub(crate) watch: Arc<Mutex<Watch>>,
 }
 
 impl<W: AsyncWrite + Unpin> AsyncWrite for Watching<W> {
@@ -160,17 +203,11 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for Watching<W> {
     ) -> Poll<std::io::Result<usize>> {
         let this = &mut *self;
         let written = Pin::new(&mut this.inner).poll_write(cx, buf);
-        if let (Poll::Ready(Ok(n)), Some(ready)) = (&written, &this.ready) {
-            let url = this
-                .lines
-                .push(&buf[..*n])
-                .iter()
-                .find_map(|l| ready.url(l));
-            if let Some(url) = url {
-                if let Err(e) = (this.opener)(&url) {
-                    eprintln!("brood: {e}");
-                }
-                this.ready = None;
+        if let Poll::Ready(Ok(n)) = &written {
+            // The lock is released at the end of this statement, before the opener runs.
+            let seen = this.watch.lock().unwrap().saw(&buf[..*n], this.error);
+            if let Some((url, opener)) = seen {
+                open(&url, &opener);
             }
         }
         written

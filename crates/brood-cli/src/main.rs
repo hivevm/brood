@@ -1007,22 +1007,11 @@ async fn launch(
     use session::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
     let signals = session::signals(&[SIGINT, SIGTERM, SIGHUP, SIGQUIT])?;
     // The URL opens once, at the first line of either stream that names it.
-    let once: brood_core::opener::Opener = {
-        let opened = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let opener = opener.clone();
-        std::sync::Arc::new(move |url: &str| {
-            if opened.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                return Ok(());
-            }
-            eprintln!("brood: opening {url}");
-            opener(url)
-        })
-    };
-    let watching = |inner| run::Watching {
+    let watch = run::Watch::shared(ready, opener);
+    let watching = |inner, error| run::Watching {
         inner,
-        ready: ready.clone(),
-        lines: Default::default(),
-        opener: once.clone(),
+        error,
+        watch: watch.clone(),
     };
     session::drive_process(
         process,
@@ -1030,9 +1019,12 @@ async fn launch(
         Some(tokio::io::stdin()),
         true,
         session::Outputs {
-            output: watching(Box::pin(tokio::io::stdout())
-                as std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>),
-            errors: watching(Box::pin(tokio::io::stderr())),
+            output: watching(
+                Box::pin(tokio::io::stdout())
+                    as std::pin::Pin<Box<dyn tokio::io::AsyncWrite + Send>>,
+                false,
+            ),
+            errors: watching(Box::pin(tokio::io::stderr()), true),
             notes: std::io::stderr(),
         },
         signals,

@@ -138,7 +138,9 @@ The seven crates and the edges allowed between them are
   module `vscode` of `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API
   alike. Its `dispatch` alone expands a compound, starts what runs detached, and waits for the
   addresses of a compound; a caller runs only the main command it asked to attach
-  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)).
+  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)). Its module `lines`
+  cuts a process's standard output and standard error into lines, with a buffer per stream, for
+  `run`, for the log records of `telemetry`, and for the terminal's side of `brood launch`.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and

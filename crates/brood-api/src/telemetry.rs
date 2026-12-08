@@ -23,8 +23,6 @@ use crate::usage::ProcessUsage;
 
 /// How long `brood serve` waits for the last export at its end (§3).
 const LAST_EXPORT: Duration = Duration::from_secs(2);
-/// The longest line sent as one record; a longer one is cut into parts.
-const MAX_LINE: usize = 16 * 1024;
 
 /// Where each signal goes, and how often the metrics are read (§1).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -473,33 +471,6 @@ fn instruments(provider: &SdkMeterProvider, counts: &Arc<Mutex<Counts>>) {
         .build();
 }
 
-/// Cuts what a stream writes into lines, each without its end; a line longer than 16 KiB is
-/// cut into parts.
-#[derive(Default)]
-pub struct Lines(Vec<u8>);
-
-impl Lines {
-    /// The lines `bytes` completes.
-    pub fn push(&mut self, bytes: &[u8]) -> Vec<String> {
-        self.0.extend_from_slice(bytes);
-        let mut lines = Vec::new();
-        while let Some(end) = self.0.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = self.0.drain(..=end).collect();
-            lines.push(text(&line[..line.len() - 1]));
-        }
-        while self.0.len() >= MAX_LINE {
-            let part: Vec<u8> = self.0.drain(..MAX_LINE).collect();
-            lines.push(text(&part));
-        }
-        lines
-    }
-
-    /// The rest, where the stream ended within a line.
-    pub fn rest(&mut self) -> Option<String> {
-        (!self.0.is_empty()).then(|| text(&std::mem::take(&mut self.0)))
-    }
-}
-
 /// `source` without the user and password a URL can carry, as `https://user:token@host/…` does.
 pub fn without_userinfo(source: &str) -> String {
     let Some((scheme, rest)) = source.split_once("://") else {
@@ -510,10 +481,6 @@ pub fn without_userinfo(source: &str) -> String {
         Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
         None => source.to_string(),
     }
-}
-
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes.strip_suffix(b"\r").unwrap_or(bytes)).into_owned()
 }
 
 #[cfg(test)]
@@ -619,17 +586,5 @@ mod tests {
             without_userinfo("https://github.com/a/b@c.git"),
             "https://github.com/a/b@c.git"
         );
-    }
-
-    #[test]
-    fn a_stream_is_cut_into_lines_without_their_ends() {
-        let mut lines = Lines::default();
-        assert_eq!(lines.push(b"one\r\ntw"), ["one"]);
-        assert_eq!(lines.push(b"o\nthree"), ["two"]);
-        assert_eq!(lines.rest().as_deref(), Some("three"));
-        assert_eq!(lines.rest(), None);
-        let long = vec![b'x'; MAX_LINE + 1];
-        assert_eq!(lines.push(&long).len(), 1);
-        assert_eq!(lines.rest().map(|r| r.len()), Some(1));
     }
 }

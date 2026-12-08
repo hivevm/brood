@@ -439,18 +439,14 @@ pub async fn open_when_ready(
     let Ok(mut process) = connection.watch_process(id).await else {
         return;
     };
-    // Each stream is cut into lines of its own.
-    let (mut out, mut err) = (
-        crate::telemetry::Lines::default(),
-        crate::telemetry::Lines::default(),
-    );
+    let mut lines = crate::lines::Lines::default();
     while let Ok(Some(event)) = process.next().await {
-        let (lines, data) = match event {
-            ProcessEvent::Stdout(data) => (&mut out, data),
-            ProcessEvent::Stderr(data) => (&mut err, data),
+        let (data, error) = match event {
+            ProcessEvent::Stdout(data) => (data, false),
+            ProcessEvent::Stderr(data) => (data, true),
             _ => return,
         };
-        if let Some(url) = lines.push(&data).iter().find_map(|l| ready.url(l)) {
+        if let Some(url) = lines.push(&data, error).iter().find_map(|l| ready.url(l)) {
             let _ = opener(&url);
             return;
         }
@@ -600,10 +596,7 @@ async fn start_background(
         .close_stdin()
         .await
         .map_err(|e| e.to_string())?;
-    let (mut out, mut err) = (
-        crate::telemetry::Lines::default(),
-        crate::telemetry::Lines::default(),
-    );
+    let mut lines = crate::lines::Lines::default();
     let deadline = tokio::time::Instant::now() + READY_WITHIN;
     loop {
         let event = match tokio::time::timeout_at(deadline, process.next()).await {
@@ -633,11 +626,13 @@ async fn start_background(
             }
         };
         report.output(&data, error);
-        let lines = if error { &mut err } else { &mut out };
-        let ready = lines.push(&data).iter().any(|line| match &run.ready_at {
-            Some(regex) => regex.is_match(&plain(line)),
-            None => true,
-        });
+        let ready = lines
+            .push(&data, error)
+            .iter()
+            .any(|line| match &run.ready_at {
+                Some(regex) => regex.is_match(&plain(line)),
+                None => true,
+            });
         if ready {
             process.detach().await;
             return Ok(id);
@@ -827,12 +822,12 @@ async fn build(
         .close_stdin()
         .await
         .map_err(|e| e.to_string())?;
-    let mut lines = crate::telemetry::Lines::default();
+    let mut lines = crate::lines::Lines::default();
     let mut executables: Vec<String> = Vec::new();
     let status = loop {
         match process.next().await.map_err(|e| e.to_string())? {
             Some(ProcessEvent::Stdout(data)) => {
-                for line in lines.push(&data) {
+                for line in lines.push(&data, false) {
                     if let Some(found) = artifact(&line, name, kind)
                         && !executables.contains(&found)
                     {
