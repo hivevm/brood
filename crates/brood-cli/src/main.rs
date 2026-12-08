@@ -118,7 +118,8 @@ enum Command {
     },
     /// Show the forwards of a Workspace as brood daemon holds them, starting the daemon where none
     /// runs, until stopped or until the Workspace stops: its forwardPorts and the ports its
-    /// processes open, on 127.0.0.1 of this host. It holds none itself.
+    /// processes open, on 127.0.0.1 of this host. It holds no forward itself; with --host-port,
+    /// it holds those host ports while it runs.
     Forward {
         /// A Workspace's name, else a running container's name or id; the current Workspace's where
         /// none is given.
@@ -605,7 +606,8 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
 }
 
 /// Shows the forwards the daemon holds of a Workspace, starting the daemon where none runs. It
-/// holds none itself (API-forwards-held-by-daemon §9, §10, §11).
+/// holds no forward itself (API-forwards-held-by-daemon §9, §10, §11); with `host_ports`, it holds
+/// those host ports while it runs (SEC-host-ports-reachable-from-workspace §3).
 async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
