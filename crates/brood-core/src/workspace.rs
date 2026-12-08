@@ -1044,7 +1044,8 @@ pub fn commands(
 
 /// Adds the Features' `mounts` to the Definition's. A mount of the Definition wins over a
 /// Feature's at the same target; returns a line naming each Feature's mount it took the place
-/// of.
+/// of. Targets compare as written, without a trailing slash: unlike the targets of the logins
+/// (`claude::normal`), a `.` or a doubled slash makes another target here.
 pub fn merge_mounts(mounts: &mut Vec<crate::Mount>, features: Vec<crate::Mount>) -> Vec<String> {
     let target = |m: &crate::Mount| m.target.trim_end_matches('/').to_string();
     let mut not_applied = Vec::new();

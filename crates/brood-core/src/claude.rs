@@ -75,6 +75,10 @@ pub struct Shared {
 
 /// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
 /// and the rest as written: a folder that does not exist yet still compares by where it would lie.
+/// Paths compare with `..` removed (SEC-logins-shared-with-local-sources §4): a `..` with no name
+/// before it is dropped, where `brood_devcontainer::normal` keeps it, since that one cleans paths
+/// that may be relative and must not climb out unseen. For an absolute path the two agree once
+/// links are resolved, as `/..` is `/`; only a relative path, a bind source of `share`, differs.
 pub(crate) fn resolved(path: &Path) -> PathBuf {
     let mut lexical = PathBuf::new();
     for component in path.components() {
@@ -102,7 +106,9 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
     }
 }
 
-/// A container path without `.` and a trailing slash, to compare targets.
+/// A container path without `.`, a doubled slash, and a trailing slash, to compare targets
+/// (SEC-logins-shared-with-local-sources §3). `workspace::merge_mounts` compares a Feature's target
+/// by its trailing slash alone, so `/a/./b` and `/a//b` are one target here and two there.
 fn normal(target: &str) -> PathBuf {
     Path::new(target)
         .components()
@@ -259,24 +265,19 @@ pub fn withhold(
     };
     let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
     for mount in own {
-        let Some(source) = mount.source.as_deref() else {
+        // A mount from the host is a bind, or a volume whose source is an absolute path, by the
+        // one rule of `host_path` (§4).
+        let Some(source) = crate::host_path(mount) else {
             continue;
         };
-        let absolute = Path::new(source).is_absolute();
-        // A volume's name holds no `/`; an absolute source names a host path.
-        let from_host =
-            mount.kind == MountKind::Bind || (mount.kind == MountKind::Volume && absolute);
-        if !from_host {
-            continue;
-        }
-        if !absolute {
+        if !source.is_absolute() {
             return Err(refuse(
                 mount,
                 "names no absolute host path, so brood cannot tell whether it reaches a login"
                     .into(),
             ));
         }
-        let source = resolved(Path::new(source));
+        let source = resolved(source);
         for login in Login::ALL {
             let folders = candidate_folders(login, env);
             if folders.is_empty() {

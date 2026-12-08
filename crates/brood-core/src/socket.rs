@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use brood_devcontainer::{Definition, MountKind};
+use brood_devcontainer::Definition;
 
 use crate::CoreError;
 use crate::claude::resolved;
@@ -60,15 +60,15 @@ pub fn refuse_engine_socket(
 fn refuse_among(definition: &Definition, sockets: &[PathBuf]) -> Result<(), CoreError> {
     let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
     for mount in own {
-        let Some(source) = mount.source.as_deref() else {
+        // A mount from the host, by the one rule of `host_path`; a source that is no absolute
+        // path reaches no socket the engine would mount (SEC-logins-shared-with-local-sources §6).
+        let Some(source) = crate::host_path(mount) else {
             continue;
         };
-        let from_host = mount.kind == MountKind::Bind
-            || (mount.kind == MountKind::Volume && Path::new(source).is_absolute());
-        if !from_host || !Path::new(source).is_absolute() {
+        if !source.is_absolute() {
             continue;
         }
-        let source = resolved(Path::new(source));
+        let source = resolved(source);
         if let Some(socket) = sockets.iter().find(|s| s.starts_with(&source)) {
             return Err(CoreError::Workspace(format!(
                 "{}: the mount {} → {} reaches the container engine's socket ({}), which no \
