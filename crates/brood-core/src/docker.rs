@@ -47,11 +47,11 @@ impl Backend for DockerBackend {
             .all(true)
             .filters(&filters)
             .build();
-        let containers = self
-            .docker
-            .list_containers(Some(options))
-            .await
-            .map_err(engine)?;
+        let containers = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker.list_containers(Some(options.clone()))
+        })
+        .await
+        .map_err(engine)?;
         Ok(containers
             .into_iter()
             .map(|c| ContainerSummary {
@@ -68,7 +68,7 @@ impl Backend for DockerBackend {
         }
         let (name, tag) = pull_reference(image);
         // A pull whose stream the engine breaks off is tried again, as CI met it once.
-        with_retries(PULL_ATTEMPTS, PULL_PAUSE, || async {
+        with_retries(PULL_ATTEMPTS, PULL_PAUSE, transient, || async {
             let mut options = CreateImageOptionsBuilder::new().from_image(name);
             if let Some(tag) = tag {
                 options = options.tag(tag);
@@ -229,11 +229,11 @@ impl Backend for DockerBackend {
     }
 
     async fn inspect(&self, container: &str) -> Result<ContainerInfo, CoreError> {
-        let inspect = self
-            .docker
-            .inspect_container(container, None)
-            .await
-            .map_err(engine)?;
+        let inspect = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker.inspect_container(container, None)
+        })
+        .await
+        .map_err(engine)?;
         let id = inspect.id.unwrap_or_else(|| container.to_string());
         let host_network = inspect
             .host_config
@@ -868,22 +868,37 @@ fn transient(error: &bollard::errors::Error) -> bool {
     )
 }
 
-/// Runs `attempt` up to `attempts` times while it fails with a transient error, pausing `pause`
-/// before the second try and twice as long before each further one.
-async fn with_retries<F, Fut>(
+const LIST_ATTEMPTS: u32 = 5;
+const LIST_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Whether `error` is the answer Podman 4 gives, to a list or an inspect, while a container has
+/// stopped and is not yet cleaned up: its state `stopped` is none the Docker API knows, and it
+/// turns `exited` soon. Later Podman answers `exited` itself.
+fn passing_state(error: &bollard::errors::Error) -> bool {
+    matches!(
+        error,
+        bollard::errors::Error::JsonDataError { message, .. }
+            if message.contains("unknown variant `stopped`")
+    )
+}
+
+/// Runs `attempt` up to `attempts` times while it fails with an error `retry` accepts, pausing
+/// `pause` before the second try and twice as long before each further one.
+async fn with_retries<T, F, Fut>(
     attempts: u32,
     pause: std::time::Duration,
+    retry: fn(&bollard::errors::Error) -> bool,
     mut attempt: F,
-) -> Result<(), bollard::errors::Error>
+) -> Result<T, bollard::errors::Error>
 where
     F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = Result<(), bollard::errors::Error>>,
+    Fut: std::future::Future<Output = Result<T, bollard::errors::Error>>,
 {
     let mut wait = pause;
     let mut tried = 1;
     loop {
         match attempt().await {
-            Err(e) if tried < attempts && transient(&e) => {
+            Err(e) if tried < attempts && retry(&e) => {
                 tokio::time::sleep(wait).await;
                 wait *= 2;
                 tried += 1;
@@ -896,8 +911,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        Mount, MountKind, engine_mount, forward_ports, is_link, metadata, ports_attributes,
-        pull_reference, remote_settings, selinux_of, transient, with_retries,
+        Mount, MountKind, engine_mount, forward_ports, is_link, metadata, passing_state,
+        ports_attributes, pull_reference, remote_settings, selinux_of, transient, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
@@ -963,7 +978,7 @@ mod tests {
     #[tokio::test]
     async fn a_pull_whose_stream_breaks_off_is_tried_again_until_it_succeeds() {
         let tries = AtomicU32::new(0);
-        let done = with_retries(3, Duration::ZERO, || async {
+        let done = with_retries(3, Duration::ZERO, transient, || async {
             match tries.fetch_add(1, Ordering::SeqCst) {
                 0 => Err(broken_stream()),
                 _ => Ok(()),
@@ -977,7 +992,7 @@ mod tests {
     #[tokio::test]
     async fn the_tries_are_bounded_and_an_answer_of_the_engine_is_not_tried_again() {
         let tries = AtomicU32::new(0);
-        let broken = with_retries(3, Duration::ZERO, || async {
+        let broken: Result<(), _> = with_retries(3, Duration::ZERO, transient, || async {
             tries.fetch_add(1, Ordering::SeqCst);
             Err(broken_stream())
         })
@@ -986,13 +1001,55 @@ mod tests {
         assert_eq!(tries.load(Ordering::SeqCst), 3);
 
         let tries = AtomicU32::new(0);
-        let unknown = with_retries(3, Duration::ZERO, || async {
+        let unknown: Result<(), _> = with_retries(3, Duration::ZERO, transient, || async {
             tries.fetch_add(1, Ordering::SeqCst);
             Err(unknown_image())
         })
         .await;
         assert!(unknown.is_err());
         assert_eq!(tries.load(Ordering::SeqCst), 1);
+    }
+
+    /// The error bollard makes of an answer it cannot read, as its `decode_response` does.
+    fn undecodable(e: serde_json::Error) -> Error {
+        Error::JsonDataError {
+            message: e.to_string(),
+            column: e.column(),
+        }
+    }
+
+    /// The error CI met on rootful Podman, listing while a container had just stopped.
+    fn stopped_state() -> Error {
+        let answer = r#"[{"Id":"a","State":"stopped"}]"#;
+        undecodable(
+            serde_json::from_str::<Vec<bollard::models::ContainerSummary>>(answer).unwrap_err(),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_list_meeting_podmans_state_stopped_is_tried_again_and_another_answer_is_not() {
+        assert!(passing_state(&stopped_state()));
+        let inspected = r#"{"Id":"a","State":{"Status":"stopped"}}"#;
+        assert!(passing_state(&undecodable(
+            serde_json::from_str::<bollard::models::ContainerInspectResponse>(inspected)
+                .unwrap_err()
+        )));
+        assert!(!passing_state(&broken_stream()));
+        assert!(!passing_state(&Error::JsonDataError {
+            message: "unknown variant `frozen`".into(),
+            column: 1,
+        }));
+
+        let tries = AtomicU32::new(0);
+        let listed = with_retries(5, Duration::ZERO, passing_state, || async {
+            match tries.fetch_add(1, Ordering::SeqCst) {
+                0 | 1 => Err(stopped_state()),
+                _ => Ok(vec!["exited"]),
+            }
+        })
+        .await;
+        assert_eq!(listed.unwrap(), vec!["exited"]);
+        assert_eq!(tries.load(Ordering::SeqCst), 3);
     }
 
     #[test]
