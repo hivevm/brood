@@ -653,7 +653,7 @@ Other troubles:
 
    Where the old server speaks another protocol, `brood` names both versions and refuses until
    `brood restart-server`. Where it speaks the same protocol, `brood` does not refuse, but the old
-   server lacks what the new version added. From 0.2.0 to 0.4.0 the protocol stayed. The server
+   server lacks what the new version added. From 0.2.0 to 0.4.1 the protocol stayed. The server
    of 0.2.0 lacks the calls by which a Workspace reaches the
    [ports of the host](#ports-of-the-host). Its Workspace reaches none of them until
    `brood restart-server`, and each shows the error that the server predates the call `Listen`.
