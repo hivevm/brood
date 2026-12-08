@@ -263,6 +263,7 @@ main {
 #title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 #menu {
+  inset: auto;
   margin: 0;
   padding: 0.3rem;
   min-width: 10rem;

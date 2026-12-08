@@ -62,7 +62,7 @@ function render() {
 
 // The details column of the Workspace selected, as the events stream last told it.
 function renderDetails() {
-  const shown = Boolean(selected) && detailsWanted && $("new-workspace").hidden;
+  const shown = Boolean(selected) && detailsWanted && !$("workspace").hidden;
   $("details").hidden = !shown;
   $("toggle-details").setAttribute("aria-pressed", String(shown));
   if (!selected) return;
@@ -100,7 +100,7 @@ $("toggle-details").addEventListener("click", () => {
 });
 
 // The menu of the Workspace selected, placed below its button.
-$("menu").addEventListener("toggle", (event) => {
+$("menu").addEventListener("beforetoggle", (event) => {
   if (event.newState !== "open") return;
   const at = $("menu-button").getBoundingClientRect();
   Object.assign($("menu").style, { position: "fixed", inset: "auto", left: `${at.left}px`, top: `${at.bottom + 4}px` });
@@ -112,6 +112,8 @@ function showMiddle(which) {
   $("new-workspace").hidden = which !== "new";
   $("workspace").hidden = which !== "workspace";
   $("new").setAttribute("aria-current", String(which === "new"));
+  // A start opens its Workspace only while the user still looks at it.
+  if (which !== "new") startedName = null;
 }
 
 $("new").addEventListener("click", () => {
@@ -206,7 +208,7 @@ $("start").addEventListener("submit", (event) => {
       $("source").value = "";
       $("into").value = "";
       const running = workspaces.find((w) => w.name === message.done.name && w.state === "running");
-      if (running) select(running); else startedName = message.done.name;
+      if (running) { if (!$("new-workspace").hidden) select(running); } else startedName = message.done.name;
     } else if (message.error) {
       ended = true;
       phases.append(element("li", { className: "error", textContent: message.error }));
@@ -241,7 +243,9 @@ function select(workspace) {
     $("entries").replaceChildren();
     $("crumbs").replaceChildren();
     $("session-list").replaceChildren();
+    $("sessions").tBodies[0].replaceChildren();
     $("no-sessions").textContent = "";
+    sessionsShown = "";
     showUsageDetail(null);
   }
   selected = workspace;
@@ -420,6 +424,9 @@ function ago(seconds) {
   return `${Math.floor(seconds / 86400)}d`;
 }
 
+// What the column's list of Sessions shows, to build it again only when it changes.
+let sessionsShown = "";
+
 function sessionState(s) {
   return s.exit ? `exited ${s.exit.signal ? 128 + s.exit.signal : s.exit.code}` : "running";
 }
@@ -442,17 +449,23 @@ async function loadSessions() {
   if (!still(workspace)) return;
   $("sessions-status").textContent = listed.length ? "" : "No Session runs.";
   $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
-  $("session-list").replaceChildren(...listed.map((s) => {
-    const open = element("button", { type: "button", title: `Open Session ${s.id}` },
-      element("span", { className: `state ${s.exit ? "exited" : "running"}` }),
-      element("span", { className: "what", textContent: s.command.length ? s.command.join(" ") : "(login shell)" }),
-      element("span", { className: "muted", textContent: `#${s.id} ${s.kind}` }));
-    open.addEventListener("click", () => {
-      if (s.kind !== "terminal") document.querySelector('[role="tab"][data-tab="sessions"]').click();
-      openSession(s, false);
-    });
-    return element("li", { title: sessionState(s) }, open);
-  }));
+  // The column's list is built again only when it changed, so that a focus or a click stays.
+  const shown = JSON.stringify(listed.map((s) => [s.id, s.kind, s.exit, s.attached, s.command]));
+  if (shown !== sessionsShown) {
+    sessionsShown = shown;
+    $("session-list").replaceChildren(...listed.map((s) => {
+      const open = element("button", { type: "button", title: `${s.attached && !s.exit ? "Watch" : "Open"} Session ${s.id}` },
+        element("span", { className: `state ${s.exit ? "exited" : "running"}` }),
+        element("span", { className: "what", textContent: s.command.length ? s.command.join(" ") : "(login shell)" }),
+        element("span", { className: "muted", textContent: `#${s.id} ${s.kind}` }));
+      open.addEventListener("click", () => {
+        if (s.kind !== "terminal") document.querySelector('[role="tab"][data-tab="sessions"]').click();
+        // A Session another client holds is watched, so that one click takes nothing over.
+        openSession(s, s.attached && !s.exit);
+      });
+      return element("li", { title: sessionState(s) }, open);
+    }));
+  }
   const now = Math.floor(Date.now() / 1000);
   const rows = listed.map((s) => {
     const state = sessionState(s);
@@ -491,7 +504,7 @@ async function endSession(workspace, info) {
   setTimeout(loadSessions, 500);
 }
 setInterval(() => {
-  if (selected && (current() === "sessions" || detailsWanted) && !document.hidden) loadSessions();
+  if (selected && (current() === "sessions" || !$("details").hidden) && !document.hidden) loadSessions();
 }, 3000);
 
 // The address of a forward on the host, as the browser there opens it.
@@ -674,6 +687,7 @@ function showUsageDetail(u) {
   const bar = (id, fraction) => {
     $(id).style.width = `${Math.min(100, Math.max(0, (fraction ?? 0) * 100)).toFixed(1)}%`;
   };
+  if (!u) $("usage").classList.remove("stale");
   if (!u || u.error) {
     $("cpu-text").textContent = u?.error ?? "";
     $("memory-text").textContent = "";
@@ -750,6 +764,7 @@ async function pollUsage() {
         if (one) showUsageDetail(one);
       }
     } else {
+      $("usage").classList.remove("stale");
       showUsageDetail(null);
     }
     const own = await answer("/api/v1/usage/brood");
