@@ -12,7 +12,7 @@ current for the commands that follow (G-5). The UI shows every Workspace (G-10).
 needs to know which containers are Workspaces, and which one the user chose.
 
 Brood creates each Workspace's container itself
-([API-devcontainer-json-subset-with-features §1](API-devcontainer-json-subset-with-features.md)),
+([API-subset-grown-by-accepted-adrs §1](API-subset-grown-by-accepted-adrs.md)),
 so it sets the container's labels. The engine keeps a container's labels as long as the container
 exists, and reports its state. Other ADRs put further labels of their own on a Workspace's
 container or image. This ADR decides only the labels that make a container a Workspace.
@@ -30,7 +30,7 @@ name in one file per user.
    each folder has one spelling.
 2. **Listing.** `brood ls` must list the containers that carry the label `brood.workspace`, with
    the name, the source, and the state the engine reports. It must list them through the
-   Backend ([ARC-backends-start-containers](ARC-backends-start-containers.md)).
+   Backend ([ARC-backends-open-to-new-operations](ARC-backends-open-to-new-operations.md)).
 3. **No record of its own.** Brood must not keep a list of Workspaces outside the engine.
 4. **Again.** `brood up` on a source whose Workspace exists must not create a second container.
    It must start that container where it is stopped.

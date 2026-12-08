@@ -47,8 +47,9 @@ Brood reads `devcontainer.json` itself and starts the container through the Dock
 Node.js and without another implementation of the Dev Container specification. It interprets a
 subset, accepts by name the few properties an ADR lists as not acted on, and refuses the rest by
 name; the subset grows with need. It places a small Brood Server into each Workspace and drives it
-over gRPC through an Exec Tunnel. Terminal, files, processes, agents, forwards, and the UI run over
-that tunnel, and each new capability grows on it as one tracer-bullet slice.
+over gRPC through an Exec Tunnel. Terminal, files, processes and their Sessions, agents, tasks and
+launch configurations, forwards in both directions, statistics, and the UI run over that tunnel,
+and each new capability grows on it as one tracer-bullet slice.
 
 ## Goals / Success Criteria
 
@@ -150,9 +151,9 @@ from the threats below.
 - **Q-1** — Isolation: a Workspace never reaches the host's container daemon. No container Brood
   starts mounts its socket or carries its address. No host port a Workspace reaches answers as the
   daemon's API over plain HTTP when Brood probes it before joining a connection. A daemon that
-  answers only over TLS is outside this goal. Measured by a test that inspects every container
-  Brood starts for a daemon socket among its mounts and a daemon address in its environment, and by
-  a test
+  answers only over TLS is outside this goal. Measured by a test
+  (`crates/brood-cli/tests/exec_tunnel.rs`) that inspects every container Brood starts for a
+  daemon socket among its mounts and a daemon address in its environment, and by a test
   (`crates/brood-client/tests/forward.rs`) that finds a host port refused where a fake daemon
   answers, at `Listen` and before a connection is joined.
 - **Q-2** — Responsiveness: `brood ping` against a running container prints its result in under

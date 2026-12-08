@@ -14,11 +14,11 @@ system packages of Tauri and of Android, or copy a binary from another image wit
 is unchanged (G-21). A property outside the subset Brood interprets is refused by name (G-11).
 
 Brood reaches the engine through its Backend, the Docker API
-([ARC-backends-start-containers](ARC-backends-start-containers.md)), with every engine of Q-4.
-It installs Features by running their `install.sh` in a container and committing it, under a tag
-that hashes what the image was built from
-([ARC-features-fetched-and-committed](ARC-features-fetched-and-committed.md)). Neither needs a
-CLI on the host.
+([ARC-backends-open-to-new-operations](ARC-backends-open-to-new-operations.md)), with every engine
+of Q-4. It installs Features by running their `install.sh` in a container and committing it, under a
+tag that hashes what the image was built from
+([ARC-features-fetched-and-committed](ARC-features-fetched-and-committed.md)). Neither needs a CLI
+on the host.
 
 The Docker API builds an image from a tar archive of the build context. It takes the Dockerfile's
 path in the archive, build arguments, and a target stage. Its classic builder runs on Docker and
@@ -41,7 +41,7 @@ We will build a Definition's Dockerfile through the engine's build API, with the
 under a tag hashed from its inputs.
 
 1. **Subset.** `build` joins the subset of
-   [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md).
+   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md).
    - Brood must interpret its keys `dockerfile`, `context`, `args`, and `target`.
    - Brood must refuse any other key of `build` by name, such as `cacheFrom` or `options`.
    - A Definition must name exactly one of `image` and `build`.
@@ -50,7 +50,7 @@ under a tag hashed from its inputs.
 2. **Paths.** `dockerfile` and `context` are relative to the folder of the `devcontainer.json`.
    Where `context` is left out, it is that folder. Brood must substitute variables in each string
    of `build`, as
-   [API-devcontainer-json-subset-with-features §4](API-devcontainer-json-subset-with-features.md)
+   [API-subset-grown-by-accepted-adrs §4](API-subset-grown-by-accepted-adrs.md)
    says.
 3. **Context.** Brood must send the context folder as a tar archive. It must leave out what a
    `.dockerignore` at the context's root excludes, by Docker's rules of that file. A Dockerfile

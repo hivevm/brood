@@ -141,14 +141,3 @@ is the table a session reads.
 The record of what was decided against or replaced: read one when a change touches what it
 governed, to learn why the current decision stands. A row moves here in the change that
 flips its status.
-
-| ADR | Title | Applies to | Status |
-|-----|-------|------------|--------|
-| [API-devcontainer-json-subset-with-features](API-devcontainer-json-subset-with-features.md) | Brood interprets devcontainer.json itself, its subset grown by Features from a registry, and refuses the rest | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace | ⚪ |
-| [API-forwards-held-by-daemon](API-forwards-held-by-daemon.md) | The brood daemon alone holds the forwards of every Workspace, the ports it names and the ports it opens | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood daemon`, `brood up`, `brood forward`, and `brood serve` | ⚪ |
-| [API-host-browser-opened-for-ports](API-host-browser-opened-for-ports.md) | Brood opens the host's browser where a port's attributes ask, reads appPort as a forwarded port, and links each forward in the web UI | `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-api/`, `crates/brood-client/src/forward.rs`, the web UI | ⚪ |
-| [API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md) | The Brood Server runs as long as its Workspace, a relay says whether it answers, and one byte on its socket stops it | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/` | ⚪ |
-| [API-vscode-tasks-and-launch-run](API-vscode-tasks-and-launch-run.md) | Brood runs a Workspace's VS Code tasks and launch configurations without a debugger, from a subset it reads | `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood task` and `brood launch`, the web UI | ⚪ |
-| [ARC-backends-start-containers](ARC-backends-start-containers.md) | Container platforms sit behind one Backend trait that also pulls, creates, and starts containers | `crates/brood-core/` | ⚪ |
-| [SEC-host-ports-reachable-from-workspace](SEC-host-ports-reachable-from-workspace.md) | A Workspace reaches a port of the host's loopback that its Definition or the user names, through its Exec Tunnel | `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-core/`, the commands `brood up` and `brood forward` | ⚪ |
-| [SEC-selinux-off-for-host-binds](SEC-selinux-off-for-host-binds.md) | A container that binds a host path runs without SELinux separation where the engine enforces SELinux | `crates/brood-core/`, `crates/brood-api/`, every command that creates a Workspace or clones a Git URL into a host folder | ⚪ |

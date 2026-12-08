@@ -4,13 +4,12 @@
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`
-- **Supersedes:** [ARC-backends-start-containers](ARC-backends-start-containers.md)
 
 ## Context
 
 Brood lists Workspaces, places the Brood Server, and opens an Exec Tunnel (G-1, G-5). It starts a
 Workspace itself from the Definition
-([API-devcontainer-json-subset-with-features §1](API-devcontainer-json-subset-with-features.md)),
+([API-subset-grown-by-accepted-adrs §1](API-subset-grown-by-accepted-adrs.md)),
 so `brood-core` pulls an image, creates the container, and starts it. The Brood Server needs the
 Definition's `remoteEnv`, so an exec carries an environment.
 
@@ -20,9 +19,8 @@ named pipe, or TCP, so it reaches Podman's and Kiri's compatible sockets too. Ku
 non-goal for now, but the vision keeps it open. `kube` is the Kubernetes client of the Rust
 ecosystem, and a pod's exec offers the same attached standard streams.
 
-The ADR this one supersedes listed seven operations as the ones Brood needs, and left stopping and
-removing a container out of scope. The trait has grown past that list, and `brood rm` removes a
-Workspace's container (G-14). Other decisions added the operations they need:
+The trait offers the operations of clause 1 at least, and `brood rm` removes a Workspace's
+container (G-14). Other decisions add the operations they need:
 
 - a build ([ARC-images-built-from-dockerfile §5](ARC-images-built-from-dockerfile.md));
 - a commit and an image's inspection
@@ -32,7 +30,7 @@ Workspace's container (G-14). Other decisions added the operations they need:
   ([ARC-host-ids-gated-per-engine §1](ARC-host-ids-gated-per-engine.md),
   [ARC-host-ids-gated-per-engine §2](ARC-host-ids-gated-per-engine.md));
 - whether the engine enforces SELinux
-  ([SEC-selinux-off-for-host-binds §1](SEC-selinux-off-for-host-binds.md));
+  ([SEC-selinux-off-for-host-paths §1](SEC-selinux-off-for-host-paths.md));
 - the engine's capacity
   ([API-run-args-and-host-requirements](API-run-args-and-host-requirements.md));
 - a container's usage ([API-workspace-usage §1](API-workspace-usage.md));
@@ -41,9 +39,7 @@ Workspace's container (G-14). Other decisions added the operations they need:
 - removing a container (G-14), and volumes, waits, and the stat of a file for the helper
   containers.
 
-None of them superseded the ADR that listed the operations, and none needed to change a decision
-of it. This ADR keeps its clauses, reads the list of clause 1 as the least a Backend offers, and
-takes the removal of a container into its scope.
+None of them changes a decision of this ADR.
 
 ## Decision
 
@@ -84,9 +80,10 @@ None.
 - **One operation that starts a Workspace from the Definition** — fewer calls in the trait, but
   each Backend would repeat the mapping from the Definition. A fake Backend could no longer show
   which container Brood asked for.
-- **A closed list of operations** — the ADR this one supersedes listed the operations Brood
-  needs. Every ADR that needed another one would have to supersede it, though none changes a
-  decision of it, and the list was out of date as soon as the first build came.
+- **A closed list of operations** — an earlier decision listed seven operations as the ones Brood
+  needs, and left stopping and removing a container out of scope. Every ADR that needed another one
+  would have to supersede it, though none changes a decision of it, and the list was out of date as
+  soon as the first build came.
 - **A trait without the start of a Workspace** — an earlier decision limited the trait to list,
   inspect, upload, and exec, since the `devcontainer` CLI was to start each Workspace. It did not
   stand once Brood read the Definition and started the container itself.

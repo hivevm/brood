@@ -4,7 +4,6 @@
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, every command that creates a Workspace or clones a Git URL into a host folder
-- **Supersedes:** [SEC-selinux-off-for-host-binds](SEC-selinux-off-for-host-binds.md)
 
 ## Context
 
@@ -27,14 +26,12 @@ Brood binds host paths into a Workspace's container in several places:
 The helper container that clones a Git URL into a host folder binds that folder, too
 ([ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md)). A Feature's bind of a host
 path is refused
-([API-devcontainer-json-subset-with-features §11](API-devcontainer-json-subset-with-features.md)).
+([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)).
 A volume carries the label the engine gives it, which a container reads. A volume whose source is
 an absolute path is no such volume: the engine mounts that host path, with its own label, as it
 mounts a bind.
 [SEC-logins-shared-with-local-sources §4](SEC-logins-shared-with-local-sources.md) already reads
-"a mount from the host" as a bind or a volume whose source is an absolute path. The ADR this one
-supersedes counted only binds of the Definition's `mounts`. The code has counted a volume named by
-an absolute path since the review of that ADR, which this ADR records.
+"a mount from the host" as a bind or a volume whose source is an absolute path; this ADR agrees.
 
 The engine offers two ways out:
 
@@ -100,7 +97,7 @@ reports SELinux, and name it in the start.
 - a switch in `customizations.brood` or on the command line to keep SELinux with host binds;
 - AppArmor, which confines by path and not by label;
 - the `securityOpt` a Feature asks for, which stays accepted and not applied
-  ([API-devcontainer-json-subset-with-features §11](API-devcontainer-json-subset-with-features.md));
+  ([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md));
 - macOS and Windows, whose engines run in a virtual machine of their own.
 
 ## Latitude
@@ -109,9 +106,10 @@ None.
 
 ## Alternatives considered
 
-- **Count binds alone** — the ADR this one supersedes counted the binds of the Definition's
-  `mounts`. A volume named by an absolute path mounts the same host folder, which a container
-  under SELinux cannot read either, so its Workspace failed as a bind's did before.
+- **Count binds alone** — an earlier decision counted the binds of the Definition's `mounts`; the
+  code counted a volume named by an absolute path since its review. A volume named by an absolute
+  path mounts the same host folder, which a container under SELinux cannot read either, so its
+  Workspace failed as a bind's did before.
 - **Relabel each bind with `:z` or `:Z`** — the relabel rewrites the labels of the host's files
   for good, the whole tree below the bind. `~/.claude` is shared with the host and with other
   containers. `:Z` would lock out the host's own tools and every other Workspace. `:z` would give

@@ -8,7 +8,7 @@
 ## Context
 
 A Workspace from a host folder binds that folder into the container
-([API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md)).
+([API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md)).
 Its files keep the host user's UID and GID there. An image's remote user has a UID of its own,
 such as 1000 for `vscode` in the images of the Dev Containers project. Where the two differ, the
 remote user writes nothing into the folder. Git refuses the repository as owned by another user,

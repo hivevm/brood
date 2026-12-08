@@ -8,7 +8,7 @@
 ## Context
 
 The Brood Server keeps running when its client goes
-([API-server-relay-and-stop-byte §1](API-server-relay-and-stop-byte.md)). That alone keeps
+([API-server-relay-and-listen-ports §1](API-server-relay-and-listen-ports.md)). That alone keeps
 nothing: a terminal or a process that belongs to the call that started it receives `SIGHUP` when
 the call drops. The specification asks more of a Session:
 

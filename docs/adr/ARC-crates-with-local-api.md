@@ -13,7 +13,7 @@ static binary (Q-5). A server that links the Docker client, or a client that lin
 PTY code, blurs that boundary and grows the binary.
 
 Brood reads the Definition itself
-([API-devcontainer-json-subset-with-features §1](API-devcontainer-json-subset-with-features.md)).
+([API-subset-grown-by-accepted-adrs §1](API-subset-grown-by-accepted-adrs.md)).
 That reading is parsing and resolution: comments in JSON, variables, defaults, and a refusal of
 unknown properties. None of it needs a container engine or an async runtime. Kept apart from the
 engine, it is tested by plain unit tests, and a Kubernetes Backend can reuse it later.

@@ -23,12 +23,12 @@ Two ways bring a binary into a Dev Container:
   is, and the version always matches the client.
 
 The Brood Server outlives its tunnel
-([API-server-relay-and-stop-byte](API-server-relay-and-stop-byte.md)), and a tunnel opens for each
-command and for each poll of the UI's list of Sessions. A check for the placed binary therefore
+([API-server-relay-and-listen-ports](API-server-relay-and-listen-ports.md)), and a tunnel opens for
+each command and for each poll of the UI's list of Sessions. A check for the placed binary therefore
 runs every few seconds. The engine's API tells the size of a path by a stat, but no digest. A
-comparison of digests would download the whole binary, several MB, on each tunnel. A
-binary whose path names the digest of the client's binary is that binary, so one stat answers
-what a download would. Q-2 bounds `brood ping`, the first upload included, at 2 seconds.
+comparison of digests would download the whole binary, several MB, on each tunnel. A binary whose
+path names the digest of the client's binary is that binary, so one stat answers what a download
+would. Q-2 bounds `brood ping`, the first upload included, at 2 seconds.
 
 ## Decision
 

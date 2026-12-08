@@ -23,7 +23,7 @@ a moment ago from a repository the user may not have read. The specification for
 
 Brood starts every process in a Workspace through the Brood Server, which runs as the
 Workspace's user with its `remoteEnv`
-([API-server-relay-and-stop-byte §1](API-server-relay-and-stop-byte.md)). A command that fails
+([API-server-relay-and-listen-ports §1](API-server-relay-and-listen-ports.md)). A command that fails
 leaves a Workspace without what it should have set up. VS Code shows the failure and keeps the
 container.
 
@@ -34,7 +34,7 @@ local folder or on request.
 
 1. **Subset.** `initializeCommand`, `onCreateCommand`, `postCreateCommand`, and
    `postStartCommand` are in the subset of
-   [API-devcontainer-json-subset-with-features §3](API-devcontainer-json-subset-with-features.md).
+   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md).
    `updateContentCommand`, `postAttachCommand`, and `waitFor` stay refused.
 2. **Forms.** A string runs through `/bin/sh -c`, and an array runs as written without a shell.
    An object runs its entries in parallel, each a string or an array. Each command in the

@@ -4,7 +4,6 @@
 - **Date:** 2026-12-08
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-core/`, the commands `brood up` and `brood forward`
-- **Supersedes:** [SEC-host-ports-reachable-from-workspace](SEC-host-ports-reachable-from-workspace.md)
 
 ## Context
 
@@ -12,7 +11,6 @@ A test in a Workspace may drive a program on the host, such as a Chrome measured
 DevTools port on the host's `127.0.0.1`. The container does not reach that address. G-25 asks that
 a process in the Workspace reach a port of the host's loopback, which a local folder's Definition
 or the user names, at the same port of the container's loopback, through the Exec Tunnel.
-[SEC-host-ports-reachable-from-workspace](SEC-host-ports-reachable-from-workspace.md) decided how.
 
 Q-1 asks that a Workspace never reach the host's container engine. A mounted socket is one way.
 A host port is another: Docker listens on TCP where its user asks, conventionally on port 2375
@@ -22,7 +20,7 @@ the host. `hostPorts` or `--host-port` can name that port, and nothing refused i
 of a local folder is trusted to name ports, but a mistake or a copied Definition can name the
 engine's, and a Git URL's names it once the user allowed its host ports. The engine can also
 start on a named port after the Workspace reaches it. The maintainer chose on 2026-12-08 to refuse
-such a port in a clause of its own, and to keep the clauses of the old ADR at their numbers.
+such a port (clause 6).
 
 Forces:
 
@@ -106,6 +104,9 @@ None.
 
 ## Alternatives considered
 
+- **Named host ports without a check for the engine** — an earlier decision reached every port a
+  Definition or the user named. It did not stand: a mistake or a copied Definition could name the
+  engine's port, against Q-1.
 - **`socat` on the host, bound to the Docker bridge** — every container reaches it there, and
   rootless Podman has no bridge.
 - **The host's network for the Workspace** — every port of the host, and none of the
@@ -128,7 +129,7 @@ None.
 ## Sources / Prior art
 
 - OpenSSH, remote forwarding (`ssh -R`), which serves the same purpose over SSH. Carried over from
-  SEC-host-ports-reachable-from-workspace and not opened again.
+  an earlier decision and not opened again.
 - Chrome DevTools Protocol, `--remote-debugging-port` and its check of `Host` —
   <https://chromedevtools.github.io/devtools-protocol/>. Carried over and not opened again.
 - Moby, the handler of `/_ping`, which answers `OK` without setting a status, so Go sends `200` —

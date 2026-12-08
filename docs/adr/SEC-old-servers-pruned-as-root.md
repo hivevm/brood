@@ -16,8 +16,8 @@ server. The ADR that places the server leaves that removal out of scope; no ADR 
 
 The engine's archive API uploads the binary as root, so the folders belong to root. The Brood
 Server runs as the remote user
-([API-server-relay-and-stop-byte §1](API-server-relay-and-stop-byte.md)) and cannot remove them.
-The container may have no shell and no `rm`: the Brood Server runs in a `scratch`-based image
+([API-server-relay-and-listen-ports §1](API-server-relay-and-listen-ports.md)) and cannot remove
+them. The container may have no shell and no `rm`: the Brood Server runs in a `scratch`-based image
 (Q-5).
 
 Two clients on one host, such as the CLI and the web UI, may place a build one after the other.

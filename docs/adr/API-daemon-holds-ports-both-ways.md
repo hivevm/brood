@@ -4,7 +4,6 @@
 - **Date:** 2026-12-08
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood daemon`, `brood up`, `brood forward`, and `brood serve`, the web UI
-- **Supersedes:** [API-forwards-held-by-daemon](API-forwards-held-by-daemon.md), [API-host-browser-opened-for-ports](API-host-browser-opened-for-ports.md)
 
 ## Context
 
@@ -25,19 +24,6 @@ The other direction exists too. A process in the Workspace reaches a port of the
 that its Definition or the user names (G-25). The Brood Server listens on the container's
 loopback for it, by the call `Listen`
 ([SEC-host-ports-refuse-the-engine §1](SEC-host-ports-refuse-the-engine.md)).
-
-This ADR restates two accepted ADRs in one, in today's words.
-[API-forwards-held-by-daemon](API-forwards-held-by-daemon.md) decided the forwards and their
-holder. [API-host-browser-opened-for-ports](API-host-browser-opened-for-ports.md) decided the
-browser, `appPort`, and the links of the web UI. The system moved past three of the older
-clauses, and the design revision of 2026-12-08 found them:
-
-- Clause 4 of API-forwards-held-by-daemon said the Brood Server listens on no port. It listens on
-  the container's loopback for each `Listen`.
-- Its clause 9 said the daemon alone holds forwards, and its clause 11 that `brood forward`
-  holds none. The daemon holds the host ports a Definition names, and `brood forward
-  --host-port` holds host ports while it runs.
-- Its *Out of scope* excluded holding anything but forwards. The daemon holds host ports.
 
 Forces:
 
@@ -182,9 +168,18 @@ None.
 
 ## Alternatives considered
 
-- **Keep the two ADRs and supersede only the clauses the system moved past** — three clauses of
-  one ADR and the whole of the other govern one topic. A reader would assemble the holder of a
-  port from three files.
+- **Two decisions, one for the forwards and their holder, one for the browser and `appPort`** —
+  a reader would assemble the holder of a port from several files. Three clauses of the forwards'
+  decision no longer held, as the next three entries say.
+- **The Brood Server listens on no port** — an earlier decision kept the server off every port.
+  It did not stand: a Workspace reaches a host port through a listener on the container's
+  loopback, opened for each `Listen`
+  ([SEC-host-ports-refuse-the-engine §1](SEC-host-ports-refuse-the-engine.md)).
+- **The daemon the only holder, `brood forward` holding none** — an earlier decision gave the
+  daemon every port. It did not stand: a host port the user names with `brood forward
+  --host-port` lives for one run, and the daemon holds only the host ports a Definition names.
+- **The daemon holds forwards alone, and no host port** — the same decision left host ports out
+  of scope. It did not stand once a Workspace reached the host's loopback (G-25).
 - **`brood forward --host-port` hands its ports to the daemon** — the daemon would hold a port
   past the command that named it. The user names such a port for one run, and the daemon has no
   record of it but the label, which `brood up` writes.
@@ -246,7 +241,7 @@ None.
 - The XDG Base Directory Specification, `XDG_RUNTIME_DIR` —
   <https://specifications.freedesktop.org/basedir-spec/latest/>.
 - The `BROWSER` variable, as `xdg-utils` and Python's `webbrowser` read it. This source was
-  carried over from API-host-browser-opened-for-ports and not opened again.
+  carried over from an earlier decision and not opened again.
 
 ## Consequences
 
