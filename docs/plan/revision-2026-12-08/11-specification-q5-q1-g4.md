@@ -1,44 +1,42 @@
-# Ticket: Draft the change of Q-5, Q-1, and G-4 with the human
+# Ticket: Accept or reject the change of Q-5, Q-1, and G-4
 
 ## What to build
 
-Three criteria no longer say what the system does:
+Three criteria of the specification did not say what the system does. The branch of the design
+revision of 2026-12-08 restates them in `docs(spec):` commits of their own:
 
-- **Q-5** says the Brood Server has no network port and listens only on its Unix socket. Since
-  SEC-host-ports-reachable-from-workspace it listens on the container's loopback for each
-  `Listen`. Its test (`crates/brood-cli/tests/exec_tunnel.rs`) passes because no `Listen` runs.
-  Draft: "the Brood Server … listens on one Unix socket in a directory only its user enters, and
-  on a port of the container's loopback only while a client's `Listen` names it; measured by a
-  test that, without `Listen`, finds no other listener." It moves API-forwards-held-by-daemon §4
-  (ticket 08) and the convention on the server's drivers.
-- **Q-1** says a Workspace never reaches the host's container daemon, measured by the absence of
-  the socket. `hostPorts` or `--host-port` can name an engine that listens on TCP on the host's
-  loopback, such as 2375, and nothing refuses it. Draft: "… no container Brood starts mounts its
-  socket or carries its address, and no host port it reaches is one the engine listens on." It
-  needs a refusal SEC-host-ports-reachable-from-workspace does not decide today: a superseding
-  ADR.
-- **G-4** says a Git URL is cloned into `dc-projects`; `--into` clones into a host folder the user
-  names (`crates/brood-cli/tests/git_sources.rs`). Draft: "… into a subfolder of the volume
-  `dc-projects`, or of a host folder the user names, …".
+- **Q-5**: the Brood Server listens on one Unix socket in a directory only its user enters, and
+  on a port of the container's loopback only while a client's `Listen` names it. Its test runs
+  without `Listen`. The threat on the Brood Server's ports names the same ports.
+- **Q-1**: no container mounts the daemon's socket or carries its address. No host port a
+  Workspace reaches answers as the daemon's API over plain HTTP when Brood joins a connection to
+  it. A daemon that answers only over TLS is outside the goal. Its measure names the test in
+  `crates/brood-client/tests/forward.rs`.
+- **G-4**: a Git URL is cloned into the volume `dc-projects`, or into a host folder the user
+  names.
 
-The specification is the human's (NUC-documents-are-fixed §2). The session drafts the text and
-the ADRs it moves; the human lands it.
+The specification is the human's (NUC-documents-are-fixed §2). What is left is the maintainer's
+decision on each commit.
 
 ## Acceptance criteria
 
-- [ ] Given the drafts, when the human decides each, then the accepted ones stand in
-  `docs/SPECIFICATION.md`, and `scripts/check-all.sh` passes.
-- [ ] Given an accepted Q-1, then an ADR decides the refusal and a test of it cites Q-1.
+- [ ] Given each `docs(spec):` commit of the branch, when the maintainer decides it, then an
+  accepted one stands in `docs/SPECIFICATION.md`, and a rejected one is reverted.
+- [ ] Given an accepted Q-5 or Q-1, then the ADR that decides it is accepted with it
+  (docs/plan/revision-2026-12-08/08-ports-between-host-and-workspace-adr.md), and its markers
+  move by its map.
+- [ ] Given the decisions, then `scripts/check-all.sh` passes.
 
 ## Read first
 
-- Touches: `docs/SPECIFICATION.md`, `docs/adr/`
-- Q-1, Q-5, G-4; SEC-host-ports-reachable-from-workspace, API-forwards-held-by-daemon.
+- Touches: `docs/SPECIFICATION.md`
+- Q-1, Q-5, G-4, and the threats of the specification; SEC-host-ports-refuse-the-engine,
+  API-server-relay-and-listen-ports.
 
 ## Blocked by
 
-- docs/plan/revision-2026-12-08/08-ports-between-host-and-workspace-adr.md, for Q-5
+- None (can start immediately)
 
 ## Mode
 
-with the human: the specification is the human's, and the Q-1 refusal is a security decision.
+with the human: the specification is the human's, and Q-1 is a security goal.

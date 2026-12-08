@@ -1,36 +1,53 @@
-# Ticket: Propose one ADR for the ports between host and Workspace
+# Ticket: Accept or reject the proposed ADRs of the ports between host and Workspace
 
 ## What to build
 
-Three accepted ADRs decide the ports between host and Workspace, and the system contradicts the
-oldest:
+The design revision of 2026-12-08 found accepted ADRs that the system contradicts. Four ADRs that
+replace them stand proposed, and each binds the work that implements it:
 
-- API-forwards-held-by-daemon §4 says the Brood Server "listens on no port"; since
-  SEC-host-ports-reachable-from-workspace it listens on the container's loopback for `Listen`.
-- API-forwards-held-by-daemon §9 says "the daemon alone holds forwards", and
-  API-forwards-held-by-daemon §11 that `brood forward` holds none; `brood forward --host-port`
-  holds the host's ports while it runs (SEC-host-ports-reachable-from-workspace §3).
-- Its Out of scope excludes "holding anything but forwards", and the daemon holds host ports.
+- API-daemon-holds-ports-both-ways supersedes API-forwards-held-by-daemon and
+  API-host-browser-opened-for-ports. The daemon holds every port between host and Workspace in
+  both directions, and `brood forward --host-port` alone holds ports beside it.
+- SEC-host-ports-refuse-the-engine supersedes SEC-host-ports-reachable-from-workspace. A host port
+  where the container engine answers is refused, and so is a start that allows fewer host ports
+  than the container's label `brood.host-ports`.
+- API-server-relay-and-listen-ports supersedes API-server-relay-and-stop-byte. The Brood Server
+  listens on the container's loopback only at the ports a client's `Listen` names.
+- API-vscode-runs-with-aliases supersedes API-vscode-tasks-and-launch-run. It names VS Code's
+  aliases, refuses an unclosed variable before a run, and waits for a compound's addresses only
+  in `brood launch`.
 
-API-host-browser-opened-for-ports adds the browser and `appPort`. A consolidating ADR, proposed
-through `propose-adr`, supersedes the three: the daemon holds every port between host and
-Workspace in both directions and opens the browser where asked, and `brood forward --host-port`
-alone holds ports beside it. The comment of `forward` in `crates/brood-cli/src/main.rs`, which
-says it holds none itself, follows the acceptance.
+The maintainer accepts or rejects each. What is left is that decision and its mechanics.
 
 ## Acceptance criteria
 
-- [ ] Given the proposal, when the human decides it, then it is accepted or rejected, and on
-  acceptance the three ADRs flip and their markers move by a map (`propose-adr` section 5).
-- [ ] Given the accepted ADR, then `scripts/check-all.sh` passes and no clause of it contradicts
-  `crates/brood-server/src/forward.rs` or `brood forward`.
+- [ ] Given each proposed ADR, when the maintainer decides it, then its status reads accepted or
+  rejected, and its index row says the same.
+- [ ] Given an accepted ADR, then each ADR its `Supersedes` names flips to superseded by it in the
+  same change, and its index row moves to the table of superseded and rejected ADRs.
+- [ ] Given an accepted ADR, then the markers and citations of the ADRs it supersedes move to it
+  by a map, as section 5 of the skill `propose-adr` says. The map, written under `.scratch/`
+  for the move:
+
+  ```
+  API-forwards-held-by-daemon             API-daemon-holds-ports-both-ways
+  API-host-browser-opened-for-ports       API-daemon-holds-ports-both-ways
+  API-host-browser-opened-for-ports§1     API-daemon-holds-ports-both-ways§13
+  API-host-browser-opened-for-ports§2     API-daemon-holds-ports-both-ways§14
+  API-host-browser-opened-for-ports§3     API-daemon-holds-ports-both-ways§15
+  API-host-browser-opened-for-ports§4     API-daemon-holds-ports-both-ways§16
+  SEC-host-ports-reachable-from-workspace SEC-host-ports-refuse-the-engine
+  API-server-relay-and-stop-byte          API-server-relay-and-listen-ports
+  API-vscode-tasks-and-launch-run         API-vscode-runs-with-aliases
+  ```
+- [ ] Given the accepted ADRs, then `scripts/check-all.sh` passes.
 
 ## Read first
 
-- Touches: `docs/adr/`, `crates/brood-cli/src/main.rs`
-- API-forwards-held-by-daemon, API-host-browser-opened-for-ports,
-  SEC-host-ports-reachable-from-workspace.
-- The skill `propose-adr`.
+- Touches: `docs/adr/`, and the files the maps move
+- API-daemon-holds-ports-both-ways, SEC-host-ports-refuse-the-engine,
+  API-server-relay-and-listen-ports, API-vscode-runs-with-aliases, and the ADRs each supersedes.
+- The skill `propose-adr`, section 5.
 
 ## Blocked by
 
