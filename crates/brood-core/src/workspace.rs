@@ -1270,7 +1270,6 @@ pub async fn resolve<B: Backend>(
                 .into(),
         ));
     }
-    // An engine that cannot list says so; only a list without the Workspace means it is gone.
     match list(backend).await?.into_iter().find(|w| w.name == name) {
         Some(workspace) if workspace.state != "running" => Err(refuse(format!(
             "the current Workspace '{name}' is {}; start it with `brood up {}`",
@@ -2390,7 +2389,7 @@ mod tests {
         let backend = FakeBackend::with(&[("1", "alpha", "/src/alpha")]);
         use_workspace(&backend, "alpha", &file).await.unwrap();
         let failing = FakeBackend {
-            list_fails: Some("no such container".into()),
+            list_fails: Some("cannot connect".into()),
             ..FakeBackend::with(&[("1", "alpha", "/src/alpha")])
         };
         let error = resolve(&failing, None, &file)
@@ -2398,7 +2397,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.contains("the container engine failed: no such container"),
+            error.contains("the container engine failed: cannot connect"),
             "{error}"
         );
     }
