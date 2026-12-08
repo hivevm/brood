@@ -1,5 +1,5 @@
 //! JSON with comments and trailing commas, as `devcontainer.json` allows it
-//! (API-devcontainer-json-subset-with-features §2).
+//! (API-subset-grown-by-accepted-adrs §2).
 
 /// The text with its comments blanked and its trailing commas removed, so that a JSON parser reads
 /// it. Line and column numbers stay as they were, since comments turn into spaces.

@@ -1,6 +1,6 @@
 //! Features in a Definition: their references, their digests in the lockfile, and their own
 //! metadata, read without an engine.
-//! Verifies: API-devcontainer-json-subset-with-features G-3 G-11
+//! Verifies: API-subset-grown-by-accepted-adrs G-3 G-11
 
 use std::path::{Path, PathBuf};
 

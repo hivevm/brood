@@ -353,7 +353,7 @@ async fn helper<B: Backend>(
 ) -> Result<(i64, String), CoreError> {
     backend.pull(HELPER_IMAGE).await?;
     let mut spec = spec(mount, user, command);
-    // A clone into a host folder binds it (SEC-selinux-off-for-host-binds §3).
+    // A clone into a host folder binds it (SEC-selinux-off-for-host-paths §3).
     crate::label_off_for_host_binds(backend, &mut spec).await?;
     let container = backend.create(spec).await?;
     let ran = async {

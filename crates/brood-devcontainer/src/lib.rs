@@ -1,6 +1,6 @@
 //! The Definition of a Workspace: finds a source folder's `devcontainer.json`, parses it, and
 //! resolves the subset of properties Brood interprets into a model
-//! (API-devcontainer-json-subset-with-features). It knows no container engine
+//! (API-subset-grown-by-accepted-adrs). It knows no container engine
 //! (ARC-crates-with-local-api §4); `brood-core` starts the container from the model.
 
 mod brood;
@@ -34,7 +34,7 @@ use serde_json::{Map, Value};
 use vars::Variables;
 pub use vars::container_substitute;
 
-/// The properties Brood interprets (API-devcontainer-json-subset-with-features §3).
+/// The properties Brood interprets (API-subset-grown-by-accepted-adrs §3).
 pub const SUBSET: &[&str] = &[
     "name",
     "image",
@@ -95,7 +95,7 @@ pub struct Definition {
     /// What the run arguments of the named list ask of the container
     /// (API-run-args-and-host-requirements).
     pub run_args: RunArgs,
-    /// The Features to install into the image (API-devcontainer-json-subset-with-features §8).
+    /// The Features to install into the image (API-subset-grown-by-accepted-adrs §8).
     pub features: Vec<Feature>,
     /// The repositories, in lower case, `overrideFeatureInstallOrder` puts first (§13).
     pub override_order: Vec<String>,
@@ -214,7 +214,7 @@ pub fn read(
 }
 
 /// Takes the digest of each Feature from the lockfile `text`, read from `file`, where it pins
-/// one (API-devcontainer-json-subset-with-features §10).
+/// one (API-subset-grown-by-accepted-adrs §10).
 pub fn apply_lock(
     definition: &mut Definition,
     file: &Path,

@@ -76,16 +76,16 @@ The seven crates and the edges allowed between them are
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
   comments, substitutes its variables, and resolves the subset Brood interprets into a model. It
   refuses every other property by name
-  ([API-devcontainer-json-subset-with-features](adr/API-devcontainer-json-subset-with-features.md)).
+  ([API-subset-grown-by-accepted-adrs](adr/API-subset-grown-by-accepted-adrs.md)).
   Its module `build` reads the Dockerfile's build
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and `run_args`
   the run arguments of the named list
   ([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)). It knows no
   engine and no async runtime.
 - **brood-core** — the `Backend` trait and the Docker Backend
-  ([ARC-backends-start-containers](adr/ARC-backends-start-containers.md)), and `open_tunnel`,
-  which places the Brood Server, starts it where none runs, and opens a tunnel through its relay,
-  and `restart_server`, which ends it
+  ([ARC-backends-open-to-new-operations](adr/ARC-backends-open-to-new-operations.md)), and
+  `open_tunnel`, which places the Brood Server, starts it where none runs, and opens a tunnel
+  through its relay, and `restart_server`, which ends it
   ([SEC-server-placed-by-digest](adr/SEC-server-placed-by-digest.md),
   [OPS-server-built-static-beside-brood](adr/OPS-server-built-static-beside-brood.md)). Its module
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
@@ -333,7 +333,7 @@ The files and processes services ride the same tunnel (G-7):
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
    Where one of its mounts binds a host path and the engine reports SELinux, the container, and
    a helper that clones into a host folder, get the security option `label=disable`
-   ([SEC-selinux-off-for-host-binds](adr/SEC-selinux-off-for-host-binds.md)).
+   ([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)).
    Then it starts it.
 4. The module `after_start` of `brood-api` takes the steps after the start: it places the Brood
    Server as for `brood ping`, and `brood-client` runs the Handshake.

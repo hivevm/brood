@@ -1,5 +1,5 @@
 //! Workspaces: their names (ARC-workspace-paths-and-clone-targets), their start from a Definition
-//! through the Backend (API-devcontainer-json-subset-with-features), and their record as container
+//! through the Backend (API-subset-grown-by-accepted-adrs), and their record as container
 //! labels with the current one in a file (ARC-workspaces-recorded-as-container-labels).
 
 use std::collections::HashMap;
@@ -18,7 +18,7 @@ pub const NAME_LABEL: &str = "brood.workspace";
 /// The label that holds a Workspace's source.
 pub const SOURCE_LABEL: &str = "brood.source";
 /// The label that holds the resolved remote user and environment
-/// (API-devcontainer-json-subset-with-features §7).
+/// (API-subset-grown-by-accepted-adrs §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
 /// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
 /// commas (API-host-browser-opened-for-ports §3).
@@ -307,7 +307,7 @@ pub enum Phase {
     /// Output of a lifecycle command, as it comes.
     Output(String),
     /// The container binds a host path under an engine that confines by SELinux, and runs with
-    /// `label=disable` (SEC-selinux-off-for-host-binds §4).
+    /// `label=disable` (SEC-selinux-off-for-host-paths §4).
     SelinuxOff,
     /// Creating the container.
     Creating,
@@ -921,7 +921,7 @@ pub async fn up_with<B: Backend>(
                 progress(Phase::NotApplied(line));
             }
             // Every bind is known here: the folder, `mounts`, the logins, and the display
-            // (SEC-selinux-off-for-host-binds §2).
+            // (SEC-selinux-off-for-host-paths §2).
             if crate::label_off_for_host_binds(backend, &mut container_spec).await? {
                 progress(Phase::SelinuxOff);
             }
@@ -1366,11 +1366,11 @@ pub async fn resolve<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-workspace-paths-and-clone-targets API-devcontainer-json-subset-with-features G-11
-    //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-start-containers
+    //! Verifies: ARC-workspace-paths-and-clone-targets API-subset-grown-by-accepted-adrs G-11
+    //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-open-to-new-operations
     //! Verifies: SEC-logins-shared-with-local-sources ARC-git-urls-cloned-by-helper G-4
     //! Verifies: SEC-logins-shared-with-local-sources
-    //! Verifies: API-devcontainer-json-subset-with-features ARC-features-fetched-and-committed
+    //! Verifies: API-subset-grown-by-accepted-adrs ARC-features-fetched-and-committed
     //! Verifies: SEC-lifecycle-and-host-commands G-22
     use super::*;
     use crate::fake::FakeBackend;
@@ -3129,7 +3129,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_host_bind_under_selinux_disables_the_label_and_names_it() {
-        // Verifies: SEC-selinux-off-for-host-binds
+        // Verifies: SEC-selinux-off-for-host-paths
         let source = folder("selinux-bind", "alpha", IMAGE);
         let backend = FakeBackend {
             selinux: true,
@@ -3151,7 +3151,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_workspace_without_host_binds_keeps_selinux() {
-        // Verifies: SEC-selinux-off-for-host-binds
+        // Verifies: SEC-selinux-off-for-host-paths
         let mut backend = volume_with_definition(false);
         backend.selinux = true;
         let phases = std::sync::Mutex::new(Vec::new());
@@ -3180,7 +3180,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_selinux_a_host_bind_keeps_the_engines_label() {
-        // Verifies: SEC-selinux-off-for-host-binds
+        // Verifies: SEC-selinux-off-for-host-paths
         let source = folder("selinux-none", "alpha", IMAGE);
         let backend = FakeBackend::default();
         let phases = std::sync::Mutex::new(Vec::new());
@@ -3198,7 +3198,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_clone_into_a_host_folder_under_selinux_disables_the_helpers_label() {
-        // Verifies: SEC-selinux-off-for-host-binds
+        // Verifies: SEC-selinux-off-for-host-paths
         let root = folder("selinux-into", "unused", IMAGE)
             .parent()
             .unwrap()

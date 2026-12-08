@@ -1,5 +1,5 @@
 //! A Definition read from a folder, as `brood up` reads it.
-//! Verifies: API-devcontainer-json-subset-with-features G-3 G-11
+//! Verifies: API-subset-grown-by-accepted-adrs G-3 G-11
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

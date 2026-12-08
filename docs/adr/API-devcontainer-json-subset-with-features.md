@@ -1,6 +1,6 @@
 # API-devcontainer-json-subset-with-features: Brood interprets devcontainer.json itself, its subset grown by Features from a registry, and refuses the rest
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by API-subset-grown-by-accepted-adrs
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace
