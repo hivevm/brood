@@ -8,43 +8,65 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <aside>
+  <aside id="sidebar">
     <header>
       <h1>Brood</h1>
       <span id="connection" class="pill">connecting</span>
     </header>
-    <form id="start" autocomplete="off">
-      <label for="source">Start a Workspace</label>
-      <input id="source" name="source" placeholder="/home/me/src/app or https://…/repo.git" required>
-      <input id="into" name="into" placeholder="Clone into an absolute host folder (optional)">
-      <label class="check" title="Its windows open on this host's display (Wayland, X11, GPU). Any process in it can read an X11 screen and keys. Linux hosts only; takes effect for a new container.">
-        <input type="checkbox" id="display" name="display"> Show its windows on this display
-      </label>
-      <button type="submit">Start</button>
-      <ol id="phases" aria-live="polite"></ol>
-    </form>
+    <nav class="actions">
+      <button type="button" id="new" class="item">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+        New
+      </button>
+    </nav>
+    <h2 class="section">Workspaces</h2>
     <ul id="workspaces" aria-label="Workspaces"></ul>
     <p id="empty" hidden>No Workspace yet.</p>
-    <p id="brood-usage" class="usage" title="What brood serve and the brood daemon use on this host"></p>
+    <footer>
+      <p id="brood-usage" class="usage" title="What brood serve and the brood daemon use on this host"></p>
+    </footer>
   </aside>
   <main>
     <div id="placeholder">Select a running Workspace.</div>
+    <section id="new-workspace" hidden>
+      <form id="start" autocomplete="off">
+        <h2>Start a Workspace</h2>
+        <label for="source">Source</label>
+        <input id="source" name="source" placeholder="/home/me/src/app or https://…/repo.git" required>
+        <label for="into">Clone into</label>
+        <input id="into" name="into" placeholder="An absolute host folder (optional)">
+        <label class="check" title="Its windows open on this host's display (Wayland, X11, GPU). Any process in it can read an X11 screen and keys. Linux hosts only; takes effect for a new container.">
+          <input type="checkbox" id="display" name="display"> Show its windows on this display
+        </label>
+        <div class="row"><button type="submit">Start</button></div>
+        <ol id="phases" aria-live="polite"></ol>
+      </form>
+    </section>
     <section id="workspace" hidden>
       <header class="bar">
-        <div>
+        <div class="heading">
           <strong id="title"></strong>
-          <span id="status"></span>
-          <button type="button" id="remove-workspace" title="Remove the container; its source stays">Remove</button>
-          <div id="usage" class="usage" aria-live="off"></div>
+          <button type="button" id="menu-button" class="icon" title="More" aria-haspopup="menu"
+            popovertarget="menu">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg>
+          </button>
+          <div id="menu" popover role="menu">
+            <button type="button" id="remove-workspace" role="menuitem" title="Remove the container; its source stays">Remove</button>
+          </div>
         </div>
-        <nav role="tablist">
-          <button type="button" role="tab" data-tab="terminal" aria-selected="true">Terminal</button>
-          <button type="button" role="tab" data-tab="claude" aria-selected="false">Claude</button>
-          <button type="button" role="tab" data-tab="files" aria-selected="false">Files</button>
-          <button type="button" role="tab" data-tab="sessions" aria-selected="false">Sessions</button>
-          <button type="button" role="tab" data-tab="run" aria-selected="false">Run</button>
-        </nav>
+        <button type="button" id="toggle-details" class="icon" title="Details" aria-controls="details"
+          aria-pressed="true">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M10 3v10"/></svg>
+        </button>
       </header>
+      <nav role="tablist">
+        <button type="button" role="tab" data-tab="terminal" aria-selected="true">Terminal</button>
+        <button type="button" role="tab" data-tab="claude" aria-selected="false">Claude</button>
+        <button type="button" role="tab" data-tab="files" aria-selected="false">Files</button>
+        <button type="button" role="tab" data-tab="sessions" aria-selected="false">Sessions</button>
+        <button type="button" role="tab" data-tab="run" aria-selected="false">Run</button>
+        <span id="status"></span>
+      </nav>
       <div id="tab-terminal" class="tab">
         <div class="tools">
           <button type="button" id="open-shell">Shell</button>
@@ -53,12 +75,15 @@
         <div id="terminal"></div>
       </div>
       <div id="tab-claude" class="tab" hidden>
-        <form id="prompt">
-          <textarea id="prompt-text" rows="4" placeholder="A prompt for Claude Code, run headless in the Workspace's folder" required></textarea>
-          <button type="submit">Run</button>
-        </form>
-        <p id="claude-status"></p>
         <pre id="claude-out"></pre>
+        <p id="claude-empty">No answer yet.</p>
+        <p id="claude-status"></p>
+        <form id="prompt" class="composer">
+          <textarea id="prompt-text" rows="2" placeholder="A prompt for Claude Code, run headless in the Workspace's folder" required></textarea>
+          <button type="submit" class="send" title="Run (Ctrl+Enter)" aria-label="Run">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>
+          </button>
+        </form>
       </div>
       <div id="tab-sessions" class="tab" hidden>
         <div class="tools">
@@ -100,6 +125,47 @@
       </div>
     </section>
   </main>
+  <aside id="details" aria-label="Details" hidden>
+    <section>
+      <h2>Environment</h2>
+      <ul class="facts">
+        <li>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 14h4M8 11v3"/></svg>
+          <span id="env-state"></span>
+        </li>
+        <li>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5h7.5v11H4a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM3 11.5h8.5"/></svg>
+          <span id="env-source"></span>
+        </li>
+        <li>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5 8 2l5.5 3v6L8 14l-5.5-3zM2.5 5 8 8l5.5-3M8 8v6"/></svg>
+          <span id="env-container" class="mono"></span>
+        </li>
+      </ul>
+    </section>
+    <section id="usage" aria-live="off">
+      <h2>Usage</h2>
+      <div class="meter">
+        <div class="meter-head"><span>CPU</span><span id="cpu-text"></span></div>
+        <div class="bar-track"><div id="cpu-bar" class="bar-fill"></div></div>
+      </div>
+      <div class="meter">
+        <div class="meter-head"><span>Memory</span><span id="memory-text"></span></div>
+        <div class="bar-track"><div id="memory-bar" class="bar-fill"></div></div>
+      </div>
+      <dl id="usage-rows"></dl>
+    </section>
+    <section>
+      <h2>Forwards</h2>
+      <ul id="forwards" class="compact"></ul>
+      <p id="no-forwards" class="muted">No forward.</p>
+    </section>
+    <section>
+      <h2>Sessions</h2>
+      <ul id="session-list" class="compact"></ul>
+      <p id="no-sessions" class="muted"></p>
+    </section>
+  </aside>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

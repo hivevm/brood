@@ -548,10 +548,12 @@ brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 ```
 
 `brood serve` serves the web UI on `127.0.0.1` with a one-time token, on a port the system picks
-unless `--port` names one. It lists every Workspace with its state and its forwarded ports, kept
-live; a port served over TCP is a link that opens it in a new tab. It starts new ones from a folder
-or a Git URL. For the one selected it opens a terminal, runs Claude Code interactively or with a
-prompt, shows its files read-only, and lists its Sessions to open again. The UI starts a Git URL
+unless `--port` names one. The sidebar lists every Workspace with its state and its use, kept
+live, and *New* starts one from a folder or a Git URL. For the one selected, the middle opens a
+terminal, runs Claude Code interactively or with a prompt, shows its files read-only, lists its
+Sessions to open again, and runs its tasks. The column on the right, which the button at the top
+right shows and hides, holds its state, its source, its use and peaks, its forwarded ports, and its
+Sessions. A port served over TCP is a link that opens it in a new tab. The UI starts a Git URL
 without the host's logins and without its host command; use `brood up` with the options for those.
 
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
