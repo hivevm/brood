@@ -1270,13 +1270,14 @@ pub async fn resolve<B: Backend>(
                 .into(),
         ));
     }
-    match find(backend, &name).await {
-        Ok(workspace) if workspace.state != "running" => Err(refuse(format!(
+    // An engine that cannot list says so; only a list without the Workspace means it is gone.
+    match list(backend).await?.into_iter().find(|w| w.name == name) {
+        Some(workspace) if workspace.state != "running" => Err(refuse(format!(
             "the current Workspace '{name}' is {}; start it with `brood up {}`",
             workspace.state, workspace.source
         ))),
-        Ok(workspace) => Ok(workspace.container),
-        Err(_) => Err(refuse(format!(
+        Some(workspace) => Ok(workspace.container),
+        None => Err(refuse(format!(
             "the current Workspace '{name}' has no container any more; choose another with \
              `brood use <name>`"
         ))),
@@ -2377,6 +2378,27 @@ mod tests {
         let error = resolve(&gone, None, &file).await.unwrap_err().to_string();
         assert!(
             error.contains("'beta' has no container any more"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_names_the_engine_error_where_the_engine_cannot_list() {
+        let file = folder("resolve-engine", "state", "{}")
+            .join("brood")
+            .join("current");
+        let backend = FakeBackend::with(&[("1", "alpha", "/src/alpha")]);
+        use_workspace(&backend, "alpha", &file).await.unwrap();
+        let failing = FakeBackend {
+            list_fails: Some("no such container".into()),
+            ..FakeBackend::with(&[("1", "alpha", "/src/alpha")])
+        };
+        let error = resolve(&failing, None, &file)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("the container engine failed: no such container"),
             "{error}"
         );
     }
