@@ -596,6 +596,7 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
     let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
     for asset in [
         "/app.js",
+        "/markdown.js",
         "/style.css",
         "/vendor/xterm.mjs",
         "/vendor/xterm.css",

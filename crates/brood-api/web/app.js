@@ -4,6 +4,7 @@
 
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
+import { render as markdown } from "/markdown.js";
 
 const $ = (id) => document.getElementById(id);
 const list = $("workspaces");
@@ -16,7 +17,7 @@ let workspaces = [];
 let selected = null;
 // What each running Workspace uses, by name, and the selected one's in full (API-workspace-usage).
 let usage = {};
-// The terminal on the page, and the process Session shown in the Sessions tab.
+// The terminal on the page, and the process Session shown in the tab Run.
 let session = null;
 let processView = null;
 
@@ -237,13 +238,10 @@ function select(workspace) {
     processView = null;
     $("process-out").replaceChildren();
     $("process-status").textContent = "";
-    $("claude-out").textContent = "";
-    $("claude-status").textContent = "";
     $("content").textContent = "";
     $("entries").replaceChildren();
     $("crumbs").replaceChildren();
     $("session-list").replaceChildren();
-    $("sessions").tBodies[0].replaceChildren();
     $("no-sessions").textContent = "";
     sessionsShown = "";
     showUsageDetail(null);
@@ -254,11 +252,11 @@ function select(workspace) {
   $("title").textContent = workspace.name;
   status.textContent = workspace.source;
   if (detailsWanted) loadSessions();
-  // A new shell; a Session that runs on is opened from the Sessions tab, so that the page takes
-  // over no client's Session unasked.
+  renderChat();
+  // A new shell; a Session that runs on is opened from the column of Sessions, so that the page
+  // takes over no client's Session unasked.
   if (!session) openTerminal({});
   if (current() === "files") browse(null);
-  if (current() === "sessions" && !detailsWanted) loadSessions();
   if (current() === "run") loadRunnables();
 }
 
@@ -273,7 +271,6 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
       $(`tab-${other.dataset.tab}`).hidden = other !== tab;
     }
     if (tab.dataset.tab === "files" && !$("entries").childElementCount) browse(null);
-    if (tab.dataset.tab === "sessions") loadSessions();
     if (tab.dataset.tab === "run") loadRunnables();
   });
 }
@@ -366,47 +363,164 @@ function still(workspace) {
   return selected?.name === workspace.name;
 }
 
-// Claude Code, headless with a prompt.
+// Claude Code as a chat: each prompt runs it headless and answers as JSON, and each next prompt
+// resumes the conversation by the id the last answer gave. The browser keeps each Workspace's
+// chat, its last 100 messages, so that a reload or a switch shows it again.
+
+const chats = {};
+// The Workspaces whose prompt Claude Code works on now.
+const pending = new Set();
+
+function chatKey(name) {
+  return `brood.chat.${name}`;
+}
+
+function chatOf(name) {
+  if (!chats[name]) {
+    let kept = null;
+    try {
+      kept = JSON.parse(localStorage.getItem(chatKey(name)));
+    } catch {
+      kept = null;
+    }
+    chats[name] = kept?.messages ? kept : { conversation: null, messages: [] };
+  }
+  return chats[name];
+}
+
+function saveChat(name, chat) {
+  if (chats[name] !== chat) return;
+  chat.messages = chat.messages.slice(-100);
+  try {
+    localStorage.setItem(chatKey(name), JSON.stringify(chat));
+  } catch {
+    // A full storage keeps the chat on the page alone.
+  }
+}
+
+function renderChat() {
+  if (!selected) return;
+  const name = selected.name;
+  const chat = chatOf(name);
+  const nodes = chat.messages.map((m) => {
+    if (m.role === "user") {
+      return element("div", { className: "message user" },
+        element("div", { className: "bubble", textContent: m.text }));
+    }
+    const body = element("div", { className: "markdown" });
+    body.append(markdown(m.text));
+    const parts = [body];
+    if (m.meta) parts.push(element("div", { className: "meta", textContent: m.meta }));
+    if (m.stderr) {
+      parts.push(element("details", { className: "stderr" },
+        element("summary", { textContent: "What Claude Code printed to stderr" }),
+        element("pre", { textContent: m.stderr })));
+    }
+    return element("div", { className: `message ${m.role === "error" ? "error" : "assistant"}` }, ...parts);
+  });
+  if (pending.has(name)) {
+    nodes.push(element("div", { className: "message assistant working" },
+      element("span", { className: "dots", textContent: "Claude Code is working" })));
+  }
+  $("messages").replaceChildren(...nodes);
+  $("chat-empty").hidden = nodes.length > 0;
+  $("prompt").querySelector("button").disabled = pending.has(name);
+  $("chat").scrollTop = $("chat").scrollHeight;
+}
+
+// What one run of Claude Code answered, as a message of the chat; the conversation's id where
+// it gave one.
+function reply(answer, chat) {
+  const how = answer.exit.signal ? `signal ${answer.exit.signal}` : `status ${answer.exit.code}`;
+  const stderr = answer.stderr.trim();
+  if (answer.exit.code === 127) {
+    return { role: "error", text: "Claude Code did not start; is it installed in the Workspace?", stderr };
+  }
+  let result = null;
+  try {
+    result = JSON.parse(answer.stdout);
+  } catch {
+    result = null;
+  }
+  if (result && typeof result.result === "string") {
+    if (result.session_id) chat.conversation = result.session_id;
+    const meta = [`Session ${answer.session}`];
+    if (result.duration_ms != null) meta.push(`${(result.duration_ms / 1000).toFixed(1)} s`);
+    if (result.num_turns != null) meta.push(`${result.num_turns} turns`);
+    if (result.total_cost_usd != null) meta.push(`$${result.total_cost_usd.toFixed(4)}`);
+    // `subtype` names a failed run as `error_…`; `is_error` says it where Claude Code sets it.
+    const failed = result.is_error === true || String(result.subtype ?? "").startsWith("error");
+    return { role: failed ? "error" : "assistant", text: result.result, meta: meta.join(" · "), stderr };
+  }
+  const ok = answer.exit.code === 0 && !answer.exit.signal;
+  const text = answer.stdout.trim()
+    || (chat.conversation && !ok
+      ? "Claude Code could not go on with this conversation; New chat starts another."
+      : "Claude Code printed nothing.");
+  return {
+    role: ok ? "assistant" : "error",
+    text: text + (answer.truncated ? "\n\n[the output was cut at 4 MiB per stream]" : ""),
+    meta: `Session ${answer.session} · ended with ${how}`,
+    stderr,
+  };
+}
 
 $("prompt").addEventListener("submit", async (event) => {
   event.preventDefault();
   const workspace = selected;
-  const button = event.target.querySelector("button");
-  button.disabled = true;
-  $("claude-status").textContent = "Claude Code is working …";
-  $("claude-out").textContent = "";
+  const text = $("prompt-text").value.trim();
+  if (!workspace || !text || pending.has(workspace.name)) return;
+  const chat = chatOf(workspace.name);
+  chat.messages.push({ role: "user", text });
+  saveChat(workspace.name, chat);
+  $("prompt-text").value = "";
+  fitPrompt();
+  pending.add(workspace.name);
+  renderChat();
+  const args = ["--output-format", "json", ...(chat.conversation ? ["--resume", chat.conversation] : [])];
+  let message;
   try {
     const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/claude`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: $("prompt-text").value }),
+      body: JSON.stringify({ prompt: text, args }),
     });
     const answer = await response.json();
-    if (!still(workspace)) return;
-    if (!response.ok) {
-      $("claude-status").textContent = answer.error ?? `refused with ${response.status}`;
-      return;
-    }
-    const how = answer.exit.signal ? `signal ${answer.exit.signal}` : `status ${answer.exit.code}`;
-    $("claude-status").textContent = answer.exit.code === 127
-      ? "Claude Code did not start; is it installed in the Workspace?"
-      : `Claude Code, Session ${answer.session}, ended with ${how}`;
-    $("claude-out").textContent = answer.stdout + (answer.stderr ? `\n${answer.stderr}` : "")
-      + (answer.truncated ? "\n[the output was cut at 4 MiB per stream]" : "");
+    message = response.ok
+      ? reply(answer, chat)
+      : { role: "error", text: answer.error ?? `refused with ${response.status}` };
   } catch (e) {
-    if (still(workspace)) $("claude-status").textContent = String(e);
-  } finally {
-    button.disabled = false;
+    message = { role: "error", text: String(e) };
   }
+  pending.delete(workspace.name);
+  chat.messages.push(message);
+  saveChat(workspace.name, chat);
+  if (still(workspace)) renderChat();
 });
 
-// Ctrl+Enter, or Cmd+Enter, runs the prompt; Enter alone starts a new line.
+$("new-chat").addEventListener("click", () => {
+  if (!selected) return;
+  chats[selected.name] = { conversation: null, messages: [] };
+  saveChat(selected.name, chats[selected.name]);
+  renderChat();
+  $("prompt-text").focus();
+});
+
+// Enter sends; Shift+Enter, or Enter while a word is still composed, adds a line.
 $("prompt-text").addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     $("prompt").requestSubmit();
   }
 });
+
+// The prompt grows with its text, up to the height the style sheet allows.
+function fitPrompt() {
+  const area = $("prompt-text");
+  area.style.height = "auto";
+  area.style.height = `${area.scrollHeight}px`;
+}
+$("prompt-text").addEventListener("input", fitPrompt);
 
 // The Sessions of the Workspace: terminals and commands that run on without a client.
 
@@ -431,60 +545,48 @@ function sessionState(s) {
   return s.exit ? `exited ${s.exit.signal ? 128 + s.exit.signal : s.exit.code}` : "running";
 }
 
-// Asks for the Sessions once and shows them both in the tab Sessions and in the details column.
+// The Sessions in the details column, each with its buttons Open, Watch, and End.
 async function loadSessions() {
   const workspace = selected;
   if (!workspace) return;
-  if (!$("sessions").tBodies[0].childElementCount) $("sessions-status").textContent = "loading …";
   let listed;
   try {
     listed = await fetchSessions(workspace);
   } catch (e) {
-    if (still(workspace)) {
-      $("sessions-status").textContent = String(e);
-      $("no-sessions").textContent = String(e);
-    }
+    if (still(workspace)) $("no-sessions").textContent = String(e);
     return;
   }
   if (!still(workspace)) return;
-  $("sessions-status").textContent = listed.length ? "" : "No Session runs.";
   $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
-  // The column's list is built again only when it changed, so that a focus or a click stays.
-  const shown = JSON.stringify(listed.map((s) => [s.id, s.kind, s.exit, s.attached, s.command]));
-  if (shown !== sessionsShown) {
-    sessionsShown = shown;
-    $("session-list").replaceChildren(...listed.map((s) => {
-      const open = element("button", { type: "button", title: `${s.attached && !s.exit ? "Watch" : "Open"} Session ${s.id}` },
-        element("span", { className: `state ${s.exit ? "exited" : "running"}` }),
-        element("span", { className: "what", textContent: s.command.length ? s.command.join(" ") : "(login shell)" }),
-        element("span", { className: "muted", textContent: `#${s.id} ${s.kind}` }));
-      open.addEventListener("click", () => {
-        if (s.kind !== "terminal") document.querySelector('[role="tab"][data-tab="sessions"]').click();
-        // A Session another client holds is watched, so that one click takes nothing over.
-        openSession(s, s.attached && !s.exit);
-      });
-      return element("li", { title: sessionState(s) }, open);
-    }));
-  }
   const now = Math.floor(Date.now() / 1000);
-  const rows = listed.map((s) => {
-    const state = sessionState(s);
-    const open = element("button", { type: "button", textContent: "Open" });
-    open.addEventListener("click", () => openSession(s, false));
-    const watch = element("button", { type: "button", textContent: "Watch", disabled: Boolean(s.exit) });
-    watch.addEventListener("click", () => openSession(s, true));
-    const end = element("button", { type: "button", textContent: "End", disabled: Boolean(s.exit) });
-    end.addEventListener("click", () => endSession(workspace, s));
-    return element("tr", {},
-      element("td", { textContent: String(s.id) }),
-      element("td", { textContent: s.kind }),
-      element("td", { textContent: state }),
-      element("td", { textContent: `${s.attached ? "yes" : "no"}${s.watchers ? ` · ${s.watchers} watching` : ""}` }),
-      element("td", { textContent: ago(Math.max(0, now - s.started)) }),
-      element("td", { className: "command", textContent: s.command.length ? s.command.join(" ") : "(login shell)" }),
-      element("td", {}, open, " ", watch, " ", end));
-  });
-  $("sessions").tBodies[0].replaceChildren(...rows);
+  // The list is built again only when it changed, so that a focus or a click stays.
+  const shown = JSON.stringify(listed.map((s) => [s.id, s.kind, s.exit, s.attached, s.watchers,
+    s.command, Math.floor((now - s.started) / 60)]));
+  if (shown === sessionsShown) return;
+  sessionsShown = shown;
+  const tool = (label, path, onClick, disabled = false) => {
+    const button = element("button", { type: "button", className: "tool", title: label, disabled });
+    button.setAttribute("aria-label", label);
+    button.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
+    button.addEventListener("click", onClick);
+    return button;
+  };
+  $("session-list").replaceChildren(...listed.map((s) => {
+    const what = s.command.length ? s.command.join(" ") : "(login shell)";
+    const about = [`#${s.id} ${s.kind}`, sessionState(s), ago(Math.max(0, now - s.started)),
+      s.attached ? "attached" : null, s.watchers ? `${s.watchers} watching` : null]
+      .filter(Boolean).join(" · ");
+    return element("li", { className: "session" },
+      element("span", { className: `state ${s.exit ? "exited" : "running"}` }),
+      element("div", { className: "what" },
+        element("div", { className: "command", textContent: what, title: what }),
+        element("div", { className: "muted", textContent: about })),
+      element("div", { className: "tools" },
+        tool(`Open Session ${s.id}`, '<path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9"/>', () => openSession(s, false)),
+        tool(`Watch Session ${s.id}`, '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/>',
+          () => openSession(s, true), Boolean(s.exit)),
+        tool(`End Session ${s.id}`, '<path d="M4 4l8 8M12 4l-8 8"/>', () => endSession(workspace, s), Boolean(s.exit))));
+  }));
 }
 
 $("refresh-sessions").addEventListener("click", () => loadSessions());
@@ -498,13 +600,14 @@ async function endSession(workspace, info) {
     { method: "POST" });
   if (!response.ok) {
     const answer = await response.json().catch(() => ({}));
-    $("sessions-status").textContent = answer.error ?? `refused with ${response.status}`;
+    $("no-sessions").textContent = answer.error ?? `refused with ${response.status}`;
     return;
   }
+  sessionsShown = "";
   setTimeout(loadSessions, 500);
 }
 setInterval(() => {
-  if (selected && (current() === "sessions" || !$("details").hidden) && !document.hidden) loadSessions();
+  if (selected && !$("details").hidden && !document.hidden) loadSessions();
 }, 3000);
 
 // The address of a forward on the host, as the browser there opens it.
@@ -534,11 +637,12 @@ function openSession(info, watch) {
     document.querySelector('[role="tab"][data-tab="terminal"]').click();
     openTerminal({ session: info.id, watch });
   } else {
+    document.querySelector('[role="tab"][data-tab="run"]').click();
     showProcess(info.id, watch);
   }
 }
 
-// A process Session in the Sessions tab: its kept output, then what it prints, then its exit.
+// A process Session in the tab Run: its kept output, then what it prints, then its exit.
 function showProcess(id, watch = false) {
   const workspace = selected;
   processView?.close();
@@ -602,6 +706,9 @@ $("remove-workspace").addEventListener("click", async () => {
     status.textContent = answer.error ?? `the removal was refused with ${response.status}`;
     return;
   }
+  // Its chat goes with it: a new Workspace of the same name starts without it.
+  delete chats[workspace.name];
+  localStorage.removeItem(chatKey(workspace.name));
   if (!still(workspace)) return;
   session?.close();
   session = null;
@@ -781,7 +888,7 @@ function size(bytes) {
 }
 
 // The tab Run: the Workspace's VS Code tasks and launch configurations, each run as a process
-// Session shown in the tab Sessions (API-vscode-runs-with-aliases §7).
+// Session shown below them (API-vscode-runs-with-aliases §7).
 
 let runInputs = [];
 
@@ -858,7 +965,6 @@ async function runOne(request, needed) {
   }
   $("run-status").textContent = answer.sessions?.length ? `started Session ${answer.sessions.join(", ")}` : "done";
   if (answer.sessions?.length) {
-    document.querySelector('[role="tab"][data-tab="sessions"]').click();
     showProcess(answer.sessions[answer.sessions.length - 1], true);
   }
 }

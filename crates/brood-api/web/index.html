@@ -63,7 +63,6 @@
         <button type="button" role="tab" data-tab="terminal" aria-selected="true">Terminal</button>
         <button type="button" role="tab" data-tab="claude" aria-selected="false">Claude</button>
         <button type="button" role="tab" data-tab="files" aria-selected="false">Files</button>
-        <button type="button" role="tab" data-tab="sessions" aria-selected="false">Sessions</button>
         <button type="button" role="tab" data-tab="run" aria-selected="false">Run</button>
         <span id="status"></span>
       </nav>
@@ -74,30 +73,20 @@
         </div>
         <div id="terminal"></div>
       </div>
-      <div id="tab-claude" class="tab" hidden>
-        <pre id="claude-out"></pre>
-        <p id="claude-empty">No answer yet.</p>
-        <p id="claude-status"></p>
+      <div id="tab-claude" class="tab chat-tab" hidden>
+        <div class="chat-tools">
+          <button type="button" id="new-chat" class="small" title="Start another conversation with Claude Code">New chat</button>
+        </div>
+        <div id="chat" aria-live="polite">
+          <p id="chat-empty">No messages yet</p>
+          <div id="messages"></div>
+        </div>
         <form id="prompt" class="composer">
-          <textarea id="prompt-text" rows="2" placeholder="A prompt for Claude Code, run headless in the Workspace's folder" required></textarea>
-          <button type="submit" class="send" title="Run (Ctrl+Enter)" aria-label="Run">
+          <textarea id="prompt-text" rows="1" placeholder="Ask Claude Code in this Workspace (Enter sends, Shift+Enter adds a line)" required></textarea>
+          <button type="submit" class="send" title="Send (Enter)" aria-label="Send">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>
           </button>
         </form>
-      </div>
-      <div id="tab-sessions" class="tab" hidden>
-        <div class="tools">
-          <button type="button" id="refresh-sessions">Refresh</button>
-          <span id="sessions-status"></span>
-        </div>
-        <table id="sessions">
-          <thead>
-            <tr><th>ID</th><th>Kind</th><th>State</th><th>Attached</th><th>Started</th><th>Command</th><th></th></tr>
-          </thead>
-          <tbody></tbody>
-        </table>
-        <p id="process-status"></p>
-        <pre id="process-out"></pre>
       </div>
       <div id="tab-run" class="tab" hidden>
         <div class="tools">
@@ -115,6 +104,8 @@
           </section>
         </div>
         <pre id="run-out"></pre>
+        <p id="process-status"></p>
+        <pre id="process-out"></pre>
       </div>
       <div id="tab-files" class="tab" hidden>
         <nav id="crumbs" aria-label="Folder"></nav>
@@ -161,7 +152,11 @@
       <p id="no-forwards" class="muted">No forward.</p>
     </section>
     <section>
-      <h2>Sessions</h2>
+      <h2 class="with-tool">Sessions
+        <button type="button" id="refresh-sessions" class="icon small-icon" title="Refresh the Sessions">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 3v3h-3"/></svg>
+        </button>
+      </h2>
       <ul id="session-list" class="compact"></ul>
       <p id="no-sessions" class="muted"></p>
     </section>
