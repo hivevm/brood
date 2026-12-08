@@ -1,6 +1,6 @@
 # API-vscode-tasks-and-launch-run: Brood runs a Workspace's VS Code tasks and launch configurations without a debugger, from a subset it reads
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by API-vscode-runs-with-aliases
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood task` and `brood launch`, the web UI

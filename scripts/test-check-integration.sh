@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Self-test of scripts/check-integration.sh.
-# Verifies: OPS-rust-workspace-with-cargo OPS-engine-tests-only-in-ci
+# Verifies: OPS-rust-workspace-with-cargo OPS-engine-tests-only-in-ci SEC-selinux-off-for-host-paths
 #
 # Each case builds a directory under a temporary directory with a fake scripts/build-server.sh,
 # and a PATH whose cargo and docker are fakes. It runs the check against the directory and asserts
@@ -10,8 +10,9 @@
 # and without --require-engine (OPS-engine-tests-only-in-ci §3, §4); the server failing
 # to build; the ignored tests passing and failing (OPS-rust-workspace-with-cargo §5); and --idle,
 # which runs the idle test alone where the default run skips it; and --checklist, which runs Q-4's
-# checklist alone. The fake cargo fails on
-# arguments that do not say which of the two runs it is.
+# checklist alone, and the test that writes into a bound host folder where the fake 'docker info'
+# names SELinux, in Docker's form or in Podman's (SEC-selinux-off-for-host-paths §1). The fake cargo
+# fails on arguments that do not say which of the runs it is.
 #
 # Inputs: scripts/check-integration.sh scripts/lib/ scripts/fixtures/check-integration.txt
 #
@@ -26,9 +27,6 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 CHECK="$ROOT/scripts/check-integration.sh"
 TABLE="$ROOT/scripts/fixtures/check-integration.txt"
 
-# fake <file> <exit code> — an executable that exits with the code.
-fake() { printf '#!/usr/bin/env bash\nexit %s\n' "$2" > "$1" && chmod +x "$1"; }
-
 n=0
 while IFS= read -r line; do
   table_row "$line" '^(pass|fail) \| ' || continue
@@ -39,7 +37,7 @@ while IFS= read -r line; do
   d="$work/case-$n" bin="$work/bin-$n"
   mkdir -p "$d/scripts" "$bin"
   for t in bash dirname env; do ln -s "$(command -v "$t")" "$bin/$t"; done
-  engine=1 server=0 mismatch=0 tests=0 idle=0 checklist=0 args=()
+  engine=1 server=0 mismatch=0 tests=0 idle=0 checklist=0 folder=0 options='' podman='' args=()
   if [[ "$tree" != - ]]; then
     IFS=';' read -r -a steps <<< "$tree"
     for step in "${steps[@]}"; do
@@ -52,16 +50,30 @@ while IFS= read -r line; do
         tests-fail) tests=1 ;;
         idle) idle=1 args+=(--idle) ;;
         checklist) checklist=1 args+=(--checklist) ;;
+        selinux) options=$'name=seccomp,profile=default\nname=selinux\n' ;;
+        other-options) options=$'name=seccomp,profile=default\nname=selinuxish\n' ;;
+        podman-selinux) podman=true ;;
+        podman-no-selinux) podman=false ;;
+        host-folder-fails) folder=1 ;;
         *) echo "fixture table: unknown step '$step' in case '$name'" >&2; exit 2 ;;
       esac
     done
   fi
-  fake "$bin/docker" "$engine"
+  # The fake 'docker info' answers Docker's template of the security options, or Podman's of
+  # SELinux, and fails the other engine's template, as each engine's CLI does.
+  if [[ -n "$podman" ]]; then options='' docker_exit=125 podman_exit=0
+  else docker_exit=$engine podman_exit=125; fi
+  # shellcheck disable=SC2016 # $* is the fake script's own arguments.
+  printf '#!/usr/bin/env bash\n[[ "$*" == *SecurityOptions* ]] && { printf %%s %q; exit %s; }\n[[ "$*" == *SELinuxEnabled* ]] && { printf %%s %q; exit %s; }\nexit %s\n' \
+    "$options" "$docker_exit" "$podman" "$podman_exit" "$engine" > "$bin/docker"
+  chmod +x "$bin/docker"
   # shellcheck disable=SC2016 # $* is the fake script's own arguments.
   if ((idle)); then want_args='*"--test idle_tunnel"*"--ignored"*'
   elif ((checklist)); then want_args='*"--test workspaces"*"--test git_sources"*"--no-fail-fast"*"--ignored --exact a_derived_image_"*"a_clone_in_the_volume_builds_"*'
   else want_args='*"--no-fail-fast -- --ignored --skip idle_tunnel"*'; fi
-  printf '#!/usr/bin/env bash\n[[ "$*" == %s ]] || exit 9\nexit %s\n' "$want_args" "$tests" > "$bin/cargo"
+  folder_args='*"--test workspaces --locked -- --ignored --exact a_workspace_writes_into_its_host_folder_under_selinux"*'
+  printf '#!/usr/bin/env bash\n[[ "$*" == %s ]] && exit %s\n[[ "$*" == %s ]] || exit 9\nexit %s\n' \
+    "$folder_args" "$folder" "$want_args" "$tests" > "$bin/cargo"
   chmod +x "$bin/cargo"
   # shellcheck disable=SC2016 # $1 is the fake script's own argument.
   printf '#!/usr/bin/env bash\n[[ "$1" == --protocol-mismatch ]] && exit %s\nexit %s\n' \

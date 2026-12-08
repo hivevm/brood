@@ -177,7 +177,7 @@ pub trait Backend: Send + Sync {
     ) -> impl Future<Output = Result<Tunnel, CoreError>> + Send;
 
     /// Starts a command in a running container as `user` with `env`, detached: the engine owns
-    /// the process, which outlives every client's exec (API-server-relay-and-stop-byte §1).
+    /// the process, which outlives every client's exec (API-server-relay-and-listen-ports §1).
     fn exec_detached(
         &self,
         container: &str,
@@ -234,15 +234,15 @@ pub struct ContainerInfo {
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
     /// The `forwardPorts` of its `devcontainer.metadata` label
-    /// (API-forwards-held-by-daemon §2).
+    /// (API-daemon-holds-ports-both-ways §2).
     pub forward_ports: Vec<u16>,
-    /// Its `portsAttributes` and `otherPortsAttributes` (API-forwards-held-by-daemon §2).
+    /// Its `portsAttributes` and `otherPortsAttributes` (API-daemon-holds-ports-both-ways §2).
     pub ports_attributes: brood_devcontainer::PortsAttributes,
     /// Whether it shares the host's network, where its ports are the host's already and none is
     /// forwarded as found.
     pub host_network: bool,
     /// Its labels, as the engine names them: Brood's own records of what the holder of its
-    /// forwards reads, such as `appPort` (API-host-browser-opened-for-ports §3).
+    /// forwards reads, such as `appPort` (API-daemon-holds-ports-both-ways §15).
     pub labels: std::collections::HashMap<String, String>,
 }
 
@@ -309,6 +309,33 @@ pub struct ContainerSpec {
     pub security_opt: Vec<String>,
 }
 
+/// The host path `mount` reaches, where it reaches one: the source of a bind, as written, or the
+/// source of a volume that is an absolute path, which the engine mounts as it mounts a bind. A
+/// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
+/// absolute path; each caller decides what that means for it. The one rule of "a mount from the
+/// host" for SELinux (SEC-selinux-off-for-host-paths §1, §2), the logins
+/// (SEC-logins-shared-with-local-sources §4), and the engine's socket (§6 there).
+pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
+    let source = std::path::Path::new(mount.source.as_deref()?);
+    match mount.kind {
+        MountKind::Bind => Some(source),
+        // A volume's name holds no `/`; an absolute source names a host path.
+        MountKind::Volume if source.is_absolute() => Some(source),
+        MountKind::Volume | MountKind::Tmpfs => None,
+    }
+}
+
+/// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
+/// these are equal. The one rule for the place of a login (SEC-logins-shared-with-local-sources
+/// §3) and for a Feature's mount against the Definition's (API-subset-grown-by-accepted-adrs §11).
+/// A `..` stays as written.
+pub fn mount_target(target: &str) -> PathBuf {
+    std::path::Path::new(target)
+        .components()
+        .filter(|c| *c != std::path::Component::CurDir)
+        .collect()
+}
+
 /// Gives `spec` the security option `label=disable` where one of its mounts binds a host path and
 /// the engine confines its containers by SELinux, and returns whether it did
 /// (SEC-selinux-off-for-host-paths §1).
@@ -316,15 +343,7 @@ pub(crate) async fn label_off_for_host_binds<B: Backend>(
     backend: &B,
     spec: &mut ContainerSpec,
 ) -> Result<bool, CoreError> {
-    // A volume named by an absolute path is a host path too, as the refusals of sockets and logins
-    // read it.
-    let from_host = |m: &Mount| {
-        m.kind == MountKind::Bind
-            || (m.kind == MountKind::Volume
-                && m.source
-                    .as_deref()
-                    .is_some_and(|s| std::path::Path::new(s).is_absolute()))
-    };
+    let from_host = |m: &Mount| host_path(m).is_some();
     let off = spec.mounts.iter().any(from_host) && backend.selinux().await?;
     if off {
         spec.security_opt.push("label=disable".into());
@@ -422,6 +441,27 @@ mod tests {
             subpath: None,
             tmpfs: Default::default(),
         }
+    }
+
+    #[test]
+    fn a_bind_and_a_volume_named_by_an_absolute_path_reach_a_host_path_and_a_named_volume_none() {
+        // Verifies: SEC-selinux-off-for-host-paths SEC-logins-shared-with-local-sources
+        let bind = Mount {
+            kind: MountKind::Bind,
+            ..volume("/home/me/src")
+        };
+        assert_eq!(host_path(&bind), Some(std::path::Path::new("/home/me/src")));
+        assert_eq!(
+            host_path(&volume("/srv/data")),
+            Some(std::path::Path::new("/srv/data"))
+        );
+        assert_eq!(host_path(&volume("dc-projects")), None);
+        let tmpfs = Mount {
+            kind: MountKind::Tmpfs,
+            source: None,
+            ..volume("unused")
+        };
+        assert_eq!(host_path(&tmpfs), None);
     }
 
     #[tokio::test]

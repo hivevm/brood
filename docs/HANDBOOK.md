@@ -296,14 +296,15 @@ brood: opening http://localhost:5173
   type that needs a debugger, runs its `preLaunchTask` alone.
 - `serverReadyAction` with `openExternally` or `debugWithChrome` opens its address in the host's
   browser at the first line its `pattern` matches; only an `http` or `https` address opens. A
-  compound starts each configuration as a Session, and `brood launch` waits for their addresses.
+  compound starts each configuration as a Session, and `brood launch` and the tab Run wait for
+  their addresses.
 - `shell`, `process`, `cargo`, and `npm` tasks run; a label `cargo: build` runs `cargo build` where
   no task is labelled so. A task of another type, such as `gradle`, needs its extension of VS Code;
   brood lists it and names it where it would run. `${workspaceFolder}`,
   `${workspaceFolderBasename}`, `${env:NAME}`, and `${input:id}` are read; an input is asked on the
   terminal. Any other variable is refused by name.
 - The web UI lists both in the tab Run, and shows what it starts in the tab Sessions
-  ([API-vscode-tasks-and-launch-run](adr/API-vscode-tasks-and-launch-run.md)).
+  ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)).
 
 ## 5. Git URLs and the host's logins
 
@@ -463,7 +464,7 @@ listen on, within a second or two.
   closed, and `silent` serves it unannounced. `openBrowser` and `openPreview` open
   `http://localhost:<port>` in the host's browser once the port is served, once per port while
   the container runs. The browser is the one `BROWSER` names, else `xdg-open`, or `open` on macOS
-  ([API-host-browser-opened-for-ports](adr/API-host-browser-opened-for-ports.md)).
+  ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)).
 - `appPort` is forwarded as `forwardPorts` is. A pair `"<host>:<container>"` serves the port in
   the container at that host port, or not at all.
 - A UDP port a process binds is served as UDP, and so is a port of `forwardPorts` whose
@@ -484,8 +485,18 @@ Or for one run: `brood forward --host-port 9222`, held until Ctrl-C. Either way 
 the Workspace reaches `127.0.0.1:9222` of the host, through the tunnel, under every engine. No
 `socat` and no bridge address is needed, and a server that checks its `Host` sees `localhost`.
 Only the ports named are reached, and only on the host's loopback. A Git URL's `hostPorts` hold
-only with `brood up --allow-host-ports`. A port taken in the Workspace is shown with its error
-([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)).
+only with `brood up --allow-host-ports`. A port taken in the Workspace is shown with its error.
+A port where the container engine answers, such as a Docker that listens on `127.0.0.1:2375`, is
+refused and shown with its error, even where the engine starts after the Workspace reached the
+port ([SEC-host-ports-refuse-the-engine §6](adr/SEC-host-ports-refuse-the-engine.md)). An engine
+that speaks only TLS is not recognised, but it asks for a client certificate the Workspace lacks.
+A container keeps the ports it was created with. Where it reaches a port that the definition and
+the flags no longer allow, a port dropped from `hostPorts` or a Git URL's port without
+`--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rm <name>` and
+`brood up` create it anew, and for a Git URL `brood up --allow-host-ports` starts it as it is.
+The order of `hostPorts` and a port named twice make no difference. A port the definition adds is
+named, and the container reaches it once created anew
+([SEC-host-ports-refuse-the-engine §4](adr/SEC-host-ports-refuse-the-engine.md)).
 
 ### The daemon
 
@@ -495,7 +506,7 @@ Workspace until `brood daemon stop` or the host's restart. `brood daemon status`
 Ctrl-C on `brood forward` leaves them held. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
 `/tmp/brood-<uid>/`. Where it cannot start, no port is forwarded, and `brood forward` and
 `brood serve` say so
-([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)).
+([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)).
 
 ## 8. What a Workspace uses
 

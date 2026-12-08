@@ -1,4 +1,4 @@
-// The protocol between the client and the Brood Server (API-server-relay-and-stop-byte). A change
+// The protocol between the client and the Brood Server (API-server-relay-and-listen-ports). A change
 // that breaks a call an older peer makes raises PROTOCOL_VERSION in this crate (clause 10).
 syntax = "proto3";
 
@@ -37,24 +37,24 @@ service Brood {
   // bound to the call, and a dropped call sends it SIGHUP.
   rpc Run(stream ProcessInput) returns (stream ProcessOutput);
 
-  // A forwarded port (API-forwards-held-by-daemon). The client sends `port` first and
+  // A forwarded port (API-daemon-holds-ports-both-ways). The client sends `port` first and
   // once, then the bytes of the host's connection, and ends its stream when that connection stops
   // sending. The server connects inside the container, answers with the bytes of the server
   // there, and ends when that server closes. It listens on no port.
   rpc Connect(stream ConnectInput) returns (stream ConnectOutput);
 
   // The ports processes in the container listen on, as they start and stop
-  // (API-forwards-held-by-daemon §3). The server reads them at most once a second; its first
+  // (API-daemon-holds-ports-both-ways §3). The server reads them at most once a second; its first
   // messages name each port that listens already.
   rpc WatchPorts(WatchPortsRequest) returns (stream PortEvent);
 
-  // The datagrams of one forwarded UDP port, both ways (API-forwards-held-by-daemon §3, §4).
+  // The datagrams of one forwarded UDP port, both ways (API-daemon-holds-ports-both-ways §3, §4).
   // The client sends `port` first and once, then each datagram a host client sent, named by its
   // source. The server sends each to the port inside from a socket of that source's own, and
   // answers with what comes back to it, named by the same source. It listens on no port.
   rpc Datagrams(stream DatagramInput) returns (stream Datagram);
 
-  // A port of the host's loopback the Workspace reaches (SEC-host-ports-reachable-from-workspace
+  // A port of the host's loopback the Workspace reaches (SEC-host-ports-refuse-the-engine
   // §1). The server listens on the port of the container's 127.0.0.1, and of its ::1 where it
   // has one, and announces each connection it accepts by an id. It listens until the call ends,
   // and then closes the connections nobody took. A port taken in the container fails the call.

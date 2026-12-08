@@ -1,7 +1,7 @@
 //! `brood daemon` on its own: one per user, told of by `status`, ended by `stop`. Its engine is a
 //! socket that never answers, so it holds no forward; the forwards it holds are tested against a real engine in
 //! `crates/brood-cli/tests/workspaces.rs`.
-//! Verifies: API-forwards-held-by-daemon G-19
+//! Verifies: API-daemon-holds-ports-both-ways G-19
 
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};

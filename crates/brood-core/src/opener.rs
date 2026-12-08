@@ -1,4 +1,4 @@
-//! Opens a URL in the host's browser (API-host-browser-opened-for-ports §1).
+//! Opens a URL in the host's browser (API-daemon-holds-ports-both-ways §13).
 
 use std::process::{Command, Stdio};
 
@@ -16,7 +16,7 @@ pub fn host() -> Opener {
 
 /// Refuses any URL but one of `http` or `https`: a URL may come from a repository's files or from
 /// what a program in the Workspace prints, and the host's opener reads other schemes and flags
-/// (API-host-browser-opened-for-ports §1).
+/// (API-daemon-holds-ports-both-ways §13).
 pub fn checked(url: &str) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();
     let web = (lower.starts_with("http://") || lower.starts_with("https://"))
@@ -78,7 +78,7 @@ fn open_with(program: &str, url: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-host-browser-opened-for-ports G-27
+    //! Verifies: API-daemon-holds-ports-both-ways G-27
     use super::*;
 
     #[test]

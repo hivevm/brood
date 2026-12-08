@@ -1,7 +1,7 @@
 //! Forwarded ports in one process: a host listener of the client, the call `Connect` over an
 //! in-memory duplex stream in place of the Exec Tunnel, and the Brood Server connecting to a
 //! local server. The test against a real container is in `crates/brood-cli/tests/workspaces.rs`.
-//! Verifies: API-forwards-held-by-daemon
+//! Verifies: API-daemon-holds-ports-both-ways
 
 use std::time::Duration;
 
@@ -137,7 +137,7 @@ fn free_port() -> u16 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with_the_tunnel() {
-    //! Verifies: API-forwards-held-by-daemon G-18
+    //! Verifies: API-daemon-holds-ports-both-ways G-18
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     let server = tokio::spawn(brood_server::serve(server_end, service));
@@ -217,7 +217,7 @@ async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_not() {
-    //! Verifies: API-forwards-held-by-daemon G-18
+    //! Verifies: API-daemon-holds-ports-both-ways G-18
     let connection = connection().await;
     // Servers of the "Workspace": in this test, on this machine, so that the host port of each is
     // taken and the holder serves the next free one.
@@ -331,7 +331,7 @@ async fn ask(client: &tokio::net::UdpSocket, host: u16, text: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_udp_port_carries_each_host_clients_datagrams_and_answers_to_it() {
-    //! Verifies: API-forwards-held-by-daemon G-18
+    //! Verifies: API-daemon-holds-ports-both-ways G-18
     let connection = connection().await;
     let (port, _echo) = udp_echo().await;
     let rule = move |p: u16| Rule {
@@ -372,7 +372,7 @@ async fn a_udp_port_carries_each_host_clients_datagrams_and_answers_to_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_udp_port_a_process_binds_is_found_and_served() {
-    //! Verifies: API-forwards-held-by-daemon G-18
+    //! Verifies: API-daemon-holds-ports-both-ways G-18
     let connection = connection().await;
     let (port, echo) = udp_echo().await;
     let rule = move |p: u16| Rule {
@@ -420,7 +420,7 @@ async fn a_udp_port_a_process_binds_is_found_and_served() {
 /// host's server, and one the host refuses is closed at once.
 #[tokio::test]
 async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_closes() {
-    //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+    //! Verifies: SEC-host-ports-refuse-the-engine G-25
     let host = upper_server().await;
     let inside = listen_free().await;
     let connection = connection().await;
@@ -521,4 +521,115 @@ async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_clos
 async fn listen_free() -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     listener.local_addr().unwrap().port()
+}
+
+/// A server on 127.0.0.1 that answers `GET /_ping` as the container engine does while `engine`
+/// is set, and with `404` otherwise. Any other connection gets its bytes back in upper case.
+async fn fake_engine(engine: std::sync::Arc<std::sync::atomic::AtomicBool>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let engine = engine.clone();
+            tokio::spawn(async move {
+                let mut received = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while !received.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match socket.read(&mut buffer).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => received.extend_from_slice(&buffer[..n]),
+                    }
+                }
+                if !received.starts_with(b"GET /_ping ") {
+                    let _ = socket.read_to_end(&mut received).await;
+                    let _ = socket.write_all(&received.to_ascii_uppercase()).await;
+                    return;
+                }
+                let answer: &[u8] = if engine.load(std::sync::atomic::Ordering::SeqCst) {
+                    b"HTTP/1.1 200 OK\r\nApi-Version: 1.47\r\nDocker-Experimental: false\r\n\
+                      Content-Length: 2\r\n\r\nOK"
+                } else {
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+                };
+                let _ = socket.write_all(answer).await;
+            });
+        }
+    });
+    port
+}
+
+/// A host port where the container engine answers is refused by name at `Listen`, and again
+/// before a connection is joined when the engine starts later; an ordinary server is joined.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_port_where_the_engine_answers_is_refused_at_listen_and_before_a_connection() {
+    // Verifies: SEC-host-ports-refuse-the-engine Q-1
+    let connection = connection().await;
+
+    // The engine answers at Listen: the port is refused, and nothing listens in the container.
+    let engine = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let host = fake_engine(engine.clone()).await;
+    let inside = listen_free().await;
+    let refused = tokio::time::timeout(
+        Duration::from_secs(10),
+        brood_client::forward::reach_host_at(
+            &connection,
+            inside,
+            ([127, 0, 0, 1], host).into(),
+            || panic!("a port of the engine was listened on"),
+            |_| {},
+        ),
+    )
+    .await
+    .expect("the refusal came at once")
+    .unwrap_err();
+    assert!(refused.contains(&host.to_string()), "{refused}");
+    assert!(refused.contains("engine"), "{refused}");
+    assert!(std::net::TcpListener::bind(("127.0.0.1", inside)).is_ok());
+
+    // An ordinary server is joined as before.
+    engine.store(false, std::sync::atomic::Ordering::SeqCst);
+    let (opened, is_open) = tokio::sync::oneshot::channel();
+    let held = {
+        let connection = connection.clone_handle();
+        tokio::spawn(async move {
+            brood_client::forward::reach_host_at(
+                &connection,
+                inside,
+                ([127, 0, 0, 1], host).into(),
+                move || {
+                    let _ = opened.send(());
+                },
+                |_| {},
+            )
+            .await
+        })
+    };
+    is_open.await.unwrap();
+    let mut socket = TcpStream::connect(("127.0.0.1", inside)).await.unwrap();
+    socket.write_all(b"from the workspace").await.unwrap();
+    socket.shutdown().await.unwrap();
+    let mut answer = String::new();
+    socket.read_to_string(&mut answer).await.unwrap();
+    assert_eq!(answer, "FROM THE WORKSPACE");
+
+    // The engine starts later: the next connection is closed without a byte, and the port is
+    // refused by name.
+    engine.store(true, std::sync::atomic::Ordering::SeqCst);
+    let mut socket = TcpStream::connect(("127.0.0.1", inside)).await.unwrap();
+    let _ = socket.write_all(b"to the engine").await;
+    let _ = socket.shutdown().await;
+    let mut answer = Vec::new();
+    tokio::time::timeout(Duration::from_secs(10), socket.read_to_end(&mut answer))
+        .await
+        .expect("the connection closed")
+        .ok();
+    assert!(answer.is_empty(), "{}", String::from_utf8_lossy(&answer));
+    let ended = tokio::time::timeout(Duration::from_secs(10), held)
+        .await
+        .expect("the port was refused")
+        .unwrap()
+        .unwrap_err();
+    assert!(ended.contains(&host.to_string()), "{ended}");
+    assert!(ended.contains("engine"), "{ended}");
 }

@@ -997,12 +997,12 @@ mod tests {
 
     #[test]
     fn the_forwarded_ports_are_read_from_the_metadata_label() {
-        //! Verifies: API-forwards-held-by-daemon
+        //! Verifies: API-daemon-holds-ports-both-ways
         let label = r#"[{"forwardPorts":[8000,3000]},{"forwardPorts":[3000,"db:5432"]}]"#;
         assert_eq!(forward_ports(label), [8000, 3000]);
         assert!(forward_ports("not json").is_empty());
         // A later entry's attributes of a port win; the other ports' come from the last that
-        // sets them (API-forwards-held-by-daemon §2).
+        // sets them (API-daemon-holds-ports-both-ways §2).
         let label = r#"[{"portsAttributes":{"3000":{"label":"base"}},"otherPortsAttributes":{"onAutoForward":"silent"}},{"portsAttributes":{"3000":{"label":"app"}}}]"#;
         let attributes = ports_attributes(label);
         assert_eq!(attributes.of(3000).label.as_deref(), Some("app"));

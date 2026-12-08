@@ -75,6 +75,10 @@ pub struct Shared {
 
 /// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
 /// and the rest as written: a folder that does not exist yet still compares by where it would lie.
+/// Paths compare with `..` removed (SEC-logins-shared-with-local-sources §4): a `..` with no name
+/// before it is dropped, where `brood_devcontainer::normal` keeps it, since that one cleans paths
+/// that may be relative and must not climb out unseen. For an absolute path the two agree once
+/// links are resolved, as `/..` is `/`; only a relative path, a bind source of `share`, differs.
 pub(crate) fn resolved(path: &Path) -> PathBuf {
     let mut lexical = PathBuf::new();
     for component in path.components() {
@@ -100,14 +104,6 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
             _ => return lexical,
         }
     }
-}
-
-/// A container path without `.` and a trailing slash, to compare targets.
-fn normal(target: &str) -> PathBuf {
-    Path::new(target)
-        .components()
-        .filter(|c| *c != Component::CurDir)
-        .collect()
 }
 
 /// The mounts and variables that give the Workspace of `definition` the host's logins found
@@ -154,12 +150,11 @@ pub fn share(
         // Made where it is missing, whoever mounts it: the engine binds no missing source.
         shared.folders.push(host.clone());
         let wanted = resolved(&host);
-        let mounted = own.iter().any(|m| {
-            m.kind == MountKind::Bind
-                && m.source
-                    .as_deref()
-                    .is_some_and(|s| resolved(Path::new(s)) == wanted)
-        });
+        // A mount from the host is a bind, or a volume whose source is an absolute path, by the
+        // one rule of `host_path` (§4), as `withhold` reads it.
+        let mounted = own
+            .iter()
+            .any(|m| crate::host_path(m).is_some_and(|s| resolved(s) == wanted));
         if mounted {
             continue;
         }
@@ -173,7 +168,10 @@ pub fn share(
                 login.default_target().to_string()
             }
         };
-        if let Some(other) = own.iter().find(|m| normal(&m.target) == normal(&target)) {
+        if let Some(other) = own
+            .iter()
+            .find(|m| crate::mount_target(&m.target) == crate::mount_target(&target))
+        {
             return Err(refuse(format!(
                 "the mount {} → {} takes the place where brood shares the host's {} login \
                  ({}); this Workspace shares it, so drop that mount or point {} in \
@@ -186,7 +184,7 @@ pub fn share(
             )));
         }
         if let Some(added) = shared.mounts.iter().find(|m| {
-            let (a, b) = (normal(&m.target), normal(&target));
+            let (a, b) = (crate::mount_target(&m.target), crate::mount_target(&target));
             a.starts_with(&b) || b.starts_with(&a)
         }) {
             return Err(refuse(format!(
@@ -259,24 +257,19 @@ pub fn withhold(
     };
     let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
     for mount in own {
-        let Some(source) = mount.source.as_deref() else {
+        // A mount from the host is a bind, or a volume whose source is an absolute path, by the
+        // one rule of `host_path` (§4).
+        let Some(source) = crate::host_path(mount) else {
             continue;
         };
-        let absolute = Path::new(source).is_absolute();
-        // A volume's name holds no `/`; an absolute source names a host path.
-        let from_host =
-            mount.kind == MountKind::Bind || (mount.kind == MountKind::Volume && absolute);
-        if !from_host {
-            continue;
-        }
-        if !absolute {
+        if !source.is_absolute() {
             return Err(refuse(
                 mount,
                 "names no absolute host path, so brood cannot tell whether it reaches a login"
                     .into(),
             ));
         }
-        let source = resolved(Path::new(source));
+        let source = resolved(source);
         for login in Login::ALL {
             let folders = candidate_folders(login, env);
             if folders.is_empty() {
@@ -462,6 +455,23 @@ mod tests {
                 PathBuf::from("/nonexistent/home/u/.claude"),
                 PathBuf::from("/nonexistent/home/u/.config/gh")
             ]
+        );
+    }
+
+    #[test]
+    fn a_login_mounted_by_a_volume_named_by_its_absolute_path_gets_no_second_mount() {
+        let volume = Mount {
+            kind: MountKind::Volume,
+            ..bind("/nonexistent/home/u/.claude", "/home/vscode/.claude")
+        };
+        let shared = share(&definition(vec![volume], &[]), &host(HOME)).unwrap();
+        assert_eq!(
+            shown(&shared.mounts),
+            [("/nonexistent/home/u/.config/gh", "/brood/gh")]
+        );
+        assert_eq!(
+            shared.env,
+            [("GH_CONFIG_DIR".to_string(), "/brood/gh".to_string())]
         );
     }
 

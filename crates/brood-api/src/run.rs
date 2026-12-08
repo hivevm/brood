@@ -1,10 +1,13 @@
 //! Runs a Workspace's VS Code tasks and launch configurations without a debugger, as `brood task`,
-//! `brood launch`, and the web UI's tab `Run` do (API-vscode-tasks-and-launch-run). The files are
+//! `brood launch`, and the web UI's tab `Run` do (API-vscode-runs-with-aliases). The files are
 //! read by `brood_devcontainer::vscode`; here their commands run through the Brood Server.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 
 use brood_client::{Connection, ProcessEvent};
+use brood_core::opener::Opener;
 use brood_core::vscode::{self, Input, Launch, LaunchKind, Runnables, Task, TaskKind, Variables};
 use regex::Regex;
 
@@ -15,11 +18,15 @@ const MAX_FILE: usize = 1024 * 1024;
 /// missing holds nothing (§1).
 pub async fn load(connection: &mut Connection, folder: &str) -> Result<Runnables, String> {
     let mut read = async |file: &str| {
-        connection
+        match connection
             .read_file_up_to(&format!("{folder}/{file}"), MAX_FILE)
             .await
-            .map_err(|e| format!("{file}: {e}"))
-            .map(|bytes| bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
+        {
+            Ok(bytes) => Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned())),
+            // §1: "A file that is missing holds nothing."
+            Err(e) if e.is_not_found() => Ok(None),
+            Err(e) => Err(format!("{file}: {e}")),
+        }
     };
     let mut runnables = Runnables::default();
     if let Some(text) = read(vscode::TASKS_FILE).await? {
@@ -99,22 +106,23 @@ fn shell_of(values: &Values<'_>) -> String {
         .unwrap_or_else(|| "sh".into())
 }
 
-/// Refuses every variable Brood does not interpret in `texts`, before anything runs (§6).
+/// Refuses an unclosed variable in `texts`, and every variable Brood does not interpret, before
+/// anything runs (API-vscode-runs-with-aliases §6).
 fn refuse_unknown(texts: &[String]) -> Result<(), String> {
+    if let Some(refusal) = texts.iter().find_map(|t| vscode::unclosed_variable(t)) {
+        return Err(refusal);
+    }
     let unknown: Vec<String> = texts
         .iter()
         .flat_map(|t| vscode::unknown_variables(t))
         .collect();
     match unknown.first() {
         None => Ok(()),
-        Some(name) => Err(format!(
-            "the variable ${{{name}}} is not interpreted by brood; it reads workspaceFolder, \
-             workspaceFolderBasename, env, input, and pathSeparator"
-        )),
+        Some(name) => Err(vscode::refusal(name)),
     }
 }
 
-/// The texts of the task `label` and of what it depends on, as their records show them.
+/// The texts of the task `label` and of what it depends on, whose variables a run substitutes.
 fn task_texts(runnables: &Runnables, label: &str) -> Vec<String> {
     let mut texts = Vec::new();
     let mut seen: Vec<String> = Vec::new();
@@ -124,7 +132,7 @@ fn task_texts(runnables: &Runnables, label: &str) -> Vec<String> {
             continue;
         }
         if let Some(task) = vscode::find_task(&runnables.tasks, &label) {
-            texts.push(format!("{task:?}"));
+            texts.extend(task.texts().into_iter().map(String::from));
             next.extend(task.depends_on.iter().cloned());
         }
         seen.push(label);
@@ -149,16 +157,35 @@ pub struct Run {
 
 /// The values of the variables, with the inputs asked through `ask` once each (§6).
 pub struct Values<'a> {
-    pub folder: String,
-    pub env: HashMap<String, String>,
-    pub inputs: Vec<Input>,
-    pub answers: HashMap<String, String>,
-    pub ask: &'a (dyn Fn(&Input) -> Result<String, String> + Send + Sync),
+    folder: String,
+    env: HashMap<String, String>,
+    inputs: Vec<Input>,
+    answers: HashMap<String, String>,
+    ask: &'a (dyn Fn(&Input) -> Result<String, String> + Send + Sync),
     /// The tasks run to their end or ready in this run, which a second `dependsOn` reuses.
-    pub done: Vec<String>,
+    done: Vec<String>,
 }
 
-impl Values<'_> {
+impl<'a> Values<'a> {
+    /// The values for the Workspace's `folder` and its environment `env`: an input that
+    /// `answers` holds is not asked.
+    pub fn new(
+        folder: String,
+        env: HashMap<String, String>,
+        inputs: Vec<Input>,
+        answers: HashMap<String, String>,
+        ask: &'a (dyn Fn(&Input) -> Result<String, String> + Send + Sync),
+    ) -> Self {
+        Self {
+            folder,
+            env,
+            inputs,
+            answers,
+            ask,
+            done: Vec::new(),
+        }
+    }
+
     /// `text` with its variables substituted.
     pub fn substitute(&mut self, text: &str) -> Result<String, String> {
         let env = self.env.clone();
@@ -213,7 +240,7 @@ impl Values<'_> {
 }
 
 /// The command of `task`, its variables substituted (§2).
-pub fn task_run(task: &Task, values: &mut Values<'_>) -> Result<Run, String> {
+fn task_run(task: &Task, values: &mut Values<'_>) -> Result<Run, String> {
     let argv = match &task.kind {
         TaskKind::Shell { command, args } => {
             let line = vscode::shell_line(&values.substitute(command)?, &values.all(args)?);
@@ -284,11 +311,168 @@ pub fn task_run(task: &Task, values: &mut Values<'_>) -> Result<Run, String> {
 pub trait Report: Send + Sync {
     fn note(&self, line: &str);
     fn output(&self, data: &[u8], error: bool);
+    /// A line on what `dispatch` started, opened, or did not run, for a caller that shows it as
+    /// it comes; `Started` holds the same.
+    fn told(&self, _line: &str) {}
+    /// Called once a compound's configurations started; `dispatch` waits for their addresses
+    /// until each opened or what this returns ends. By default it ends at once, as the API
+    /// answers: each configuration's watcher runs on and opens its address on its own.
+    fn waiting(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(std::future::ready(()))
+    }
+}
+
+/// What a run names: a task, a launch configuration, or a compound (§7).
+#[derive(Clone, Copy, Debug)]
+pub enum Target<'a> {
+    Task(&'a str),
+    Launch(&'a str),
+    Compound(&'a str),
+}
+
+/// What `dispatch` started: the Sessions, the URLs opened, the notes, and the main command where
+/// the caller runs it attached.
+#[derive(Default)]
+pub struct Started {
+    pub sessions: Vec<u64>,
+    pub opened: Vec<String>,
+    pub notes: Vec<String>,
+    pub attach: Option<(Run, Option<ServerReady>)>,
+}
+
+/// Runs `target` after what it needs first, as `brood task`, `brood launch`, and the API do
+/// (§7). With `attach`, the main command of a task or a launch configuration is left to the
+/// caller, which runs it attached; otherwise it runs detached. A background task runs detached
+/// until it is ready. A compound runs each of its configurations detached, each with a detached
+/// watcher that opens the address of its `serverReadyAction` (§5); it then waits for each
+/// address, or for its Session to end, until `Report::waiting` ends.
+pub async fn dispatch(
+    connection: &Connection,
+    runnables: &Runnables,
+    target: Target<'_>,
+    attach: bool,
+    values: &mut Values<'_>,
+    report: &dyn Report,
+    opener: &Opener,
+) -> Result<Started, String> {
+    let mut started = Started::default();
+    let (names, compound) = match target {
+        Target::Task(label) => {
+            let main = prepare_task(connection, runnables, label, values, report).await?;
+            for note in &main.notes {
+                report.told(note);
+            }
+            started.notes.extend(main.notes.clone());
+            if main.background {
+                started
+                    .sessions
+                    .push(start_background(connection, &main, report).await?);
+            } else if attach {
+                started.attach = Some((main, None));
+            } else {
+                started
+                    .sessions
+                    .push(start_detached(connection, &main).await?);
+            }
+            return Ok(started);
+        }
+        Target::Launch(name) => (vec![name.to_string()], false),
+        // §4: a compound launches each of its configurations.
+        Target::Compound(compound) => (
+            runnables
+                .compounds
+                .iter()
+                .find(|c| c.name == compound)
+                .ok_or_else(|| format!("no compound is named '{compound}'"))?
+                .configurations
+                .clone(),
+            true,
+        ),
+    };
+    // Each watcher is spawned detached, so that it outlives the caller's wait, a client that
+    // went away, and an error of a later configuration.
+    let mut watching = Vec::new();
+    for name in &names {
+        match prepare_launch(connection, runnables, name, values, report).await? {
+            Launched::Run(main, ready) if attach && !compound => {
+                started.attach = Some((main, ready));
+            }
+            Launched::Run(main, ready) => {
+                let id = start_detached(connection, &main).await?;
+                report.told(&format!("'{name}' runs on as Session {id}"));
+                started.sessions.push(id);
+                if let Some(ready) = ready {
+                    let watch = tokio::spawn(open_when_ready(
+                        connection.clone_handle(),
+                        id,
+                        ready,
+                        opener.clone(),
+                    ));
+                    if compound {
+                        watching.push(watch);
+                    }
+                }
+            }
+            Launched::Open(url) => {
+                report.told(&format!("opening {url}"));
+                if let Err(e) = opener(&url) {
+                    report.told(&e);
+                    started.notes.push(e);
+                }
+                started.opened.push(url);
+            }
+            Launched::NotRun(note) => {
+                let named = format!("{name}: {note}");
+                report.told(if compound { &named } else { &note });
+                started.notes.push(named);
+            }
+        }
+    }
+    // §7: `brood launch` waits for each serverReadyAction of a compound to open its address, or
+    // for its Session to end; the caller may end the wait, and the Sessions and watchers run on.
+    // The API answers at once, as the default of `waiting` ends at once.
+    if !watching.is_empty() {
+        tokio::select! {
+            biased;
+            _ = report.waiting() => {}
+            _ = async {
+                for watch in watching {
+                    let _ = watch.await;
+                }
+            } => {}
+        }
+    }
+    Ok(started)
+}
+
+/// Watches the Session `id` and opens the URL of the first line `ready` matches, on the host
+/// (§5).
+pub async fn open_when_ready(
+    mut connection: Connection,
+    id: u64,
+    ready: ServerReady,
+    opener: Opener,
+) {
+    let Ok(mut process) = connection.watch_process(id).await else {
+        return;
+    };
+    let mut lines = crate::lines::Lines::default();
+    while let Ok(Some(event)) = process.next().await {
+        let (data, error) = match event {
+            ProcessEvent::Stdout(data) => (data, false),
+            ProcessEvent::Stderr(data) => (data, true),
+            _ => return,
+        };
+        if let Some(url) = lines.push(&data, error).iter().find_map(|l| ready.url(l)) {
+            let _ = opener(&url);
+            return;
+        }
+    }
 }
 
 /// Runs what `label` needs before it: its dependencies, at once or in sequence, each to its end
 /// or, in the background, until it is ready (§2, §3). Returns the task itself, unrun.
-pub async fn prepare_task(
+async fn prepare_task(
     connection: &Connection,
     runnables: &Runnables,
     label: &str,
@@ -372,7 +556,7 @@ async fn run_dependencies(
 }
 
 /// Runs `run` bound to the call, its output reported, and returns its exit status.
-pub async fn run_to_end(
+async fn run_to_end(
     connection: &Connection,
     run: &Run,
     report: &dyn Report,
@@ -401,7 +585,7 @@ pub async fn run_to_end(
 /// Starts the background task `run` as a Session and returns its id once it is ready: once a line
 /// matches its `endsPattern`, or at its first line. A Session of the same command that runs
 /// already is reused, and counts as ready (§3).
-pub async fn start_background(
+async fn start_background(
     connection: &Connection,
     run: &Run,
     report: &dyn Report,
@@ -429,10 +613,7 @@ pub async fn start_background(
         .close_stdin()
         .await
         .map_err(|e| e.to_string())?;
-    let (mut out, mut err) = (
-        crate::telemetry::Lines::default(),
-        crate::telemetry::Lines::default(),
-    );
+    let mut lines = crate::lines::Lines::default();
     let deadline = tokio::time::Instant::now() + READY_WITHIN;
     loop {
         let event = match tokio::time::timeout_at(deadline, process.next()).await {
@@ -462,11 +643,13 @@ pub async fn start_background(
             }
         };
         report.output(&data, error);
-        let lines = if error { &mut err } else { &mut out };
-        let ready = lines.push(&data).iter().any(|line| match &run.ready_at {
-            Some(regex) => regex.is_match(&plain(line)),
-            None => true,
-        });
+        let ready = lines
+            .push(&data, error)
+            .iter()
+            .any(|line| match &run.ready_at {
+                Some(regex) => regex.is_match(&plain(line)),
+                None => true,
+            });
         if ready {
             process.detach().await;
             return Ok(id);
@@ -475,7 +658,7 @@ pub async fn start_background(
 }
 
 /// Starts `main` as a process Session that runs on without a client, and returns its id.
-pub async fn start_detached(connection: &Connection, main: &Run) -> Result<u64, String> {
+async fn start_detached(connection: &Connection, main: &Run) -> Result<u64, String> {
     let mut connection = connection.clone_handle();
     let process = connection
         .run_session(&main.argv, &main.env, &main.cwd, true)
@@ -492,7 +675,7 @@ pub async fn start_detached(connection: &Connection, main: &Run) -> Result<u64, 
 }
 
 /// What a launch configuration comes to, once its `preLaunchTask` ran (§4).
-pub enum Launched {
+enum Launched {
     /// A command to run, with the URL its output opens where `serverReadyAction` asks.
     Run(Run, Option<ServerReady>),
     /// A URL for the host's browser.
@@ -524,7 +707,7 @@ impl ServerReady {
 }
 
 /// Runs the `preLaunchTask` of the configuration `name` and returns what it comes to (§4).
-pub async fn prepare_launch(
+async fn prepare_launch(
     connection: &Connection,
     runnables: &Runnables,
     name: &str,
@@ -537,7 +720,7 @@ pub async fn prepare_launch(
         .find(|l| l.name == name)
         .ok_or_else(|| format!("no launch configuration is named '{name}'"))?
         .clone();
-    let mut texts = vec![format!("{launch:?}")];
+    let mut texts: Vec<String> = launch.texts().into_iter().map(String::from).collect();
     if let Some(label) = &launch.pre_launch_task {
         texts.extend(task_texts(runnables, label));
     }
@@ -656,12 +839,12 @@ async fn build(
         .close_stdin()
         .await
         .map_err(|e| e.to_string())?;
-    let mut lines = crate::telemetry::Lines::default();
+    let mut lines = crate::lines::Lines::default();
     let mut executables: Vec<String> = Vec::new();
     let status = loop {
         match process.next().await.map_err(|e| e.to_string())? {
             Some(ProcessEvent::Stdout(data)) => {
-                for line in lines.push(&data) {
+                for line in lines.push(&data, false) {
                     if let Some(found) = artifact(&line, name, kind)
                         && !executables.contains(&found)
                     {
@@ -715,19 +898,7 @@ fn artifact(line: &str, name: Option<&str>, kind: Option<&str>) -> Option<String
 
 /// The inputs the task `label` asks, with those of what it depends on.
 pub fn task_inputs(runnables: &Runnables, label: &str) -> Vec<String> {
-    let mut texts = Vec::new();
-    let mut seen: Vec<String> = Vec::new();
-    let mut next = vec![label.to_string()];
-    while let Some(label) = next.pop() {
-        if seen.contains(&label) {
-            continue;
-        }
-        if let Some(task) = vscode::find_task(&runnables.tasks, &label) {
-            texts.push(format!("{task:?}"));
-            next.extend(task.depends_on.iter().cloned());
-        }
-        seen.push(label);
-    }
+    let texts = task_texts(runnables, label);
     vscode::inputs_in(texts.iter().map(String::as_str))
 }
 
@@ -736,7 +907,7 @@ pub fn launch_inputs(runnables: &Runnables, name: &str) -> Vec<String> {
     let Some(launch) = runnables.launches.iter().find(|l| l.name == name) else {
         return Vec::new();
     };
-    let mut ids = vscode::inputs_in([format!("{launch:?}").as_str()]);
+    let mut ids = vscode::inputs_in(launch.texts());
     if let Some(task) = &launch.pre_launch_task {
         for id in task_inputs(runnables, task) {
             if !ids.contains(&id) {
@@ -749,8 +920,40 @@ pub fn launch_inputs(runnables: &Runnables, name: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-vscode-tasks-and-launch-run G-28
+    //! Verifies: API-vscode-runs-with-aliases G-28
     use super::*;
+
+    #[test]
+    fn the_inputs_of_a_run_are_those_of_the_texts_it_substitutes() {
+        let (tasks, _) = vscode::read_tasks(
+            r#"{ "tasks": [
+              { "label": "pre ${input:label}", "type": "shell", "command": "echo ${input:command}",
+                "options": { "env": { "${input:key}": "${input:value}" } } } ] }"#,
+        )
+        .unwrap();
+        let (launches, _, _) = vscode::read_launch(
+            r#"{ "configurations": [
+              { "name": "web ${input:name}", "type": "chrome", "request": "launch",
+                "url": "http://localhost:${input:port}", "preLaunchTask": "pre ${input:label}",
+                "serverReadyAction": { "pattern": "${input:pattern}", "uriFormat": "${input:uri}",
+                  "action": "openExternally" } } ] }"#,
+        )
+        .unwrap();
+        let runnables = Runnables {
+            tasks,
+            launches,
+            ..Runnables::default()
+        };
+        // §6: a name, a label, a key, or a pattern is not substituted, so it asks nothing.
+        assert_eq!(
+            task_inputs(&runnables, "pre ${input:label}"),
+            ["command", "value"]
+        );
+        assert_eq!(
+            launch_inputs(&runnables, "web ${input:name}"),
+            ["port", "uri", "command", "value"]
+        );
+    }
 
     #[test]
     fn server_ready_takes_the_first_group_or_the_whole_match() {

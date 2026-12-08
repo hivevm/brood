@@ -1,5 +1,5 @@
 //! `portsAttributes` and `otherPortsAttributes`: how Brood forwards a port the Definition names
-//! or a process in the container opens (API-forwards-held-by-daemon §1, §5, §6, §7).
+//! or a process in the container opens (API-daemon-holds-ports-both-ways §1, §5, §6, §7).
 
 use serde_json::{Map, Value};
 

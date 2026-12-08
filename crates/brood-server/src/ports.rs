@@ -1,5 +1,5 @@
 //! The ports processes in the container listen on, read from `/proc/net` and streamed as they
-//! start and stop (API-forwards-held-by-daemon §3). The server itself listens on no port.
+//! start and stop (API-daemon-holds-ports-both-ways §3). The server itself listens on no port.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -95,16 +95,24 @@ pub(crate) fn watch(
             tick.tick().await;
             let read = dir.clone();
             let range = clients.clone();
+            // The server's own listeners of `Listen` are no port of the Workspace
+            // (SEC-host-ports-refuse-the-engine §1). They are taken before and after the
+            // read, so that a listener seen in the tables is one of them, even where its call
+            // began or ended during the read.
+            let before = own.as_ref().map(|own| own.own());
             let Ok(mut now) =
                 tokio::task::spawn_blocking(move || listening(&read, range.as_ref())).await
             else {
                 return;
             };
-            // The server's own listeners of `Listen` are no port of the Workspace
-            // (SEC-host-ports-reachable-from-workspace §1).
-            if let Some(own) = &own {
-                now.retain(|(transport, port)| {
-                    *transport != Transport::Tcp as i32 || !own.listens(*port)
+            if let (Some(before), Some(own)) = (before, &own) {
+                let own = before.join(own.own());
+                // A port a call binds is the server's where the bind succeeds, and a port of the
+                // Workspace's where it fails: it keeps what it was in the round before.
+                now.retain(|key @ (transport, port)| {
+                    *transport != Transport::Tcp as i32
+                        || !(own.listening.contains(port)
+                            || own.binding.contains(port) && !known.contains(key))
                 });
             }
             let stopped = known.difference(&now).map(|p| (*p, false));
@@ -153,14 +161,14 @@ mod tests {
 
     #[tokio::test]
     async fn the_servers_own_listener_of_listen_is_no_port_of_the_workspace() {
-        //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+        //! Verifies: SEC-host-ports-refuse-the-engine G-25
         let dir = std::env::temp_dir().join(format!("brood-proc-own-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tcp"), TCP).unwrap();
         std::fs::write(dir.join("tcp6"), TCP6).unwrap();
         std::fs::write(dir.join("udp"), UDP).unwrap();
         let own = std::sync::Arc::new(crate::forward::Pending::default());
-        own.listen_on(8080);
+        let _listening = own.listen_on(8080);
         let mut events = watch(&dir, Duration::from_millis(10), Some(own));
         use tokio_stream::StreamExt;
         let mut seen = BTreeSet::new();
@@ -172,9 +180,66 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    #[tokio::test]
+    async fn the_listener_a_listen_call_opens_is_never_reported() {
+        //! Verifies: SEC-host-ports-refuse-the-engine G-25
+        let pending = std::sync::Arc::new(crate::forward::Pending::default());
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut events = watch(
+            PROC_NET,
+            Duration::from_millis(10),
+            Some(std::sync::Arc::clone(&pending)),
+        );
+        let held = crate::forward::listen_call(port.into(), std::sync::Arc::clone(&pending))
+            .await
+            .unwrap();
+        // Rounds during the call, and after it, whose listener closes as its stream drops.
+        use tokio_stream::StreamExt;
+        let mut held = Some(held);
+        for _ in 0..2 {
+            let until = tokio::time::Instant::now() + Duration::from_millis(150);
+            while let Ok(Some(event)) = tokio::time::timeout_at(until, events.next()).await {
+                let event = event.unwrap();
+                assert!(
+                    event.port != u32::from(port) || event.transport != Transport::Tcp as i32,
+                    "{event:?}"
+                );
+            }
+            held.take();
+        }
+    }
+
+    #[tokio::test]
+    async fn a_port_of_the_workspaces_stays_found_while_a_listen_call_fails_to_bind_it() {
+        //! Verifies: SEC-host-ports-refuse-the-engine G-25
+        let dir = std::env::temp_dir().join(format!("brood-proc-bind-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tcp"), TCP).unwrap();
+        let pending = std::sync::Arc::new(crate::forward::Pending::default());
+        let mut events = watch(
+            &dir,
+            Duration::from_millis(10),
+            Some(std::sync::Arc::clone(&pending)),
+        );
+        use tokio_stream::StreamExt;
+        let first = events.next().await.unwrap().unwrap();
+        assert_eq!((first.port, first.listening), (8080, true));
+        // A bind of 8080 fails on the Workspace's process, and one of 3000 has not ended yet.
+        let _failing = pending.bind_on(8080);
+        let _binding = pending.bind_on(3000);
+        std::fs::write(dir.join("tcp6"), TCP6).unwrap();
+        let quiet = tokio::time::timeout(Duration::from_millis(100), events.next()).await;
+        assert!(quiet.is_err(), "{quiet:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn the_tables_of_a_folder_are_read_by_transport() {
-        //! Verifies: API-forwards-held-by-daemon G-18
+        //! Verifies: API-daemon-holds-ports-both-ways G-18
         let dir = std::env::temp_dir().join(format!("brood-proc-net-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tcp"), TCP).unwrap();

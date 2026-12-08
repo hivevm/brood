@@ -1,5 +1,5 @@
 //! The client of the Brood Server: gRPC over one HTTP/2 connection on an Exec Tunnel, opened by
-//! the Handshake (API-server-relay-and-stop-byte §7, §8).
+//! the Handshake (API-server-relay-and-listen-ports §7, §8).
 
 pub mod claude;
 pub mod forward;

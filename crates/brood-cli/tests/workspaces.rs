@@ -4,7 +4,7 @@
 //! Verifies: G-3 G-5 G-9 G-11 API-subset-grown-by-accepted-adrs
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-subset-grown-by-accepted-adrs ARC-features-fetched-and-committed
-//! Verifies: SEC-lifecycle-and-host-commands G-22 API-forwards-held-by-daemon
+//! Verifies: SEC-lifecycle-and-host-commands G-22 API-daemon-holds-ports-both-ways
 //! Verifies: ARC-host-ids-gated-per-engine Q-4
 //! Verifies: ARC-images-built-from-dockerfile G-21 API-run-args-and-host-requirements
 
@@ -698,6 +698,116 @@ fn a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_us
     assert_eq!(owner, host, "the file belongs to another user on the host");
 }
 
+#[test]
+#[ignore = "needs a container engine"]
+fn a_workspace_writes_into_its_host_folder_under_selinux() {
+    // Verifies: SEC-selinux-off-for-host-paths
+    // The step of Q-4's checklist that scripts/check-integration.sh runs where the engine names
+    // SELinux. A container that binds the folder without `label=disable` must fail to write into
+    // it, so that the pass proves the engine enforces SELinux, not only reports it.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let docker = Docker::connect_with_defaults().unwrap();
+    let options = runtime
+        .block_on(docker.info())
+        .unwrap()
+        .security_options
+        .unwrap_or_default();
+    if !options
+        .iter()
+        .any(|o| o.split(',').next() == Some("name=selinux"))
+    {
+        eprintln!(
+            "checklist: the engine names no SELinux in {options:?}, nothing to write under it"
+        );
+        return;
+    }
+    let scratch = Scratch::new("selinux");
+    let name = format!("brood-it-selinux-{}", std::process::id());
+    let base = "mcr.microsoft.com/devcontainers/base:debian";
+    let folder = scratch.definition("a", &name, base);
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up failed: {stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch.shell(&format!(
+        "cd /workspaces/{name} && touch written && echo \"[written]\"; exit\n"
+    ));
+    assert!(shown.contains("[written]"), "{shown}");
+    assert!(
+        folder.join("written").exists(),
+        "no file in the host folder"
+    );
+
+    let denied = runtime.block_on(write_without_label_disable(&docker, base, &folder));
+    eprintln!("checklist: a container without label=disable exited {denied} on its write");
+    assert_ne!(
+        denied, 0,
+        "a container without label=disable wrote into the host folder"
+    );
+    assert!(
+        !folder.join("denied").exists(),
+        "a container without label=disable wrote into the host folder"
+    );
+}
+
+/// Runs a container of `image` that binds `folder` without `label=disable` and writes into it,
+/// removes it, and returns its exit code.
+async fn write_without_label_disable(docker: &Docker, image: &str, folder: &Path) -> i64 {
+    use bollard::models::{ContainerCreateBody, HostConfig};
+    use futures_util::StreamExt;
+    let body = ContainerCreateBody {
+        image: Some(image.into()),
+        entrypoint: Some(vec!["touch".into(), "/probe/denied".into()]),
+        host_config: Some(HostConfig {
+            binds: Some(vec![format!("{}:/probe", folder.display())]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let probe = Probe(
+        docker
+            .create_container(None, body)
+            .await
+            .expect("create")
+            .id,
+    );
+    let id = &probe.0;
+    docker.start_container(id, None).await.expect("start");
+    match docker.wait_container(id, None).next().await {
+        Some(Ok(r)) => r.status_code,
+        Some(Err(bollard::errors::Error::DockerContainerWaitError { code, .. })) => code,
+        other => panic!("no exit of {id}: {other:?}"),
+    }
+}
+
+/// A container of a test's own, removed when it is dropped, a step that panicked included.
+struct Probe(String);
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        let id = self.0.clone();
+        // A thread of its own, since the test's runtime cannot block on the removal.
+        let _ = std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async {
+                if let Ok(docker) = Docker::connect_with_defaults() {
+                    let options = RemoveContainerOptionsBuilder::new().force(true).build();
+                    let _ = docker.remove_container(&id, Some(options)).await;
+                }
+            });
+        })
+        .join();
+    }
+}
+
 /// Stops the container of the Workspace `name`.
 fn stop(name: &str) {
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -783,7 +893,7 @@ fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
 #[test]
 #[ignore = "needs a container engine"]
 fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
-    //! Verifies: API-forwards-held-by-daemon G-19
+    //! Verifies: API-daemon-holds-ports-both-ways G-19
     use std::io::{Read, Write};
     const PORT: u16 = 18767;
     let scratch = Scratch::new("daemon");
@@ -844,7 +954,7 @@ fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
 #[test]
 #[ignore = "needs a container engine"]
 fn brood_forward_finds_a_port_a_process_opens_and_serves_it_under_its_label() {
-    //! Verifies: API-forwards-held-by-daemon G-18
+    //! Verifies: API-daemon-holds-ports-both-ways G-18
     use std::io::{BufRead, BufReader, Read, Write};
     const PORT: u16 = 18766;
     let scratch = Scratch::new("found");

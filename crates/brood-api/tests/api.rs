@@ -232,7 +232,7 @@ impl Backend for Fake {
             return Err(CoreError::Engine("the exec failed".into()));
         }
         let (client_end, mut server_end) = tokio::io::duplex(64 * 1024);
-        // The relay's first byte: a server answered (API-server-relay-and-stop-byte §4).
+        // The relay's first byte: a server answered (API-server-relay-and-listen-ports §4).
         tokio::io::AsyncWriteExt::write_all(&mut server_end, &[1])
             .await
             .map_err(CoreError::Io)?;
@@ -1212,7 +1212,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_frees_them_on_stop() {
-    //! Verifies: API-forwards-held-by-daemon
+    //! Verifies: API-daemon-holds-ports-both-ways
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = free.local_addr().unwrap().port();
@@ -1267,6 +1267,18 @@ fn served_at(port: u16) -> serde_json::Value {
     })
 }
 
+/// The attributes that forward `port` where it is found, and ignore every other port the test
+/// process listens on.
+fn only_found(port: u16) -> brood_core::PortsAttributes {
+    brood_core::PortsAttributes {
+        entries: vec![((port, port), brood_core::PortAttributes::default())],
+        other: Some(brood_core::PortAttributes {
+            on_auto_forward: brood_core::OnAutoForward::Ignore,
+            ..Default::default()
+        }),
+    }
+}
+
 /// A port of 127.0.0.1 that nothing listens on now.
 fn free_port() -> u16 {
     let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1288,7 +1300,7 @@ async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
-    //! Verifies: API-forwards-held-by-daemon
+    //! Verifies: API-daemon-holds-ports-both-ways
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -1311,7 +1323,7 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
-    //! Verifies: API-forwards-held-by-daemon G-18
+    //! Verifies: API-daemon-holds-ports-both-ways G-18
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -1635,7 +1647,7 @@ async fn a_session_ends_through_the_api_by_its_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
-    //! Verifies: API-forwards-held-by-daemon G-19
+    //! Verifies: API-daemon-holds-ports-both-ways G-19
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -1804,7 +1816,7 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_port_pair_at_its_host_port()
  {
-    //! Verifies: API-host-browser-opened-for-ports G-27
+    //! Verifies: API-daemon-holds-ports-both-ways G-27
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let (browse, notify, inside, host) = (free_port(), free_port(), free_port(), free_port());
     *fake.ports.lock().unwrap() = vec![browse, notify];
@@ -1902,7 +1914,7 @@ async fn output_of(fake: &Fake, id: u64) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_the_hosts_browser() {
-    //! Verifies: API-vscode-tasks-and-launch-run G-28
+    //! Verifies: API-vscode-runs-with-aliases G-28
     let folder = std::env::temp_dir().join(format!("brood-api-run-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -2054,18 +2066,165 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
         !folder.join("prep.txt").exists(),
         "a dependency ran before the unknown variable was refused"
     );
+
+    // An unclosed variable is refused by name before anything runs, as an unknown one is.
+    // Verifies: API-vscode-runs-with-aliases
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [
+          { "label": "prep", "type": "shell", "command": "echo prepared > prep.txt" },
+          { "label": "open", "type": "shell", "dependsOn": ["prep"], "command": "echo ${workspaceFolder" } ] }"#,
+    )
+    .unwrap();
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"task":"open"}"#)
+        .await;
+    let refused = String::from_utf8_lossy(&body);
+    assert_eq!(status, 400, "{refused}");
+    assert!(refused.contains("${workspaceFolder"), "{refused}");
+    assert!(refused.contains("unclosed"), "{refused}");
+    assert!(
+        !folder.join("prep.txt").exists(),
+        "a dependency ran before the unclosed variable was refused"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_is_missing_holds_nothing_and_refuses_nothing() {
+    //! Verifies: API-vscode-runs-with-aliases
+    let folder = std::env::temp_dir().join(format!("brood-api-missing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join(".vscode")).unwrap();
+    let fake = Fake::with(TWO);
+    *fake.folder.lock().unwrap() = Some(std::fs::canonicalize(&folder).unwrap());
+    let served = Served::start(fake.clone()).await;
+    let list = async || {
+        let (status, _, body) = served
+            .get(
+                "/api/v1/workspaces/alpha/run",
+                &[("Authorization", &served.bearer())],
+            )
+            .await;
+        let listed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 200, "{listed}");
+        listed
+    };
+
+    // §1: "A file that is missing holds nothing." Neither file: the lists are empty.
+    let listed = list().await;
+    assert_eq!(listed["tasks"], serde_json::json!([]), "{listed}");
+    assert_eq!(listed["launches"], serde_json::json!([]), "{listed}");
+
+    // `.vscode/tasks.json` alone: its task is listed and runs.
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [ { "label": "only-task", "type": "shell", "command": "echo task-ran" } ] }"#,
+    )
+    .unwrap();
+    assert_eq!(list().await["tasks"][0]["label"], "only-task");
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"task":"only-task"}"#)
+        .await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    let out = output_of(&fake, answer["sessions"][0].as_u64().unwrap()).await;
+    assert!(out.contains("task-ran"), "{out}");
+
+    // `.vscode/launch.json` alone: its configuration is listed and runs.
+    std::fs::remove_file(folder.join(".vscode/tasks.json")).unwrap();
+    std::fs::write(
+        folder.join(".vscode/launch.json"),
+        r#"{ "configurations": [ { "name": "only-launch", "type": "node-terminal",
+          "request": "launch", "command": "echo launch-ran" } ] }"#,
+    )
+    .unwrap();
+    assert_eq!(list().await["launches"][0]["name"], "only-launch");
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/run",
+            r#"{"launch":"only-launch"}"#,
+        )
+        .await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    let out = output_of(&fake, answer["sessions"][0].as_u64().unwrap()).await;
+    assert!(out.contains("launch-ran"), "{out}");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compound_answers_once_its_parts_started_and_each_address_opens_after_the_answer() {
+    //! Verifies: API-vscode-runs-with-aliases
+    let folder = std::env::temp_dir().join(format!("brood-api-compound-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join(".vscode")).unwrap();
+    std::fs::write(folder.join(".vscode/tasks.json"), r#"{ "tasks": [] }"#).unwrap();
+    // Each server names its address only once the test opens the gate after the answer, so that
+    // a run that waited for the addresses would never answer, and no timing decides it.
+    let gate = folder.join("gate");
+    let wait = format!("while [ ! -e '{}' ]; do sleep 0.05; done", gate.display());
+    std::fs::write(
+        folder.join(".vscode/launch.json"),
+        format!(
+            r#"{{ "configurations": [
+          {{ "name": "One", "type": "node-terminal", "request": "launch",
+            "command": "{wait}; echo 'Local: http://localhost:4181/'; sleep 30",
+            "serverReadyAction": {{ "pattern": "localhost:([0-9]+)", "action": "openExternally" }} }},
+          {{ "name": "Two", "type": "node-terminal", "request": "launch",
+            "command": "{wait}; echo 'Local: http://localhost:4182/' >&2; sleep 30",
+            "serverReadyAction": {{ "pattern": "localhost:([0-9]+)", "action": "openExternally" }} }}
+        ], "compounds": [ {{ "name": "Both", "configurations": ["One", "Two"] }} ] }}"#
+        ),
+    )
+    .unwrap();
+    let fake = Fake::with(TWO);
+    *fake.folder.lock().unwrap() = Some(std::fs::canonicalize(&folder).unwrap());
+    let served = Served::start(fake.clone()).await;
+
+    // `post` reads the answer to its end and closes the connection: the client goes away.
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"compound":"Both"}"#)
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(answer["sessions"].as_array().unwrap().len(), 2, "{answer}");
+    // §7: the API answers once the parts started; `brood launch` alone waits for the addresses.
+    let opened = fake.opened.lock().unwrap().clone();
+    assert!(
+        opened.is_empty(),
+        "answered after an address opened: {opened:?}"
+    );
+    // Each part's watcher opens its address on its own, after the answer.
+    std::fs::write(&gate, "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let opened = fake.opened.lock().unwrap().clone();
+        if opened.contains(&"http://localhost:4181".to_string())
+            && opened.contains(&"http://localhost:4182".to_string())
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "not each address opened: {opened:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let _ = std::fs::remove_dir_all(&folder);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_the_forwards() {
-    //! Verifies: SEC-host-ports-reachable-from-workspace G-25
+    //! Verifies: SEC-host-ports-refuse-the-engine G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     fake.labels
         .lock()
         .unwrap()
         .insert("brood.host-ports".into(), port.to_string());
+    // The port would be forwarded if `WatchPorts` found it, as the test process's others are not.
+    *fake.attributes.lock().unwrap() = Some(only_found(port));
     let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
     std::fs::write(
@@ -2084,15 +2243,68 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
             .unwrap_or_default();
         if let Some(view) = views.iter().find(|v| v.to_host) {
             assert_eq!((view.port, view.host_port), (port, Some(port)), "{views:?}");
-            // The server's own listener is no found port served back to the host.
-            assert!(
-                !views.iter().any(|v| !v.to_host && v.port == port),
-                "{views:?}"
-            );
             assert!(brood_api::describe(view).contains("reaches the host's"));
             break;
         }
         assert!(Instant::now() < deadline, "no host port held: {views:?}");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    // The server's own listener is no found port served back to the host, after rounds of
+    // `WatchPorts` that would have found it (SEC-host-ports-refuse-the-engine §1).
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    let views = holder
+        .forwards_now()
+        .get("alpha")
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        !views.iter().any(|v| !v.to_host && v.port == port),
+        "{views:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_number_forwarded() {
+    //! Verifies: SEC-host-ports-refuse-the-engine G-25
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    // A process of the Workspace listens at the port first, so that the server's `Listen` fails
+    // there and `WatchPorts` finds the process's port, which no listener of the server's holds
+    // (SEC-host-ports-refuse-the-engine §1).
+    let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = own.local_addr().unwrap().port();
+    fake.labels
+        .lock()
+        .unwrap()
+        .insert("brood.host-ports".into(), port.to_string());
+    *fake.attributes.lock().unwrap() = Some(only_found(port));
+    let dir = std::env::temp_dir().join(format!("brood-api-failed-listen-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
+    std::fs::write(
+        dir.join("x86_64-unknown-linux-musl/brood-server"),
+        b"binary",
+    )
+    .unwrap();
+    let holder = brood_api::Holder::with_opener(fake.clone(), dir, Arc::new(|_| Ok(())));
+    tokio::spawn(Arc::clone(&holder).hold());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let views = holder
+            .forwards_now()
+            .get("alpha")
+            .cloned()
+            .unwrap_or_default();
+        let failed = views.iter().any(|v| v.to_host && v.error.is_some());
+        let forwarded = views
+            .iter()
+            .any(|v| !v.to_host && v.port == port && v.found && v.host_port.is_some());
+        if failed && forwarded {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the Workspace's own port {port} is not forwarded: {views:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    drop(own);
 }

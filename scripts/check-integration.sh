@@ -19,12 +19,21 @@
 # With --checklist it runs Q-4's checklist alone: a Workspace with a Feature, whose derived image
 # keeps its base's config, and whose remote user writes into the folder as the host user; and a
 # Brood Server that a detached exec starts and that outlives brood
-# (API-server-relay-and-stop-byte §1); and a terminal and a process Session that outlive their
+# (API-server-relay-and-listen-ports §1); and a terminal and a process Session that outlive their
 # client (API-sessions-resume-where-stopped); and an image built from a Dockerfile, from a folder
 # and from a clone in the volume (ARC-images-built-from-dockerfile,
 # SEC-url-sources-read-within-clone). Its output shows the checklist's lines. The jobs podman
 # and kiri of checks.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST
 # names (ARC-host-ids-gated-per-engine §8); it needs no server of another protocol version.
+#
+# The checklist's last step reads the security options of 'docker info', as brood-core's Backend
+# reads them (SEC-selinux-off-for-host-paths §1). Docker names them in .SecurityOptions, where one
+# is name=selinux, with or without options after a comma. Podman's 'docker' names them in
+# .Host.Security.SELinuxEnabled, as true or false. Each engine's CLI fails the other's template, so
+# the step reads both. Where either names SELinux, the step starts a Workspace from a host folder
+# and writes into the bound folder; a container that binds the folder without label=disable must
+# fail to write. Where none is, the step says it skipped. No runner of checks.yml enforces SELinux
+# today, so the step runs where the maintainer runs the checklist on such a host.
 #
 # The Dev Container has no engine (OPS-engine-tests-only-in-ci §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
@@ -85,6 +94,19 @@ if ((checklist)); then
     a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it \
     brood_exec_detaches_on_sigterm_and_brood_attach_collects_the_output_and_exit --nocapture \
     || { echo "Integration FAILED: Q-4's checklist against the engine DOCKER_HOST names [integration/checklist:failed]" >&2; exit 1; }
+  selinux=0
+  while IFS= read -r option; do
+    [[ "${option%%,*}" == name=selinux ]] && selinux=1
+  done < <(docker info --format '{{range .SecurityOptions}}{{println .}}{{end}}' 2>/dev/null)
+  [[ "$(docker info --format '{{.Host.Security.SELinuxEnabled}}' 2>/dev/null)" == true ]] && selinux=1
+  if ((selinux)); then
+    cargo test -p brood-cli --test workspaces --locked -- --ignored --exact \
+      a_workspace_writes_into_its_host_folder_under_selinux --nocapture \
+      || { echo "Integration FAILED: a Workspace did not write into its host folder where the engine enforces SELinux [integration/selinux:failed]" >&2; exit 1; }
+    echo "Integration: a Workspace wrote into its host folder where the engine enforces SELinux. [integration/selinux:passed]"
+  else
+    echo "Integration: skipped the host folder under SELinux, the engine names no SELinux. [integration/selinux:skipped]"
+  fi
   echo "Integration: Q-4's checklist passed against the engine DOCKER_HOST names. [integration/checklist:passed]"
   exit 0
 fi

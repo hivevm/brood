@@ -67,7 +67,8 @@ Only a normalization renumbers them
 3. **G-3** — When a user runs `brood up <source>` with a local folder, the system shall start its
    Dev Container, as Brood interprets its `devcontainer.json`, as a Workspace and report its name.
 4. **G-4** — When a user runs `brood up <source>` with a Git URL, the system shall clone the
-   repository into a subfolder of the volume `dc-projects` and start it as a Workspace.
+   repository into a subfolder of the volume `dc-projects`, or of a host folder the user names,
+   and start it as a Workspace.
 5. **G-5** — When several Workspaces are up, `brood ls` shall list each with its name, source, and
    state, and `brood use <name>` shall make one the current Workspace for later commands.
 6. **G-6** — When a user runs `brood shell`, the system shall open an interactive terminal in the
@@ -146,9 +147,14 @@ against them. Each has a measure concrete enough to settle a disagreement and st
 `Q-n`, cited like a goal. Security goals, what the system must never do, belong here, derived
 from the threats below.
 
-- **Q-1** — Isolation: a Workspace never reaches the host's container daemon. Measured by a test
-  that inspects every container Brood starts: it mounts no daemon socket and carries no daemon
-  address in its environment.
+- **Q-1** — Isolation: a Workspace never reaches the host's container daemon. No container Brood
+  starts mounts its socket or carries its address. No host port a Workspace reaches answers as the
+  daemon's API over plain HTTP when Brood probes it before joining a connection. A daemon that
+  answers only over TLS is outside this goal. Measured by a test that inspects every container
+  Brood starts for a daemon socket among its mounts and a daemon address in its environment, and by
+  a test
+  (`crates/brood-client/tests/forward.rs`) that finds a host port refused where a fake daemon
+  answers, at `Listen` and before a connection is joined.
 - **Q-2** — Responsiveness: `brood ping` against a running container prints its result in under
   2 seconds, the first upload of the Brood Server included. Measured by the integration test in
   CI on Linux.
@@ -158,9 +164,11 @@ from the threats below.
   Kiri on Linux hosts on x86_64, against Linux containers on x86_64. Measured by the CI matrix.
   The Brood Server is also built for aarch64 containers, which no test measures.
 - **Q-5** — Simplicity of the container side: the Brood Server is one static binary with no
-  runtime dependency in the container and no network port. It listens only on one Unix socket, in
-  a directory that only its user enters. Measured by a test that runs it in a `scratch`-based
-  image and finds no TCP listener and no Unix listener but that socket.
+  runtime dependency in the container. It listens on one Unix socket, in a directory that only
+  its user enters, and on a port of the container's loopback only while a client's `Listen` names
+  it. Measured by a test (`crates/brood-cli/tests/exec_tunnel.rs`) that runs it in a
+  `scratch`-based image and, without `Listen`, finds no TCP listener and no Unix listener but
+  that socket.
 
 ## Non-Goals
 
@@ -210,8 +218,8 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
   - One Workspace is not trusted with another's files or credentials beyond what the user
     configured to share.
 - The system shall never mount the host's container daemon socket into a Workspace (Q-1).
-- The system shall never open a network port for the Brood Server; it speaks to the host only
-  through the Exec Tunnel (Q-5).
+- The system shall never open a network port for the Brood Server beyond the container's loopback
+  ports a client's `Listen` names; it speaks to the host only through the Exec Tunnel (Q-5).
 - The system shall never place a Brood Server binary in a Workspace that does not match the
   version of the client that placed it.
 - The system shall never run a command on the host, open a port of the host, or give the host's

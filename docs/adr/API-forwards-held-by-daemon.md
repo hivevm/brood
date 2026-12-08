@@ -1,6 +1,6 @@
 # API-forwards-held-by-daemon: The brood daemon alone holds the forwards of every Workspace, the ports it names and the ports it opens
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by API-daemon-holds-ports-both-ways
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood daemon`, `brood up`, `brood forward`, and `brood serve`

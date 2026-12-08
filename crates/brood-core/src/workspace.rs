@@ -21,10 +21,10 @@ pub const SOURCE_LABEL: &str = "brood.source";
 /// (API-subset-grown-by-accepted-adrs §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
 /// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
-/// commas (API-host-browser-opened-for-ports §3).
+/// commas (API-daemon-holds-ports-both-ways §15).
 pub const APP_PORTS_LABEL: &str = "brood.app-ports";
 /// The label that records the ports of the host's loopback the Workspace reaches, separated by
-/// commas (SEC-host-ports-reachable-from-workspace §4).
+/// commas (SEC-host-ports-refuse-the-engine §4).
 pub const HOST_PORTS_LABEL: &str = "brood.host-ports";
 
 /// The ports of `HOST_PORTS_LABEL`; an entry it cannot read is passed by.
@@ -120,16 +120,11 @@ pub struct Plan {
     pub volume_clone: bool,
     /// The source came from a Git URL, cloned into the volume or into a host folder.
     pub from_url: bool,
-    /// The user asked for the host command of a source from a Git URL
-    /// (SEC-lifecycle-and-host-commands §4).
-    pub allow_host_command: bool,
-    /// The user let a Git URL's Definition reach the host's ports it names
-    /// (SEC-host-ports-reachable-from-workspace §4).
-    pub allow_host_ports: bool,
-    /// The user asked for the host's display (SEC-host-display-for-workspace §1).
-    pub display: bool,
-    /// Reads the host's display for a Workspace of the name given; this process's own by default.
-    pub display_reader: DisplayReader,
+    /// What the user asked of the start, whole: `start` hands a request on as one value, so that
+    /// no source's path copies its flags one by one.
+    pub request: Request,
+    /// Where the host's display is read from; this process's own by default.
+    pub display_reader: crate::display::Reader,
     /// Where the host command runs: the source folder, or the user's home for a clone in the
     /// volume.
     pub host_folder: Option<PathBuf>,
@@ -143,15 +138,16 @@ pub struct Plan {
 /// leaves room for the host's logins (SEC-logins-shared-with-local-sources §3). `env` answers
 /// `${localEnv:...}` and names the host's folders.
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
-    plan_folder(folder, env, true)
+    plan_folder(folder, env, true, Request::default())
 }
 
-/// `plan`, sharing the host's logins only where `share` holds
+/// `plan` for `request`, sharing the host's logins only where `share` holds
 /// (SEC-logins-shared-with-local-sources §1, §2).
 fn plan_folder(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
     share: bool,
+    request: Request,
 ) -> Result<Plan, CoreError> {
     // One spelling per folder: a trailing slash, `..`, or a symbolic link names the same source.
     let source = std::fs::canonicalize(folder)
@@ -176,10 +172,8 @@ fn plan_folder(
         logins,
         volume_clone: false,
         from_url: false,
-        allow_host_command: false,
-        allow_host_ports: false,
-        display: false,
-        display_reader: DisplayReader::default(),
+        request,
+        display_reader: crate::display::Reader::default(),
         host_folder: Some(source),
         host_ids: HostIds::of_this_user(),
     })
@@ -368,7 +362,8 @@ impl Phase {
     }
 }
 
-/// What the user allows a Git URL's source beyond what a local folder gets.
+/// What the user asks of a start beyond the defaults. The first three give a Git URL's source what
+/// a local folder gets anyway; `display` applies to every source.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Request {
     /// Run its `initializeCommand` on the host (SEC-lifecycle-and-host-commands §4).
@@ -376,7 +371,7 @@ pub struct Request {
     /// Share the host's logins with it (SEC-logins-shared-with-local-sources §2).
     pub share_logins: bool,
     /// Let a Git URL's Definition reach the host's ports it names
-    /// (SEC-host-ports-reachable-from-workspace §4).
+    /// (SEC-host-ports-refuse-the-engine §4).
     pub allow_host_ports: bool,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
@@ -385,11 +380,13 @@ pub struct Request {
 /// Where `brood up` reports each phase as it begins; it may be called from any thread.
 pub type Progress<'a> = &'a (dyn Fn(Phase) + Send + Sync);
 
-/// Starts `source`, a local folder or a Git URL, as a Workspace, as `brood up` does: plans it,
-/// cloning a URL into the volume or into `into`, and brings it up, reporting each phase to
-/// `progress`.
-pub async fn start<B: Backend>(
-    backend: &B,
+/// Starts `source`, a local folder or a Git URL, as a Workspace, as `brood up` and the API's
+/// start do: plans it for `request`, cloning a URL into the volume or into `into`, and brings it
+/// up, reporting each phase to `progress`. It calls `connect` for the engine only after the
+/// checks that need none, so that a refused local folder reaches no engine
+/// (API-subset-grown-by-accepted-adrs §9, SEC-logins-shared-with-local-sources §3, §6).
+pub async fn start<'b, B: Backend + 'b>(
+    connect: impl FnOnce() -> Result<&'b B, CoreError>,
     source: &str,
     into: Option<&Path>,
     host_user: &str,
@@ -397,28 +394,34 @@ pub async fn start<B: Backend>(
     request: Request,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
-    let mut plan = if git::is_url(source) {
-        plan_url_with(
-            backend,
-            source,
-            into,
-            host_user,
-            env,
-            request.share_logins,
-            progress,
-        )
-        .await?
-    } else if into.is_some() {
-        return Err(refuse(format!(
-            "--into clones a Git URL, and {source} is none"
-        )));
-    } else {
-        plan(Path::new(source), env)?
-    };
-    plan.allow_host_command = request.allow_host_command;
-    plan.allow_host_ports = request.allow_host_ports;
-    plan.display = request.display;
+    let (backend, plan) =
+        plan_source(connect, source, into, host_user, env, request, progress).await?;
     up_with(backend, plan, progress).await
+}
+
+/// The plan of `start`, which carries `request` whole for every source, and the engine `connect`
+/// gave.
+async fn plan_source<'b, B: Backend + 'b>(
+    connect: impl FnOnce() -> Result<&'b B, CoreError>,
+    source: &str,
+    into: Option<&Path>,
+    host_user: &str,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    request: Request,
+    progress: Progress<'_>,
+) -> Result<(&'b B, Plan), CoreError> {
+    if git::is_url(source) {
+        let backend = connect()?;
+        let plan = plan_url_with(backend, source, into, host_user, env, request, progress).await?;
+        Ok((backend, plan))
+    } else if into.is_some() {
+        Err(refuse(format!(
+            "--into clones a Git URL, and {source} is none"
+        )))
+    } else {
+        let plan = plan_folder(Path::new(source), env, true, request)?;
+        Ok((connect()?, plan))
+    }
 }
 
 /// Refuses a symbolic link on the way to the Definition or its lockfile in `folder`, a clone of a
@@ -443,10 +446,19 @@ pub async fn plan_url<B: Backend>(
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Plan, CoreError> {
-    plan_url_with(backend, url, into, host_user, env, false, &|_| {}).await
+    plan_url_with(
+        backend,
+        url,
+        into,
+        host_user,
+        env,
+        Request::default(),
+        &|_| {},
+    )
+    .await
 }
 
-/// `plan_url`, sharing the host's logins where `share_logins` asks for it
+/// `plan_url` for `request`, sharing the host's logins where it asks for them
 /// (SEC-logins-shared-with-local-sources §2), and reporting each phase to `progress`.
 pub async fn plan_url_with<B: Backend>(
     backend: &B,
@@ -454,16 +466,17 @@ pub async fn plan_url_with<B: Backend>(
     into: Option<&Path>,
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
-    share_logins: bool,
+    request: Request,
     progress: Progress<'_>,
 ) -> Result<Plan, CoreError> {
+    let share_logins = request.share_logins;
     let name = git::repo_name(url)?;
     if let Some(dir) = into {
         progress(Phase::Cloning(url.to_string()));
         let cloned = git::clone(backend, url, &Target::Host(dir.to_path_buf()), host_user).await?;
         let folder = cloned.folder.expect("a clone on the host has a folder");
         refuse_links_to_definition(&folder)?;
-        return plan_folder(&folder, env, share_logins).map(|plan| Plan {
+        return plan_folder(&folder, env, share_logins, request).map(|plan| Plan {
             from_url: true,
             ..plan
         });
@@ -512,10 +525,8 @@ pub async fn plan_url_with<B: Backend>(
         logins,
         volume_clone: true,
         from_url: true,
-        allow_host_command: false,
-        allow_host_ports: false,
-        display: false,
-        display_reader: DisplayReader::default(),
+        request,
+        display_reader: crate::display::Reader::default(),
         host_folder: env("HOME").map(PathBuf::from),
         host_ids: None,
     })
@@ -555,95 +566,32 @@ fn check_env_names(d: &Definition) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// `ports` sorted, each once, so that their order and a repeat make no difference.
+fn port_set(mut ports: Vec<u16>) -> Vec<u16> {
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+}
+
+/// The ports of the host's loopback in `ports`, or that there are none, for a note.
+fn port_list(ports: &[u16]) -> String {
+    if ports.is_empty() {
+        "no port".into()
+    } else {
+        let ports: Vec<String> = ports.iter().map(u16::to_string).collect();
+        format!("port {}", ports.join(", "))
+    }
+}
+
 /// The ports of the host's loopback the Workspace of `plan` reaches: its Definition's
 /// `hostPorts`, for a Git URL's only where the user allowed them
-/// (SEC-host-ports-reachable-from-workspace §4).
+/// (SEC-host-ports-refuse-the-engine §4).
 pub fn host_ports(plan: &Plan) -> Vec<u16> {
-    if plan.from_url && !plan.allow_host_ports {
+    if plan.from_url && !plan.request.allow_host_ports {
         Vec::new()
     } else {
         plan.definition.brood.host_ports.clone()
     }
-}
-
-/// Whether the Workspace of `plan` shows its windows on the host's display: as the user asked, or
-/// as a local folder's Definition asks (SEC-host-display-for-workspace §1).
-pub fn wants_display(plan: &Plan) -> bool {
-    plan.display || (plan.definition.brood.display && !plan.from_url)
-}
-
-/// Gives `spec` the host's `display`: its binds, its variables, its devices with their groups,
-/// and the label that records it (SEC-host-display-for-workspace §2 to §5). Under rootless Podman
-/// (`keep_groups`) the user keeps the host's groups in place of their numbers.
-pub fn give_display(
-    spec: &mut ContainerSpec,
-    display: &crate::display::Display,
-    keep_groups: bool,
-) {
-    spec.mounts.extend(display.mounts.iter().cloned());
-    spec.env.extend(display.env.iter().cloned());
-    spec.devices.extend(display.devices.iter().cloned());
-    if !display.devices.is_empty() {
-        if keep_groups {
-            spec.group_add.push("keep-groups".into());
-        } else {
-            spec.group_add
-                .extend(display.groups.iter().map(u32::to_string));
-        }
-    }
-    spec.labels
-        .insert(crate::display::DISPLAY_LABEL.to_string(), "1".into());
-}
-
-/// Writes the X11 cookie of the Workspace `name` again, where the host has a local display and the
-/// Workspace's cookie file exists; nothing fails where it cannot.
-fn refresh_cookie(name: &str) {
-    let env = |n: &str| std::env::var(n).ok();
-    let file = crate::display::cookie_file(&crate::display::state_dir(&env), name);
-    if let Some(display) = env("DISPLAY").filter(|d| d.starts_with(':'))
-        && file.exists()
-    {
-        let _ = crate::display::host_cookie(&display, &file);
-    }
-}
-
-/// Reads the host's display for a Workspace of the name given; a test reads one of its own. Two
-/// readers compare equal, since a plan is the same whichever reads its display.
-#[derive(Clone, Copy)]
-pub struct DisplayReader(pub fn(&str) -> Result<crate::display::Display, CoreError>);
-
-impl Default for DisplayReader {
-    fn default() -> Self {
-        Self(host_display)
-    }
-}
-
-impl std::fmt::Debug for DisplayReader {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("DisplayReader")
-    }
-}
-
-impl PartialEq for DisplayReader {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
-}
-
-impl Eq for DisplayReader {}
-
-/// The host's display for the Workspace `name`, read from this process's environment and files:
-/// those of `brood up`, or of the `brood serve` that starts it.
-pub fn host_display(name: &str) -> Result<crate::display::Display, CoreError> {
-    let env = |n: &str| std::env::var(n).ok();
-    let host = crate::display::Host {
-        env: &env,
-        exists: &|p: &Path| p.exists(),
-        gpu: &crate::display::host_gpu,
-        cookie: &crate::display::host_cookie,
-        state: crate::display::state_dir(&env),
-    };
-    crate::display::of_host(name, &host).map_err(refuse)
 }
 
 /// The container a planned Workspace is created from: its Definition's image, mounts, user, and
@@ -657,7 +605,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     if !d.forward_ports.is_empty() {
         metadata.insert("forwardPorts".into(), d.forward_ports.clone().into());
     }
-    // How each port is forwarded, as the Definition gives it (API-forwards-held-by-daemon §2).
+    // How each port is forwarded, as the Definition gives it (API-daemon-holds-ports-both-ways §2).
     d.ports_attributes.insert_into(&mut metadata);
     if !d.remote_env.is_empty() {
         let env = d
@@ -777,58 +725,50 @@ pub async fn up_with<B: Backend>(
     if plan.definition.run_args.host_network {
         progress(Phase::HostNetwork);
     }
-    // The host's display, read before anything is pulled or created, where a new container asks
-    // for it; a container that runs or starts again keeps what it was created with (§5).
-    // A display the user asked for and the host lacks refuses the start; one a definition asks
-    // for is named as not given, so that a definition asks it of every host
-    // (SEC-host-display-for-workspace §6).
-    let display = if wants_display(&plan) && matches!(decision.step, Step::Create) {
-        match (plan.display_reader.0)(&plan.name) {
-            Ok(display) => Some(display),
-            Err(e) if plan.display => return Err(e),
-            Err(e) => {
-                progress(Phase::NotApplied(format!(
-                    "customizations.brood.display, which this host cannot give: {e}"
-                )));
-                None
-            }
+    // A container keeps what it was created with, and the daemon holds the ports of its label
+    // (SEC-host-ports-refuse-the-engine §4). A start refuses a port the label holds and the
+    // Definition or the request of this start does not allow, and names a port it allows that the
+    // container lacks.
+    if let Step::Start(container) | Step::Running(container) = &decision.step {
+        let held = port_set(host_ports_of(&backend.inspect(container).await?.labels));
+        let allowed = port_set(host_ports(&plan));
+        let unallowed: Vec<u16> = held
+            .iter()
+            .copied()
+            .filter(|p| !allowed.contains(p))
+            .collect();
+        if !unallowed.is_empty() {
+            let allow = if plan.from_url && !plan.request.allow_host_ports {
+                ", or `brood up --allow-host-ports` allows them"
+            } else {
+                ""
+            };
+            return Err(refuse(format!(
+                "Workspace '{}' reaches {} of the host, which this start does not allow; \
+                 `brood rm {}` and `brood up` create it anew{allow}",
+                plan.name,
+                port_list(&unallowed),
+                plan.name
+            )));
         }
-    } else {
-        None
-    };
-    if plan.from_url && !plan.display && plan.definition.brood.display {
-        progress(Phase::NotApplied(
-            "customizations.brood.display of a Git URL's definition, which shows its windows \
-             only with --display"
-                .into(),
-        ));
+        if held != allowed {
+            progress(Phase::NotApplied(format!(
+                "customizations.brood.hostPorts, which a container gets only when it is created: \
+                 it reaches {} of the host, and this start allows {}; `brood rm {}` and \
+                 `brood up` create it anew",
+                port_list(&held),
+                port_list(&allowed),
+                plan.name
+            )));
+        }
     }
-    // A container keeps what it was created with: the display and the host's ports it reaches
-    // are named where the start asks for others (SEC-host-display-for-workspace §5,
-    // SEC-host-ports-reachable-from-workspace §4).
-    if let Step::Start(container) | Step::Running(container) = &decision.step
-        && (wants_display(&plan) || !host_ports(&plan).is_empty())
+    // The host's display, read before anything is pulled or created where a new container asks
+    // for it (SEC-host-display-for-workspace).
+    let display = crate::display::start(backend, &plan, &decision.step, progress).await?;
+    if plan.from_url
+        && !plan.request.allow_host_ports
+        && !plan.definition.brood.host_ports.is_empty()
     {
-        let labels = backend.inspect(container).await?.labels;
-        if wants_display(&plan) && !labels.contains_key(crate::display::DISPLAY_LABEL) {
-            progress(Phase::NotApplied(format!(
-                "the display, which a container gets only when it is created; `brood rm {}` and \
-                 `brood up --display` create it anew",
-                plan.name
-            )));
-        }
-        if host_ports_of(&labels) != host_ports(&plan) {
-            progress(Phase::NotApplied(format!(
-                "customizations.brood.hostPorts, which a container gets only when it is created; \
-                 `brood rm {}` and `brood up` create it anew",
-                plan.name
-            )));
-        }
-    }
-    for note in display.iter().flat_map(|d| d.notes.iter()) {
-        progress(Phase::NotApplied(note.clone()));
-    }
-    if plan.from_url && !plan.allow_host_ports && !plan.definition.brood.host_ports.is_empty() {
         progress(Phase::NotApplied(
             "customizations.brood.hostPorts of a Git URL's definition, which a Workspace reaches \
              only with --allow-host-ports"
@@ -848,11 +788,7 @@ pub async fn up_with<B: Backend>(
         Step::Start(container) => {
             // The engine starts no bind of a missing source.
             claude::create_missing(&plan.logins.folders)?;
-            // The X11 cookie of a container with the display is written again: a login of the
-            // host makes a new one.
-            if wants_display(&plan) {
-                refresh_cookie(&plan.name);
-            }
+            display.refresh();
             if let Some(command) = &decision.host_command {
                 run_on_host(command, plan.host_folder.as_deref(), progress).await?;
             }
@@ -903,20 +839,7 @@ pub async fn up_with<B: Backend>(
             if keep_id && derived.ids.is_some() {
                 container_spec.userns = Some("keep-id".into());
             }
-            if let Some(display) = &display {
-                let keep_groups = backend.keep_id().await?;
-                give_display(&mut container_spec, display, keep_groups);
-                // Under a rootless engine, the host's sockets and cookie belong to the Workspace's
-                // user only where it took the host's IDs.
-                if container_spec.userns.is_none() && backend.rootless().await? {
-                    progress(Phase::NotApplied(
-                        "the display for a user that is not the host's here: the host's sockets \
-                         and its X11 cookie can refuse it, as a Git URL's Workspace in a volume \
-                         under a rootless engine has"
-                            .into(),
-                    ));
-                }
-            }
+            display.give(backend, &mut container_spec, progress).await?;
             for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
                 progress(Phase::NotApplied(line));
             }
@@ -999,7 +922,7 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
         Step::Running(_) => None,
         Step::Create | Step::Start(_) => plan.definition.lifecycle.initialize.clone(),
     };
-    if host_command.is_some() && plan.from_url && !plan.allow_host_command {
+    if host_command.is_some() && plan.from_url && !plan.request.allow_host_command {
         return Err(refuse(format!(
             "{}: initializeCommand runs on the host, and brood runs it for a Git URL only on \
              request (--allow-host-command, or allowHostCommand in the API); read the definition \
@@ -1044,9 +967,10 @@ pub fn commands(
 
 /// Adds the Features' `mounts` to the Definition's. A mount of the Definition wins over a
 /// Feature's at the same target; returns a line naming each Feature's mount it took the place
-/// of.
+/// of. Targets compare by the one rule of `mount_target`, as the targets of the logins do
+/// (API-subset-grown-by-accepted-adrs §11).
 pub fn merge_mounts(mounts: &mut Vec<crate::Mount>, features: Vec<crate::Mount>) -> Vec<String> {
-    let target = |m: &crate::Mount| m.target.trim_end_matches('/').to_string();
+    let target = |m: &crate::Mount| crate::mount_target(&m.target);
     let mut not_applied = Vec::new();
     for mount in features {
         if mounts.iter().any(|m| target(m) == target(&mount)) {
@@ -1301,12 +1225,7 @@ pub async fn remove<B: Backend>(
 ) -> Result<Workspace, CoreError> {
     let workspace = find(backend, name).await?;
     backend.remove(&workspace.container).await?;
-    // The X11 cookie of a display goes with it (SEC-host-display-for-workspace §3).
-    let env = |n: &str| std::env::var(n).ok();
-    let _ = std::fs::remove_file(crate::display::cookie_file(
-        &crate::display::state_dir(&env),
-        name,
-    ));
+    crate::display::forget(name);
     match std::fs::read_to_string(file) {
         Ok(current) if current.trim() == name => {
             std::fs::remove_file(file).map_err(CoreError::Io)?;
@@ -1663,7 +1582,7 @@ mod tests {
         assert_eq!(running.step, Step::Running("c1".into()));
         assert_eq!(running.host_command, None);
 
-        from_url.allow_host_command = true;
+        from_url.request.allow_host_command = true;
         let asked = decide(&from_url, Some(&existing(&source, "exited"))).unwrap();
         assert_eq!(asked.step, Step::Start("c1".into()));
         assert!(asked.host_command.is_some());
@@ -1747,6 +1666,26 @@ mod tests {
         assert!(named[0].contains("/cache"), "{named:?}");
     }
 
+    #[test]
+    fn a_features_mount_spelled_with_a_dot_or_a_doubled_slash_merges_with_the_definitions() {
+        // Verifies: API-subset-grown-by-accepted-adrs
+        let mount = |source: &str, target: &str| crate::Mount {
+            kind: crate::MountKind::Volume,
+            source: Some(source.into()),
+            target: target.into(),
+            read_only: false,
+            subpath: None,
+            tmpfs: Default::default(),
+        };
+        for spelled in ["/x/./y", "/x//y"] {
+            let mut mounts = vec![mount("mine", "/x/y")];
+            let named = merge_mounts(&mut mounts, vec![mount("theirs", spelled)]);
+            let sources: Vec<_> = mounts.iter().map(|m| m.source.clone().unwrap()).collect();
+            assert_eq!(sources, ["mine"], "{spelled}");
+            assert_eq!(named.len(), 1, "{spelled}");
+        }
+    }
+
     #[tokio::test]
     async fn up_names_what_it_does_not_act_on_and_the_cpus_the_engine_lacks() {
         //! Verifies: API-run-args-and-host-requirements G-23
@@ -1825,14 +1764,14 @@ mod tests {
             r#"{ "image": "debian", "customizations": { "brood": { "display": true } } }"#,
         );
         let mut planned = plan(&source, &no_env).unwrap();
-        assert!(wants_display(&planned));
+        assert!(crate::display::wanted(&planned));
         planned.from_url = true;
         assert!(
-            !wants_display(&planned),
+            !crate::display::wanted(&planned),
             "a Git URL's Definition asks for nothing"
         );
-        planned.display = true;
-        assert!(wants_display(&planned));
+        planned.request.display = true;
+        assert!(crate::display::wanted(&planned));
 
         let display = crate::display::Display {
             mounts: vec![crate::Mount {
@@ -1852,7 +1791,7 @@ mod tests {
             notes: Vec::new(),
         };
         let mut given = spec(&planned);
-        give_display(&mut given, &display, false);
+        crate::display::give(&mut given, &display, false);
         assert_eq!(given.labels[crate::display::DISPLAY_LABEL], "1");
         assert!(given.mounts.contains(&display.mounts[0]));
         assert!(given.env.contains(&display.env[0]));
@@ -1861,11 +1800,11 @@ mod tests {
             (display.devices.clone(), vec!["105".to_string()])
         );
         let mut rootless = spec(&planned);
-        give_display(&mut rootless, &display, true);
+        crate::display::give(&mut rootless, &display, true);
         assert_eq!(rootless.group_add, ["keep-groups"]);
     }
 
-    fn a_display(_: &str) -> Result<crate::display::Display, CoreError> {
+    fn a_display() -> Result<crate::display::Display, String> {
         Ok(crate::display::Display {
             mounts: Vec::new(),
             env: vec!["DISPLAY=:0".into()],
@@ -1875,10 +1814,8 @@ mod tests {
         })
     }
 
-    fn no_display(_: &str) -> Result<crate::display::Display, CoreError> {
-        Err(refuse(
-            "the host has neither a Wayland socket nor a local X11 display to give".into(),
-        ))
+    fn no_display() -> Result<crate::display::Display, String> {
+        Err("the host has neither a Wayland socket nor a local X11 display to give".into())
     }
 
     // Verifies: SEC-host-display-for-workspace G-26
@@ -1887,8 +1824,8 @@ mod tests {
      {
         let source = folder("display-create", "alpha", IMAGE);
         let mut planned = plan(&source, &no_env).unwrap();
-        planned.display = true;
-        planned.display_reader = DisplayReader(a_display);
+        planned.request.display = true;
+        planned.display_reader = crate::display::Reader::Given(a_display());
         let backend = FakeBackend::default();
         up_with(&backend, planned, &|_| {}).await.unwrap();
         let created = backend.created.lock().unwrap()[0].clone();
@@ -1904,7 +1841,7 @@ mod tests {
             r#"{ "image": "debian", "customizations": { "brood": { "display": true } } }"#,
         );
         let mut planned = plan(&asking, &no_env).unwrap();
-        planned.display_reader = DisplayReader(no_display);
+        planned.display_reader = crate::display::Reader::Given(no_display());
         let backend = FakeBackend::default();
         let notes = std::sync::Mutex::new(Vec::new());
         let progress = |p: Phase| {
@@ -1924,7 +1861,7 @@ mod tests {
             notes.lock().unwrap()
         );
         // The user's own ask on such a host refuses the start.
-        planned.display = true;
+        planned.request.display = true;
         let error = up_with(&FakeBackend::default(), planned, &|_| {})
             .await
             .unwrap_err();
@@ -1936,7 +1873,7 @@ mod tests {
     async fn a_container_without_the_display_is_started_as_it_is_and_the_way_to_it_is_named() {
         let source = folder("display-hint", "alpha", IMAGE);
         let mut planned = plan(&source, &no_env).unwrap();
-        planned.display = true;
+        planned.request.display = true;
         let backend = FakeBackend::default();
         backend
             .containers
@@ -1967,7 +1904,146 @@ mod tests {
         );
     }
 
-    // Verifies: SEC-host-ports-reachable-from-workspace G-25
+    /// Starts an existing container whose label `brood.host-ports` holds `held`, once from each
+    /// source whose Definition is `definition`: a local folder, a clone in the volume, and a clone
+    /// in a host folder. A Git URL's start carries `allow_host_ports`. Each yields the source, the
+    /// Workspace's name, the outcome, the engine's calls, and the notes of the start.
+    async fn start_holding_host_ports(
+        case: &str,
+        definition: &str,
+        held: &str,
+        allow_host_ports: bool,
+    ) -> Vec<(
+        String,
+        String,
+        Result<Up, CoreError>,
+        Vec<String>,
+        Vec<String>,
+    )> {
+        let local = folder(case, "alpha", definition);
+        let into = local.parent().unwrap().join("into");
+        std::fs::create_dir_all(into.join("hello/.git")).unwrap();
+        std::fs::write(into.join("hello/.devcontainer.json"), definition).unwrap();
+        std::fs::write(
+            into.join("hello/.git/config"),
+            format!("[remote \"origin\"]\n\turl = {URL}\n"),
+        )
+        .unwrap();
+        let local_source = local.to_str().unwrap();
+        let mut results = Vec::new();
+        for (source, mut backend, target) in [
+            (local_source, FakeBackend::default(), None),
+            (URL, volume_with(definition), None),
+            (URL, FakeBackend::default(), Some(into.as_path())),
+        ] {
+            backend
+                .info
+                .labels
+                .insert(HOST_PORTS_LABEL.to_string(), held.to_string());
+            let request = Request {
+                allow_host_ports: allow_host_ports && source == URL,
+                ..Request::default()
+            };
+            let (_, planned) = plan_source(
+                || Ok(&backend),
+                source,
+                target,
+                "1000:1000",
+                &no_env,
+                request,
+                &|_| {},
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{source} into {target:?}: {e}"));
+            let name = planned.name.clone();
+            backend
+                .containers
+                .lock()
+                .unwrap()
+                .push(crate::ContainerSummary {
+                    id: "c1".into(),
+                    labels: HashMap::from([
+                        (NAME_LABEL.to_string(), name.clone()),
+                        (SOURCE_LABEL.to_string(), planned.source.clone()),
+                    ]),
+                    state: "exited".into(),
+                });
+            let notes = std::sync::Mutex::new(Vec::new());
+            let progress = |p: Phase| {
+                if let Phase::NotApplied(text) = p {
+                    notes.lock().unwrap().push(text);
+                }
+            };
+            let outcome = up_with(&backend, planned, &progress).await;
+            let calls = backend.calls.lock().unwrap().clone();
+            let notes = notes.into_inner().unwrap();
+            results.push((
+                format!("{source} into {target:?}"),
+                name,
+                outcome,
+                calls,
+                notes,
+            ));
+        }
+        results
+    }
+
+    // Verifies: SEC-host-ports-refuse-the-engine G-25
+    #[tokio::test]
+    async fn a_container_that_reaches_host_ports_its_start_no_longer_allows_is_refused_per_source()
+    {
+        // A container created when its Definition named 9222, which no Definition or request of
+        // this start names (SEC-host-ports-refuse-the-engine §4).
+        for (source, name, outcome, calls, _) in
+            start_holding_host_ports("host-ports-dropped", IMAGE, "9222", false).await
+        {
+            let error = outcome.err().unwrap_or_else(|| panic!("{source}: started"));
+            let text = error.to_string();
+            assert!(
+                text.contains("9222") && text.contains(&format!("brood rm {name}")),
+                "{source}: {text}"
+            );
+            assert!(
+                !calls.contains(&"start c1".to_string()),
+                "{source}: {calls:?}"
+            );
+        }
+        // A Git URL's Definition names it, and the start lacks --allow-host-ports.
+        let named =
+            r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#;
+        for (source, _, outcome, _, _) in
+            start_holding_host_ports("host-ports-unallowed", named, "9222", false).await
+        {
+            if source.starts_with(URL) {
+                let error = outcome.err().unwrap_or_else(|| panic!("{source}: started"));
+                assert!(
+                    error.to_string().contains("--allow-host-ports"),
+                    "{source}: {error}"
+                );
+            } else {
+                assert_eq!(outcome.unwrap().outcome, Outcome::Started, "{source}");
+            }
+        }
+    }
+
+    // Verifies: SEC-host-ports-refuse-the-engine G-25
+    #[tokio::test]
+    async fn host_ports_reordered_or_repeated_are_no_difference_per_source() {
+        let named = r#"{ "image": "debian",
+            "customizations": { "brood": { "hostPorts": [9223, 9222, 9222] } } }"#;
+        for (source, _, outcome, _, notes) in
+            start_holding_host_ports("host-ports-reordered", named, "9222,9223", true).await
+        {
+            let up = outcome.unwrap_or_else(|e| panic!("{source}: {e}"));
+            assert_eq!(up.outcome, Outcome::Started, "{source}");
+            assert!(
+                !notes.iter().any(|n| n.contains("hostPorts")),
+                "{source}: {notes:?}"
+            );
+        }
+    }
+
+    // Verifies: SEC-host-ports-refuse-the-engine G-25
     #[test]
     fn a_local_folders_host_ports_are_recorded_and_a_git_urls_only_where_allowed() {
         let source = folder(
@@ -1980,7 +2056,7 @@ mod tests {
         assert_eq!(host_ports_of(&spec(&planned).labels), [9222]);
         planned.from_url = true;
         assert!(!spec(&planned).labels.contains_key(HOST_PORTS_LABEL));
-        planned.allow_host_ports = true;
+        planned.request.allow_host_ports = true;
         assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
     }
 
@@ -2106,7 +2182,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_workspaces_name_gives_its_container_and_another_name_stays_a_container() {
-        // Verifies: API-forwards-held-by-daemon
+        // Verifies: API-daemon-holds-ports-both-ways
         let backend = FakeBackend::with(&[
             ("abcdef0123456789", "alpha", "/src/alpha"),
             ("fedcba9876543210", "beta", "/src/beta"),
@@ -2440,7 +2516,7 @@ mod tests {
                 ..Request::default()
             };
             start(
-                &backend,
+                || Ok(&backend),
                 URL,
                 None,
                 "1000:1000",
@@ -2483,7 +2559,7 @@ mod tests {
             );
             let backend = volume_with(&definition);
             let error = start(
-                &backend,
+                || Ok(&backend),
                 URL,
                 None,
                 "1000:1000",
@@ -2501,9 +2577,17 @@ mod tests {
                 ..Request::default()
             };
             let backend = volume_with(&definition);
-            start(&backend, URL, None, "1000:1000", &no_env, shared, &|_| {})
-                .await
-                .unwrap_or_else(|e| panic!("{source} with --share-logins: {e}"));
+            start(
+                || Ok(&backend),
+                URL,
+                None,
+                "1000:1000",
+                &no_env,
+                shared,
+                &|_| {},
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{source} with --share-logins: {e}"));
         }
         // A bind elsewhere on the host passes without the request.
         let other = format!(
@@ -2512,7 +2596,7 @@ mod tests {
         );
         let backend = volume_with(&other);
         start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",
@@ -2536,10 +2620,18 @@ mod tests {
             share_logins: share,
             ..Request::default()
         };
-        start(&backend, URL, None, "1000:1000", env, request, &|_| {})
-            .await
-            .err()
-            .map(|e| e.to_string())
+        start(
+            || Ok(&backend),
+            URL,
+            None,
+            "1000:1000",
+            env,
+            request,
+            &|_| {},
+        )
+        .await
+        .err()
+        .map(|e| e.to_string())
     }
 
     // Verifies: SEC-logins-shared-with-local-sources
@@ -2963,7 +3055,7 @@ mod tests {
             ),
         );
         let error = start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",
@@ -2988,7 +3080,7 @@ mod tests {
             ),
         );
         let error = start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",
@@ -3074,7 +3166,7 @@ mod tests {
         let source = folder("phases", "alpha", IMAGE);
         let backend = FakeBackend::default();
         start(
-            &backend,
+            || Ok(&backend),
             source.to_str().unwrap(),
             None,
             "1000:1000",
@@ -3089,7 +3181,7 @@ mod tests {
         phases.lock().unwrap().clear();
         let backend = volume_with_definition(false);
         start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",
@@ -3113,13 +3205,95 @@ mod tests {
         );
 
         let error = start(
-            &backend,
+            || Ok(&backend),
             "/tmp",
             Some(Path::new("/x")),
             "",
             &no_env,
             Request::default(),
             &progress,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("--into clones a Git URL"), "{error}");
+    }
+
+    // Verifies: SEC-host-display-for-workspace G-26
+    // Verifies: SEC-lifecycle-and-host-commands G-22
+    // Verifies: SEC-host-ports-refuse-the-engine G-25
+    #[tokio::test]
+    async fn every_source_carries_the_request_whole_into_its_plan() {
+        let request = Request {
+            allow_host_command: true,
+            share_logins: true,
+            allow_host_ports: true,
+            display: true,
+        };
+        let local = folder("request", "hello", IMAGE);
+        let into = local.parent().unwrap().join("into");
+        std::fs::create_dir_all(into.join("hello/.git")).unwrap();
+        std::fs::write(into.join("hello/.devcontainer.json"), IMAGE).unwrap();
+        std::fs::write(
+            into.join("hello/.git/config"),
+            format!("[remote \"origin\"]\n\turl = {URL}\n"),
+        )
+        .unwrap();
+        let in_volume = volume_with_definition(false);
+        let on_host = FakeBackend::default();
+        let local_source = local.to_str().unwrap();
+        for (source, backend, target) in [
+            (local_source, &on_host, None),
+            (URL, &in_volume, None),
+            (URL, &on_host, Some(into.as_path())),
+        ] {
+            let (_, planned) = plan_source(
+                || Ok(backend),
+                source,
+                target,
+                "1000:1000",
+                &no_env,
+                request,
+                &|_| {},
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{source} into {target:?}: {e}"));
+            assert_eq!(planned.request, request, "{source} into {target:?}");
+        }
+    }
+
+    // Verifies: API-subset-grown-by-accepted-adrs
+    // Verifies: SEC-logins-shared-with-local-sources
+    #[tokio::test]
+    async fn start_refuses_a_local_folder_before_it_connects_to_the_engine() {
+        let outside = folder(
+            "before-engine",
+            "alpha",
+            r#"{ "image": "debian", "unknown": 1 }"#,
+        );
+        let unreached =
+            || -> Result<&FakeBackend, CoreError> { panic!("the engine was connected") };
+        let error = start(
+            unreached,
+            outside.to_str().unwrap(),
+            None,
+            "",
+            &no_env,
+            Request::default(),
+            &|_| {},
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("unknown"), "{error}");
+        let error = start(
+            unreached,
+            outside.to_str().unwrap(),
+            Some(Path::new("/x")),
+            "",
+            &no_env,
+            Request::default(),
+            &|_| {},
         )
         .await
         .unwrap_err()
@@ -3157,7 +3331,7 @@ mod tests {
         let phases = std::sync::Mutex::new(Vec::new());
         let progress = |p: Phase| phases.lock().unwrap().push(p.key());
         start(
-            &backend,
+            || Ok(&backend),
             URL,
             None,
             "1000:1000",

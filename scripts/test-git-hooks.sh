@@ -218,6 +218,23 @@ check "a fixture under core.autocrlf=true is checked out with LF and no warning"
   test "${crlf%%|*}" = $'LF\n'
 [[ "${crlf%%|*}" == $'LF\n' ]] || printf '    %s\n' "${crlf%%|*}" >&2
 check "a self-test asks MSYS for native symlinks, once" test "${crlf#*|}" = "winsymlinks:nativestrict"
+# A host whose git configuration holds an identity, as the Dev Container's does, lends it to no
+# self-test: a fixture that commits without an identity of its own fails there as on a runner.
+printf '[user]\n\tname = host\n\temail = host@example.invalid\n' > "$outside/identity.gitconfig"
+# shellcheck disable=SC2016 # expanded by the inner shell
+bare="$(GIT_CONFIG_GLOBAL="$outside/identity.gitconfig" bash -c 'source "$1"; f="$work/f"
+  git init -q "$f" && git -C "$f" commit -q --allow-empty -m a && echo committed' _ "$lib" 2>&1)"
+check "a fixture that commits without an identity of its own fails as on a runner" \
+  grep -q "identity unknown" <<< "$bare"
+# Nor does the environment lend one: git reads an identity from EMAIL and the GIT_AUTHOR_ and
+# GIT_COMMITTER_ variables, and guesses one where none is given.
+# shellcheck disable=SC2016 # expanded by the inner shell
+bare="$(EMAIL=host@example.invalid GIT_AUTHOR_NAME=host GIT_COMMITTER_NAME=host \
+  bash -c 'source "$1"; f="$work/f"
+  git init -q "$f" && git -C "$f" commit -q --allow-empty -m a && echo committed' _ "$lib" 2>&1)"
+check "a fixture that commits with an identity only in the environment fails as on a runner" \
+  grep -q "identity unknown" <<< "$bare"
+[[ "$bare" != *committed* ]] || printf '    %s\n' "$bare" >&2
 # shellcheck disable=SC2016 # expanded by the inner shell
 for target in '' '$ROOT' '$outside' '$work/plain' '$work/fixture' '$work/linked'; do
   out="$(outside="$outside" bash -c 'source "$1"; mkdir -p "$work/plain" "$work/fixture/.git" "$work/linked"; echo "gitdir: x" > "$work/linked/.git"; fixture "'"$target"'" && echo accepted' _ "$lib" 2>&1)"

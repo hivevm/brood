@@ -6,6 +6,7 @@
 //! it, or from a foreign `Origin`, is refused with 401 before anything else happens.
 
 pub mod after_start;
+pub mod lines;
 pub mod run;
 pub mod telemetry;
 pub mod usage;
@@ -95,7 +96,7 @@ pub struct Settings {
     /// The export to a collector, where one is named (OPS-serve-exports-telemetry-over-otlp).
     pub telemetry: Option<Arc<telemetry::Telemetry>>,
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
-    /// (API-vscode-tasks-and-launch-run §4, §5).
+    /// (API-vscode-runs-with-aliases §4, §5).
     pub opener: brood_core::opener::Opener,
 }
 
@@ -142,7 +143,7 @@ struct Shared<B> {
     /// The name of this server's cookie.
     cookie: String,
     /// The forwards the daemon holds, as `serve` last read them, by Workspace
-    /// (API-forwards-held-by-daemon §11).
+    /// (API-daemon-holds-ports-both-ways §11).
     forwards: std::sync::Mutex<Forwards>,
 }
 
@@ -173,7 +174,7 @@ pub type ForwardSource =
 /// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
 /// through `backend` and placing the Brood Server from `server_dir`. It shows the forwards
 /// `source` gives, asked once a second, and none while it gives none. It holds no forward itself:
-/// the daemon alone does (API-forwards-held-by-daemon §9, §11).
+/// the daemon alone does (API-daemon-holds-ports-both-ways §9, §11).
 pub async fn serve<B: Backend + 'static>(
     listener: TcpListener,
     backend: B,
@@ -356,8 +357,9 @@ async fn follow_log<B: Backend>(
     else {
         return;
     };
-    let (mut out, mut err) = (telemetry::Lines::default(), telemetry::Lines::default());
-    let send = |line: String, stream: &'static str| {
+    let mut lines = lines::Lines::default();
+    let send = |line: String, error: bool| {
+        let stream = if error { "stderr" } else { "stdout" };
         telemetry.log(
             None,
             &line,
@@ -369,18 +371,16 @@ async fn follow_log<B: Backend>(
         );
     };
     while let Some(Ok(part)) = parts.next().await {
-        let (lines, stream) = match &part {
-            brood_core::LogPart::Stdout(bytes) => (out.push(bytes), "stdout"),
-            brood_core::LogPart::Stderr(bytes) => (err.push(bytes), "stderr"),
+        let (bytes, error) = match &part {
+            brood_core::LogPart::Stdout(bytes) => (bytes, false),
+            brood_core::LogPart::Stderr(bytes) => (bytes, true),
         };
-        for line in lines {
-            send(line, stream);
+        for line in lines.push(bytes, error) {
+            send(line, error);
         }
     }
-    for (rest, stream) in [(out.rest(), "stdout"), (err.rest(), "stderr")] {
-        if let Some(line) = rest {
-            send(line, stream);
-        }
+    for (line, error) in lines.rest() {
+        send(line, error);
     }
 }
 
@@ -461,8 +461,7 @@ struct SessionLines<'a> {
     workspace: String,
     container: String,
     id: u64,
-    out: telemetry::Lines,
-    err: telemetry::Lines,
+    lines: lines::Lines,
 }
 
 impl<'a> SessionLines<'a> {
@@ -472,12 +471,12 @@ impl<'a> SessionLines<'a> {
             workspace: w.name.clone(),
             container: w.container.clone(),
             id,
-            out: Default::default(),
-            err: Default::default(),
+            lines: Default::default(),
         }
     }
 
-    fn send(&self, line: &str, stream: &'static str) {
+    fn send(&self, line: &str, error: bool) {
+        let stream = if error { "stderr" } else { "stdout" };
         self.telemetry
             .log(None, line, self.attributes(Some(stream)));
     }
@@ -498,15 +497,11 @@ impl<'a> SessionLines<'a> {
     fn event(&mut self, event: ProcessEvent) -> bool {
         match event {
             ProcessEvent::Stdout(data) => {
-                for line in self.out.push(&data) {
-                    self.send(&line, "stdout");
-                }
+                self.output(&data, false);
                 true
             }
             ProcessEvent::Stderr(data) => {
-                for line in self.err.push(&data) {
-                    self.send(&line, "stderr");
-                }
+                self.output(&data, true);
                 true
             }
             ProcessEvent::Exit(status) => {
@@ -528,13 +523,16 @@ impl<'a> SessionLines<'a> {
         }
     }
 
+    fn output(&mut self, data: &[u8], error: bool) {
+        for line in self.lines.push(data, error) {
+            self.send(&line, error);
+        }
+    }
+
     /// Sends what is left of a line.
     fn end(&mut self) {
-        if let Some(line) = self.out.rest() {
-            self.send(&line, "stdout");
-        }
-        if let Some(line) = self.err.rest() {
-            self.send(&line, "stderr");
+        for (line, error) in self.lines.rest() {
+            self.send(&line, error);
         }
     }
 }
@@ -715,7 +713,7 @@ pub struct WorkspaceView {
 }
 
 /// A forwarded port as the API shows it: the port in the Workspace, served on the host's
-/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-forwards-held-by-daemon §11).
+/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-daemon-holds-ports-both-ways §11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ForwardView {
     pub port: u16,
@@ -726,7 +724,7 @@ pub struct ForwardView {
     pub found: bool,
     pub error: Option<String>,
     /// A port of the host's loopback the Workspace reaches as `localhost:<port>`, rather than a
-    /// port of the Workspace the host reaches (SEC-host-ports-reachable-from-workspace §5).
+    /// port of the Workspace the host reaches (SEC-host-ports-refuse-the-engine §5).
     #[serde(default, rename = "toHost", skip_serializing_if = "std::ops::Not::not")]
     pub to_host: bool,
 }
@@ -786,12 +784,12 @@ async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>
 pub type Forwards = std::collections::HashMap<String, Vec<ForwardView>>;
 
 /// The forwards of every running Workspace, held by `brood daemon`
-/// (API-forwards-held-by-daemon §9).
+/// (API-daemon-holds-ports-both-ways §9).
 pub struct Holder<B> {
     backend: B,
     server_dir: std::path::PathBuf,
     forwards: std::sync::Mutex<Forwards>,
-    /// Opens the host's browser where a port's attributes ask (API-host-browser-opened-for-ports
+    /// Opens the host's browser where a port's attributes ask (API-daemon-holds-ports-both-ways
     /// §2).
     opener: brood_core::opener::Opener,
     /// The ports whose browser opened, by container: once per port while the container runs,
@@ -832,7 +830,7 @@ impl<B: Backend + 'static> Holder<B> {
 }
 
 /// Holds the forwards of each running Workspace while `brood daemon` runs, and closes a
-/// Workspace's once it stops (API-forwards-held-by-daemon §9, §7).
+/// Workspace's once it stops (API-daemon-holds-ports-both-ways §9, §7).
 async fn hold_forwards<B: Backend + 'static>(shared: Arc<Holder<B>>) {
     // The task of each Workspace, aborted with this future, which closes its host ports.
     let mut held: std::collections::HashMap<String, AbortOnDrop> = Default::default();
@@ -870,7 +868,7 @@ impl Drop for AbortOnDrop {
 }
 
 /// Holds the forwards of one running Workspace until its Exec Tunnel ends: the ports its
-/// Definition names, and those its processes open (API-forwards-held-by-daemon §5, §8).
+/// Definition names, and those its processes open (API-daemon-holds-ports-both-ways §5, §8).
 async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspace) {
     let Ok(info) = shared.backend.inspect(&w.container).await else {
         return;
@@ -884,14 +882,14 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     };
     let app_ports = workspace::app_ports_of(&info.labels);
     // The ports `appPort` names are forwarded as `forwardPorts` are, a pair at its host port
-    // (API-host-browser-opened-for-ports §3).
+    // (API-daemon-holds-ports-both-ways §15).
     let mut named = info.forward_ports.clone();
     for pair in &app_ports {
         if !named.contains(&pair.container) {
             named.push(pair.container);
         }
     }
-    // The host's ports the Workspace reaches (SEC-host-ports-reachable-from-workspace §3).
+    // The host's ports the Workspace reaches (SEC-host-ports-refuse-the-engine §3).
     let reached = workspace::host_ports_of(&info.labels);
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
@@ -926,7 +924,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     let attributes = info.ports_attributes.clone();
     let open_attributes = attributes.clone();
     let report = |notice: forward::Notice| {
-        // Once per port while the container runs (API-host-browser-opened-for-ports §2).
+        // Once per port while the container runs (API-daemon-holds-ports-both-ways §14).
         if let forward::Notice::Opened { forward, .. } = &notice
             && let Some(url) = browser_url(&open_attributes, forward)
             && shared
@@ -962,7 +960,9 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
         }
     };
     let host_network = info.host_network;
-    let ignored = reached.clone();
+    // The server's own listeners of `Listen` are passed by in `WatchPorts`, so that a port found
+    // here at a host port's number is a process of the Workspace's, whose `Listen` failed
+    // (SEC-host-ports-refuse-the-engine §1).
     let rule = move |port| {
         let mut rule = found_rule(&attributes, host_network, port);
         // A pair serves at its host port, or not at all; a port alone as `forwardPorts` does.
@@ -972,15 +972,10 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             rule.host_port = Some(pair.host);
             rule.require_local_port = true;
         }
-        // A port the Workspace reaches on the host is the Brood Server's own listener there,
-        // which no forward serves back (SEC-host-ports-reachable-from-workspace §1).
-        if ignored.contains(&port) {
-            rule.auto = forward::Auto::Ignore;
-        }
         rule
     };
     // The host's ports the Workspace reaches, held beside its forwards until the tunnel ends
-    // (SEC-host-ports-reachable-from-workspace §3). On the host's network they are the host's
+    // (SEC-host-ports-refuse-the-engine §3). On the host's network they are the host's
     // already.
     let mut reaching = tokio::task::JoinSet::new();
     for port in reached {
@@ -999,7 +994,8 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
 
 /// Holds the host's `port` that the Workspace `name` reaches, and shows it beside the forwards,
 /// with the error that keeps it closed; one that fails or ends is tried again a few seconds later
-/// (SEC-host-ports-reachable-from-workspace §2, §5).
+/// (SEC-host-ports-refuse-the-engine §2, §5). A port where the container engine answers
+/// is refused and shown so, and refused again on each try (SEC-host-ports-refuse-the-engine §6).
 async fn reach_host<B: Backend + 'static>(
     shared: Arc<Holder<B>>,
     connection: Connection,
@@ -1046,7 +1042,7 @@ async fn reach_host<B: Backend + 'static>(
 
 /// The address the host's browser opens for `forward`, where its attributes ask for one: a TCP
 /// port served on the host whose `onAutoForward` is `openBrowser` or `openPreview`
-/// (API-host-browser-opened-for-ports §2).
+/// (API-daemon-holds-ports-both-ways §14).
 pub fn browser_url(
     attributes: &brood_core::PortsAttributes,
     forward: &forward::Forward,
@@ -1079,7 +1075,7 @@ pub fn found_rule(
     rule
 }
 
-/// The rule a holder forwards `port` by, from its attributes (API-forwards-held-by-daemon §5,
+/// The rule a holder forwards `port` by, from its attributes (API-daemon-holds-ports-both-ways §5,
 /// §6, §7).
 pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
     use brood_core::OnAutoForward;
@@ -1099,7 +1095,7 @@ pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
 }
 
 /// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-/// the error that keeps it closed (API-forwards-held-by-daemon §11).
+/// the error that keeps it closed (API-daemon-holds-ports-both-ways §11).
 pub fn describe(forward: &ForwardView) -> String {
     let port = forward.port;
     if forward.to_host {
@@ -1206,7 +1202,7 @@ async fn usage_of_one<B: Backend>(
 }
 
 /// `GET /api/v1/workspaces/{name}/run`: the tasks, launch configurations, compounds, and inputs
-/// of the Workspace's `.vscode` (API-vscode-tasks-and-launch-run §7).
+/// of the Workspace's `.vscode` (API-vscode-runs-with-aliases §7).
 async fn runnables<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -1318,7 +1314,9 @@ impl run::Report for Kept {
 
 /// `POST /api/v1/workspaces/{name}/run`: runs a task, a launch configuration, or a compound as
 /// process Sessions, after what each needs first, and answers with their ids, the URLs opened,
-/// and what ran before them (API-vscode-tasks-and-launch-run §7).
+/// and what ran before them (API-vscode-runs-with-aliases §7). A compound is answered once its
+/// configurations started; each opens the address of its `serverReadyAction` on its own after
+/// the answer, though the client went away.
 async fn run_one<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -1345,30 +1343,35 @@ async fn run_one<B: Backend>(
             .clone()
             .ok_or_else(|| format!("the input '{}' is needed: {}", input.id, input.description))
     };
-    let mut values = run::Values {
-        folder: folder.clone(),
+    let mut values = run::Values::new(
+        folder.clone(),
         env,
-        inputs: runnables.inputs.clone(),
-        answers: request.inputs.clone(),
-        ask: &ask,
-        done: Vec::new(),
-    };
+        runnables.inputs.clone(),
+        request.inputs.clone(),
+        &ask,
+    );
     let kept = Kept::default();
-    let ran = run_request(
-        &shared,
-        &connection,
-        &runnables,
-        &request,
-        &mut values,
-        &kept,
-    )
-    .await;
+    let ran = match run_target(&request) {
+        Ok(target) => {
+            run::dispatch(
+                &connection,
+                &runnables,
+                target,
+                false,
+                &mut values,
+                &kept,
+                &shared.opener,
+            )
+            .await
+        }
+        Err(e) => Err(e),
+    };
     let log = kept.0.into_inner().unwrap();
     match ran {
-        Ok((sessions, opened, notes)) => axum::Json(serde_json::json!({
-            "sessions": sessions,
-            "opened": opened,
-            "notes": notes,
+        Ok(started) => axum::Json(serde_json::json!({
+            "sessions": started.sessions,
+            "opened": started.opened,
+            "notes": started.notes,
             "log": log,
         }))
         .into_response(),
@@ -1380,87 +1383,13 @@ async fn run_one<B: Backend>(
     }
 }
 
-/// The Sessions, URLs, and notes of what `request` runs.
-async fn run_request<B: Backend>(
-    shared: &Shared<B>,
-    connection: &Connection,
-    runnables: &brood_core::vscode::Runnables,
-    request: &RunRequest,
-    values: &mut run::Values<'_>,
-    kept: &Kept,
-) -> Result<(Vec<u64>, Vec<String>, Vec<String>), String> {
-    let (mut sessions, mut opened, mut notes) = (Vec::new(), Vec::new(), Vec::new());
-    if let Some(label) = &request.task {
-        let main = run::prepare_task(connection, runnables, label, values, kept).await?;
-        notes.extend(main.notes.clone());
-        let id = if main.background {
-            run::start_background(connection, &main, kept).await?
-        } else {
-            run::start_detached(connection, &main).await?
-        };
-        sessions.push(id);
-        return Ok((sessions, opened, notes));
-    }
-    let names: Vec<String> = match (&request.launch, &request.compound) {
-        (Some(name), _) => vec![name.clone()],
-        (None, Some(compound)) => runnables
-            .compounds
-            .iter()
-            .find(|c| &c.name == compound)
-            .ok_or_else(|| format!("no compound is named '{compound}'"))?
-            .configurations
-            .clone(),
-        (None, None) => return Err("a run names a task, a launch, or a compound".into()),
-    };
-    for name in names {
-        match run::prepare_launch(connection, runnables, &name, values, kept).await? {
-            run::Launched::Run(main, ready) => {
-                let id = run::start_detached(connection, &main).await?;
-                sessions.push(id);
-                if let Some(ready) = ready {
-                    tokio::spawn(open_when_ready(
-                        connection.clone_handle(),
-                        id,
-                        ready,
-                        shared.opener.clone(),
-                    ));
-                }
-            }
-            run::Launched::Open(url) => {
-                if let Err(e) = (shared.opener)(&url) {
-                    notes.push(e);
-                }
-                opened.push(url);
-            }
-            run::Launched::NotRun(note) => notes.push(format!("{name}: {note}")),
-        }
-    }
-    Ok((sessions, opened, notes))
-}
-
-/// Watches the Session `id` and opens the URL of the first line `ready` matches, on the host
-/// (API-vscode-tasks-and-launch-run §5).
-pub async fn open_when_ready(
-    mut connection: Connection,
-    id: u64,
-    ready: run::ServerReady,
-    opener: brood_core::opener::Opener,
-) {
-    let Ok(mut process) = connection.watch_process(id).await else {
-        return;
-    };
-    // Each stream is cut into lines of its own.
-    let (mut out, mut err) = (telemetry::Lines::default(), telemetry::Lines::default());
-    while let Ok(Some(event)) = process.next().await {
-        let (lines, data) = match event {
-            ProcessEvent::Stdout(data) => (&mut out, data),
-            ProcessEvent::Stderr(data) => (&mut err, data),
-            _ => return,
-        };
-        if let Some(url) = lines.push(&data).iter().find_map(|l| ready.url(l)) {
-            let _ = opener(&url);
-            return;
-        }
+/// What `request` names: a task before a launch configuration before a compound.
+fn run_target(request: &RunRequest) -> Result<run::Target<'_>, String> {
+    match (&request.task, &request.launch, &request.compound) {
+        (Some(label), _, _) => Ok(run::Target::Task(label)),
+        (None, Some(name), _) => Ok(run::Target::Launch(name)),
+        (None, None, Some(compound)) => Ok(run::Target::Compound(compound)),
+        (None, None, None) => Err("a run names a task, a launch, or a compound".into()),
     }
 }
 
@@ -1617,7 +1546,7 @@ async fn run_start_steps<B: Backend>(
     let env = shared.env.clone();
     let into = request.into.filter(|i| !i.is_empty()).map(PathBuf::from);
     let up = workspace::start(
-        &shared.backend,
+        || Ok(&shared.backend),
         &request.source,
         into.as_deref(),
         &shared.host_user,
@@ -2397,7 +2326,7 @@ async fn run_terminal<B: Backend>(
 mod tests {
     #[test]
     fn under_the_hosts_own_network_no_found_port_is_forwarded() {
-        //! Verifies: API-forwards-held-by-daemon G-18
+        //! Verifies: API-daemon-holds-ports-both-ways G-18
         let attributes = brood_core::PortsAttributes::default();
         assert_eq!(
             crate::found_rule(&attributes, false, 3000).auto,

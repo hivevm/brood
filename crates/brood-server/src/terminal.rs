@@ -3,8 +3,8 @@
 //!
 //! The shell is started by `std::process` and its pseudo-terminal is served by plain threads, so
 //! the service needs no process driver of tokio. Only `serve` brings the signal driver, for its
-//! own SIGTERM; the binary without an argument holds no socket (API-server-relay-and-stop-byte
-//! §3; CONVENTIONS.md, "A test of a binary keeps its features").
+//! own SIGTERM; the binary without an argument holds no socket (API-server-relay-and-listen-ports
+//! §3).
 
 use std::ffi::OsString;
 use std::fs::File;
