@@ -4,6 +4,8 @@
 // A link opens only where its address is http, https, or mailto.
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
+// Whether `line` closes a fence opened by `marker`: the same character, at least as many, alone.
+const closes = (line, marker) => new RegExp(`^\\s{0,3}${marker[0]}{${marker.length},}\\s*$`).test(line);
 const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?/;
@@ -58,7 +60,7 @@ function blocks(lines) {
     if (fence) {
       const body = [];
       i += 1;
-      while (i < lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
+      while (i < lines.length && !closes(lines[i], fence[1])) body.push(lines[i++]);
       i += 1;
       out.push(codeBlock(body.join("\n"), fence[2]));
       continue;
@@ -125,11 +127,17 @@ function listAt(lines, start) {
   const list = node(ordered ? "ol" : "ul");
   if (ordered && parseInt(first[2], 10) !== 1) list.start = parseInt(first[2], 10);
   const items = [];
+  // The marker of a fence open in the current item, whose lines all belong to it.
+  let fence = null;
   let i = start;
   while (i < lines.length) {
     const line = lines[i];
     const item = line.match(ITEM);
-    if (item && item[1].length === base && /\d/.test(item[2]) === ordered) {
+    if (fence) {
+      if (closes(line.trimStart(), fence)) fence = null;
+      items[items.length - 1].push(line);
+      i += 1;
+    } else if (item && item[1].length === base && /\d/.test(item[2]) === ordered) {
       items.push([item[3]]);
       i += 1;
     } else if (blank(line)) {
@@ -144,6 +152,7 @@ function listAt(lines, start) {
         break;
       }
     } else if (indent(line) > base) {
+      fence = line.trimStart().match(FENCE)?.[1] ?? null;
       items[items.length - 1].push(line);
       i += 1;
     } else if (!item && !startsBlock(lines, i)) {
@@ -183,10 +192,11 @@ function tableAt(lines, start) {
   return [node("div", { className: "table" }, table), i];
 }
 
-// Code spans first, then emphasis, struck text, links, and bare addresses; a line break inside a
+// Escaped characters first, then code spans, emphasis, struck text, links, and bare addresses; a line break inside a
 // paragraph stays one.
 const INLINE = new RegExp([
-  /(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/.source,
+  /\\([\\`*_{}[\]()#+\-.!|~>])/.source,
+  /(`+)([^`]|[^`][\s\S]*?[^`])\2(?!`)/.source, // \2: the escape is group 1
   /\*\*(?=\S)([\s\S]*?\S)\*\*/.source,
   /__(?=\S)([\s\S]*?\S)__(?!\w)/.source,
   /~~(?=\S)([\s\S]*?\S)~~/.source,
@@ -203,17 +213,19 @@ function inline(text) {
     if (m.index > last) out.push(...lineBreaks(text.slice(last, m.index)));
     last = m.index + m[0].length;
     if (m[1] !== undefined) {
-      out.push(node("code", { textContent: m[2].replace(/^ (.+) $/, "$1") }));
-    } else if (m[3] !== undefined || m[4] !== undefined) {
-      out.push(node("strong", {}, ...inline(m[3] ?? m[4])));
-    } else if (m[5] !== undefined) {
-      out.push(node("del", {}, ...inline(m[5])));
-    } else if (m[6] !== undefined || m[7] !== undefined) {
-      out.push(node("em", {}, ...inline(m[6] ?? m[7])));
-    } else if (m[8] !== undefined) {
-      out.push(link(m[9], inline(m[8])));
+      out.push(m[1]);
+    } else if (m[2] !== undefined) {
+      out.push(node("code", { textContent: m[3].replace(/^ (.+) $/, "$1") }));
+    } else if (m[4] !== undefined || m[5] !== undefined) {
+      out.push(node("strong", {}, ...inline(m[4] ?? m[5])));
+    } else if (m[6] !== undefined) {
+      out.push(node("del", {}, ...inline(m[6])));
+    } else if (m[7] !== undefined || m[8] !== undefined) {
+      out.push(node("em", {}, ...inline(m[7] ?? m[8])));
+    } else if (m[9] !== undefined) {
+      out.push(link(m[10], inline(m[9])));
     } else {
-      out.push(link(m[10], [m[10]]));
+      out.push(link(m[11], [m[11]]));
     }
   }
   if (last < text.length) out.push(...lineBreaks(text.slice(last)));
@@ -221,7 +233,7 @@ function inline(text) {
 }
 
 function lineBreaks(text) {
-  const parts = text.replace(/\\([\\`*_{}[\]()#+\-.!|~>])/g, "$1").split("\n");
+  const parts = text.split("\n");
   return parts.flatMap((part, k) => (k ? [node("br"), part] : [part]));
 }
 

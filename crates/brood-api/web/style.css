@@ -317,7 +317,6 @@ main {
 
 /* Claude: the chat above, the composer below. */
 
-.chat-tab { padding-bottom: 1rem; }
 .chat-tools { display: flex; justify-content: flex-end; }
 
 button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
@@ -530,7 +529,7 @@ button.small-icon svg { width: 0.85rem; height: 0.85rem; }
 
 .session .tool svg { width: 0.85rem; height: 0.85rem; }
 .session .tool:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.session .tool[title^="End"]:hover:not(:disabled) { color: var(--danger); }
+.session .tool.end:hover:not(:disabled) { color: var(--danger); }
 .session .tool:disabled { opacity: 0.3; cursor: default; }
 
 #no-sessions:empty, #no-forwards[hidden] { display: none; }

@@ -232,6 +232,9 @@ function select(workspace) {
     return;
   }
   if (selected?.name !== workspace.name) {
+    // Each Workspace keeps the prompt not yet sent.
+    if (selected) drafts[selected.name] = $("prompt-text").value;
+    $("prompt-text").value = drafts[workspace.name] ?? "";
     session?.close();
     session = null;
     processView?.close();
@@ -253,6 +256,7 @@ function select(workspace) {
   status.textContent = workspace.source;
   if (detailsWanted) loadSessions();
   renderChat();
+  fitPrompt();
   // A new shell; a Session that runs on is opened from the column of Sessions, so that the page
   // takes over no client's Session unasked.
   if (!session) openTerminal({});
@@ -272,6 +276,8 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
     }
     if (tab.dataset.tab === "files" && !$("entries").childElementCount) browse(null);
     if (tab.dataset.tab === "run") loadRunnables();
+    // A hidden tab has no height to scroll; it shows its newest message when it opens.
+    if (tab.dataset.tab === "claude") $("chat").scrollTop = $("chat").scrollHeight;
   });
 }
 
@@ -370,6 +376,8 @@ function still(workspace) {
 const chats = {};
 // The Workspaces whose prompt Claude Code works on now.
 const pending = new Set();
+// The prompt typed but not sent, by Workspace name.
+const drafts = {};
 
 function chatKey(name) {
   return `brood.chat.${name}`;
@@ -442,7 +450,7 @@ function reply(answer, chat) {
   } catch {
     result = null;
   }
-  if (result && typeof result.result === "string") {
+  if (result && (typeof result.result === "string" || result.subtype)) {
     if (result.session_id) chat.conversation = result.session_id;
     const meta = [`Session ${answer.session}`];
     if (result.duration_ms != null) meta.push(`${(result.duration_ms / 1000).toFixed(1)} s`);
@@ -450,7 +458,10 @@ function reply(answer, chat) {
     if (result.total_cost_usd != null) meta.push(`$${result.total_cost_usd.toFixed(4)}`);
     // `subtype` names a failed run as `error_…`; `is_error` says it where Claude Code sets it.
     const failed = result.is_error === true || String(result.subtype ?? "").startsWith("error");
-    return { role: failed ? "error" : "assistant", text: result.result, meta: meta.join(" · "), stderr };
+    // A run stopped short, such as by its limit of turns, may give no result.
+    const text = typeof result.result === "string" && result.result
+      ? result.result : `Claude Code stopped without a result (${result.subtype ?? "no subtype"}).`;
+    return { role: failed ? "error" : "assistant", text, meta: meta.join(" · "), stderr };
   }
   const ok = answer.exit.code === 0 && !answer.exit.signal;
   const text = answer.stdout.trim()
@@ -564,8 +575,8 @@ async function loadSessions() {
     s.command, Math.floor((now - s.started) / 60)]));
   if (shown === sessionsShown) return;
   sessionsShown = shown;
-  const tool = (label, path, onClick, disabled = false) => {
-    const button = element("button", { type: "button", className: "tool", title: label, disabled });
+  const tool = (label, path, onClick, disabled = false, kind = "") => {
+    const button = element("button", { type: "button", className: `tool ${kind}`.trim(), title: label, disabled });
     button.setAttribute("aria-label", label);
     button.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
     button.addEventListener("click", onClick);
@@ -585,7 +596,7 @@ async function loadSessions() {
         tool(`Open Session ${s.id}`, '<path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9"/>', () => openSession(s, false)),
         tool(`Watch Session ${s.id}`, '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/>',
           () => openSession(s, true), Boolean(s.exit)),
-        tool(`End Session ${s.id}`, '<path d="M4 4l8 8M12 4l-8 8"/>', () => endSession(workspace, s), Boolean(s.exit))));
+        tool(`End Session ${s.id}`, '<path d="M4 4l8 8M12 4l-8 8"/>', () => endSession(workspace, s), Boolean(s.exit), "end")));
   }));
 }
 
@@ -600,7 +611,8 @@ async function endSession(workspace, info) {
     { method: "POST" });
   if (!response.ok) {
     const answer = await response.json().catch(() => ({}));
-    $("no-sessions").textContent = answer.error ?? `refused with ${response.status}`;
+    // An alert, since the next poll of the list would clear a line beneath it.
+    alert(`Session ${info.id} did not end: ${answer.error ?? `refused with ${response.status}`}`);
     return;
   }
   sessionsShown = "";
@@ -708,6 +720,7 @@ $("remove-workspace").addEventListener("click", async () => {
   }
   // Its chat goes with it: a new Workspace of the same name starts without it.
   delete chats[workspace.name];
+  delete drafts[workspace.name];
   localStorage.removeItem(chatKey(workspace.name));
   if (!still(workspace)) return;
   session?.close();

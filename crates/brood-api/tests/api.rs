@@ -1577,7 +1577,7 @@ async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_w
     assert!(text.contains(r#"{"stdout":"got=typed\n"}"#), "{text}");
     assert_eq!(seen.last().unwrap()["exit"]["code"], 4, "{text}");
 
-    // An exited command, as the Sessions tab opens it: its output, its exit, then gone.
+    // An exited command, as the column of Sessions opens it: its output, its exit, then gone.
     let mut socket = served
         .socket(&format!("/api/v1/workspaces/alpha/process?session={gone}"))
         .await
