@@ -390,3 +390,60 @@ impl fmt::Display for CoreError {
 }
 
 impl std::error::Error for CoreError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::FakeBackend;
+
+    fn spec(mounts: Vec<Mount>) -> ContainerSpec {
+        ContainerSpec {
+            image: "alpine".into(),
+            labels: HashMap::new(),
+            env: Vec::new(),
+            user: None,
+            working_dir: "/".into(),
+            entrypoint: Vec::new(),
+            mounts,
+            userns: None,
+            run_args: brood_devcontainer::RunArgs::default(),
+            devices: Vec::new(),
+            group_add: Vec::new(),
+            security_opt: Vec::new(),
+        }
+    }
+
+    fn volume(source: &str) -> Mount {
+        Mount {
+            kind: MountKind::Volume,
+            source: Some(source.into()),
+            target: "/data".into(),
+            read_only: false,
+            subpath: None,
+            tmpfs: Default::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_volume_named_by_an_absolute_path_counts_as_a_host_path_and_a_named_one_does_not() {
+        // Verifies: SEC-selinux-off-for-host-paths
+        let backend = FakeBackend {
+            selinux: true,
+            ..Default::default()
+        };
+        let mut from_host = spec(vec![volume("/srv/data")]);
+        assert!(
+            label_off_for_host_binds(&backend, &mut from_host)
+                .await
+                .unwrap()
+        );
+        assert_eq!(from_host.security_opt, ["label=disable"]);
+        let mut named = spec(vec![volume("dc-projects")]);
+        assert!(
+            !label_off_for_host_binds(&backend, &mut named)
+                .await
+                .unwrap()
+        );
+        assert!(named.security_opt.is_empty());
+    }
+}

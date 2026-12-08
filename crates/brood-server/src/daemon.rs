@@ -583,6 +583,7 @@ mod tests {
 
     #[test]
     fn prune_removes_the_placed_folders_no_process_runs_from() {
+        // Verifies: SEC-old-servers-pruned-as-root
         let base = base("prune");
         let root = base.join("opt-brood");
         let folder = |name: &str| {
