@@ -61,6 +61,8 @@ pub(crate) struct FakeBackend {
     /// What `run` answers, by a text its command's last part contains, as exit code and output;
     /// `id -un` and any other command answer as before.
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
+    /// The message `list` fails with, where it fails, as an engine that cannot list does.
+    pub list_fails: Option<String>,
 }
 
 impl FakeBackend {
@@ -71,6 +73,9 @@ impl FakeBackend {
 
 impl Backend for FakeBackend {
     async fn list(&self, label: &str) -> Result<Vec<ContainerSummary>, CoreError> {
+        if let Some(message) = &self.list_fails {
+            return Err(CoreError::Engine(message.clone()));
+        }
         let containers = self.containers.lock().unwrap();
         Ok(containers
             .iter()
