@@ -630,7 +630,8 @@ async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
         return show_forwards(&backend, &workspace.name, &info.ports_attributes).await;
     }
     // The host's ports the Workspace reaches are held by this command, until it ends
-    // (SEC-host-ports-reachable-from-workspace §3).
+    // (SEC-host-ports-reachable-from-workspace §3). A port where the container engine answers
+    // ends it with that error (SEC-host-ports-refuse-the-engine §6).
     let (_, connection) = session::connect(Some(&workspace.container)).await?;
     let mut reaching = tokio::task::JoinSet::new();
     for &port in host_ports {

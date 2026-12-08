@@ -452,8 +452,10 @@ async fn carry(connection: Connection, port: u16, socket: TcpStream) -> Result<(
 /// Holds a port of the host's loopback that the Workspace reaches: `localhost:<port>` in the
 /// container, carried through the Exec Tunnel to `127.0.0.1:<port>` of the host
 /// (SEC-host-ports-reachable-from-workspace §1, §2). It returns when the tunnel ends, or at once
-/// with the error that kept it from listening, such as a port taken in the container. `opened`
-/// is called once it listens; `failed` with each connection the host refused.
+/// with the error that kept it from listening, such as a port taken in the container. A port
+/// where the container engine answers is refused at `Listen` and again before each connection,
+/// and its connections close (SEC-host-ports-refuse-the-engine §6). `opened` is called once it
+/// listens; `failed` with each connection the host refused.
 pub async fn reach_host(
     connection: &Connection,
     port: u16,
@@ -474,6 +476,9 @@ pub async fn reach_host_at(
     opened: impl FnOnce(),
     failed: impl Fn(String) + Clone + Send + 'static,
 ) -> Result<(), String> {
+    if is_engine(host).await {
+        return Err(engine_answers(host));
+    }
     let mut client = connection.client.clone();
     let mut events = client
         .listen(ListenRequest { port: port.into() })
@@ -481,15 +486,22 @@ pub async fn reach_host_at(
         .map_err(|e| refused_listen(&e))?
         .into_inner();
     opened();
-    // The connections end with the forward: a `JoinSet` aborts its tasks when it is dropped.
+    // The connections end with the forward: a `JoinSet` aborts its tasks when it is dropped, and
+    // the end of `Listen` closes them in the container.
     let mut connections = tokio::task::JoinSet::new();
+    let (engine_found, mut engine) = mpsc::channel(1);
     loop {
         tokio::select! {
             event = events.message() => match event {
                 Ok(Some(event)) => {
                     let connection = connection.clone_handle();
                     let failed = failed.clone();
+                    let engine_found = engine_found.clone();
                     connections.spawn(async move {
+                        if is_engine(host).await {
+                            let _ = engine_found.try_send(());
+                            return;
+                        }
                         if let Err(e) = carry_to_host(connection, host, event.connection).await {
                             failed(e);
                         }
@@ -498,9 +510,69 @@ pub async fn reach_host_at(
                 Ok(None) => return Ok(()),
                 Err(e) => return Err(e.message().to_string()),
             },
+            Some(()) = engine.recv() => return Err(engine_answers(host)),
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
         }
     }
+}
+
+/// How long the probe of a host port waits for its answer (SEC-host-ports-refuse-the-engine §6).
+const PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The error of a host port where the container engine answers.
+fn engine_answers(host: SocketAddr) -> String {
+    format!(
+        "the container engine answers on the host's {host}, which no Workspace may reach; \
+         the port is refused"
+    )
+}
+
+/// Whether the container engine answers on `host`: a plain `GET /_ping` gets the status `200`
+/// and a header `Api-Version`, as Docker and Podman answer. A port that is closed, answers
+/// otherwise, or answers nothing within `PROBE_WAIT` is not the engine's
+/// (SEC-host-ports-refuse-the-engine §6).
+async fn is_engine(host: SocketAddr) -> bool {
+    let probe = async {
+        let mut socket = TcpStream::connect(host).await.ok()?;
+        socket
+            .write_all(b"GET /_ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .ok()?;
+        // The sending side stays open: Go's HTTP server, which Docker and Podman use, cancels a
+        // request whose client half-closed, and a missed engine would be joined.
+        let mut head = Vec::new();
+        let mut buffer = [0u8; 1024];
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") && head.len() < 16 * 1024 {
+            let n = socket.read(&mut buffer).await.ok()?;
+            if n == 0 {
+                break;
+            }
+            head.extend_from_slice(&buffer[..n]);
+            // A server that speaks another protocol is not waited for.
+            if !head.starts_with(&b"HTTP/"[..head.len().min(5)]) {
+                return Some(false);
+            }
+        }
+        Some(engine_head(&head))
+    };
+    matches!(
+        tokio::time::timeout(PROBE_WAIT, probe).await,
+        Ok(Some(true))
+    )
+}
+
+/// Whether the head of an HTTP answer is the engine's to `GET /_ping`: the status `200` and a
+/// header `Api-Version`, whose name is matched without regard to case.
+fn engine_head(head: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(head);
+    let mut lines = text.split("\r\n");
+    let mut status = lines.next().unwrap_or_default().split_whitespace();
+    let ok =
+        status.next().is_some_and(|v| v.starts_with("HTTP/1.")) && status.next() == Some("200");
+    ok && lines.take_while(|l| !l.is_empty()).any(|l| {
+        l.split_once(':')
+            .is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case("api-version"))
+    })
 }
 
 /// Carries the connection `id` the container accepted to `127.0.0.1:<port>` of the host, both
@@ -585,7 +657,27 @@ fn refused_listen(status: &tonic::Status) -> String {
 #[cfg(test)]
 mod tests {
     //! Verifies: SEC-host-ports-reachable-from-workspace G-25
-    use super::refused_listen;
+    use super::{engine_head, refused_listen};
+
+    #[test]
+    fn the_engines_answer_is_its_status_and_header_and_another_is_not() {
+        // Verifies: SEC-host-ports-refuse-the-engine Q-1
+        assert!(engine_head(
+            b"HTTP/1.1 200 OK\r\nAPI-Version: 1.41\r\nLibpod-API-Version: 5.2.0\r\n\r\n"
+        ));
+        assert!(engine_head(
+            b"HTTP/1.0 200 OK\r\nApi-Version: 1.47\r\n\r\nOK"
+        ));
+        assert!(!engine_head(
+            b"HTTP/1.1 404 Not Found\r\nApi-Version: 1.47\r\n\r\n"
+        ));
+        assert!(!engine_head(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK"
+        ));
+        // A header after the head's end is body, not header.
+        assert!(!engine_head(b"HTTP/1.1 200 OK\r\n\r\nApi-Version: 1\r\n"));
+        assert!(!engine_head(b"SSH-2.0-OpenSSH_9.6\r\n"));
+    }
 
     #[test]
     fn a_server_without_listen_is_named_with_the_restart_and_another_refusal_keeps_its_message() {

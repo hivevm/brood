@@ -486,6 +486,10 @@ the Workspace reaches `127.0.0.1:9222` of the host, through the tunnel, under ev
 `socat` and no bridge address is needed, and a server that checks its `Host` sees `localhost`.
 Only the ports named are reached, and only on the host's loopback. A Git URL's `hostPorts` hold
 only with `brood up --allow-host-ports`. A port taken in the Workspace is shown with its error.
+A port where the container engine answers, such as a Docker that listens on `127.0.0.1:2375`, is
+refused and shown with its error, even where the engine starts after the Workspace reached the
+port ([SEC-host-ports-refuse-the-engine §6](adr/SEC-host-ports-refuse-the-engine.md)). An engine
+that speaks only TLS is not recognised, but it asks for a client certificate the Workspace lacks.
 A container keeps the ports it was created with. Where it reaches a port that the definition and
 the flags no longer allow, a port dropped from `hostPorts` or a Git URL's port without
 `--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rm <name>` and

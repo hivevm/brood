@@ -116,7 +116,8 @@ The seven crates and the edges allowed between them are
   call `Connect` and each UDP port's datagrams as a call `Datagrams`, and closes them all when the
   tunnel's ping fails. Its `reach_host` holds a port of the host's loopback the Workspace reaches,
   through the calls `Listen` and `Accept`. `brood daemon` holds forwards through it, and
-  `brood forward --host-port` the host's ports. It knows no engine.
+  `brood forward --host-port` the host's ports. It refuses a host port where a container engine
+  answers `GET /_ping`, and otherwise knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API alone
@@ -454,7 +455,8 @@ container's name or id. Given none, it takes the current Workspace's
 ([API-forwards-held-by-daemon](adr/API-forwards-held-by-daemon.md)) takes its argument so. It
 refuses a container that is no Workspace, or one that is stopped,
 starts the daemon, and prints the daemon's forwards of the Workspace. It holds no forward itself;
-with `--host-port`, it holds the host's ports the Workspace reaches until it ends
+with `--host-port`, it holds the host's ports the Workspace reaches until it ends, through the
+holder's step 6 below
 ([SEC-host-ports-reachable-from-workspace](adr/SEC-host-ports-reachable-from-workspace.md)). The
 daemon alone runs the holder, for each running Workspace; a tunnel that fails to open is tried
 again:
@@ -485,7 +487,12 @@ again:
    becomes a call `Accept`, which the holder joins to the host's `127.0.0.1` at the same port.
    `WatchPorts` alone passes these listeners by, so that none is served back to the host. It
    records a port from before the bind until the listeners closed. A port of the Workspace's own
-   at that number, where `Listen` failed, is found and forwarded as any other.
+   at that number, where `Listen` failed, is found and forwarded as any other. Before `Listen`,
+   and again before it dials each connection, the holder sends `GET /_ping` to the host's port.
+   An answer `200` with a header `Api-Version` is the container engine's. The holder then ends
+   `Listen`, which closes the port's connections, and shows the port with its error
+   ([SEC-host-ports-refuse-the-engine §6](adr/SEC-host-ports-refuse-the-engine.md)). The daemon
+   tries it again a few seconds later; `brood forward --host-port` ends with the error.
 7. Where a port's `onAutoForward` asks for the browser, the daemon opens the host's browser on
    it once while the container runs.
 8. A ping every two seconds tells when the tunnel ended with the Workspace; the listeners close

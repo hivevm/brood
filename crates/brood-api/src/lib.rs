@@ -994,7 +994,8 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
 
 /// Holds the host's `port` that the Workspace `name` reaches, and shows it beside the forwards,
 /// with the error that keeps it closed; one that fails or ends is tried again a few seconds later
-/// (SEC-host-ports-reachable-from-workspace §2, §5).
+/// (SEC-host-ports-reachable-from-workspace §2, §5). A port where the container engine answers
+/// is refused and shown so, and refused again on each try (SEC-host-ports-refuse-the-engine §6).
 async fn reach_host<B: Backend + 'static>(
     shared: Arc<Holder<B>>,
     connection: Connection,
