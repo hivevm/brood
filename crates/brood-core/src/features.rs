@@ -313,8 +313,11 @@ if [ ! -f "$p/devcontainer-feature.json" ]; then
   echo "the artifact holds no devcontainer-feature.json" >&2
   exit 1
 fi
-# The first to finish wins; a later one leaves the finished folder alone.
-if [ ! -e "$d" ]; then mv "$p" "$d"; fi
+# The first to finish wins; a later one leaves the finished folder alone. Another helper can
+# finish between the test and the move: then the rename fails, or the move puts this part folder
+# into the finished one, which takes it out again.
+if [ ! -e "$d" ]; then mv "$p" "$d" 2>/dev/null || true; fi
+rm -rf "$d/${p##*/}"
 [ -f "$d/devcontainer-feature.json" ]
 "#;
 
@@ -969,6 +972,75 @@ mod tests {
             .filter(|n| n != "abc")
             .collect();
         assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Runs the fetch script on this host with `/features` at `root`, where another helper
+    /// finishes the same digest between the script's test and its move. A `mv` on the `PATH`
+    /// makes the finished folder first, then either fails as busybox's rename does, or moves into
+    /// it as GNU's does. Either way the fetch succeeds and the finished folder holds no part.
+    #[test]
+    fn a_fetch_that_another_finishes_first_leaves_the_finished_folder_alone() {
+        for (case, then) in [("fails", "exit 1"), ("moves-into", "exec /bin/mv \"$@\"")] {
+            let root =
+                std::env::temp_dir().join(format!("brood-race-{case}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let bin = root.join("bin");
+            let features = root.join("features");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(&features).unwrap();
+            let oras = bin.join("oras");
+            std::fs::write(
+                &oras,
+                "#!/bin/sh\nset -e\nout=\"$3\"\nsrc=$(mktemp -d)\n\
+                 echo '{\"id\":\"x\"}' > \"$src/devcontainer-feature.json\"\n\
+                 tar -czf \"$out/feature.tgz\" -C \"$src\" .\n",
+            )
+            .unwrap();
+            let mv = bin.join("mv");
+            std::fs::write(
+                &mv,
+                format!(
+                    "#!/bin/sh\nmkdir -p \"$2\"\n\
+                     echo '{{\"id\":\"first\"}}' > \"$2/devcontainer-feature.json\"\n{then}\n"
+                ),
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            for f in [&oras, &mv] {
+                std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let script = FETCH.replace("/features", &features.display().to_string());
+            let path = format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            );
+            let status = std::process::Command::new("sh")
+                .args(["-c", &script, "sh", "registry/x@sha256:00", "abc"])
+                .env("PATH", &path)
+                .status()
+                .unwrap();
+            assert!(status.success(), "{case}");
+            let finished = features.join("abc");
+            assert_eq!(
+                std::fs::read_to_string(finished.join("devcontainer-feature.json")).unwrap(),
+                "{\"id\":\"first\"}\n",
+                "{case}"
+            );
+            let inside: Vec<_> = std::fs::read_dir(&finished)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .filter(|n| n != "devcontainer-feature.json")
+                .collect();
+            assert!(inside.is_empty(), "{case}: {inside:?}");
+            let left: Vec<_> = std::fs::read_dir(&features)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .filter(|n| n != "abc")
+                .collect();
+            assert!(left.is_empty(), "{case}: {left:?}");
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[tokio::test]
