@@ -1,6 +1,6 @@
 # ARC-backends-start-containers: Container platforms sit behind one Backend trait that also pulls, creates, and starts containers
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by ARC-backends-open-to-new-operations
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`

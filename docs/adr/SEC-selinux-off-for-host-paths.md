@@ -1,6 +1,6 @@
 # SEC-selinux-off-for-host-paths: A container that mounts a host path, by a bind or a volume named by its path, runs without SELinux separation where the engine enforces SELinux
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, every command that creates a Workspace or clones a Git URL into a host folder

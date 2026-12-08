@@ -1,4 +1,4 @@
-//! The variables of a definition (API-devcontainer-json-subset-with-features §4), and
+//! The variables of a definition (API-subset-grown-by-accepted-adrs §4), and
 //! `${containerEnv:...}` in `remoteEnv` (API-container-env-in-remote-env).
 
 use crate::DefinitionError;

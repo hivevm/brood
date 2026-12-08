@@ -1,6 +1,6 @@
 # ARC-backends-open-to-new-operations: Container platforms sit behind one Backend trait that creates, starts, and removes containers, and grows by the ADRs that need an operation
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`

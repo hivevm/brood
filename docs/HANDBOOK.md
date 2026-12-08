@@ -346,7 +346,7 @@ the host's access from it unless you ask
 Brood interprets a subset of the
 [Dev Container specification](https://containers.dev/implementors/json_reference/). It refuses a
 definition with any other property by name, before it calls the engine
-([API-devcontainer-json-subset-with-features](adr/API-devcontainer-json-subset-with-features.md)).
+([API-subset-grown-by-accepted-adrs](adr/API-subset-grown-by-accepted-adrs.md)).
 
 | Property | What Brood does |
 |---|---|
@@ -450,7 +450,7 @@ option `label=disable`. Such a bind is the folder, a bind in `mounts`, the share
 display. `brood up` names it in the phase `selinux-off`. SELinux then does not separate that
 container from the host; its namespaces, capabilities, and seccomp still do. Brood relabels no
 host folder, and a Workspace without host binds keeps SELinux
-([SEC-selinux-off-for-host-binds](adr/SEC-selinux-off-for-host-binds.md)).
+([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)).
 
 ## 7. Forwarded ports
 

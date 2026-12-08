@@ -29,7 +29,7 @@ use std::pin::Pin;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
-/// One container platform behind the operations Brood needs (ARC-backends-start-containers §1).
+/// One container platform behind the operations Brood needs (ARC-backends-open-to-new-operations §1).
 pub trait Backend: Send + Sync {
     /// The containers, running or not, that carry the label `label`.
     fn list(
@@ -101,7 +101,7 @@ pub trait Backend: Send + Sync {
     fn keep_id(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
     /// Whether the engine confines its containers by SELinux: it reports `name=selinux` among
-    /// its security options (SEC-selinux-off-for-host-binds §1).
+    /// its security options (SEC-selinux-off-for-host-paths §1).
     fn selinux(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
     /// Creates the volume `name` unless the engine has it.
@@ -222,7 +222,7 @@ pub struct ContainerInfo {
     /// The architecture of its image, as the engine names it: `amd64`, `arm64`.
     pub architecture: String,
     /// The `remoteUser` of its `devcontainer.metadata` label, where it has one
-    /// (API-devcontainer-json-subset-with-features §7).
+    /// (API-subset-grown-by-accepted-adrs §7).
     pub remote_user: Option<String>,
     /// The `remoteEnv` of that label: the environment of the processes Brood starts, `None` to
     /// unset a variable.
@@ -305,13 +305,13 @@ pub struct ContainerSpec {
     /// Groups the container's user joins, by number, or `keep-groups` under rootless Podman.
     pub group_add: Vec<String>,
     /// The security options of the container, such as `label=disable`
-    /// (SEC-selinux-off-for-host-binds).
+    /// (SEC-selinux-off-for-host-paths).
     pub security_opt: Vec<String>,
 }
 
 /// Gives `spec` the security option `label=disable` where one of its mounts binds a host path and
 /// the engine confines its containers by SELinux, and returns whether it did
-/// (SEC-selinux-off-for-host-binds §1).
+/// (SEC-selinux-off-for-host-paths §1).
 pub(crate) async fn label_off_for_host_binds<B: Backend>(
     backend: &B,
     spec: &mut ContainerSpec,

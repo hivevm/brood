@@ -1,5 +1,5 @@
 //! The Backend of the Docker Engine API through bollard, which serves Podman's and Kiri's
-//! compatible APIs too (ARC-backends-start-containers §3).
+//! compatible APIs too (ARC-backends-open-to-new-operations §3).
 
 use bollard::Docker;
 use bollard::container::LogOutput;
@@ -646,7 +646,7 @@ fn is_link(mode: u32, target: &str, path: &str) -> bool {
 }
 
 /// Whether the engine's security options name SELinux, as `name=selinux` with or without options
-/// after a comma; Docker and Podman report it so (SEC-selinux-off-for-host-binds §1).
+/// after a comma; Docker and Podman report it so (SEC-selinux-off-for-host-paths §1).
 fn selinux_of(options: &[String]) -> bool {
     options
         .iter()
@@ -1135,7 +1135,7 @@ mod tests {
 
     #[test]
     fn selinux_is_found_by_its_name_among_the_security_options() {
-        // Verifies: SEC-selinux-off-for-host-binds
+        // Verifies: SEC-selinux-off-for-host-paths
         let options = |list: &[&str]| list.iter().map(|o| o.to_string()).collect::<Vec<_>>();
         assert!(selinux_of(&options(&[
             "name=seccomp,profile=default",

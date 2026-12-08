@@ -347,9 +347,9 @@ fn directory(builder: &mut tar::Builder<Vec<u8>>, path: &str, mode: u32) -> Resu
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-server-placed-by-digest OPS-server-built-static-beside-brood ARC-backends-start-containers
+    //! Verifies: SEC-server-placed-by-digest OPS-server-built-static-beside-brood ARC-backends-open-to-new-operations
     //! Verifies: API-server-relay-and-stop-byte
-    //! Verifies: API-devcontainer-json-subset-with-features
+    //! Verifies: API-subset-grown-by-accepted-adrs
     use super::*;
     use crate::ContainerInfo;
     use crate::fake::FakeBackend;

@@ -624,7 +624,7 @@ async fn install<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-features-fetched-and-committed API-devcontainer-json-subset-with-features
+    //! Verifies: ARC-features-fetched-and-committed API-subset-grown-by-accepted-adrs
     use super::*;
     use crate::fake::FakeBackend;
     use brood_devcontainer::FeatureRef;

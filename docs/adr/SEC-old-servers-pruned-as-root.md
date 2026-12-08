@@ -1,6 +1,6 @@
 # SEC-old-servers-pruned-as-root: Brood removes the folders of old Brood Servers as root, past a grace and only where no process runs from them
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/src/place.rs`, `crates/brood-server/`, every command that places or starts a Brood Server
