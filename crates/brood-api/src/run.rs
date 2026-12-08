@@ -309,10 +309,11 @@ pub trait Report: Send + Sync {
     /// A line on what `dispatch` started, opened, or did not run, for a caller that shows it as
     /// it comes; `Started` holds the same.
     fn told(&self, _line: &str) {}
-    /// Called once a compound waits for the addresses of its configurations; the wait ends
-    /// early when what this returns ends.
+    /// Called once a compound's configurations started; `dispatch` waits for their addresses
+    /// until each opened or what this returns ends. By default it ends at once, as the API
+    /// answers: each configuration's watcher runs on and opens its address on its own.
     fn waiting(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(std::future::pending())
+        Box::pin(std::future::ready(()))
     }
 }
 
@@ -337,8 +338,9 @@ pub struct Started {
 /// Runs `target` after what it needs first, as `brood task`, `brood launch`, and the API do
 /// (§7). With `attach`, the main command of a task or a launch configuration is left to the
 /// caller, which runs it attached; otherwise it runs detached. A background task runs detached
-/// until it is ready. A compound runs each of its configurations detached and waits for each
-/// `serverReadyAction` to open its address, or for its Session to end (§5).
+/// until it is ready. A compound runs each of its configurations detached, each with a detached
+/// watcher that opens the address of its `serverReadyAction` (§5); it then waits for each
+/// address, or for its Session to end, until `Report::waiting` ends.
 pub async fn dispatch(
     connection: &Connection,
     runnables: &Runnables,
@@ -382,7 +384,9 @@ pub async fn dispatch(
             true,
         ),
     };
-    let mut watching = tokio::task::JoinSet::new();
+    // Each watcher is spawned detached, so that it outlives the caller's wait, a client that
+    // went away, and an error of a later configuration.
+    let mut watching = Vec::new();
     for name in &names {
         match prepare_launch(connection, runnables, name, values, report).await? {
             Launched::Run(main, ready) if attach && !compound => {
@@ -393,12 +397,14 @@ pub async fn dispatch(
                 report.told(&format!("'{name}' runs on as Session {id}"));
                 started.sessions.push(id);
                 if let Some(ready) = ready {
-                    let watch =
-                        open_when_ready(connection.clone_handle(), id, ready, opener.clone());
+                    let watch = tokio::spawn(open_when_ready(
+                        connection.clone_handle(),
+                        id,
+                        ready,
+                        opener.clone(),
+                    ));
                     if compound {
-                        watching.spawn(watch);
-                    } else {
-                        tokio::spawn(watch);
+                        watching.push(watch);
                     }
                 }
             }
@@ -417,12 +423,18 @@ pub async fn dispatch(
             }
         }
     }
-    // §7: a compound waits for each serverReadyAction to open its address, or for its Session to
-    // end; the caller may end the wait, and the Sessions run on.
+    // §7: `brood launch` waits for each serverReadyAction of a compound to open its address, or
+    // for its Session to end; the caller may end the wait, and the Sessions and watchers run on.
+    // The API answers at once, as the default of `waiting` ends at once.
     if !watching.is_empty() {
         tokio::select! {
-            _ = async { while watching.join_next().await.is_some() {} } => {}
+            biased;
             _ = report.waiting() => {}
+            _ = async {
+                for watch in watching {
+                    let _ = watch.await;
+                }
+            } => {}
         }
     }
     Ok(started)

@@ -1316,7 +1316,9 @@ impl run::Report for Kept {
 
 /// `POST /api/v1/workspaces/{name}/run`: runs a task, a launch configuration, or a compound as
 /// process Sessions, after what each needs first, and answers with their ids, the URLs opened,
-/// and what ran before them (API-vscode-tasks-and-launch-run §7).
+/// and what ran before them (API-vscode-tasks-and-launch-run §7). A compound is answered once its
+/// configurations started; each opens the address of its `serverReadyAction` on its own after
+/// the answer, though the client went away.
 async fn run_one<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,

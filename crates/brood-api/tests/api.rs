@@ -2058,41 +2058,63 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_compound_answers_once_each_of_its_addresses_opened() {
-    //! Verifies: API-vscode-tasks-and-launch-run
+async fn a_compound_answers_once_its_parts_started_and_each_address_opens_after_the_answer() {
+    //! Verifies: API-vscode-tasks-and-launch-run API-vscode-runs-with-aliases
     let folder = std::env::temp_dir().join(format!("brood-api-compound-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
     std::fs::write(folder.join(".vscode/tasks.json"), r#"{ "tasks": [] }"#).unwrap();
-    // Each server names its address a while after it started, so that only a run that waits
-    // has seen both when it answers.
+    // Each server names its address only once the test opens the gate after the answer, so that
+    // a run that waited for the addresses would never answer, and no timing decides it.
+    let gate = folder.join("gate");
+    let wait = format!("while [ ! -e '{}' ]; do sleep 0.05; done", gate.display());
     std::fs::write(
         folder.join(".vscode/launch.json"),
-        r#"{ "configurations": [
-          { "name": "One", "type": "node-terminal", "request": "launch",
-            "command": "sleep 1; echo 'Local: http://localhost:4181/'; sleep 30",
-            "serverReadyAction": { "pattern": "localhost:([0-9]+)", "action": "openExternally" } },
-          { "name": "Two", "type": "node-terminal", "request": "launch",
-            "command": "sleep 1; echo 'Local: http://localhost:4182/' >&2; sleep 30",
-            "serverReadyAction": { "pattern": "localhost:([0-9]+)", "action": "openExternally" } }
-        ], "compounds": [ { "name": "Both", "configurations": ["One", "Two"] } ] }"#,
+        format!(
+            r#"{{ "configurations": [
+          {{ "name": "One", "type": "node-terminal", "request": "launch",
+            "command": "{wait}; echo 'Local: http://localhost:4181/'; sleep 30",
+            "serverReadyAction": {{ "pattern": "localhost:([0-9]+)", "action": "openExternally" }} }},
+          {{ "name": "Two", "type": "node-terminal", "request": "launch",
+            "command": "{wait}; echo 'Local: http://localhost:4182/' >&2; sleep 30",
+            "serverReadyAction": {{ "pattern": "localhost:([0-9]+)", "action": "openExternally" }} }}
+        ], "compounds": [ {{ "name": "Both", "configurations": ["One", "Two"] }} ] }}"#
+        ),
     )
     .unwrap();
     let fake = Fake::with(TWO);
     *fake.folder.lock().unwrap() = Some(std::fs::canonicalize(&folder).unwrap());
     let served = Served::start(fake.clone()).await;
 
+    // `post` reads the answer to its end and closes the connection: the client goes away.
     let (status, body) = served
         .post("/api/v1/workspaces/alpha/run", r#"{"compound":"Both"}"#)
         .await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
-    // §7: the run waits for each serverReadyAction, as `brood launch` does.
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(answer["sessions"].as_array().unwrap().len(), 2, "{answer}");
+    // §7: the API answers once the parts started; `brood launch` alone waits for the addresses.
     let opened = fake.opened.lock().unwrap().clone();
     assert!(
-        opened.contains(&"http://localhost:4181".to_string())
-            && opened.contains(&"http://localhost:4182".to_string()),
-        "answered before each address opened: {opened:?}"
+        opened.is_empty(),
+        "answered after an address opened: {opened:?}"
     );
+    // Each part's watcher opens its address on its own, after the answer.
+    std::fs::write(&gate, "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let opened = fake.opened.lock().unwrap().clone();
+        if opened.contains(&"http://localhost:4181".to_string())
+            && opened.contains(&"http://localhost:4182".to_string())
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "not each address opened: {opened:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let _ = std::fs::remove_dir_all(&folder);
 }
 
