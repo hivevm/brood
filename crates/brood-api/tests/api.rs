@@ -2054,6 +2054,27 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
         !folder.join("prep.txt").exists(),
         "a dependency ran before the unknown variable was refused"
     );
+
+    // An unclosed variable is refused by name before anything runs, as an unknown one is.
+    // Verifies: API-vscode-runs-with-aliases
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [
+          { "label": "prep", "type": "shell", "command": "echo prepared > prep.txt" },
+          { "label": "open", "type": "shell", "dependsOn": ["prep"], "command": "echo ${workspaceFolder" } ] }"#,
+    )
+    .unwrap();
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"task":"open"}"#)
+        .await;
+    let refused = String::from_utf8_lossy(&body);
+    assert_eq!(status, 400, "{refused}");
+    assert!(refused.contains("${workspaceFolder"), "{refused}");
+    assert!(refused.contains("unclosed"), "{refused}");
+    assert!(
+        !folder.join("prep.txt").exists(),
+        "a dependency ran before the unclosed variable was refused"
+    );
     let _ = std::fs::remove_dir_all(&folder);
 }
 

@@ -106,8 +106,12 @@ fn shell_of(values: &Values<'_>) -> String {
         .unwrap_or_else(|| "sh".into())
 }
 
-/// Refuses every variable Brood does not interpret in `texts`, before anything runs (§6).
+/// Refuses an unclosed variable in `texts`, and every variable Brood does not interpret, before
+/// anything runs (API-vscode-runs-with-aliases §6).
 fn refuse_unknown(texts: &[String]) -> Result<(), String> {
+    if let Some(refusal) = texts.iter().find_map(|t| vscode::unclosed_variable(t)) {
+        return Err(refusal);
+    }
     let unknown: Vec<String> = texts
         .iter()
         .flat_map(|t| vscode::unknown_variables(t))

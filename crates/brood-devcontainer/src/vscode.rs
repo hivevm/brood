@@ -555,7 +555,13 @@ pub fn refusal(name: &str) -> String {
     )
 }
 
-/// `text` with each variable substituted; an unknown variable is refused by name.
+/// The refusal of an unclosed variable, `written` from its `${` to the end of its text
+/// (API-vscode-runs-with-aliases §6).
+fn unclosed_refusal(written: &str) -> String {
+    format!("the variable {written} is unclosed; brood reads a variable from '${{' to '}}'")
+}
+
+/// `text` with each variable substituted; an unknown or unclosed variable is refused by name.
 pub fn substitute(text: &str, vars: &mut Variables<'_>) -> Result<String, String> {
     let mut out = String::new();
     for piece in pieces(text) {
@@ -564,8 +570,7 @@ pub fn substitute(text: &str, vars: &mut Variables<'_>) -> Result<String, String
                 out.push_str(written);
                 continue;
             }
-            // No ADR decides an unclosed `${`; the VS Code files refuse it.
-            Piece::Unclosed(_) => return Err(format!("'{text}' holds an unclosed variable")),
+            Piece::Unclosed(written) => return Err(unclosed_refusal(written)),
             Piece::Variable { name, .. } => name,
         };
         let value = match known(name).ok_or_else(|| refusal(name))? {
@@ -639,6 +644,15 @@ pub fn unknown_variables(text: &str) -> Vec<String> {
         .filter(|name| known(name).is_none())
         .map(String::from)
         .collect()
+}
+
+/// The refusal of the unclosed variable of `text`, if it holds one, so that a run refuses it before
+/// anything runs, as it refuses an unknown one (API-vscode-runs-with-aliases §6).
+pub fn unclosed_variable(text: &str) -> Option<String> {
+    pieces(text).find_map(|piece| match piece {
+        Piece::Unclosed(written) => Some(unclosed_refusal(written)),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -797,9 +811,8 @@ mod tests {
     }
 
     #[test]
-    fn an_unclosed_variable_is_refused() {
-        // No ADR decides an unclosed `${`; the reader of the two files refuses it, as it did
-        // before one scanner read both kinds of file.
+    fn an_unclosed_variable_is_refused_by_name() {
+        // Verifies: API-vscode-runs-with-aliases
         let env = |_: &str| None;
         let mut input = |_: &str| Ok(String::new());
         let mut vars = Variables {
@@ -808,8 +821,11 @@ mod tests {
             input: &mut input,
         };
         let error = substitute("a ${workspaceFolder} ${b", &mut vars).unwrap_err();
-        assert!(error.contains("unclosed"), "{error}");
+        assert!(error.contains("${b is unclosed"), "{error}");
         assert_eq!(unknown_variables("${file} ${b"), ["file"]);
+        let refused = unclosed_variable("${file} ${b").unwrap();
+        assert!(refused.contains("${b is unclosed"), "{refused}");
+        assert_eq!(unclosed_variable("${file} ${b}"), None);
         assert_eq!(inputs_in(["${input:x} ${input:y"]), ["x"]);
     }
 
@@ -859,6 +875,43 @@ mod tests {
         ] {
             assert!(refused.contains(name), "{name}: {refused}");
         }
+    }
+
+    #[test]
+    fn the_aliases_workspace_root_and_slash_read_as_their_variables() {
+        // Verifies: API-vscode-runs-with-aliases
+        let env = |_: &str| None;
+        let mut input = |_: &str| Ok(String::new());
+        let mut vars = Variables {
+            folder: "/workspaces/app",
+            env: &env,
+            input: &mut input,
+        };
+        assert_eq!(
+            substitute("${workspaceRoot}${/}x", &mut vars).unwrap(),
+            "/workspaces/app/x"
+        );
+        assert!(unknown_variables("${workspaceRoot} ${/}").is_empty());
+    }
+
+    #[test]
+    fn the_aliases_pwa_chrome_and_pwa_msedge_open_their_url() {
+        // Verifies: API-vscode-runs-with-aliases
+        let (launches, _, _) = read_launch(
+            r#"{ "configurations": [
+              { "name": "Chrome", "type": "pwa-chrome", "request": "launch", "url": "http://localhost:5173" },
+              { "name": "Edge", "type": "pwa-msedge", "request": "launch", "url": "http://localhost:4173" }
+            ] }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            launches[0].kind,
+            LaunchKind::Url("http://localhost:5173".into())
+        );
+        assert_eq!(
+            launches[1].kind,
+            LaunchKind::Url("http://localhost:4173".into())
+        );
     }
 
     #[test]
