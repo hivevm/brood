@@ -145,6 +145,8 @@ The seven crates and the edges allowed between them are
   ([API-volumes-networks-watched-read-only](adr/API-volumes-networks-watched-read-only.md)).
   Its module `storage` measures what one container holds on the disk, only when a client asks
   ([API-container-storage-measured-on-demand](adr/API-container-storage-measured-on-demand.md)).
+  Its module `engine` answers how many CPUs the engine offers its containers
+  ([API-engine-cpus-shown](adr/API-engine-cpus-shown.md)).
   Its module `disks` reads the used and the free space of the file systems that hold the engine's
   data ([API-engine-disk-space-shown-live](adr/API-engine-disk-space-shown-live.md)).
   Its module `host_folders` lists the names of the folders in one folder of the host, for the start

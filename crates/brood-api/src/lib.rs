@@ -13,6 +13,7 @@ pub mod usage;
 
 mod containers;
 mod disks;
+mod engine;
 mod host_folders;
 mod lifecycle;
 mod storage;
@@ -595,6 +596,7 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
+        .route("/api/v1/engine", get(engine::offers::<B>))
         .route("/api/v1/host/disks", get(disks::list::<B>))
         .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))

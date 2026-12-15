@@ -52,6 +52,8 @@ struct Fake {
     measure_fails: Arc<std::sync::atomic::AtomicBool>,
     /// The folders that hold the engine's data.
     data_folders: Arc<Mutex<Vec<std::path::PathBuf>>>,
+    /// The CPUs the engine reports; 0 where it reports none.
+    cpus: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Fake {
@@ -211,8 +213,11 @@ impl Backend for Fake {
         Ok(false)
     }
     async fn capacity(&self) -> Result<brood_core::Capacity, CoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("connection refused".into()));
+        }
         Ok(brood_core::Capacity {
-            cpus: 4,
+            cpus: self.cpus.load(std::sync::atomic::Ordering::SeqCst),
             memory: 8 << 30,
         })
     }
@@ -2928,6 +2933,27 @@ async fn the_disks_of_the_engine_are_read_once_each_and_a_folder_that_is_not_the
 
     fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
     let (status, body) = disks().await;
+    assert_eq!(status, 502, "{body}");
+    assert!(body["error"].is_string(), "{body}");
+}
+
+// Verifies: API-engine-cpus-shown
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    let engine = async || {
+        let (status, body) = served.send("GET", "/api/v1/engine").await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, body)
+    };
+    fake.cpus.store(24, SeqCst);
+    assert_eq!(engine().await, (200, serde_json::json!({ "cpus": 24 })));
+    fake.cpus.store(0, SeqCst);
+    assert_eq!(engine().await, (200, serde_json::json!({ "cpus": null })));
+    fake.down.store(true, SeqCst);
+    let (status, body) = engine().await;
     assert_eq!(status, 502, "{body}");
     assert!(body["error"].is_string(), "{body}");
 }

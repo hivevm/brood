@@ -279,6 +279,17 @@ Server to client, text messages:
 
 The client sends nothing; the server ignores what it sends. Closing the socket ends the stream.
 
+### `GET /api/v1/engine`
+
+What the engine offers its containers ([API-engine-cpus-shown](adr/API-engine-cpus-shown.md)):
+
+```json
+{ "cpus": 24 }
+```
+
+`cpus` counts logical CPUs, as the engine does, and not cores. A `cpuPercent` of 100 is one of them.
+It is `null` where the engine reports none. An engine that fails is answered with `502`.
+
 ### `GET /api/v1/host/disks`
 
 The file systems that hold the engine's data, with their size, what is used, and what is available

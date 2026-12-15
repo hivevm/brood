@@ -1121,6 +1121,15 @@ async function pollUsage() {
   setTimeout(pollUsage, 5000);
 }
 
+// The CPUs the engine offers its containers (API-engine-cpus-shown). They stand still, so the page
+// asks until one answer succeeds. They are logical CPUs, and not cores.
+async function askCpus() {
+  const engine = await answer("/api/v1/engine");
+  if (!engine) return setTimeout(askCpus, 5000);
+  $("engine-cpus").hidden = engine.cpus == null;
+  $("engine-cpus").textContent = engine.cpus === 1 ? "1 CPU" : `${engine.cpus} CPUs`;
+}
+
 // The used and the free space of the disks that hold the engine's data, read again 5 seconds after
 // each answer while the page is seen (API-engine-disk-space-shown-live). Where there are no
 // numbers, it says why.
@@ -1670,4 +1679,5 @@ watchContainers();
 watchObjects("volumes");
 watchObjects("networks");
 pollUsage();
+askCpus();
 pollDisks();

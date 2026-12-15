@@ -265,6 +265,7 @@ h1 {
 }
 
 #brood-usage { margin: 0; }
+#engine-cpus { margin: 0 0 0.5rem; }
 
 #disks .meter { margin-bottom: 0.6rem; }
 #disks p { margin: 0.3rem 0 0; overflow-wrap: anywhere; }
