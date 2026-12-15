@@ -45,10 +45,16 @@ function element(tag, props = {}, ...children) {
   return node;
 }
 
+// How many of a list run, as the head of a section and of a Compose project shows it.
+function runningOf(items) {
+  return items.length ? `${items.filter((x) => x.state === "running").length}/${items.length} running` : "";
+}
+
 // The list of Workspaces, kept live by the events stream.
 
 function render() {
   $("empty").hidden = workspaces.length > 0;
+  $("count-workspaces").textContent = runningOf(workspaces);
   list.replaceChildren(
     ...workspaces.map((w) => {
       const button = element(
@@ -1044,6 +1050,18 @@ const foldedProjects = (() => {
   }
 })();
 
+// The sections of the sidebar fold as the projects do. No project is named with a colon, so a
+// section's key meets none of theirs.
+for (const section of document.querySelectorAll("#sidebar details.section")) {
+  const key = `section:${section.dataset.section}`;
+  section.open = !foldedProjects.has(key);
+  section.addEventListener("toggle", () => {
+    if (section.open !== foldedProjects.has(key)) return;
+    if (section.open) foldedProjects.delete(key); else foldedProjects.add(key);
+    localStorage.setItem("brood.folded", JSON.stringify([...foldedProjects]));
+  });
+}
+
 function containerButton(c) {
   const button = element(
     "button",
@@ -1061,6 +1079,7 @@ function containerButton(c) {
 function renderContainers() {
   $("no-containers").hidden = containers.length > 0;
   $("containers").classList.remove("stale");
+  $("count-containers").textContent = runningOf(containers);
   const built = JSON.stringify(containers.map((c) => [c.id, c.name, c.image, c.state, composeProject(c)]));
   if (built !== containersBuilt) {
     containersBuilt = built;
@@ -1070,13 +1089,12 @@ function renderContainers() {
       ...alone.map(containerButton),
       ...projects.map((project) => {
         const members = containers.filter((c) => composeProject(c) === project);
-        const running = members.filter((c) => c.state === "running").length;
         const group = element(
           "details",
           { className: "project", open: !foldedProjects.has(project) },
           element("summary", {},
             element("span", { textContent: project }),
-            element("span", { className: "muted", textContent: `${running}/${members.length} running` })),
+            element("span", { className: "muted", textContent: runningOf(members) })),
           element("ul", {}, ...members.map(containerButton)),
         );
         group.dataset.project = project;
@@ -1292,6 +1310,7 @@ function renderObjects(kind) {
   const items = engineObjects[kind];
   const list = $(kind);
   $(`no-${kind}`).hidden = items.length > 0;
+  $(`count-${kind}`).textContent = items.length || "";
   list.classList.remove("stale");
   const built = JSON.stringify(items.map((o) => [o.name, o.brood, objectNote(kind, o), composeProject(o)]));
   if (built !== objectsBuilt[kind]) {

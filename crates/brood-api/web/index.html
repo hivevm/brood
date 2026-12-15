@@ -19,18 +19,26 @@
         New
       </button>
     </nav>
-    <h2 class="section">Workspaces</h2>
-    <ul id="workspaces" aria-label="Workspaces"></ul>
-    <p id="empty" hidden>No Workspace yet.</p>
-    <h2 class="section" title="Containers of the engine that Brood did not start; watched, never changed">Containers</h2>
-    <ul id="containers" class="engine" aria-label="Other containers"></ul>
-    <p id="no-containers" hidden>No other container.</p>
-    <h2 class="section" title="Volumes of the engine; watched, never changed">Volumes</h2>
-    <ul id="volumes" class="engine" aria-label="Volumes"></ul>
-    <p id="no-volumes" class="none" hidden>No volume.</p>
-    <h2 class="section" title="Networks of the engine; watched, never changed">Networks</h2>
-    <ul id="networks" class="engine" aria-label="Networks"></ul>
-    <p id="no-networks" class="none" hidden>No network.</p>
+    <details class="section" data-section="workspaces" open>
+      <summary><h2>Workspaces</h2><span id="count-workspaces" class="count"></span></summary>
+      <ul id="workspaces" aria-label="Workspaces"></ul>
+      <p id="empty" hidden>No Workspace yet.</p>
+    </details>
+    <details class="section" data-section="containers" open>
+      <summary title="Containers of the engine that Brood did not start; watched, never changed"><h2>Containers</h2><span id="count-containers" class="count"></span></summary>
+      <ul id="containers" class="engine" aria-label="Other containers"></ul>
+      <p id="no-containers" hidden>No other container.</p>
+    </details>
+    <details class="section" data-section="volumes" open>
+      <summary title="Volumes of the engine; watched, never changed"><h2>Volumes</h2><span id="count-volumes" class="count"></span></summary>
+      <ul id="volumes" class="engine" aria-label="Volumes"></ul>
+      <p id="no-volumes" class="none" hidden>No volume.</p>
+    </details>
+    <details class="section" data-section="networks" open>
+      <summary title="Networks of the engine; watched, never changed"><h2>Networks</h2><span id="count-networks" class="count"></span></summary>
+      <ul id="networks" class="engine" aria-label="Networks"></ul>
+      <p id="no-networks" class="none" hidden>No network.</p>
+    </details>
     <footer>
       <p id="brood-usage" class="usage" title="What brood serve and the brood daemon use on this host"></p>
     </footer>

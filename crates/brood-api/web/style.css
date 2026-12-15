@@ -125,6 +125,8 @@ pre {
   background: var(--sidebar);
   border-right: 1px solid var(--line);
   overflow-y: auto;
+  /* An item focused by the keyboard scrolls below the head of its section, not under it. */
+  scroll-padding-top: 2.5rem;
 }
 
 #sidebar header {
@@ -166,14 +168,53 @@ h1 {
 #workspaces button:hover, #workspaces button:focus-visible,
 .engine button:hover, .engine button:focus-visible { background: var(--hover); }
 
-h2.section {
-  margin: 1.1rem 1rem 0.3rem;
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: var(--muted);
+/* Each section is a card, whose border shows where it starts and ends. It folds on a click on its
+   head, which stays at the top while its list scrolls. */
+.section {
+  flex: none;
+  margin: 0.5rem 0.5rem 0;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 
-#workspaces, .engine { padding: 0 0.5rem; }
+.section > summary {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.7rem;
+  background: var(--bg);
+  border-radius: calc(var(--radius) - 1px);
+  cursor: pointer;
+}
+
+.section[open] > summary { border-bottom: 1px solid var(--line); border-end-start-radius: 0; border-end-end-radius: 0; }
+.section > summary:hover { background: var(--hover); }
+.section > summary:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+/* A folded section marks that it holds the entry shown. */
+.section:not([open]):has([aria-current="true"]) > summary { background: var(--selected); }
+.section h2 { margin: 0; font-size: 0.9rem; font-weight: 600; }
+.section > summary .count { margin-left: auto; font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+/* The arrow of what folds, a section or a Compose project: right while folded, down while open. */
+.section > summary::-webkit-details-marker, .engine .project summary::-webkit-details-marker { display: none; }
+.section > summary::before, .engine .project summary::before {
+  content: "";
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin: 0 0.15rem;
+  border: solid var(--muted);
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(-45deg);
+}
+.section[open] > summary::before, .engine .project[open] summary::before { transform: translateY(-0.1rem) rotate(45deg); }
+
+#workspaces, .engine { padding: 0.25rem; }
+#workspaces:empty, .engine:empty { display: none; }
 #workspaces li, .engine li { margin-bottom: 0.1rem; }
 #workspaces button, .engine button { display: block; }
 #workspaces button[aria-current="true"], .engine button[aria-current="true"] { background: var(--selected); }
@@ -207,12 +248,11 @@ h2.section {
 .mini span:last-child { text-align: right; }
 .mini .bar-fill { transition: none; }
 
-#empty, #no-containers, .none { color: var(--muted); padding: 0 1rem; font-size: 0.9rem; }
+#empty, #no-containers, .none { color: var(--muted); margin: 0; padding: 0.5rem 0.7rem; font-size: 0.85rem; overflow-wrap: anywhere; }
 
 #sidebar footer {
   margin-top: auto;
   padding: 0.75rem 1rem;
-  border-top: 1px solid var(--line);
 }
 
 #brood-usage { margin: 0; }
@@ -565,7 +605,7 @@ button.small-icon svg { width: 0.85rem; height: 0.85rem; }
 
 .engine .project summary {
   display: flex;
-  justify-content: space-between;
+  align-items: center;
   gap: 0.5rem;
   padding: 0.35rem 0.6rem;
   border-radius: 0.5rem;
@@ -576,9 +616,7 @@ button.small-icon svg { width: 0.85rem; height: 0.85rem; }
 
 .engine .project summary:hover { background: var(--hover); }
 .engine .project summary .muted { font-weight: 400; font-size: 0.75rem; }
-.engine .project summary::-webkit-details-marker { display: none; }
-.engine .project summary > span:first-child::before { content: "▸ " / ""; color: var(--muted); }
-.engine .project[open] summary > span:first-child::before { content: "▾ " / ""; }
+.engine .project summary > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .engine .project.holds-current:not([open]) summary { background: var(--selected); }
 .engine .project ul { margin: 0.1rem 0 0.3rem 0.6rem; padding-left: 0.4rem; border-left: 1px solid var(--line); }
 
