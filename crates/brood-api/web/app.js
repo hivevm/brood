@@ -355,7 +355,8 @@ function select(workspace) {
   const stopped = workspace.state !== "running";
   // One that stopped while it was open keeps what its tabs show.
   if (stopped && still(workspace) && !$("workspace").hidden) return;
-  if (selected?.name !== workspace.name) {
+  // What one that stopped ran is gone, so that it opens with a new shell.
+  if (stopped || !still(workspace)) {
     // Each Workspace keeps the prompt not yet sent.
     if (selected) drafts[selected.name] = $("prompt-text").value;
     $("prompt-text").value = drafts[workspace.name] ?? "";
@@ -384,9 +385,6 @@ function select(workspace) {
   status.textContent = workspace.source;
   if (locked) {
     $("locked-note").textContent = `${workspace.name} is ${workspace.state}; start it again to open it.`;
-    // What it ran is gone, so that it opens with a new shell.
-    session?.close();
-    session = null;
     return;
   }
   if (detailsWanted) loadSessions();

@@ -560,9 +560,9 @@ conversation until *New chat* starts another. The browser keeps each Workspace's
 messages. The column on the right, which the button at the top right shows and hides, holds its
 state, its source, its use and peaks, its storage on the disk, its forwarded ports, and its
 Sessions, each with buttons to open, watch, or end it. A port served over TCP is a link that opens
-it in a new tab. A stopped Workspace shows this column alone, until it runs again. The UI starts a
-Git URL without the host's logins and without its host command; use `brood up` with the options for
-those.
+it in a new tab. A stopped Workspace shows this column and the menu alone, until it runs again. The
+UI starts a Git URL without the host's logins and without its host command; use `brood up` with the
+options for those.
 
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.

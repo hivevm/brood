@@ -1391,6 +1391,8 @@ mod tests {
         assert!(transient(&within_the_stream(
             "failed to copy: read tcp 10.1.0.227:49674->150.171.69.10:443: read: connection reset by peer"
         )));
+        assert!(transient(&within_the_stream("unexpected EOF")));
+        assert!(transient(&within_the_stream("net/http: TLS handshake timeout")));
         assert!(!transient(&within_the_stream("manifest unknown")));
     }
 
