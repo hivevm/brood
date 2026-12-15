@@ -48,10 +48,11 @@
     <section id="new-workspace" hidden>
       <form id="start" autocomplete="off">
         <h2>Start a Workspace</h2>
-        <label for="source">Source</label>
-        <input id="source" name="source" placeholder="/home/me/src/app or https://…/repo.git" required>
-        <label for="into">Clone into</label>
-        <input id="into" name="into" placeholder="An absolute host folder (optional)">
+        <label for="clone-from">Clone from (optional)</label>
+        <input id="clone-from" name="clone-from" placeholder="https://…/repo.git">
+        <label for="folder" id="folder-label">Project folder</label>
+        <input id="folder" name="folder" placeholder="/home/me/src/app" aria-describedby="start-hint">
+        <p id="start-hint" class="muted"></p>
         <label class="check" title="Its windows open on this host's display (Wayland, X11, GPU). Any process in it can read an X11 screen and keys. Linux hosts only; takes effect for a new container.">
           <input type="checkbox" id="display" name="display"> Show its windows on this display
         </label>

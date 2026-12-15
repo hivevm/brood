@@ -147,7 +147,7 @@ function showMiddle(which) {
 $("new").addEventListener("click", () => {
   showMiddle("new");
   $("details").hidden = true;
-  $("source").focus();
+  $("clone-from").focus();
 });
 
 function watch() {
@@ -202,8 +202,31 @@ const phaseNames = {
 // The name of the Workspace the page started last, until the list shows it running.
 let startedName = null;
 
+// Says what a start does with the two fields as they are: a Git URL is cloned, into the folder
+// where one is given and into Brood's volume otherwise; a folder alone is the project itself.
+function showStartHint() {
+  const from = $("clone-from");
+  const url = from.value.trim();
+  const folder = $("folder");
+  const path = folder.value.trim();
+  $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
+  folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
+  folder.required = !url;
+  from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
+  folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
+  $("start-hint").textContent = !url ? "Starts the project in this folder."
+    : path ? "Clones the repository into a subfolder of this folder, and starts it."
+      : "Clones the repository into Brood's volume dc-projects, and starts it.";
+}
+
+$("clone-from").addEventListener("input", showStartHint);
+$("folder").addEventListener("input", showStartHint);
+showStartHint();
+
 $("start").addEventListener("submit", (event) => {
   event.preventDefault();
+  const url = $("clone-from").value.trim();
+  const folder = $("folder").value.trim();
   const button = event.target.querySelector("button");
   const phases = $("phases");
   phases.replaceChildren();
@@ -212,8 +235,8 @@ $("start").addEventListener("submit", (event) => {
   let ended = false;
   socket.addEventListener("open", () => {
     socket.send(JSON.stringify({
-      source: $("source").value.trim(),
-      into: $("into").value.trim() || null,
+      source: url || folder,
+      into: (url && folder) || null,
       display: $("display").checked,
     }));
   });
@@ -233,8 +256,9 @@ $("start").addEventListener("submit", (event) => {
     } else if (message.done) {
       ended = true;
       phases.append(element("li", { textContent: `${message.done.name} is ${message.done.outcome === "running" ? "running already" : "running"}` }));
-      $("source").value = "";
-      $("into").value = "";
+      $("clone-from").value = "";
+      $("folder").value = "";
+      showStartHint();
       const running = workspaces.find((w) => w.name === message.done.name && w.state === "running");
       if (running) { if (!$("new-workspace").hidden) select(running); } else startedName = message.done.name;
     } else if (message.error) {

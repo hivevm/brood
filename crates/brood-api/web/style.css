@@ -285,6 +285,7 @@ main {
 
 #start h2 { margin: 0 0 0.8rem; font: 500 1.6rem/1.2 Georgia, "Times New Roman", serif; }
 #start > label { font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem; }
+#start-hint { margin: 0; }
 #start .row { display: flex; justify-content: flex-end; margin-top: 0.5rem; }
 
 .check { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem; }
