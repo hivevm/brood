@@ -2799,3 +2799,81 @@ async fn no_stream_and_no_usage_measures_a_storage() {
     drop(sockets);
     assert!(fake.measured.lock().unwrap().is_empty());
 }
+
+// Verifies: API-host-folders-listed-by-name
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folders_of_the_host_are_listed_by_name_without_a_file() {
+    let top = scratch().join("host-folders");
+    for folder in ["b", "Alpha", ".hidden", "with space", "b/inner"] {
+        std::fs::create_dir_all(top.join(folder)).unwrap();
+    }
+    std::fs::write(top.join("file.txt"), "text").unwrap();
+    for (target, link) in [("b", "linked"), ("file.txt", "to-file"), ("gone", "broken")] {
+        let _ = std::fs::remove_file(top.join(link));
+        std::os::unix::fs::symlink(top.join(target), top.join(link)).unwrap();
+    }
+    let served = Served::start(Fake::with(TWO)).await;
+    let list = async |path: String| {
+        let (status, body) = served.send("GET", &path).await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, body)
+    };
+    let of = |path: &str| format!("/api/v1/host/folders?path={path}");
+    let top = top.display().to_string();
+
+    let (status, body) = list(of(&top)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "path": top,
+            "parent": scratch().display().to_string(),
+            "folders": [".hidden", "Alpha", "b", "linked", "with space"],
+        })
+    );
+    // A link keeps its own path, and `..` is resolved.
+    let (_, body) = list(of(&format!("{top}/linked/"))).await;
+    assert_eq!(body["path"], format!("{top}/linked"));
+    assert_eq!(body["folders"], serde_json::json!(["inner"]));
+    let (_, body) = list(of(&format!("{top}/b/.."))).await;
+    let resolved = std::fs::canonicalize(&top).unwrap();
+    assert_eq!(body["path"], resolved.display().to_string());
+    let (_, body) = list(of("/")).await;
+    assert_eq!(body["parent"], serde_json::Value::Null);
+
+    for (path, wanted) in [
+        ("src/app".to_string(), 400),
+        (format!("{top}/no-such"), 404),
+        (format!("{top}/file.txt"), 404),
+    ] {
+        let (status, body) = list(of(&path)).await;
+        assert_eq!(status, wanted, "{path}: {body}");
+        assert!(body["error"].is_string(), "{path}: {body}");
+    }
+}
+
+// Verifies: API-host-folders-listed-by-name
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folders_of_the_home_are_listed_where_no_path_is_given() {
+    let home = scratch().join("home");
+    std::fs::create_dir_all(home.join("src")).unwrap();
+    let served = Served::start(Fake::with(TWO)).await;
+    for path in ["/api/v1/host/folders", "/api/v1/host/folders?path="] {
+        let (status, body) = served.send("GET", path).await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["path"], home.display().to_string());
+        let folders = body["folders"].as_array().unwrap();
+        assert!(folders.contains(&"src".into()), "{body}");
+    }
+}
+
+// Verifies: API-host-folders-listed-by-name
+#[tokio::test(flavor = "multi_thread")]
+async fn the_host_folders_endpoint_answers_no_method_that_could_change_one() {
+    let served = Served::start(Fake::with(TWO)).await;
+    for method in ["POST", "PUT", "PATCH", "DELETE"] {
+        let (status, _) = served.send(method, "/api/v1/host/folders?path=/tmp").await;
+        assert_eq!(status, 405, "{method}");
+    }
+}

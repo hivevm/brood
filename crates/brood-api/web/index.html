@@ -51,7 +51,10 @@
         <label for="clone-from">Clone from (optional)</label>
         <input id="clone-from" name="clone-from" placeholder="https://…/repo.git">
         <label for="folder" id="folder-label">Project folder</label>
-        <input id="folder" name="folder" placeholder="/home/me/src/app" aria-describedby="start-hint">
+        <div class="with-button">
+          <input id="folder" name="folder" placeholder="/home/me/src/app" aria-describedby="start-hint">
+          <button type="button" id="choose-folder" aria-haspopup="dialog">Choose…</button>
+        </div>
         <p id="start-hint" class="muted"></p>
         <label class="check" title="Its windows open on this host's display (Wayland, X11, GPU). Any process in it can read an X11 screen and keys. Linux hosts only; takes effect for a new container.">
           <input type="checkbox" id="display" name="display"> Show its windows on this display
@@ -173,14 +176,24 @@
         <pre id="process-out"></pre>
       </div>
       <div id="tab-files" class="tab" hidden>
-        <nav id="crumbs" aria-label="Folder"></nav>
+        <nav id="crumbs" class="crumbs" aria-label="Folder"></nav>
         <div class="files">
-          <ul id="entries"></ul>
+          <ul id="entries" class="entries"></ul>
           <pre id="content"></pre>
         </div>
       </div>
     </section>
   </main>
+  <dialog id="folder-chooser" aria-labelledby="chooser-title">
+    <h2 id="chooser-title"></h2>
+    <nav id="chooser-crumbs" class="crumbs" aria-label="Folder"></nav>
+    <ul id="chooser-folders" class="entries"></ul>
+    <p id="chooser-note" class="muted" aria-live="polite"></p>
+    <div class="row">
+      <button type="button" id="chooser-cancel">Cancel</button>
+      <button type="button" id="chooser-choose" class="primary">Choose this folder</button>
+    </div>
+  </dialog>
   <aside id="details" aria-label="Details" hidden>
     <section>
       <h2>Environment</h2>

@@ -12,6 +12,7 @@ pub mod telemetry;
 pub mod usage;
 
 mod containers;
+mod host_folders;
 mod lifecycle;
 mod storage;
 mod volumes_networks;
@@ -590,6 +591,7 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
+        .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))
         .route("/api/v1/workspaces/{name}/file", get(read_file::<B>))

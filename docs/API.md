@@ -279,6 +279,28 @@ Server to client, text messages:
 
 The client sends nothing; the server ignores what it sends. Closing the socket ends the stream.
 
+### `GET /api/v1/host/folders?path=<path>`
+
+The folders inside one folder of the host, by their names alone, for a UI to offer them for a
+start ([API-host-folders-listed-by-name](adr/API-host-folders-listed-by-name.md)). Without `path`
+it lists the home of the user that runs `brood serve`:
+
+```json
+{ "path": "/home/me/src", "parent": "/home/me", "folders": [".cache", "app", "brood"] }
+```
+
+The names are sorted without regard to case. Hidden folders and links to folders are among them;
+files are not. `parent` is null for `/`. A path with `..` is resolved, and `path` names the result.
+The endpoint reads what the user of `brood serve` may read, and changes nothing.
+
+| Status | Why |
+|--------|-----|
+| `400` | The path is relative. |
+| `403` | The user of `brood serve` may not read the folder. |
+| `404` | Nothing is at the path, or no folder. |
+| `500` | The folder could not be read for another reason. |
+| `504` | The folder did not answer within 10 seconds, such as one on a network mount. |
+
 ### `GET /api/v1/start`
 
 Starts a local folder or a Git URL as a Workspace, as `brood up` does, and reports each step as
@@ -537,7 +559,8 @@ ends the stream.
 
 `GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored scripts under
 `/vendor/`. It is plain HTML and JavaScript without a build step. It lists the Workspaces, starts
-new ones, and opens a terminal, Claude Code, the files, and the Sessions of the one selected. It
+new ones from a folder it lets the user choose or from a Git URL, and
+opens a terminal, Claude Code, the files, and the Sessions of the one selected. It
 lists the other containers of the engine apart from them, those of a Compose project under its
 name, and shows the details and the logs of the one selected. Below them it lists the volumes
 and the networks of the engine, grouped the same way, and shows the facts and the users of the

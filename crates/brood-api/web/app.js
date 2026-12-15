@@ -219,6 +219,77 @@ function showStartHint() {
       : "Clones the repository into Brood's volume dc-projects, and starts it.";
 }
 
+// The dialog that chooses the folder of a start among the host's folders
+// (API-host-folders-listed-by-name).
+
+// The folder the dialog lists, and the number of its last request: a slow answer that another
+// request overtook is dropped.
+let chooserAt = null;
+let chooserAsked = 0;
+
+// Lists the folder `path`, or the home where it is null. Says whether it could; where it could not,
+// the dialog stays at the folder it lists, with the error.
+async function listFolders(path) {
+  const asked = ++chooserAsked;
+  const note = $("chooser-note");
+  note.textContent = "Reading…";
+  let answer;
+  try {
+    const response = await fetch(`/api/v1/host/folders${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+    answer = await response.json();
+    if (!response.ok) throw new Error(answer.error);
+  } catch (e) {
+    if (asked === chooserAsked) note.textContent = e.message;
+    return false;
+  }
+  if (asked !== chooserAsked) return true;
+  chooserAt = answer.path;
+  $("chooser-choose").disabled = false;
+  const step = (text, to) => {
+    const button = element("button", { type: "button", textContent: text });
+    button.addEventListener("click", () => listFolders(to));
+    return button;
+  };
+  const parts = answer.path.split("/").filter(Boolean);
+  $("chooser-crumbs").replaceChildren(
+    step("/", "/"), ...parts.map((part, i) => step(part, `/${parts.slice(0, i + 1).join("/")}`)));
+  const inside = answer.path === "/" ? "/" : `${answer.path}/`;
+  const shown = answer.folders.filter((name) => !name.startsWith("."));
+  const list = $("chooser-folders");
+  list.replaceChildren(
+    ...(answer.parent ? [element("li", {}, step("..", answer.parent))] : []),
+    ...shown.map((name) => element("li", {}, step(`${name}/`, inside + name))));
+  list.scrollTop = 0;
+  const hidden = answer.folders.length - shown.length;
+  note.textContent = [
+    shown.length ? "" : "No folder in here.",
+    hidden ? `${hidden} hidden ${hidden === 1 ? "folder is" : "folders are"} left out; type the path to use one.` : "",
+  ].filter(Boolean).join(" ");
+  // The first folder has the focus, not the way up.
+  (list.children[answer.parent ? 1 : 0]?.firstChild ?? $("chooser-choose")).focus();
+  return true;
+}
+
+$("choose-folder").addEventListener("click", async () => {
+  $("chooser-title").textContent = $("clone-from").value.trim() ? "Clone into a folder" : "Open a project folder";
+  $("chooser-crumbs").replaceChildren();
+  $("chooser-folders").replaceChildren();
+  $("chooser-choose").disabled = true;
+  chooserAt = null;
+  $("folder-chooser").showModal();
+  // It opens at the folder typed, or at the home where that cannot be listed.
+  const typed = $("folder").value.trim();
+  if (typed && await listFolders(typed)) return;
+  if ($("folder-chooser").open && chooserAt === null) listFolders(null);
+});
+
+$("chooser-cancel").addEventListener("click", () => $("folder-chooser").close());
+$("chooser-choose").addEventListener("click", () => {
+  $("folder").value = chooserAt;
+  showStartHint();
+  $("folder-chooser").close();
+});
+
 $("clone-from").addEventListener("input", showStartHint);
 $("folder").addEventListener("input", showStartHint);
 showStartHint();
@@ -227,7 +298,7 @@ $("start").addEventListener("submit", (event) => {
   event.preventDefault();
   const url = $("clone-from").value.trim();
   const folder = $("folder").value.trim();
-  const button = event.target.querySelector("button");
+  const button = event.target.querySelector("button[type=submit]");
   const phases = $("phases");
   phases.replaceChildren();
   button.disabled = true;
