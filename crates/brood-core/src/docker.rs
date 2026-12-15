@@ -1076,14 +1076,22 @@ const PULL_ATTEMPTS: u32 = 3;
 const PULL_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Whether `error` is one of the transport, which a second try may not meet: a stream the engine
-/// broke off, such as "bytes remaining on stream", or a request that timed out. An answer of
-/// the engine, such as an unknown image, is none.
+/// broke off, such as "bytes remaining on stream", a request that timed out, or a connection the
+/// registry broke off, which the engine reports as text within its stream. An answer of the engine
+/// or the registry, such as an unknown image, is none.
 fn transient(error: &bollard::errors::Error) -> bool {
     use bollard::errors::Error;
-    matches!(
-        error,
-        Error::IOError { .. } | Error::HyperResponseError { .. } | Error::RequestTimeoutError
-    )
+    match error {
+        Error::IOError { .. } | Error::HyperResponseError { .. } | Error::RequestTimeoutError => {
+            true
+        }
+        Error::DockerStreamError { error } => {
+            ["connection reset by peer", "unexpected EOF", "timeout"]
+                .iter()
+                .any(|broken| error.contains(broken))
+        }
+        _ => false,
+    }
 }
 
 const LIST_ATTEMPTS: u32 = 5;
@@ -1356,6 +1364,12 @@ mod tests {
         assert!(transient(&broken_stream()));
         assert!(transient(&Error::RequestTimeoutError));
         assert!(!transient(&unknown_image()));
+        let within_the_stream = |text: &str| Error::DockerStreamError { error: text.into() };
+        // As CI met it twice, when the registry broke off the download of a layer.
+        assert!(transient(&within_the_stream(
+            "failed to copy: read tcp 10.1.0.227:49674->150.171.69.10:443: read: connection reset by peer"
+        )));
+        assert!(!transient(&within_the_stream("manifest unknown")));
     }
 
     #[tokio::test]
