@@ -1038,9 +1038,22 @@ function composeProject(c) {
   return c.labels?.["com.docker.compose.project"] ?? c.labels?.["io.podman.compose.project"] ?? null;
 }
 
+// The folder of the project a container was started for, by the label VS Code and the Dev Container
+// CLI set; `null` for any other.
+function projectFolder(c) {
+  return c.labels?.["devcontainer.local_folder"] || null;
+}
+
+// The name the list shows first: that of the project's folder, since the engine makes up a random
+// name for a Dev Container. In a Compose project, the container's own name says which one it is.
+function shownName(c) {
+  const folder = composeProject(c) ? null : projectFolder(c);
+  return folder?.split(/[/\\]/).filter(Boolean).pop() ?? c.name;
+}
+
 // The list is built again only when a container comes, goes, or changes its state; a new count
 // is written in place, so that the focus and a click in progress stay. Containers started alone
-// come first; those of a Compose project follow under its name, folded where the user folded it.
+// come first, by the name shown; those of a Compose project follow under its name, folded where the user folded it.
 let containersBuilt = "";
 const foldedProjects = (() => {
   try {
@@ -1063,12 +1076,14 @@ for (const section of document.querySelectorAll("#sidebar details.section")) {
 }
 
 function containerButton(c) {
+  const name = shownName(c);
   const button = element(
     "button",
     { type: "button" },
     element("div", { className: "name" },
-      element("span", { textContent: c.name }),
+      element("span", { textContent: name }),
       element("span", { className: `state ${c.state}`, textContent: c.state })),
+    ...(name === c.name ? [] : [element("div", { className: "own-name", textContent: c.name })]),
     element("div", { className: "usage" }),
   );
   button.dataset.id = c.id;
@@ -1080,10 +1095,12 @@ function renderContainers() {
   $("no-containers").hidden = containers.length > 0;
   $("containers").classList.remove("stale");
   $("count-containers").textContent = runningOf(containers);
-  const built = JSON.stringify(containers.map((c) => [c.id, c.name, c.image, c.state, composeProject(c)]));
+  const built = JSON.stringify(containers.map((c) => [c.id, c.name, c.image, c.state, composeProject(c), shownName(c)]));
   if (built !== containersBuilt) {
     containersBuilt = built;
-    const alone = containers.filter((c) => !composeProject(c));
+    // The stream sorts by the container's own name, which stays the order of equal names.
+    const alone = containers.filter((c) => !composeProject(c))
+      .sort((a, b) => shownName(a).localeCompare(shownName(b), undefined, { sensitivity: "base" }));
     const projects = [...new Set(containers.map(composeProject).filter(Boolean))].sort();
     $("containers").replaceChildren(
       ...alone.map(containerButton),
@@ -1179,10 +1196,12 @@ function renderContainer() {
     containerLogs?.close();
     return;
   }
-  $("container-title").textContent = c.name;
+  $("container-title").textContent = shownName(c);
   $("container-state").textContent = c.state;
   $("container-state").className = `state ${c.state}`;
   const facts = [
+    ["Name", shownName(c) === c.name ? null : c.name],
+    ["Folder", projectFolder(c)],
     ["Compose", composeProject(c)],
     ["Service", c.labels?.["com.docker.compose.service"]],
     ["Image", c.image],
@@ -1400,7 +1419,10 @@ function renderObject() {
       return element("li", {}, element("span", { textContent: c.name }),
         " ", element("span", { className: "tag", textContent: "Brood" }));
     }
-    const link = element("button", { type: "button", className: "link", textContent: c.name });
+    const known = containers.find((x) => x.id === c.id);
+    const name = known ? shownName(known) : c.name;
+    const text = name === c.name ? name : `${name} (${c.name})`;
+    const link = element("button", { type: "button", className: "link", textContent: text });
     link.addEventListener("click", () => showContainer(c.id));
     return element("li", {}, link);
   });

@@ -242,6 +242,8 @@ h1 {
 .state.running::before { background: currentColor; }
 
 #workspaces .usage, .engine .usage { margin-top: 0.1rem; }
+/* The engine's name of a container that is listed under the name of its project. */
+.own-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; color: var(--muted); }
 #containers .usage { display: grid; gap: 0.15rem; }
 #containers .usage:empty { display: none; }
 .mini { display: grid; grid-template-columns: 2rem 1fr 4.5rem; align-items: center; gap: 0.4rem; }
