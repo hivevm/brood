@@ -4,8 +4,11 @@ name: Checks
 # the Rust toolchain, and the engines the jobs podman and kiri measure (ShellCheck, used by the
 # shell job, ships preinstalled on the GitHub-hosted runner image). The git hooks hand their work
 # to nuc, so each job that runs a hook, through the self-test of the hooks or one that runs it
-# again, installs nuc first by the Action of hivevm/nuc-tools, which verifies it against the
-# checksums of its release (NUC-hooks-run-nuc §4).
+# again, installs nuc first, from the release the hooks come from, .githooks/nuc.blobs, verified
+# against its checksum (NUC-hooks-run-nuc §4). The Action of hivevm/nuc-tools is not used: its
+# major tag, the one form SEC-action-refs-sha-for-release §1 allows here, moved to nuc 0.3.0, with
+# which the self-test of the hooks fails on the runner. Both jobs read NUC_VERSION and NUC_SHA256
+# below, which move on with the hooks, in one change.
 # scripts/check-all.sh is the local equivalent; the rule docs/check-lists of
 # scripts/check-docs.sh holds its list, the jobs of this workflow, and the required checks
 # named in CONTRIBUTING.md together. Each job runs a check after its own self-test, and each
@@ -57,6 +60,10 @@ on:
 permissions:
   contents: read
 
+env:
+  NUC_VERSION: 0.2.2
+  NUC_SHA256: 8d9dc830f1650ce8e554fcb368fae85df2d275bf824e739ace8555c4b16a589a
+
 # Cancel a pull request's superseded runs: a new push makes the previous run's verdict irrelevant,
 # while a queued run keeps a required check pending. Runs on 'main' are never cancelled — every
 # commit there keeps a result of its own, and the event name keeps a scheduled run out of the group
@@ -82,9 +89,14 @@ jobs:
           submodules: recursive
           fetch-depth: 0
       - name: Install nuc, which the git hooks hand their work to
-        uses: hivevm/nuc-tools@v0
-        with:
-          args: --version
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/nuc" \
+            "https://github.com/hivevm/nuc-tools/releases/download/v$NUC_VERSION/nuc-x86_64-unknown-linux-musl"
+          echo "$NUC_SHA256  $RUNNER_TEMP/nuc" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nuc-bin"
+          install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
+          echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nuc-bin/nuc" --version
       # The check's own tests run first: a check that is wrong passes nothing worth trusting.
       - name: Self-test the documentation checks
         run: bash scripts/test-check-docs.sh
@@ -195,9 +207,14 @@ jobs:
         with:
           persist-credentials: false
       - name: Install nuc, which the git hooks hand their work to
-        uses: hivevm/nuc-tools@v0
-        with:
-          args: --version
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/nuc" \
+            "https://github.com/hivevm/nuc-tools/releases/download/v$NUC_VERSION/nuc-x86_64-unknown-linux-musl"
+          echo "$NUC_SHA256  $RUNNER_TEMP/nuc" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nuc-bin"
+          install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
+          echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nuc-bin/nuc" --version
       - name: Self-test the check runner
         run: bash scripts/test-check-all.sh
       - name: Self-test the git hooks

@@ -8,11 +8,11 @@ use std::time::Duration;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::response::Response;
-use brood_core::{Backend, ContainerEntry, LogPart};
+use axum::response::{IntoResponse, Response};
+use brood_core::{Backend, ContainerEntry, LogPart, PublishedPort};
 use futures_util::StreamExt;
 
-use crate::{POLL, Shared, error, usage};
+use crate::{POLL, Refusal, Shared, usage};
 
 /// How often the stream of the containers counts what each running one uses (§3).
 const COUNT_EVERY: Duration = Duration::from_secs(5);
@@ -25,15 +25,50 @@ pub(crate) fn foreign(entry: &ContainerEntry) -> bool {
     !entry.labels.contains_key("brood.workspace") && !entry.labels.contains_key("brood.helper")
 }
 
-/// The foreign containers of the engine.
+/// What a list is sorted by: the name, its case ignored first, and the id where names are equal.
+/// The engine answers the same list in another order each time.
+pub(crate) fn by_name(name: &str, id: &str) -> (String, String, String) {
+    (name.to_lowercase(), name.into(), id.into())
+}
+
+/// Every container of the engine, sorted by name, each with its ports sorted.
+pub(crate) async fn sorted<B: Backend>(backend: &B) -> Result<Vec<ContainerEntry>, String> {
+    let mut entries = backend.containers().await.map_err(|e| e.to_string())?;
+    entries.sort_by_cached_key(|c| by_name(&c.name, &c.id));
+    for entry in &mut entries {
+        entry.ports.sort_by(|a, b| {
+            let key = |p: &PublishedPort| (p.container_port, p.host_port);
+            key(a)
+                .cmp(&key(b))
+                .then_with(|| a.protocol.cmp(&b.protocol))
+                .then_with(|| a.host_ip.cmp(&b.host_ip))
+        });
+    }
+    Ok(entries)
+}
+
+/// The foreign containers of the engine, sorted by name.
 async fn foreign_of<B: Backend>(backend: &B) -> Result<Vec<ContainerEntry>, String> {
-    Ok(backend
-        .containers()
+    Ok(sorted(backend).await?.into_iter().filter(foreign).collect())
+}
+
+/// The foreign container with the id or the name `id`, or the refusal: 404 where none is, 502 for
+/// an engine that failed.
+pub(crate) async fn foreign_named<B: Backend>(
+    backend: &B,
+    id: &str,
+) -> Result<ContainerEntry, Refusal> {
+    foreign_of(backend)
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| Refusal(StatusCode::BAD_GATEWAY, e))?
         .into_iter()
-        .filter(foreign)
-        .collect())
+        .find(|e| e.id == id || e.name == id)
+        .ok_or_else(|| {
+            Refusal(
+                StatusCode::NOT_FOUND,
+                format!("no container Brood did not start is named {id}"),
+            )
+        })
 }
 
 /// The JSON of a container as docs/API.md describes it, with its count where one was read.
@@ -171,15 +206,9 @@ pub(crate) async fn logs<B: Backend + 'static>(
     Path(id): Path<String>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let entries = match foreign_of(&shared.backend).await {
-        Ok(entries) => entries,
-        Err(e) => return error(StatusCode::BAD_GATEWAY, e),
-    };
-    let Some(entry) = entries.into_iter().find(|e| e.id == id || e.name == id) else {
-        return error(
-            StatusCode::NOT_FOUND,
-            format!("no container Brood did not start is named {id}"),
-        );
+    let entry = match foreign_named(&shared.backend, &id).await {
+        Ok(entry) => entry,
+        Err(refused) => return refused.into_response(),
     };
     upgrade.on_upgrade(move |socket| send_logs(socket, shared, entry.id))
 }

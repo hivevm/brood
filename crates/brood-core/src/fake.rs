@@ -199,12 +199,21 @@ impl Backend for FakeBackend {
         Ok(self.capacity)
     }
 
+    async fn data_folders(&self) -> Result<Vec<std::path::PathBuf>, CoreError> {
+        Ok(Vec::new())
+    }
+
     async fn usage(&self, container: &str) -> Result<crate::Usage, CoreError> {
         self.calls
             .lock()
             .unwrap()
             .push(format!("usage {container}"));
         Ok(self.usage.clone())
+    }
+
+    async fn storage(&self, container: &str) -> Result<Option<crate::Storage>, CoreError> {
+        self.call(format!("storage {container}"));
+        Ok(None)
     }
 
     async fn keep_id(&self) -> Result<bool, CoreError> {

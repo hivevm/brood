@@ -110,12 +110,10 @@ mod tests {
 
     #[test]
     fn a_program_is_given_the_url_where_its_percent_s_stands_or_last() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("brood-opener-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("browser");
-        std::fs::write(&script, "#!/bin/sh\nprintf '%s|' \"$@\" > \"$0.out\"\n").unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(&script, "printf '%s|' \"$@\" > \"$0.out\"\n").unwrap();
         let out = dir.join("browser.out");
         let seen = |program: &str| {
             let _ = std::fs::remove_file(&out);
@@ -128,7 +126,9 @@ mod tests {
             }
             std::fs::read_to_string(&out).unwrap()
         };
-        let path = script.display().to_string();
+        // `sh` reads the script. Run as a program itself, it fails with "Text file busy" where a child
+        // that another test forks just then still holds the file open for writing.
+        let path = format!("sh {}", script.display());
         assert_eq!(seen(&path), "http://localhost:1420|");
         assert_eq!(
             seen(&format!("{path} --new-tab=%s -x")),

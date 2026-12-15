@@ -12,7 +12,11 @@ pub mod telemetry;
 pub mod usage;
 
 mod containers;
+mod disks;
+mod engine;
+mod host_folders;
 mod lifecycle;
+mod storage;
 mod volumes_networks;
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -152,6 +156,8 @@ struct Shared<B> {
     /// The forwards the daemon holds, as `serve` last read them, by Workspace
     /// (API-daemon-holds-ports-both-ways §11).
     forwards: std::sync::Mutex<Forwards>,
+    /// The folders whose file system is being read (API-engine-disk-space-shown-live §4).
+    disk_reads: disks::Reads,
 }
 
 /// A new token of 128 random bits, as 32 hexadecimal digits (§5).
@@ -576,6 +582,7 @@ fn router_with<B: Backend + 'static>(
         hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
         cookie: format!("{COOKIE}{port}"),
         forwards: Default::default(),
+        disk_reads: Default::default(),
     });
     let mut app = Router::new()
         .route("/api/v1/workspaces", get(list::<B>))
@@ -589,6 +596,9 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
+        .route("/api/v1/engine", get(engine::offers::<B>))
+        .route("/api/v1/host/disks", get(disks::list::<B>))
+        .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))
         .route("/api/v1/workspaces/{name}/file", get(read_file::<B>))
@@ -599,6 +609,14 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/usage", get(usage_of_all::<B>))
         .route("/api/v1/usage/brood", get(usage_of_brood::<B>))
         .route("/api/v1/workspaces/{name}/usage", get(usage_of_one::<B>))
+        .route(
+            "/api/v1/workspaces/{name}/storage",
+            get(storage::workspace::<B>),
+        )
+        .route(
+            "/api/v1/containers/{id}/storage",
+            get(storage::container::<B>),
+        )
         .route("/api/v1/containers", get(containers::stream::<B>))
         .route("/api/v1/containers/{id}/logs", get(containers::logs::<B>))
         .route("/api/v1/volumes", get(volumes_networks::volumes::<B>))
@@ -2174,17 +2192,28 @@ async fn run_process<B: Backend>(
 /// The container of the running Workspace `name`, or the refusal: 404 for a name no Workspace
 /// has, 409 for one that is not running, 502 for an engine that failed.
 async fn running<B: Backend>(shared: &Shared<B>, name: &str) -> Result<String, Refusal> {
-    match workspace::find(&shared.backend, name).await {
-        Ok(found) if found.state == "running" => Ok(found.container),
-        Ok(found) => Err(Refusal(
+    let found = found(shared, name).await?;
+    if found.state != "running" {
+        return Err(Refusal(
             StatusCode::CONFLICT,
             format!("the Workspace '{name}' is {}", found.state),
-        )),
-        Err(e @ brood_core::CoreError::Workspace(_)) => {
-            Err(Refusal(StatusCode::NOT_FOUND, e.to_string()))
-        }
-        Err(e) => Err(Refusal(StatusCode::BAD_GATEWAY, e.to_string())),
+        ));
     }
+    Ok(found.container)
+}
+
+/// The Workspace `name`, running or not, or the refusal: 404 for a name no Workspace has, 502 for
+/// an engine that failed.
+async fn found<B: Backend>(
+    shared: &Shared<B>,
+    name: &str,
+) -> Result<workspace::Workspace, Refusal> {
+    workspace::find(&shared.backend, name)
+        .await
+        .map_err(|e| match e {
+            brood_core::CoreError::Workspace(_) => Refusal(StatusCode::NOT_FOUND, e.to_string()),
+            _ => Refusal(StatusCode::BAD_GATEWAY, e.to_string()),
+        })
 }
 
 /// A refusal before a call reaches the Brood Server: its status and message.

@@ -1,6 +1,8 @@
 //! The Backend of the Docker Engine API through bollard, which serves Podman's and Kiri's
 //! compatible APIs too (ARC-backends-open-to-new-operations §3).
 
+use std::path::PathBuf;
+
 use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::exec::{StartExecOptions, StartExecResults};
@@ -11,30 +13,39 @@ use bollard::models::{MountTmpfsOptions, MountVolumeOptions, VolumeCreateRequest
 use bollard::query_parameters::{
     BuildImageOptionsBuilder, BuilderVersion, CommitContainerOptionsBuilder,
     ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder, DataUsageOptionsBuilder,
-    DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder, ListNetworksOptions,
-    ListVolumesOptions, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-    UploadToContainerOptionsBuilder,
+    DownloadFromContainerOptionsBuilder, InspectContainerOptionsBuilder,
+    ListContainersOptionsBuilder, ListNetworksOptions, ListVolumesOptions, LogsOptionsBuilder,
+    RemoveContainerOptionsBuilder, UploadToContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
     Archive, Backend, BuildRequest, ContainerEntry, ContainerInfo, ContainerSpec, ContainerSummary,
-    CoreError, ImageInfo, Mount, MountKind, NetworkEntry, PublishedPort, Subnet, Tunnel,
+    CoreError, ImageInfo, Mount, MountKind, NetworkEntry, PublishedPort, Storage, Subnet, Tunnel,
     VolumeEntry,
 };
 
 /// The Docker Backend, connected to the socket `DOCKER_HOST` or the platform's default names.
 pub struct DockerBackend {
     docker: Docker,
+    /// The engine is reached through a Unix socket, so its folders may be this host's.
+    local: bool,
 }
 
 impl DockerBackend {
     /// Connects to the engine `DOCKER_HOST` names, or to the platform's default socket.
     pub fn connect() -> Result<Self, CoreError> {
+        let host = std::env::var("DOCKER_HOST").ok();
         Docker::connect_with_defaults()
-            .map(|docker| Self { docker })
+            .map(|docker| Self::reached_at(docker, host.as_deref()))
             .map_err(engine)
+    }
+
+    /// The Backend of `docker`, which `host` names as `DOCKER_HOST` does, or none by default.
+    fn reached_at(docker: Docker, host: Option<&str>) -> Self {
+        let local = host.is_none_or(|host| host.starts_with("unix://"));
+        Self { docker, local }
     }
 }
 
@@ -357,6 +368,14 @@ impl Backend for DockerBackend {
         })
     }
 
+    async fn data_folders(&self) -> Result<Vec<PathBuf>, CoreError> {
+        if !self.local {
+            return Ok(Vec::new());
+        }
+        let info = self.docker.info().await.map_err(engine)?;
+        Ok(data_folders_of(&info))
+    }
+
     async fn usage(&self, container: &str) -> Result<crate::Usage, CoreError> {
         use futures_util::StreamExt;
         // One report, after the engine sampled twice, so that the CPU's share is known.
@@ -370,6 +389,22 @@ impl Backend for DockerBackend {
             None => Err(CoreError::Engine(format!(
                 "the engine reported no statistics of {container}"
             ))),
+        }
+    }
+
+    async fn storage(&self, container: &str) -> Result<Option<Storage>, CoreError> {
+        let options = InspectContainerOptionsBuilder::new().size(true).build();
+        let answer = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker
+                .inspect_container(container, Some(options.clone()))
+        })
+        .await;
+        match answer {
+            Ok(inspect) => Ok(Some(storage_of(&inspect))),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(None),
+            Err(e) => Err(engine(e)),
         }
     }
 
@@ -837,6 +872,34 @@ fn engine_mount(mount: &Mount) -> EngineMount {
     }
 }
 
+/// Where containerd keeps its data unless its own configuration says otherwise. The engine does
+/// not report it.
+const CONTAINERD_ROOT: &str = "/var/lib/containerd";
+
+/// The folders that hold the engine's data: the one its info reports and, where the images and
+/// containers lie in containerd's store, containerd's (API-engine-disk-space-shown-live §1).
+fn data_folders_of(info: &bollard::models::SystemInfo) -> Vec<PathBuf> {
+    let own = info.docker_root_dir.iter().filter(|dir| !dir.is_empty());
+    let containerd = info
+        .driver_status
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|value| value.starts_with("io.containerd.snapshotter."));
+    own.map(PathBuf::from)
+        .chain(containerd.then(|| PathBuf::from(CONTAINERD_ROOT)))
+        .collect()
+}
+
+/// The storage in the engine's answer to an inspect with `size`.
+fn storage_of(inspect: &bollard::models::ContainerInspectResponse) -> Storage {
+    let bytes = |n: Option<i64>| n.and_then(|n| u64::try_from(n).ok());
+    Storage {
+        writable: bytes(inspect.size_rw),
+        total: bytes(inspect.size_root_fs),
+    }
+}
+
 /// What a container uses, from one report of the engine's statistics, read as `docker stats` reads
 /// it (API-workspace-usage §1).
 fn usage_of(report: &bollard::models::ContainerStatsResponse) -> crate::Usage {
@@ -1019,14 +1082,22 @@ const PULL_ATTEMPTS: u32 = 3;
 const PULL_PAUSE: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Whether `error` is one of the transport, which a second try may not meet: a stream the engine
-/// broke off, such as "bytes remaining on stream", or a request that timed out. An answer of
-/// the engine, such as an unknown image, is none.
+/// broke off, such as "bytes remaining on stream", a request that timed out, or a connection the
+/// registry broke off, which the engine reports as text within its stream. An answer of the engine
+/// or the registry, such as an unknown image, is none.
 fn transient(error: &bollard::errors::Error) -> bool {
     use bollard::errors::Error;
-    matches!(
-        error,
-        Error::IOError { .. } | Error::HyperResponseError { .. } | Error::RequestTimeoutError
-    )
+    match error {
+        Error::IOError { .. } | Error::HyperResponseError { .. } | Error::RequestTimeoutError => {
+            true
+        }
+        Error::DockerStreamError { error } => {
+            ["connection reset by peer", "unexpected EOF", "timeout"]
+                .iter()
+                .any(|broken| error.contains(broken))
+        }
+        _ => false,
+    }
 }
 
 const LIST_ATTEMPTS: u32 = 5;
@@ -1072,12 +1143,13 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        Mount, MountKind, Subnet, engine_mount, entry_of, forward_ports, is_link, metadata,
-        network_of, passing_state, ports_attributes, pull_reference, remote_settings, selinux_of,
-        sizes_of, transient, volume_of, with_retries,
+        Mount, MountKind, Storage, Subnet, data_folders_of, engine_mount, entry_of, forward_ports,
+        is_link, metadata, network_of, passing_state, ports_attributes, pull_reference,
+        remote_settings, selinux_of, sizes_of, storage_of, transient, volume_of, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
@@ -1121,6 +1193,67 @@ mod tests {
                 },
             ]
         );
+    }
+
+    // Verifies: API-engine-disk-space-shown-live
+    #[tokio::test]
+    async fn an_engine_not_reached_through_a_unix_socket_names_no_data_folder() {
+        // Nothing listens there, so an engine that is asked fails.
+        let nowhere = "tcp://127.0.0.1:1";
+        let folders = async |host| {
+            let docker =
+                bollard::Docker::connect_with_http(nowhere, 5, bollard::API_DEFAULT_VERSION);
+            let backend = super::DockerBackend::reached_at(docker.unwrap(), host);
+            crate::Backend::data_folders(&backend).await
+        };
+        assert!(folders(Some(nowhere)).await.unwrap().is_empty());
+        assert!(folders(Some("unix:///run/docker.sock")).await.is_err());
+        assert!(folders(None).await.is_err());
+    }
+
+    // Verifies: API-engine-disk-space-shown-live
+    #[test]
+    fn the_engines_data_folders_are_its_own_and_containerds_where_it_keeps_the_images() {
+        let read = |answer: &str| data_folders_of(&serde_json::from_str(answer).unwrap());
+        assert_eq!(
+            read(
+                r#"{"DockerRootDir": "/data/docker",
+                    "DriverStatus": [["Backing Filesystem", "extfs"]]}"#
+            ),
+            [PathBuf::from("/data/docker")]
+        );
+        assert_eq!(
+            read(
+                r#"{"DockerRootDir": "/var/lib/docker",
+                    "DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]]}"#
+            ),
+            [
+                PathBuf::from("/var/lib/docker"),
+                PathBuf::from("/var/lib/containerd")
+            ]
+        );
+        assert!(read(r#"{"DockerRootDir": ""}"#).is_empty());
+    }
+
+    // Verifies: API-container-storage-measured-on-demand
+    #[test]
+    fn the_storage_reads_both_numbers_and_leaves_a_missing_one_empty() {
+        let read = |answer: &str| storage_of(&serde_json::from_str(answer).unwrap());
+        assert_eq!(
+            read(r#"{"Id": "c0ffee", "SizeRw": 4096, "SizeRootFs": 127127551}"#),
+            Storage {
+                writable: Some(4096),
+                total: Some(127_127_551),
+            }
+        );
+        assert_eq!(
+            read(r#"{"Id": "c0ffee", "SizeRootFs": 127127551}"#),
+            Storage {
+                writable: None,
+                total: Some(127_127_551),
+            }
+        );
+        assert_eq!(read(r#"{"Id": "c0ffee"}"#), Storage::default());
     }
 
     // Verifies: API-volumes-networks-watched-read-only G-32
@@ -1253,6 +1386,16 @@ mod tests {
         assert!(transient(&broken_stream()));
         assert!(transient(&Error::RequestTimeoutError));
         assert!(!transient(&unknown_image()));
+        let within_the_stream = |text: &str| Error::DockerStreamError { error: text.into() };
+        // As CI met it twice, when the registry broke off the download of a layer.
+        assert!(transient(&within_the_stream(
+            "failed to copy: read tcp 10.1.0.227:49674->150.171.69.10:443: read: connection reset by peer"
+        )));
+        assert!(transient(&within_the_stream("unexpected EOF")));
+        assert!(transient(&within_the_stream(
+            "net/http: TLS handshake timeout"
+        )));
+        assert!(!transient(&within_the_stream("manifest unknown")));
     }
 
     #[tokio::test]

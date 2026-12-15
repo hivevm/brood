@@ -15,6 +15,8 @@ const status = $("status");
 const wsBase = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
 let workspaces = [];
 let selected = null;
+// The Workspace selected does not run: its details show, and its tabs stay locked.
+let locked = false;
 // What each running Workspace uses, by name, and the selected one's in full (API-workspace-usage).
 let usage = {};
 // The terminal on the page, and the process Session shown in the tab Run.
@@ -45,10 +47,16 @@ function element(tag, props = {}, ...children) {
   return node;
 }
 
+// How many of a list run, as the head of a section and of a Compose project shows it.
+function runningOf(items) {
+  return items.length ? `${items.filter((x) => x.state === "running").length}/${items.length} running` : "";
+}
+
 // The list of Workspaces, kept live by the events stream.
 
 function render() {
   $("empty").hidden = workspaces.length > 0;
+  $("count-workspaces").textContent = runningOf(workspaces);
   list.replaceChildren(
     ...workspaces.map((w) => {
       const button = element(
@@ -70,6 +78,9 @@ function render() {
     }),
   );
   renderDetails();
+  // A locked Workspace that runs again opens, while the user still looks at it.
+  const again = locked && !$("workspace").hidden && workspaces.find((w) => w.name === selected?.name);
+  if (again && again.state === "running") select(again);
 }
 
 // The details column of the Workspace selected, as the events stream last told it.
@@ -83,6 +94,7 @@ function renderDetails() {
   $("env-source").textContent = w.source;
   $("env-container").textContent = (w.container ?? "").slice(0, 12);
   $("env-container").title = w.container ?? "";
+  showStorage($("workspace-storage"), w.container, storageUrl("workspaces", w.name));
   // Each forward: one served over TCP is a link to its address on the host, opened in a new tab
   // (API-daemon-holds-ports-both-ways §16).
   const forwards = (w.forwards ?? []).map((f) => {
@@ -140,7 +152,7 @@ function showMiddle(which) {
 $("new").addEventListener("click", () => {
   showMiddle("new");
   $("details").hidden = true;
-  $("source").focus();
+  $("clone-from").focus();
 });
 
 function watch() {
@@ -195,9 +207,104 @@ const phaseNames = {
 // The name of the Workspace the page started last, until the list shows it running.
 let startedName = null;
 
+// Says what a start does with the two fields as they are: a Git URL is cloned, into the folder
+// where one is given and into Brood's volume otherwise; a folder alone is the project itself.
+function showStartHint() {
+  const from = $("clone-from");
+  const url = from.value.trim();
+  const folder = $("folder");
+  const path = folder.value.trim();
+  $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
+  folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
+  folder.required = !url;
+  from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
+  folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
+  $("start-hint").textContent = !url ? "Starts the project in this folder."
+    : path ? "Clones the repository into a subfolder of this folder, and starts it."
+      : "Clones the repository into Brood's volume dc-projects, and starts it.";
+}
+
+// The dialog that chooses the folder of a start among the host's folders
+// (API-host-folders-listed-by-name).
+
+// The folder the dialog lists, and the number of its last request: a slow answer that another
+// request overtook is dropped.
+let chooserAt = null;
+let chooserAsked = 0;
+
+// Lists the folder `path`, or the home where it is null. Answers false where it could not, and the
+// dialog stays at the folder it lists, with the error. A request another overtook answers true.
+async function listFolders(path) {
+  const asked = ++chooserAsked;
+  const note = $("chooser-note");
+  note.textContent = "Reading…";
+  let answer;
+  try {
+    const response = await fetch(`/api/v1/host/folders${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+    answer = await response.json();
+    if (!response.ok) throw new Error(answer.error);
+  } catch (e) {
+    if (asked !== chooserAsked) return true;
+    note.textContent = e.message;
+    return false;
+  }
+  if (asked !== chooserAsked) return true;
+  chooserAt = answer.path;
+  $("chooser-choose").disabled = false;
+  const step = (text, to) => {
+    const button = element("button", { type: "button", textContent: text });
+    button.addEventListener("click", () => listFolders(to));
+    return button;
+  };
+  const parts = answer.path.split("/").filter(Boolean);
+  $("chooser-crumbs").replaceChildren(
+    step("/", "/"), ...parts.map((part, i) => step(part, `/${parts.slice(0, i + 1).join("/")}`)));
+  const inside = answer.path === "/" ? "/" : `${answer.path}/`;
+  const shown = answer.folders.filter((name) => !name.startsWith("."));
+  const list = $("chooser-folders");
+  list.replaceChildren(
+    ...(answer.parent ? [element("li", {}, step("..", answer.parent))] : []),
+    ...shown.map((name) => element("li", {}, step(`${name}/`, inside + name))));
+  list.scrollTop = 0;
+  const hidden = answer.folders.length - shown.length;
+  note.textContent = [
+    shown.length ? "" : "No folder in here.",
+    hidden ? `${hidden} hidden ${hidden === 1 ? "folder is" : "folders are"} left out; type the path to use one.` : "",
+  ].filter(Boolean).join(" ");
+  // The first folder has the focus, not the way up.
+  (list.children[answer.parent ? 1 : 0]?.firstChild ?? $("chooser-choose")).focus();
+  return true;
+}
+
+$("choose-folder").addEventListener("click", async () => {
+  $("chooser-title").textContent = $("clone-from").value.trim() ? "Clone into a folder" : "Open a project folder";
+  $("chooser-crumbs").replaceChildren();
+  $("chooser-folders").replaceChildren();
+  $("chooser-choose").disabled = true;
+  chooserAt = null;
+  $("folder-chooser").showModal();
+  // It opens at the folder typed, or at the home where that cannot be listed.
+  const typed = $("folder").value.trim();
+  if (typed && await listFolders(typed)) return;
+  if ($("folder-chooser").open) listFolders(null);
+});
+
+$("chooser-cancel").addEventListener("click", () => $("folder-chooser").close());
+$("chooser-choose").addEventListener("click", () => {
+  $("folder").value = chooserAt;
+  showStartHint();
+  $("folder-chooser").close();
+});
+
+$("clone-from").addEventListener("input", showStartHint);
+$("folder").addEventListener("input", showStartHint);
+showStartHint();
+
 $("start").addEventListener("submit", (event) => {
   event.preventDefault();
-  const button = event.target.querySelector("button");
+  const url = $("clone-from").value.trim();
+  const folder = $("folder").value.trim();
+  const button = event.target.querySelector("button[type=submit]");
   const phases = $("phases");
   phases.replaceChildren();
   button.disabled = true;
@@ -205,8 +312,8 @@ $("start").addEventListener("submit", (event) => {
   let ended = false;
   socket.addEventListener("open", () => {
     socket.send(JSON.stringify({
-      source: $("source").value.trim(),
-      into: $("into").value.trim() || null,
+      source: url || folder,
+      into: (url && folder) || null,
       display: $("display").checked,
     }));
   });
@@ -226,8 +333,9 @@ $("start").addEventListener("submit", (event) => {
     } else if (message.done) {
       ended = true;
       phases.append(element("li", { textContent: `${message.done.name} is ${message.done.outcome === "running" ? "running already" : "running"}` }));
-      $("source").value = "";
-      $("into").value = "";
+      $("clone-from").value = "";
+      $("folder").value = "";
+      showStartHint();
       const running = workspaces.find((w) => w.name === message.done.name && w.state === "running");
       if (running) { if (!$("new-workspace").hidden) select(running); } else startedName = message.done.name;
     } else if (message.error) {
@@ -244,14 +352,11 @@ $("start").addEventListener("submit", (event) => {
 // The selected Workspace and its tabs.
 
 function select(workspace) {
-  if (workspace.state !== "running") {
-    if (!selected || $("workspace").hidden) {
-      $("placeholder").textContent = `${workspace.name} is ${workspace.state}; start it again to open it.`;
-      showMiddle("placeholder");
-    }
-    return;
-  }
-  if (selected?.name !== workspace.name) {
+  const stopped = workspace.state !== "running";
+  // One that stopped while it was open keeps what its tabs show.
+  if (stopped && still(workspace) && !$("workspace").hidden) return;
+  // What one that stopped ran is gone, so that it opens with a new shell.
+  if (stopped || !still(workspace)) {
     // Each Workspace keeps the prompt not yet sent.
     if (selected) drafts[selected.name] = $("prompt-text").value;
     $("prompt-text").value = drafts[workspace.name] ?? "";
@@ -270,10 +375,18 @@ function select(workspace) {
     showUsageDetail(null);
   }
   selected = workspace;
+  locked = stopped;
+  $("workspace").classList.toggle("locked", locked);
+  $("locked-note").hidden = !locked;
+  for (const tab of document.querySelectorAll('[role="tab"]')) tab.disabled = locked;
   showMiddle("workspace");
   render();
   $("title").textContent = workspace.name;
   status.textContent = workspace.source;
+  if (locked) {
+    $("locked-note").textContent = `${workspace.name} is ${workspace.state}; start it again to open it.`;
+    return;
+  }
   if (detailsWanted) loadSessions();
   renderChat();
   fitPrompt();
@@ -579,7 +692,7 @@ function sessionState(s) {
 // The Sessions in the details column, each with its buttons Open, Watch, and End.
 async function loadSessions() {
   const workspace = selected;
-  if (!workspace) return;
+  if (!workspace || locked) return;
   let listed;
   try {
     listed = await fetchSessions(workspace);
@@ -862,6 +975,109 @@ function amount(bytes) {
   return size(bytes);
 }
 
+// What each container holds on the disk, by its id, as last measured. The engine reads every file
+// the container wrote for it, so the page measures only the container whose details it shows, and
+// rests in between (API-container-storage-measured-on-demand).
+const storage = new Map();
+// Whether a measurement runs: the page runs one at a time.
+let measuring = false;
+// The container whose details are open, and since when.
+let lookedAt = { id: null, since: 0 };
+
+const storageUrl = (kind, name) => `/api/v1/${kind}/${encodeURIComponent(name)}/storage`;
+const mayWrite = (state) => state === "running" || state === "restarting";
+
+// Shows in `box` the storage of the container `id`, which `url` measures. The box is written only
+// when that changes, so that the focus stays.
+function showStorage(box, id, url) {
+  const s = storage.get(id);
+  box.hidden = false;
+  if (box.shownId === id && box.shown === s && box.measuring === measuring) return;
+  Object.assign(box, { shownId: id, shown: s, measuring });
+  // A repeated measurement shows only once it takes long, so that a quick one does not flicker.
+  const running = s?.running && !s.quiet;
+  const button = box.querySelector("button");
+  button.disabled = measuring;
+  button.textContent = running ? "Measuring…" : s?.at ? "Measure again" : "Measure";
+  button.onclick = () => measureStorage(id, url, false);
+  const rows = s?.at
+    ? [["Written by the container", amount(s.writable)], ["Together with its image", amount(s.total)],
+      ["Measured", s.at.toLocaleTimeString()]]
+    : [];
+  box.querySelector("dl").replaceChildren(
+    ...rows.flatMap(([name, value]) => [element("dt", { textContent: name }), element("dd", { textContent: value })]));
+  box.querySelector("p").textContent = s?.error
+    ?? (running ? "A large container may take a minute or more."
+      : s?.at ? "Without volumes, bind mounts, and logs. Other containers may share the image."
+        : "Not measured yet.");
+}
+
+// The id and the state of each container, of the Workspaces and of the others.
+const states = () => new Map([...containers.map((c) => [c.id, c.state]), ...workspaces.map((w) => [w.container, w.state])]);
+
+// Measures the container `id`, on a click or by itself.
+async function measureStorage(id, url, byItself) {
+  if (measuring) return;
+  measuring = true;
+  // A stopped container writes nothing, so its numbers hold until it runs again.
+  const settled = !mayWrite(states().get(id));
+  const last = storage.get(id);
+  const show = (s) => {
+    storage.set(id, s);
+    renderDetails();
+    if (shownContainer) renderContainer();
+  };
+  const began = performance.now();
+  // The next one by itself waits 20 times as long as this one took, and at least 5 seconds.
+  const next = () => performance.now() + Math.max(5000, 20 * (performance.now() - began));
+  show({ ...last, running: true, quiet: byItself && Boolean(last?.at), error: null });
+  const slow = setTimeout(() => show({ ...storage.get(id), quiet: false }), 1000);
+  let result;
+  try {
+    const response = await fetch(url);
+    const answer = await response.json();
+    if (!response.ok) throw new Error(answer.error);
+    result = { ...answer, at: new Date(), next: next(), settled };
+  } catch (e) {
+    // The numbers last measured stay, with their time. Only a click measures again.
+    result = { ...last, running: false, error: e.message };
+  }
+  clearTimeout(slow);
+  measuring = false;
+  show(result);
+}
+
+// The container whose details the user looks at, or null.
+function containerLookedAt() {
+  if (document.visibilityState !== "visible") return null;
+  if (!$("container").hidden) {
+    const c = containers.find((x) => x.id === shownContainer);
+    return c ? { id: c.id, url: storageUrl("containers", c.id) } : null;
+  }
+  if ($("details").hidden || !selected) return null;
+  const w = workspaces.find((x) => x.name === selected.name);
+  return w?.container ? { id: w.container, url: storageUrl("workspaces", w.name) } : null;
+}
+
+// Each second: measures the container looked at, where its details have been open for 2 seconds and
+// its last measurement has rested. A stopped one is measured once, until it has run again; one
+// whose measurement failed waits for a click.
+function measureByItself() {
+  for (const [id, state] of states()) {
+    const s = storage.get(id);
+    if (s?.settled && mayWrite(state)) s.settled = false;
+  }
+  const now = performance.now();
+  const at = containerLookedAt();
+  if (lookedAt.id !== (at?.id ?? null)) lookedAt = { id: at?.id ?? null, since: now };
+  if (!at || measuring || now - lookedAt.since < 2000) return;
+  const s = storage.get(at.id);
+  if (s?.error || s?.settled || now < (s?.next ?? 0)) return;
+  measureStorage(at.id, at.url, true);
+}
+
+setInterval(measureByItself, 1000);
+
 // Writes the counts into the list in place, so that the focus and a click in progress stay.
 function showUsage() {
   for (const button of list.querySelectorAll("button[data-name]")) {
@@ -877,18 +1093,20 @@ function showOrStale(node, text) {
   if (text != null) node.textContent = text;
 }
 
+// What `url` answers, or null where it fails.
+async function answer(url) {
+  try {
+    const response = await fetch(url);
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 // One round: the list's counts, the selected Workspace's in full, and Brood's own processes.
 // The next round starts 5 seconds after this one ends.
 async function pollUsage() {
   if (document.visibilityState === "visible") {
-    const answer = async (url) => {
-      try {
-        const response = await fetch(url);
-        return response.ok ? await response.json() : null;
-      } catch {
-        return null;
-      }
-    };
     const all = await answer("/api/v1/usage");
     if (all) {
       usage = Object.fromEntries(all.map((u) => [u.name, u]));
@@ -912,6 +1130,47 @@ async function pollUsage() {
     showOrStale($("brood-usage"), own && `${line("serve", own.serve)} · ${line("daemon", own.daemon)}`);
   }
   setTimeout(pollUsage, 5000);
+}
+
+// The CPUs the engine offers its containers (API-engine-cpus-shown). They stand still, so the page
+// asks until one answer succeeds. They are logical CPUs, and not cores.
+async function askCpus() {
+  const engine = await answer("/api/v1/engine");
+  if (!engine) return setTimeout(askCpus, 5000);
+  $("engine-cpus").hidden = engine.cpus == null;
+  $("engine-cpus").textContent = engine.cpus === 1 ? "1 CPU" : `${engine.cpus} CPUs`;
+}
+
+// The used and the free space of the disks that hold the engine's data, read again 5 seconds after
+// each answer while the page is seen (API-engine-disk-space-shown-live). Where there are no
+// numbers, it says why.
+async function pollDisks() {
+  if (document.visibilityState === "visible") {
+    const disks = await answer("/api/v1/host/disks");
+    $("disks").classList.toggle("stale", !disks);
+    if (disks) showDisks(disks);
+  }
+  setTimeout(pollDisks, 5000);
+}
+
+function showDisks(disks) {
+  const reason = (text) => element("p", { className: "usage", textContent: text });
+  if (!disks.length) {
+    $("disks").replaceChildren(reason("Disk space unknown: the engine is not reached through a local socket."));
+    return;
+  }
+  $("disks").replaceChildren(...disks.map((d) => {
+    if (d.total == null) return reason(`Disk space unknown: brood serve cannot read ${d.path}, where the engine keeps its data.`);
+    const low = d.available < d.total / 10;
+    const fill = element("div", { className: "bar-fill" });
+    fill.style.width = `${d.total ? (100 * d.used / d.total).toFixed(1) : 0}%`;
+    return element("div", { className: low ? "meter low" : "meter", title: `The partition that holds the engine's data in ${d.path}, with all else that lies on it` },
+      element("div", { className: "meter-head" },
+        element("span", { textContent: low ? "Engine partition, low on space" : "Engine partition" }),
+        element("span", { textContent: `${amount(d.used)} used` })),
+      element("div", { className: "bar-track" }, fill),
+      element("p", { className: "usage", textContent: `${amount(d.available)} free of ${amount(d.total)}` }));
+  }));
 }
 
 function size(bytes) {
@@ -1032,9 +1291,22 @@ function composeProject(c) {
   return c.labels?.["com.docker.compose.project"] ?? c.labels?.["io.podman.compose.project"] ?? null;
 }
 
+// The folder of the project a container was started for, by the label VS Code and the Dev Container
+// CLI set; `null` for any other.
+function projectFolder(c) {
+  return c.labels?.["devcontainer.local_folder"] || null;
+}
+
+// The name the list shows first: that of the project's folder, since the engine makes up a random
+// name for a Dev Container. In a Compose project, the container's own name says which one it is.
+function shownName(c) {
+  const folder = composeProject(c) ? null : projectFolder(c);
+  return folder?.split(/[/\\]/).filter(Boolean).pop() ?? c.name;
+}
+
 // The list is built again only when a container comes, goes, or changes its state; a new count
 // is written in place, so that the focus and a click in progress stay. Containers started alone
-// come first; those of a Compose project follow under its name, folded where the user folded it.
+// come first, by the name shown; those of a Compose project follow under its name, folded where the user folded it.
 let containersBuilt = "";
 const foldedProjects = (() => {
   try {
@@ -1044,13 +1316,27 @@ const foldedProjects = (() => {
   }
 })();
 
+// The sections of the sidebar fold as the projects do. No project is named with a colon, so a
+// section's key meets none of theirs.
+for (const section of document.querySelectorAll("#sidebar details.section")) {
+  const key = `section:${section.dataset.section}`;
+  section.open = !foldedProjects.has(key);
+  section.addEventListener("toggle", () => {
+    if (section.open !== foldedProjects.has(key)) return;
+    if (section.open) foldedProjects.delete(key); else foldedProjects.add(key);
+    localStorage.setItem("brood.folded", JSON.stringify([...foldedProjects]));
+  });
+}
+
 function containerButton(c) {
+  const name = shownName(c);
   const button = element(
     "button",
     { type: "button" },
     element("div", { className: "name" },
-      element("span", { textContent: c.name }),
+      element("span", { textContent: name }),
       element("span", { className: `state ${c.state}`, textContent: c.state })),
+    ...(name === c.name ? [] : [element("div", { className: "own-name", textContent: c.name })]),
     element("div", { className: "usage" }),
   );
   button.dataset.id = c.id;
@@ -1061,22 +1347,24 @@ function containerButton(c) {
 function renderContainers() {
   $("no-containers").hidden = containers.length > 0;
   $("containers").classList.remove("stale");
-  const built = JSON.stringify(containers.map((c) => [c.id, c.name, c.image, c.state, composeProject(c)]));
+  $("count-containers").textContent = runningOf(containers);
+  const built = JSON.stringify(containers.map((c) => [c.id, c.name, c.image, c.state, composeProject(c), shownName(c)]));
   if (built !== containersBuilt) {
     containersBuilt = built;
-    const alone = containers.filter((c) => !composeProject(c));
+    // The stream sorts by the container's own name, which stays the order of equal names.
+    const alone = containers.filter((c) => !composeProject(c))
+      .sort((a, b) => shownName(a).localeCompare(shownName(b), undefined, { sensitivity: "base" }));
     const projects = [...new Set(containers.map(composeProject).filter(Boolean))].sort();
     $("containers").replaceChildren(
       ...alone.map(containerButton),
       ...projects.map((project) => {
         const members = containers.filter((c) => composeProject(c) === project);
-        const running = members.filter((c) => c.state === "running").length;
         const group = element(
           "details",
           { className: "project", open: !foldedProjects.has(project) },
           element("summary", {},
             element("span", { textContent: project }),
-            element("span", { className: "muted", textContent: `${running}/${members.length} running` })),
+            element("span", { className: "muted", textContent: runningOf(members) })),
           element("ul", {}, ...members.map(containerButton)),
         );
         group.dataset.project = project;
@@ -1157,14 +1445,17 @@ function renderContainer() {
   if (!c) {
     $("container-state").textContent = "gone";
     $("container-state").className = "state";
+    $("container-storage").hidden = true;
     $("container-log-status").textContent = "The container is no longer there.";
     containerLogs?.close();
     return;
   }
-  $("container-title").textContent = c.name;
+  $("container-title").textContent = shownName(c);
   $("container-state").textContent = c.state;
   $("container-state").className = `state ${c.state}`;
   const facts = [
+    ["Name", shownName(c) === c.name ? null : c.name],
+    ["Folder", projectFolder(c)],
     ["Compose", composeProject(c)],
     ["Service", c.labels?.["com.docker.compose.service"]],
     ["Image", c.image],
@@ -1176,6 +1467,7 @@ function renderContainer() {
   $("container-facts").replaceChildren(
     ...facts.flatMap(([name, value]) => [element("dt", { textContent: name }), element("dd", { textContent: value })]));
   showContainerUsage(c.state === "running" ? c.usage : null);
+  showStorage($("container-storage"), c.id, storageUrl("containers", c.id));
   if (!containerLogs && (logsAsked === 0 || (c.state === "running" && Date.now() - logsAsked > 5000))) {
     followLogs(c.id);
   }
@@ -1292,6 +1584,7 @@ function renderObjects(kind) {
   const items = engineObjects[kind];
   const list = $(kind);
   $(`no-${kind}`).hidden = items.length > 0;
+  $(`count-${kind}`).textContent = items.length || "";
   list.classList.remove("stale");
   const built = JSON.stringify(items.map((o) => [o.name, o.brood, objectNote(kind, o), composeProject(o)]));
   if (built !== objectsBuilt[kind]) {
@@ -1381,7 +1674,10 @@ function renderObject() {
       return element("li", {}, element("span", { textContent: c.name }),
         " ", element("span", { className: "tag", textContent: "Brood" }));
     }
-    const link = element("button", { type: "button", className: "link", textContent: c.name });
+    const known = containers.find((x) => x.id === c.id);
+    const name = known ? shownName(known) : c.name;
+    const text = name === c.name ? name : `${name} (${c.name})`;
+    const link = element("button", { type: "button", className: "link", textContent: text });
     link.addEventListener("click", () => showContainer(c.id));
     return element("li", {}, link);
   });
@@ -1394,3 +1690,5 @@ watchContainers();
 watchObjects("volumes");
 watchObjects("networks");
 pollUsage();
+askCpus();
+pollDisks();

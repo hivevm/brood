@@ -143,6 +143,14 @@ The seven crates and the edges allowed between them are
   Its module `volumes_networks` streams the volumes and networks of the engine with the
   containers that use each, and the size of each volume, and changes none of them
   ([API-volumes-networks-watched-read-only](adr/API-volumes-networks-watched-read-only.md)).
+  Its module `storage` measures what one container holds on the disk, only when a client asks
+  ([API-container-storage-measured-on-demand](adr/API-container-storage-measured-on-demand.md)).
+  Its module `engine` answers how many CPUs the engine offers its containers
+  ([API-engine-cpus-shown](adr/API-engine-cpus-shown.md)).
+  Its module `disks` reads the used and the free space of the file systems that hold the engine's
+  data ([API-engine-disk-space-shown-live](adr/API-engine-disk-space-shown-live.md)).
+  Its module `host_folders` lists the names of the folders in one folder of the host, for the start
+  of a Workspace ([API-host-folders-listed-by-name](adr/API-host-folders-listed-by-name.md)).
   Its module `run` runs the tasks and launch configurations of a Workspace's `.vscode`, which the
   module `vscode` of `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API
   alike. Its `dispatch` alone expands a compound and starts what runs detached; each part's

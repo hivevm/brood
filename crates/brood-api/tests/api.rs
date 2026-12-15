@@ -47,6 +47,13 @@ struct Fake {
     sizes: Arc<Mutex<HashMap<String, i64>>>,
     /// The networks of the engine.
     networks: Arc<Mutex<Vec<brood_core::NetworkEntry>>>,
+    /// The containers whose storage was measured, in order, and whether the engine fails it.
+    measured: Arc<Mutex<Vec<String>>>,
+    measure_fails: Arc<std::sync::atomic::AtomicBool>,
+    /// The folders that hold the engine's data.
+    data_folders: Arc<Mutex<Vec<std::path::PathBuf>>>,
+    /// The CPUs the engine reports; 0 where it reports none.
+    cpus: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Fake {
@@ -206,8 +213,11 @@ impl Backend for Fake {
         Ok(false)
     }
     async fn capacity(&self) -> Result<brood_core::Capacity, CoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("connection refused".into()));
+        }
         Ok(brood_core::Capacity {
-            cpus: 4,
+            cpus: self.cpus.load(std::sync::atomic::Ordering::SeqCst),
             memory: 8 << 30,
         })
     }
@@ -221,6 +231,22 @@ impl Backend for Fake {
             pids: Some(9),
             ..Default::default()
         })
+    }
+    async fn data_folders(&self) -> Result<Vec<std::path::PathBuf>, CoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("connection refused".into()));
+        }
+        Ok(self.data_folders.lock().unwrap().clone())
+    }
+    async fn storage(&self, container: &str) -> Result<Option<brood_core::Storage>, CoreError> {
+        self.measured.lock().unwrap().push(container.into());
+        if self.measure_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("the measurement timed out".into()));
+        }
+        Ok(Some(brood_core::Storage {
+            writable: Some(4096),
+            total: None,
+        }))
     }
     async fn keep_id(&self) -> Result<bool, CoreError> {
         Ok(false)
@@ -2540,11 +2566,11 @@ async fn each_volume_is_listed_with_its_size_and_the_containers_that_mount_it() 
     let mut socket = served.socket("/api/v1/volumes").await.unwrap();
     let listed = loop {
         let message = next_text(&mut socket).await;
-        if !message["volumes"][0]["size"].is_null() {
+        if !message["volumes"][1]["size"].is_null() {
             break message;
         }
     };
-    let shop = &listed["volumes"][0];
+    let shop = &listed["volumes"][1];
     assert_eq!(shop["name"], "shop_data");
     assert_eq!(shop["driver"], "local");
     assert_eq!(shop["mountpoint"], "/volumes/shop_data/_data");
@@ -2555,7 +2581,7 @@ async fn each_volume_is_listed_with_its_size_and_the_containers_that_mount_it() 
         shop["containers"],
         serde_json::json!([{ "id": "id-db", "name": "db", "brood": false }])
     );
-    let own = &listed["volumes"][1];
+    let own = &listed["volumes"][0];
     assert_eq!(
         own["brood"], true,
         "Brood keeps its clones in dc-projects: {listed}"
@@ -2618,4 +2644,316 @@ async fn the_volumes_and_networks_endpoints_answer_no_method_that_could_change_o
             assert_eq!(status, 405, "{method} {path}: {body}");
         }
     }
+}
+
+// Verifies: API-foreign-containers-watched-read-only API-volumes-networks-watched-read-only G-31 G-32
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_another_order() {
+    let fake = with_volumes_and_networks();
+    let named = |id: &str, name: &str| brood_core::NetworkEntry {
+        id: id.into(),
+        name: name.into(),
+        ..Default::default()
+    };
+    *fake.networks.lock().unwrap() = vec![
+        named("2", "same"),
+        named("3", "Host"),
+        named("1", "same"),
+        named("4", "bridge"),
+    ];
+    {
+        let mut others = fake.others.lock().unwrap();
+        let second = brood_core::PublishedPort {
+            container_port: 80,
+            protocol: "tcp".into(),
+            ..Default::default()
+        };
+        others[0].ports.push(second);
+        others.reverse();
+    }
+    let served = Served::start(fake.clone()).await;
+    let mut containers = served.socket("/api/v1/containers").await.unwrap();
+    let mut volumes = served.socket("/api/v1/volumes").await.unwrap();
+    let mut networks = served.socket("/api/v1/networks").await.unwrap();
+    let names = |list: &serde_json::Value| -> Vec<String> {
+        let entries = list.as_array().unwrap().iter();
+        entries
+            .map(|e| e["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let listed = loop {
+        let message = next_text(&mut containers).await;
+        if !message["containers"][0]["usage"].is_null() {
+            break message;
+        }
+    };
+    assert_eq!(names(&listed["containers"]), ["db", "old"]);
+    let ports = &listed["containers"][0]["ports"];
+    assert_eq!(ports[0]["containerPort"], 80, "{listed}");
+    assert_eq!(ports[1]["containerPort"], 5432, "{listed}");
+    let listed = loop {
+        let message = next_text(&mut volumes).await;
+        if !message["volumes"][1]["size"].is_null() {
+            break message;
+        }
+    };
+    assert_eq!(names(&listed["volumes"]), ["dc-projects", "shop_data"]);
+    let listed = next_text(&mut networks).await;
+    assert_eq!(
+        names(&listed["networks"]),
+        ["bridge", "Host", "same", "same"]
+    );
+    assert_eq!(listed["networks"][2]["id"], "1", "{listed}");
+
+    // The same entries in another order are no change: nothing is sent.
+    {
+        let mut others = fake.others.lock().unwrap();
+        others.reverse();
+        others[0].ports.reverse();
+    }
+    fake.volumes.lock().unwrap().reverse();
+    fake.networks.lock().unwrap().reverse();
+    let still = Duration::from_millis(2500);
+    tokio::select! {
+        message = next_text(&mut containers) => panic!("sent again: {message}"),
+        message = next_text(&mut volumes) => panic!("sent again: {message}"),
+        message = next_text(&mut networks) => panic!("sent again: {message}"),
+        () = tokio::time::sleep(still) => {}
+    }
+}
+
+// Verifies: API-container-storage-measured-on-demand
+#[tokio::test(flavor = "multi_thread")]
+async fn the_storage_of_one_container_is_measured_stopped_or_not() {
+    let fake = with_others();
+    let served = Served::start(fake.clone()).await;
+    for (path, container) in [
+        ("/api/v1/workspaces/alpha/storage", "id-alpha"),
+        ("/api/v1/workspaces/beta/storage", "id-beta"),
+        ("/api/v1/containers/id-db/storage", "id-db"),
+        ("/api/v1/containers/old/storage", "id-old"),
+    ] {
+        let (status, body) = served.send("GET", path).await;
+        assert_eq!(status, 200, "{path}");
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            answer,
+            serde_json::json!({ "writable": 4096, "total": null }),
+            "a number the engine does not report is null"
+        );
+        assert_eq!(
+            std::mem::take(&mut *fake.measured.lock().unwrap()),
+            [container],
+            "{path} measures its container alone"
+        );
+    }
+}
+
+// Verifies: API-container-storage-measured-on-demand
+#[tokio::test(flavor = "multi_thread")]
+async fn a_storage_is_missing_for_a_container_of_the_other_kind_and_a_bad_gateway_when_it_fails() {
+    let fake = with_others();
+    let served = Served::start(fake.clone()).await;
+    for path in [
+        "/api/v1/workspaces/gone/storage",
+        "/api/v1/workspaces/db/storage",
+        "/api/v1/containers/gone/storage",
+        "/api/v1/containers/id-alpha/storage",
+        "/api/v1/containers/brood-clone/storage",
+    ] {
+        let (status, _) = served.send("GET", path).await;
+        assert_eq!(status, 404, "{path}");
+    }
+    assert!(fake.measured.lock().unwrap().is_empty());
+    let paths = [
+        "/api/v1/workspaces/alpha/storage",
+        "/api/v1/containers/db/storage",
+    ];
+    for (flag, message) in [
+        (&fake.measure_fails, "the measurement timed out"),
+        (&fake.down, "the engine is down"),
+    ] {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        for path in paths {
+            let (status, body) = served.send("GET", path).await;
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(status, 502, "{path}: {body}");
+            assert!(body.contains(message), "{path}: {body}");
+        }
+    }
+}
+
+// Verifies: API-container-storage-measured-on-demand
+#[tokio::test(flavor = "multi_thread")]
+async fn no_stream_and_no_usage_measures_a_storage() {
+    let fake = with_volumes_and_networks();
+    let served = Served::start(fake.clone()).await;
+    let mut sockets = Vec::new();
+    for path in [
+        "/api/v1/events",
+        "/api/v1/containers",
+        "/api/v1/volumes",
+        "/api/v1/networks",
+    ] {
+        let mut socket = served.socket(path).await.unwrap();
+        next_text(&mut socket).await;
+        sockets.push(socket);
+    }
+    for path in [
+        "/api/v1/workspaces",
+        "/api/v1/usage",
+        "/api/v1/workspaces/alpha/usage",
+    ] {
+        assert_eq!(served.send("GET", path).await.0, 200, "{path}");
+    }
+    // Each stream asks the engine again while its socket is open.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    drop(sockets);
+    assert!(fake.measured.lock().unwrap().is_empty());
+}
+
+// Verifies: API-host-folders-listed-by-name
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folders_of_the_host_are_listed_by_name_without_a_file() {
+    let top = scratch().join("host-folders");
+    for folder in ["b", "Alpha", ".hidden", "with space", "b/inner"] {
+        std::fs::create_dir_all(top.join(folder)).unwrap();
+    }
+    std::fs::write(top.join("file.txt"), "text").unwrap();
+    for (target, link) in [("b", "linked"), ("file.txt", "to-file"), ("gone", "broken")] {
+        let _ = std::fs::remove_file(top.join(link));
+        std::os::unix::fs::symlink(top.join(target), top.join(link)).unwrap();
+    }
+    let served = Served::start(Fake::with(TWO)).await;
+    let list = async |path: String| {
+        let (status, body) = served.send("GET", &path).await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, body)
+    };
+    let of = |path: &str| format!("/api/v1/host/folders?path={path}");
+    let top = top.display().to_string();
+
+    let (status, body) = list(of(&top)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({
+            "path": top,
+            "parent": scratch().display().to_string(),
+            "folders": [".hidden", "Alpha", "b", "linked", "with space"],
+        })
+    );
+    // A link keeps its own path, and `..` is resolved.
+    let (_, body) = list(of(&format!("{top}/linked/"))).await;
+    assert_eq!(body["path"], format!("{top}/linked"));
+    assert_eq!(body["folders"], serde_json::json!(["inner"]));
+    let (_, body) = list(of(&format!("{top}/b/.."))).await;
+    let resolved = std::fs::canonicalize(&top).unwrap();
+    assert_eq!(body["path"], resolved.display().to_string());
+    let (_, body) = list(of("/")).await;
+    assert_eq!(body["parent"], serde_json::Value::Null);
+
+    for (path, wanted) in [
+        ("src/app".to_string(), 400),
+        (format!("{top}/no-such"), 404),
+        (format!("{top}/file.txt"), 404),
+    ] {
+        let (status, body) = list(of(&path)).await;
+        assert_eq!(status, wanted, "{path}: {body}");
+        assert!(body["error"].is_string(), "{path}: {body}");
+    }
+}
+
+// Verifies: API-host-folders-listed-by-name
+#[tokio::test(flavor = "multi_thread")]
+async fn the_folders_of_the_home_are_listed_where_no_path_is_given() {
+    let home = scratch().join("home");
+    std::fs::create_dir_all(home.join("src")).unwrap();
+    let served = Served::start(Fake::with(TWO)).await;
+    for path in ["/api/v1/host/folders", "/api/v1/host/folders?path="] {
+        let (status, body) = served.send("GET", path).await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["path"], home.display().to_string());
+        let folders = body["folders"].as_array().unwrap();
+        assert!(folders.contains(&"src".into()), "{body}");
+    }
+}
+
+// Verifies: API-host-folders-listed-by-name
+#[tokio::test(flavor = "multi_thread")]
+async fn the_host_folders_endpoint_answers_no_method_that_could_change_one() {
+    let served = Served::start(Fake::with(TWO)).await;
+    for method in ["POST", "PUT", "PATCH", "DELETE"] {
+        let (status, _) = served.send(method, "/api/v1/host/folders?path=/tmp").await;
+        assert_eq!(status, 405, "{method}");
+    }
+}
+
+// Verifies: API-engine-disk-space-shown-live
+#[tokio::test(flavor = "multi_thread")]
+async fn the_disks_of_the_engine_are_read_once_each_and_a_folder_that_is_not_there_has_no_numbers()
+{
+    let engine = scratch().join("engine");
+    let containerd = scratch().join("containerd");
+    for folder in [&engine, &containerd] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    let disks = async || {
+        let (status, body) = served.send("GET", "/api/v1/host/disks").await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, body)
+    };
+
+    // An engine whose folders this host does not have.
+    let elsewhere = scratch().join("elsewhere");
+    let unread = serde_json::json!({ "path": elsewhere });
+    *fake.data_folders.lock().unwrap() = vec![elsewhere.clone()];
+    assert_eq!(disks().await, (200, serde_json::json!([unread])));
+    // One that names no folder, such as one on another machine.
+    fake.data_folders.lock().unwrap().clear();
+    assert_eq!(disks().await, (200, serde_json::json!([])));
+
+    *fake.data_folders.lock().unwrap() = vec![elsewhere, engine.clone(), containerd];
+    let (status, body) = disks().await;
+    assert_eq!(status, 200, "{body}");
+    let entries = body.as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{body}");
+    assert_eq!(entries[0], unread);
+    assert_eq!(entries[1]["path"], engine.display().to_string());
+    let bytes = |name: &str| entries[1][name].as_u64().unwrap();
+    assert!(bytes("total") > 0 && bytes("used") > 0, "{body}");
+    assert!(
+        bytes("used") + bytes("available") <= bytes("total"),
+        "{body}"
+    );
+
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, body) = disks().await;
+    assert_eq!(status, 502, "{body}");
+    assert!(body["error"].is_string(), "{body}");
+}
+
+// Verifies: API-engine-cpus-shown
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    let engine = async || {
+        let (status, body) = served.send("GET", "/api/v1/engine").await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, body)
+    };
+    fake.cpus.store(24, SeqCst);
+    assert_eq!(engine().await, (200, serde_json::json!({ "cpus": 24 })));
+    fake.cpus.store(0, SeqCst);
+    assert_eq!(engine().await, (200, serde_json::json!({ "cpus": null })));
+    fake.down.store(true, SeqCst);
+    let (status, body) = engine().await;
+    assert_eq!(status, 502, "{body}");
+    assert!(body["error"].is_string(), "{body}");
 }

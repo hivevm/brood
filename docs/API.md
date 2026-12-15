@@ -224,6 +224,27 @@ where the kernel does not offer it: under cgroup v1, with an older kernel, or wh
 shares the host's cgroup namespace. It refuses as the
 terminal does: `404`, `409`, or `502`.
 
+### `GET /api/v1/workspaces/{name}/storage`
+
+What the container of the Workspace holds on the disk, measured when it is asked for
+([API-container-storage-measured-on-demand](adr/API-container-storage-measured-on-demand.md)). The
+Workspace may be stopped. The engine reads every file the container wrote, so the answer of a
+large one may take a minute or more:
+
+```json
+{ "writable": 15784004812, "total": 17394617549 }
+```
+
+`writable` counts the bytes the container wrote, and `total` those together with its image, which
+other containers may share. Neither counts volumes, bind mounts, or the logs the engine keeps. A
+number the engine does not report is `null`. A name no Workspace has is answered with `404`, and
+an engine that failed or took too long with `502`. Nothing else in the API measures a storage.
+
+### `GET /api/v1/containers/{id}/storage`
+
+The same of a container Brood did not start, by its id or its name. A Workspace, a helper, or a
+container that is not there is answered with `404`.
+
 ### `GET /api/v1/usage/brood`
 
 What Brood's own processes on the host use: this `brood serve`, and the brood daemon where one
@@ -257,6 +278,66 @@ Server to client, text messages:
 ```
 
 The client sends nothing; the server ignores what it sends. Closing the socket ends the stream.
+
+### `GET /api/v1/engine`
+
+What the engine offers its containers ([API-engine-cpus-shown](adr/API-engine-cpus-shown.md)):
+
+```json
+{ "cpus": 24 }
+```
+
+`cpus` counts logical CPUs, as the engine does, and not cores. A `cpuPercent` of 100 is one of them.
+It is `null` where the engine reports none. An engine that fails is answered with `502`.
+
+### `GET /api/v1/host/disks`
+
+The file systems that hold the engine's data, with their size, what is used, and what is available
+to a user without privileges, in bytes
+([API-engine-disk-space-shown-live](adr/API-engine-disk-space-shown-live.md)):
+
+```json
+[
+  {
+    "path": "/data/docker",
+    "total": 741335711744,
+    "used": 623529115648,
+    "available": 80073588736
+  }
+]
+```
+
+`path` is the folder of the engine that lies there. An engine that keeps its images in containerd's
+store adds `/var/lib/containerd`, where that lies on another file system. The numbers are of the
+whole file system, with whatever else lies on it.
+
+Where `brood serve` runs in a container of the engine, it does not have the folder. It then reads
+its own `/`, if that is an overlay that writes into the folder. A folder that cannot be read has
+its `path` alone, such as that of an engine in a virtual machine, or one that does not answer within
+2 seconds. The list is empty for an engine that is not reached through a local socket. An engine
+that fails is answered with `502`.
+
+### `GET /api/v1/host/folders?path=<path>`
+
+The folders inside one folder of the host, by their names alone, for a UI to offer them for a
+start ([API-host-folders-listed-by-name](adr/API-host-folders-listed-by-name.md)). Without `path`
+it lists the home of the user that runs `brood serve`:
+
+```json
+{ "path": "/home/me/src", "parent": "/home/me", "folders": [".cache", "app", "brood"] }
+```
+
+The names are sorted without regard to case. Hidden folders and links to folders are among them;
+files are not. `parent` is null for `/`. A path with `..` is resolved, and `path` names the result.
+The endpoint reads what the user of `brood serve` may read, and changes nothing.
+
+| Status | Why |
+|--------|-----|
+| `400` | The path is relative. |
+| `403` | The user of `brood serve` may not read the folder. |
+| `404` | Nothing is at the path, or no folder. |
+| `500` | The folder could not be read for another reason. |
+| `504` | The folder did not answer within 10 seconds, such as one on a network mount. |
 
 ### `GET /api/v1/start`
 
@@ -438,7 +519,8 @@ Server to client, text messages:
 ```
 
 `created` counts seconds since the Unix epoch. A port that is exposed and not published has
-`hostIp` and `hostPort` null. `usage` is null for a stopped container and until its first count;
+`hostIp` and `hostPort` null. The list is sorted by name, without regard to case, and the ports by
+`containerPort`. `usage` is null for a stopped container and until its first count;
 a count that failed is `{"error":"…"}`. The client sends nothing; the server ignores what it
 sends. Closing the socket ends the stream.
 
@@ -482,7 +564,8 @@ Server to client, text messages:
 
 `brood` is true for the volumes Brood creates, `dc-projects` and `brood-features`. `size` counts
 bytes; it is null until the first reading, and where the engine gives none. `created` is the time
-as the engine writes it. A container's `brood` is true for a Workspace and a helper. The client
+as the engine writes it. The list and the containers of each entry are sorted by name, without
+regard to case. A container's `brood` is true for a Workspace and a helper. The client
 sends nothing; the server ignores what it sends. Closing the socket ends the stream.
 
 ### `GET /api/v1/networks`
@@ -506,16 +589,20 @@ Server to client, text messages:
 { "error": "the container engine failed: …" }
 ```
 
-A subnet without a gateway has `gateway` null. The containers are named as in
-`GET /api/v1/volumes`. The client sends nothing. Closing the socket ends the stream.
+A subnet without a gateway has `gateway` null. The list is sorted, and the
+containers are named, as in `GET /api/v1/volumes`. The client sends nothing. Closing the socket
+ends the stream.
 
 ## The web UI
 
 `GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored scripts under
 `/vendor/`. It is plain HTML and JavaScript without a build step. It lists the Workspaces, starts
-new ones, and opens a terminal, Claude Code, the files, and the Sessions of the one selected. It
-lists the other containers of the engine apart from them, those of a Compose project under its
-name, and shows the details and the logs of the one selected. Below them it lists the volumes
-and the networks of the engine, grouped the same way, and shows the facts and the users of the
-one selected. It uses the endpoints and streams
-above, and nothing else.
+new ones from a folder it lets the user choose or from a Git URL, and opens a terminal, Claude Code,
+the files, and the Sessions of the one selected. Of a stopped one it shows the details alone. It
+lists the other containers of the engine apart from them, those of a Compose project under its name,
+and shows the details and the logs of the one selected. Below them it lists the volumes and the
+networks of the engine, grouped the same way, and shows the facts and the users of the one selected.
+It measures the storage of the Workspace or the container whose details are open, again after a
+rest, and at once on a click. At the foot of the list it shows the used and the free space of the
+engine's disks, and how many CPUs the engine offers. It uses the endpoints and streams above, and
+nothing else.
