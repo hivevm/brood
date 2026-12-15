@@ -102,9 +102,14 @@ impl Drop for Done {
 /// The space of the file system that holds `folder`. Where `brood serve` runs in a container that
 /// does not have the folder, the container's root answers for it, if it lies in the folder (§3).
 fn space_of(folder: &Path) -> Result<Space, Error> {
+    space_by(folder, Path::new("/proc/self/mountinfo"))
+}
+
+/// `space_of`, with the file that names the mounts.
+fn space_by(folder: &Path, mountinfo: &Path) -> Result<Space, Error> {
     match file_system(folder) {
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            let mounts = std::fs::read("/proc/self/mountinfo")?;
+            let mounts = std::fs::read(mountinfo)?;
             match root_upperdir(&mounts) {
                 Some(upper) if upper.starts_with(folder) => file_system(Path::new("/")),
                 _ => Err(e),
@@ -200,6 +205,23 @@ mod tests {
         assert!(!lies_in(plain, "/data/docker"));
         assert!(!lies_in(&format!("{own}{plain}"), "/data/docker"));
         assert!(!lies_in("", "/data/docker"));
+    }
+
+    // Verifies: API-engine-disk-space-shown-live
+    #[test]
+    fn the_root_answers_for_a_folder_that_is_not_there_only_where_it_lies_in_it() {
+        let scratch = std::env::temp_dir().join(format!("brood-disks-{}", std::process::id()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let mountinfo = scratch.join("mountinfo");
+        let overlay = "1 0 0:1 / / rw - overlay overlay rw,upperdir=/not-there/docker/x/diff\n";
+        std::fs::write(&mountinfo, overlay).unwrap();
+
+        let root = file_system(Path::new("/")).unwrap();
+        let own = space_by(Path::new("/not-there/docker"), &mountinfo).unwrap();
+        assert_eq!((own.device, own.total), (root.device, root.total));
+        let other = space_by(Path::new("/not-there/podman"), &mountinfo);
+        assert_eq!(other.err().map(|e| e.kind()), Some(ErrorKind::NotFound));
+        std::fs::remove_dir_all(&scratch).unwrap();
     }
 
     // Verifies: API-engine-disk-space-shown-live

@@ -36,10 +36,16 @@ pub struct DockerBackend {
 impl DockerBackend {
     /// Connects to the engine `DOCKER_HOST` names, or to the platform's default socket.
     pub fn connect() -> Result<Self, CoreError> {
-        let local = std::env::var("DOCKER_HOST").map_or(true, |host| host.starts_with("unix://"));
+        let host = std::env::var("DOCKER_HOST").ok();
         Docker::connect_with_defaults()
-            .map(|docker| Self { docker, local })
+            .map(|docker| Self::reached_at(docker, host.as_deref()))
             .map_err(engine)
+    }
+
+    /// The Backend of `docker`, which `host` names as `DOCKER_HOST` does, or none by default.
+    fn reached_at(docker: Docker, host: Option<&str>) -> Self {
+        let local = host.is_none_or(|host| host.starts_with("unix://"));
+        Self { docker, local }
     }
 }
 
@@ -1187,6 +1193,22 @@ mod tests {
                 },
             ]
         );
+    }
+
+    // Verifies: API-engine-disk-space-shown-live
+    #[tokio::test]
+    async fn an_engine_not_reached_through_a_unix_socket_names_no_data_folder() {
+        // Nothing listens there, so an engine that is asked fails.
+        let nowhere = "tcp://127.0.0.1:1";
+        let folders = async |host| {
+            let docker =
+                bollard::Docker::connect_with_http(nowhere, 5, bollard::API_DEFAULT_VERSION);
+            let backend = super::DockerBackend::reached_at(docker.unwrap(), host);
+            crate::Backend::data_folders(&backend).await
+        };
+        assert!(folders(Some(nowhere)).await.unwrap().is_empty());
+        assert!(folders(Some("unix:///run/docker.sock")).await.is_err());
+        assert!(folders(None).await.is_err());
     }
 
     // Verifies: API-engine-disk-space-shown-live
