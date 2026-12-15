@@ -50,6 +50,8 @@ struct Fake {
     /// The containers whose storage was measured, in order, and whether the engine fails it.
     measured: Arc<Mutex<Vec<String>>>,
     measure_fails: Arc<std::sync::atomic::AtomicBool>,
+    /// The folders that hold the engine's data.
+    data_folders: Arc<Mutex<Vec<std::path::PathBuf>>>,
 }
 
 impl Fake {
@@ -224,6 +226,12 @@ impl Backend for Fake {
             pids: Some(9),
             ..Default::default()
         })
+    }
+    async fn data_folders(&self) -> Result<Vec<std::path::PathBuf>, CoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("connection refused".into()));
+        }
+        Ok(self.data_folders.lock().unwrap().clone())
     }
     async fn storage(&self, container: &str) -> Result<Option<brood_core::Storage>, CoreError> {
         self.measured.lock().unwrap().push(container.into());
@@ -2876,4 +2884,50 @@ async fn the_host_folders_endpoint_answers_no_method_that_could_change_one() {
         let (status, _) = served.send(method, "/api/v1/host/folders?path=/tmp").await;
         assert_eq!(status, 405, "{method}");
     }
+}
+
+// Verifies: API-engine-disk-space-shown-live
+#[tokio::test(flavor = "multi_thread")]
+async fn the_disks_of_the_engine_are_read_once_each_and_a_folder_that_is_not_there_has_no_numbers()
+{
+    let engine = scratch().join("engine");
+    let containerd = scratch().join("containerd");
+    for folder in [&engine, &containerd] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    let disks = async || {
+        let (status, body) = served.send("GET", "/api/v1/host/disks").await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, body)
+    };
+
+    // An engine whose folders this host does not have.
+    let elsewhere = scratch().join("elsewhere");
+    let unread = serde_json::json!({ "path": elsewhere });
+    *fake.data_folders.lock().unwrap() = vec![elsewhere.clone()];
+    assert_eq!(disks().await, (200, serde_json::json!([unread])));
+    // One that names no folder, such as one on another machine.
+    fake.data_folders.lock().unwrap().clear();
+    assert_eq!(disks().await, (200, serde_json::json!([])));
+
+    *fake.data_folders.lock().unwrap() = vec![elsewhere, engine.clone(), containerd];
+    let (status, body) = disks().await;
+    assert_eq!(status, 200, "{body}");
+    let entries = body.as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{body}");
+    assert_eq!(entries[0], unread);
+    assert_eq!(entries[1]["path"], engine.display().to_string());
+    let bytes = |name: &str| entries[1][name].as_u64().unwrap();
+    assert!(bytes("total") > 0 && bytes("used") > 0, "{body}");
+    assert!(
+        bytes("used") + bytes("available") <= bytes("total"),
+        "{body}"
+    );
+
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, body) = disks().await;
+    assert_eq!(status, 502, "{body}");
+    assert!(body["error"].is_string(), "{body}");
 }

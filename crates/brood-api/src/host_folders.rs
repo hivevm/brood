@@ -77,7 +77,7 @@ fn status_of(kind: ErrorKind) -> StatusCode {
 /// What `read` returns, or none where it takes longer than `patience`. It runs in a thread of its
 /// own: the runtime waits at its end for a thread of its pool, so a mount that hangs would keep
 /// `brood serve` from stopping.
-async fn within<T: Send + 'static>(
+pub(crate) async fn within<T: Send + 'static>(
     patience: Duration,
     read: impl FnOnce() -> Result<T, Error> + Send + 'static,
 ) -> Option<Result<T, Error>> {

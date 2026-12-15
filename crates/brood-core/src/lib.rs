@@ -107,6 +107,13 @@ pub trait Backend: Send + Sync {
     /// (API-run-args-and-host-requirements §9).
     fn capacity(&self) -> impl Future<Output = Result<Capacity, CoreError>> + Send;
 
+    /// The folders on this host that hold the engine's images, containers, and volumes, as the
+    /// engine names them; none where the engine may run on another machine. One may be missing here
+    /// all the same (API-engine-disk-space-shown-live §1).
+    fn data_folders(
+        &self,
+    ) -> impl Future<Output = Result<Vec<std::path::PathBuf>, CoreError>> + Send;
+
     /// What the running container uses now, as the engine counts it (API-workspace-usage §1).
     fn usage(&self, container: &str) -> impl Future<Output = Result<Usage, CoreError>> + Send;
 

@@ -199,6 +199,10 @@ impl Backend for FakeBackend {
         Ok(self.capacity)
     }
 
+    async fn data_folders(&self) -> Result<Vec<std::path::PathBuf>, CoreError> {
+        Ok(Vec::new())
+    }
+
     async fn usage(&self, container: &str) -> Result<crate::Usage, CoreError> {
         self.calls
             .lock()

@@ -279,6 +279,33 @@ Server to client, text messages:
 
 The client sends nothing; the server ignores what it sends. Closing the socket ends the stream.
 
+### `GET /api/v1/host/disks`
+
+The file systems that hold the engine's data, with their size, what is used, and what is available
+to a user without privileges, in bytes
+([API-engine-disk-space-shown-live](adr/API-engine-disk-space-shown-live.md)):
+
+```json
+[
+  {
+    "path": "/data/docker",
+    "total": 741335711744,
+    "used": 623529115648,
+    "available": 80073588736
+  }
+]
+```
+
+`path` is the folder of the engine that lies there. An engine that keeps its images in containerd's
+store adds `/var/lib/containerd`, where that lies on another file system. The numbers are of the
+whole file system, with whatever else lies on it.
+
+Where `brood serve` runs in a container of the engine, it does not have the folder. It then reads
+its own `/`, if that is an overlay that writes into the folder. A folder that cannot be read has
+its `path` alone, such as that of an engine in a virtual machine, or one that does not answer within
+2 seconds. The list is empty for an engine that is not reached through a local socket. An engine
+that fails is answered with `502`.
+
 ### `GET /api/v1/host/folders?path=<path>`
 
 The folders inside one folder of the host, by their names alone, for a UI to offer them for a
@@ -565,5 +592,6 @@ lists the other containers of the engine apart from them, those of a Compose pro
 name, and shows the details and the logs of the one selected. Below them it lists the volumes
 and the networks of the engine, grouped the same way, and shows the facts and the users of the
 one selected. It measures the storage of the Workspace or the container whose details are open,
-again after a rest, and at once on a click. It uses the endpoints and streams above, and nothing
+again after a rest, and at once on a click. At the foot of the list it shows the free space of the
+engine's disks. It uses the endpoints and streams above, and nothing
 else.

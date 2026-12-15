@@ -1082,18 +1082,20 @@ function showOrStale(node, text) {
   if (text != null) node.textContent = text;
 }
 
+// What `url` answers, or null where it fails.
+async function answer(url) {
+  try {
+    const response = await fetch(url);
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 // One round: the list's counts, the selected Workspace's in full, and Brood's own processes.
 // The next round starts 5 seconds after this one ends.
 async function pollUsage() {
   if (document.visibilityState === "visible") {
-    const answer = async (url) => {
-      try {
-        const response = await fetch(url);
-        return response.ok ? await response.json() : null;
-      } catch {
-        return null;
-      }
-    };
     const all = await answer("/api/v1/usage");
     if (all) {
       usage = Object.fromEntries(all.map((u) => [u.name, u]));
@@ -1117,6 +1119,38 @@ async function pollUsage() {
     showOrStale($("brood-usage"), own && `${line("serve", own.serve)} · ${line("daemon", own.daemon)}`);
   }
   setTimeout(pollUsage, 5000);
+}
+
+// The used and the free space of the disks that hold the engine's data, read again 5 seconds after
+// each answer while the page is seen (API-engine-disk-space-shown-live). Where there are no
+// numbers, it says why.
+async function pollDisks() {
+  if (document.visibilityState === "visible") {
+    const disks = await answer("/api/v1/host/disks");
+    $("disks").classList.toggle("stale", !disks);
+    if (disks) showDisks(disks);
+  }
+  setTimeout(pollDisks, 5000);
+}
+
+function showDisks(disks) {
+  const reason = (text) => element("p", { className: "usage", textContent: text });
+  if (!disks.length) {
+    $("disks").replaceChildren(reason("Disk space unknown: the engine is not reached through a local socket."));
+    return;
+  }
+  $("disks").replaceChildren(...disks.map((d) => {
+    if (d.total == null) return reason(`Disk space unknown: brood serve cannot read ${d.path}, where the engine keeps its data.`);
+    const low = d.available < d.total / 10;
+    const fill = element("div", { className: "bar-fill" });
+    fill.style.width = `${d.total ? (100 * d.used / d.total).toFixed(1) : 0}%`;
+    return element("div", { className: low ? "meter low" : "meter", title: `The partition that holds the engine's data in ${d.path}, with all else that lies on it` },
+      element("div", { className: "meter-head" },
+        element("span", { textContent: low ? "Engine partition, low on space" : "Engine partition" }),
+        element("span", { textContent: `${amount(d.used)} used` })),
+      element("div", { className: "bar-track" }, fill),
+      element("p", { className: "usage", textContent: `${amount(d.available)} free of ${amount(d.total)}` }));
+  }));
 }
 
 function size(bytes) {
@@ -1636,3 +1670,4 @@ watchContainers();
 watchObjects("volumes");
 watchObjects("networks");
 pollUsage();
+pollDisks();

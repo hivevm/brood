@@ -12,6 +12,7 @@ pub mod telemetry;
 pub mod usage;
 
 mod containers;
+mod disks;
 mod host_folders;
 mod lifecycle;
 mod storage;
@@ -154,6 +155,8 @@ struct Shared<B> {
     /// The forwards the daemon holds, as `serve` last read them, by Workspace
     /// (API-daemon-holds-ports-both-ways §11).
     forwards: std::sync::Mutex<Forwards>,
+    /// The folders whose file system is being read (API-engine-disk-space-shown-live §4).
+    disk_reads: disks::Reads,
 }
 
 /// A new token of 128 random bits, as 32 hexadecimal digits (§5).
@@ -578,6 +581,7 @@ fn router_with<B: Backend + 'static>(
         hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
         cookie: format!("{COOKIE}{port}"),
         forwards: Default::default(),
+        disk_reads: Default::default(),
     });
     let mut app = Router::new()
         .route("/api/v1/workspaces", get(list::<B>))
@@ -591,6 +595,7 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
+        .route("/api/v1/host/disks", get(disks::list::<B>))
         .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))

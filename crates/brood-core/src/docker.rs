@@ -1,6 +1,8 @@
 //! The Backend of the Docker Engine API through bollard, which serves Podman's and Kiri's
 //! compatible APIs too (ARC-backends-open-to-new-operations §3).
 
+use std::path::PathBuf;
+
 use bollard::Docker;
 use bollard::container::LogOutput;
 use bollard::exec::{StartExecOptions, StartExecResults};
@@ -27,13 +29,16 @@ use crate::{
 /// The Docker Backend, connected to the socket `DOCKER_HOST` or the platform's default names.
 pub struct DockerBackend {
     docker: Docker,
+    /// The engine is reached through a Unix socket, so its folders may be this host's.
+    local: bool,
 }
 
 impl DockerBackend {
     /// Connects to the engine `DOCKER_HOST` names, or to the platform's default socket.
     pub fn connect() -> Result<Self, CoreError> {
+        let local = std::env::var("DOCKER_HOST").map_or(true, |host| host.starts_with("unix://"));
         Docker::connect_with_defaults()
-            .map(|docker| Self { docker })
+            .map(|docker| Self { docker, local })
             .map_err(engine)
     }
 }
@@ -355,6 +360,14 @@ impl Backend for DockerBackend {
             cpus: info.ncpu.unwrap_or_default().max(0) as u64,
             memory: info.mem_total.unwrap_or_default().max(0) as u64,
         })
+    }
+
+    async fn data_folders(&self) -> Result<Vec<PathBuf>, CoreError> {
+        if !self.local {
+            return Ok(Vec::new());
+        }
+        let info = self.docker.info().await.map_err(engine)?;
+        Ok(data_folders_of(&info))
     }
 
     async fn usage(&self, container: &str) -> Result<crate::Usage, CoreError> {
@@ -853,6 +866,25 @@ fn engine_mount(mount: &Mount) -> EngineMount {
     }
 }
 
+/// Where containerd keeps its data unless its own configuration says otherwise. The engine does
+/// not report it.
+const CONTAINERD_ROOT: &str = "/var/lib/containerd";
+
+/// The folders that hold the engine's data: the one its info reports and, where the images and
+/// containers lie in containerd's store, containerd's (API-engine-disk-space-shown-live §1).
+fn data_folders_of(info: &bollard::models::SystemInfo) -> Vec<PathBuf> {
+    let own = info.docker_root_dir.iter().filter(|dir| !dir.is_empty());
+    let containerd = info
+        .driver_status
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|value| value.starts_with("io.containerd.snapshotter."));
+    own.map(PathBuf::from)
+        .chain(containerd.then(|| PathBuf::from(CONTAINERD_ROOT)))
+        .collect()
+}
+
 /// The storage in the engine's answer to an inspect with `size`.
 fn storage_of(inspect: &bollard::models::ContainerInspectResponse) -> Storage {
     let bytes = |n: Option<i64>| n.and_then(|n| u64::try_from(n).ok());
@@ -1097,12 +1129,13 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        Mount, MountKind, Storage, Subnet, engine_mount, entry_of, forward_ports, is_link,
-        metadata, network_of, passing_state, ports_attributes, pull_reference, remote_settings,
-        selinux_of, sizes_of, storage_of, transient, volume_of, with_retries,
+        Mount, MountKind, Storage, Subnet, data_folders_of, engine_mount, entry_of, forward_ports,
+        is_link, metadata, network_of, passing_state, ports_attributes, pull_reference,
+        remote_settings, selinux_of, sizes_of, storage_of, transient, volume_of, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
@@ -1146,6 +1179,30 @@ mod tests {
                 },
             ]
         );
+    }
+
+    // Verifies: API-engine-disk-space-shown-live
+    #[test]
+    fn the_engines_data_folders_are_its_own_and_containerds_where_it_keeps_the_images() {
+        let read = |answer: &str| data_folders_of(&serde_json::from_str(answer).unwrap());
+        assert_eq!(
+            read(
+                r#"{"DockerRootDir": "/data/docker",
+                    "DriverStatus": [["Backing Filesystem", "extfs"]]}"#
+            ),
+            [PathBuf::from("/data/docker")]
+        );
+        assert_eq!(
+            read(
+                r#"{"DockerRootDir": "/var/lib/docker",
+                    "DriverStatus": [["driver-type", "io.containerd.snapshotter.v1"]]}"#
+            ),
+            [
+                PathBuf::from("/var/lib/docker"),
+                PathBuf::from("/var/lib/containerd")
+            ]
+        );
+        assert!(read(r#"{"DockerRootDir": ""}"#).is_empty());
     }
 
     // Verifies: API-container-storage-measured-on-demand

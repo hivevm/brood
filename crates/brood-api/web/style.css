@@ -127,6 +127,7 @@ pre {
   overflow-y: auto;
   /* An item focused by the keyboard scrolls below the head of its section, not under it. */
   scroll-padding-top: 2.5rem;
+  scroll-padding-bottom: 7rem;
 }
 
 #sidebar header {
@@ -252,12 +253,29 @@ h1 {
 
 #empty, #no-containers, .none { color: var(--muted); margin: 0; padding: 0.5rem 0.7rem; font-size: 0.85rem; overflow-wrap: anywhere; }
 
+/* It stays in sight below lists that are longer than the window. */
 #sidebar footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
   margin-top: auto;
   padding: 0.75rem 1rem;
+  background: var(--sidebar);
+  border-top: 1px solid var(--line);
 }
 
 #brood-usage { margin: 0; }
+
+#disks .meter { margin-bottom: 0.6rem; }
+#disks p { margin: 0.3rem 0 0; overflow-wrap: anywhere; }
+#disks > p { margin: 0 0 0.6rem; }
+#disks .meter-head { font-size: 0.75rem; gap: 0.5rem; }
+#disks .meter-head span:last-child { font-size: inherit; }
+#disks .bar-track { background: var(--selected); }
+#disks .bar-fill { background: var(--muted); }
+#disks .low .meter-head, #disks .low .meter-head span:last-child, #disks .low .usage { color: var(--danger); }
+#disks .low .bar-fill { background: var(--danger); }
+#disks.stale { opacity: 0.5; }
 
 .usage { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .usage.stale, .stale .usage, #usage.stale, .engine.stale { opacity: 0.5; }
