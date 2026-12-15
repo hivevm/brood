@@ -11,16 +11,16 @@ use bollard::models::{MountTmpfsOptions, MountVolumeOptions, VolumeCreateRequest
 use bollard::query_parameters::{
     BuildImageOptionsBuilder, BuilderVersion, CommitContainerOptionsBuilder,
     ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder, DataUsageOptionsBuilder,
-    DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder, ListNetworksOptions,
-    ListVolumesOptions, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
-    UploadToContainerOptionsBuilder,
+    DownloadFromContainerOptionsBuilder, InspectContainerOptionsBuilder,
+    ListContainersOptionsBuilder, ListNetworksOptions, ListVolumesOptions, LogsOptionsBuilder,
+    RemoveContainerOptionsBuilder, UploadToContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
     Archive, Backend, BuildRequest, ContainerEntry, ContainerInfo, ContainerSpec, ContainerSummary,
-    CoreError, ImageInfo, Mount, MountKind, NetworkEntry, PublishedPort, Subnet, Tunnel,
+    CoreError, ImageInfo, Mount, MountKind, NetworkEntry, PublishedPort, Storage, Subnet, Tunnel,
     VolumeEntry,
 };
 
@@ -370,6 +370,22 @@ impl Backend for DockerBackend {
             None => Err(CoreError::Engine(format!(
                 "the engine reported no statistics of {container}"
             ))),
+        }
+    }
+
+    async fn storage(&self, container: &str) -> Result<Option<Storage>, CoreError> {
+        let options = InspectContainerOptionsBuilder::new().size(true).build();
+        let answer = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker
+                .inspect_container(container, Some(options.clone()))
+        })
+        .await;
+        match answer {
+            Ok(inspect) => Ok(Some(storage_of(&inspect))),
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(None),
+            Err(e) => Err(engine(e)),
         }
     }
 
@@ -837,6 +853,15 @@ fn engine_mount(mount: &Mount) -> EngineMount {
     }
 }
 
+/// The storage in the engine's answer to an inspect with `size`.
+fn storage_of(inspect: &bollard::models::ContainerInspectResponse) -> Storage {
+    let bytes = |n: Option<i64>| n.and_then(|n| u64::try_from(n).ok());
+    Storage {
+        writable: bytes(inspect.size_rw),
+        total: bytes(inspect.size_root_fs),
+    }
+}
+
 /// What a container uses, from one report of the engine's statistics, read as `docker stats` reads
 /// it (API-workspace-usage §1).
 fn usage_of(report: &bollard::models::ContainerStatsResponse) -> crate::Usage {
@@ -1072,9 +1097,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        Mount, MountKind, Subnet, engine_mount, entry_of, forward_ports, is_link, metadata,
-        network_of, passing_state, ports_attributes, pull_reference, remote_settings, selinux_of,
-        sizes_of, transient, volume_of, with_retries,
+        Mount, MountKind, Storage, Subnet, engine_mount, entry_of, forward_ports, is_link,
+        metadata, network_of, passing_state, ports_attributes, pull_reference, remote_settings,
+        selinux_of, sizes_of, storage_of, transient, volume_of, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
@@ -1121,6 +1146,27 @@ mod tests {
                 },
             ]
         );
+    }
+
+    // Verifies: API-container-storage-measured-on-demand
+    #[test]
+    fn the_storage_reads_both_numbers_and_leaves_a_missing_one_empty() {
+        let read = |answer: &str| storage_of(&serde_json::from_str(answer).unwrap());
+        assert_eq!(
+            read(r#"{"Id": "c0ffee", "SizeRw": 4096, "SizeRootFs": 127127551}"#),
+            Storage {
+                writable: Some(4096),
+                total: Some(127_127_551),
+            }
+        );
+        assert_eq!(
+            read(r#"{"Id": "c0ffee", "SizeRootFs": 127127551}"#),
+            Storage {
+                writable: None,
+                total: Some(127_127_551),
+            }
+        );
+        assert_eq!(read(r#"{"Id": "c0ffee"}"#), Storage::default());
     }
 
     // Verifies: API-volumes-networks-watched-read-only G-32

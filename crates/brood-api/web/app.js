@@ -89,6 +89,7 @@ function renderDetails() {
   $("env-source").textContent = w.source;
   $("env-container").textContent = (w.container ?? "").slice(0, 12);
   $("env-container").title = w.container ?? "";
+  showStorage($("workspace-storage"), w.container, storageUrl("workspaces", w.name));
   // Each forward: one served over TCP is a link to its address on the host, opened in a new tab
   // (API-daemon-holds-ports-both-ways §16).
   const forwards = (w.forwards ?? []).map((f) => {
@@ -868,6 +869,109 @@ function amount(bytes) {
   return size(bytes);
 }
 
+// What each container holds on the disk, by its id, as last measured. The engine reads every file
+// the container wrote for it, so the page measures only the container whose details it shows, and
+// rests in between (API-container-storage-measured-on-demand).
+const storage = new Map();
+// Whether a measurement runs: the page runs one at a time.
+let measuring = false;
+// The container whose details are open, and since when.
+let lookedAt = { id: null, since: 0 };
+
+const storageUrl = (kind, name) => `/api/v1/${kind}/${encodeURIComponent(name)}/storage`;
+const mayWrite = (state) => state === "running" || state === "restarting";
+
+// Shows in `box` the storage of the container `id`, which `url` measures. The box is written only
+// when that changes, so that the focus stays.
+function showStorage(box, id, url) {
+  const s = storage.get(id);
+  box.hidden = false;
+  if (box.shownId === id && box.shown === s && box.measuring === measuring) return;
+  Object.assign(box, { shownId: id, shown: s, measuring });
+  // A repeated measurement shows only once it takes long, so that a quick one does not flicker.
+  const running = s?.running && !s.quiet;
+  const button = box.querySelector("button");
+  button.disabled = measuring;
+  button.textContent = running ? "Measuring…" : s?.at ? "Measure again" : "Measure";
+  button.onclick = () => measureStorage(id, url, false);
+  const rows = s?.at
+    ? [["Written by the container", amount(s.writable)], ["Together with its image", amount(s.total)],
+      ["Measured", s.at.toLocaleTimeString()]]
+    : [];
+  box.querySelector("dl").replaceChildren(
+    ...rows.flatMap(([name, value]) => [element("dt", { textContent: name }), element("dd", { textContent: value })]));
+  box.querySelector("p").textContent = s?.error
+    ?? (running ? "A large container may take a minute or more."
+      : s?.at ? "Without volumes, bind mounts, and logs. Other containers may share the image."
+        : "Not measured yet.");
+}
+
+// The id and the state of each container, of the Workspaces and of the others.
+const states = () => new Map([...containers.map((c) => [c.id, c.state]), ...workspaces.map((w) => [w.container, w.state])]);
+
+// Measures the container `id`, on a click or by itself.
+async function measureStorage(id, url, byItself) {
+  if (measuring) return;
+  measuring = true;
+  // A stopped container writes nothing, so its numbers hold until it runs again.
+  const settled = !mayWrite(states().get(id));
+  const last = storage.get(id);
+  const show = (s) => {
+    storage.set(id, s);
+    renderDetails();
+    if (shownContainer) renderContainer();
+  };
+  const began = performance.now();
+  // The next one by itself waits 20 times as long as this one took, and at least 5 seconds.
+  const next = () => performance.now() + Math.max(5000, 20 * (performance.now() - began));
+  show({ ...last, running: true, quiet: byItself && Boolean(last?.at), error: null });
+  const slow = setTimeout(() => show({ ...storage.get(id), quiet: false }), 1000);
+  let result;
+  try {
+    const response = await fetch(url);
+    const answer = await response.json();
+    if (!response.ok) throw new Error(answer.error);
+    result = { ...answer, at: new Date(), next: next(), settled };
+  } catch (e) {
+    // The numbers last measured stay, with their time. Only a click measures again.
+    result = { ...last, running: false, error: e.message };
+  }
+  clearTimeout(slow);
+  measuring = false;
+  show(result);
+}
+
+// The container whose details the user looks at, or null.
+function containerLookedAt() {
+  if (document.visibilityState !== "visible") return null;
+  if (!$("container").hidden) {
+    const c = containers.find((x) => x.id === shownContainer);
+    return c ? { id: c.id, url: storageUrl("containers", c.id) } : null;
+  }
+  if ($("details").hidden || !selected) return null;
+  const w = workspaces.find((x) => x.name === selected.name);
+  return w?.container ? { id: w.container, url: storageUrl("workspaces", w.name) } : null;
+}
+
+// Each second: measures the container looked at, where its details have been open for 2 seconds and
+// its last measurement has rested. A stopped one is measured once, until it has run again; one
+// whose measurement failed waits for a click.
+function measureByItself() {
+  for (const [id, state] of states()) {
+    const s = storage.get(id);
+    if (s?.settled && mayWrite(state)) s.settled = false;
+  }
+  const now = performance.now();
+  const at = containerLookedAt();
+  if (lookedAt.id !== (at?.id ?? null)) lookedAt = { id: at?.id ?? null, since: now };
+  if (!at || measuring || now - lookedAt.since < 2000) return;
+  const s = storage.get(at.id);
+  if (s?.error || s?.settled || now < (s?.next ?? 0)) return;
+  measureStorage(at.id, at.url, true);
+}
+
+setInterval(measureByItself, 1000);
+
 // Writes the counts into the list in place, so that the focus and a click in progress stay.
 function showUsage() {
   for (const button of list.querySelectorAll("button[data-name]")) {
@@ -1192,6 +1296,7 @@ function renderContainer() {
   if (!c) {
     $("container-state").textContent = "gone";
     $("container-state").className = "state";
+    $("container-storage").hidden = true;
     $("container-log-status").textContent = "The container is no longer there.";
     containerLogs?.close();
     return;
@@ -1213,6 +1318,7 @@ function renderContainer() {
   $("container-facts").replaceChildren(
     ...facts.flatMap(([name, value]) => [element("dt", { textContent: name }), element("dd", { textContent: value })]));
   showContainerUsage(c.state === "running" ? c.usage : null);
+  showStorage($("container-storage"), c.id, storageUrl("containers", c.id));
   if (!containerLogs && (logsAsked === 0 || (c.state === "running" && Date.now() - logsAsked > 5000))) {
     followLogs(c.id);
   }

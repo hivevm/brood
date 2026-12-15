@@ -224,6 +224,27 @@ where the kernel does not offer it: under cgroup v1, with an older kernel, or wh
 shares the host's cgroup namespace. It refuses as the
 terminal does: `404`, `409`, or `502`.
 
+### `GET /api/v1/workspaces/{name}/storage`
+
+What the container of the Workspace holds on the disk, measured when it is asked for
+([API-container-storage-measured-on-demand](adr/API-container-storage-measured-on-demand.md)). The
+Workspace may be stopped. The engine reads every file the container wrote, so the answer of a
+large one may take a minute or more:
+
+```json
+{ "writable": 15784004812, "total": 17394617549 }
+```
+
+`writable` counts the bytes the container wrote, and `total` those together with its image, which
+other containers may share. Neither counts volumes, bind mounts, or the logs the engine keeps. A
+number the engine does not report is `null`. A name no Workspace has is answered with `404`, and
+an engine that failed or took too long with `502`. Nothing else in the API measures a storage.
+
+### `GET /api/v1/containers/{id}/storage`
+
+The same of a container Brood did not start, by its id or its name. A Workspace, a helper, or a
+container that is not there is answered with `404`.
+
 ### `GET /api/v1/usage/brood`
 
 What Brood's own processes on the host use: this `brood serve`, and the brood daemon where one
@@ -520,5 +541,6 @@ new ones, and opens a terminal, Claude Code, the files, and the Sessions of the 
 lists the other containers of the engine apart from them, those of a Compose project under its
 name, and shows the details and the logs of the one selected. Below them it lists the volumes
 and the networks of the engine, grouped the same way, and shows the facts and the users of the
-one selected. It uses the endpoints and streams
-above, and nothing else.
+one selected. It measures the storage of the Workspace or the container whose details are open,
+again after a rest, and at once on a click. It uses the endpoints and streams above, and nothing
+else.

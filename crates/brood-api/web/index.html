@@ -70,15 +70,22 @@
       <div class="container-body">
         <div class="container-top">
           <dl id="container-facts"></dl>
-          <div id="container-usage">
-            <div class="meter">
-              <div class="meter-head"><span>CPU</span><span id="container-cpu-text"></span></div>
-              <div class="bar-track"><div id="container-cpu-bar" class="bar-fill cpu"></div></div>
+          <div>
+            <div id="container-usage">
+              <div class="meter">
+                <div class="meter-head"><span>CPU</span><span id="container-cpu-text"></span></div>
+                <div class="bar-track"><div id="container-cpu-bar" class="bar-fill cpu"></div></div>
+              </div>
+              <div class="meter">
+                <div class="meter-head"><span>Memory</span><span id="container-memory-text"></span></div>
+                <div class="bar-track"><div id="container-memory-bar" class="bar-fill memory"></div></div>
+              </div>
             </div>
-            <div class="meter">
-              <div class="meter-head"><span>Memory</span><span id="container-memory-text"></span></div>
-              <div class="bar-track"><div id="container-memory-bar" class="bar-fill memory"></div></div>
-            </div>
+            <section id="container-storage" class="storage">
+              <h2>Storage <button type="button" class="small">Measure</button></h2>
+              <dl></dl>
+              <p class="muted" aria-live="polite"></p>
+            </section>
           </div>
         </div>
         <h2 class="logs-head">Logs <span id="container-log-status" class="muted"></span></h2>
@@ -202,6 +209,11 @@
         <div class="bar-track"><div id="memory-bar" class="bar-fill"></div></div>
       </div>
       <dl id="usage-rows"></dl>
+    </section>
+    <section id="workspace-storage" class="storage">
+      <h2>Storage <button type="button" class="small">Measure</button></h2>
+      <dl></dl>
+      <p class="muted" aria-live="polite"></p>
     </section>
     <section>
       <h2>Forwards</h2>

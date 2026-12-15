@@ -9,7 +9,7 @@ use std::time::Duration;
 use bollard::Docker;
 use bollard::models::ContainerCreateBody;
 use bollard::query_parameters::{CreateContainerOptionsBuilder, RemoveContainerOptionsBuilder};
-use brood_core::DockerBackend;
+use brood_core::{Backend, DockerBackend};
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -119,6 +119,22 @@ async fn the_api_opens_a_terminal_of_a_real_workspace() {
         .expect("the shell ended within 30 s");
     assert!(seen.contains("[42] root"), "{seen:?}");
     assert_eq!(exit, r#"{"exit":{"code":0,"signal":0}}"#);
+
+    // The engine measures what the container holds (API-container-storage-measured-on-demand).
+    let backend = DockerBackend::connect().expect("engine");
+    let container = brood_core::workspace::find(&backend, &name)
+        .await
+        .unwrap()
+        .container;
+    let storage = backend.storage(&container).await.unwrap().expect("there");
+    let (writable, total) = (storage.writable.unwrap(), storage.total.unwrap());
+    assert!(
+        writable > 0,
+        "the Brood Server was placed in it: {storage:?}"
+    );
+    assert!(total > writable, "the image counts too: {storage:?}");
+    let missing = format!("{name}-missing");
+    assert_eq!(backend.storage(&missing).await.unwrap(), None);
 }
 
 /// Removes the Workspaces whose source lies under its folder, and the folder, when dropped.

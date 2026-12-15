@@ -547,6 +547,27 @@ button.send {
 #usage-rows dt::before { content: ""; width: 0.55rem; height: 0.55rem; border-radius: 2px; background: var(--line); }
 #usage-rows dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 
+/* What a container holds on the disk: measured on a click, in the details of a Workspace and of a
+   container Brood did not start. */
+.storage h2, #details .storage h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.storage h2 button { color: var(--text); font-weight: 400; }
+/* A quick measurement by itself does not flicker. */
+.storage h2 button:disabled { transition: opacity 0s 1s; }
+.storage dl { display: grid; grid-template-columns: 1fr auto; gap: 0.3rem 0.75rem; margin: 0 0 0.4rem; font-size: 0.85rem; }
+.storage dl:empty { display: none; }
+.storage dt { color: var(--muted); }
+.storage dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.storage p { margin: 0; font-size: 0.75rem; overflow-wrap: anywhere; }
+
 .compact li { font-size: 0.85rem; padding: 0.2rem 0; overflow-wrap: anywhere; }
 .compact .forward { color: inherit; }
 .compact a.forward { text-decoration: underline; text-underline-offset: 2px; }

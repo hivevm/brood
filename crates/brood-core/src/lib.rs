@@ -110,6 +110,14 @@ pub trait Backend: Send + Sync {
     /// What the running container uses now, as the engine counts it (API-workspace-usage §1).
     fn usage(&self, container: &str) -> impl Future<Output = Result<Usage, CoreError>> + Send;
 
+    /// What the container holds on the disk, running or not; `None` where the engine has no such
+    /// container. The engine reads every file the container wrote, which may take a minute:
+    /// only a client's request may call it (API-container-storage-measured-on-demand §1, §4).
+    fn storage(
+        &self,
+        container: &str,
+    ) -> impl Future<Output = Result<Option<Storage>, CoreError>> + Send;
+
     /// Whether the engine maps the host user to the same UID in a container by the user namespace
     /// `keep-id`: Podman, rootless (ARC-host-ids-gated-per-engine).
     fn keep_id(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
@@ -235,6 +243,17 @@ pub struct Usage {
     /// The bytes read from and written to block devices.
     pub block_read: Option<u64>,
     pub block_write: Option<u64>,
+}
+
+/// What a container holds on the disk, in bytes, without its volumes, its bind mounts, and the logs
+/// the engine keeps. A number the engine does not report is `None`
+/// (API-container-storage-measured-on-demand §1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Storage {
+    /// What its writable layer holds.
+    pub writable: Option<u64>,
+    /// That together with its image, whose layers other containers may share.
+    pub total: Option<u64>,
 }
 
 /// What Brood knows of a running container.

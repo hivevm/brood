@@ -207,6 +207,11 @@ impl Backend for FakeBackend {
         Ok(self.usage.clone())
     }
 
+    async fn storage(&self, container: &str) -> Result<Option<crate::Storage>, CoreError> {
+        self.call(format!("storage {container}"));
+        Ok(None)
+    }
+
     async fn keep_id(&self) -> Result<bool, CoreError> {
         Ok(self.keep_id)
     }

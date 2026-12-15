@@ -47,6 +47,9 @@ struct Fake {
     sizes: Arc<Mutex<HashMap<String, i64>>>,
     /// The networks of the engine.
     networks: Arc<Mutex<Vec<brood_core::NetworkEntry>>>,
+    /// The containers whose storage was measured, in order, and whether the engine fails it.
+    measured: Arc<Mutex<Vec<String>>>,
+    measure_fails: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Fake {
@@ -221,6 +224,16 @@ impl Backend for Fake {
             pids: Some(9),
             ..Default::default()
         })
+    }
+    async fn storage(&self, container: &str) -> Result<Option<brood_core::Storage>, CoreError> {
+        self.measured.lock().unwrap().push(container.into());
+        if self.measure_fails.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("the measurement timed out".into()));
+        }
+        Ok(Some(brood_core::Storage {
+            writable: Some(4096),
+            total: None,
+        }))
     }
     async fn keep_id(&self) -> Result<bool, CoreError> {
         Ok(false)
@@ -2695,4 +2708,94 @@ async fn the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_
         message = next_text(&mut networks) => panic!("sent again: {message}"),
         () = tokio::time::sleep(still) => {}
     }
+}
+
+// Verifies: API-container-storage-measured-on-demand
+#[tokio::test(flavor = "multi_thread")]
+async fn the_storage_of_one_container_is_measured_stopped_or_not() {
+    let fake = with_others();
+    let served = Served::start(fake.clone()).await;
+    for (path, container) in [
+        ("/api/v1/workspaces/alpha/storage", "id-alpha"),
+        ("/api/v1/workspaces/beta/storage", "id-beta"),
+        ("/api/v1/containers/id-db/storage", "id-db"),
+        ("/api/v1/containers/old/storage", "id-old"),
+    ] {
+        let (status, body) = served.send("GET", path).await;
+        assert_eq!(status, 200, "{path}");
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            answer,
+            serde_json::json!({ "writable": 4096, "total": null }),
+            "a number the engine does not report is null"
+        );
+        assert_eq!(
+            std::mem::take(&mut *fake.measured.lock().unwrap()),
+            [container],
+            "{path} measures its container alone"
+        );
+    }
+}
+
+// Verifies: API-container-storage-measured-on-demand
+#[tokio::test(flavor = "multi_thread")]
+async fn a_storage_is_missing_for_a_container_of_the_other_kind_and_a_bad_gateway_when_it_fails() {
+    let fake = with_others();
+    let served = Served::start(fake.clone()).await;
+    for path in [
+        "/api/v1/workspaces/gone/storage",
+        "/api/v1/workspaces/db/storage",
+        "/api/v1/containers/gone/storage",
+        "/api/v1/containers/id-alpha/storage",
+        "/api/v1/containers/brood-clone/storage",
+    ] {
+        let (status, _) = served.send("GET", path).await;
+        assert_eq!(status, 404, "{path}");
+    }
+    assert!(fake.measured.lock().unwrap().is_empty());
+    let paths = [
+        "/api/v1/workspaces/alpha/storage",
+        "/api/v1/containers/db/storage",
+    ];
+    for (flag, message) in [
+        (&fake.measure_fails, "the measurement timed out"),
+        (&fake.down, "the engine is down"),
+    ] {
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        for path in paths {
+            let (status, body) = served.send("GET", path).await;
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(status, 502, "{path}: {body}");
+            assert!(body.contains(message), "{path}: {body}");
+        }
+    }
+}
+
+// Verifies: API-container-storage-measured-on-demand
+#[tokio::test(flavor = "multi_thread")]
+async fn no_stream_and_no_usage_measures_a_storage() {
+    let fake = with_volumes_and_networks();
+    let served = Served::start(fake.clone()).await;
+    let mut sockets = Vec::new();
+    for path in [
+        "/api/v1/events",
+        "/api/v1/containers",
+        "/api/v1/volumes",
+        "/api/v1/networks",
+    ] {
+        let mut socket = served.socket(path).await.unwrap();
+        next_text(&mut socket).await;
+        sockets.push(socket);
+    }
+    for path in [
+        "/api/v1/workspaces",
+        "/api/v1/usage",
+        "/api/v1/workspaces/alpha/usage",
+    ] {
+        assert_eq!(served.send("GET", path).await.0, 200, "{path}");
+    }
+    // Each stream asks the engine again while its socket is open.
+    tokio::time::sleep(Duration::from_millis(2500)).await;
+    drop(sockets);
+    assert!(fake.measured.lock().unwrap().is_empty());
 }
