@@ -1,6 +1,6 @@
 # API-host-folders-listed-by-name: The API lists the names of the host's folders, so that a UI can offer them for a start
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-15
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, the folders endpoint of the API, and the start form of the web UI

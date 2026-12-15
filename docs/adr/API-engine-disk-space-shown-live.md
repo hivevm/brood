@@ -1,6 +1,6 @@
 # API-engine-disk-space-shown-live: The API and the web UI show the used and the free space of the disks that hold the engine's data
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-15
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, the disks endpoint of the API, and the web UI

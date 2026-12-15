@@ -1,6 +1,6 @@
 # API-engine-cpus-shown: The API and the web UI show how many CPUs the engine offers its containers
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-15
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, the engine endpoint of the API, and the web UI

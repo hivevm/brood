@@ -1,6 +1,6 @@
 # API-container-storage-measured-on-demand: The API measures the disk storage of one container on request, and the web UI repeats that while it shows the container
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-15
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, the storage endpoints of the API, and the web UI
