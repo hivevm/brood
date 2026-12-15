@@ -100,7 +100,7 @@ Tests of `crates/brood-api/tests/api.rs` cite this ADR with a `Verifies:` marker
   included, and no file.
 - A test without `path` gets the home that the server was given.
 - A test gets `400` for a relative path, and `404` for a missing one and for a file.
-- A test finds that the endpoint answers no method that could change a folder.
+- A test finds that the endpoint answers no method that changes a folder.
 
 **Not mechanically decidable:** clause 6, the `403`, and the `504`. The repository runs no test in a
 browser. A test that runs as root may read every folder, and none can make a mount hang. The review
