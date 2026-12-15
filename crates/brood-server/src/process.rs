@@ -467,6 +467,8 @@ mod tests {
     fn the_drain_waits_for_a_chunk_a_slow_client_has_not_taken() {
         let (pipes, piped) = sync::channel();
         pipes.send(Pipe::Sending).unwrap();
+        // Taken before the thread starts, so that its pause lies within the time measured.
+        let started = Instant::now();
         std::thread::spawn(move || {
             // The client takes the chunk only after several drains passed.
             std::thread::sleep(Duration::from_millis(200));
@@ -474,7 +476,6 @@ mod tests {
             pipes.send(Pipe::Closed).unwrap();
             pipes.send(Pipe::Closed).unwrap();
         });
-        let started = Instant::now();
         drain(&piped, 2, Duration::from_millis(20));
         assert!(started.elapsed() >= Duration::from_millis(200));
     }
