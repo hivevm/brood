@@ -37,6 +37,20 @@ pub trait Backend: Send + Sync {
         label: &str,
     ) -> impl Future<Output = Result<Vec<ContainerSummary>, CoreError>> + Send;
 
+    /// Every container of the engine, running or not, as `docker ps -a` shows it
+    /// (API-foreign-containers-watched-read-only §2).
+    fn containers(&self) -> impl Future<Output = Result<Vec<ContainerEntry>, CoreError>> + Send;
+
+    /// Every volume of the engine (API-volumes-networks-watched-read-only §1).
+    fn volumes(&self) -> impl Future<Output = Result<Vec<VolumeEntry>, CoreError>> + Send;
+
+    /// Every network of the engine (API-volumes-networks-watched-read-only §1).
+    fn networks(&self) -> impl Future<Output = Result<Vec<NetworkEntry>, CoreError>> + Send;
+
+    /// The size in bytes of each volume, by name, where the engine tells it
+    /// (API-volumes-networks-watched-read-only §1).
+    fn volume_sizes(&self) -> impl Future<Output = Result<HashMap<String, i64>, CoreError>> + Send;
+
     /// Pulls `image` unless the engine already holds it.
     fn pull(&self, image: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
@@ -119,6 +133,14 @@ pub trait Backend: Send + Sync {
         &self,
         container: &str,
         since: i64,
+    ) -> impl Future<Output = Result<LogStream, CoreError>> + Send;
+
+    /// The container's last `lines` lines of standard output and error, then each it writes, until
+    /// it stops (API-foreign-containers-watched-read-only §2).
+    fn tail_logs(
+        &self,
+        container: &str,
+        lines: usize,
     ) -> impl Future<Output = Result<LogStream, CoreError>> + Send;
 
     /// Removes the container, running or not.
@@ -267,6 +289,78 @@ pub struct ContainerSummary {
     pub labels: HashMap<String, String>,
     /// The state the engine reports: `running`, `exited`, and so on.
     pub state: String,
+}
+
+/// A container of the engine, whoever started it, as `docker ps -a` shows it
+/// (API-foreign-containers-watched-read-only §2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ContainerEntry {
+    pub id: String,
+    /// Its name, without the leading slash the engine writes.
+    pub name: String,
+    pub image: String,
+    /// The state the engine reports: `running`, `exited`, and so on.
+    pub state: String,
+    /// The engine's line for people, such as `Up 2 hours` or `Exited (0) 3 days ago`.
+    pub status: String,
+    pub ports: Vec<PublishedPort>,
+    /// When it was created, in seconds since the Unix epoch.
+    pub created: i64,
+    pub labels: HashMap<String, String>,
+    /// The names of the volumes it mounts (API-volumes-networks-watched-read-only §1).
+    pub volumes: Vec<String>,
+    /// The names of the networks it joins (API-volumes-networks-watched-read-only §1).
+    pub networks: Vec<String>,
+}
+
+/// A volume of the engine, as `docker volume ls` shows it
+/// (API-volumes-networks-watched-read-only §1).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VolumeEntry {
+    pub name: String,
+    /// The engine's plugin for it, such as `local`.
+    pub driver: String,
+    /// `local` or `global`.
+    pub scope: String,
+    pub mountpoint: String,
+    /// When it was created, as the engine writes it; empty where it does not.
+    pub created: String,
+    pub labels: HashMap<String, String>,
+}
+
+/// A network of the engine, as `docker network ls` shows it
+/// (API-volumes-networks-watched-read-only §1).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NetworkEntry {
+    pub id: String,
+    pub name: String,
+    /// Its kind, such as `bridge` or `host`.
+    pub driver: String,
+    pub scope: String,
+    pub subnets: Vec<Subnet>,
+    /// Whether it is cut off from outside the engine.
+    pub internal: bool,
+    /// When it was created, as the engine writes it; empty where it does not.
+    pub created: String,
+    pub labels: HashMap<String, String>,
+}
+
+/// A subnet of a network, and its gateway where it has one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Subnet {
+    pub subnet: String,
+    pub gateway: Option<String>,
+}
+
+/// A port of a container, and where the host publishes it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PublishedPort {
+    pub container_port: u16,
+    /// `tcp`, `udp`, or `sctp`.
+    pub protocol: String,
+    /// The host's address and port; `None` where the port is exposed and not published.
+    pub host_ip: Option<String>,
+    pub host_port: Option<u16>,
 }
 
 /// What an image is built with, beside its context.

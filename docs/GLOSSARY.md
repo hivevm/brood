@@ -26,6 +26,9 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Exec Tunnel** — the byte stream between `brood` on the host and the Brood Server in a
   Workspace, made of the standard input and output of one exec in the container. The gRPC
   connection runs over it.
+- **Foreign container** — a container of the engine that Brood did not start: it carries neither
+  the label `brood.workspace` nor `brood.helper`. The UI watches it and never changes it.
+  _Avoid:_ external container, other Workspace.
 - **Handshake** — the first call on a new Exec Tunnel. The client and the Brood Server exchange
   their protocol version in the `Hello` call, and the client goes on only when they match.
   _Avoid:_ negotiation.

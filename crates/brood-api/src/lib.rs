@@ -11,7 +11,9 @@ pub mod run;
 pub mod telemetry;
 pub mod usage;
 
+mod containers;
 mod lifecycle;
+mod volumes_networks;
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -596,7 +598,11 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/usage", get(usage_of_all::<B>))
         .route("/api/v1/usage/brood", get(usage_of_brood::<B>))
-        .route("/api/v1/workspaces/{name}/usage", get(usage_of_one::<B>));
+        .route("/api/v1/workspaces/{name}/usage", get(usage_of_one::<B>))
+        .route("/api/v1/containers", get(containers::stream::<B>))
+        .route("/api/v1/containers/{id}/logs", get(containers::logs::<B>))
+        .route("/api/v1/volumes", get(volumes_networks::volumes::<B>))
+        .route("/api/v1/networks", get(volumes_networks::networks::<B>));
     for (path, kind, body) in FILES {
         app = app.route(path, get(move || async move { file(kind, body) }));
     }

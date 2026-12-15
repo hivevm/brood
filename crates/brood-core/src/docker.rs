@@ -10,16 +10,18 @@ use bollard::models::{
 use bollard::models::{MountTmpfsOptions, MountVolumeOptions, VolumeCreateRequest};
 use bollard::query_parameters::{
     BuildImageOptionsBuilder, BuilderVersion, CommitContainerOptionsBuilder,
-    ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder,
-    DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder, UploadToContainerOptionsBuilder,
+    ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder, DataUsageOptionsBuilder,
+    DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder, ListNetworksOptions,
+    ListVolumesOptions, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+    UploadToContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
-    Archive, Backend, BuildRequest, ContainerInfo, ContainerSpec, ContainerSummary, CoreError,
-    ImageInfo, Mount, MountKind, Tunnel,
+    Archive, Backend, BuildRequest, ContainerEntry, ContainerInfo, ContainerSpec, ContainerSummary,
+    CoreError, ImageInfo, Mount, MountKind, NetworkEntry, PublishedPort, Subnet, Tunnel,
+    VolumeEntry,
 };
 
 /// The Docker Backend, connected to the socket `DOCKER_HOST` or the platform's default names.
@@ -60,6 +62,46 @@ impl Backend for DockerBackend {
                 state: c.state.map(|s| s.to_string()).unwrap_or_default(),
             })
             .collect())
+    }
+
+    async fn containers(&self) -> Result<Vec<ContainerEntry>, CoreError> {
+        let options = ListContainersOptionsBuilder::new().all(true).build();
+        let containers = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker.list_containers(Some(options.clone()))
+        })
+        .await
+        .map_err(engine)?;
+        Ok(containers.into_iter().map(entry_of).collect())
+    }
+
+    async fn volumes(&self) -> Result<Vec<VolumeEntry>, CoreError> {
+        let answer = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker.list_volumes(None::<ListVolumesOptions>)
+        })
+        .await
+        .map_err(engine)?;
+        Ok(answer
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .map(volume_of)
+            .collect())
+    }
+
+    async fn networks(&self) -> Result<Vec<NetworkEntry>, CoreError> {
+        let networks = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker.list_networks(None::<ListNetworksOptions>)
+        })
+        .await
+        .map_err(engine)?;
+        Ok(networks.into_iter().map(network_of).collect())
+    }
+
+    async fn volume_sizes(&self) -> Result<std::collections::HashMap<String, i64>, CoreError> {
+        // bollard cannot write the filter `type` into a query, so the engine counts every type.
+        let options = DataUsageOptionsBuilder::new().verbose(true).build();
+        let answer = self.docker.df(Some(options)).await.map_err(engine)?;
+        Ok(sizes_of(answer.volume_usage.and_then(|u| u.items)))
     }
 
     async fn pull(&self, image: &str) -> Result<(), CoreError> {
@@ -376,27 +418,27 @@ impl Backend for DockerBackend {
         container: &str,
         since: i64,
     ) -> Result<crate::LogStream, CoreError> {
-        use bollard::container::LogOutput;
         let options = LogsOptionsBuilder::new()
             .stdout(true)
             .stderr(true)
             .follow(true)
             .since(i32::try_from(since).unwrap_or(0))
             .build();
-        let frames = self.docker.logs(container, Some(options));
-        Ok(Box::pin(frames.filter_map(|frame| async move {
-            match frame {
-                Ok(LogOutput::StdErr { message }) => {
-                    Some(Ok(crate::LogPart::Stderr(message.to_vec())))
-                }
-                // A container with a terminal writes one stream, its console.
-                Ok(LogOutput::StdOut { message } | LogOutput::Console { message }) => {
-                    Some(Ok(crate::LogPart::Stdout(message.to_vec())))
-                }
-                Ok(LogOutput::StdIn { .. }) => None,
-                Err(e) => Some(Err(engine(e))),
-            }
-        })))
+        Ok(log_stream(self.docker.logs(container, Some(options))))
+    }
+
+    async fn tail_logs(
+        &self,
+        container: &str,
+        lines: usize,
+    ) -> Result<crate::LogStream, CoreError> {
+        let options = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .follow(true)
+            .tail(&lines.to_string())
+            .build();
+        Ok(log_stream(self.docker.logs(container, Some(options))))
     }
 
     async fn remove(&self, container: &str) -> Result<(), CoreError> {
@@ -617,6 +659,125 @@ impl Backend for DockerBackend {
             .map_err(engine)?;
         Ok(())
     }
+}
+
+/// The engine's frames of a container's logs as parts of its standard output and error.
+fn log_stream(
+    frames: impl futures_util::Stream<Item = Result<LogOutput, bollard::errors::Error>> + Send + 'static,
+) -> crate::LogStream {
+    Box::pin(frames.filter_map(|frame| async move {
+        match frame {
+            Ok(LogOutput::StdErr { message }) => Some(Ok(crate::LogPart::Stderr(message.to_vec()))),
+            // A container with a terminal writes one stream, its console.
+            Ok(LogOutput::StdOut { message } | LogOutput::Console { message }) => {
+                Some(Ok(crate::LogPart::Stdout(message.to_vec())))
+            }
+            Ok(LogOutput::StdIn { .. }) => None,
+            Err(e) => Some(Err(engine(e))),
+        }
+    }))
+}
+
+/// A container of the engine's list as `docker ps -a` shows it
+/// (API-foreign-containers-watched-read-only §2).
+fn entry_of(c: bollard::models::ContainerSummary) -> ContainerEntry {
+    let name = c
+        .names
+        .unwrap_or_default()
+        .into_iter()
+        .next()
+        .map(|n| n.trim_start_matches('/').to_string())
+        .unwrap_or_default();
+    ContainerEntry {
+        id: c.id.unwrap_or_default(),
+        name,
+        image: c.image.unwrap_or_default(),
+        state: c.state.map(|s| s.to_string()).unwrap_or_default(),
+        status: c.status.unwrap_or_default(),
+        ports: c
+            .ports
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| PublishedPort {
+                container_port: p.private_port,
+                protocol: p
+                    .typ
+                    .map(|t| t.to_string())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "tcp".into()),
+                host_ip: p.ip.filter(|ip| !ip.is_empty()),
+                host_port: p.public_port,
+            })
+            .collect(),
+        created: c.created.unwrap_or_default(),
+        labels: c.labels.unwrap_or_default(),
+        volumes: c
+            .mounts
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| m.typ.as_deref() == Some("volume"))
+            .filter_map(|m| m.name)
+            .collect(),
+        networks: c
+            .network_settings
+            .and_then(|n| n.networks)
+            .map(|n| {
+                let mut names: Vec<String> = n.into_keys().collect();
+                names.sort();
+                names
+            })
+            .unwrap_or_default(),
+    }
+}
+
+fn volume_of(v: bollard::models::Volume) -> VolumeEntry {
+    VolumeEntry {
+        name: v.name,
+        driver: v.driver,
+        scope: v.scope.map(|s| s.to_string()).unwrap_or_default(),
+        mountpoint: v.mountpoint,
+        created: v.created_at.unwrap_or_default(),
+        labels: v.labels,
+    }
+}
+
+fn network_of(n: bollard::models::Network) -> NetworkEntry {
+    NetworkEntry {
+        id: n.id.unwrap_or_default(),
+        name: n.name.unwrap_or_default(),
+        driver: n.driver.unwrap_or_default(),
+        scope: n.scope.unwrap_or_default(),
+        subnets: n
+            .ipam
+            .and_then(|i| i.config)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|c| {
+                Some(Subnet {
+                    subnet: c.subnet.filter(|s| !s.is_empty())?,
+                    gateway: c.gateway.filter(|g| !g.is_empty()),
+                })
+            })
+            .collect(),
+        internal: n.internal.unwrap_or_default(),
+        created: n.created.unwrap_or_default(),
+        labels: n.labels.unwrap_or_default(),
+    }
+}
+
+/// The size of each volume from the items of `/system/df`, which bollard leaves as JSON. An item
+/// without a size, such as one the engine has not measured, is left out.
+fn sizes_of(items: Option<Vec<serde_json::Value>>) -> std::collections::HashMap<String, i64> {
+    items
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| {
+            let name = item.get("Name")?.as_str()?;
+            let size = item.get("UsageData")?.get("Size")?.as_i64()?;
+            Some((name.to_string(), size))
+        })
+        .filter(|(_, size)| *size >= 0)
+        .collect()
 }
 
 /// The image and tag to pull for `image`. A reference without a tag or digest pulls `latest`, as
@@ -911,13 +1072,132 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        Mount, MountKind, engine_mount, forward_ports, is_link, metadata, passing_state,
-        ports_attributes, pull_reference, remote_settings, selinux_of, transient, with_retries,
+        Mount, MountKind, Subnet, engine_mount, entry_of, forward_ports, is_link, metadata,
+        network_of, passing_state, ports_attributes, pull_reference, remote_settings, selinux_of,
+        sizes_of, transient, volume_of, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
+
+    // Verifies: API-foreign-containers-watched-read-only G-31
+    #[test]
+    fn a_container_of_the_engines_list_reads_as_docker_ps_shows_it() {
+        let answer = r#"{
+            "Id": "c0ffee", "Names": ["/db"], "Image": "postgres:16", "State": "exited",
+            "Status": "Exited (0) 3 days ago", "Created": 1700000000,
+            "Labels": {"com.docker.compose.project": "shop"},
+            "Ports": [
+                {"IP": "0.0.0.0", "PrivatePort": 5432, "PublicPort": 15432, "Type": "tcp"},
+                {"PrivatePort": 53, "Type": "udp"}
+            ]
+        }"#;
+        let entry = entry_of(serde_json::from_str(answer).unwrap());
+        assert_eq!(entry.id, "c0ffee");
+        assert_eq!(
+            entry.name, "db",
+            "the engine's leading slash is not part of the name"
+        );
+        assert_eq!(entry.image, "postgres:16");
+        assert_eq!(entry.state, "exited");
+        assert_eq!(entry.status, "Exited (0) 3 days ago");
+        assert_eq!(entry.created, 1700000000);
+        assert_eq!(entry.labels["com.docker.compose.project"], "shop");
+        assert_eq!(
+            entry.ports,
+            [
+                crate::PublishedPort {
+                    container_port: 5432,
+                    protocol: "tcp".into(),
+                    host_ip: Some("0.0.0.0".into()),
+                    host_port: Some(15432),
+                },
+                crate::PublishedPort {
+                    container_port: 53,
+                    protocol: "udp".into(),
+                    host_ip: None,
+                    host_port: None,
+                },
+            ]
+        );
+    }
+
+    // Verifies: API-volumes-networks-watched-read-only G-32
+    #[test]
+    fn volumes_networks_and_their_users_read_as_the_engine_answers_them() {
+        let container = r#"{
+            "Id": "c0ffee", "Names": ["/db"],
+            "Mounts": [
+                {"Type": "volume", "Name": "shop_data", "Destination": "/var/lib/postgresql"},
+                {"Type": "bind", "Source": "/home/me", "Destination": "/src"}
+            ],
+            "NetworkSettings": {"Networks": {"shop_default": {}, "bridge": {}}}
+        }"#;
+        let entry = entry_of(serde_json::from_str(container).unwrap());
+        assert_eq!(entry.volumes, ["shop_data"], "a bind mount is no volume");
+        assert_eq!(entry.networks, ["bridge", "shop_default"]);
+
+        let volume = r#"{
+            "Name": "shop_data", "Driver": "local", "Scope": "local",
+            "Mountpoint": "/var/lib/containers/storage/volumes/shop_data/_data",
+            "CreatedAt": "2026-11-21T19:33:41+01:00",
+            "Labels": {"com.docker.compose.project": "shop"}, "Options": {}
+        }"#;
+        let volume = volume_of(serde_json::from_str(volume).unwrap());
+        assert_eq!(volume.name, "shop_data");
+        assert_eq!(volume.driver, "local");
+        assert_eq!(volume.scope, "local");
+        assert_eq!(
+            volume.mountpoint,
+            "/var/lib/containers/storage/volumes/shop_data/_data"
+        );
+        assert_eq!(volume.created, "2026-11-21T19:33:41+01:00");
+        assert_eq!(volume.labels["com.docker.compose.project"], "shop");
+
+        let network = r#"{
+            "Name": "shop_default", "Id": "2077fc", "Created": "2026-10-06T12:14:20+02:00",
+            "Scope": "local", "Driver": "bridge", "Internal": false,
+            "IPAM": {"Config": [
+                {"Subnet": "10.89.2.0/24", "Gateway": "10.89.2.1"},
+                {"Subnet": "fd00::/64", "Gateway": ""}
+            ]},
+            "Labels": {"com.docker.compose.project": "shop"}
+        }"#;
+        let network = network_of(serde_json::from_str(network).unwrap());
+        assert_eq!(network.id, "2077fc");
+        assert_eq!(network.name, "shop_default");
+        assert_eq!(network.driver, "bridge");
+        assert!(!network.internal);
+        assert_eq!(network.created, "2026-10-06T12:14:20+02:00");
+        assert_eq!(
+            network.subnets,
+            [
+                Subnet {
+                    subnet: "10.89.2.0/24".into(),
+                    gateway: Some("10.89.2.1".into()),
+                },
+                Subnet {
+                    subnet: "fd00::/64".into(),
+                    gateway: None,
+                },
+            ]
+        );
+
+        // The items of `/system/df` as Podman 6.2 answers them.
+        let items = serde_json::json!([
+            {"Name": "shop_data", "UsageData": {"RefCount": 1, "Size": 127127551}},
+            {"Name": "unmeasured", "UsageData": {"RefCount": 0, "Size": -1}},
+            {"Name": "bare"}
+        ]);
+        let sizes = sizes_of(serde_json::from_value(items).unwrap());
+        assert_eq!(
+            sizes.len(),
+            1,
+            "a volume without a size has none: {sizes:?}"
+        );
+        assert_eq!(sizes["shop_data"], 127127551);
+    }
 
     #[test]
     fn a_link_is_told_by_its_mode_or_by_a_target_that_is_not_its_path() {

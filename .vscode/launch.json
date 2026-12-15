@@ -1,0 +1,26 @@
+// Run and Debug → "brood serve" builds brood, starts the web UI on a fixed port that VS Code
+// forwards, and opens the token URL it prints. It needs the extension CodeLLDB
+// (vadimcn.vscode-lldb), and an engine, which the Dev Container reaches only where a local
+// definition mounts one.
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "brood serve",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--package=brood-cli", "--bin=brood"],
+        "filter": { "name": "brood", "kind": "bin" }
+      },
+      "args": ["serve", "--port", "41873"],
+      "cwd": "${workspaceFolder}",
+      "terminal": "console",
+      "serverReadyAction": {
+        "pattern": "brood serve: open (http://\\S+)",
+        "uriFormat": "%s",
+        "action": "openExternally"
+      }
+    }
+  ]
+}
