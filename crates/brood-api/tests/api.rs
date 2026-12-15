@@ -38,6 +38,10 @@ struct Fake {
     tunnel_failures: Arc<std::sync::atomic::AtomicU32>,
     /// The one Brood Server every tunnel reaches, with its Sessions, made by the first tunnel.
     server: Arc<std::sync::OnceLock<Arc<brood_server::BroodService>>>,
+    /// The containers of the engine beside the Workspaces, which Brood did not start.
+    others: Arc<Mutex<Vec<brood_core::ContainerEntry>>>,
+    /// How long each count of a container's use takes, as the engine's two samples do.
+    count_takes: Arc<Mutex<Duration>>,
 }
 
 impl Fake {
@@ -77,6 +81,30 @@ impl Backend for Fake {
             .filter(|c| c.labels.contains_key(label))
             .cloned()
             .collect())
+    }
+    async fn containers(&self) -> Result<Vec<brood_core::ContainerEntry>, CoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("the engine is down".into()));
+        }
+        let workspaces = self.containers.lock().unwrap().clone();
+        Ok(workspaces
+            .into_iter()
+            .map(|c| brood_core::ContainerEntry {
+                name: c.labels.get("brood.workspace").cloned().unwrap_or_default(),
+                id: c.id,
+                state: c.state,
+                labels: c.labels,
+                ..Default::default()
+            })
+            .chain(self.others.lock().unwrap().iter().cloned())
+            .collect())
+    }
+    async fn tail_logs(&self, _: &str, lines: usize) -> Result<brood_core::LogStream, CoreError> {
+        let parts = [
+            brood_core::LogPart::Stdout(format!("the last {lines} lines\n").into_bytes()),
+            brood_core::LogPart::Stderr(b"a warning\n".to_vec()),
+        ];
+        Ok(Box::pin(futures_util::stream::iter(parts.map(Ok))))
     }
     async fn build(
         &self,
@@ -164,6 +192,8 @@ impl Backend for Fake {
         })
     }
     async fn usage(&self, _: &str) -> Result<brood_core::Usage, CoreError> {
+        let takes = *self.count_takes.lock().unwrap();
+        tokio::time::sleep(takes).await;
         Ok(brood_core::Usage {
             cpu_percent: Some(12.5),
             memory: Some(256 << 20),
@@ -383,9 +413,15 @@ impl Served {
 
     /// Sends a DELETE with the token, and returns the status and the body.
     async fn delete(&self, path: &str) -> (u16, Vec<u8>) {
+        self.send("DELETE", path).await
+    }
+
+    /// Sends a request of `method` without a body, with the token, and returns the status and
+    /// the body.
+    async fn send(&self, method: &str, path: &str) -> (u16, Vec<u8>) {
         let mut stream = tokio::net::TcpStream::connect(self.address).await.unwrap();
         let request = format!(
-            "DELETE {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: {}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nContent-Length: 0\r\nAuthorization: {}\r\n\r\n",
             self.address,
             self.bearer()
         );
@@ -2308,4 +2344,131 @@ async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     drop(own);
+}
+
+/// A Fake with the Workspaces of `TWO`, and beside them a running database with a published
+/// port, a container that exited, and a helper of Brood that clones a Git URL.
+fn with_others() -> Fake {
+    let fake = Fake::with(TWO);
+    let other = |id: &str, name: &str, state: &str| brood_core::ContainerEntry {
+        id: id.into(),
+        name: name.into(),
+        image: format!("{name}:1"),
+        state: state.into(),
+        status: format!("{state} a while"),
+        created: 1_700_000_000,
+        ..Default::default()
+    };
+    let mut db = other("id-db", "db", "running");
+    db.ports = vec![brood_core::PublishedPort {
+        container_port: 5432,
+        protocol: "tcp".into(),
+        host_ip: Some("127.0.0.1".into()),
+        host_port: Some(15432),
+    }];
+    let mut helper = other("id-clone", "brood-clone", "running");
+    helper.labels = HashMap::from([("brood.helper".to_string(), "clone".to_string())]);
+    *fake.others.lock().unwrap() = vec![db, other("id-old", "old", "exited"), helper];
+    fake
+}
+
+// Verifies: API-foreign-containers-watched-read-only G-31
+#[tokio::test(flavor = "multi_thread")]
+async fn the_containers_brood_did_not_start_are_listed_with_the_count_of_each_running_one() {
+    let fake = with_others();
+    *fake.count_takes.lock().unwrap() = Duration::from_secs(3);
+    let served = Served::start(fake.clone()).await;
+    let mut socket = served.socket("/api/v1/containers").await.unwrap();
+    // The list comes at once, and does not wait for the counts, which join it later.
+    let opened = Instant::now();
+    let first = next_text(&mut socket).await;
+    assert!(opened.elapsed() < Duration::from_secs(2), "{first}");
+    assert!(first["containers"][0]["usage"].is_null(), "{first}");
+    let listed = loop {
+        let message = next_text(&mut socket).await;
+        if !message["containers"][0]["usage"].is_null() {
+            break message;
+        }
+    };
+    let containers = listed["containers"].as_array().unwrap();
+    let names: Vec<&str> = containers
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["db", "old"],
+        "neither a Workspace nor a helper: {listed}"
+    );
+    let db = &containers[0];
+    assert_eq!(db["image"], "db:1");
+    assert_eq!(db["status"], "running a while");
+    assert_eq!(db["created"], 1_700_000_000);
+    assert_eq!(
+        db["ports"],
+        serde_json::json!([{
+            "containerPort": 5432, "protocol": "tcp", "hostIp": "127.0.0.1", "hostPort": 15432,
+        }])
+    );
+    assert_eq!(db["usage"]["cpuPercent"], 12.5);
+    assert_eq!(db["usage"]["memory"], 256 << 20);
+    assert!(
+        containers[1]["usage"].is_null(),
+        "a stopped container has no count: {listed}"
+    );
+    // An engine that fails is named in the stream.
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let failed = next_text(&mut socket).await;
+    assert_eq!(
+        failed,
+        serde_json::json!({ "error": "the container engine failed: the engine is down" })
+    );
+}
+
+// Verifies: API-foreign-containers-watched-read-only G-31
+#[tokio::test(flavor = "multi_thread")]
+async fn the_logs_of_a_foreign_container_follow_its_last_lines_and_any_other_is_missing() {
+    let served = Served::start(with_others()).await;
+    for path in [
+        "/api/v1/containers/id-alpha/logs",
+        "/api/v1/containers/alpha/logs",
+        "/api/v1/containers/brood-clone/logs",
+        "/api/v1/containers/gone/logs",
+    ] {
+        match served.socket(path).await {
+            Err(WsError::Http(response)) => assert_eq!(response.status(), 404, "{path}"),
+            other => panic!("{path} opened: {other:?}"),
+        }
+    }
+    for id in ["db", "id-old"] {
+        let mut socket = served
+            .socket(&format!("/api/v1/containers/{id}/logs"))
+            .await
+            .unwrap();
+        assert_eq!(
+            next_text(&mut socket).await,
+            serde_json::json!({ "stdout": "the last 200 lines\n" })
+        );
+        assert_eq!(
+            next_text(&mut socket).await,
+            serde_json::json!({ "stderr": "a warning\n" })
+        );
+        assert_eq!(
+            next_text(&mut socket).await,
+            serde_json::json!({ "end": true })
+        );
+    }
+}
+
+// Verifies: API-foreign-containers-watched-read-only G-31
+#[tokio::test(flavor = "multi_thread")]
+async fn the_containers_endpoints_answer_no_method_that_could_change_a_container() {
+    let served = Served::start(with_others()).await;
+    for path in ["/api/v1/containers", "/api/v1/containers/db/logs"] {
+        for method in ["POST", "PUT", "PATCH", "DELETE"] {
+            let (status, body) = served.send(method, path).await;
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(status, 405, "{method} {path}: {body}");
+        }
+    }
 }

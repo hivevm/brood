@@ -20,6 +20,13 @@ let usage = {};
 // The terminal on the page, and the process Session shown in the tab Run.
 let session = null;
 let processView = null;
+// The containers Brood did not start, as their stream last told them; the id of the one shown in
+// the middle, the socket of its logs, and when they were last asked for, so that a stream that
+// fails is not asked again at once (API-foreign-containers-watched-read-only).
+let containers = [];
+let shownContainer = null;
+let containerLogs = null;
+let logsAsked = 0;
 
 // The token leaves the address bar, so that it is not copied by accident. The browser's history
 // may still hold the first address; the token is new at each start of `brood serve`.
@@ -52,7 +59,7 @@ function render() {
           textContent: usage[w.name] ? usageLine(usage[w.name]) : "",
         })] : []),
       );
-      button.setAttribute("aria-current", String(w.name === selected?.name));
+      button.setAttribute("aria-current", String(w.name === selected?.name && !shownContainer));
       button.dataset.name = w.name;
       button.addEventListener("click", () => select(w));
       return element("li", {}, button);
@@ -107,11 +114,14 @@ $("menu").addEventListener("beforetoggle", (event) => {
   Object.assign($("menu").style, { position: "fixed", inset: "auto", left: `${at.left}px`, top: `${at.bottom + 4}px` });
 });
 
-// The middle shows one of three: the placeholder, the start of a Workspace, or the Workspace.
+// The middle shows one of four: the placeholder, the start of a Workspace, the Workspace, or a
+// container Brood did not start.
 function showMiddle(which) {
   $("placeholder").hidden = which !== "placeholder";
   $("new-workspace").hidden = which !== "new";
   $("workspace").hidden = which !== "workspace";
+  $("container").hidden = which !== "container";
+  if (which !== "container" && shownContainer) leaveContainer();
   $("new").setAttribute("aria-current", String(which === "new"));
   // A start opens its Workspace only while the user still looks at it.
   if (which !== "new") startedName = null;
@@ -225,7 +235,7 @@ $("start").addEventListener("submit", (event) => {
 
 function select(workspace) {
   if (workspace.state !== "running") {
-    if (!selected || !$("new-workspace").hidden) {
+    if (!selected || $("workspace").hidden) {
       $("placeholder").textContent = `${workspace.name} is ${workspace.state}; start it again to open it.`;
       showMiddle("placeholder");
     }
@@ -984,5 +994,233 @@ async function runOne(request, needed) {
 
 $("refresh-run").addEventListener("click", () => loadRunnables());
 
+// The containers of the engine that Brood did not start, watched and never changed: their list,
+// kept live by their stream, and the facts, use, and logs of the one shown
+// (API-foreign-containers-watched-read-only).
+
+function watchContainers() {
+  const socket = new WebSocket(`${wsBase}/api/v1/containers`);
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    if (message.containers) {
+      containers = message.containers;
+      $("no-containers").textContent = "No other container.";
+      renderContainers();
+    } else if (message.error) {
+      // The list stays, marked as stale, beside the engine's error.
+      $("no-containers").textContent = message.error;
+      $("no-containers").hidden = false;
+      $("containers").classList.add("stale");
+    }
+  });
+  socket.addEventListener("close", () => setTimeout(watchContainers, 2000));
+}
+
+// The Compose project a container belongs to, by the label Docker Compose and podman-compose
+// set; `null` for one started alone.
+function composeProject(c) {
+  return c.labels?.["com.docker.compose.project"] ?? c.labels?.["io.podman.compose.project"] ?? null;
+}
+
+// The list is built again only when a container comes, goes, or changes its state; a new count
+// is written in place, so that the focus and a click in progress stay. Containers started alone
+// come first; those of a Compose project follow under its name, folded where the user folded it.
+let containersBuilt = "";
+const foldedProjects = (() => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem("brood.folded") ?? "[]"));
+  } catch {
+    return new Set();
+  }
+})();
+
+function containerButton(c) {
+  const button = element(
+    "button",
+    { type: "button" },
+    element("div", { className: "name" },
+      element("span", { textContent: c.name }),
+      element("span", { className: `state ${c.state}`, textContent: c.state })),
+    element("div", { className: "usage" }),
+  );
+  button.dataset.id = c.id;
+  button.addEventListener("click", () => showContainer(c.id));
+  return element("li", {}, button);
+}
+
+function renderContainers() {
+  $("no-containers").hidden = containers.length > 0;
+  $("containers").classList.remove("stale");
+  const built = JSON.stringify(containers.map((c) => [c.id, c.name, c.image, c.state, composeProject(c)]));
+  if (built !== containersBuilt) {
+    containersBuilt = built;
+    const alone = containers.filter((c) => !composeProject(c));
+    const projects = [...new Set(containers.map(composeProject).filter(Boolean))].sort();
+    $("containers").replaceChildren(
+      ...alone.map(containerButton),
+      ...projects.map((project) => {
+        const members = containers.filter((c) => composeProject(c) === project);
+        const running = members.filter((c) => c.state === "running").length;
+        const group = element(
+          "details",
+          { className: "project", open: !foldedProjects.has(project) },
+          element("summary", {},
+            element("span", { textContent: project }),
+            element("span", { className: "muted", textContent: `${running}/${members.length} running` })),
+          element("ul", {}, ...members.map(containerButton)),
+        );
+        group.dataset.project = project;
+        // A group built open fires a toggle too; only a change of the fold is written.
+        group.addEventListener("toggle", () => {
+          if (group.open !== foldedProjects.has(project)) return;
+          if (group.open) foldedProjects.delete(project); else foldedProjects.add(project);
+          localStorage.setItem("brood.folded", JSON.stringify([...foldedProjects]));
+        });
+        return element("li", {}, group);
+      }),
+    );
+  }
+  for (const button of $("containers").querySelectorAll("button[data-id]")) {
+    const c = containers.find((x) => x.id === button.dataset.id);
+    button.setAttribute("aria-current", String(c?.id === shownContainer));
+    showMiniUsage(button.querySelector(".usage"), c?.usage);
+  }
+  // A folded group marks that it holds the container shown.
+  for (const group of $("containers").querySelectorAll("details.project")) {
+    const holds = containers.some((c) => c.id === shownContainer && composeProject(c) === group.dataset.project);
+    group.classList.toggle("holds-current", holds);
+  }
+  if (shownContainer) renderContainer();
+}
+
+// The usage of a container in the list: CPU and memory as small bars, or the error of its count.
+// The bar of the CPU fills at one CPU kept busy.
+function showMiniUsage(box, u) {
+  if (!u) return box.replaceChildren();
+  if (u.error) return box.replaceChildren(element("span", { textContent: u.error }));
+  const row = (label, kind, fraction, text) => element("div", { className: "mini" },
+    element("span", { textContent: label }),
+    element("div", { className: "bar-track" },
+      element("div", {
+        className: `bar-fill ${kind}`,
+        style: `width: ${Math.min(100, Math.max(0, (fraction ?? 0) * 100)).toFixed(1)}%`,
+      })),
+    element("span", { textContent: text }));
+  box.replaceChildren(
+    row("CPU", "cpu", u.cpuPercent == null ? 0 : u.cpuPercent / 100,
+      u.cpuPercent == null ? "–" : `${u.cpuPercent.toFixed(1)}%`),
+    row("Mem", "memory", u.memory != null && u.memoryLimit ? u.memory / u.memoryLimit : 0,
+      amount(u.memory)),
+  );
+}
+
+function showContainer(id) {
+  if (shownContainer !== id) {
+    containerLogs?.close();
+    containerLogs = null;
+    logsAsked = 0;
+    $("container-logs").replaceChildren();
+    $("container-log-status").textContent = "";
+  }
+  shownContainer = id;
+  showMiddle("container");
+  render();
+  renderContainers();
+}
+
+function leaveContainer() {
+  containerLogs?.close();
+  containerLogs = null;
+  shownContainer = null;
+  renderContainers();
+}
+
+function portText(p) {
+  const inside = `${p.containerPort}/${p.protocol}`;
+  return p.hostPort == null ? `${inside} (not published)` : `${p.hostIp ?? ""}:${p.hostPort} → ${inside}`;
+}
+
+// The facts and the use of the container shown, as its stream last told them; its logs are
+// followed while it runs, and read once where it has stopped.
+function renderContainer() {
+  const c = containers.find((x) => x.id === shownContainer);
+  if (!c) {
+    $("container-state").textContent = "gone";
+    $("container-state").className = "state";
+    $("container-log-status").textContent = "The container is no longer there.";
+    containerLogs?.close();
+    return;
+  }
+  $("container-title").textContent = c.name;
+  $("container-state").textContent = c.state;
+  $("container-state").className = `state ${c.state}`;
+  const facts = [
+    ["Compose", composeProject(c)],
+    ["Service", c.labels?.["com.docker.compose.service"]],
+    ["Image", c.image],
+    ["Status", c.status],
+    ["Created", c.created ? new Date(c.created * 1000).toLocaleString() : null],
+    ["Ports", c.ports?.length ? c.ports.map(portText).join(", ") : "none"],
+    ["Id", c.id.slice(0, 12)],
+  ].filter(([, value]) => value);
+  $("container-facts").replaceChildren(
+    ...facts.flatMap(([name, value]) => [element("dt", { textContent: name }), element("dd", { textContent: value })]));
+  showContainerUsage(c.state === "running" ? c.usage : null);
+  if (!containerLogs && (logsAsked === 0 || (c.state === "running" && Date.now() - logsAsked > 5000))) {
+    followLogs(c.id);
+  }
+}
+
+function showContainerUsage(u) {
+  $("container-usage").hidden = !u;
+  if (!u) return;
+  const bar = (id, fraction) => {
+    $(id).style.width = `${Math.min(100, Math.max(0, (fraction ?? 0) * 100)).toFixed(1)}%`;
+  };
+  if (u.error) {
+    $("container-cpu-text").textContent = u.error;
+    $("container-memory-text").textContent = "";
+    bar("container-cpu-bar", 0);
+    bar("container-memory-bar", 0);
+    return;
+  }
+  // The bar of the CPU fills at one CPU kept busy.
+  $("container-cpu-text").textContent = u.cpuPercent == null ? "–" : `${u.cpuPercent.toFixed(1)}%`;
+  bar("container-cpu-bar", u.cpuPercent == null ? 0 : u.cpuPercent / 100);
+  $("container-memory-text").textContent = `${amount(u.memory)} / ${amount(u.memoryLimit)}`;
+  bar("container-memory-bar", u.memory != null && u.memoryLimit ? u.memory / u.memoryLimit : 0);
+}
+
+// The logs of the container shown: its last lines, then each it writes. The view keeps the
+// newest 2,000 pieces, and stays at the bottom unless the user scrolled up.
+function followLogs(id) {
+  const out = $("container-logs");
+  if (logsAsked) out.replaceChildren();
+  logsAsked = Date.now();
+  $("container-log-status").textContent = "";
+  const socket = new WebSocket(`${wsBase}/api/v1/containers/${encodeURIComponent(id)}/logs`);
+  containerLogs = socket;
+  socket.addEventListener("message", (event) => {
+    if (shownContainer !== id) return;
+    const message = JSON.parse(event.data);
+    const atBottom = out.scrollTop + out.clientHeight >= out.scrollHeight - 4;
+    if (message.stdout != null) {
+      out.append(message.stdout);
+    } else if (message.stderr != null) {
+      out.append(element("span", { className: "stderr", textContent: message.stderr }));
+    } else if (message.end) {
+      $("container-log-status").textContent = "· not running";
+    } else if (message.error) {
+      $("container-log-status").textContent = `· ${message.error}`;
+    }
+    while (out.childNodes.length > 2000) out.firstChild.remove();
+    if (atBottom) out.scrollTop = out.scrollHeight;
+  });
+  socket.addEventListener("close", () => {
+    if (containerLogs === socket) containerLogs = null;
+  });
+}
+
 watch();
+watchContainers();
 pollUsage();

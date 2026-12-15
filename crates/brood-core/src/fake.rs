@@ -84,6 +84,23 @@ impl Backend for FakeBackend {
             .collect())
     }
 
+    async fn containers(&self) -> Result<Vec<crate::ContainerEntry>, CoreError> {
+        if let Some(message) = &self.list_fails {
+            return Err(CoreError::Engine(message.clone()));
+        }
+        let containers = self.containers.lock().unwrap();
+        Ok(containers
+            .iter()
+            .map(|c| crate::ContainerEntry {
+                id: c.id.clone(),
+                name: c.id.clone(),
+                state: c.state.clone(),
+                labels: c.labels.clone(),
+                ..Default::default()
+            })
+            .collect())
+    }
+
     async fn build(
         &self,
         archive: Vec<u8>,
@@ -213,6 +230,10 @@ impl Backend for FakeBackend {
     }
 
     async fn follow_logs(&self, _: &str, _: i64) -> Result<crate::LogStream, CoreError> {
+        Ok(Box::pin(futures_util::stream::empty()))
+    }
+
+    async fn tail_logs(&self, _: &str, _: usize) -> Result<crate::LogStream, CoreError> {
         Ok(Box::pin(futures_util::stream::empty()))
     }
 

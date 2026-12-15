@@ -140,6 +140,9 @@ Only a normalization renumbers them
 30. **G-30** — When `brood serve` names a collector, it shall send its own and its Workspaces'
     metrics, logs, and traces to it over OTLP/HTTP, and serve on without an error while the
     collector is out of reach.
+31. **G-31** — When a user opens the UI, it shall list each container of the engine that Brood
+    did not start, stopped ones included, with its state, its ports, its use of CPU and memory,
+    and its logs, and offer no control that changes it.
 
 ## Quality Goals
 

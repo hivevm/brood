@@ -137,6 +137,9 @@ The seven crates and the edges allowed between them are
   decides which found port a holder serves. It opens the host's browser where a port's attributes
   ask, and holds the host's ports a Workspace reaches
   ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
+  Its module `containers` streams the foreign containers with their counts, and the logs of one,
+  through the Backend alone, and changes none of them
+  ([API-foreign-containers-watched-read-only](adr/API-foreign-containers-watched-read-only.md)).
   Its module `run` runs the tasks and launch configurations of a Workspace's `.vscode`, which the
   module `vscode` of `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API
   alike. Its `dispatch` alone expands a compound and starts what runs detached; each part's

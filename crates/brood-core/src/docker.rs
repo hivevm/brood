@@ -18,8 +18,8 @@ use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
 
 use crate::{
-    Archive, Backend, BuildRequest, ContainerInfo, ContainerSpec, ContainerSummary, CoreError,
-    ImageInfo, Mount, MountKind, Tunnel,
+    Archive, Backend, BuildRequest, ContainerEntry, ContainerInfo, ContainerSpec, ContainerSummary,
+    CoreError, ImageInfo, Mount, MountKind, PublishedPort, Tunnel,
 };
 
 /// The Docker Backend, connected to the socket `DOCKER_HOST` or the platform's default names.
@@ -60,6 +60,16 @@ impl Backend for DockerBackend {
                 state: c.state.map(|s| s.to_string()).unwrap_or_default(),
             })
             .collect())
+    }
+
+    async fn containers(&self) -> Result<Vec<ContainerEntry>, CoreError> {
+        let options = ListContainersOptionsBuilder::new().all(true).build();
+        let containers = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker.list_containers(Some(options.clone()))
+        })
+        .await
+        .map_err(engine)?;
+        Ok(containers.into_iter().map(entry_of).collect())
     }
 
     async fn pull(&self, image: &str) -> Result<(), CoreError> {
@@ -376,27 +386,27 @@ impl Backend for DockerBackend {
         container: &str,
         since: i64,
     ) -> Result<crate::LogStream, CoreError> {
-        use bollard::container::LogOutput;
         let options = LogsOptionsBuilder::new()
             .stdout(true)
             .stderr(true)
             .follow(true)
             .since(i32::try_from(since).unwrap_or(0))
             .build();
-        let frames = self.docker.logs(container, Some(options));
-        Ok(Box::pin(frames.filter_map(|frame| async move {
-            match frame {
-                Ok(LogOutput::StdErr { message }) => {
-                    Some(Ok(crate::LogPart::Stderr(message.to_vec())))
-                }
-                // A container with a terminal writes one stream, its console.
-                Ok(LogOutput::StdOut { message } | LogOutput::Console { message }) => {
-                    Some(Ok(crate::LogPart::Stdout(message.to_vec())))
-                }
-                Ok(LogOutput::StdIn { .. }) => None,
-                Err(e) => Some(Err(engine(e))),
-            }
-        })))
+        Ok(log_stream(self.docker.logs(container, Some(options))))
+    }
+
+    async fn tail_logs(
+        &self,
+        container: &str,
+        lines: usize,
+    ) -> Result<crate::LogStream, CoreError> {
+        let options = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .follow(true)
+            .tail(&lines.to_string())
+            .build();
+        Ok(log_stream(self.docker.logs(container, Some(options))))
     }
 
     async fn remove(&self, container: &str) -> Result<(), CoreError> {
@@ -616,6 +626,59 @@ impl Backend for DockerBackend {
             .await
             .map_err(engine)?;
         Ok(())
+    }
+}
+
+/// The engine's frames of a container's logs as parts of its standard output and error.
+fn log_stream(
+    frames: impl futures_util::Stream<Item = Result<LogOutput, bollard::errors::Error>> + Send + 'static,
+) -> crate::LogStream {
+    Box::pin(frames.filter_map(|frame| async move {
+        match frame {
+            Ok(LogOutput::StdErr { message }) => Some(Ok(crate::LogPart::Stderr(message.to_vec()))),
+            // A container with a terminal writes one stream, its console.
+            Ok(LogOutput::StdOut { message } | LogOutput::Console { message }) => {
+                Some(Ok(crate::LogPart::Stdout(message.to_vec())))
+            }
+            Ok(LogOutput::StdIn { .. }) => None,
+            Err(e) => Some(Err(engine(e))),
+        }
+    }))
+}
+
+/// A container of the engine's list as `docker ps -a` shows it
+/// (API-foreign-containers-watched-read-only §2).
+fn entry_of(c: bollard::models::ContainerSummary) -> ContainerEntry {
+    let name = c
+        .names
+        .unwrap_or_default()
+        .into_iter()
+        .next()
+        .map(|n| n.trim_start_matches('/').to_string())
+        .unwrap_or_default();
+    ContainerEntry {
+        id: c.id.unwrap_or_default(),
+        name,
+        image: c.image.unwrap_or_default(),
+        state: c.state.map(|s| s.to_string()).unwrap_or_default(),
+        status: c.status.unwrap_or_default(),
+        ports: c
+            .ports
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| PublishedPort {
+                container_port: p.private_port,
+                protocol: p
+                    .typ
+                    .map(|t| t.to_string())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| "tcp".into()),
+                host_ip: p.ip.filter(|ip| !ip.is_empty()),
+                host_port: p.public_port,
+            })
+            .collect(),
+        created: c.created.unwrap_or_default(),
+        labels: c.labels.unwrap_or_default(),
     }
 }
 
@@ -911,13 +974,55 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        Mount, MountKind, engine_mount, forward_ports, is_link, metadata, passing_state,
+        Mount, MountKind, engine_mount, entry_of, forward_ports, is_link, metadata, passing_state,
         ports_attributes, pull_reference, remote_settings, selinux_of, transient, with_retries,
     };
     use bollard::errors::Error;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
+
+    // Verifies: API-foreign-containers-watched-read-only G-31
+    #[test]
+    fn a_container_of_the_engines_list_reads_as_docker_ps_shows_it() {
+        let answer = r#"{
+            "Id": "c0ffee", "Names": ["/db"], "Image": "postgres:16", "State": "exited",
+            "Status": "Exited (0) 3 days ago", "Created": 1700000000,
+            "Labels": {"com.docker.compose.project": "shop"},
+            "Ports": [
+                {"IP": "0.0.0.0", "PrivatePort": 5432, "PublicPort": 15432, "Type": "tcp"},
+                {"PrivatePort": 53, "Type": "udp"}
+            ]
+        }"#;
+        let entry = entry_of(serde_json::from_str(answer).unwrap());
+        assert_eq!(entry.id, "c0ffee");
+        assert_eq!(
+            entry.name, "db",
+            "the engine's leading slash is not part of the name"
+        );
+        assert_eq!(entry.image, "postgres:16");
+        assert_eq!(entry.state, "exited");
+        assert_eq!(entry.status, "Exited (0) 3 days ago");
+        assert_eq!(entry.created, 1700000000);
+        assert_eq!(entry.labels["com.docker.compose.project"], "shop");
+        assert_eq!(
+            entry.ports,
+            [
+                crate::PublishedPort {
+                    container_port: 5432,
+                    protocol: "tcp".into(),
+                    host_ip: Some("0.0.0.0".into()),
+                    host_port: Some(15432),
+                },
+                crate::PublishedPort {
+                    container_port: 53,
+                    protocol: "udp".into(),
+                    host_ip: None,
+                    host_port: None,
+                },
+            ]
+        );
+    }
 
     #[test]
     fn a_link_is_told_by_its_mode_or_by_a_target_that_is_not_its_path() {

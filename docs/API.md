@@ -412,9 +412,55 @@ the terminal does.
 
 Closing the socket detaches; the command runs on.
 
+### `GET /api/v1/containers`
+
+The containers of the engine that Brood did not start, stopped ones included, as they change. A
+container that carries the label `brood.workspace` or `brood.helper` is not among them. Nothing
+in the API starts, stops, removes, or execs in one of them
+([API-foreign-containers-watched-read-only](adr/API-foreign-containers-watched-read-only.md)).
+The server asks the engine once a second and sends the whole list when it changes. Every
+5 seconds it counts what each running one uses, as `GET /api/v1/usage` counts a Workspace, and
+sends the list again with the counts.
+
+Server to client, text messages:
+
+```json
+{ "containers": [ {
+  "id": "…", "name": "db", "image": "postgres:16", "state": "running", "status": "Up 2 hours",
+  "created": 1765270000, "labels": { "com.docker.compose.project": "shop" },
+  "ports": [ { "containerPort": 5432, "protocol": "tcp", "hostIp": "0.0.0.0", "hostPort": 15432 } ],
+  "usage": { "cpuPercent": 1.5, "memory": 52428800, "memoryLimit": 8589934592, "pids": 7, "netRx": 0, "netTx": 0, "blockRead": 0, "blockWrite": 0 }
+} ] }
+```
+
+```json
+{ "error": "the container engine failed: …" }
+```
+
+`created` counts seconds since the Unix epoch. A port that is exposed and not published has
+`hostIp` and `hostPort` null. `usage` is null for a stopped container and until its first count;
+a count that failed is `{"error":"…"}`. The client sends nothing; the server ignores what it
+sends. Closing the socket ends the stream.
+
+### `GET /api/v1/containers/{id}/logs`
+
+The logs of a container Brood did not start, by its id or its name: its last 200 lines, then each
+it writes. A Workspace, a helper, or a container that is not there is answered with `404` before
+the upgrade, and an engine that failed with `502`.
+
+| Direction | Message | Meaning |
+|-----------|---------|---------|
+| server → client | text `{"stdout":"…"}`, `{"stderr":"…"}` | What the container wrote, its last lines first. |
+| server → client | text `{"end":true}` | The container stopped; the server closes. |
+| server → client | text `{"error":"…"}` | The engine failed; the server closes. |
+
+The client sends nothing. Closing the socket ends the stream.
+
 ## The web UI
 
 `GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored scripts under
 `/vendor/`. It is plain HTML and JavaScript without a build step. It lists the Workspaces, starts
 new ones, and opens a terminal, Claude Code, the files, and the Sessions of the one selected. It
-uses the endpoints and streams above, and nothing else.
+lists the other containers of the engine apart from them, those of a Compose project under its
+name, and shows the details and the logs of the one selected. It uses the endpoints and streams
+above, and nothing else.

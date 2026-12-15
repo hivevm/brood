@@ -22,6 +22,9 @@
     <h2 class="section">Workspaces</h2>
     <ul id="workspaces" aria-label="Workspaces"></ul>
     <p id="empty" hidden>No Workspace yet.</p>
+    <h2 class="section" title="Containers of the engine that Brood did not start; watched, never changed">Containers</h2>
+    <ul id="containers" aria-label="Other containers"></ul>
+    <p id="no-containers" hidden>No other container.</p>
     <footer>
       <p id="brood-usage" class="usage" title="What brood serve and the brood daemon use on this host"></p>
     </footer>
@@ -41,6 +44,32 @@
         <div class="row"><button type="submit">Start</button></div>
         <ol id="phases" aria-live="polite"></ol>
       </form>
+    </section>
+    <section id="container" hidden>
+      <header class="bar">
+        <div class="heading">
+          <strong id="container-title"></strong>
+          <span id="container-state" class="state"></span>
+        </div>
+        <span class="muted">Watched only; Brood did not start it</span>
+      </header>
+      <div class="container-body">
+        <div class="container-top">
+          <dl id="container-facts"></dl>
+          <div id="container-usage">
+            <div class="meter">
+              <div class="meter-head"><span>CPU</span><span id="container-cpu-text"></span></div>
+              <div class="bar-track"><div id="container-cpu-bar" class="bar-fill cpu"></div></div>
+            </div>
+            <div class="meter">
+              <div class="meter-head"><span>Memory</span><span id="container-memory-text"></span></div>
+              <div class="bar-track"><div id="container-memory-bar" class="bar-fill memory"></div></div>
+            </div>
+          </div>
+        </div>
+        <h2 class="logs-head">Logs <span id="container-log-status" class="muted"></span></h2>
+        <pre id="container-logs" aria-live="off"></pre>
+      </div>
     </section>
     <section id="workspace" hidden>
       <header class="bar">
