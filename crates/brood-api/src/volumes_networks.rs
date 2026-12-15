@@ -11,7 +11,7 @@ use axum::response::Response;
 use brood_core::{Backend, ContainerEntry, NetworkEntry, VolumeEntry};
 
 use crate::Shared;
-use crate::containers::{AbortOnDrop, foreign, send_on_change};
+use crate::containers::{AbortOnDrop, by_name, foreign, send_on_change, sorted};
 
 /// How often the stream of the volumes reads their sizes (§3).
 const SIZE_EVERY: Duration = Duration::from_secs(60);
@@ -74,11 +74,10 @@ async fn send_volumes<B: Backend + 'static>(socket: WebSocket, shared: Arc<Share
     let (measured, sizes_in) = tokio::sync::mpsc::channel(1);
     let _stop = AbortOnDrop(tokio::spawn(measure(shared.clone(), measured)));
     let list = async |backend: &B| {
-        let (volumes, containers) = tokio::join!(backend.volumes(), backend.containers());
-        Ok((
-            volumes.map_err(|e| e.to_string())?,
-            containers.map_err(|e| e.to_string())?,
-        ))
+        let (volumes, containers) = tokio::join!(backend.volumes(), sorted(backend));
+        let mut volumes = volumes.map_err(|e| e.to_string())?;
+        volumes.sort_by_cached_key(|v| by_name(&v.name, ""));
+        Ok((volumes, containers?))
     };
     send_on_change(socket, &shared.backend, list, sizes_in, |(volumes, containers), sizes| {
         serde_json::json!({
@@ -114,11 +113,10 @@ pub(crate) async fn networks<B: Backend + 'static>(
 
 async fn send_networks<B: Backend + 'static>(socket: WebSocket, shared: Arc<Shared<B>>) {
     let list = async |backend: &B| {
-        let (networks, containers) = tokio::join!(backend.networks(), backend.containers());
-        Ok((
-            networks.map_err(|e| e.to_string())?,
-            containers.map_err(|e| e.to_string())?,
-        ))
+        let (networks, containers) = tokio::join!(backend.networks(), sorted(backend));
+        let mut networks = networks.map_err(|e| e.to_string())?;
+        networks.sort_by_cached_key(|n| by_name(&n.name, &n.id));
+        Ok((networks, containers?))
     };
     // Nothing comes beside the list: the sender is dropped at once.
     let (_, nothing) = tokio::sync::mpsc::channel::<()>(1);

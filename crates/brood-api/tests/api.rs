@@ -2540,11 +2540,11 @@ async fn each_volume_is_listed_with_its_size_and_the_containers_that_mount_it() 
     let mut socket = served.socket("/api/v1/volumes").await.unwrap();
     let listed = loop {
         let message = next_text(&mut socket).await;
-        if !message["volumes"][0]["size"].is_null() {
+        if !message["volumes"][1]["size"].is_null() {
             break message;
         }
     };
-    let shop = &listed["volumes"][0];
+    let shop = &listed["volumes"][1];
     assert_eq!(shop["name"], "shop_data");
     assert_eq!(shop["driver"], "local");
     assert_eq!(shop["mountpoint"], "/volumes/shop_data/_data");
@@ -2555,7 +2555,7 @@ async fn each_volume_is_listed_with_its_size_and_the_containers_that_mount_it() 
         shop["containers"],
         serde_json::json!([{ "id": "id-db", "name": "db", "brood": false }])
     );
-    let own = &listed["volumes"][1];
+    let own = &listed["volumes"][0];
     assert_eq!(
         own["brood"], true,
         "Brood keeps its clones in dc-projects: {listed}"
@@ -2617,5 +2617,82 @@ async fn the_volumes_and_networks_endpoints_answer_no_method_that_could_change_o
             let body = String::from_utf8_lossy(&body);
             assert_eq!(status, 405, "{method} {path}: {body}");
         }
+    }
+}
+
+// Verifies: API-foreign-containers-watched-read-only API-volumes-networks-watched-read-only G-31 G-32
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_another_order() {
+    let fake = with_volumes_and_networks();
+    let named = |id: &str, name: &str| brood_core::NetworkEntry {
+        id: id.into(),
+        name: name.into(),
+        ..Default::default()
+    };
+    *fake.networks.lock().unwrap() = vec![
+        named("2", "same"),
+        named("3", "Host"),
+        named("1", "same"),
+        named("4", "bridge"),
+    ];
+    {
+        let mut others = fake.others.lock().unwrap();
+        let second = brood_core::PublishedPort {
+            container_port: 80,
+            protocol: "tcp".into(),
+            ..Default::default()
+        };
+        others[0].ports.push(second);
+        others.reverse();
+    }
+    let served = Served::start(fake.clone()).await;
+    let mut containers = served.socket("/api/v1/containers").await.unwrap();
+    let mut volumes = served.socket("/api/v1/volumes").await.unwrap();
+    let mut networks = served.socket("/api/v1/networks").await.unwrap();
+    let names = |list: &serde_json::Value| -> Vec<String> {
+        let entries = list.as_array().unwrap().iter();
+        entries
+            .map(|e| e["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let listed = loop {
+        let message = next_text(&mut containers).await;
+        if !message["containers"][0]["usage"].is_null() {
+            break message;
+        }
+    };
+    assert_eq!(names(&listed["containers"]), ["db", "old"]);
+    let ports = &listed["containers"][0]["ports"];
+    assert_eq!(ports[0]["containerPort"], 80, "{listed}");
+    assert_eq!(ports[1]["containerPort"], 5432, "{listed}");
+    let listed = loop {
+        let message = next_text(&mut volumes).await;
+        if !message["volumes"][1]["size"].is_null() {
+            break message;
+        }
+    };
+    assert_eq!(names(&listed["volumes"]), ["dc-projects", "shop_data"]);
+    let listed = next_text(&mut networks).await;
+    assert_eq!(
+        names(&listed["networks"]),
+        ["bridge", "Host", "same", "same"]
+    );
+    assert_eq!(listed["networks"][2]["id"], "1", "{listed}");
+
+    // The same entries in another order are no change: nothing is sent.
+    {
+        let mut others = fake.others.lock().unwrap();
+        others.reverse();
+        others[0].ports.reverse();
+    }
+    fake.volumes.lock().unwrap().reverse();
+    fake.networks.lock().unwrap().reverse();
+    let still = Duration::from_millis(2500);
+    tokio::select! {
+        message = next_text(&mut containers) => panic!("sent again: {message}"),
+        message = next_text(&mut volumes) => panic!("sent again: {message}"),
+        message = next_text(&mut networks) => panic!("sent again: {message}"),
+        () = tokio::time::sleep(still) => {}
     }
 }

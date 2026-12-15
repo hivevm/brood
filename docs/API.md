@@ -438,7 +438,8 @@ Server to client, text messages:
 ```
 
 `created` counts seconds since the Unix epoch. A port that is exposed and not published has
-`hostIp` and `hostPort` null. `usage` is null for a stopped container and until its first count;
+`hostIp` and `hostPort` null. The list is sorted by name, without regard to case, and the ports by
+`containerPort`. `usage` is null for a stopped container and until its first count;
 a count that failed is `{"error":"…"}`. The client sends nothing; the server ignores what it
 sends. Closing the socket ends the stream.
 
@@ -482,7 +483,8 @@ Server to client, text messages:
 
 `brood` is true for the volumes Brood creates, `dc-projects` and `brood-features`. `size` counts
 bytes; it is null until the first reading, and where the engine gives none. `created` is the time
-as the engine writes it. A container's `brood` is true for a Workspace and a helper. The client
+as the engine writes it. The list and the containers of each entry are sorted by name, without
+regard to case. A container's `brood` is true for a Workspace and a helper. The client
 sends nothing; the server ignores what it sends. Closing the socket ends the stream.
 
 ### `GET /api/v1/networks`
@@ -506,8 +508,9 @@ Server to client, text messages:
 { "error": "the container engine failed: …" }
 ```
 
-A subnet without a gateway has `gateway` null. The containers are named as in
-`GET /api/v1/volumes`. The client sends nothing. Closing the socket ends the stream.
+A subnet without a gateway has `gateway` null. The list is sorted, and the
+containers are named, as in `GET /api/v1/volumes`. The client sends nothing. Closing the socket
+ends the stream.
 
 ## The web UI
 
