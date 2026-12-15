@@ -456,11 +456,66 @@ the upgrade, and an engine that failed with `502`.
 
 The client sends nothing. Closing the socket ends the stream.
 
+### `GET /api/v1/volumes`
+
+The volumes of the engine as they change, each with the containers that mount it. Nothing in the
+API creates, removes, or prunes one
+([API-volumes-networks-watched-read-only](adr/API-volumes-networks-watched-read-only.md)). The
+server asks the engine once a second and sends the whole list when it changes. Once a minute it
+reads the size of each volume, as `docker system df -v` does, and sends the list again with the
+sizes.
+
+Server to client, text messages:
+
+```json
+{ "volumes": [ {
+  "name": "shop_data", "driver": "local", "scope": "local",
+  "mountpoint": "/var/lib/docker/volumes/shop_data/_data", "created": "2026-11-21T19:33:41+01:00",
+  "labels": { "com.docker.compose.project": "shop" }, "brood": false, "size": 127127551,
+  "containers": [ { "id": "…", "name": "db", "brood": false } ]
+} ] }
+```
+
+```json
+{ "error": "the container engine failed: …" }
+```
+
+`brood` is true for the volumes Brood creates, `dc-projects` and `brood-features`. `size` counts
+bytes; it is null until the first reading, and where the engine gives none. `created` is the time
+as the engine writes it. A container's `brood` is true for a Workspace and a helper. The client
+sends nothing; the server ignores what it sends. Closing the socket ends the stream.
+
+### `GET /api/v1/networks`
+
+The networks of the engine as they change, each with the containers that join it. Nothing in the
+API creates, removes, connects, or disconnects one. The server asks the engine once a second and
+sends the whole list when it changes.
+
+Server to client, text messages:
+
+```json
+{ "networks": [ {
+  "id": "…", "name": "shop_default", "driver": "bridge", "scope": "local", "internal": false,
+  "created": "2026-10-06T12:14:20+02:00", "labels": { "com.docker.compose.project": "shop" },
+  "subnets": [ { "subnet": "10.89.2.0/24", "gateway": "10.89.2.1" } ],
+  "containers": [ { "id": "…", "name": "db", "brood": false } ]
+} ] }
+```
+
+```json
+{ "error": "the container engine failed: …" }
+```
+
+A subnet without a gateway has `gateway` null. The containers are named as in
+`GET /api/v1/volumes`. The client sends nothing. Closing the socket ends the stream.
+
 ## The web UI
 
 `GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored scripts under
 `/vendor/`. It is plain HTML and JavaScript without a build step. It lists the Workspaces, starts
 new ones, and opens a terminal, Claude Code, the files, and the Sessions of the one selected. It
 lists the other containers of the engine apart from them, those of a Compose project under its
-name, and shows the details and the logs of the one selected. It uses the endpoints and streams
+name, and shows the details and the logs of the one selected. Below them it lists the volumes
+and the networks of the engine, grouped the same way, and shows the facts and the users of the
+one selected. It uses the endpoints and streams
 above, and nothing else.

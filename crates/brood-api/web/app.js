@@ -27,6 +27,10 @@ let containers = [];
 let shownContainer = null;
 let containerLogs = null;
 let logsAsked = 0;
+// The volumes and networks of the engine, as their streams last told them, and the one shown in
+// the middle as `{ kind, name }` (API-volumes-networks-watched-read-only).
+const engineObjects = { volumes: [], networks: [] };
+let shownObject = null;
 
 // The token leaves the address bar, so that it is not copied by accident. The browser's history
 // may still hold the first address; the token is new at each start of `brood serve`.
@@ -59,7 +63,7 @@ function render() {
           textContent: usage[w.name] ? usageLine(usage[w.name]) : "",
         })] : []),
       );
-      button.setAttribute("aria-current", String(w.name === selected?.name && !shownContainer));
+      button.setAttribute("aria-current", String(w.name === selected?.name && !shownContainer && !shownObject));
       button.dataset.name = w.name;
       button.addEventListener("click", () => select(w));
       return element("li", {}, button);
@@ -121,7 +125,13 @@ function showMiddle(which) {
   $("new-workspace").hidden = which !== "new";
   $("workspace").hidden = which !== "workspace";
   $("container").hidden = which !== "container";
+  $("object").hidden = which !== "object";
   if (which !== "container" && shownContainer) leaveContainer();
+  if (which !== "object" && shownObject) {
+    shownObject = null;
+    renderObjects("volumes");
+    renderObjects("networks");
+  }
   $("new").setAttribute("aria-current", String(which === "new"));
   // A start opens its Workspace only while the user still looks at it.
   if (which !== "new") startedName = null;
@@ -1221,6 +1231,166 @@ function followLogs(id) {
   });
 }
 
+// The volumes and networks of the engine, watched and never changed: their lists, kept live by
+// their streams and grouped as the containers are, and the facts and users of the one shown
+// (API-volumes-networks-watched-read-only).
+
+function watchObjects(kind) {
+  const socket = new WebSocket(`${wsBase}/api/v1/${kind}`);
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    const none = $(`no-${kind}`);
+    if (message[kind]) {
+      engineObjects[kind] = message[kind];
+      none.textContent = kind === "volumes" ? "No volume." : "No network.";
+      renderObjects(kind);
+    } else if (message.error) {
+      // The list stays, marked as stale, beside the engine's error.
+      none.textContent = message.error;
+      none.hidden = false;
+      $(kind).classList.add("stale");
+    }
+  });
+  socket.addEventListener("close", () => setTimeout(() => watchObjects(kind), 2000));
+}
+
+// What the list shows right of a name: a volume's size, a network's kind.
+function objectNote(kind, o) {
+  if (kind === "networks") return o.driver;
+  return o.size == null ? "" : amount(o.size);
+}
+
+function objectButton(kind, o) {
+  const name = element("span", { textContent: o.name });
+  const button = element(
+    "button",
+    { type: "button" },
+    element("div", { className: "name" },
+      name,
+      element("span", { className: "usage", textContent: objectNote(kind, o) })),
+  );
+  if (o.brood) {
+    name.append(" ", element("span", { className: "tag", textContent: "Brood" }));
+  }
+  button.dataset.name = o.name;
+  button.addEventListener("click", () => {
+    shownObject = { kind, name: o.name };
+    showMiddle("object");
+    render();
+    renderContainers();
+    renderObjects("volumes");
+    renderObjects("networks");
+  });
+  return element("li", {}, button);
+}
+
+// The list is built again only when what it shows changes. Those started alone come first; those
+// of a Compose project follow under its name, folded where the user folded them.
+const objectsBuilt = { volumes: "", networks: "" };
+
+function renderObjects(kind) {
+  const items = engineObjects[kind];
+  const list = $(kind);
+  $(`no-${kind}`).hidden = items.length > 0;
+  list.classList.remove("stale");
+  const built = JSON.stringify(items.map((o) => [o.name, o.brood, objectNote(kind, o), composeProject(o)]));
+  if (built !== objectsBuilt[kind]) {
+    objectsBuilt[kind] = built;
+    const alone = items.filter((o) => !composeProject(o));
+    const projects = [...new Set(items.map(composeProject).filter(Boolean))].sort();
+    list.replaceChildren(
+      ...alone.map((o) => objectButton(kind, o)),
+      ...projects.map((project) => {
+        const members = items.filter((o) => composeProject(o) === project);
+        // The fold of a project's volumes is kept apart from that of its containers.
+        const key = `${kind}:${project}`;
+        const group = element(
+          "details",
+          { className: "project", open: !foldedProjects.has(key) },
+          element("summary", {},
+            element("span", { textContent: project }),
+            element("span", { className: "muted", textContent: String(members.length) })),
+          element("ul", {}, ...members.map((o) => objectButton(kind, o))),
+        );
+        group.dataset.project = project;
+        group.addEventListener("toggle", () => {
+          if (group.open !== foldedProjects.has(key)) return;
+          if (group.open) foldedProjects.delete(key); else foldedProjects.add(key);
+          localStorage.setItem("brood.folded", JSON.stringify([...foldedProjects]));
+        });
+        return element("li", {}, group);
+      }),
+    );
+  }
+  const shown = shownObject?.kind === kind ? shownObject.name : null;
+  for (const button of list.querySelectorAll("button[data-name]")) {
+    button.setAttribute("aria-current", String(button.dataset.name === shown));
+  }
+  for (const group of list.querySelectorAll("details.project")) {
+    const holds = items.some((o) => o.name === shown && composeProject(o) === group.dataset.project);
+    group.classList.toggle("holds-current", holds);
+  }
+  if (shownObject?.kind === kind) renderObject();
+}
+
+// A time as the engine writes it, for people. Its fraction is cut to milliseconds, which every
+// browser parses; Docker writes nanoseconds.
+function engineTime(text) {
+  if (!text) return null;
+  const time = new Date(text.replace(/(\.\d{3})\d+/, "$1"));
+  return Number.isNaN(time.getTime()) ? text : time.toLocaleString();
+}
+
+// The facts and users of the volume or network shown. A container Brood did not start is shown
+// on a click; a Workspace or a helper is named only.
+function renderObject() {
+  const { kind, name } = shownObject;
+  const o = engineObjects[kind].find((x) => x.name === name);
+  $("object-title").textContent = name;
+  $("object-kind").textContent = kind === "volumes" ? "Volume" : "Network";
+  if (!o) {
+    $("object-facts").replaceChildren(element("dt", { textContent: "State" }),
+      element("dd", { textContent: "no longer there" }));
+    $("object-users").replaceChildren();
+    return;
+  }
+  const facts = kind === "volumes"
+    ? [
+      ["Compose", composeProject(o)],
+      ["Size", o.size == null ? "not measured" : amount(o.size)],
+      ["Driver", o.driver],
+      ["Scope", o.scope],
+      ["Mount point", o.mountpoint],
+      ["Created", engineTime(o.created)],
+      ["Created by", o.brood ? "Brood" : null],
+    ]
+    : [
+      ["Compose", composeProject(o)],
+      ["Driver", o.driver],
+      ["Scope", o.scope],
+      ["Subnets", o.subnets.map((n) => n.gateway ? `${n.subnet} (gateway ${n.gateway})` : n.subnet).join(", ") || "none"],
+      ["Internal", o.internal ? "yes" : null],
+      ["Created", engineTime(o.created)],
+      ["Id", o.id.slice(0, 12)],
+    ];
+  $("object-facts").replaceChildren(
+    ...facts.filter(([, value]) => value)
+      .flatMap(([label, value]) => [element("dt", { textContent: label }), element("dd", { textContent: value })]));
+  const users = o.containers.map((c) => {
+    if (c.brood) {
+      return element("li", {}, element("span", { textContent: c.name }),
+        " ", element("span", { className: "tag", textContent: "Brood" }));
+    }
+    const link = element("button", { type: "button", className: "link", textContent: c.name });
+    link.addEventListener("click", () => showContainer(c.id));
+    return element("li", {}, link);
+  });
+  $("object-users").replaceChildren(
+    ...(users.length ? users : [element("li", { className: "muted", textContent: "No container." })]));
+}
+
 watch();
 watchContainers();
+watchObjects("volumes");
+watchObjects("networks");
 pollUsage();

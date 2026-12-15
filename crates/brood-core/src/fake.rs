@@ -233,6 +233,18 @@ impl Backend for FakeBackend {
         Ok(Box::pin(futures_util::stream::empty()))
     }
 
+    async fn volumes(&self) -> Result<Vec<crate::VolumeEntry>, CoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn networks(&self) -> Result<Vec<crate::NetworkEntry>, CoreError> {
+        Ok(Vec::new())
+    }
+
+    async fn volume_sizes(&self) -> Result<HashMap<String, i64>, CoreError> {
+        Ok(HashMap::new())
+    }
+
     async fn tail_logs(&self, _: &str, _: usize) -> Result<crate::LogStream, CoreError> {
         Ok(Box::pin(futures_util::stream::empty()))
     }

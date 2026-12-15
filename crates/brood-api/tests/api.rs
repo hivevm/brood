@@ -42,6 +42,11 @@ struct Fake {
     others: Arc<Mutex<Vec<brood_core::ContainerEntry>>>,
     /// How long each count of a container's use takes, as the engine's two samples do.
     count_takes: Arc<Mutex<Duration>>,
+    /// The volumes of the engine, and the size of each the engine measured.
+    volumes: Arc<Mutex<Vec<brood_core::VolumeEntry>>>,
+    sizes: Arc<Mutex<HashMap<String, i64>>>,
+    /// The networks of the engine.
+    networks: Arc<Mutex<Vec<brood_core::NetworkEntry>>>,
 }
 
 impl Fake {
@@ -98,6 +103,21 @@ impl Backend for Fake {
             })
             .chain(self.others.lock().unwrap().iter().cloned())
             .collect())
+    }
+    async fn volumes(&self) -> Result<Vec<brood_core::VolumeEntry>, CoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("the engine is down".into()));
+        }
+        Ok(self.volumes.lock().unwrap().clone())
+    }
+    async fn networks(&self) -> Result<Vec<brood_core::NetworkEntry>, CoreError> {
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Engine("the engine is down".into()));
+        }
+        Ok(self.networks.lock().unwrap().clone())
+    }
+    async fn volume_sizes(&self) -> Result<HashMap<String, i64>, CoreError> {
+        Ok(self.sizes.lock().unwrap().clone())
     }
     async fn tail_logs(&self, _: &str, lines: usize) -> Result<brood_core::LogStream, CoreError> {
         let parts = [
@@ -2465,6 +2485,133 @@ async fn the_logs_of_a_foreign_container_follow_its_last_lines_and_any_other_is_
 async fn the_containers_endpoints_answer_no_method_that_could_change_a_container() {
     let served = Served::start(with_others()).await;
     for path in ["/api/v1/containers", "/api/v1/containers/db/logs"] {
+        for method in ["POST", "PUT", "PATCH", "DELETE"] {
+            let (status, body) = served.send(method, path).await;
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(status, 405, "{method} {path}: {body}");
+        }
+    }
+}
+
+/// The engine of [`with_others`] with volumes and networks: `db` mounts `shop_data` and joins
+/// `shop_default` with `old`, and the helper mounts Brood's own `dc-projects`.
+fn with_volumes_and_networks() -> Fake {
+    let fake = with_others();
+    for c in fake.others.lock().unwrap().iter_mut() {
+        match c.name.as_str() {
+            "db" => {
+                c.volumes = vec!["shop_data".into()];
+                c.networks = vec!["shop_default".into()];
+            }
+            "old" => c.networks = vec!["shop_default".into()],
+            _ => c.volumes = vec!["dc-projects".into()],
+        }
+    }
+    let volume = |name: &str| brood_core::VolumeEntry {
+        name: name.into(),
+        driver: "local".into(),
+        scope: "local".into(),
+        mountpoint: format!("/volumes/{name}/_data"),
+        created: "2026-11-21T19:33:41+01:00".into(),
+        ..Default::default()
+    };
+    *fake.volumes.lock().unwrap() = vec![volume("shop_data"), volume("dc-projects")];
+    *fake.sizes.lock().unwrap() = HashMap::from([("shop_data".to_string(), 127_127_551)]);
+    *fake.networks.lock().unwrap() = vec![brood_core::NetworkEntry {
+        id: "net-shop".into(),
+        name: "shop_default".into(),
+        driver: "bridge".into(),
+        scope: "local".into(),
+        subnets: vec![brood_core::Subnet {
+            subnet: "10.89.2.0/24".into(),
+            gateway: Some("10.89.2.1".into()),
+        }],
+        created: "2026-10-06T12:14:20+02:00".into(),
+        ..Default::default()
+    }];
+    fake
+}
+
+// Verifies: API-volumes-networks-watched-read-only G-32
+#[tokio::test(flavor = "multi_thread")]
+async fn each_volume_is_listed_with_its_size_and_the_containers_that_mount_it() {
+    let fake = with_volumes_and_networks();
+    let served = Served::start(fake.clone()).await;
+    let mut socket = served.socket("/api/v1/volumes").await.unwrap();
+    let listed = loop {
+        let message = next_text(&mut socket).await;
+        if !message["volumes"][0]["size"].is_null() {
+            break message;
+        }
+    };
+    let shop = &listed["volumes"][0];
+    assert_eq!(shop["name"], "shop_data");
+    assert_eq!(shop["driver"], "local");
+    assert_eq!(shop["mountpoint"], "/volumes/shop_data/_data");
+    assert_eq!(shop["created"], "2026-11-21T19:33:41+01:00");
+    assert_eq!(shop["size"], 127_127_551);
+    assert_eq!(shop["brood"], false);
+    assert_eq!(
+        shop["containers"],
+        serde_json::json!([{ "id": "id-db", "name": "db", "brood": false }])
+    );
+    let own = &listed["volumes"][1];
+    assert_eq!(
+        own["brood"], true,
+        "Brood keeps its clones in dc-projects: {listed}"
+    );
+    assert!(
+        own["size"].is_null(),
+        "the engine measured no size: {listed}"
+    );
+    assert_eq!(
+        own["containers"],
+        serde_json::json!([{ "id": "id-clone", "name": "brood-clone", "brood": true }])
+    );
+    // An engine that fails is named in the stream.
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        next_text(&mut socket).await,
+        serde_json::json!({ "error": "the container engine failed: the engine is down" })
+    );
+}
+
+// Verifies: API-volumes-networks-watched-read-only G-32
+#[tokio::test(flavor = "multi_thread")]
+async fn each_network_is_listed_with_the_containers_that_join_it() {
+    let fake = with_volumes_and_networks();
+    let served = Served::start(fake.clone()).await;
+    let mut socket = served.socket("/api/v1/networks").await.unwrap();
+    let listed = next_text(&mut socket).await;
+    assert_eq!(
+        listed,
+        serde_json::json!({ "networks": [{
+            "id": "net-shop",
+            "name": "shop_default",
+            "driver": "bridge",
+            "scope": "local",
+            "internal": false,
+            "created": "2026-10-06T12:14:20+02:00",
+            "labels": {},
+            "subnets": [{ "subnet": "10.89.2.0/24", "gateway": "10.89.2.1" }],
+            "containers": [
+                { "id": "id-db", "name": "db", "brood": false },
+                { "id": "id-old", "name": "old", "brood": false },
+            ],
+        }] })
+    );
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        next_text(&mut socket).await,
+        serde_json::json!({ "error": "the container engine failed: the engine is down" })
+    );
+}
+
+// Verifies: API-volumes-networks-watched-read-only G-32
+#[tokio::test(flavor = "multi_thread")]
+async fn the_volumes_and_networks_endpoints_answer_no_method_that_could_change_one() {
+    let served = Served::start(with_volumes_and_networks()).await;
+    for path in ["/api/v1/volumes", "/api/v1/networks"] {
         for method in ["POST", "PUT", "PATCH", "DELETE"] {
             let (status, body) = served.send(method, path).await;
             let body = String::from_utf8_lossy(&body);

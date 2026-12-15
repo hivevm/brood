@@ -23,8 +23,14 @@
     <ul id="workspaces" aria-label="Workspaces"></ul>
     <p id="empty" hidden>No Workspace yet.</p>
     <h2 class="section" title="Containers of the engine that Brood did not start; watched, never changed">Containers</h2>
-    <ul id="containers" aria-label="Other containers"></ul>
+    <ul id="containers" class="engine" aria-label="Other containers"></ul>
     <p id="no-containers" hidden>No other container.</p>
+    <h2 class="section" title="Volumes of the engine; watched, never changed">Volumes</h2>
+    <ul id="volumes" class="engine" aria-label="Volumes"></ul>
+    <p id="no-volumes" class="none" hidden>No volume.</p>
+    <h2 class="section" title="Networks of the engine; watched, never changed">Networks</h2>
+    <ul id="networks" class="engine" aria-label="Networks"></ul>
+    <p id="no-networks" class="none" hidden>No network.</p>
     <footer>
       <p id="brood-usage" class="usage" title="What brood serve and the brood daemon use on this host"></p>
     </footer>
@@ -69,6 +75,20 @@
         </div>
         <h2 class="logs-head">Logs <span id="container-log-status" class="muted"></span></h2>
         <pre id="container-logs" aria-live="off"></pre>
+      </div>
+    </section>
+    <section id="object" hidden>
+      <header class="bar">
+        <div class="heading">
+          <strong id="object-title"></strong>
+          <span id="object-kind" class="muted"></span>
+        </div>
+        <span class="muted">Watched only; nothing here changes it</span>
+      </header>
+      <div class="container-body">
+        <dl id="object-facts"></dl>
+        <h2 class="logs-head">Used by</h2>
+        <ul id="object-users"></ul>
       </div>
     </section>
     <section id="workspace" hidden>

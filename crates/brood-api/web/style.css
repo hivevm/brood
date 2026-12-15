@@ -150,7 +150,7 @@ h1 {
 
 .actions { padding: 0.25rem 0.5rem; }
 
-.item, #workspaces button, #containers button {
+.item, #workspaces button, .engine button {
   all: unset;
   box-sizing: border-box;
   display: flex;
@@ -164,7 +164,7 @@ h1 {
 
 .item:hover, .item:focus-visible, .item[aria-current="true"],
 #workspaces button:hover, #workspaces button:focus-visible,
-#containers button:hover, #containers button:focus-visible { background: var(--hover); }
+.engine button:hover, .engine button:focus-visible { background: var(--hover); }
 
 h2.section {
   margin: 1.1rem 1rem 0.3rem;
@@ -173,10 +173,10 @@ h2.section {
   color: var(--muted);
 }
 
-#workspaces, #containers { padding: 0 0.5rem; }
-#workspaces li, #containers li { margin-bottom: 0.1rem; }
-#workspaces button, #containers button { display: block; }
-#workspaces button[aria-current="true"], #containers button[aria-current="true"] { background: var(--selected); }
+#workspaces, .engine { padding: 0 0.5rem; }
+#workspaces li, .engine li { margin-bottom: 0.1rem; }
+#workspaces button, .engine button { display: block; }
+#workspaces button[aria-current="true"], .engine button[aria-current="true"] { background: var(--selected); }
 
 .name { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -200,14 +200,14 @@ h2.section {
 .state.running { color: var(--running); }
 .state.running::before { background: currentColor; }
 
-#workspaces .usage, #containers .usage { margin-top: 0.1rem; }
+#workspaces .usage, .engine .usage { margin-top: 0.1rem; }
 #containers .usage { display: grid; gap: 0.15rem; }
 #containers .usage:empty { display: none; }
 .mini { display: grid; grid-template-columns: 2rem 1fr 4.5rem; align-items: center; gap: 0.4rem; }
 .mini span:last-child { text-align: right; }
 .mini .bar-fill { transition: none; }
 
-#empty, #no-containers { color: var(--muted); padding: 0 1rem; font-size: 0.9rem; }
+#empty, #no-containers, .none { color: var(--muted); padding: 0 1rem; font-size: 0.9rem; }
 
 #sidebar footer {
   margin-top: auto;
@@ -218,7 +218,7 @@ h2.section {
 #brood-usage { margin: 0; }
 
 .usage { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-.usage.stale, .stale .usage, #usage.stale, #containers.stale { opacity: 0.5; }
+.usage.stale, .stale .usage, #usage.stale, .engine.stale { opacity: 0.5; }
 
 /* The middle: the placeholder, the start of a Workspace, or the Workspace selected. */
 
@@ -563,7 +563,7 @@ button.small-icon svg { width: 0.85rem; height: 0.85rem; }
 /* A Compose project in the list of containers: its name, how many of its containers run, and
    its containers, folded on a click. */
 
-#containers .project summary {
+.engine .project summary {
   display: flex;
   justify-content: space-between;
   gap: 0.5rem;
@@ -574,10 +574,30 @@ button.small-icon svg { width: 0.85rem; height: 0.85rem; }
   cursor: pointer;
 }
 
-#containers .project summary:hover { background: var(--hover); }
-#containers .project summary .muted { font-weight: 400; font-size: 0.75rem; }
-#containers .project summary::-webkit-details-marker { display: none; }
-#containers .project summary > span:first-child::before { content: "▸ " / ""; color: var(--muted); }
-#containers .project[open] summary > span:first-child::before { content: "▾ " / ""; }
-#containers .project.holds-current:not([open]) summary { background: var(--selected); }
-#containers .project ul { margin: 0.1rem 0 0.3rem 0.6rem; padding-left: 0.4rem; border-left: 1px solid var(--line); }
+.engine .project summary:hover { background: var(--hover); }
+.engine .project summary .muted { font-weight: 400; font-size: 0.75rem; }
+.engine .project summary::-webkit-details-marker { display: none; }
+.engine .project summary > span:first-child::before { content: "▸ " / ""; color: var(--muted); }
+.engine .project[open] summary > span:first-child::before { content: "▾ " / ""; }
+.engine .project.holds-current:not([open]) summary { background: var(--selected); }
+.engine .project ul { margin: 0.1rem 0 0.3rem 0.6rem; padding-left: 0.4rem; border-left: 1px solid var(--line); }
+
+/* A volume or network shown in the middle, and the tag of what Brood created. */
+#object { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#object[hidden] { display: none; }
+#object-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; margin: 0; font-size: 0.9rem; }
+#object-facts dt { color: var(--muted); }
+#object-facts dd { margin: 0; overflow-wrap: anywhere; }
+#object-users { margin: 0; padding-left: 1.1rem; font-size: 0.9rem; }
+#object-users li { margin: 0.15rem 0; }
+.tag {
+  font-size: 0.65rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  vertical-align: middle;
+}
+button.link { all: unset; cursor: pointer; color: var(--accent, inherit); text-decoration: underline; }
+button.link:focus-visible { outline: 2px solid currentColor; }
+.name .usage { margin-top: 0; flex: none; }

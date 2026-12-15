@@ -64,33 +64,48 @@ pub(crate) async fn stream<B: Backend + 'static>(
     upgrade.on_upgrade(move |socket| send_containers(socket, shared))
 }
 
-async fn send_containers<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shared<B>>) {
+async fn send_containers<B: Backend + 'static>(socket: WebSocket, shared: Arc<Shared<B>>) {
     // The counts come from a task of their own, so that the list never waits for the engine's
     // second sample of each count.
-    let (counted, mut counts_in) = tokio::sync::mpsc::channel(1);
-    let counter = tokio::spawn(count(shared.clone(), counted));
-    let _stop = AbortOnDrop(counter);
+    let (counted, counts_in) = tokio::sync::mpsc::channel(1);
+    let _stop = AbortOnDrop(tokio::spawn(count(shared.clone(), counted)));
+    let list = async |backend: &B| foreign_of(backend).await;
+    send_on_change(socket, &shared.backend, list, counts_in, |entries, counts| {
+        serde_json::json!({
+            "containers": entries.iter().map(|e| json(e, counts.get(&e.id))).collect::<Vec<_>>(),
+        })
+    })
+    .await;
+}
 
-    let mut list: Option<Result<Vec<ContainerEntry>, String>> = None;
-    let mut counts: HashMap<String, serde_json::Value> = HashMap::new();
+/// Asks `list` every second, and sends what `render` makes of it and of what last came on
+/// `beside` whenever that changes. An error of the engine is sent as the events stream sends it.
+/// Ends when the client closes the socket.
+pub(crate) async fn send_on_change<B: Backend, T, S: Default>(
+    mut socket: WebSocket,
+    backend: &B,
+    list: impl AsyncFn(&B) -> Result<T, String>,
+    mut beside: tokio::sync::mpsc::Receiver<S>,
+    render: impl Fn(&T, &S) -> serde_json::Value,
+) {
+    let mut listed: Option<Result<T, String>> = None;
+    let mut extra = S::default();
     let mut last: Option<serde_json::Value> = None;
     let mut tick = tokio::time::interval(POLL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
-            _ = tick.tick() => list = Some(foreign_of(&shared.backend).await),
-            Some(now) = counts_in.recv() => counts = now,
+            _ = tick.tick() => listed = Some(list(backend).await),
+            Some(now) = beside.recv() => extra = now,
             // What the client sends is ignored.
             message = socket.recv() => match message {
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
                 Some(Ok(_)) => continue,
             },
         }
-        let message = match &list {
+        let message = match &listed {
             None => continue,
-            Some(Ok(entries)) => serde_json::json!({
-                "containers": entries.iter().map(|e| json(e, counts.get(&e.id))).collect::<Vec<_>>(),
-            }),
+            Some(Ok(value)) => render(value, &extra),
             Some(Err(e)) => serde_json::json!({ "error": e }),
         };
         if last.as_ref() != Some(&message) {
@@ -141,7 +156,7 @@ async fn count<B: Backend>(
 }
 
 /// Ends a task when the stream that started it ends.
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
+pub(crate) struct AbortOnDrop(pub(crate) tokio::task::JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
     fn drop(&mut self) {
