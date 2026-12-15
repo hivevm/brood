@@ -15,6 +15,8 @@ const status = $("status");
 const wsBase = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
 let workspaces = [];
 let selected = null;
+// The Workspace selected does not run: its details show, and its tabs stay locked.
+let locked = false;
 // What each running Workspace uses, by name, and the selected one's in full (API-workspace-usage).
 let usage = {};
 // The terminal on the page, and the process Session shown in the tab Run.
@@ -76,6 +78,9 @@ function render() {
     }),
   );
   renderDetails();
+  // A locked Workspace that runs again opens, while the user still looks at it.
+  const again = locked && !$("workspace").hidden && workspaces.find((w) => w.name === selected?.name);
+  if (again && again.state === "running") select(again);
 }
 
 // The details column of the Workspace selected, as the events stream last told it.
@@ -227,8 +232,8 @@ function showStartHint() {
 let chooserAt = null;
 let chooserAsked = 0;
 
-// Lists the folder `path`, or the home where it is null. Says whether it could; where it could not,
-// the dialog stays at the folder it lists, with the error.
+// Lists the folder `path`, or the home where it is null. Answers false where it could not, and the
+// dialog stays at the folder it lists, with the error. A request another overtook answers true.
 async function listFolders(path) {
   const asked = ++chooserAsked;
   const note = $("chooser-note");
@@ -239,7 +244,8 @@ async function listFolders(path) {
     answer = await response.json();
     if (!response.ok) throw new Error(answer.error);
   } catch (e) {
-    if (asked === chooserAsked) note.textContent = e.message;
+    if (asked !== chooserAsked) return true;
+    note.textContent = e.message;
     return false;
   }
   if (asked !== chooserAsked) return true;
@@ -280,7 +286,7 @@ $("choose-folder").addEventListener("click", async () => {
   // It opens at the folder typed, or at the home where that cannot be listed.
   const typed = $("folder").value.trim();
   if (typed && await listFolders(typed)) return;
-  if ($("folder-chooser").open && chooserAt === null) listFolders(null);
+  if ($("folder-chooser").open) listFolders(null);
 });
 
 $("chooser-cancel").addEventListener("click", () => $("folder-chooser").close());
@@ -346,13 +352,9 @@ $("start").addEventListener("submit", (event) => {
 // The selected Workspace and its tabs.
 
 function select(workspace) {
-  if (workspace.state !== "running") {
-    if (!selected || $("workspace").hidden) {
-      $("placeholder").textContent = `${workspace.name} is ${workspace.state}; start it again to open it.`;
-      showMiddle("placeholder");
-    }
-    return;
-  }
+  const stopped = workspace.state !== "running";
+  // One that stopped while it was open keeps what its tabs show.
+  if (stopped && still(workspace) && !$("workspace").hidden) return;
   if (selected?.name !== workspace.name) {
     // Each Workspace keeps the prompt not yet sent.
     if (selected) drafts[selected.name] = $("prompt-text").value;
@@ -372,10 +374,21 @@ function select(workspace) {
     showUsageDetail(null);
   }
   selected = workspace;
+  locked = stopped;
+  $("workspace").classList.toggle("locked", locked);
+  $("locked-note").hidden = !locked;
+  for (const tab of document.querySelectorAll('[role="tab"]')) tab.disabled = locked;
   showMiddle("workspace");
   render();
   $("title").textContent = workspace.name;
   status.textContent = workspace.source;
+  if (locked) {
+    $("locked-note").textContent = `${workspace.name} is ${workspace.state}; start it again to open it.`;
+    // What it ran is gone, so that it opens with a new shell.
+    session?.close();
+    session = null;
+    return;
+  }
   if (detailsWanted) loadSessions();
   renderChat();
   fitPrompt();
@@ -681,7 +694,7 @@ function sessionState(s) {
 // The Sessions in the details column, each with its buttons Open, Watch, and End.
 async function loadSessions() {
   const workspace = selected;
-  if (!workspace) return;
+  if (!workspace || locked) return;
   let listed;
   try {
     listed = await fetchSessions(workspace);

@@ -597,12 +597,12 @@ ends the stream.
 
 `GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored scripts under
 `/vendor/`. It is plain HTML and JavaScript without a build step. It lists the Workspaces, starts
-new ones from a folder it lets the user choose or from a Git URL, and
-opens a terminal, Claude Code, the files, and the Sessions of the one selected. It
-lists the other containers of the engine apart from them, those of a Compose project under its
-name, and shows the details and the logs of the one selected. Below them it lists the volumes
-and the networks of the engine, grouped the same way, and shows the facts and the users of the
-one selected. It measures the storage of the Workspace or the container whose details are open,
-again after a rest, and at once on a click. At the foot of the list it shows the free space of the
-engine's disks. It uses the endpoints and streams above, and nothing
-else.
+new ones from a folder it lets the user choose or from a Git URL, and opens a terminal, Claude Code,
+the files, and the Sessions of the one selected. Of a stopped one it shows the details alone. It
+lists the other containers of the engine apart from them, those of a Compose project under its name,
+and shows the details and the logs of the one selected. Below them it lists the volumes and the
+networks of the engine, grouped the same way, and shows the facts and the users of the one selected.
+It measures the storage of the Workspace or the container whose details are open, again after a
+rest, and at once on a click. At the foot of the list it shows the used and the free space of the
+engine's disks, and how many CPUs the engine offers. It uses the endpoints and streams above, and
+nothing else.

@@ -549,15 +549,20 @@ brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 
 `brood serve` serves the web UI on `127.0.0.1` with a one-time token, on a port the system picks
 unless `--port` names one. The sidebar lists every Workspace with its state and its use, kept live,
-and *New* starts one from a folder or a Git URL. For the one selected, the middle opens a terminal,
-runs Claude Code interactively, shows its files read-only, and runs its tasks; the menu beside its
-name removes it. Its tab Claude is a chat with Claude Code: Enter sends a prompt, Shift+Enter adds a
-line, each answer shows its Markdown, and each next prompt goes on with the same conversation until
-*New chat* starts another. The browser keeps each Workspace's chat, its last 100 messages. The
-column on the right, which the button at the top right shows and hides, holds its state, its source,
-its use and peaks, its forwarded ports, and its Sessions, each with buttons to open, watch, or end
-it. A port served over TCP is a link that opens it in a new tab. The UI starts a Git URL without the
-host's logins and without its host command; use `brood up` with the options for those.
+and *New* starts one from a folder, which a dialog helps to choose, or from a Git URL. Below them
+stand the other containers, the volumes, and the networks of the engine, to look at and not to
+change. Each group folds. The foot shows the used and the free space of the partition that holds the
+engine's data, and how many CPUs the engine offers. For the Workspace selected, the middle opens a
+terminal, runs Claude Code interactively, shows its files read-only, and runs its tasks; the menu
+beside its name removes it. Its tab Claude is a chat with Claude Code: Enter sends a prompt,
+Shift+Enter adds a line, each answer shows its Markdown, and each next prompt goes on with the same
+conversation until *New chat* starts another. The browser keeps each Workspace's chat, its last 100
+messages. The column on the right, which the button at the top right shows and hides, holds its
+state, its source, its use and peaks, its storage on the disk, its forwarded ports, and its
+Sessions, each with buttons to open, watch, or end it. A port served over TCP is a link that opens
+it in a new tab. A stopped Workspace shows this column alone, until it runs again. The UI starts a
+Git URL without the host's logins and without its host command; use `brood up` with the options for
+those.
 
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.
