@@ -7,7 +7,8 @@ name: Checks
 # again, installs nuc first, from the release the hooks come from, .githooks/nuc.blobs, verified
 # against its checksum (NUC-hooks-run-nuc §4). The Action of hivevm/nuc-tools is not used: its
 # major tag, the one form SEC-action-refs-sha-for-release §1 allows here, moved to nuc 0.3.0, with
-# which the self-test of the hooks fails. The version moves on with the hooks, in one change.
+# which the self-test of the hooks fails on the runner. Both jobs read NUC_VERSION and NUC_SHA256
+# below, which move on with the hooks, in one change.
 # scripts/check-all.sh is the local equivalent; the rule docs/check-lists of
 # scripts/check-docs.sh holds its list, the jobs of this workflow, and the required checks
 # named in CONTRIBUTING.md together. Each job runs a check after its own self-test, and each
@@ -59,6 +60,10 @@ on:
 permissions:
   contents: read
 
+env:
+  NUC_VERSION: 0.2.2
+  NUC_SHA256: 8d9dc830f1650ce8e554fcb368fae85df2d275bf824e739ace8555c4b16a589a
+
 # Cancel a pull request's superseded runs: a new push makes the previous run's verdict irrelevant,
 # while a queued run keeps a required check pending. Runs on 'main' are never cancelled — every
 # commit there keeps a result of its own, and the event name keeps a scheduled run out of the group
@@ -92,9 +97,6 @@ jobs:
           install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
           echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/nuc-bin/nuc" --version
-        env:
-          NUC_VERSION: 0.2.2
-          NUC_SHA256: 8d9dc830f1650ce8e554fcb368fae85df2d275bf824e739ace8555c4b16a589a
       # The check's own tests run first: a check that is wrong passes nothing worth trusting.
       - name: Self-test the documentation checks
         run: bash scripts/test-check-docs.sh
@@ -213,9 +215,6 @@ jobs:
           install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
           echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/nuc-bin/nuc" --version
-        env:
-          NUC_VERSION: 0.2.2
-          NUC_SHA256: 8d9dc830f1650ce8e554fcb368fae85df2d275bf824e739ace8555c4b16a589a
       - name: Self-test the check runner
         run: bash scripts/test-check-all.sh
       - name: Self-test the git hooks
