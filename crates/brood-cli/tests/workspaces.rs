@@ -494,7 +494,7 @@ fn the_run_args_reach_the_container() {
          [$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo v1)] \
          [$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo v1)] \
          [$(cp /bin/echo /tools/say && /tools/say ran on a tmpfs)] \
-         [$(cp /bin/echo /data/say && /data/say ran 2>/dev/null || echo kept from running)]\"; exit\n",
+         [$(cp /bin/echo /data/say && { /data/say ran || echo kept from running; })]\"; exit\n",
     );
     assert!(shown.contains("[hivevm-test]"), "{shown}");
     // Each flag decides, whichever of the two the engine takes by default.
