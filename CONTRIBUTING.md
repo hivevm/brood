@@ -78,7 +78,8 @@ scripts/lib/          # what the scripts share: the bash floor (bash.sh), the AD
                       # issue (issue.sh)
 scripts/fixtures/     # the cases of a check as a table, which its self-test reads
 scripts/host/github/  # the GitHub adapter's scripts: check-all.sh runs each self-test, check, and
-                      # sensor it finds there, but sensor-repo-settings.sh, which runs by hand;
+                      # sensor it finds there, but sensor-repo-settings.sh, which runs by hand,
+                      # and sensor-action-refs.sh, which check-action-refs.sh runs per form;
                       # check-github.sh reads the files of .github/, its cases in fixtures/
 scripts/*.sh          # run by hand, steps 7 and 8 of the integration branches: ready-for-main.sh,
                       # drop-merged-branch.sh
