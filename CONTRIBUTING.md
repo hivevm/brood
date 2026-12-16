@@ -85,7 +85,7 @@ scripts/*.sh          # run by hand, steps 7 and 8 of the integration branches: 
 .githooks/            # git hooks, the pinned shims of nuc: nothing lands on main locally; checks
                       # before a commit, a merge, and a push; their blob list nuc.blobs
 nuc.toml              # the minimum nuc the hooks need and the hook/ rules they run
-.github/workflows/    # checks.yml: one job, which calls scripts/check-all.sh
+.github/workflows/    # checks.yml: a job per engine, each calling scripts/check-all.sh
 .github/              # Dependabot, issue & pull request templates, code owners
 .devcontainer/        # Dev Container definition (base image + Features)
 .vscode/              # shared editor settings
@@ -420,9 +420,9 @@ for the settings of its own host:
   commits in place of those a review saw
   ([NUC-main-only-via-pr §4](docs/adr/NUC-main-only-via-pr.md)); requires the
   <!-- required-checks begin — compared with the workflow's jobs by check-github.sh -->
-  `build`
+  `build`, `integration`, `podman (rootful)`, `podman (rootless)`, and `kiri`
   <!-- required-checks end -->
-  job of the **Checks** workflow as required status check (rulesets list checks as they report:
+  jobs of the **Checks** workflow as required status checks (rulesets list checks as they report:
   a job by its name, a job with a matrix by one check run per entry, such as
   `podman (rootful)`, which this list then names instead of the job) and a branch up to date
   with `main` before it merges, so that the checks see what the merge produces, such as two ADRs

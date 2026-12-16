@@ -258,9 +258,15 @@ declare -A ranged=(
   [scripts/sensor-review-binding.sh]="B0 H0"
   [scripts/check-fixups.sh]="T0 B0 H0"
 )
-# This project's own run line: the release inputs always take an option.
+# This project's own run lines: the release inputs always take an option, and the integration check
+# takes those of BROOD_INTEGRATION, which a job of CI sets (OPS-ci-run-per-engine §2).
+# Verifies: OPS-ci-run-per-engine
 own_args='^ARGS scripts/build-release\.sh: --check-inputs$'
+unset BROOD_INTEGRATION
 d="$(repo ci)"
+out="$(BROOD_INTEGRATION="--require-engine --checklist" bash "$d/scripts/check-all.sh" --verbose 2>&1)"
+check "the integration check gets the options BROOD_INTEGRATION names" \
+  grep -qxF "ARGS scripts/check-integration.sh: --require-engine --checklist" <<< "$out"
 out="$(bash "$d/scripts/check-all.sh" --ci T0 B0 H0 --verbose 2>&1)"; rc=$?
 check "--ci passes" test "$rc" -eq 0
 for s in "${!ranged[@]}"; do

@@ -10,11 +10,22 @@ name: Checks
 # each check and sensor printed, with --verbose, for the reviewer. Each script's header says what
 # it checks and which ADR it holds.
 #
-# The one job is named build (OPS-rust-workspace-with-cargo). Its tests that need an engine run on
-# the Docker of the machine.
+# The template runs one job. This project runs one per engine its tests need, under the names its
+# accepted ADRs give them (OPS-ci-run-per-engine):
 #
-# Nothing is installed but nuc and the Rust toolchain. ShellCheck, which the shell lint needs, ships
-# preinstalled on the GitHub-hosted runner image, and so does rustup, which
+#   build        the checks, and the workspace's format, lint, build, and test, without an engine
+#                (OPS-rust-workspace-with-cargo)
+#   integration  the tests that need an engine as well, on the runner's Docker
+#                (OPS-engine-tests-only-in-ci §4)
+#   podman, kiri Q-4's checklist as well, on the other engines Q-4 names
+#                (ARC-host-ids-gated-per-engine §8)
+#
+# DOCKER_HOST names the engine, so the docker CLI of the check and bollard both reach it.
+# BROOD_INTEGRATION holds the options scripts/check-all.sh hands to scripts/check-integration.sh.
+# CHECK_ALL_JOBS is 1 beside an engine, so that no other check takes time from the engine tests.
+#
+# Nothing is installed but nuc, the Rust toolchain, and those engines. ShellCheck, which the shell
+# lint needs, ships preinstalled on the GitHub-hosted runner image, and so does rustup, which
 # installs the release rust-toolchain.toml pins. The git hooks hand their work to nuc, and the
 # runner runs the self-test of the hooks, so each job installs nuc first, from a release no older
 # than nuc.toml requires, verified against its checksum (NUC-hooks-run-nuc §4). The Action of
@@ -30,6 +41,14 @@ name: Checks
 # A push to main, the weekly run, and a run started by hand name no pull request, and the runner
 # reads as it does locally. The scripts that run on a human's instruction run here only as their
 # self-tests (NUC-checks-are-bash §7).
+#
+# podman serves Podman's Docker-compatible API, rootful and rootless, each on a socket of its own.
+# The rootful socket is opened to the runner's user with 'chmod a+rw', which a runner that lives
+# for one job allows. kiri installs kiri-lite, the engine alone, from Kiri's GitHub release as a
+# .deb, pinned by its version and SHA-256 (SHA256SUMS of that release). Its systemd unit serves the
+# Docker Engine API on /run/kiri/docker.sock for the group 'kiri'. 'kiri host-access' gives the
+# runner's user access and starts the engine, as the package asks. The socket is opened to that
+# user with 'chmod a+rw' as well, since a group joined now counts only for later logins.
 #
 # Every job is bounded by a timeout — a hung step would otherwise occupy a runner until the
 # platform's own six-hour limit — and every checkout runs with 'persist-credentials: false': the
@@ -99,6 +118,152 @@ jobs:
       - name: Run the checks, the sensors, and the self-tests
         run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
         env:
+          # The runner's Docker stays out of reach: the job integration runs the engine tests.
+          DOCKER_HOST: unix:///nonexistent/no-engine.sock
           INTO: ${{ github.base_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+      - name: Install nuc, which the git hooks hand their work to
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/nuc" \
+            "https://github.com/hivevm/nuc-tools/releases/download/v$NUC_VERSION/nuc-x86_64-unknown-linux-musl"
+          echo "$NUC_SHA256  $RUNNER_TEMP/nuc" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nuc-bin"
+          install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
+          echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nuc-bin/nuc" --version
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Run everything, the tests against the runner's Docker included
+        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        env:
+          BROOD_INTEGRATION: --require-engine
+          CHECK_ALL_JOBS: 1
+          INTO: ${{ github.base_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+  podman:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [rootful, rootless]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+      - name: Install nuc, which the git hooks hand their work to
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/nuc" \
+            "https://github.com/hivevm/nuc-tools/releases/download/v$NUC_VERSION/nuc-x86_64-unknown-linux-musl"
+          echo "$NUC_SHA256  $RUNNER_TEMP/nuc" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nuc-bin"
+          install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
+          echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nuc-bin/nuc" --version
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Serve Podman's API, rootful
+        if: matrix.mode == 'rootful'
+        run: |
+          socket="$RUNNER_TEMP/podman-root.sock"
+          sudo podman system service --time=0 "unix://$socket" &
+          for _ in $(seq 30); do [ -S "$socket" ] && break; sleep 1; done
+          [ -S "$socket" ] || { echo "Podman's rootful socket never appeared" >&2; exit 1; }
+          sudo chmod a+rw "$socket"
+          echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
+      - name: Serve Podman's API, rootless
+        if: matrix.mode == 'rootless'
+        run: |
+          socket="$RUNNER_TEMP/podman-user.sock"
+          podman system service --time=0 "unix://$socket" &
+          for _ in $(seq 30); do [ -S "$socket" ] && break; sleep 1; done
+          [ -S "$socket" ] || { echo "Podman's rootless socket never appeared" >&2; exit 1; }
+          echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
+      - name: Run everything, Q-4's checklist against Podman included
+        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        env:
+          BROOD_INTEGRATION: --require-engine --checklist
+          CHECK_ALL_JOBS: 1
+          INTO: ${{ github.base_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+  kiri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KIRI_VERSION: 0.3.0
+      KIRI_SHA256: fe65b5fedbe368a5c050054e40f1186c51f4f39f2ca6ddec570d9abfb81d664e
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+      - name: Install nuc, which the git hooks hand their work to
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/nuc" \
+            "https://github.com/hivevm/nuc-tools/releases/download/v$NUC_VERSION/nuc-x86_64-unknown-linux-musl"
+          echo "$NUC_SHA256  $RUNNER_TEMP/nuc" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nuc-bin"
+          install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
+          echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nuc-bin/nuc" --version
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      - name: Install Kiri and serve its API
+        run: |
+          deb="$RUNNER_TEMP/kiri-lite_${KIRI_VERSION}_amd64.deb"
+          curl -fsSL -o "$deb" \
+            "https://github.com/libracoder/kiri/releases/download/v${KIRI_VERSION}/kiri-lite_${KIRI_VERSION}_amd64.deb"
+          echo "$KIRI_SHA256  $deb" | sha256sum -c -
+          sudo apt-get install -y "$deb"
+          # The package says the engine starts once a user is given access to it.
+          sudo kiri host-access "$USER"
+          sudo systemctl start kiri
+          socket=/run/kiri/docker.sock
+          # The runner's user joined the group 'kiri' only for later logins, so the socket is
+          # opened to it as well, again until the engine answers: the daemon may make the socket
+          # anew as it starts.
+          for _ in $(seq 30); do
+            if [ -S "$socket" ]; then
+              sudo chmod a+rw "$socket"
+              DOCKER_HOST="unix://$socket" docker version >/dev/null 2>&1 && break
+            fi
+            sleep 1
+          done
+          ls -la /run/kiri || true
+          DOCKER_HOST="unix://$socket" docker version >/dev/null 2>&1 || {
+            sudo journalctl -u kiri --no-pager | tail -50
+            echo "Kiri's API never answered on $socket" >&2
+            exit 1
+          }
+          echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
+      - name: Show the engine
+        run: docker version
+      - name: Run everything, Q-4's checklist against Kiri included
+        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        env:
+          BROOD_INTEGRATION: --require-engine --checklist
+          CHECK_ALL_JOBS: 1
+          INTO: ${{ github.base_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Kiri's log, after a failure
+        if: failure()
+        run: sudo journalctl -u kiri --no-pager | tail -200

@@ -2,10 +2,11 @@
 #
 # Runs every consistency check this repository enforces, in one command.
 #
-# AGENTS.md §5 requires these checks to pass before pushing. The host's CI runs this script, once,
-# in one job, with --ci (NUC-host-is-an-adapter §4); the rule docs/check-lists of check-docs.sh
+# AGENTS.md §5 requires these checks to pass before pushing. The host's CI runs this script with
+# --ci (NUC-host-is-an-adapter §4), once per engine, each in a job of its own
+# (OPS-ci-run-per-engine); the rule docs/check-lists of check-docs.sh
 # holds that every script under scripts/ runs here, and the check of the host's adapter holds that
-# each gate job calls it and runs no script itself, and that the required status checks name that
+# each gate job calls it and runs no script itself, and that the required status checks name each
 # job. A script that runs on a human's instruction only is named on an '# On instruction:' line
 # below, and a workflow that publishes rather than checks, such as a release, on a '# Not a gate:'
 # line.
@@ -24,7 +25,7 @@
 # green run costs a line a check. With --verbose every check and sensor shows all it printed; the
 # reviewer is handed that output. Each label is followed by the whole seconds the check ran, and
 # the run names the slowest and its own time before its result, so a slow check or a slow
-# platform shows in every run, CI's included, where the one job runs it with --verbose. A check
+# platform shows in every run, CI's included, where each job runs it with --verbose. A check
 # skipped in changed mode shows no time.
 #
 # With --changed, a self-test (test-*.sh) runs only where the branch changed what it
@@ -51,6 +52,8 @@
 # With a target, the paths the pull request changes decide which self-tests run, as said above.
 # CHECK_ALL_JOBS=<n> runs at most n checks at once, 1 one after another; the default is the
 # number of processors.
+# BROOD_INTEGRATION=<options> hands its words to scripts/check-integration.sh as options, such as
+# '--require-engine --checklist' (OPS-ci-run-per-engine §2); the default is none.
 # One run holds a lock while it runs, and another waits for it; CHECK_ALL_LOCK=<dir> names the
 # lock, by default /tmp/check-all-<uid>.lock: one path for every session of the user, whatever
 # its environment.
@@ -365,12 +368,16 @@ run "Build" scripts/check-build.sh
 # (OPS-releases-on-version-path-tags); here it checks the inputs of a release and builds nothing.
 # Its publishing job attests and uploads with commands of its own, which no push could run.
 # Not a gate: .github/workflows/release.yml
-# The idle test of the Exec Tunnel takes ten minutes, runs weekly, and gates no pull request.
+# The idle test of the Exec Tunnel takes ten minutes, runs weekly, and gates no pull request
+# (OPS-ci-run-per-engine §4).
 # Not a gate: .github/workflows/idle-tunnel.yml
 run "Build release self-test" scripts/test-build-release.sh
 run "Release inputs" scripts/build-release.sh --check-inputs
 run "Integration check self-test" scripts/test-check-integration.sh
-run "Integration" scripts/check-integration.sh
+# BROOD_INTEGRATION holds options for it, which a job of CI sets (OPS-ci-run-per-engine §2).
+# Without it, the tests skip where no engine answers.
+read -r -a integration_options <<< "${BROOD_INTEGRATION-}"
+run "Integration" scripts/check-integration.sh "${integration_options[@]}"
 # The adapter of each host (NUC-host-is-an-adapter §3): every self-test, check, and sensor of a
 # subdirectory of scripts/host/, found by its name, but a sensor whose header says it runs on
 # instruction. Deleting a host's subdirectory deletes its checks.
