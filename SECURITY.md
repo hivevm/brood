@@ -74,7 +74,7 @@ the built-in patterns miss.
 The workflows run actions of GitHub itself. A tag is mutable: whoever controls the action's
 repository can repoint it. So the release workflow, which holds the rights to publish, references
 each action by its commit SHA, and every other workflow by its major version tag
-([SEC-action-refs-sha-for-release](docs/adr/SEC-action-refs-sha-for-release.md)).
+([SEC-release-actions-pinned-by-sha](docs/adr/SEC-release-actions-pinned-by-sha.md)).
 [`.github/dependabot.yml`](.github/dependabot.yml) raises a pull request for a new major of a tag
 and for a new release of a SHA. The check
 [`scripts/host/github/check-action-refs.sh`](scripts/host/github/check-action-refs.sh) fails on a

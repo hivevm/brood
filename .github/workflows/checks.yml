@@ -29,7 +29,7 @@ name: Checks
 # installs the release rust-toolchain.toml pins. The git hooks hand their work to nuc, and the
 # runner runs the self-test of the hooks, so each job installs nuc first, from a release no older
 # than nuc.toml requires, verified against its checksum (NUC-hooks-run-nuc §4). The Action of
-# hivevm/nuc-tools is not used: its major tag, the one form SEC-action-refs-sha-for-release §1
+# hivevm/nuc-tools is not used: its major tag, the one form SEC-release-actions-pinned-by-sha §1
 # allows here, moves to a new nuc unseen, and turned these jobs red on main on 2026-12-15. The jobs
 # read NUC_VERSION and NUC_SHA256 below, which move by hand. Dependabot moves only the Feature nuc
 # of the Dev Container.

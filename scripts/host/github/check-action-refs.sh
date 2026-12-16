@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Check: how the workflows reference their actions (SEC-action-refs-sha-for-release §4). Every
+# Check: how the workflows reference their actions (SEC-release-actions-pinned-by-sha §4). Every
 # workflow but the release workflow by major version tag, kept current by Dependabot; the release
 # workflow, which holds the rights to publish, by full commit SHA.
 #
@@ -10,7 +10,7 @@
 # release.yaml). Each SHA there must be followed by the release it is, as '# vX.Y.Z'. The sensor
 # itself stays the template's.
 #
-# Verifies: SEC-action-refs-sha-for-release — fails on an action outside release.yml not
+# Verifies: SEC-release-actions-pinned-by-sha — fails on an action outside release.yml not
 # referenced by its major tag, and on one in release.yml not pinned by commit SHA.
 #
 # Usage:

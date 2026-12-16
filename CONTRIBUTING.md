@@ -406,7 +406,7 @@ Two repository settings must hold before a release:
 
 `scripts/build-release.sh X.Y.Z` builds the same archive locally, under `target/dist/`. Its
 actions are pinned by commit SHA, which Dependabot moves
-([SEC-action-refs-sha-for-release](docs/adr/SEC-action-refs-sha-for-release.md)).
+([SEC-release-actions-pinned-by-sha](docs/adr/SEC-release-actions-pinned-by-sha.md)).
 
 ## Repository settings
 

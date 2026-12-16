@@ -1,6 +1,6 @@
 # OPS-ci-run-per-engine: CI runs the check runner once without an engine and once on each engine Brood is tested on, each run a required check of its own
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-16
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/`, `scripts/check-all.sh`, the required checks named in `CONTRIBUTING.md`
