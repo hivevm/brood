@@ -53,6 +53,10 @@ such mount in the start.
    - one of these options on a mount of type `tmpfs`;
    - more than one of these options on the same mount.
 
+   A Feature's mount is the one exception. Brood fetches a Feature through the engine, so it must
+   refuse such a mount before the Workspace's container is created
+   ([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)).
+
 **Out of scope:**
 
 - a relabel of any host path;
