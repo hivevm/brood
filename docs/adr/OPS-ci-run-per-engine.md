@@ -38,8 +38,11 @@ Forces:
   contradicts a base clause forks the template
   ([NUC-base-is-fixed §1](NUC-base-is-fixed.md)). This decision departs from the number of jobs
   alone. Each job calls the runner with the range, sets its toolchain up as steps, and is a required
-  check. The lists still agree, which is what the base rejects jobs by group for. The base accepts
-  the cost of a run per entry with its matrix.
+  check. The base rejects jobs by group because their lists need to be kept in agreement. Here each
+  job runs the one list. The base accepts the cost of a run per entry with its matrix.
+  - For a narrowing: [NUC-checks-are-bash §8](NUC-checks-are-bash.md) says "narrows" of a project
+    that replaces the template's scripts by a binary. The base thus uses the word for a departure.
+  - Against it: the template's catalogue entry *Toolchain* says "The project adds no job".
 
 ## Decision
 

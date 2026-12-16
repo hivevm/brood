@@ -3,13 +3,13 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-16
 - **Deciders:** Brood maintainers
-- **Applies to:** `.github/workflows/`, `.github/dependabot.yml`, `scripts/host/github/`
+- **Applies to:** `.github/workflows/`, `.github/dependabot.yml`, the check of action references under `scripts/host/github/`
 - **Supersedes:** [SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md)
 
 ## Context
 
-Brood's workflows call actions published by others, first-party ones and the toolchain action
-`dtolnay/rust-toolchain`. An action's tag can be moved to other code, and the moved code then runs
+Brood's workflows call actions published by others, today only those of GitHub itself. An action's
+tag can be moved to other code, and the moved code then runs
 with the rights of the workflow that calls it. A commit SHA cannot be moved.
 
 The release workflow
