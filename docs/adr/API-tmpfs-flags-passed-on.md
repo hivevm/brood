@@ -1,6 +1,6 @@
 # API-tmpfs-flags-passed-on: Brood passes the flags `rw`, `exec`, `suid`, `dev`, and their opposites of a `--tmpfs` run argument to the engine
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-16
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace
