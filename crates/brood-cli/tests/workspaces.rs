@@ -455,15 +455,12 @@ fn a_workspace_on_the_hosts_network_starts_and_is_named() {
     assert!(stderr.contains("host-network"), "{stderr}");
     let (ok, _, stderr) = scratch.brood(&["use", &name]);
     assert!(ok, "brood use failed: {stderr}");
-    // On the host's network the container sees the host's interfaces, the engine's bridge among
-    // them, which a container of its own network never does.
-    let shown = scratch.shell("echo \"[$(ls /sys/class/net | tr '\\n' ' ')]\"; exit\n");
-    let host: Vec<String> = std::fs::read_dir("/sys/class/net")
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
+    // The container is in the host's network namespace, which the kernel names by a number. The
+    // interfaces in it come and go with the containers of the tests that run beside this one.
+    let shown = scratch.shell("echo \"[$(readlink /proc/self/ns/net)]\"; exit\n");
+    let host = std::fs::read_link("/proc/self/ns/net").unwrap();
     assert!(
-        host.iter().all(|i| shown.contains(i.as_str())),
+        shown.contains(&format!("[{}]", host.display())),
         "{shown} / {host:?}"
     );
 }
