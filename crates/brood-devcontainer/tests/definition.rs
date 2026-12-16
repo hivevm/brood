@@ -410,7 +410,7 @@ fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
     for (case, args, named) in [
         ("ra-privileged", r#"["--privileged"]"#, "'--privileged'"),
         ("ra-bridge", r#"["--network=bridge"]"#, "--network bridge"),
-        ("ra-noexec", r#"["--tmpfs", "/tmp:noexec"]"#, "'noexec'"),
+        ("ra-uid", r#"["--tmpfs", "/tmp:uid=1000"]"#, "'uid=1000'"),
         ("ra-short", r#"["-h", "box"]"#, "'-h'"),
         (
             "ra-host",
@@ -427,6 +427,41 @@ fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
         ),
     ] {
         let message = refused(case, args);
+        assert!(message.starts_with("runArgs:"), "{case}: {message}");
+        assert!(message.contains(named), "{case}: {message}");
+    }
+}
+
+#[test]
+fn the_flags_of_a_tmpfs_are_read_as_written_and_a_contradiction_is_refused() {
+    //! Verifies: API-tmpfs-flags-passed-on G-11 G-21
+    let read_tmpfs = |case: &str, options: &str| {
+        let text = format!(r#"{{ "image": "debian", "runArgs": ["--tmpfs", "/tmp:{options}"] }}"#);
+        let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
+        read(&folder, &env).map(|found| found.run_args.tmpfs["/tmp"].clone())
+    };
+    for (case, options) in [
+        ("tf-podman", "rw,exec,nosuid,nodev,mode=1777"),
+        ("tf-opposites", "ro,noexec,suid,dev,size=64m"),
+        ("tf-one", "exec"),
+    ] {
+        assert_eq!(read_tmpfs(case, options).unwrap(), options, "{case}");
+    }
+    for (case, options, named) in [
+        ("tf-rw", "rw,ro", "'rw' and 'ro'"),
+        ("tf-exec", "exec,mode=1777,noexec", "'exec' and 'noexec'"),
+        ("tf-suid", "nosuid,suid", "'nosuid' and 'suid'"),
+        ("tf-dev", "dev,nodev", "'dev' and 'nodev'"),
+        ("tf-twice", "exec,exec", "'exec' twice"),
+        ("tf-unknown", "exec,noatime", "'noatime'"),
+        ("tf-value", "exec=1", "'exec=1'"),
+        (
+            "tf-list",
+            "sync",
+            "mode, size, rw, ro, exec, noexec, suid, nosuid, dev, nodev",
+        ),
+    ] {
+        let message = read_tmpfs(case, options).unwrap_err().to_string();
         assert!(message.starts_with("runArgs:"), "{case}: {message}");
         assert!(message.contains(named), "{case}: {message}");
     }

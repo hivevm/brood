@@ -19,8 +19,8 @@ pub struct RunArgs {
     /// The limit of processes; `-1` for none.
     pub pids_limit: Option<i64>,
     pub hostname: Option<String>,
-    /// Each tmpfs by its path, with its options as `docker run --tmpfs` takes them: `mode` and
-    /// `size`, on top of the engine's own, `noexec`, `nosuid`, and `nodev`.
+    /// Each tmpfs by its path, with its options as `docker run --tmpfs` takes them: `mode`, `size`,
+    /// and the flags of `TMPFS_PAIRS`. Where a pair is not named, the engine's own default holds.
     pub tmpfs: BTreeMap<String, String>,
     /// The limit of memory, in bytes.
     pub memory: Option<i64>,
@@ -40,6 +40,15 @@ const FLAGS: &[&str] = &[
     "--memory",
     "--memory-swap",
     "--cpus",
+];
+
+/// The flags of a tmpfs Brood passes to the engine, each beside its opposite
+/// (API-tmpfs-flags-passed-on §1, §3).
+const TMPFS_PAIRS: [[&str; 2]; 4] = [
+    ["rw", "ro"],
+    ["exec", "noexec"],
+    ["suid", "nosuid"],
+    ["dev", "nodev"],
 ];
 
 fn invalid(message: String) -> DefinitionError {
@@ -177,13 +186,29 @@ fn memory(text: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("'{text}' is no size of memory, such as 512m or 4g"))
 }
 
-/// The path and options `<path>[:<options>]` names, its options `mode` and `size` (§2).
+/// The path and options `<path>[:<options>]` names: `mode` and `size` (§2), and at most one flag of
+/// each pair of `TMPFS_PAIRS`, since the engines disagree on a second one
+/// (API-tmpfs-flags-passed-on §3).
 fn tmpfs(value: &str) -> Result<(String, String), String> {
     let (target, options) = value.split_once(':').unwrap_or((value, ""));
     if !target.starts_with('/') {
         return Err("names no absolute path".into());
     }
+    let mut named: [Option<&str>; TMPFS_PAIRS.len()] = Default::default();
     for option in options.split(',').filter(|o| !o.is_empty()) {
+        if let Some(pair) = TMPFS_PAIRS.iter().position(|p| p.contains(&option)) {
+            match named[pair].replace(option) {
+                None => continue,
+                Some(first) if first == option => {
+                    return Err(format!("names the tmpfs option '{option}' twice"));
+                }
+                Some(first) => {
+                    return Err(format!(
+                        "names the tmpfs options '{first}' and '{option}', of which it takes one"
+                    ));
+                }
+            }
+        }
         match option.split_once('=') {
             Some(("mode", v)) => {
                 Tmpfs::mode_of(v)?;
@@ -193,7 +218,8 @@ fn tmpfs(value: &str) -> Result<(String, String), String> {
             }
             _ => {
                 return Err(format!(
-                    "the tmpfs option '{option}' is not interpreted; brood reads mode and size"
+                    "the tmpfs option '{option}' is not interpreted; brood reads mode, size, {}",
+                    TMPFS_PAIRS.concat().join(", ")
                 ));
             }
         }
