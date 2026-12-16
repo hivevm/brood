@@ -29,6 +29,14 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 HOOKS="$ROOT/.githooks"
 
+# From 0.3.0 on, nuc reads git's configuration with and without the variables that hide a part of
+# it, and keeps no record of a green tree where only one of the two names a filter, as that of Git
+# LFS in a user's or the system's configuration. So the global configuration is hidden by an empty
+# home, which nuc sees as well, and the system's, which only a variable hides, is read.
+export HOME="$work/home"
+mkdir "$HOME"
+unset XDG_CONFIG_HOME GIT_CONFIG_NOSYSTEM
+
 # The nuc the hooks hand their work to: on the PATH, and no older than nuc.toml's minimum.
 minimum="$(sed -nE 's/^[[:space:]]*minimum[[:space:]]*=[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' "$ROOT/nuc.toml" | head -n 1)"
 [[ -n "$minimum" ]] || { echo "git hooks self-test: nuc.toml names no minimum '<X.Y.Z>'" >&2; exit 1; }
