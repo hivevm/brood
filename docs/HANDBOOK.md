@@ -455,7 +455,8 @@ host folder, and a Workspace without host binds keeps SELinux
 
 A mount written for Podman may carry `z`, `Z`, `relabel=shared`, or `relabel=private`. Brood reads
 the option and does not apply it. `brood up` names it with the mount's target in the phase
-`not-applied`, with or without SELinux. `Z` therefore gives the mount no label of its own
+`not-applied`, with or without SELinux, and that of a Feature's mount when it creates the container.
+`Z` therefore gives the mount no label of its own
 ([API-relabel-options-read-not-applied](adr/API-relabel-options-read-not-applied.md)).
 
 ## 7. Forwarded ports

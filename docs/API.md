@@ -379,7 +379,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"host-network","detail":"<sentence>"}` | The Workspace shares the host's network, by `--network host` in `runArgs`. |
 | `{"phase":"host-requirements","detail":"<sentence>"}` | The engine offers fewer CPUs or less memory than `hostRequirements` asks; the Workspace starts all the same. |
 | `{"phase":"logins-withheld","detail":"<sentence>"}` | A Git URL's new Workspace gets none of the host's logins, since `shareLogins` was not given. |
-| `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; or IDs the remote user keeps. |
+| `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"selinux-off","detail":"<sentence>"}` | The new container binds a host path under an engine that confines by SELinux, and runs with `label=disable`, without SELinux separation from the host ([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)). |
 | `{"phase":"starting","detail":null}` | Starting the container. |
@@ -392,7 +392,8 @@ that is no such request gets an error. The server then sends text messages:
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace
-that runs already reports only `placing`, and `installing-claude` where it lacks Claude Code. A
+that runs already reports only `placing`, `installing-claude` where it lacks Claude Code, and what
+its Definition holds that Brood does not apply, such as `shutdownAction`, as `not-applied`. A
 start goes on to its end when the client closes the socket early, so that no container is left
 half made. An install of Claude Code ends within 15 minutes; past that, it is `unavailable`.
 
