@@ -53,9 +53,11 @@ such mount in the start.
    - one of these options on a mount of type `tmpfs`;
    - more than one of these options on the same mount.
 
-   A Feature's mount is the one exception. Brood fetches a Feature through the engine, so it must
-   refuse such a mount before the Workspace's container is created
-   ([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)).
+   Brood reads two kinds of mount only through the engine, and must refuse them later:
+   - a mount in the Definition of a Git URL, which Brood clones through the engine: before the image
+     is pulled or built, and before the Workspace's container is created;
+   - a Feature's mount: before the Workspace's container is created
+     ([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)).
 
 **Out of scope:**
 
