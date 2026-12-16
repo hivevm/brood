@@ -6,11 +6,9 @@ name: Checks
 # to nuc, so each job that runs a hook, through the self-test of the hooks or one that runs it
 # again, installs nuc first, from a release no older than nuc.toml requires, verified against its
 # checksum (NUC-hooks-run-nuc §4). The Action of hivevm/nuc-tools is not used: its major tag, the
-# one form SEC-action-refs-sha-for-release §1 allows here, moves to a new nuc without a change
-# here. Both jobs read NUC_VERSION and NUC_SHA256 below, which move on together with the Feature
-# nuc in .devcontainer/devcontainer-lock.json. Each of the two removes the filter of Git LFS from
-# the runner's system configuration: from 0.3.0 on, nuc keeps no record of a green tree where the
-# self-test hides that configuration, and the self-test asks for the record.
+# one form SEC-action-refs-sha-for-release §1 allows here, moves to a new nuc unseen, and turned
+# these jobs red on main on 2026-12-15. Both jobs read NUC_VERSION and NUC_SHA256 below, which move
+# by hand. Dependabot moves only the Feature nuc of the Dev Container.
 # scripts/check-all.sh is the local equivalent; the rule docs/check-lists of
 # scripts/check-docs.sh holds its list, the jobs of this workflow, and the required checks
 # named in CONTRIBUTING.md together. Each job runs a check after its own self-test, and each
@@ -99,11 +97,6 @@ jobs:
           install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
           echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/nuc-bin/nuc" --version
-      - name: Remove the filter of Git LFS, which the self-test of the git hooks hides from nuc
-        run: |
-          if git config --system --get-regexp '^filter\.lfs\.'; then
-            sudo git config --system --remove-section filter.lfs
-          fi
       # The check's own tests run first: a check that is wrong passes nothing worth trusting.
       - name: Self-test the documentation checks
         run: bash scripts/test-check-docs.sh
@@ -222,11 +215,6 @@ jobs:
           install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
           echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/nuc-bin/nuc" --version
-      - name: Remove the filter of Git LFS, which the self-test of the git hooks hides from nuc
-        run: |
-          if git config --system --get-regexp '^filter\.lfs\.'; then
-            sudo git config --system --remove-section filter.lfs
-          fi
       - name: Self-test the check runner
         run: bash scripts/test-check-all.sh
       - name: Self-test the git hooks
