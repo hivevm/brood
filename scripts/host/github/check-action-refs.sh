@@ -4,22 +4,25 @@
 # workflow but the release workflow by major version tag, kept current by Dependabot; the release
 # workflow, which holds the rights to publish, by full commit SHA.
 #
-# It runs scripts/sensor-action-refs.sh twice, each time on a temporary root that holds only the
+# It runs sensor-action-refs.sh beside it twice, each time on a temporary root that holds only the
 # workflows of one form: with --require major-tag on every workflow under .github/workflows/ but
 # release.yml, together with .github/dependabot.yml, and with --require sha on release.yml (or
 # release.yaml). Each SHA there must be followed by the release it is, as '# vX.Y.Z'. The sensor
 # itself stays the template's.
 #
+# Verifies: SEC-action-refs-sha-for-release — fails on an action outside release.yml not
+# referenced by its major tag, and on one in release.yml not pinned by commit SHA.
+#
 # Usage:
-#     scripts/check-action-refs.sh [--root <dir>]
+#     scripts/host/github/check-action-refs.sh [--root <dir>]
 # Exit code 0 when both forms hold, 1 when either fails, 2 on wrong arguments.
-# shellcheck source-path=SCRIPTDIR source=lib/bash.sh
-# shellcheck source-path=SCRIPTDIR source=lib/root.sh
+# shellcheck source-path=SCRIPTDIR source=../../lib/bash.sh
+# shellcheck source-path=SCRIPTDIR source=../../lib/root.sh
 
 set -uo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
-source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
-usage="scripts/check-action-refs.sh [--root <dir>]"
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/bash.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/root.sh"
+usage="scripts/host/github/check-action-refs.sh [--root <dir>]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
 rest_args "${BASH_SOURCE[0]}" "$usage" 0 "$@"

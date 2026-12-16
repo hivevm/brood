@@ -4,17 +4,13 @@
 #
 # Each case copies the repository's own hooks, their blob list, and its nuc.toml into a throwaway
 # git repository, changes one thing, runs the check against it, and asserts the exit code and the
-# key of the line that names the break. The copy passes. A hook edited by hand, one the list does
-# not pin, one the list pins and the tree lacks, a file of the project's own or a path outside the
-# hooks pinned, a list without a release or with a line it cannot read, and no list at all fail on
-# the pin (clause 2). No nuc.toml, a minimum older than the
-# release, none at all, and a rules list that lacks a hook/ rule, or holds it only in a comment,
-# fail on nuc.toml (clause 3); a minimum newer than the release, a rules list on one line, further
-# rules, and a '#' inside a string pass. A hook checked
-# out with CRLF line endings under core.autocrlf passes as git stores it.
+# key and data of the line that names the break. The cases stand in the table
+# scripts/fixtures/check-hooks.txt, which says its format and what each case breaks, so that a
+# port of the check is held to them. The table is read twice, the second time against a copy of
+# the check that rewords its messages.
 #
 # Verifies: NUC-hooks-run-nuc
-# Inputs: scripts/check-hooks.sh scripts/lib/ .githooks/ nuc.toml
+# Inputs: scripts/check-hooks.sh scripts/lib/ scripts/fixtures/check-hooks.txt .githooks/ nuc.toml
 #
 # Usage:
 #     scripts/test-check-hooks.sh
@@ -25,6 +21,7 @@ set -uo pipefail
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 CHECK="$ROOT/scripts/check-hooks.sh"
+TABLE="$ROOT/scripts/fixtures/check-hooks.txt"
 
 # repo <name> — a fixture repository with the repository's hooks, blob list, and nuc.toml, printed
 # as its path.
@@ -37,123 +34,90 @@ repo() {
   echo "$dir"
 }
 
-# expect <exit code> <name> <dir> [key] — run the check against the fixture; a line of its output
-# ends in the key, when one is given.
-expect() {
-  local want="$1" name="$2" dir="$3" key="${4:-}" out rc
-  out="$(bash "$CHECK" --root "${dir:?}" 2>&1)"; rc=$?
-  if ((rc == want)) && { [[ -z "$key" ]] || grep -qE "\[$key\]\$" <<< "$out"; }; then
-    passed=$((passed + 1))
-    return
-  fi
-  failed=$((failed + 1))
-  echo "FAIL: $name (expected exit $want${key:+ and [$key]}, exit $rc)" >&2
-  while IFS= read -r l; do printf '    %s\n' "$l"; done <<< "$out" >&2
-}
-
-# toml <dir> <minimum> <rules line...> — write nuc.toml with the minimum and the lines of its rules.
-toml() {
-  local dir="$1" minimum="$2"; shift 2
-  { echo "minimum = \"$minimum\""; printf '%s\n' "$@"; } > "$dir/nuc.toml"
-}
-
-# rules_of <dir> — the hook/ rules the fixture's blob list names, quoted and comma-separated.
+# rules_of <dir> [<rule>] — the hook/ rules the fixture's blob list names but the one given, quoted
+# and comma-separated.
 rules_of() {
-  awk '$1 == "rule" { printf "%s\"%s\"", (n++ ? ", " : ""), $2 }' "$1/.githooks/nuc.blobs"
+  awk -v but="${2:-}" '$1 == "rule" && $2 != but { printf "%s\"%s\"", (n++ ? ", " : ""), $2 }' "$1/.githooks/nuc.blobs"
 }
 
-# release_of <dir> — the release the fixture's blob list names, without its 'v'.
-release_of() { awk '$1 == "release" { sub(/^v/, "", $2); print $2 }' "$1/.githooks/nuc.blobs"; }
+# rule_of <dir> — the last hook/ rule the fixture's blob list names.
+rule_of() { awk '$1 == "rule" { rule = $2 } END { print rule }' "$1/.githooks/nuc.blobs"; }
 
-# --- clause 2, the pin ----------------------------------------------------------------------
+# placeholders <dir> <text> — sets TEXT to the text with each placeholder of the table replaced by
+# the data of the fixture's blob list.
+placeholders() {
+  local major minor patch rule
+  IFS=. read -r major minor patch < <(awk '$1 == "release" { sub(/^v/, "", $2); print $2 }' "$1/.githooks/nuc.blobs")
+  rule="$(rule_of "$1")"
+  TEXT="$2"
+  TEXT="${TEXT//<release>/$major.$minor.$patch}"
+  TEXT="${TEXT//<next-patch>/$major.$minor.$((patch + 1))}"
+  TEXT="${TEXT//<next-minor>/$major.$((minor + 1)).0}"
+  TEXT="${TEXT//<next-major>/$((major + 1)).0.0}"
+  TEXT="${TEXT//<rules>/$(rules_of "$1")}"
+  TEXT="${TEXT//<other rules>/$(rules_of "$1" "$rule")}"
+  TEXT="${TEXT//<rule>/$rule}"
+}
 
-d="$(repo copy)"
-expect 0 "the repository's hooks, blob list, and nuc.toml pass" "$d" "hooks/check:passed"
+# step <dir> <step> — apply one step of a tree to the fixture. A crlf step sets CRLF, which the run
+# of the check reads.
+step() {
+  local dir="$1" op arg path text list="$1/.githooks/nuc.blobs"
+  read -r op arg <<< "$2"
+  path="${arg%% *}"
+  case "$op" in
+    rm) rm "${dir:?}/$arg" ;;
+    append) text="${arg#"$path"}" && echo "${text# }" >> "$dir/$path" ;;
+    copy) cp "$dir/$path" "$dir/${arg#"$path" }" ;;
+    unpin) awk -v hook="$arg" '!($1 ~ /^[0-9a-f]+$/ && $2 == hook)' "$list" > "$list.tmp" && mv "$list.tmp" "$list" ;;
+    unrelease) awk '$1 != "release"' "$list" > "$list.tmp" && mv "$list.tmp" "$list" ;;
+    pin) echo "$(git -C "$dir" hash-object "$dir/.githooks/$path") ${arg#"$path" }" >> "$list" ;;
+    write) placeholders "$dir" "${arg#"$path" }" && printf '%s\n' "${TEXT//\\n/$'\n'}" > "$dir/$path" ;;
+    crlf)
+      git -C "${dir:?}" config core.autocrlf true
+      awk '{ printf "%s\r\n", $0 }' "$dir/$arg" > "$dir/crlf.tmp" && cat "$dir/crlf.tmp" > "$dir/$arg" && rm "$dir/crlf.tmp"
+      CRLF=1 ;;
+    *) echo "fixture table: unknown step '$op'" >&2; exit 2 ;;
+  esac
+}
 
-d="$(repo edited)"
-echo "# edited by hand" >> "$d/.githooks/pre-push"
-expect 1 "a hook edited by hand" "$d" "hooks/pin:differs"
-check "the finding names the hook" \
-  grep -q '^  - .githooks/pre-push: ' <<< "$(bash "$CHECK" --root "$d" 2>&1)"
+# table_cases <prefix> — run each case of the table against $CHECK. The library of the self-tests
+# turns core.autocrlf off for every git; a case with a crlf step runs the check without that
+# setting, so the fixture's own holds, as Git for Windows sets it.
+table_cases() {
+  local n=0 line want needle name tree s d out rc
+  while IFS= read -r line; do
+    table_row "$line" "^(pass|fail) \\| " || continue
+    n=$((n + 1))
+    IFS=$'\x1f' read -r want needle name tree <<< "${line// | /$'\x1f'}"
+    [[ "$tree" != - ]] || tree=""
+    d="$(repo "$1-$n")" CRLF=0
+    needle="${needle//<rule>/$(rule_of "$d")}"
+    while IFS= read -r s; do [[ -z "$s" ]] || step "$d" "$s"; done <<< "${tree//; /$'\n'}"
+    if ((CRLF)); then
+      out="$(GIT_CONFIG_COUNT=0 bash "$CHECK" --root "$d" 2>&1)"; rc=$?
+    else
+      out="$(bash "$CHECK" --root "$d" 2>&1)"; rc=$?
+    fi
+    table_case "$name" "$want" "$needle" "$rc" "$out"
+  done < "$TABLE"
+  ((n > 0)) || { echo "FAIL: no case read from $TABLE" >&2; failed=$((failed + 1)); }
+}
+table_cases table
 
-d="$(repo unlisted)"
-grep -v ' pre-commit$' "$d/.githooks/nuc.blobs" > "$d/list" && mv "$d/list" "$d/.githooks/nuc.blobs"
-expect 1 "a hook the list does not pin" "$d" "hooks/pin:unlisted"
+# --- the key decides, not the wording ------------------------------------------------------
 
-d="$(repo missing)"
-rm "$d/.githooks/reference-transaction"
-expect 1 "a hook the list pins and the tree lacks" "$d" "hooks/pin:missing"
-
-d="$(repo no-release)"
-grep -v '^release ' "$d/.githooks/nuc.blobs" > "$d/list" && mv "$d/list" "$d/.githooks/nuc.blobs"
-expect 1 "a list without a release" "$d" "hooks/pin:release"
-
-d="$(repo bad-entry)"
-echo "pre-push 1234" >> "$d/.githooks/nuc.blobs"
-expect 1 "a line the list cannot read" "$d" "hooks/pin:entry"
-
-d="$(repo foreign)"
-echo "$(git -C "$d" hash-object "$d/.githooks/pre-push") own" >> "$d/.githooks/nuc.blobs"
-cp "$d/.githooks/pre-push" "$d/.githooks/own"
-expect 1 "a list that pins a file of the project's own, though its blob holds" "$d" "hooks/pin:foreign"
-d="$(repo outside)"
-echo "$(git -C "$d" hash-object "$d/.githooks/pre-push") ../pre-push" >> "$d/.githooks/nuc.blobs"
-expect 1 "a list that pins a path outside the hooks" "$d" "hooks/pin:foreign"
-
-d="$(repo no-list)"
-rm "$d/.githooks/nuc.blobs"
-expect 1 "no blob list" "$d" "hooks/pin:absent"
-
-# git stores a file checked out with CRLF under core.autocrlf as LF, so the blob it hashes holds.
-# The library of the self-tests turns core.autocrlf off for every git; this case sets no such
-# variable, so the fixture's own setting holds, as Git for Windows sets it.
-d="$(repo crlf)"
-git -C "${d:?}" config core.autocrlf true
-awk '{ printf "%s\r\n", $0 }' "$d/.githooks/pre-commit" > "$d/crlf" && cat "$d/crlf" > "$d/.githooks/pre-commit"
-rm "$d/crlf"
-GIT_CONFIG_COUNT=0 expect 0 "a hook checked out with CRLF under core.autocrlf passes as git stores it" "$d" "hooks/check:passed"
-
-# --- clause 3, nuc.toml ---------------------------------------------------------------------
-
-d="$(repo no-toml)"
-rm "$d/nuc.toml"
-expect 1 "no nuc.toml" "$d" "hooks/toml:absent"
-
-d="$(repo old)"
-toml "$d" 0.1.0 "rules = [$(rules_of "$d")]"
-expect 1 "a minimum older than the release of the hooks" "$d" "hooks/toml:minimum"
-
-d="$(repo no-minimum)"
-toml "$d" "" "rules = [$(rules_of "$d")]"
-expect 1 "a nuc.toml without a minimum" "$d" "hooks/toml:minimum"
-
-d="$(repo newer)"
-IFS=. read -r major minor patch <<< "$(release_of "$d")"
-toml "$d" "$major.$minor.$((patch + 1))" "rules = [$(rules_of "$d")]"
-expect 0 "a minimum newer than the release, on one line of rules" "$d" "hooks/check:passed"
-toml "$d" "$major.$((minor + 1)).0" "rules = [$(rules_of "$d"), \"docs/prose-width\"]"
-expect 0 "further rules besides the hook/ rules" "$d" "hooks/check:passed"
-toml "$d" "$((major + 1)).0.0" "rules = [$(rules_of "$d")]"
-expect 0 "a minimum of a newer major" "$d" "hooks/check:passed"
-
-d="$(repo lacks-rule)"
-toml "$d" "$(release_of "$d")" "rules = [$(rules_of "$d" | sed 's/"hook\/push-checks"//; s/, ,/,/; s/^, //; s/, $//')]"
-expect 1 "a rules list that lacks a hook/ rule" "$d" "hooks/toml:rule"
-check "the finding names the rule" \
-  grep -q "'hook/push-checks'" <<< "$(bash "$CHECK" --root "$d" 2>&1)"
-
-d="$(repo trailing-comment)"
-toml "$d" "$(release_of "$d")" "rules = [" \
-  "$(rules_of "$d" | sed 's/"hook\/push-checks"//; s/, ,/,/; s/^, //; s/, $//'), # \"hook/push-checks\"," "]"
-expect 1 "a hook/ rule only in a comment after a rule" "$d" "hooks/toml:rule"
-d="$(repo hash-in-string)"
-toml "$d" "$(release_of "$d")" "rules = [$(rules_of "$d"), \"docs/x#y\"] # a comment"
-expect 0 "a '#' inside a string starts no comment" "$d" "hooks/check:passed"
-
-d="$(repo commented-rule)"
-toml "$d" "$(release_of "$d")" "rules = [" "  # \"hook/push-checks\"," \
-  "$(rules_of "$d" | sed 's/"hook\/push-checks"//; s/, ,/,/; s/^, //; s/, $//')" "]"
-expect 1 "a hook/ rule only in a comment of the rules list" "$d" "hooks/toml:rule"
+# Every message the table expects, reworded in a copy of the check, its keys and its data kept: the
+# table still passes.
+copy="$work/reworded/scripts"
+mkdir -p "$copy"
+cp -R "$ROOT/scripts/lib" "$copy/"
+sed -E '/\[hooks\//s/ (a|is|no|not|the|of|it) / reworded /g' "$CHECK" > "$copy/check-hooks.sh"
+keyed="$(grep -c '\[hooks/' "$CHECK")"
+check "a copy of the check rewords each message with a key" \
+  test "$keyed" -gt 0 -a "$keyed" -eq "$(grep -c ' reworded .*\[hooks/' "$copy/check-hooks.sh")"
+CHECK="$copy/check-hooks.sh"
+table_cases reworded
 
 # --- summary -------------------------------------------------------------------------------
 
