@@ -2240,13 +2240,14 @@ mod tests {
 
     #[tokio::test]
     async fn up_creates_the_container_with_the_run_args_and_names_the_host_network() {
-        // Verifies: API-run-args-and-host-requirements G-21
+        // Verifies: API-run-args-and-host-requirements API-tmpfs-flags-passed-on G-21
         let source = folder(
             "run-args",
             "alpha",
             r#"{ "image": "debian", "runArgs": [
                  "--add-host=host.docker.internal:host-gateway", "--network=host",
-                 "--pids-limit=8192", "--hostname=HiveVM", "--tmpfs", "/tmp:mode=1777" ] }"#,
+                 "--pids-limit=8192", "--hostname=HiveVM", "--tmpfs",
+                 "/tmp:rw,exec,nosuid,nodev,mode=1777" ] }"#,
         );
         let backend = FakeBackend::default();
         let phases = std::sync::Mutex::new(Vec::new());
@@ -2260,7 +2261,7 @@ mod tests {
         assert!(run_args.host_network);
         assert_eq!(run_args.pids_limit, Some(8192));
         assert_eq!(run_args.hostname.as_deref(), Some("HiveVM"));
-        assert_eq!(run_args.tmpfs["/tmp"], "mode=1777");
+        assert_eq!(run_args.tmpfs["/tmp"], "rw,exec,nosuid,nodev,mode=1777");
         assert_eq!(phases.lock().unwrap()[0], "host-network");
     }
 
