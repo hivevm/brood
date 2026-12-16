@@ -191,8 +191,9 @@ out="$(mktemp -d)"
 labels=() kinds=() pids=() running=0 shown=0
 lock_held=0
 # await <pid> — wait until a process started here takes a TERM, or has ended. Between the fork and
-# the point where bash drops the parent's handlers a child catches a TERM and loses it, and would
-# run to its end. So each child first notes its id under $out, and no TERM is sent before.
+# the point where bash drops the parent's traps, a TERM meets those: a check loses it to the job's
+# and runs to its end, and a job runs the runner's stop itself, which removes $out under the
+# runner. So each child first notes its id under $out, and no TERM is sent before.
 # shellcheck disable=SC2317 # run by the traps
 await() {
   until [[ -e "$out/up.$1" ]] || ! kill -0 "$1" 2>/dev/null; do sleep 0.05; done

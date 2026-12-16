@@ -504,16 +504,17 @@ stopped "a runner stopped by TERM before a job holds its check's id" "$d"
 
 # A child that still has its parent's handlers catches a TERM and loses it. In a copy of the runner
 # each job but the first, and in another each check but the first, spends its first second so. The
-# first one's start brings the TERM, which so lands in that second of the others.
+# first one's start brings the TERM, which so lands in that second of the others. The number of jobs
+# is set, since on one processor the first would run alone.
 deaf='((i == 0)) || { trap : TERM; sleep 1; trap - TERM; }; '
 d="$(repo stopped-deaf-job)"
 sed "s/^    check=\"\" stopped=0/    $deaf&/" "$RUNNER" > "$d/scripts/check-all.sh"
 check "a copy of the runner has jobs that lose a TERM at first" grep -qF "$deaf" "$d/scripts/check-all.sh"
-stopped "a runner stopped by TERM while a job would lose it" "$d"
+CHECK_ALL_JOBS=4 stopped "a runner stopped by TERM while a job would lose it" "$d"
 d="$(repo stopped-deaf-check)"
 sed "s/^    (: > /    ($deaf: > /" "$RUNNER" > "$d/scripts/check-all.sh"
 check "a copy of the runner has checks that lose a TERM at first" grep -qF "$deaf" "$d/scripts/check-all.sh"
-stopped "a runner stopped by TERM while a check would lose it" "$d"
+CHECK_ALL_JOBS=4 stopped "a runner stopped by TERM while a check would lose it" "$d"
 
 # A runner stopped while checks still run keeps the blocks it showed and shows nothing more: the
 # first check ends at once, every other sleeps, and the TERM comes once its block stands.
