@@ -55,7 +55,7 @@ such mount in the start.
 
    Brood reads two kinds of mount only through the engine, and must refuse them later:
    - a mount in the Definition of a Git URL, which Brood clones through the engine: before the image
-     is pulled or built, and before the Workspace's container is created;
+     is pulled or built;
    - a Feature's mount: before the Workspace's container is created
      ([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)).
 
