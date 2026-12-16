@@ -267,9 +267,10 @@ mod tests {
                 &["'relabel=no'"][..],
             ),
             ("type=bind,source=/a,target=/b,relabel", &["'relabel'"]),
-            ("type=tmpfs,target=/b,z", &["'z'", "tmpfs"]),
-            ("z,type=tmpfs,target=/b", &["'z'", "tmpfs"]),
-            ("type=bind,source=/a,target=/b,z,Z", &["'z'", "'Z'"]),
+            ("type=tmpfs,target=/b,z", &["'z'", "not to a tmpfs"]),
+            ("z,type=tmpfs,target=/b", &["'z'", "not to a tmpfs"]),
+            ("type=bind,source=/a,target=/b,z,Z", &["'z' and 'Z'"]),
+            ("type=bind,source=/a,target=/b,z,z", &["'z' and 'z'"]),
             (
                 "type=bind,source=/a,target=/b,z,relabel=shared",
                 &["'z'", "'relabel=shared'"],
