@@ -23,9 +23,9 @@ const PATIENCE: Duration = Duration::from_secs(10);
 /// listed without it.
 const LINK_PATIENCE: Duration = Duration::from_secs(2);
 
-/// How long no link may answer before another thread joins in. It bounds the threads of a listing
-/// to `LINK_PATIENCE / LINK_STALL`, and with them the dead links that hold up no other.
-const LINK_STALL: Duration = Duration::from_millis(10);
+/// How often another thread joins in while links wait to be followed. It bounds the threads of a
+/// listing to `LINK_PATIENCE / LINK_STEP`, and with them the dead links that hold up no other.
+const LINK_STEP: Duration = Duration::from_millis(10);
 
 #[derive(Deserialize)]
 pub(crate) struct FolderQuery {
@@ -108,8 +108,7 @@ pub(crate) async fn within<T: Send + 'static>(
 }
 
 /// The folders in `folder`, links to folders included (§2). An entry that cannot be examined, or
-/// whose name no JSON text can carry, is left out. `leads_to_folder` follows a
-/// link, and may hang.
+/// whose name no JSON text can carry, is left out. `leads_to_folder` follows a link, and may hang.
 fn listing(
     folder: &Path,
     leads_to_folder: impl Fn(&Path) -> bool + Send + Sync + 'static,
@@ -144,8 +143,8 @@ fn listing(
 }
 
 /// The `links` that lead to a folder, in no order, without those that do not answer in time. The
-/// threads draw the links from one queue, and another joins in whenever none answers for a while,
-/// so a link that hangs does not hold up the others.
+/// threads draw the links from one queue, and another joins in at each step while links wait, so
+/// neither one that hangs nor many that take their time hold up the others.
 fn answering(
     links: Vec<PathBuf>,
     leads_to_folder: impl Fn(&Path) -> bool + Send + Sync + 'static,
@@ -176,18 +175,22 @@ fn answering(
     if waiting > 0 {
         join_in()?;
     }
-    let end = Instant::now() + LINK_PATIENCE;
+    let start = Instant::now();
+    let mut next_step = start + LINK_STEP;
     while waiting > 0 {
+        let now = Instant::now();
+        let left = (start + LINK_PATIENCE).saturating_duration_since(now);
+        if now >= next_step && queue.lock().unwrap_or_else(PoisonError::into_inner).len() > 0 {
+            // Without another thread, those that run go on alone.
+            drop(join_in());
+            next_step = now + LINK_STEP;
+        }
         // An answer that is there already is taken, even after the end.
-        let left = end.saturating_duration_since(Instant::now());
-        if let Ok(link) = answers.recv_timeout(LINK_STALL.min(left)) {
+        if let Ok(link) = answers.recv_timeout(LINK_STEP.min(left)) {
             found.extend(link);
             waiting -= 1;
         } else if left.is_zero() {
             break;
-        } else if queue.lock().unwrap_or_else(PoisonError::into_inner).len() > 0 {
-            // Without another thread, those that run go on alone.
-            drop(join_in());
         }
     }
     Ok(found)
@@ -238,6 +241,20 @@ mod tests {
         .await;
         assert!(answer.is_none());
         drop(hold);
+    }
+
+    // Verifies: API-host-folders-listed-by-name
+    #[test]
+    fn many_links_that_take_their_time_are_all_listed() {
+        // One after another they would take twice the time the links have.
+        let each = Duration::from_millis(5);
+        let links: Vec<_> = (0..800).map(|n| PathBuf::from(format!("/{n}"))).collect();
+        assert!(each * 800 >= LINK_PATIENCE * 2);
+        let found = answering(links, move |_| {
+            std::thread::sleep(each);
+            true
+        });
+        assert_eq!(found.unwrap().len(), 800);
     }
 
     // Verifies: API-host-folders-listed-by-name
