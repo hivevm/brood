@@ -190,12 +190,21 @@ fi
 out="$(mktemp -d)"
 labels=() kinds=() pids=() running=0 shown=0
 lock_held=0
+# await <pid> — wait until a process started here takes a TERM, or has ended. Between the fork and
+# the point where bash drops the parent's traps, a TERM meets those: a check loses it to the job's
+# and runs to its end, and a job runs the runner's stop itself, which removes $out under the
+# runner. So each child first notes its id under $out, and no TERM is sent before.
+# shellcheck disable=SC2317 # run by the traps
+await() {
+  until [[ -e "$out/up.$1" ]] || ! kill -0 "$1" 2>/dev/null; do sleep 0.05; done
+}
 # stop — on every exit, a signal's included: stop every job the runner still has, the one started
 # an instant before included, wait for them, and remove their files.
 # shellcheck disable=SC2317 # run by the trap
 stop() {
-  local running_jobs
+  local running_jobs job
   running_jobs="$(jobs -p)"
+  for job in $running_jobs; do await "$job"; done
   # shellcheck disable=SC2086 # one process id per word
   [[ -n "$running_jobs" ]] && kill $running_jobs 2>/dev/null
   wait
@@ -253,10 +262,11 @@ run() {
   while ((running >= max_jobs)); do wait -n; running=$((running - 1)); flush; done
   {
     check="" stopped=0 start=$SECONDS
-    trap 'stopped=1; [[ -z "$check" ]] || { kill "$check" 2>/dev/null; wait "$check"; exit 143; }' TERM
-    bash "$ROOT/$script" "$@" > "$out/$i" 2>&1 &
+    trap 'stopped=1; [[ -z "$check" ]] || { await "$check"; kill "$check" 2>/dev/null; wait "$check"; exit 143; }' TERM
+    : > "$out/up.$BASHPID"
+    (: > "$out/up.$BASHPID"; exec bash "$ROOT/$script" "$@") > "$out/$i" 2>&1 &
     check=$!
-    if ((stopped)); then kill "$check" 2>/dev/null; wait "$check"; exit 143; fi
+    if ((stopped)); then await "$check"; kill "$check" 2>/dev/null; wait "$check"; exit 143; fi
     wait "$check"
     echo $? > "$out/$i.rc"
     echo $((SECONDS - start)) > "$out/$i.s"

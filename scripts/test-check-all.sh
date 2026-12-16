@@ -497,10 +497,24 @@ stopped "a runner stopped by TERM" "$(repo stopped)"
 # A TERM that reaches a job after it started its check and before it holds the check's id is not
 # lost. A copy of the runner sleeps a second at that point of each job, so the TERM lands there.
 d="$(repo stopped-early)"
-sed 's|^    bash "\$ROOT/\$script" "\$@" > "\$out/\$i" 2>&1 &$|&\n    sleep 1|' "$RUNNER" > "$d/scripts/check-all.sh"
+sed 's|^    (.*exec bash "\$ROOT/\$script" "\$@") > "\$out/\$i" 2>&1 &$|&\n    sleep 1|' "$RUNNER" > "$d/scripts/check-all.sh"
 check "a copy of the runner waits between starting a check and taking its id" \
   test "$(grep -c '^    sleep 1$' "$d/scripts/check-all.sh")" -eq "$(($(grep -c '^    sleep 1$' "$RUNNER") + 1))"
 stopped "a runner stopped by TERM before a job holds its check's id" "$d"
+
+# A child that still has its parent's handlers catches a TERM and loses it. In a copy of the runner
+# each job but the first, and in another each check but the first, spends its first second so. The
+# first one's start brings the TERM, which so lands in that second of the others. The number of jobs
+# is set, since on one processor the first would run alone.
+deaf='((i == 0)) || { trap : TERM; sleep 1; trap - TERM; }; '
+d="$(repo stopped-deaf-job)"
+sed "s/^    check=\"\" stopped=0/    $deaf&/" "$RUNNER" > "$d/scripts/check-all.sh"
+check "a copy of the runner has jobs that lose a TERM at first" grep -qF "$deaf" "$d/scripts/check-all.sh"
+CHECK_ALL_JOBS=4 stopped "a runner stopped by TERM while a job would lose it" "$d"
+d="$(repo stopped-deaf-check)"
+sed "s/^    (: > /    ($deaf: > /" "$RUNNER" > "$d/scripts/check-all.sh"
+check "a copy of the runner has checks that lose a TERM at first" grep -qF "$deaf" "$d/scripts/check-all.sh"
+CHECK_ALL_JOBS=4 stopped "a runner stopped by TERM while a check would lose it" "$d"
 
 # A runner stopped while checks still run keeps the blocks it showed and shows nothing more: the
 # first check ends at once, every other sleeps, and the TERM comes once its block stands.
