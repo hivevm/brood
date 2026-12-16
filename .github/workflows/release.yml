@@ -17,7 +17,7 @@ name: Release
 # repository limits to the tags version/*; a ruleset limits who creates, moves, or deletes them
 # (clause 8).
 #
-# Its actions are pinned by commit SHA (SEC-action-refs-sha-for-release); Dependabot moves the
+# Its actions are pinned by commit SHA (SEC-release-actions-pinned-by-sha); Dependabot moves the
 # pins. The checkout runs with 'persist-credentials: false'; the release goes through gh, with the
 # publishing job's token. The tag reaches a script through the environment alone, never by
 # expression into its text.

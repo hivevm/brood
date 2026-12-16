@@ -1330,7 +1330,15 @@ async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_fre
         assert!(Instant::now() < deadline, "the host port stayed held");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    assert_eq!(forwards().await, serde_json::json!([]));
+    // `serve` lists a copy it takes once per poll, so the list follows the port.
+    while forwards().await != serde_json::json!([]) {
+        assert!(
+            Instant::now() < deadline,
+            "the closed forward stayed listed: {}",
+            forwards().await
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
 }
 
 /// The `forwards` of the first Workspace that `served` lists.

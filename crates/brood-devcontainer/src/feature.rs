@@ -395,6 +395,7 @@ pub fn parse_metadata(reference: &str, text: &str) -> Result<FeatureMetadata, De
         container_env.insert(name, text.to_string());
     }
     let mut mounts = Vec::new();
+    let mut not_applied = Vec::new();
     if let Some(list) = object.get("mounts") {
         let list = list
             .as_array()
@@ -412,7 +413,11 @@ pub fn parse_metadata(reference: &str, text: &str) -> Result<FeatureMetadata, De
         };
         for entry in list {
             let mount = match entry {
-                Value::String(text) => Mount::parse(&no_variable(text)?, &property)?,
+                Value::String(text) => {
+                    let (mount, relabel) = Mount::parse(&no_variable(text)?, &property)?;
+                    not_applied.extend(relabel);
+                    mount
+                }
                 Value::Object(map) => Mount::from_object(map, &property, &no_variable)?,
                 _ => {
                     return Err(feature_error(
@@ -449,7 +454,6 @@ pub fn parse_metadata(reference: &str, text: &str) -> Result<FeatureMetadata, De
             installs_after.push(FeatureRef::parse(text)?.key());
         }
     }
-    let mut not_applied = Vec::new();
     for property in FEATURE_NOT_APPLIED {
         if let Some(value) = object.get(*property) {
             let values: Vec<String> = match value {

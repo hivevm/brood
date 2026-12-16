@@ -62,6 +62,8 @@ OCI registry included, and refuse every other property.
      [API-container-env-in-remote-env §1](API-container-env-in-remote-env.md);
    - the options `tmpfs-mode` and `tmpfs-size` of a tmpfs mount in `mounts`, by
      [API-run-args-and-host-requirements §5](API-run-args-and-host-requirements.md);
+   - the options `z`, `Z`, `relabel=shared`, and `relabel=private` of a mount in its string form, by
+     [API-relabel-options-read-not-applied §1](API-relabel-options-read-not-applied.md);
    - `build`, by [ARC-images-built-from-dockerfile §1](ARC-images-built-from-dockerfile.md);
    - `initializeCommand`, `onCreateCommand`, `postCreateCommand`, and `postStartCommand`, by
      [SEC-lifecycle-and-host-commands §1](SEC-lifecycle-and-host-commands.md);

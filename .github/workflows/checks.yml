@@ -1,42 +1,54 @@
 name: Checks
 
-# Enforces the repository's rules as CI. Pure bash + coreutils — nothing is installed but nuc,
-# the Rust toolchain, and the engines the jobs podman and kiri measure (ShellCheck, used by the
-# shell job, ships preinstalled on the GitHub-hosted runner image). The git hooks hand their work
-# to nuc, so each job that runs a hook, through the self-test of the hooks or one that runs it
-# again, installs nuc first, from a release no older than nuc.toml requires, verified against its
-# checksum (NUC-hooks-run-nuc §4). The Action of hivevm/nuc-tools is not used: its major tag, the
-# one form SEC-action-refs-sha-for-release §1 allows here, moves to a new nuc unseen, and turned
-# these jobs red on main on 2026-12-15. Both jobs read NUC_VERSION and NUC_SHA256 below, which move
-# by hand. Dependabot moves only the Feature nuc of the Dev Container.
-# scripts/check-all.sh is the local equivalent; the rule docs/check-lists of
-# scripts/check-docs.sh holds its list, the jobs of this workflow, and the required checks
-# named in CONTRIBUTING.md together. Each job runs a check after its own self-test, and each
-# script's header says what it checks and which ADR it holds.
+# Enforces the repository's rules as CI. Each job calls scripts/check-all.sh, the same runner the
+# git hooks run locally, and runs no script beside it (NUC-host-is-an-adapter §4). The runner holds
+# the one list of checks, sensors, and self-tests; the rule github/check-lists of
+# scripts/host/github/check-github.sh holds that each job of a workflow calls it, and that the
+# required checks named in CONTRIBUTING.md name these jobs. On a pull request that changes a path
+# under scripts/, .agents/skills/, or .githooks/, and on main, the runner runs every self-test; on
+# any other pull request it runs a self-test by its inputs (NUC-checks-are-bash §6). It shows all
+# each check and sensor printed, with --verbose, for the reviewer. Each script's header says what
+# it checks and which ADR it holds.
 #
-# The sensors report for the reviewer and fail on nothing they count, except the plain rules,
-# which this workflow runs with --require, and the action references once a project runs that
-# sensor with --require; their self-tests fail like any check's. The sensors job checks out the
-# full history because five sensors read it. The review binding sensor runs in
-# review-binding.yml, the repository settings sensor on a human's instruction
-# (NUC-checks-are-bash §7); this workflow runs the self-test of each.
+# The template runs one job. This project runs one per engine its tests need, under the names its
+# accepted ADRs give them (OPS-ci-run-per-engine):
 #
-# The jobs build, integration, podman, and kiri install the toolchain of
-# OPS-rust-workspace-with-cargo: rustup, preinstalled on the runner, installs the release
-# rust-toolchain.toml pins. integration runs the tests that need a container engine, on the
-# runner's Docker (OPS-engine-tests-only-in-ci §4).
+#   build        the checks, and the workspace's format, lint, build, and test, without an engine
+#                (OPS-rust-workspace-with-cargo)
+#   integration  the tests that need an engine as well, on the runner's Docker
+#                (OPS-engine-tests-only-in-ci §4)
+#   podman, kiri Q-4's checklist as well, on the other engines Q-4 names
+#                (ARC-host-ids-gated-per-engine §8)
 #
-# podman and kiri run Q-4's checklist through scripts/check-integration.sh --checklist on the other
-# engines Q-4 names, as required checks like every job here (ARC-host-ids-gated-per-engine §8).
+# DOCKER_HOST names the engine, so the docker CLI of the check and bollard both reach it.
+# BROOD_INTEGRATION holds the options scripts/check-all.sh hands to scripts/check-integration.sh.
+# CHECK_ALL_JOBS is 1 beside an engine, so that no other check takes time from the engine tests.
+#
+# Nothing is installed but nuc, the Rust toolchain, and those engines. ShellCheck, which the shell
+# lint needs, ships preinstalled on the GitHub-hosted runner image, and so does rustup, which
+# installs the release rust-toolchain.toml pins. The git hooks hand their work to nuc, and the
+# runner runs the self-test of the hooks, so each job installs nuc first, from a release no older
+# than nuc.toml requires, verified against its checksum (NUC-hooks-run-nuc §4). The Action of
+# hivevm/nuc-tools is not used: its major tag, the one form SEC-release-actions-pinned-by-sha §1
+# allows here, moves to a new nuc unseen, and turned these jobs red on main on 2026-12-15. The jobs
+# read NUC_VERSION and NUC_SHA256 below, which move by hand. Dependabot moves only the Feature nuc
+# of the Dev Container.
+#
+# On a pull request the runner gets its range with --ci: the branch it goes into, its base, and
+# its head. The tests-kept, binding ADRs, plain rules, and review binding sensors read it, and the
+# fixups check fails a pull request into main that carries a fixup commit. The review binding
+# sensor reads the hand-off commit at the head (AGENTS.md, section 5) and reports for the reviewer.
+# A push to main, the weekly run, and a run started by hand name no pull request, and the runner
+# reads as it does locally. The scripts that run on a human's instruction run here only as their
+# self-tests (NUC-checks-are-bash §7).
+#
 # podman serves Podman's Docker-compatible API, rootful and rootless, each on a socket of its own.
 # The rootful socket is opened to the runner's user with 'chmod a+rw', which a runner that lives
 # for one job allows. kiri installs kiri-lite, the engine alone, from Kiri's GitHub release as a
 # .deb, pinned by its version and SHA-256 (SHA256SUMS of that release). Its systemd unit serves the
 # Docker Engine API on /run/kiri/docker.sock for the group 'kiri'. 'kiri host-access' gives the
 # runner's user access and starts the engine, as the package asks. The socket is opened to that
-# user with 'chmod a+rw' as well, since a group joined now counts only for later logins. In both
-# jobs DOCKER_HOST names the socket, so the docker CLI of the check and bollard both reach that
-# engine, not the runner's Docker.
+# user with 'chmod a+rw' as well, since a group joined now counts only for later logins.
 #
 # Every job is bounded by a timeout — a hung step would otherwise occupy a runner until the
 # platform's own six-hour limit — and every checkout runs with 'persist-credentials: false': the
@@ -73,16 +85,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  docs:
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       # Submodules are checked out because the link check resolves relative targets against the
       # working tree: a documentation link into a submodule would otherwise break in CI while
       # working locally. Their *contents* are never read — check-docs.sh enumerates via
       # `git ls-files`, which lists a submodule as one gitlink entry, not as its files. The whole
-      # history is fetched: the rule docs/adr-identifiers reads the identifiers of deleted ADRs
-      # off it, and the rule docs/template-release the release line at the merge base with main.
+      # history is fetched: the sensors and the fixups check read the commits of the range, the
+      # rule docs/adr-identifiers the identifiers of deleted ADRs, and the rule
+      # docs/template-release the release line at the merge base with main.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -97,115 +110,29 @@ jobs:
           install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
           echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/nuc-bin/nuc" --version
-      # The check's own tests run first: a check that is wrong passes nothing worth trusting.
-      - name: Self-test the documentation checks
-        run: bash scripts/test-check-docs.sh
-      - name: Check documentation consistency
-        run: bash scripts/check-docs.sh
-      - name: Self-test the map script of the normalize skill
-        run: bash scripts/test-normalize-remap.sh
-      - name: Self-test the readiness script of the pull request into main
-        run: bash scripts/test-ready-for-main.sh
-      - name: Self-test the drop script of a merged branch
-        run: bash scripts/test-drop-merged-branch.sh
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+      # The checkout of a pull request is the merge of its head into the target, which the
+      # sensors read as their head; the review binding sensor and the fixups check read the
+      # pull request's own head.
+      - name: Run the checks, the sensors, and the self-tests
+        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        env:
+          # The runner's Docker stays out of reach: the job integration runs the engine tests.
+          DOCKER_HOST: unix:///nonexistent/no-engine.sock
+          INTO: ${{ github.base_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
-  traceability:
+  integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      # The check's own tests run first: a check that is wrong passes nothing worth trusting.
-      - name: Self-test the traceability check
-        run: bash scripts/test-check-traceability.sh
-      - name: Check that accepted decisions and criteria are verified by tests
-        run: bash scripts/check-traceability.sh
-
-  devcontainer:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      # The check's own tests run first: a check that is wrong passes nothing worth trusting.
-      - name: Self-test the Dev Container check
-        run: bash scripts/test-check-devcontainer.sh
-      - name: Check that the Dev Container keeps the host engine out of reach
-        run: bash scripts/check-devcontainer.sh
-
-  sensors:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+          submodules: recursive
           fetch-depth: 0
-      # The sensor's own tests run first: a sensor that is wrong reports nothing worth reading.
-      - name: Self-test the tests-kept sensor
-        run: bash scripts/test-sensor-tests-kept.sh
-      # The base is the pull request's base branch, or the previous tip on a push to main.
-      - name: Report test files deleted and skip markers added since the base
-        run: bash scripts/sensor-tests-kept.sh "$BASE"
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      - name: Self-test the binding ADRs sensor
-        run: bash scripts/test-sensor-binding-adrs.sh
-      - name: Report the ADRs in force whose Applies to names a path the change touches
-        run: bash scripts/sensor-binding-adrs.sh "$BASE"
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      - name: Self-test the plain rules sensor
-        run: bash scripts/test-sensor-plain-rules.sh
-      - name: Check the rules the change adds to a project ADR, and report the rest
-        run: bash scripts/sensor-plain-rules.sh --require "$BASE"
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      - name: Self-test the revision-due sensor
-        run: bash scripts/test-sensor-revision-due.sh
-      - name: Report the changes since the last design revision
-        run: bash scripts/sensor-revision-due.sh
-      - name: Self-test the plan frontier sensor
-        run: bash scripts/test-sensor-plan-frontier.sh
-      - name: Report the tickets that may be claimed, the claimed, and the blocked
-        run: bash scripts/sensor-plan-frontier.sh
-      - name: Self-test the backlog sensor
-        run: bash scripts/test-sensor-backlog.sh
-      - name: Report the backlog entries on main and on unmerged local branches
-        run: bash scripts/sensor-backlog.sh
-      - name: Self-test the action references sensor
-        run: bash scripts/test-sensor-action-refs.sh
-      - name: Self-test the action references check
-        run: bash scripts/test-check-action-refs.sh
-      # Verifies: SEC-action-refs-sha-for-release — fails on an action
-      # outside release.yml not referenced by its major tag, and on one in it not pinned by SHA.
-      - name: Check that every action is referenced in the form its workflow takes
-        run: bash scripts/check-action-refs.sh
-      - name: Self-test the review binding sensor
-        run: bash scripts/test-sensor-review-binding.sh
-      # The repository settings sensor itself runs on a human's instruction
-      # (NUC-checks-are-bash §7).
-      - name: Self-test the repository settings sensor
-        run: bash scripts/test-sensor-repo-settings.sh
-      # The work measures sensor itself runs on a human's instruction (NUC-checks-are-bash §7).
-      - name: Self-test the work measures sensor
-        run: bash scripts/test-sensor-work-measures.sh
-      # The release notes sensor itself runs on a human's instruction (NUC-checks-are-bash §7).
-      - name: Self-test the release notes sensor
-        run: bash scripts/test-sensor-release-notes.sh
-      # The red commits sensor itself runs on a human's instruction, for its cost.
-      - name: Self-test the red commits sensor
-        run: bash scripts/test-sensor-red-commits.sh
-
-  shell:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
       - name: Install nuc, which the git hooks hand their work to
         run: |
           curl -fsSL --proto '=https' -o "$RUNNER_TEMP/nuc" \
@@ -215,49 +142,16 @@ jobs:
           install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
           echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/nuc-bin/nuc" --version
-      - name: Self-test the check runner
-        run: bash scripts/test-check-all.sh
-      - name: Self-test the git hooks
-        run: bash scripts/test-git-hooks.sh
-      - name: Self-test the pin check of the git hooks
-        run: bash scripts/test-check-hooks.sh
-      - name: Check that the git hooks are the pinned shims and nuc.toml runs their rules
-        run: bash scripts/check-hooks.sh
-      - name: Self-test the shell lint
-        run: bash scripts/test-check-shell.sh
-      - name: Lint shell scripts with ShellCheck
-        run: bash scripts/check-shell.sh
-
-  build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      # The check's own tests run first: a check that is wrong passes nothing worth trusting.
-      - name: Self-test the build check
-        run: bash scripts/test-check-build.sh
       - name: Install the toolchain rust-toolchain.toml pins
         run: rustup toolchain install
-      - name: Format, lint, build, and test the workspace
-        run: bash scripts/check-build.sh
-
-  integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Self-test the integration check
-        run: bash scripts/test-check-integration.sh
-      - name: Self-test the release build
-        run: bash scripts/test-build-release.sh
-      - name: Install the toolchain rust-toolchain.toml pins
-        run: rustup toolchain install
-      - name: Run the tests against the runner's Docker
-        run: bash scripts/check-integration.sh --require-engine
+      - name: Run everything, the tests against the runner's Docker included
+        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        env:
+          BROOD_INTEGRATION: --require-engine
+          CHECK_ALL_JOBS: 1
+          INTO: ${{ github.base_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
   podman:
     runs-on: ubuntu-latest
@@ -270,6 +164,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+      - name: Install nuc, which the git hooks hand their work to
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/nuc" \
+            "https://github.com/hivevm/nuc-tools/releases/download/v$NUC_VERSION/nuc-x86_64-unknown-linux-musl"
+          echo "$NUC_SHA256  $RUNNER_TEMP/nuc" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nuc-bin"
+          install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
+          echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nuc-bin/nuc" --version
       - name: Install the toolchain rust-toolchain.toml pins
         run: rustup toolchain install
       - name: Serve Podman's API, rootful
@@ -289,8 +194,14 @@ jobs:
           for _ in $(seq 30); do [ -S "$socket" ] && break; sleep 1; done
           [ -S "$socket" ] || { echo "Podman's rootless socket never appeared" >&2; exit 1; }
           echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
-      - name: Run Q-4's checklist against Podman
-        run: bash scripts/check-integration.sh --require-engine --checklist
+      - name: Run everything, Q-4's checklist against Podman included
+        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        env:
+          BROOD_INTEGRATION: --require-engine --checklist
+          CHECK_ALL_JOBS: 1
+          INTO: ${{ github.base_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
 
   kiri:
     runs-on: ubuntu-latest
@@ -302,6 +213,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+      - name: Install nuc, which the git hooks hand their work to
+        run: |
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/nuc" \
+            "https://github.com/hivevm/nuc-tools/releases/download/v$NUC_VERSION/nuc-x86_64-unknown-linux-musl"
+          echo "$NUC_SHA256  $RUNNER_TEMP/nuc" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/nuc-bin"
+          install -m 755 "$RUNNER_TEMP/nuc" "$RUNNER_TEMP/nuc-bin/nuc"
+          echo "$RUNNER_TEMP/nuc-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nuc-bin/nuc" --version
       - name: Install the toolchain rust-toolchain.toml pins
         run: rustup toolchain install
       - name: Install Kiri and serve its API
@@ -334,8 +256,14 @@ jobs:
           echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
       - name: Show the engine
         run: docker version
-      - name: Run Q-4's checklist against Kiri
-        run: bash scripts/check-integration.sh --require-engine --checklist
+      - name: Run everything, Q-4's checklist against Kiri included
+        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        env:
+          BROOD_INTEGRATION: --require-engine --checklist
+          CHECK_ALL_JOBS: 1
+          INTO: ${{ github.base_ref }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       - name: Kiri's log, after a failure
         if: failure()
         run: sudo journalctl -u kiri --no-pager | tail -200

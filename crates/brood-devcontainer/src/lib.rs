@@ -116,7 +116,8 @@ pub struct Definition {
     /// (API-run-args-and-host-requirements).
     pub host_requirements: HostRequirements,
     /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14),
-    /// then the keys of `hostRequirements` Brood does not check.
+    /// then the keys of `hostRequirements` Brood does not check, then the relabel options of its
+    /// mounts (API-relabel-options-read-not-applied §3).
     pub not_acted_on: Vec<String>,
 }
 
@@ -313,8 +314,14 @@ pub fn resolve_from(
     vars.container_folder = Some(&workspace_folder);
     let sub = |text: &str| vars.substitute(text);
 
+    // The relabel options of the mounts (API-relabel-options-read-not-applied §3).
+    let mut relabels = Vec::new();
     let workspace_mount = match string(&object, "workspaceMount")? {
-        Some(text) => Mount::parse(&sub(&text)?, "workspaceMount")?,
+        Some(text) => {
+            let (mount, relabel) = Mount::parse(&sub(&text)?, "workspaceMount")?;
+            relabels.extend(relabel);
+            mount
+        }
         None => match origin {
             Origin::Folder(folder) => Mount {
                 kind: MountKind::Bind,
@@ -384,7 +391,11 @@ pub fn resolve_from(
             .ok_or_else(|| invalid("mounts", "is no array"))?;
         for entry in list {
             mounts.push(match entry {
-                Value::String(text) => Mount::parse(&sub(text)?, "mounts")?,
+                Value::String(text) => {
+                    let (mount, relabel) = Mount::parse(&sub(text)?, "mounts")?;
+                    relabels.extend(relabel);
+                    mount
+                }
                 Value::Object(map) => Mount::from_object(map, "mounts", &sub)?,
                 _ => {
                     return Err(invalid(
@@ -466,6 +477,7 @@ pub fn resolve_from(
             .filter(|p| object.contains_key(**p))
             .map(|p| p.to_string())
             .chain(not_checked)
+            .chain(relabels)
             .collect(),
     })
 }

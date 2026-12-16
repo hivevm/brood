@@ -2,25 +2,25 @@
 # The conditions run in an inner bash, which expands their arguments.
 # shellcheck disable=SC2016
 #
-# Self-test of scripts/check-action-refs.sh.
-# Verifies: SEC-action-refs-sha-for-release
+# Self-test of scripts/host/github/check-action-refs.sh.
+# Verifies: SEC-release-actions-pinned-by-sha
 #
 # Each case writes a fixture root with workflows and a Dependabot configuration, and runs the
 # check against it: major tags and a release workflow pinned by SHA pass; a SHA outside the
 # release workflow, a major tag inside it, and a root without the Dependabot entry fail; a root
 # without a release workflow passes on its tags alone.
 #
-# Inputs: scripts/check-action-refs.sh scripts/sensor-action-refs.sh scripts/lib/
+# Inputs: scripts/host/github/check-action-refs.sh scripts/host/github/sensor-action-refs.sh scripts/lib/
 #
 # Usage:
-#     scripts/test-check-action-refs.sh
+#     scripts/host/github/test-check-action-refs.sh
 # Exit code 0 when every case passes, 1 otherwise.
 
 set -uo pipefail
 
-# shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
-CHECK="$ROOT/scripts/check-action-refs.sh"
+# shellcheck source-path=SCRIPTDIR source=../../lib/selftest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../lib/selftest.sh"
+CHECK="$ROOT/scripts/host/github/check-action-refs.sh"
 SHA="3d3c42e5aac5ba805825da76410c181273ba90b1"
 
 # root <dir> <checks ref> <release ref or -> <dependabot: yes|no> [<release comment>]

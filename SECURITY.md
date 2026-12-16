@@ -71,13 +71,14 @@ the built-in patterns miss.
 
 ## Actions in the workflows
 
-The workflows run first-party actions referenced by major version tag, and
-[`.github/dependabot.yml`](.github/dependabot.yml) raises a pull request when one publishes a new
-major. A tag is mutable: whoever controls the action's repository can repoint it. Whether to pin
-by commit SHA instead is the project's decision;
-[`scripts/sensor-action-refs.sh`](scripts/sensor-action-refs.sh) reports the forms in use and a
-mix of them to the reviewer. Once the project has decided, the same script run with `--require`
-fails on every reference outside the decided form.
+The workflows run actions of GitHub itself. A tag is mutable: whoever controls the action's
+repository can repoint it. So the release workflow, which holds the rights to publish, references
+each action by its commit SHA, and every other workflow by its major version tag
+([SEC-release-actions-pinned-by-sha](docs/adr/SEC-release-actions-pinned-by-sha.md)).
+[`.github/dependabot.yml`](.github/dependabot.yml) raises a pull request for a new major of a tag
+and for a new release of a SHA. The check
+[`scripts/host/github/check-action-refs.sh`](scripts/host/github/check-action-refs.sh) fails on a
+reference in the other form.
 
 ## Supported versions
 

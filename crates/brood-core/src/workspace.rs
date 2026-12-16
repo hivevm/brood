@@ -1547,6 +1547,156 @@ mod tests {
         assert!(notes.lock().unwrap()[0].contains("/cache"));
     }
 
+    // Verifies: API-relabel-options-read-not-applied G-11
+    #[tokio::test]
+    async fn a_mounts_relabel_option_is_named_as_not_applied_and_leaves_the_mount_as_without_it() {
+        let definition = |at: [&str; 3]| {
+            let [own, bind, volume] = at;
+            format!(
+                r#"{{ "image": "debian", "workspaceFolder": "/w",
+                     "workspaceMount": "type=bind,source=/src,target=/w{own}",
+                     "mounts": [ "type=bind,source=/host,target=/in{bind}",
+                                 "type=volume,source=v,target=/v{volume}" ],
+                     "features": {{ "ghcr.io/devcontainers/features/github-cli:1": {{}} }} }}"#
+            )
+        };
+        let hex = "ef".repeat(32);
+        let mut created = Vec::new();
+        // Each option and target, on an engine with and without SELinux.
+        for (at, feature, selinux) in [
+            (["", "", ""], "", false),
+            ([",z", ",Z", ",relabel=private"], ",relabel=shared", false),
+            (["", "", ""], "", true),
+            ([",z", ",Z", ",relabel=private"], ",relabel=shared", true),
+        ] {
+            let source = folder("relabel", "alpha", &definition(at));
+            let backend = FakeBackend {
+                log: format!("sha256:{hex}\n"),
+                selinux,
+                ..Default::default()
+            };
+            backend.files.lock().unwrap().insert(
+                format!("/features/{hex}/devcontainer-feature.json"),
+                archive(
+                    "devcontainer-feature.json",
+                    &format!(
+                        r#"{{ "id": "gh", "mounts": [ "type=volume,source=c,target=/c{feature}" ] }}"#
+                    ),
+                ),
+            );
+            let notes = std::sync::Mutex::new(Vec::new());
+            let progress = |p: Phase| {
+                if let Phase::NotApplied(text) = p {
+                    notes.lock().unwrap().push(text);
+                }
+            };
+            up_with(&backend, plan(&source, &no_env).unwrap(), &progress)
+                .await
+                .unwrap();
+            created.push(backend.created.lock().unwrap().last().unwrap().clone());
+            let notes = notes.into_inner().unwrap();
+            for (option, target) in at
+                .iter()
+                .copied()
+                .zip(["/w", "/in", "/v"])
+                .chain([(feature, "/c")])
+            {
+                let option = option.trim_start_matches(',');
+                let named = notes
+                    .iter()
+                    .any(|n| n.contains(&format!("'{option}'")) && n.contains(target));
+                assert_eq!(named, !option.is_empty(), "{option} at {target}: {notes:?}");
+            }
+        }
+        // What reaches the engine holds no trace of the options.
+        assert_eq!(created[0], created[1]);
+        assert_eq!(created[2], created[3]);
+    }
+
+    // Verifies: API-relabel-options-read-not-applied G-11
+    #[tokio::test]
+    async fn a_relabel_option_is_named_at_each_later_start_from_every_source() {
+        let definition = r#"{ "image": "debian", "mounts": [ "source=v,target=/v,z" ] }"#;
+        let names_it =
+            |notes: &[String]| notes.iter().any(|n| n.contains("'z'") && n.contains("/v"));
+        // A stopped Workspace, of a local folder, a clone in the volume, and one in a host folder.
+        for (source, _, outcome, _, notes) in
+            start_holding_host_ports("relabel-stopped", definition, "", false).await
+        {
+            assert_eq!(outcome.unwrap().outcome, Outcome::Started, "{source}");
+            assert!(names_it(&notes), "{source}: {notes:?}");
+        }
+        // One that runs already.
+        let source = folder("relabel-running", "alpha", definition);
+        let planned = plan(&source, &no_env).unwrap();
+        let backend = FakeBackend::default();
+        backend
+            .containers
+            .lock()
+            .unwrap()
+            .push(crate::ContainerSummary {
+                id: "c1".into(),
+                labels: HashMap::from([
+                    (NAME_LABEL.to_string(), planned.name.clone()),
+                    (SOURCE_LABEL.to_string(), planned.source.clone()),
+                ]),
+                state: "running".into(),
+            });
+        let notes = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            if let Phase::NotApplied(text) = p {
+                notes.lock().unwrap().push(text);
+            }
+        };
+        let up = up_with(&backend, planned, &progress).await.unwrap();
+        assert_eq!(up.outcome, Outcome::Running);
+        let notes = notes.into_inner().unwrap();
+        assert!(names_it(&notes), "{notes:?}");
+    }
+
+    // Verifies: API-relabel-options-read-not-applied
+    #[tokio::test]
+    async fn a_features_relabel_brood_cannot_read_is_refused_before_the_container_is_created() {
+        let hex = "ef".repeat(32);
+        for (mount, part) in [
+            ("type=volume,source=c,target=/c,relabel=no", "'relabel=no'"),
+            ("type=tmpfs,target=/c,z", "not to a tmpfs"),
+            ("type=volume,source=c,target=/c,z,Z", "'z' and 'Z'"),
+        ] {
+            let source = folder(
+                "relabel-feature",
+                "alpha",
+                r#"{ "image": "debian",
+                     "features": { "ghcr.io/devcontainers/features/github-cli:1": {} } }"#,
+            );
+            let backend = FakeBackend {
+                log: format!("sha256:{hex}\n"),
+                ..Default::default()
+            };
+            backend.files.lock().unwrap().insert(
+                format!("/features/{hex}/devcontainer-feature.json"),
+                archive(
+                    "devcontainer-feature.json",
+                    &format!(r#"{{ "id": "gh", "mounts": [ "{mount}" ] }}"#),
+                ),
+            );
+            let error = up(&backend, plan(&source, &no_env).unwrap())
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("{mount}: started"))
+                .to_string();
+            assert!(
+                error.contains(part) && error.contains("github-cli"),
+                "{mount}: {error}"
+            );
+            let created = backend.created.lock().unwrap();
+            assert!(
+                created.iter().all(|c| !c.labels.contains_key(NAME_LABEL)),
+                "{mount}: the Workspace's container was created"
+            );
+        }
+    }
+
     /// A Workspace named `alpha` of `source` in `state`.
     fn existing(source: &Path, state: &str) -> Workspace {
         Workspace {
