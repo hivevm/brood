@@ -479,7 +479,6 @@ fn the_run_args_reach_the_container() {
         r#"{ "image": "debian:bookworm-slim", "runArgs": [
             "--add-host=host.docker.internal:host-gateway", "--hostname", "hivevm-test",
             "--pids-limit=4096", "--tmpfs", "/scratch:mode=1777",
-            "--tmpfs", "/tools:rw,exec,nosuid,nodev,mode=1777", "--tmpfs", "/data:noexec",
             "--memory=256m", "--memory-swap=512m", "--cpus=0.5" ] }"#,
     );
     let (ok, _, stderr) = scratch.up(&folder);
@@ -492,15 +491,9 @@ fn the_run_args_reach_the_container() {
         "echo \"[$(hostname)] [$(stat -c %a /scratch)] \
          [$(grep -c host.docker.internal /etc/hosts)] \
          [$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo v1)] \
-         [$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo v1)] \
-         [$(cp /bin/echo /tools/say && /tools/say ran on a tmpfs)] \
-         [$(cp /bin/echo /data/say && { /data/say ran || echo kept from running; })]\"; exit\n",
+         [$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo v1)]\"; exit\n",
     );
     assert!(shown.contains("[hivevm-test]"), "{shown}");
-    // Each flag decides, whichever of the two the engine takes by default.
-    // Verifies: API-tmpfs-flags-passed-on
-    assert!(shown.contains("[ran on a tmpfs]"), "{shown}");
-    assert!(shown.contains("[kept from running]"), "{shown}");
     assert!(shown.contains("[1777]"), "{shown}");
     assert!(shown.contains("[1]"), "{shown}");
     // Under cgroup v1 the container has no files of cgroup v2 to read the limits from.
@@ -521,6 +514,36 @@ fn the_run_args_reach_the_container() {
     let (ok, stdout, stderr) = scratch.brood(&["stats"]);
     assert!(ok, "brood stats of all failed: {stderr}");
     assert!(stdout.contains(&name), "{stdout}");
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn the_remote_user_runs_a_program_from_a_tmpfs_as_its_flags_say() {
+    // Verifies: API-tmpfs-flags-passed-on
+    // A step of Q-4's checklist, since the engines take different flags by default: Docker noexec,
+    // Podman exec. With both named, one of them decides on each engine.
+    let scratch = Scratch::new("tmpfs");
+    let name = format!("brood-it-tmpfs-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{ "image": "mcr.microsoft.com/devcontainers/base:debian", "remoteUser": "vscode",
+            "runArgs": [ "--tmpfs", "/tmp:rw,exec,nosuid,nodev,mode=1777",
+                         "--tmpfs", "/data:noexec,mode=1777" ] }"#,
+    );
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up with a tmpfs failed: {stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch.shell(
+        "echo \"[$(id -un)] [$(cp /bin/echo /tmp/say && /tmp/say ran on a tmpfs)] \
+         [$(cp /bin/echo /data/say && { /data/say ran || echo kept from running; })]\"; \
+         grep -E ' /(tmp|data) ' /proc/mounts; exit\n",
+    );
+    eprintln!("checklist: a tmpfs with exec and one with noexec: {shown}");
+    assert!(shown.contains("[vscode]"), "{shown}");
+    assert!(shown.contains("[ran on a tmpfs]"), "{shown}");
+    assert!(shown.contains("[kept from running]"), "{shown}");
 }
 
 #[test]
