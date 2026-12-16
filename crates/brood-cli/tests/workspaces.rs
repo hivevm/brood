@@ -541,6 +541,7 @@ fn the_remote_user_runs_a_program_from_a_tmpfs_as_its_flags_say() {
          grep -E ' /(tmp|data) ' /proc/mounts; exit\n",
     );
     eprintln!("checklist: a tmpfs with exec and one with noexec: {shown}");
+    assert!(shown.contains(" /tmp tmpfs "), "{shown}");
     assert!(shown.contains("[vscode]"), "{shown}");
     assert!(shown.contains("[ran on a tmpfs]"), "{shown}");
     assert!(shown.contains("[kept from running]"), "{shown}");
