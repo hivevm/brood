@@ -3,8 +3,9 @@
 
 use std::io::{Error, ErrorKind};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -16,6 +17,15 @@ use crate::{Shared, error};
 
 /// How long a folder may take to answer, such as one on a network mount (§5).
 const PATIENCE: Duration = Duration::from_secs(10);
+
+/// How long the links in a folder may take together. One that has not answered by then, such as a
+/// link to a mount that hangs, is left out (§2). It is far below `PATIENCE`, so that the folder is
+/// listed without it.
+const LINK_PATIENCE: Duration = Duration::from_secs(2);
+
+/// How often another thread joins in while links wait to be followed. It bounds the threads of a
+/// listing to `LINK_PATIENCE / LINK_STEP`, and with them the dead links that hold up no other.
+const LINK_STEP: Duration = Duration::from_millis(10);
 
 #[derive(Deserialize)]
 pub(crate) struct FolderQuery {
@@ -50,7 +60,7 @@ pub(crate) async fn list<B: Backend>(
         );
     }
     let folder = PathBuf::from(&path);
-    match within(PATIENCE, move || listing(&folder)).await {
+    match within(PATIENCE, move || listing(&folder, Path::is_dir)).await {
         None => error(
             StatusCode::GATEWAY_TIMEOUT,
             format!(
@@ -98,8 +108,11 @@ pub(crate) async fn within<T: Send + 'static>(
 }
 
 /// The folders in `folder`, links to folders included (§2). An entry that cannot be examined, or
-/// whose name no JSON text can carry, is left out.
-fn listing(folder: &Path) -> Result<Listing, Error> {
+/// whose name no JSON text can carry, is left out. `leads_to_folder` follows a link, and may hang.
+fn listing(
+    folder: &Path,
+    leads_to_folder: impl Fn(&Path) -> bool + Send + Sync + 'static,
+) -> Result<Listing, Error> {
     // `..` after a link leads elsewhere than the text says, so the system resolves it. Any other
     // path stays as given: a link's name is the name of the Workspace started from it.
     let folder: PathBuf = if folder.components().any(|c| c == Component::ParentDir) {
@@ -107,14 +120,18 @@ fn listing(folder: &Path) -> Result<Listing, Error> {
     } else {
         folder.components().collect()
     };
-    let mut folders: Vec<String> = std::fs::read_dir(&folder)?
-        .filter_map(Result::ok)
-        .filter(|entry| match entry.file_type() {
-            Ok(kind) if kind.is_symlink() => entry.path().is_dir(),
-            Ok(kind) => kind.is_dir(),
-            Err(_) => false,
-        })
-        .filter_map(|entry| entry.file_name().into_string().ok())
+    let (mut found, mut links) = (Vec::new(), Vec::new());
+    for entry in std::fs::read_dir(&folder)?.filter_map(Result::ok) {
+        match entry.file_type() {
+            Ok(kind) if kind.is_symlink() => links.push(entry.path()),
+            Ok(kind) if kind.is_dir() => found.push(entry.path()),
+            _ => {}
+        }
+    }
+    found.extend(answering(links, leads_to_folder)?);
+    let mut folders: Vec<String> = found
+        .iter()
+        .filter_map(|path| path.file_name()?.to_str().map(String::from))
         .collect();
     folders.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
     let text = |path: &Path| path.to_string_lossy().into_owned();
@@ -125,9 +142,93 @@ fn listing(folder: &Path) -> Result<Listing, Error> {
     })
 }
 
+/// The `links` that lead to a folder, in no order, without those that do not answer in time. The
+/// threads draw the links from one queue, and another joins in at each step while links wait, so
+/// neither one that hangs nor many that take their time hold up the others.
+fn answering(
+    links: Vec<PathBuf>,
+    leads_to_folder: impl Fn(&Path) -> bool + Send + Sync + 'static,
+) -> Result<Vec<PathBuf>, Error> {
+    let mut waiting = links.len();
+    let queue = Arc::new(Mutex::new(links.into_iter()));
+    let leads_to_folder = Arc::new(leads_to_folder);
+    let (answer, answers) = channel();
+    let join_in = || {
+        let (queue, leads_to_folder) = (queue.clone(), leads_to_folder.clone());
+        let answer = answer.clone();
+        std::thread::Builder::new()
+            .name("host-folders".into())
+            .spawn(move || {
+                loop {
+                    // The lock ends with this statement, so a link that hangs does not hold it.
+                    let next = queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+                    let Some(link) = next else { break };
+                    let found = leads_to_folder(&link).then_some(link);
+                    // Nobody waits any more: the rest of the queue stays unread.
+                    if answer.send(found).is_err() {
+                        break;
+                    }
+                }
+            })
+    };
+    let mut found = Vec::new();
+    if waiting > 0 {
+        join_in()?;
+    }
+    let start = Instant::now();
+    let mut next_step = start + LINK_STEP;
+    while waiting > 0 {
+        let now = Instant::now();
+        let left = (start + LINK_PATIENCE).saturating_duration_since(now);
+        if now >= next_step && queue.lock().unwrap_or_else(PoisonError::into_inner).len() > 0 {
+            // Without another thread, those that run go on alone.
+            drop(join_in());
+            next_step = now + LINK_STEP;
+        }
+        // An answer that is there already is taken, even after the end.
+        if let Ok(link) = answers.recv_timeout(LINK_STEP.min(left)) {
+            found.extend(link);
+            waiting -= 1;
+        } else if left.is_zero() {
+            break;
+        }
+    }
+    Ok(found)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Verifies: API-host-folders-listed-by-name
+    #[test]
+    fn links_that_hang_are_left_out_and_every_other_folder_is_listed() {
+        let scratch = std::env::temp_dir().join(format!("brood-links-{}", std::process::id()));
+        std::fs::create_dir_all(scratch.join("folder")).unwrap();
+        std::fs::write(scratch.join("file"), "").unwrap();
+        let link = |name: &str| std::os::unix::fs::symlink("folder", scratch.join(name)).unwrap();
+        (0..30).for_each(|n| link(&format!("dead-{n}")));
+        (0..30).for_each(|n| link(&format!("live-{n}")));
+
+        let (hold, held) = channel::<()>();
+        let held = Mutex::new(held);
+        let listed = listing(&scratch, move |path| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            // A folder that is no link needs no look that may hang.
+            assert!(name.contains('-'), "{name} is no link");
+            if name.starts_with("dead") {
+                let _ = held.lock().map(|held| held.recv());
+            }
+            true
+        });
+        drop(hold);
+        std::fs::remove_dir_all(&scratch).unwrap();
+
+        let mut expected: Vec<_> = (0..30).map(|n| format!("live-{n}")).collect();
+        expected.push("folder".into());
+        expected.sort();
+        assert_eq!(listed.unwrap().folders, expected);
+    }
 
     // Verifies: API-host-folders-listed-by-name
     #[tokio::test]
@@ -140,6 +241,20 @@ mod tests {
         .await;
         assert!(answer.is_none());
         drop(hold);
+    }
+
+    // Verifies: API-host-folders-listed-by-name
+    #[test]
+    fn many_links_that_take_their_time_are_all_listed() {
+        // One after another they would take twice the time the links have.
+        let each = Duration::from_millis(5);
+        let links: Vec<_> = (0..800).map(|n| PathBuf::from(format!("/{n}"))).collect();
+        assert!(each * 800 >= LINK_PATIENCE * 2);
+        let found = answering(links, move |_| {
+            std::thread::sleep(each);
+            true
+        });
+        assert_eq!(found.unwrap().len(), 800);
     }
 
     // Verifies: API-host-folders-listed-by-name
