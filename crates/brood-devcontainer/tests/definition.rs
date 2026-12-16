@@ -452,7 +452,7 @@ fn the_flags_of_a_tmpfs_are_read_as_written_and_a_contradiction_is_refused() {
         ("tf-exec", "exec,mode=1777,noexec", "'exec' and 'noexec'"),
         ("tf-suid", "nosuid,suid", "'nosuid' and 'suid'"),
         ("tf-dev", "dev,nodev", "'dev' and 'nodev'"),
-        ("tf-twice", "exec,exec", "'exec' and 'exec'"),
+        ("tf-twice", "exec,exec", "'exec' twice"),
         ("tf-unknown", "exec,noatime", "'noatime'"),
         ("tf-value", "exec=1", "'exec=1'"),
         (

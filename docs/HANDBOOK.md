@@ -398,8 +398,9 @@ nothing
 - `--tmpfs <path>[:<options>]`, the options `mode=<octal>`, `size=<size>`, and one each of `rw` or
   `ro`, `exec` or `noexec`, `suid` or `nosuid`, and `dev` or `nodev`
   ([API-tmpfs-flags-passed-on](adr/API-tmpfs-flags-passed-on.md)). Without them the engine's
-  defaults hold, `noexec`, `nosuid`, and `nodev` with Docker and Podman, so a program in `/tmp`
-  needs `exec`. A tmpfs in `mounts` takes `tmpfs-mode` and `tmpfs-size` alone;
+  defaults hold, and the engines differ: Docker runs no program from a tmpfs, and Podman does. So
+  write `exec` or `noexec` where it matters. A tmpfs in `mounts` takes `tmpfs-mode` and
+  `tmpfs-size` alone;
 - `--memory <size>`, such as `4g`;
 - `--memory-swap <size>`, memory and swap together, with `--memory`; or `-1` for no limit of
   swap;

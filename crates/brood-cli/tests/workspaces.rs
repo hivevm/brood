@@ -479,7 +479,7 @@ fn the_run_args_reach_the_container() {
         r#"{ "image": "debian:bookworm-slim", "runArgs": [
             "--add-host=host.docker.internal:host-gateway", "--hostname", "hivevm-test",
             "--pids-limit=4096", "--tmpfs", "/scratch:mode=1777",
-            "--tmpfs", "/tools:rw,exec,nosuid,nodev,mode=1777",
+            "--tmpfs", "/tools:rw,exec,nosuid,nodev,mode=1777", "--tmpfs", "/data:noexec",
             "--memory=256m", "--memory-swap=512m", "--cpus=0.5" ] }"#,
     );
     let (ok, _, stderr) = scratch.up(&folder);
@@ -493,12 +493,14 @@ fn the_run_args_reach_the_container() {
          [$(grep -c host.docker.internal /etc/hosts)] \
          [$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo v1)] \
          [$(cat /sys/fs/cgroup/cpu.max 2>/dev/null || echo v1)] \
-         [$(cp /bin/echo /tools/say && /tools/say ran on a tmpfs)]\"; exit\n",
+         [$(cp /bin/echo /tools/say && /tools/say ran on a tmpfs)] \
+         [$(cp /bin/echo /data/say && /data/say ran 2>/dev/null || echo kept from running)]\"; exit\n",
     );
     assert!(shown.contains("[hivevm-test]"), "{shown}");
-    // A program runs from a tmpfs with exec, which the engine mounts without it by default.
+    // Each flag decides, whichever of the two the engine takes by default.
     // Verifies: API-tmpfs-flags-passed-on
     assert!(shown.contains("[ran on a tmpfs]"), "{shown}");
+    assert!(shown.contains("[kept from running]"), "{shown}");
     assert!(shown.contains("[1777]"), "{shown}");
     assert!(shown.contains("[1]"), "{shown}");
     // Under cgroup v1 the container has no files of cgroup v2 to read the limits from.

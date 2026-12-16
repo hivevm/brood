@@ -197,12 +197,17 @@ fn tmpfs(value: &str) -> Result<(String, String), String> {
     let mut named: [Option<&str>; TMPFS_PAIRS.len()] = Default::default();
     for option in options.split(',').filter(|o| !o.is_empty()) {
         if let Some(pair) = TMPFS_PAIRS.iter().position(|p| p.contains(&option)) {
-            if let Some(first) = named[pair].replace(option) {
-                return Err(format!(
-                    "names the tmpfs options '{first}' and '{option}', of which it takes one"
-                ));
+            match named[pair].replace(option) {
+                None => continue,
+                Some(first) if first == option => {
+                    return Err(format!("names the tmpfs option '{option}' twice"));
+                }
+                Some(first) => {
+                    return Err(format!(
+                        "names the tmpfs options '{first}' and '{option}', of which it takes one"
+                    ));
+                }
             }
-            continue;
         }
         match option.split_once('=') {
             Some(("mode", v)) => {
