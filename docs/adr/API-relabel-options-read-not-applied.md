@@ -1,6 +1,6 @@
 # API-relabel-options-read-not-applied: Brood reads the relabel options `z`, `Z`, and `relabel` of a mount, applies none of them, and names each
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-16
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace
