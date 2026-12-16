@@ -328,8 +328,10 @@ it lists the home of the user that runs `brood serve`:
 ```
 
 The names are sorted without regard to case. Hidden folders and links to folders are among them;
-files are not. `parent` is null for `/`. A path with `..` is resolved, and `path` names the result.
-The endpoint reads what the user of `brood serve` may read, and changes nothing.
+files are not. An entry that does not answer, such as a link to a network mount that hangs, is left
+out, and the answer then takes some 2 seconds longer. `parent` is null for `/`. A path with `..` is
+resolved, and `path` names the result. The endpoint reads what the user of `brood serve` may read,
+and changes nothing.
 
 | Status | Why |
 |--------|-----|
