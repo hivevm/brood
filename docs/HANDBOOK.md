@@ -359,7 +359,7 @@ definition with any other property by name, before it calls the engine
 | `remoteUser`, `containerUser` | the user of the processes Brood starts, and of the container |
 | `containerEnv` | the container's environment |
 | `remoteEnv` | the environment of the processes Brood starts; `${containerEnv:NAME}` reads the container's |
-| `mounts` | binds, volumes, and tmpfs, as strings or objects |
+| `mounts` | binds, volumes, and tmpfs, as strings or objects; a relabel option is named and not applied, see below |
 | `features` | Features from an OCI registry, installed into a derived image |
 | `overrideFeatureInstallOrder` | the order of Features that could install together |
 | `initializeCommand` | runs on the host before the container; for a Git URL only on request |
@@ -452,6 +452,11 @@ display. `brood up` names it in the phase `selinux-off`. SELinux then does not s
 container from the host; its namespaces, capabilities, and seccomp still do. Brood relabels no
 host folder, and a Workspace without host binds keeps SELinux
 ([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)).
+
+A mount written for Podman may carry `z`, `Z`, `relabel=shared`, or `relabel=private`. Brood reads
+the option and does not apply it. `brood up` names it with the mount's target in the phase
+`not-applied`, with or without SELinux. `Z` therefore gives the mount no label of its own
+([API-relabel-options-read-not-applied](adr/API-relabel-options-read-not-applied.md)).
 
 ## 7. Forwarded ports
 

@@ -63,14 +63,20 @@ impl Tmpfs {
 
 impl Mount {
     /// A mount in the string form `type=bind,source=/a,target=/b[,readonly]`. `property` names
-    /// where it stands, for the message of a mount that Brood cannot read.
-    pub(crate) fn parse(text: &str, property: &str) -> Result<Self, DefinitionError> {
+    /// where it stands, for the message of a mount that Brood cannot read. Beside the mount stands
+    /// the relabel option it carries, which Brood names and does not apply
+    /// (API-relabel-options-read-not-applied §2, §3).
+    pub(crate) fn parse(
+        text: &str,
+        property: &str,
+    ) -> Result<(Self, Option<String>), DefinitionError> {
         let invalid = |why: String| DefinitionError::Invalid {
             property: property.to_string(),
             message: format!("'{text}': {why}"),
         };
         let (mut kind, mut source, mut target, mut read_only) = (None, None, None, false);
         let mut tmpfs = Tmpfs::default();
+        let mut relabel = None;
         for part in text.split(',').map(str::trim).filter(|p| !p.is_empty()) {
             let (key, value) = match part.split_once('=') {
                 Some((k, v)) => (k.trim(), Some(v.trim())),
@@ -88,6 +94,13 @@ impl Mount {
                 ("readonly" | "ro", Some("false" | "0")) => read_only = false,
                 // A hint for Docker Desktop on macOS that changes nothing in the container.
                 ("consistency", Some(_)) => {}
+                ("z" | "Z", None) | ("relabel", Some("shared" | "private")) => {
+                    if let Some(first) = relabel.replace(part) {
+                        return Err(invalid(format!(
+                            "the mount options '{first}' and '{part}' both ask for a relabel"
+                        )));
+                    }
+                }
                 ("tmpfs-mode", Some(v)) => tmpfs.mode = Some(Tmpfs::mode_of(v).map_err(&invalid)?),
                 ("tmpfs-size", Some(v)) => tmpfs.size = Some(Tmpfs::size_of(v).map_err(&invalid)?),
                 _ => {
@@ -104,7 +117,15 @@ impl Mount {
             ));
         }
         mount.tmpfs = tmpfs;
-        Ok(mount)
+        if let Some(option) = relabel
+            && mount.kind == MountKind::Tmpfs
+        {
+            return Err(invalid(format!(
+                "the mount option '{option}' belongs to a bind or a volume, not to a tmpfs"
+            )));
+        }
+        let relabel = relabel.map(|o| format!("the mount option '{o}' at {}", mount.target));
+        Ok((mount, relabel))
     }
 
     /// A mount in the object form `{ "type": "bind", "source": "/a", "target": "/b" }`.
@@ -179,7 +200,7 @@ mod tests {
 
     #[test]
     fn the_string_form_reads_type_source_target_and_readonly() {
-        let mount = Mount::parse(
+        let (mount, _) = Mount::parse(
             "type=bind, source=/home/me/.claude,target=/home/vscode/.claude,readonly,consistency=cached",
             "mounts",
         )
@@ -195,7 +216,7 @@ mod tests {
                 tmpfs: Default::default(),
             }
         );
-        let volume = Mount::parse("source=cache,dst=/cache", "mounts").unwrap();
+        let (volume, _) = Mount::parse("source=cache,dst=/cache", "mounts").unwrap();
         assert_eq!(volume.kind, MountKind::Volume);
     }
 
@@ -215,6 +236,49 @@ mod tests {
                 error.contains(part) && error.contains("mounts"),
                 "{text}: {error}"
             );
+        }
+    }
+
+    // Verifies: API-relabel-options-read-not-applied G-11
+    #[test]
+    fn a_relabel_option_is_read_and_returned_beside_the_mount() {
+        for kind in ["bind", "volume"] {
+            let plain = format!("type={kind},source=/a,target=/b");
+            let (mount, none) = Mount::parse(&plain, "mounts").unwrap();
+            assert_eq!(none, None);
+            for option in ["z", "Z", "relabel=shared", "relabel=private"] {
+                let (read, relabel) = Mount::parse(&format!("{plain},{option}"), "mounts").unwrap();
+                assert_eq!(read, mount, "{option}");
+                let named = relabel.unwrap_or_else(|| panic!("{option}: not named"));
+                assert!(
+                    named.contains(&format!("'{option}'")) && named.contains("/b"),
+                    "{named}"
+                );
+            }
+        }
+    }
+
+    // Verifies: API-relabel-options-read-not-applied G-11
+    #[test]
+    fn a_relabel_brood_cannot_read_is_refused_by_name() {
+        for (text, parts) in [
+            (
+                "type=bind,source=/a,target=/b,relabel=no",
+                &["'relabel=no'"][..],
+            ),
+            ("type=bind,source=/a,target=/b,relabel", &["'relabel'"]),
+            ("type=tmpfs,target=/b,z", &["'z'", "tmpfs"]),
+            ("z,type=tmpfs,target=/b", &["'z'", "tmpfs"]),
+            ("type=bind,source=/a,target=/b,z,Z", &["'z'", "'Z'"]),
+            (
+                "type=bind,source=/a,target=/b,z,relabel=shared",
+                &["'z'", "'relabel=shared'"],
+            ),
+        ] {
+            let error = Mount::parse(text, "mounts").unwrap_err().to_string();
+            for part in parts {
+                assert!(error.contains(part), "{text}: {error}");
+            }
         }
     }
 }
