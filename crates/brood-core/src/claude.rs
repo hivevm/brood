@@ -307,16 +307,19 @@ fn candidate_folders(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Vec<
 
 /// What a Workspace of `definition` gets where its logins are withheld: nothing. Refuses, before
 /// any call to the engine, a mount of the Definition's own from the host whose source is a login
-/// folder or the folder of the profiles, lies in one, or holds one, as `$HOME` does; and one whose source is no absolute path,
-/// or any such mount where no login folder can be told (SEC-logins-chosen-by-profile §4).
+/// folder, lies in one, or holds one, as `$HOME` does; and one whose source is no absolute path, or
+/// any such mount where no login folder can be told (SEC-logins-chosen-by-profile §4). Brood's own
+/// folders count too: the one of the settings and profiles, and the one of the host's copy of Claude
+/// Code, from which other Workspaces are installed (OPS-claude-kept-on-host §5).
 pub fn withhold(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Shared, CoreError> {
     let refuse = |mount: &Mount, why: String| {
         CoreError::Workspace(format!(
-            "{}: the mount {} → {} {why}, which this Workspace does not get; `--logins host` \
-             (logins in the API) gives it the host's logins; read the definition first",
+            "{}: the mount {} → {} {why}, which this Workspace does not get; --logins (logins in \
+             the API) names the logins it gets: a profile's, or with `--logins host` the host's \
+             own; read the definition first",
             definition.file.display(),
             mount.source.as_deref().unwrap_or_default(),
             mount.target,
@@ -363,13 +366,20 @@ pub fn withhold(
                 }
             }
         }
-        if let Some(profiles) = crate::profiles::root(env).map(|p| resolved(&p))
-            && (source.starts_with(&profiles) || profiles.starts_with(&source))
-        {
-            return Err(refuse(
-                mount,
-                format!("reaches brood's login profiles ({})", profiles.display()),
-            ));
+        let own = [
+            ("settings and login profiles", crate::settings::folder(env)),
+            ("copy of Claude Code", crate::claude_copy::folder(env)),
+        ];
+        for (what, folder) in own {
+            let Some(folder) = folder.map(|f| resolved(&f)) else {
+                continue;
+            };
+            if source.starts_with(&folder) || folder.starts_with(&source) {
+                return Err(refuse(
+                    mount,
+                    format!("reaches brood's own {what} ({})", folder.display()),
+                ));
+            }
         }
     }
     Ok(Shared {
@@ -676,6 +686,9 @@ mod tests {
             home.clone(),
             home.join(".claude/projects"),
             home.join(".config"),
+            home.join(".cache"),
+            home.join(".cache/brood/claude/linux-x64"),
+            home.join(".config/brood/settings.json"),
             work.join("claude"),
             work.parent().unwrap().to_path_buf(),
         ] {

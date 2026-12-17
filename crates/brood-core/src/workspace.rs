@@ -215,8 +215,8 @@ impl<'a> LoginVariables<'a> {
         match read.first() {
             Some(name) => Err(refuse(format!(
                 "{}: ${{localEnv:{name}}} reads a login of the host, which this Workspace does not \
-                 get; `--logins host` (logins in the API) gives it the host's logins; read the \
-                 definition first",
+                 get; --logins (logins in the API) names the logins it gets, with `--logins host` \
+                 the host's own; read the definition first",
                 definition.file.display()
             ))),
             None => Ok(()),
@@ -473,10 +473,10 @@ async fn plan_source<'b, B: Backend + 'b>(
 ) -> Result<(&'b B, Plan), CoreError> {
     if git::is_url(source) {
         let backend = connect()?;
-        // Nothing is cloned for a Workspace that has its clone in the volume already.
+        // Nothing is cloned for a URL that has its clone in the volume already.
         let into = match into {
             Some(_) if request.into_is_default => {
-                let there = list(backend).await?.into_iter().any(|w| w.source == source);
+                let there = git::volume_holds(backend, source).await?;
                 into.filter(|_| !there)
             }
             into => into,
@@ -799,12 +799,17 @@ pub async fn up_with<B: Backend>(
     // container lacks.
     if let Step::Start(container) | Step::Running(container) = &decision.step {
         let labels = backend.inspect(container).await?.labels;
-        if let (Some(asked), Some(has)) = (&plan.request.logins, labels.get(LOGINS_LABEL))
-            && asked.to_string() != *has
+        let has = labels.get(LOGINS_LABEL);
+        if let Some(asked) = &plan.request.logins
+            && has != Some(&asked.to_string())
         {
+            // A brood before the label made the container, with the host's logins or without any.
+            let has = has.map_or("keeps those it was made with".into(), |h| {
+                format!("has '{h}'")
+            });
             progress(Phase::NotApplied(format!(
-                "the logins '{asked}', which a container gets only when it is created: it has \
-                 '{has}'; `brood rm {}` and `brood up` create it anew",
+                "the logins '{asked}', which a container gets only when it is created: it {has}; \
+                 `brood rm {}` and `brood up` create it anew",
                 plan.name
             )));
         }
@@ -870,7 +875,7 @@ pub async fn up_with<B: Backend>(
         Step::Running(container) => (container, Outcome::Running),
         Step::Start(container) => {
             // The engine starts no bind of a missing source.
-            claude::create_missing(&plan.logins.folders)?;
+            make_login_folders(&plan)?;
             display.refresh();
             if let Some(command) = &decision.host_command {
                 run_on_host(command, plan.host_folder.as_deref(), progress).await?;
@@ -910,7 +915,7 @@ pub async fn up_with<B: Backend>(
             for line in derived.not_applied {
                 progress(Phase::NotApplied(line));
             }
-            claude::create_missing(&plan.logins.folders)?;
+            make_login_folders(&plan)?;
             if let Some(command) = &decision.host_command {
                 run_on_host(command, plan.host_folder.as_deref(), progress).await?;
             }
@@ -957,6 +962,24 @@ pub async fn up_with<B: Backend>(
         create_commands,
         start_commands,
     })
+}
+
+/// Makes the login folders the engine needs. A profile removed since the plan is refused, not made
+/// again: only the user makes one (SEC-logins-chosen-by-profile §7).
+fn make_login_folders(plan: &Plan) -> Result<(), CoreError> {
+    if let Logins::Profile(name) = &plan.choice
+        && let Some(gone) = plan
+            .logins
+            .folders
+            .iter()
+            .find(|f| !f.parent().is_some_and(Path::is_dir))
+    {
+        return Err(refuse(format!(
+            "the login profile '{name}' was removed meanwhile: {} is gone",
+            gone.display()
+        )));
+    }
+    claude::create_missing(&plan.logins.folders)
 }
 
 /// How a start goes on with the Workspace of its name.
@@ -2872,11 +2895,12 @@ mod tests {
         assert!(missing.contains("Claude Code or gh"), "{phases:?}");
         assert_eq!(detail("logins-withheld"), "");
 
-        // The file of a login is told by its name; what it holds is not read.
-        std::fs::write(work.join("claude/.credentials.json"), "").unwrap();
+        // The file of a login is told by its name; what it holds reaches no phase.
+        std::fs::write(work.join("claude/.credentials.json"), "top-secret").unwrap();
         let phases = phases_of(&volume_with(definition), URL, &env, request.clone()).await;
         let missing = phases.iter().find(|(k, _)| *k == "logins-missing").unwrap();
         assert!(missing.1.contains("no login of gh"), "{missing:?}");
+        assert!(!format!("{phases:?}").contains("top-secret"));
         std::fs::write(work.join("gh/hosts.yml"), "").unwrap();
         let phases = phases_of(&volume_with(definition), URL, &env, request).await;
         assert!(phases.iter().all(|(k, _)| *k != "logins-missing"));
@@ -2940,6 +2964,22 @@ mod tests {
         assert!(phases.iter().any(|(k, _)| *k == "logins-missing"));
         let phases = phases_of(&backend, source, &env, work()).await;
         assert!(phases.iter().all(|(k, _)| *k != "not-applied"));
+        // One made before the label keeps its logins too, and the start says that as well.
+        backend.info.labels.clear();
+        let phases = phases_of(&backend, source, &env, asked(Logins::None)).await;
+        assert!(
+            phases
+                .iter()
+                .any(|(k, d)| *k == "not-applied" && d.contains("keeps those it was made with")),
+            "{phases:?}"
+        );
+        // A profile removed between the plan and the creation is not made again.
+        let mut planned = plan_folder(&local, &env, false, work()).unwrap();
+        planned.host_ids = None;
+        std::fs::remove_dir_all(home.join(".config/brood/logins/work")).unwrap();
+        let error = up(&FakeBackend::default(), planned).await.unwrap_err();
+        assert!(error.to_string().contains("removed meanwhile"), "{error}");
+        assert!(!home.join(".config/brood/logins/work").exists());
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -3678,11 +3718,8 @@ mod tests {
             into_is_default: true,
             ..Request::default()
         };
-        for (there, in_volume) in [(None, false), (Some(URL), true)] {
-            let mut backend = volume_with_definition(false);
-            if let Some(source) = there {
-                backend.containers = FakeBackend::with(&[("id", "hello", source)]).containers;
-            }
+        for there in [false, true] {
+            let backend = volume_with_definition(there);
             let (_, planned) = plan_source(
                 || Ok(&backend),
                 URL,
@@ -3694,7 +3731,7 @@ mod tests {
             )
             .await
             .unwrap();
-            assert_eq!(planned.volume_clone, in_volume, "{there:?}");
+            assert_eq!(planned.volume_clone, there);
         }
     }
 

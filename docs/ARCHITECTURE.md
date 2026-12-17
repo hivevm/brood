@@ -41,8 +41,9 @@ host serves each forwarded port of a Workspace on the host's loopback, and answe
 a Unix socket of the host's user
 ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)). The engine pulls
 images from their registries, and short-lived helper containers fetch Features from a registry
-and clone Git URLs from their remotes. In a Workspace without Claude Code, Anthropic's installer
-downloads it.
+and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
+Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
+([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 
 ## Building blocks
 
@@ -536,6 +537,9 @@ places:
 - the name of the current Workspace in `$XDG_STATE_HOME/brood/current`, and the X11 cookie of
   each Workspace given the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
 - the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
-  `/tmp/brood-<uid>/`.
+  `/tmp/brood-<uid>/`;
+- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, and the login profiles in
+  `$XDG_CONFIG_HOME/brood/logins/`;
+- the host's copy of Claude Code in `$XDG_CACHE_HOME/brood/claude/`, which can be deleted.
 
-The logins stay in the host's own folders.
+The host's own logins stay in their folders.

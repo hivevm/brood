@@ -219,9 +219,7 @@ function showStartHint() {
   const folder = $("folder");
   const path = folder.value.trim();
   $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
-  // The folder the settings clone into, where none is given.
-  const kept = hostSettings["start.cloneInto"]?.value;
-  folder.placeholder = url ? kept ?? "/home/me/src" : "/home/me/src/app";
+  folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
   // What holds without a choice: a Git URL never gets a login unasked.
   const logins = hostSettings["logins.default"]?.value ?? "host";
@@ -231,7 +229,6 @@ function showStartHint() {
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
   $("start-hint").textContent = !url ? "Starts the project in this folder."
     : path ? "Clones the repository into a subfolder of this folder, and starts it."
-      : kept ? `Clones the repository into a subfolder of ${kept}, as the settings say, and starts it.`
       : "Clones the repository into Brood's volume dc-projects, and starts it.";
 }
 
@@ -307,7 +304,19 @@ $("chooser-choose").addEventListener("click", () => {
   $("folder-chooser").close();
 });
 
-$("clone-from").addEventListener("input", showStartHint);
+// A Git URL fills in the folder the settings clone into, once; emptied, it means the volume.
+let filledIn = "";
+$("clone-from").addEventListener("input", () => {
+  const folder = $("folder");
+  const kept = hostSettings["start.cloneInto"]?.value ?? "";
+  if (!$("clone-from").value.trim()) {
+    if (filledIn && folder.value === filledIn) folder.value = "";
+    filledIn = "";
+  } else if (!filledIn && !folder.value && kept) {
+    folder.value = filledIn = kept;
+  }
+  showStartHint();
+});
 $("folder").addEventListener("input", showStartHint);
 onChange(showStartHint);
 showStartHint();
@@ -325,7 +334,8 @@ $("start").addEventListener("submit", (event) => {
   socket.addEventListener("open", () => {
     socket.send(JSON.stringify({
       source: url || folder,
-      into: (url && folder) || null,
+      // Empty, it means the volume, whatever the settings say.
+      into: url ? folder : null,
       logins: $("logins").value || null,
       display: $("display").checked,
     }));

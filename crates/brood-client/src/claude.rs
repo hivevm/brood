@@ -71,6 +71,8 @@ echo "brood-says=$folder"
 const INSTALL_COPY: &str = r#"
 copy="$1/claude"
 trap 'rm -f "$copy"; rmdir "$1" 2>/dev/null' EXIT
+# dash runs the EXIT trap at no signal, and a dropped install is hung up.
+trap 'exit 9' HUP TERM INT
 # Without a version, the copy did not arrive whole, and only its removal is left to do.
 [ -n "$2" ] || exit 8
 # The install writes nothing into the host's configuration, which the Workspace shares.
@@ -89,6 +91,9 @@ mkdir -p "$versions" "$HOME/.local/bin" && mv -f "$copy" "$versions/$2" \
 
 /// The longest an install may take before Brood gives up on it, the download included (§9).
 pub const INSTALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+/// The longest a question to the login shell may take.
+const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How a Workspace holds Claude Code after `brood up` (§10).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,9 +182,8 @@ pub fn command(args: &[String]) -> Vec<String> {
 
 impl Connection {
     /// Whether the Workspace's user has Claude Code, as its login shell finds it.
-    pub async fn has_claude(&mut self) -> Result<bool, ClientError> {
-        let argv = ["sh", "-c", HAS].map(String::from).to_vec();
-        Ok(self.wait(&argv).await?.0 == 0)
+    pub async fn has_claude(&mut self) -> Result<bool, String> {
+        Ok(self.ask(HAS).await?.0 == 0)
     }
 
     /// Installs Claude Code with the installer at `installer`, as the Workspace's user, where it
@@ -241,10 +245,22 @@ impl Connection {
             })
     }
 
+    /// `wait` for `script`, which only answers a question, with a time limit: the login shell runs
+    /// what the image's profile holds (§9).
+    async fn ask(&mut self, script: &str) -> Result<(i32, String, String), String> {
+        let argv = ["sh", "-c", script].map(String::from);
+        match tokio::time::timeout(ASK_LIMIT, self.wait(&argv)).await {
+            Ok(answer) => answer.map_err(unheard),
+            Err(_) => Err(format!(
+                "the Workspace's login shell did not answer within {} seconds",
+                ASK_LIMIT.as_secs()
+            )),
+        }
+    }
+
     /// What `script` says on the line it marks for Brood, or why it failed.
     async fn answer(&mut self, script: &str) -> Result<String, String> {
-        let argv = ["sh", "-c", script].map(String::from);
-        let (code, stdout, stderr) = self.wait(&argv).await.map_err(unheard)?;
+        let (code, stdout, stderr) = self.ask(script).await?;
         match stdout.lines().find_map(|l| l.strip_prefix("brood-says=")) {
             Some(said) if code == 0 => Ok(said.trim().to_string()),
             _ => Err(last_line(&stderr)),

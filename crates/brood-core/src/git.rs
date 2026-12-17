@@ -312,6 +312,13 @@ async fn volume_config<B: Backend>(backend: &B, name: &str) -> Result<Option<Str
     held?.map(|archive| first_file(&archive)).transpose()
 }
 
+/// Whether the volume holds the clone of `url` already.
+pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<bool, CoreError> {
+    backend.create_volume(VOLUME).await?;
+    let config = volume_config(backend, &repo_name(url)?).await?;
+    Ok(config.is_some_and(|c| origin_of(&c).is_some_and(|o| same_repository(&o, url))))
+}
+
 /// The URL of the remote `origin` in the text of a `.git/config`.
 fn origin_of(config: &str) -> Option<String> {
     let mut in_origin = false;

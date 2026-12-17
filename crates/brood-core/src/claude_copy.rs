@@ -13,6 +13,14 @@ use std::time::Duration;
 /// binaries.
 const RELEASES: &str = "https://downloads.claude.ai/claude-code-releases";
 
+/// The platforms Brood's Workspaces run on, as Anthropic's manifest names them.
+const PLATFORMS: [&str; 4] = [
+    "linux-x64",
+    "linux-x64-musl",
+    "linux-arm64",
+    "linux-arm64-musl",
+];
+
 /// How long a small file, and a binary, may take to load.
 const SMALL_LIMIT: Duration = Duration::from_secs(30);
 const BINARY_LIMIT: Duration = Duration::from_secs(15 * 60);
@@ -40,13 +48,11 @@ pub struct Copy {
 impl Copies {
     /// The host's: `brood/claude` under `$XDG_CACHE_HOME`, else under `~/.cache` (§4).
     pub fn of_host(env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
-        let cache = absolute("XDG_CACHE_HOME")
-            .or_else(|| absolute("HOME").map(|home| home.join(".cache")))
+        let folder = folder(env)
             .ok_or("the host names no cache folder: neither XDG_CACHE_HOME nor HOME is set")?;
         Ok(Self {
             curl: vec!["curl".into()],
-            folder: cache.join("brood").join("claude"),
+            folder,
         })
     }
 
@@ -54,6 +60,13 @@ impl Copies {
     /// names now, loaded where the host lacks it, which `loading` tells (§2, §3). Where that
     /// version cannot be read, it is the one the host has (§7). The error says why there is none.
     pub async fn get(&self, platform: &str, loading: impl FnOnce()) -> Result<Copy, String> {
+        // The Workspace named it, so nothing else may become a path of the host (§5).
+        if !PLATFORMS.contains(&platform) {
+            return Err(format!(
+                "the Workspace names the platform '{}', which Anthropic releases nothing for",
+                platform.escape_debug()
+            ));
+        }
         let kept = self.folder.join(platform);
         std::fs::DirBuilder::new()
             .recursive(true)
@@ -61,11 +74,17 @@ impl Copies {
             .create(&kept)
             .map_err(|e| format!("the host cannot keep a copy in {}: {e}", kept.display()))?;
         let _lock = self.lock().await?;
-        let version = match self.read("stable").await.and_then(version_of) {
-            Ok(version) => version,
+        let current = async {
+            let version = version_of(self.read("stable").await?)?;
+            let manifest = self.read(&format!("{version}/manifest.json")).await?;
+            Ok((sum_of(&manifest, platform)?, version))
+        };
+        let (sum, version) = match current.await {
+            Ok(current) => current,
             Err(why) => {
                 for version in versions(&kept) {
-                    if let Some(file) = checked(&kept, &version).await {
+                    let sum = std::fs::read_to_string(sum_file(&kept, &version));
+                    if let Some(file) = checked(&kept, &version, sum.unwrap_or_default()).await {
                         return Ok(Copy {
                             file,
                             version,
@@ -76,7 +95,8 @@ impl Copies {
                 return Err(why);
             }
         };
-        if let Some(file) = checked(&kept, &version).await {
+        // Compared with the manifest's sum, not with the one on the disk beside it.
+        if let Some(file) = checked(&kept, &version, sum.clone()).await {
             return Ok(Copy {
                 file,
                 version,
@@ -84,8 +104,6 @@ impl Copies {
             });
         }
         loading();
-        let manifest = self.read(&format!("{version}/manifest.json")).await?;
-        let sum = sum_of(&manifest, platform)?;
         let part = kept.join("loading");
         let loaded = self
             .curl(
@@ -114,7 +132,7 @@ impl Copies {
             let _ = std::fs::remove_file(sum_file(&kept, &old));
             let _ = std::fs::remove_file(kept.join(&old));
         }
-        let file = checked(&kept, &version)
+        let file = checked(&kept, &version, sum)
             .await
             .ok_or("the copy just loaded cannot be read")?;
         Ok(Copy {
@@ -194,6 +212,14 @@ impl Copies {
     }
 }
 
+/// The folder of the host's copies (§4); `None` where the host names no cache folder.
+pub(crate) fn folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
+    let cache =
+        absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))?;
+    Some(cache.join("brood").join("claude"))
+}
+
 /// The version a channel's file names. It becomes a file's name, so anything else is refused.
 fn version_of(text: String) -> Result<String, String> {
     let version = text.trim();
@@ -233,9 +259,8 @@ fn versions(kept: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The binary of `version` in `kept`, where it has the SHA-256 kept beside it (§6).
-async fn checked(kept: &Path, version: &str) -> Option<File> {
-    let sum = std::fs::read_to_string(sum_file(kept, version)).ok()?;
+/// The binary of `version` in `kept`, where it has the SHA-256 `sum` (§6).
+async fn checked(kept: &Path, version: &str, sum: String) -> Option<File> {
     let path = kept.join(version);
     let file = File::open(&path).ok()?;
     // Compared through the open file, which a rename over the path cannot exchange.
@@ -367,9 +392,9 @@ cat "$root/releases/${{1#{RELEASES}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
             .permissions();
         assert_eq!(mode.mode() & 0o777, 0o700);
 
-        // Current: the version is asked for, and nothing is loaded.
+        // Current: the version and its sum are asked for, and no binary is loaded.
         assert_eq!(content(get().await.unwrap()), "first");
-        assert_eq!(host.asked(), ["stable"]);
+        assert_eq!(host.asked(), ["stable", "2.1.345/manifest.json"]);
         assert_eq!(told.get(), 1);
 
         host.release("2.1.350", "second").await;
@@ -389,8 +414,27 @@ cat "$root/releases/${{1#{RELEASES}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
         assert!(host.kept().is_empty(), "{:?}", host.kept());
 
         // A platform the manifest lacks is named.
-        let why = host.copies.get("linux-riscv", || {}).await.unwrap_err();
-        assert!(why.contains("linux-riscv"), "{why}");
+        let why = host.copies.get("linux-arm64", || {}).await.unwrap_err();
+        assert!(why.contains("linux-arm64"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_platform_the_workspace_makes_up_becomes_no_path_of_the_host() {
+        let host = Host::new("platform");
+        host.release("2.1.345", "first").await;
+        let outside = host.root.join("outside");
+        for platform in [
+            outside.to_str().unwrap(),
+            "../../../outside",
+            "",
+            ".",
+            "linux-x64/..",
+        ] {
+            let why = host.copies.get(platform, || {}).await.unwrap_err();
+            assert!(why.contains("names the platform"), "{why}");
+        }
+        assert!(!outside.exists());
+        assert!(!host.copies.folder.exists());
     }
 
     #[tokio::test]
@@ -398,7 +442,11 @@ cat "$root/releases/${{1#{RELEASES}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
         let host = Host::new("changed");
         host.release("2.1.345", "first").await;
         host.copies.get("linux-x64", || {}).await.unwrap();
-        std::fs::write(host.copies.folder.join("linux-x64/2.1.345"), "other").unwrap();
+        let kept = host.copies.folder.join("linux-x64/2.1.345");
+        std::fs::write(&kept, "other").unwrap();
+        // The sum beside it was changed along with it: the manifest's decides.
+        let sum = sha256(&kept).await.unwrap();
+        std::fs::write(host.copies.folder.join("linux-x64/2.1.345.sha256"), sum).unwrap();
         let told = Cell::new(false);
         let copy = host.copies.get("linux-x64", || told.set(true)).await;
         assert_eq!(content(copy.unwrap()), "first");

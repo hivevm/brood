@@ -339,8 +339,8 @@ telemetry.otlp   -      built-in
 
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. They are
 in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
-([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). A Git URL that already runs
-from the volume stays there, whatever `start.cloneInto` says. No setting stands in for an option
+([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). A Git URL whose clone is in
+the volume already stays there, whatever `start.cloneInto` says. No setting stands in for an option
 that lets a repository at your host, such as `--allow-host-command`.
 
 ## 5. Git URLs and the host's logins
@@ -401,7 +401,8 @@ $ gh auth login
 - `brood settings logins.default <name>` gives it to each local folder that names no other. A Git
   URL never gets a login unless you name it at its start.
 - A definition's own mount of `~/.claude` or of gh's folder gets the profile's folder in its place,
-  which the phase `logins-replaced` names. Any other mount that reaches a login is refused.
+  which the phase `logins-replaced` names. Any other mount that reaches a login, Brood's settings,
+  or its copy of Claude Code is refused.
 - A profile has settings, plugins, and transcripts of its own, which its Workspaces share. Every
   process in them can read its logins.
 - `brood logins` lists the profiles, and `brood logins rm <name>` removes one that no Workspace has.

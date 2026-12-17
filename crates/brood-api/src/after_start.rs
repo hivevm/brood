@@ -32,9 +32,7 @@ async fn provide_claude(
     match connection.has_claude().await {
         Ok(true) => return ClaudeState::Present,
         Ok(false) => {}
-        Err(e) => {
-            return ClaudeState::Unavailable(format!("the Workspace could not be asked: {e}"));
-        }
+        Err(why) => return ClaudeState::Unavailable(why),
     }
     let why = match install_copy(connection, copies, notice).await {
         Ok(()) => return ClaudeState::Installed,

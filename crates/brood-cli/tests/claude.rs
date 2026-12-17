@@ -261,6 +261,42 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert!(stdout.contains("sees [host-secret ]"), "{stdout}\n{stderr}");
 }
 
+#[test]
+#[ignore = "needs a container engine"]
+fn a_login_made_in_one_workspace_of_a_profile_is_there_in_the_next() {
+    let scratch = Scratch::new("profile");
+    let pid = std::process::id();
+    let (status, _, stderr) = scratch.brood(&["logins", "add", "work"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let up = |name: &str, own_mount: bool| {
+        let folder = scratch.definition(name, own_mount);
+        let folder = folder.to_str().unwrap();
+        let (status, _, stderr) = scratch.brood(&["up", folder, "--logins", "work"]);
+        assert_eq!(status, Some(0), "brood up failed: {stderr}");
+        let (status, _, why) = scratch.brood(&["use", name]);
+        assert_eq!(status, Some(0), "{why}");
+        stderr
+    };
+    let shell = |line: &str| {
+        let (status, stdout, stderr) = scratch.brood(&["exec", "--", "sh", "-c", line]);
+        assert_eq!(status, Some(0), "{line}: {stderr}");
+        stdout
+    };
+    let said = up(&format!("brood-cl-one-{pid}"), false);
+    assert!(said.contains("brood: logins-missing"), "{said}");
+    shell(
+        "echo a > \"$CLAUDE_CONFIG_DIR/.credentials.json\"; echo b > \"$GH_CONFIG_DIR/hosts.yml\"",
+    );
+    // The next one mounts the host's own login itself, as a NUC project does.
+    let said = up(&format!("brood-cl-two-{pid}"), true);
+    assert!(said.contains("brood: logins-replaced"), "{said}");
+    assert!(!said.contains("logins-missing"), "{said}");
+    let seen =
+        shell("cat /root/.claude/.credentials.json \"$GH_CONFIG_DIR/hosts.yml\"; ls /root/.claude");
+    assert!(seen.starts_with("a\nb\n"), "{seen}");
+    assert!(!seen.contains("host-secret"), "{seen}");
+}
+
 /// A `curl` that answers as Anthropic's release folder does, with a Claude Code whose own install
 /// fails, as it does without network.
 const CURL: &str = r#"#!/bin/sh

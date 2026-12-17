@@ -337,13 +337,14 @@ pub fn change(
             None => values.remove(key),
         };
     }
-    let kept = Kept::from(&named, values)?;
-    if kept.values != before {
+    if values != before {
         // A link to a file elsewhere, such as one of a folder of dotfiles, stays a link.
         let target = std::fs::canonicalize(&named).unwrap_or_else(|_| named.clone());
-        write_whole(&target, &kept.values).map_err(failed)?;
+        write_whole(&target, &values).map_err(failed)?;
     }
-    Ok(kept)
+    // Checked only now: a file with two wrong values is mended one after the other, and the one
+    // that is left is named.
+    Kept::from(&named, values)
 }
 
 fn read_object(file: &Path) -> Result<Map<String, Value>, SettingsError> {
@@ -619,6 +620,11 @@ mod tests {
         // Setting the key that is wrong mends the file; a file that is no JSON stays as it is.
         home.write(r#"{ "start.claude": "yes" }"#);
         change(&env, &set(START_CLAUDE, json!(true))).unwrap();
+        // Two wrong ones are mended one by one, and the one left is named.
+        home.write(r#"{ "start.claude": "yes", "start.cloneInto": 7 }"#);
+        let error = change(&env, &[(START_CLAUDE.into(), None)]).unwrap_err();
+        assert!(error.to_string().contains("start.cloneInto"), "{error}");
+        change(&env, &[(START_CLONE_INTO.into(), None)]).unwrap();
         home.write("{");
         change(&env, &set(START_CLAUDE, json!(true))).unwrap_err();
         assert_eq!(std::fs::read_to_string(home.file()).unwrap(), "{");
