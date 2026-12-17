@@ -1,12 +1,12 @@
-//! Claude Code in a Workspace: whether its user has it, its install with Anthropic's own installer,
-//! and the command that runs it (OPS-claude-installed-by-official-installer).
+//! Claude Code in a Workspace: whether its user has it, its install from the host's copy or with
+//! Anthropic's own installer, and the command that runs it (OPS-claude-kept-on-host).
 
 use crate::{ClientError, Connection, ProcessEvent};
 
-/// Anthropic's installer of the native Claude Code (§2).
+/// Anthropic's installer of the native Claude Code, where the host has no copy (§8).
 pub const INSTALLER: &str = "https://claude.ai/install.sh";
 
-/// Where the installer puts `claude`, under the user's home (§5).
+/// Where the install puts `claude`, under the user's home (§11).
 const LOCAL: &str = "$HOME/.local/bin/claude";
 
 /// Whether the login shell finds `claude`, on its `PATH` or where the installer puts it.
@@ -14,7 +14,7 @@ const HAS: &str = "command -v claude >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/
 
 /// The install, given the installer's URL as `$1`, after `HAS` failed. Its exit code says how it
 /// ended: 10 when Claude Code was installed, 3 to 6 when it could not be, with the reason on
-/// standard error (§2, §3). The installer is fetched whole, with time limits, before it runs, so
+/// standard error (§8, §9). The installer is fetched whole, with time limits, before it runs, so
 /// that a cut-off download runs nothing and the downloader's own message is kept.
 const INSTALL: &str = r#"
 if ! command -v bash >/dev/null 2>&1; then
@@ -45,10 +45,63 @@ echo "Anthropic's installer ended without installing claude" >&2
 exit 6
 "#;
 
-/// The longest an install may take before Brood gives up on it, the download included (§3).
+/// Names the platform of the container as Anthropic's releases do, by the same signs of musl as its
+/// installer reads (§6). A login shell may print before it, so the line carries a mark.
+const PLATFORM: &str = r#"
+case "$(uname -m)" in
+  x86_64|amd64) arch=x64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) echo "Anthropic releases no Claude Code for $(uname -m)" >&2; exit 3 ;;
+esac
+if [ -f /lib/libc.musl-x86_64.so.1 ] || [ -f /lib/libc.musl-aarch64.so.1 ] \
+  || ldd /bin/ls 2>&1 | grep -q musl; then arch="$arch-musl"; fi
+echo "brood-says=linux-$arch"
+"#;
+
+/// Makes a folder of the user's own for the host's copy, outside `/tmp`, which an image may mount
+/// without `exec`. One older than an hour is of a start cut off while the copy was still on its way.
+const FOLDER: &str = r#"
+find "$HOME/.cache" -maxdepth 1 -name 'brood-claude.*' -mmin +60 -exec rm -rf {} + 2>/dev/null
+mkdir -p "$HOME/.cache" && folder=$(mktemp -d "$HOME/.cache/brood-claude.XXXXXX") || exit 3
+echo "brood-says=$folder"
+"#;
+
+/// Installs the copy `$1/claude` of version `$2`, and removes it and its folder (§6). Its own
+/// install asks Anthropic for the version, so where that fails, the binary goes where it would
+/// have put it (§7). A binary that does not run in the image is put nowhere.
+const INSTALL_COPY: &str = r#"
+copy="$1/claude"
+trap 'rm -f "$copy"; rmdir "$1" 2>/dev/null' EXIT
+# dash runs the EXIT trap at no signal, and a dropped install is hung up.
+child=""
+trap 'kill "$child" 2>/dev/null; exit 9' HUP TERM INT
+# Without a version, the copy did not arrive whole, and only its removal is left to do.
+[ -n "$2" ] || exit 8
+# The install writes nothing into the host's configuration, which the Workspace shares.
+unset CLAUDE_CONFIG_DIR
+if ! "$copy" --version >/dev/null 2>&1 </dev/null; then
+  echo "the host's copy of Claude Code does not run in this image" >&2
+  exit 7
+fi
+limit=""
+if command -v timeout >/dev/null 2>&1; then limit="timeout 120"; fi
+# Behind the shell, so that a signal ends the wait at once: timeout is no part of its group.
+$limit "$copy" install stable >&2 </dev/null &
+child=$!
+if wait "$child" && [ -x "$HOME/.local/bin/claude" ]; then exit 0; fi
+child=""
+versions="$HOME/.local/share/claude/versions"
+mkdir -p "$versions" "$HOME/.local/bin" && mv -f "$copy" "$versions/$2" \
+  && ln -sf "$versions/$2" "$HOME/.local/bin/claude"
+"#;
+
+/// The longest an install may take before Brood gives up on it, the download included (§9).
 pub const INSTALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
-/// How a Workspace holds Claude Code after `brood up` (§4).
+/// The longest a question to the login shell may take.
+const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How a Workspace holds Claude Code after `brood up` (§10).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClaudeState {
     /// The Workspace had it already.
@@ -83,7 +136,25 @@ pub fn install_command(installer: &str) -> Vec<String> {
     ]
 }
 
-/// The state an install's exit code and standard error say (§4).
+/// The command that installs the host's copy of `version` from `folder` in the Workspace.
+fn copy_command(folder: &str, version: &str) -> Vec<String> {
+    [
+        "sh",
+        "-c",
+        INSTALL_COPY,
+        "brood-install-claude",
+        folder,
+        version,
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+fn unheard(e: ClientError) -> String {
+    format!("the Workspace could not be asked: {e}")
+}
+
+/// The state an install's exit code and standard error say (§10).
 pub fn state_of(code: i32, stderr: &str) -> ClaudeState {
     match code {
         0 => ClaudeState::Present,
@@ -106,7 +177,7 @@ fn last_line(text: &str) -> String {
 }
 
 /// The command that runs Claude Code with `args` through the login shell: `claude` from its
-/// `PATH`, otherwise where the installer puts it (§5). A Workspace without either ends with 127.
+/// `PATH`, otherwise where the install puts it (§11). A Workspace without either ends with 127.
 pub fn command(args: &[String]) -> Vec<String> {
     let script =
         format!("command -v claude >/dev/null 2>&1 && exec claude \"$@\"; exec \"{LOCAL}\" \"$@\"");
@@ -117,18 +188,17 @@ pub fn command(args: &[String]) -> Vec<String> {
 
 impl Connection {
     /// Whether the Workspace's user has Claude Code, as its login shell finds it.
-    pub async fn has_claude(&mut self) -> Result<bool, ClientError> {
-        let argv = ["sh", "-c", HAS].map(String::from).to_vec();
-        Ok(self.wait(&argv).await?.0 == 0)
+    pub async fn has_claude(&mut self) -> Result<bool, String> {
+        Ok(self.ask(HAS).await?.0 == 0)
     }
 
     /// Installs Claude Code with the installer at `installer`, as the Workspace's user, where it
-    /// lacks it (§1, §2). It never fails: a Brood Server that cannot run the install, or an install
-    /// past `INSTALL_LIMIT`, is `Unavailable` with its reason (§3). A dropped install is hung up.
+    /// lacks it (§8). It never fails: a Brood Server that cannot run the install, or an install
+    /// past `INSTALL_LIMIT`, is `Unavailable` with its reason (§9). A dropped install is hung up.
     pub async fn install_claude(&mut self, installer: &str) -> ClaudeState {
         let argv = install_command(installer);
         match tokio::time::timeout(INSTALL_LIMIT, self.wait(&argv)).await {
-            Ok(Ok((code, stderr))) => state_of(code, &stderr),
+            Ok(Ok((code, _, stderr))) => state_of(code, &stderr),
             Ok(Err(e)) => ClaudeState::Unavailable(format!("the install could not run: {e}")),
             Err(_) => ClaudeState::Unavailable(format!(
                 "the install took longer than {} minutes",
@@ -137,32 +207,81 @@ impl Connection {
         }
     }
 
-    /// How the Workspace holds Claude Code after `brood up`: `Present`, or what an install made of
-    /// it. Like `install_claude`, it never fails (§3).
-    pub async fn ensure_claude(
+    /// The platform of the Workspace, as Anthropic's releases name it, or why there is none.
+    pub async fn claude_platform(&mut self) -> Result<String, String> {
+        self.answer(PLATFORM).await
+    }
+
+    /// Installs Claude Code from `copy`, the host's binary of `version`, as the Workspace's user
+    /// (§6, §7). The error says why it could not.
+    pub async fn install_claude_copy(
         &mut self,
-        installer: &str,
-        installing: impl FnOnce(),
-    ) -> ClaudeState {
-        match self.has_claude().await {
-            Ok(true) => ClaudeState::Present,
-            Ok(false) => {
-                installing();
-                self.install_claude(installer).await
+        copy: std::fs::File,
+        version: &str,
+    ) -> Result<(), String> {
+        let install = async {
+            let size = copy
+                .metadata()
+                .map_err(|e| format!("the host's copy cannot be read: {e}"))?
+                .len();
+            let folder = self.answer(FOLDER).await?;
+            let written = self
+                .write_file_from(&format!("{folder}/claude"), copy, 0o700)
+                .await;
+            let whole = matches!(written, Ok(n) if n == size);
+            let argv = copy_command(&folder, if whole { version } else { "" });
+            let (code, _, stderr) = self.wait(&argv).await.map_err(unheard)?;
+            match written {
+                Err(e) => Err(format!(
+                    "the host's copy did not reach the Workspace: {}",
+                    unheard(e)
+                )),
+                Ok(_) if !whole => Err("the host's copy reached the Workspace in part".into()),
+                Ok(_) if code == 0 => Ok(()),
+                Ok(_) => Err(last_line(&stderr)),
             }
-            Err(e) => ClaudeState::Unavailable(format!("the Workspace could not be asked: {e}")),
+        };
+        tokio::time::timeout(INSTALL_LIMIT, install)
+            .await
+            .unwrap_or_else(|_| {
+                Err(format!(
+                    "the install took longer than {} minutes",
+                    INSTALL_LIMIT.as_secs() / 60
+                ))
+            })
+    }
+
+    /// `wait` for `script`, which only answers a question, with a time limit: the login shell runs
+    /// what the image's profile holds (§9).
+    async fn ask(&mut self, script: &str) -> Result<(i32, String, String), String> {
+        let argv = ["sh", "-c", script].map(String::from);
+        match tokio::time::timeout(ASK_LIMIT, self.wait(&argv)).await {
+            Ok(answer) => answer.map_err(unheard),
+            Err(_) => Err(format!(
+                "the Workspace's login shell did not answer within {} seconds",
+                ASK_LIMIT.as_secs()
+            )),
         }
     }
 
-    /// Runs `argv` through the login shell without input, and returns its exit code and standard
-    /// error.
-    async fn wait(&mut self, argv: &[String]) -> Result<(i32, String), ClientError> {
+    /// What `script` says on the line it marks for Brood, or why it failed.
+    async fn answer(&mut self, script: &str) -> Result<String, String> {
+        let (code, stdout, stderr) = self.ask(script).await?;
+        match stdout.lines().find_map(|l| l.strip_prefix("brood-says=")) {
+            Some(said) if code == 0 => Ok(said.trim().to_string()),
+            _ => Err(last_line(&stderr)),
+        }
+    }
+
+    /// Runs `argv` through the login shell without input, and returns its exit code, its standard
+    /// output, and its standard error.
+    async fn wait(&mut self, argv: &[String]) -> Result<(i32, String, String), ClientError> {
         let mut process = self.run_in_login_shell(argv, &[], "").await?;
         process.control().close_stdin().await?;
-        let mut stderr = Vec::new();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         loop {
             match process.next().await? {
-                Some(ProcessEvent::Stdout(_)) => {}
+                Some(ProcessEvent::Stdout(data)) => stdout.extend(data),
                 Some(ProcessEvent::Stderr(data)) => stderr.extend(data),
                 Some(ProcessEvent::Exit(status)) => {
                     let code = if status.signal != 0 {
@@ -170,7 +289,8 @@ impl Connection {
                     } else {
                         status.code
                     };
-                    return Ok((code, String::from_utf8_lossy(&stderr).into_owned()));
+                    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+                    return Ok((code, text(&stdout), text(&stderr)));
                 }
                 // A bound process is no Session, which another client could take over.
                 Some(ProcessEvent::TakenOver) | None => return Err(ClientError::Closed),
@@ -181,9 +301,8 @@ impl Connection {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-claude-installed-by-official-installer
+    //! Verifies: OPS-claude-kept-on-host
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
 
     /// A folder of the test's own: a home, a bin of chosen tools, and a fake installer.
@@ -255,9 +374,16 @@ mod tests {
         panic!("the test needs {tool}");
     }
 
+    /// Writes an executable through a child of its own: a child another test forks meanwhile would
+    /// hold this process's open file, and no file open for writing can be run.
     fn write_exec(path: &Path, text: &str) {
-        std::fs::write(path, text).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = "printf '%s' \"$2\" > \"$1\" && chmod 755 \"$1\"";
+        let status = std::process::Command::new(which("sh"))
+            .args(["-c", script, "write"])
+            .arg(path)
+            .arg(text)
+            .status();
+        assert!(status.unwrap().success());
     }
 
     const TOOLS: &[&str] = &["bash", "cat", "mkdir", "chmod", "printf"];
@@ -326,6 +452,111 @@ mod tests {
             ),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// What the install of a copy whose `install` runs `body` leaves: its exit code, its standard
+    /// error, and what is in the folder of the copy.
+    fn install_copy(b: &Box_, version: &str, body: &str) -> (i32, String, bool) {
+        let folder = b.root.join("home/.cache/brood-claude.x");
+        std::fs::create_dir_all(&folder).unwrap();
+        let copy = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo {version}; exit; fi\n{body}\n"
+        );
+        write_exec(&folder.join("claude"), &copy);
+        let argv = copy_command(folder.to_str().unwrap(), version);
+        let output = std::process::Command::new(which("sh"))
+            .args(&argv[1..])
+            .env_clear()
+            .env("PATH", b.root.join("bin"))
+            .env("HOME", b.root.join("home"))
+            .env("CLAUDE_CONFIG_DIR", "/shared")
+            .output()
+            .unwrap();
+        (
+            output.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+            folder.exists(),
+        )
+    }
+
+    const COPY_TOOLS: &[&str] = &["rm", "rmdir", "mkdir", "mv", "ln", "cp"];
+
+    #[test]
+    fn a_copy_installs_itself_and_goes_where_its_install_fails() {
+        // Its own install works, without the shared configuration.
+        let b = Box_::new("copy", COPY_TOOLS);
+        let body = "[ \"$*\" = 'install stable' ] && [ -z \"$CLAUDE_CONFIG_DIR\" ] || exit 9\n\
+                    mkdir -p \"$HOME/.local/bin\" && cp \"$0\" \"$HOME/.local/bin/claude\"";
+        let (code, stderr, left) = install_copy(&b, "2.1.345", body);
+        assert_eq!((code, left), (0, false), "{stderr}");
+        assert!(b.root.join("home/.local/bin/claude").exists());
+        assert!(!b.root.join("home/.local/share").exists());
+
+        // Without network it fails, and the binary lies where it would have put it.
+        let b = Box_::new("copyoffline", COPY_TOOLS);
+        let (code, stderr, left) = install_copy(&b, "2.1.345", "echo no host >&2; exit 1");
+        assert_eq!((code, left), (0, false), "{stderr}");
+        assert_eq!(
+            std::fs::read_link(b.root.join("home/.local/bin/claude")).unwrap(),
+            b.root.join("home/.local/share/claude/versions/2.1.345")
+        );
+
+        // One that did not arrive whole is removed, and not run.
+        let b = Box_::new("copypart", COPY_TOOLS);
+        let argv = copy_command(b.root.join("home").to_str().unwrap(), "");
+        write_exec(&b.root.join("home/claude"), "#!/bin/sh\necho ran >&2\n");
+        let output = std::process::Command::new(which("sh"))
+            .args(&argv[1..])
+            .env_clear()
+            .env("PATH", b.root.join("bin"))
+            .env("HOME", b.root.join("home"))
+            .output()
+            .unwrap();
+        assert_eq!((output.status.code(), output.stderr), (Some(8), vec![]));
+        assert!(!b.root.join("home").exists());
+
+        // A binary the image cannot run is put nowhere, and named.
+        let b = Box_::new("copybroken", COPY_TOOLS);
+        let (code, stderr, left) = install_copy(&b, "\nexit 1", "exit 0");
+        assert_eq!((code, left), (7, false), "{stderr}");
+        assert!(stderr.contains("does not run in this image"), "{stderr}");
+        assert!(!b.root.join("home/.local").exists());
+    }
+
+    #[test]
+    fn a_copy_whose_install_is_hung_up_is_removed_at_once() {
+        let mut tools = COPY_TOOLS.to_vec();
+        tools.extend(["sleep", "timeout"]);
+        let b = Box_::new("copyhup", &tools);
+        let folder = b.root.join("home/copy");
+        std::fs::create_dir_all(&folder).unwrap();
+        let started = b.root.join("started");
+        let body = format!(
+            "#!/bin/sh\n[ \"$1\" = install ] || exit 0\n: > {}\nexec sleep 30\n",
+            started.display()
+        );
+        write_exec(&folder.join("claude"), &body);
+        let argv = copy_command(folder.to_str().unwrap(), "2.1.345");
+        let mut shell = std::process::Command::new(which("sh"))
+            .args(&argv[1..])
+            .env_clear()
+            .env("PATH", b.root.join("bin"))
+            .env("HOME", b.root.join("home"))
+            .spawn()
+            .unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !started.exists() {
+            assert!(std::time::Instant::now() < until, "the install never began");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let hung_up = std::time::Instant::now();
+        let sent = std::process::Command::new("kill")
+            .args(["-HUP", &shell.id().to_string()])
+            .status();
+        assert!(sent.unwrap().success());
+        assert_eq!(shell.wait().unwrap().code(), Some(9));
+        assert!(hung_up.elapsed() < std::time::Duration::from_secs(20));
+        assert!(!folder.exists());
     }
 
     #[test]

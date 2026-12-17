@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 
 use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Connection, Size};
+use brood_core::profiles::{self, Logins};
 use brood_core::workspace::{self, Outcome};
-use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir};
+use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir, settings};
 use clap::{Parser, Subcommand};
 
 mod daemon;
@@ -39,18 +40,26 @@ enum Command {
         /// The folder that holds the Dev Container definition, or a Git URL.
         source: String,
         /// Clone a Git URL into the subfolder <name> of this host folder instead of the volume,
-        /// and start it as a local folder.
+        /// and start it as a local folder; '' for the volume where the setting start.cloneInto
+        /// names a folder.
         #[arg(long, value_name = "FOLDER")]
-        into: Option<std::path::PathBuf>,
+        into: Option<std::ffi::OsString>,
+        /// Install Claude Code where the Workspace lacks it, as without a setting.
+        #[arg(long, conflicts_with = "no_claude")]
+        claude: bool,
         /// Install no Claude Code where the Workspace lacks it.
         #[arg(long)]
         no_claude: bool,
         /// Run the initializeCommand of a Git URL's definition on this host; read it first.
         #[arg(long)]
         allow_host_command: bool,
-        /// Share the host's logins of Claude Code and gh with a Git URL's Workspace, as a local
-        /// folder's gets them; read its definition first.
-        #[arg(long)]
+        /// The logins of Claude Code and gh a new Workspace gets: host for the host's own, none, or
+        /// the name of a profile `brood logins` lists. Without it, a local folder's gets what the
+        /// setting logins.default says, and a Git URL's gets none; read its definition first.
+        #[arg(long, value_name = "CHOICE")]
+        logins: Option<String>,
+        /// The same as --logins host.
+        #[arg(long, conflicts_with = "logins")]
         share_logins: bool,
         /// Let a Git URL's Workspace reach the ports of this host's loopback that its
         /// definition's customizations.brood.hostPorts names; read its definition first.
@@ -64,6 +73,24 @@ enum Command {
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
+    /// List the settings, which give options their defaults, each with its value and where that
+    /// comes from; or set one, or take one back.
+    Settings {
+        /// The setting to set, such as start.claude.
+        #[arg(requires = "value")]
+        key: Option<String>,
+        /// Its value.
+        value: Option<String>,
+        /// Take this setting back to its built-in value.
+        #[arg(long, value_name = "KEY", conflicts_with = "key")]
+        unset: Option<String>,
+    },
+    /// List the login profiles, or add or remove one: logins of Claude Code and gh that brood keeps
+    /// apart from the host's own, for the Workspaces started with --logins.
+    Logins {
+        #[command(subcommand)]
+        action: Option<LoginsAction>,
+    },
     /// Serve the local API and the web UI on 127.0.0.1, and print the UI's URL with a one-time
     /// token. Runs until it is stopped.
     Serve {
@@ -72,7 +99,8 @@ enum Command {
         port: u16,
         /// Send the metrics, logs, and traces of brood serve and its Workspaces to the OTLP/HTTP
         /// collector at this base URL, such as http://localhost:4318. Without it, the OTEL_*
-        /// variables name the collector; without either, nothing is sent.
+        /// variables name the collector, else the setting telemetry.otlp; without any, nothing is
+        /// sent.
         #[arg(long, value_name = "URL")]
         otlp: Option<String>,
     },
@@ -221,6 +249,25 @@ enum Command {
     },
 }
 
+/// What `brood logins` does with a profile.
+#[derive(Subcommand)]
+enum LoginsAction {
+    /// Make an empty profile; sign in inside a Workspace started with it.
+    Add {
+        /// Its name, of a-z, 0-9, and -.
+        name: String,
+    },
+    /// Remove a profile with its logins, its settings, and its transcripts. brood asks first on a
+    /// terminal and refuses elsewhere, unless --force is given, and refuses while a Workspace has it.
+    Rm {
+        /// Its name.
+        name: String,
+        /// Remove it without a question.
+        #[arg(long)]
+        force: bool,
+    },
+}
+
 /// What `brood daemon` does with the daemon that runs.
 #[derive(Subcommand)]
 enum DaemonAction {
@@ -238,20 +285,37 @@ async fn main() -> ExitCode {
         Command::Up {
             source,
             into,
+            claude,
             no_claude,
             allow_host_command,
+            logins,
             share_logins,
             allow_host_ports,
             display,
         } => {
+            let logins = match logins.map(|text| Logins::parse(&text)).transpose() {
+                Ok(logins) => logins.or(share_logins.then_some(Logins::Host)),
+                Err(error) => {
+                    eprintln!("brood: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
             let request = workspace::Request {
                 allow_host_command,
-                share_logins,
+                logins,
                 allow_host_ports,
                 display,
+                ..workspace::Request::default()
             };
-            up(&source, into.as_deref(), !no_claude, request).await
+            let asked = settings::Asked {
+                into,
+                claude: (claude || no_claude).then_some(claude),
+                request,
+            };
+            up(&source, asked).await
         }
+        Command::Logins { action } => logins(action).await,
+        Command::Settings { key, value, unset } => change_settings(key, value, unset),
         Command::Ls => ls().await,
         Command::Serve { port, otlp } => serve(port, otlp.as_deref()).await,
         Command::Use { name } => use_workspace(&name).await,
@@ -363,13 +427,106 @@ async fn main() -> ExitCode {
 
 type Done = Result<(), Box<dyn std::error::Error>>;
 
-async fn up(
-    source: &str,
-    into: Option<&std::path::Path>,
-    with_claude: bool,
-    request: workspace::Request,
-) -> Done {
+/// Reads the settings, and names the keys of the file Brood does not know, once for each run
+/// (API-settings-kept-in-one-file §6).
+fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
+    let kept = settings::Kept::read(&|name| std::env::var(name).ok())?;
+    for key in &kept.unknown {
+        eprintln!("brood: the settings hold '{key}', which this brood does not know");
+    }
+    Ok(kept)
+}
+
+/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-chosen-by-profile §12).
+async fn logins(action: Option<LoginsAction>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
+    match action {
+        None => {
+            let profiles = profiles::list(&env)?;
+            let width = profiles.iter().map(|p| p.name.len()).max().unwrap_or(0);
+            let width = width.max(4);
+            let signed = |has: bool| if has { "signed in" } else { "-" };
+            println!("{:width$}  {:11}  GH", "NAME", "CLAUDE CODE");
+            for p in &profiles {
+                println!(
+                    "{:width$}  {:11}  {}",
+                    p.name,
+                    signed(p.claude),
+                    signed(p.gh)
+                );
+            }
+        }
+        Some(LoginsAction::Add { name }) => {
+            profiles::make(&env, &name)?;
+            println!(
+                "made the login profile {name}; `brood up <folder or url> --logins {name}` starts \
+                 a Workspace with it, where `claude` and `gh auth login` sign in"
+            );
+        }
+        Some(LoginsAction::Rm { name, force }) => {
+            if !force {
+                let what = format!("the login profile '{name}' with its logins and transcripts");
+                if !rustix::termios::isatty(std::io::stdin()) {
+                    return Err(format!("`brood logins rm {name} --force` removes {what}").into());
+                }
+                if !confirmed(format!("Remove {what}? [y/N] ")).await? {
+                    return Err(format!("the login profile '{name}' stays").into());
+                }
+            }
+            profiles::remove(&DockerBackend::connect()?, &env, &name).await?;
+            println!("removed the login profile {name}");
+        }
+    }
+    Ok(())
+}
+
+/// Asks `question` on the terminal; whether the answer is yes.
+async fn confirmed(question: String) -> Result<bool, Box<dyn std::error::Error>> {
+    eprint!("{question}");
+    let answer = tokio::task::spawn_blocking(|| {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map(|_| line)
+    })
+    .await??;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
+}
+
+/// `brood settings`: lists the settings, or changes one first (API-settings-kept-in-one-file §7).
+fn change_settings(key: Option<String>, value: Option<String>, unset: Option<String>) -> Done {
+    let env = |name: &str| std::env::var(name).ok();
+    let change = match (key, value) {
+        (Some(key), Some(value)) => {
+            let value = settings::parse(&key, &value);
+            Some((key, Some(value)))
+        }
+        _ => unset.map(|key| (key, None)),
+    };
+    if let Some(change) = change {
+        settings::change(&env, &[change])?;
+    }
+    let listed = read_settings()?.list(&env);
+    let text = |value: &serde_json::Value| match value.as_str() {
+        Some(text) => text.to_string(),
+        None if value.is_null() => "-".into(),
+        None => value.to_string(),
+    };
+    let values: Vec<String> = listed.iter().map(|s| text(&s.value)).collect();
+    let keys = listed.iter().map(|s| s.key.len()).max().unwrap_or(0);
+    let width = values.iter().map(String::len).max().unwrap_or(0).max(5);
+    println!("{:keys$}  {:width$}  FROM", "KEY", "VALUE");
+    for (setting, value) in listed.iter().zip(&values) {
+        println!("{:keys$}  {value:width$}  {}", setting.key, setting.from);
+    }
+    Ok(())
+}
+
+async fn up(source: &str, asked: settings::Asked) -> Done {
+    let env = |name: &str| std::env::var(name).ok();
+    let settings::Start {
+        into,
+        claude: with_claude,
+        request,
+    } = read_settings()?.start(source, asked);
     let progress = |phase: workspace::Phase| match (&phase, phase.detail()) {
         // A command's output goes out as it came.
         (workspace::Phase::Output(text), _) => eprint!("{text}"),
@@ -378,7 +535,7 @@ async fn up(
     };
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-logins-shared-with-local-sources §3, §6).
+    // SEC-logins-chosen-by-profile §3, §6).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {
@@ -387,14 +544,26 @@ async fn up(
         Ok(&*slot.insert(DockerBackend::connect()?))
     };
     let host_user = brood_core::git::host_user();
-    let up = workspace::start(connect, source, into, &host_user, &env, request, &progress).await?;
+    let up = workspace::start(
+        connect,
+        source,
+        into.as_deref(),
+        &host_user,
+        &env,
+        request,
+        &progress,
+    )
+    .await?;
     let backend = connected.expect("a started Workspace has connected to the engine");
-    let notice = |key: &'static str| eprintln!("brood: {key}");
+    let notice = |key: &'static str, detail: Option<&str>| match detail {
+        Some(detail) => eprintln!("brood: {key} {detail}"),
+        None => eprintln!("brood: {key}"),
+    };
     let ready = brood_api::after_start::run(
         &backend,
         &up,
         &server_dir()?,
-        with_claude,
+        with_claude.then(|| brood_core::claude_copy::Copies::of_host(&env)),
         &notice,
         &progress,
     )
@@ -521,8 +690,10 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
     use brood_api::telemetry::{self, Severity};
     // A collector named wrongly ends serve before it listens; one out of reach never does
     // (OPS-serve-exports-telemetry-over-otlp §1, §2, §3).
-    let collector = telemetry::collector(otlp, &|name| std::env::var(name).ok())
-        .map_err(|e| format!("serve: {e}"))?;
+    let env = |name: &str| std::env::var(name).ok();
+    let kept = read_settings()?.otlp(&env);
+    let collector =
+        telemetry::collector(otlp.or(kept.as_deref()), &env).map_err(|e| format!("serve: {e}"))?;
     let exported = match &collector {
         Some(collector) => Some(telemetry::Telemetry::start(collector)?),
         None => None,
@@ -745,13 +916,7 @@ async fn rm(name: &str, force: bool) -> Done {
                 )
                 .into());
             }
-            eprint!("Remove '{name}' with them? [y/N] ");
-            let answer = tokio::task::spawn_blocking(|| {
-                let mut line = String::new();
-                std::io::stdin().read_line(&mut line).map(|_| line)
-            })
-            .await??;
-            if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            if !confirmed(format!("Remove '{name}' with them? [y/N] ")).await? {
                 return Err(format!("'{name}' keeps running").into());
             }
         }

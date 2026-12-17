@@ -290,6 +290,60 @@ What the engine offers its containers ([API-engine-cpus-shown](adr/API-engine-cp
 `cpus` counts logical CPUs, as the engine does, and not cores. A `cpuPercent` of 100 is one of them.
 It is `null` where the engine reports none. An engine that fails is answered with `502`.
 
+### `GET /api/v1/settings`
+
+The user's settings, which give options of `brood` and of this API their defaults
+([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). The
+[handbook](HANDBOOK.md#settings) tells what each one does.
+
+```json
+{ "settings": [
+    { "key": "start.claude", "value": false, "from": "file", "waitsForServe": false },
+    { "key": "telemetry.otlp", "value": null, "from": "built-in", "waitsForServe": true } ],
+  "unknown": [] }
+```
+
+`from` is `built-in`, `file`, or the name of the variable of `brood serve` that wins over the file.
+An option of `brood serve`, such as `--otlp`, wins over all and is not in the list. Where
+`waitsForServe` is true, a change waits for the next start of `brood serve`. `unknown` names keys of
+the file this version does not know. A file that cannot be read, or that holds a value not allowed,
+gets `500` with its name and the key.
+
+### `PATCH /api/v1/settings`
+
+Changes the settings the body names, all or none, and answers as `GET` does. `null` takes a setting
+back to its built-in value:
+
+```json
+{ "start.cloneInto": "/home/me/src", "start.claude": null }
+```
+
+An unknown key or a value not allowed gets `400`, and nothing changes. Where the file holds another
+wrong value besides, the change is made, and the answer is `500` with the fault that is left.
+
+### `GET /api/v1/logins`
+
+The login profiles Brood keeps, by name, and which logins each one holds. No answer carries a login:
+
+```json
+{ "profiles": [ { "name": "work", "claude": true, "gh": false } ] }
+```
+
+### `POST /api/v1/logins`
+
+Makes an empty profile and answers as `GET` does. A name that breaks the
+[rule](HANDBOOK.md#login-profiles), or that a profile has, gets `400`:
+
+```json
+{ "name": "work" }
+```
+
+### `DELETE /api/v1/logins/{name}`
+
+Removes a profile with its logins, settings, and transcripts, and answers as `GET` does. It gets
+`400` where a Workspace's container names the profile, running or not, where the setting
+`logins.default` does, and where no profile has the name.
+
 ### `GET /api/v1/host/disks`
 
 The file systems that hold the engine's data, with their size, what is used, and what is available
@@ -349,20 +403,22 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "shareLogins": false, "display": false }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "logins": null, "display": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
-folder to clone a Git URL into, in place of the volume `dc-projects`. `claude` is optional and
-true where left out: the start installs Claude Code with Anthropic's installer where the
-Workspace's user lacks it
-([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
+folder to clone a Git URL into, in place of the volume `dc-projects`. Where it is left out or
+`null`, the setting `start.cloneInto` holds, and an empty text means the volume. `claude` is
+optional, and the setting `start.claude` holds where it is left out: with it, the start installs
+Claude Code where the Workspace's user lacks it, from the host's copy of Anthropic's release
+([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host
-([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `shareLogins` is
-optional and false where left out: only with it does a Git URL's new Workspace get the host's
-logins of Claude Code and `gh`
-([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
+([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `logins` is optional:
+`host`, `none`, or the name of a login profile, for a new Workspace
+([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)). Where it is left out or
+`null`, a local folder gets what the setting `logins.default` says, and a Git URL gets none.
+`"shareLogins": true` is the same as `"logins": "host"`.
 `display` is optional and false where left out: with it, a new container shows its windows on the
 host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
 relative path is refused, since the server runs in no folder the client knows. A first message
@@ -378,24 +434,28 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"installing-feature","detail":"<repository>@<digest>, …"}` | Installing the Features, in their order, into the derived image, which the engine lacked. |
 | `{"phase":"host-network","detail":"<sentence>"}` | The Workspace shares the host's network, by `--network host` in `runArgs`. |
 | `{"phase":"host-requirements","detail":"<sentence>"}` | The engine offers fewer CPUs or less memory than `hostRequirements` asks; the Workspace starts all the same. |
-| `{"phase":"logins-withheld","detail":"<sentence>"}` | A Git URL's new Workspace gets none of the host's logins, since `shareLogins` was not given. |
+| `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`. |
+| `{"phase":"logins-replaced","detail":"<sentence>"}` | The folder of the login profile lies where the Definition mounts the host's own; one for each such mount. |
+| `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"selinux-off","detail":"<sentence>"}` | The new container binds a host path under an engine that confines by SELinux, and runs with `label=disable`, without SELinux separation from the host ([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)). |
 | `{"phase":"starting","detail":null}` | Starting the container. |
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
 | `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |
-| `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked. |
+| `{"phase":"loading-claude","detail":null}` | Loading the current release of Claude Code on the host, which had no copy of it. |
+| `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked. `detail` is a sentence where the host's copy was not checked for a newer version, and where Anthropic's installer runs in the Workspace instead; the second follows the first where the copy did not install. |
 | `{"phase":"running-command","detail":"<property> [<entry>]"}` | Running a lifecycle command; `initializeCommand` on the host, before `creating` or `starting`. |
 | `{"phase":"output","detail":"<text>"}` | Output of the build or of the lifecycle command running, as it comes. |
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace
-that runs already reports only `placing`, `installing-claude` where it lacks Claude Code, and what
-its Definition holds that Brood does not apply, such as `shutdownAction`, as `not-applied`. A
-start goes on to its end when the client closes the socket early, so that no container is left
-half made. An install of Claude Code ends within 15 minutes; past that, it is `unavailable`.
+that runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks
+Claude Code, and what its Definition holds that Brood does not apply, such as `shutdownAction`, as
+`not-applied`. A start goes on to its end when the client closes the socket early, so that no
+container is left half made. Loading Claude Code, and each install, end within 15 minutes; past
+that, the next way is tried, and without one it is `unavailable`.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>&watch=<bool>`
 

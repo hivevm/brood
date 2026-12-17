@@ -59,6 +59,11 @@ fn the_handbook_names_every_command() {
             .into_iter()
             .map(|c| format!("brood daemon {c}")),
     );
+    named.extend(
+        commands(&["logins"])
+            .into_iter()
+            .map(|c| format!("brood logins {c}")),
+    );
     let missing: Vec<&String> = named
         .iter()
         .filter(|c| !rows().iter().any(|r| r.starts_with(&format!("| `{c}"))))

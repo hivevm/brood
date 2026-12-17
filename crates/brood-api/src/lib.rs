@@ -8,6 +8,7 @@
 pub mod after_start;
 pub mod lines;
 pub mod run;
+mod settings;
 pub mod telemetry;
 pub mod usage;
 
@@ -16,6 +17,7 @@ mod disks;
 mod engine;
 mod host_folders;
 mod lifecycle;
+mod logins;
 mod storage;
 mod volumes_networks;
 
@@ -32,6 +34,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size, forward};
+use brood_core::profiles::Logins;
 use brood_core::workspace::{self, Workspace};
 use brood_core::{Backend, open_tunnel};
 use serde::{Deserialize, Serialize};
@@ -63,6 +66,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         "/markdown.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/markdown.js"),
+    ),
+    (
+        "/settings.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/settings.js"),
     ),
     (
         "/style.css",
@@ -597,6 +605,15 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
         .route("/api/v1/engine", get(engine::offers::<B>))
+        .route(
+            "/api/v1/settings",
+            get(settings::list::<B>).patch(settings::change::<B>),
+        )
+        .route(
+            "/api/v1/logins",
+            get(logins::list::<B>).post(logins::make::<B>),
+        )
+        .route("/api/v1/logins/{name}", delete(logins::remove::<B>))
         .route("/api/v1/host/disks", get(disks::list::<B>))
         .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
@@ -1467,12 +1484,15 @@ async fn send_events<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) 
 struct StartRequest {
     source: String,
     into: Option<String>,
-    /// Install Claude Code where the Workspace lacks it; true where it is left out.
+    /// Install Claude Code where the Workspace lacks it; as the settings say where left out.
     claude: Option<bool>,
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
-    /// Share the host's logins with a Git URL's Workspace (SEC-logins-shared-with-local-sources §2).
+    /// The logins a new Workspace gets: `host`, `none`, or a profile's name
+    /// (SEC-logins-chosen-by-profile §2).
+    logins: Option<String>,
+    /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
     share_logins: bool,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
@@ -1572,38 +1592,58 @@ async fn run_start_steps<B: Backend>(
         }
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
+    let logins = match &request.logins {
+        Some(text) => Some(Logins::parse(text).map_err(|e| e.to_string())?),
+        None => request.share_logins.then_some(Logins::Host),
+    };
+    if request.share_logins && logins != Some(Logins::Host) {
+        return Err("shareLogins asks for the host's logins, and logins for others".into());
+    }
     let env = shared.env.clone();
-    let into = request.into.filter(|i| !i.is_empty()).map(PathBuf::from);
+    let read = env.clone();
+    let kept =
+        tokio::task::spawn_blocking(move || brood_core::settings::Kept::read(&|name| read(name)))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+    let start = kept.start(
+        &request.source,
+        brood_core::settings::Asked {
+            into: request.into.map(Into::into),
+            claude: request.claude,
+            request: workspace::Request {
+                allow_host_command: request.allow_host_command,
+                logins,
+                display: request.display,
+                ..workspace::Request::default()
+            },
+        },
+    );
     let up = workspace::start(
         || Ok(&shared.backend),
         &request.source,
-        into.as_deref(),
+        start.into.as_deref(),
         &shared.host_user,
         &|name| env(name),
-        workspace::Request {
-            allow_host_command: request.allow_host_command,
-            share_logins: request.share_logins,
-            allow_host_ports: false,
-            display: request.display,
-        },
+        start.request,
         &progress,
     )
     .await
     .map_err(|e| e.to_string())?;
     let notices = messages.clone();
-    let notice = move |key: &'static str| {
+    let notice = move |key: &'static str, detail: Option<&str>| {
         if let Some(trace) = trace {
             trace.event(key);
         }
-        let _ = notices.send(serde_json::json!({ "phase": key, "detail": null }));
+        let _ = notices.send(serde_json::json!({ "phase": key, "detail": detail }));
     };
     // A program in place of `claude` needs no install.
-    let with_claude = request.claude != Some(false) && shared.claude == "claude";
+    let with_claude = start.claude && shared.claude == "claude";
     let ready = after_start::run(
         &shared.backend,
         &up,
         &shared.server_dir,
-        with_claude,
+        with_claude.then(|| brood_core::claude_copy::Copies::of_host(&|name| env(name))),
         &notice,
         &progress,
     )

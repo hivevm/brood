@@ -68,6 +68,18 @@ async fn a_written_file_reads_back_and_its_directory_lists_it() {
     assert_eq!(written, content.len() as u64);
     assert_eq!(connection.read_file(&path).await.expect("read"), content);
 
+    // From an open file, from its position on.
+    let mut file = std::fs::File::open(&path).unwrap();
+    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(7)).unwrap();
+    let copy = format!("{dir}/copy.bin");
+    let written = connection.write_file_from(&copy, file, 0o700).await;
+    assert_eq!(
+        written.expect("write from a file"),
+        content.len() as u64 - 7
+    );
+    assert_eq!(std::fs::read(&copy).unwrap(), content[7..]);
+    std::fs::remove_file(&copy).unwrap();
+
     let entries = connection
         .list_dir(&format!("{dir}/sub"))
         .await

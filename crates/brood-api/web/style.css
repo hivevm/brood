@@ -1,44 +1,28 @@
 :root {
   color-scheme: light dark;
-  --bg: #ffffff;
-  --sidebar: #f9f9f8;
-  --panel: #ffffff;
-  --sunken: #f4f4f2;
-  --text: #1f1f1e;
-  --muted: #73726c;
-  --line: #e6e5e1;
-  --hover: #efeeeb;
-  --selected: #e8e7e3;
-  --strong: #1f1f1e;
-  --on-strong: #ffffff;
-  --running: #2e8b57;
-  --danger: #b3261e;
-  --bar-cpu: #3b78d8;
-  --bar-memory: #d9773b;
+  --bg: light-dark(#ffffff, #262624);
+  --sidebar: light-dark(#f9f9f8, #1f1e1d);
+  --panel: light-dark(#ffffff, #30302e);
+  --sunken: light-dark(#f4f4f2, #1f1e1d);
+  --text: light-dark(#1f1f1e, #ecebe6);
+  --muted: light-dark(#73726c, #a3a29b);
+  --line: light-dark(#e6e5e1, #3a3a37);
+  --hover: light-dark(#efeeeb, #333331);
+  --selected: light-dark(#e8e7e3, #3b3b38);
+  --strong: light-dark(#1f1f1e, #ecebe6);
+  --on-strong: light-dark(#ffffff, #1f1e1d);
+  --running: light-dark(#2e8b57, #5fbf86);
+  --danger: light-dark(#b3261e, #f2827a);
+  --bar-cpu: light-dark(#3b78d8, #6f9ff0);
+  --bar-memory: light-dark(#d9773b, #ec9a66);
   --radius: 0.6rem;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #262624;
-    --sidebar: #1f1e1d;
-    --panel: #30302e;
-    --sunken: #1f1e1d;
-    --text: #ecebe6;
-    --muted: #a3a29b;
-    --line: #3a3a37;
-    --hover: #333331;
-    --selected: #3b3b38;
-    --strong: #ecebe6;
-    --on-strong: #1f1e1d;
-    --running: #5fbf86;
-    --danger: #f2827a;
-    --bar-cpu: #6f9ff0;
-    --bar-memory: #ec9a66;
-  }
-}
+/* The setting Colours: each `light-dark()` above follows the scheme, the system's without it. */
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 
@@ -66,7 +50,7 @@ svg circle { fill: currentColor; stroke: none; }
 
 ul { list-style: none; margin: 0; padding: 0; }
 
-input, textarea {
+input, textarea, select {
   font: inherit;
   color: inherit;
   background: var(--panel);
@@ -75,7 +59,7 @@ input, textarea {
   padding: 0.5rem 0.65rem;
 }
 
-input:focus-visible, textarea:focus-visible { outline: 2px solid var(--selected); border-color: var(--muted); }
+input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--selected); border-color: var(--muted); }
 
 button {
   font: inherit;
@@ -323,6 +307,48 @@ main {
 #folder-chooser p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
 #folder-chooser .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
 #start .row { display: flex; justify-content: flex-end; margin-top: 0.5rem; }
+
+/* The settings: the sections on the left, the one chosen on the right. The dialog has no padding, so
+   that a click on it is one on the backdrop. */
+
+#settings {
+  width: min(48rem, calc(100vw - 2rem));
+  padding: 0;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+#settings::backdrop { background: rgb(0 0 0 / 0.35); }
+
+.settings {
+  display: grid;
+  grid-template: "head head" auto "nav panes" minmax(0, 1fr) "foot foot" auto / 12rem minmax(0, 1fr);
+  height: min(32rem, calc(100vh - 4rem));
+}
+.settings > header { grid-area: head; display: flex; align-items: center; justify-content: space-between; padding: 0.7rem 1rem; border-bottom: 1px solid var(--line); }
+.settings > header h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+.settings > nav { grid-area: nav; padding: 0.6rem; border-right: 1px solid var(--line); overflow-y: auto; }
+.settings > nav .item { margin-bottom: 0.1rem; }
+.settings > nav .item[aria-current="true"] { background: var(--selected); }
+.settings > .panes { grid-area: panes; padding: 1rem; overflow-y: auto; }
+.settings > footer { grid-area: foot; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem 1rem; border-top: 1px solid var(--line); }
+.settings h3 { margin: 0 0 0.4rem; font-size: 0.95rem; font-weight: 600; }
+.settings label { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.2rem; border-bottom: 1px solid var(--line); }
+.settings label:last-child { border-bottom: 0; }
+.settings select, .settings input[type="number"] { width: 11rem; }
+.settings input[type="text"] { flex: 0 0 15rem; width: 15rem; }
+.profiles { list-style: none; margin: 0.6rem 0; padding: 0; }
+.profiles li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; }
+.settings label small { display: block; color: var(--muted); }
+.settings .error { color: var(--danger); font-size: 0.85rem; }
+.settings .error:empty { display: none; }
+.settings input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0; }
+
+@media (max-width: 40rem) {
+  .settings { grid-template: "head" auto "nav" auto "panes" minmax(0, 1fr) "foot" auto / minmax(0, 1fr); }
+  .settings > nav { display: flex; border-right: 0; border-bottom: 1px solid var(--line); }
+}
 
 .check { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem; }
 .check input { width: auto; margin: 0; }

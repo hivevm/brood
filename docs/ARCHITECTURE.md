@@ -41,8 +41,9 @@ host serves each forwarded port of a Workspace on the host's loopback, and answe
 a Unix socket of the host's user
 ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)). The engine pulls
 images from their registries, and short-lived helper containers fetch Features from a registry
-and clone Git URLs from their remotes. In a Workspace without Claude Code, Anthropic's installer
-downloads it.
+and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
+Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
+([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 
 ## Building blocks
 
@@ -98,9 +99,11 @@ The seven crates and the edges allowed between them are
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
   Its module `build` builds a Definition's Dockerfile
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
-  Its module `claude` shares the host's logins or withholds them, and its module `socket` keeps
-  the engine's socket out of every Workspace
-  ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
+  Its module `claude` gives a Workspace its logins or withholds them, its module `profiles` keeps
+  the login profiles, and its module `socket` keeps the engine's socket out of every Workspace
+  ([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)).
+  Its module `settings` reads and writes the user's settings, which give a start its defaults
+  ([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives
@@ -329,13 +332,15 @@ The files and processes services ride the same tunnel (G-7):
 `brood up <folder>`:
 
 1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer`
-   reads its Definition. A property outside the subset ends it here. For a local folder, and for
-   a Git URL with `--share-logins`, the module `claude` adds the host's logins: a bind of the
-   host's Claude Code and `gh` folders for each the Definition does not mount itself. Another
-   mount at the place of a login ends it here. For any other Git URL it adds none, and a mount of
-   the Definition's own that reaches a login, or a `${localEnv:...}` of a login's variable, ends
+   reads its Definition. A property outside the subset ends it here. The call, else the setting
+   `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked. For `host`,
+   the module `claude` adds a bind of the host's Claude Code and `gh` folders for each the
+   Definition does not mount itself. For a profile, the folders of the module `profiles` take their
+   place, and that of the Definition's own mounts of them. Another mount at the place of a login
+   ends it here. Without the host's logins, a mount of the Definition's own that still reaches a
+   login, or a `${localEnv:...}` of a login's variable, ends
    it. For every source, a mount that reaches the engine's socket ends it, in the module `socket`
-   ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
+   ([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)).
    The ports of `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only
    with `--allow-host-ports`
    ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
@@ -380,9 +385,11 @@ The files and processes services ride the same tunnel (G-7):
 4. The module `after_start` of `brood-api` takes the steps after the start: it places the Brood
    Server as for `brood ping`, and `brood-client` runs the Handshake.
 5. Unless `--no-claude` says otherwise, the module `claude` of `brood-client` asks the login shell
-   for `claude`. Where it finds none, it runs Anthropic's installer as the Workspace's user, with
-   `curl` or `wget` and `bash`
-   ([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
+   for `claude`. Where it finds none, the module `claude_copy` of `brood-core` has the host's `curl`
+   load Anthropic's release into the host's cache, unless it is there, and checks its SHA-256.
+   `brood-client` writes it into the Workspace, where it installs itself as the Workspace's user.
+   Without such a copy, Anthropic's installer runs there, with `curl` or `wget` and `bash`
+   ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 6. It runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 
@@ -530,6 +537,9 @@ places:
 - the name of the current Workspace in `$XDG_STATE_HOME/brood/current`, and the X11 cookie of
   each Workspace given the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
 - the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
-  `/tmp/brood-<uid>/`.
+  `/tmp/brood-<uid>/`;
+- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, and the login profiles in
+  `$XDG_CONFIG_HOME/brood/logins/`;
+- the host's copy of Claude Code in `$XDG_CACHE_HOME/brood/claude/`, which can be deleted.
 
-The logins stay in the host's own folders.
+The host's own logins stay in their folders.

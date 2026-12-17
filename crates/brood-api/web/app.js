@@ -5,6 +5,7 @@
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as markdown } from "/markdown.js";
+import { hostSettings, onChange, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
 const list = $("workspaces");
@@ -194,13 +195,16 @@ const phaseNames = {
   "not-applied": "Not applied",
   "host-network": "On the host's network",
   "host-requirements": "Less than hostRequirements asks",
-  "logins-withheld": "Without the host's logins",
+  "logins-withheld": "Without a login",
+  "logins-replaced": "With the profile's login",
+  "logins-missing": "Sign in",
   "selinux-off": "Without SELinux separation",
   "running-command": "Running",
   creating: "Creating the container",
   starting: "Starting the container",
   "giving-clone": "Giving the clone to its user",
   placing: "Placing the Brood Server",
+  "loading-claude": "Loading Claude Code on the host",
   "installing-claude": "Installing Claude Code",
 };
 
@@ -217,6 +221,10 @@ function showStartHint() {
   $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
   folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
+  // What holds without a choice: a Git URL never gets a login unasked.
+  const logins = hostSettings["logins.default"]?.value ?? "host";
+  $("logins-default").textContent = url ? "As usual: none for a Git URL"
+    : `As the settings say: ${{ host: "the host's own", none: "none" }[logins] ?? `profile ${logins}`}`;
   from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
   $("start-hint").textContent = !url ? "Starts the project in this folder."
@@ -296,8 +304,25 @@ $("chooser-choose").addEventListener("click", () => {
   $("folder-chooser").close();
 });
 
-$("clone-from").addEventListener("input", showStartHint);
+// A Git URL fills in the folder the settings clone into, once for each start. As long as the field
+// holds what was filled in, the start names no folder and the settings decide; emptied, it names the
+// volume.
+let filledIn = "";
+function fillIn() {
+  const folder = $("folder");
+  const kept = hostSettings["start.cloneInto"]?.value ?? "";
+  if (!$("clone-from").value.trim()) {
+    if (filledIn && folder.value === filledIn) folder.value = "";
+    filledIn = "";
+  } else if (filledIn ? folder.value === filledIn : !folder.value) {
+    // Still as filled in, or not filled in yet: the folder the settings name now.
+    folder.value = filledIn = kept;
+  }
+  showStartHint();
+}
+$("clone-from").addEventListener("input", fillIn);
 $("folder").addEventListener("input", showStartHint);
+onChange(fillIn);
 showStartHint();
 
 $("start").addEventListener("submit", (event) => {
@@ -313,7 +338,8 @@ $("start").addEventListener("submit", (event) => {
   socket.addEventListener("open", () => {
     socket.send(JSON.stringify({
       source: url || folder,
-      into: (url && folder) || null,
+      into: url && folder !== filledIn ? folder : null,
+      logins: $("logins").value || null,
       display: $("display").checked,
     }));
   });
@@ -335,7 +361,7 @@ $("start").addEventListener("submit", (event) => {
       phases.append(element("li", { textContent: `${message.done.name} is ${message.done.outcome === "running" ? "running already" : "running"}` }));
       $("clone-from").value = "";
       $("folder").value = "";
-      showStartHint();
+      fillIn();
       const running = workspaces.find((w) => w.name === message.done.name && w.state === "running");
       if (running) { if (!$("new-workspace").hidden) select(running); } else startedName = message.done.name;
     } else if (message.error) {
@@ -427,7 +453,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false } 
   const what = attach ? `${watch ? "watching " : ""}Session ${attach}` : claude ? "Claude Code" : "shell";
   status.textContent = `${what} · connecting`;
 
-  const terminal = new Terminal({ cursorBlink: true, fontSize: 14 });
+  const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize });
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   terminal.open(pane);
@@ -488,6 +514,11 @@ function openTerminal({ claude = false, session: attach = null, watch = false } 
     if (!watch && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ resize: { rows, cols } }));
   });
   session = {
+    restyle() {
+      terminal.options.cursorBlink = settings.terminalBlink;
+      terminal.options.fontSize = settings.terminalSize;
+      fit.fit();
+    },
     close() {
       ended = true;
       observer.disconnect();
@@ -496,6 +527,8 @@ function openTerminal({ claude = false, session: attach = null, watch = false } 
     },
   };
 }
+
+onChange(() => session?.restyle());
 
 // Whether `workspace` is still the one selected, so that a late answer writes nowhere else.
 function still(workspace) {
