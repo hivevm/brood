@@ -269,10 +269,15 @@ async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_n
     let _ = serving.await;
     let closed = next_notice(&mut notices, |n| matches!(n, Notice::Closed { .. })).await;
     assert_eq!(closed, Notice::Closed { port, udp: false });
-    assert!(
-        std::net::TcpListener::bind(("127.0.0.1", host)).is_ok(),
-        "the host port stayed open"
-    );
+    // The system may have given the port to another program for a moment since.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::net::TcpListener::bind(("127.0.0.1", host)).is_err() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the host port stayed open"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     holding.abort();
     drop(ignored);
 }
@@ -413,7 +418,7 @@ async fn a_udp_port_a_process_binds_is_found_and_served() {
 async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_closes() {
     //! Verifies: SEC-host-ports-refuse-the-engine G-25
     let host = upper_server().await;
-    let inside = listen_free().await;
+    let inside = free_port();
     let connection = connection().await;
     let (opened, mut is_open) = tokio::sync::oneshot::channel();
     let failures = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -457,8 +462,8 @@ async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_clos
     }
 
     // A host that refuses: the connection in the container closes without a byte.
-    let refused = listen_free().await;
-    let closed_port = listen_free().await;
+    let refused = free_port();
+    let closed_port = free_port();
     let (opened, is_open) = tokio::sync::oneshot::channel();
     let reported = failures.clone();
     let held = {
@@ -508,12 +513,6 @@ async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_clos
     held.abort();
 }
 
-/// A port free on this machine now.
-async fn listen_free() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    listener.local_addr().unwrap().port()
-}
-
 /// A server on 127.0.0.1 that answers `GET /_ping` as the container engine does while `engine`
 /// is set, and with `404` otherwise. Any other connection gets its bytes back in upper case.
 async fn fake_engine(engine: std::sync::Arc<std::sync::atomic::AtomicBool>) -> u16 {
@@ -560,7 +559,7 @@ async fn a_host_port_where_the_engine_answers_is_refused_at_listen_and_before_a_
     // The engine answers at Listen: the port is refused, and nothing listens in the container.
     let engine = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let host = fake_engine(engine.clone()).await;
-    let inside = listen_free().await;
+    let inside = free_port();
     let refused = tokio::time::timeout(
         Duration::from_secs(10),
         brood_client::forward::reach_host_at(
