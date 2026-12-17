@@ -211,8 +211,18 @@ async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_n
     //! Verifies: API-daemon-holds-ports-both-ways G-18
     let connection = connection().await;
     // Servers of the "Workspace": in this test, on this machine, so that the host port of each is
-    // taken and the holder serves the next free one.
-    let found = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // taken and the holder serves the next free one. The system gives neither port to another
+    // program by default, which would keep the port open after its server stopped. `free_port`
+    // hands out none this high, so the next one is no other test's.
+    let first = 20000 + (std::process::id() % 5000) as u16;
+    let mut found = None;
+    for port in first..30000 {
+        if let Ok(bound) = TcpListener::bind(("127.0.0.1", port)).await {
+            found = Some(bound);
+            break;
+        }
+    }
+    let found = found.expect("a free port");
     let port = found.local_addr().unwrap().port();
     let ignored = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ignored_port = ignored.local_addr().unwrap().port();
@@ -269,15 +279,10 @@ async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_n
     let _ = serving.await;
     let closed = next_notice(&mut notices, |n| matches!(n, Notice::Closed { .. })).await;
     assert_eq!(closed, Notice::Closed { port, udp: false });
-    // The system may have given the port to another program for a moment since.
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while std::net::TcpListener::bind(("127.0.0.1", host)).is_err() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the host port stayed open"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    assert!(
+        std::net::TcpListener::bind(("127.0.0.1", host)).is_ok(),
+        "the host port stayed open"
+    );
     holding.abort();
     drop(ignored);
 }
