@@ -381,6 +381,8 @@ run "Build" scripts/check-build.sh
 # The idle test of the Exec Tunnel takes ten minutes, runs weekly, and gates no pull request
 # (OPS-ci-run-per-engine §4).
 # Not a gate: .github/workflows/idle-tunnel.yml
+# Temporary: it measures one fault of Kiri and gates no pull request. It goes with its workflow.
+# Not a gate: .github/workflows/kiri-measure.yml
 run "Build release self-test" scripts/test-build-release.sh
 run "Release inputs" scripts/build-release.sh --check-inputs
 run "Integration check self-test" scripts/test-check-integration.sh

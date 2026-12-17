@@ -1,0 +1,209 @@
+name: Kiri measure
+
+# Temporary: it measures one fault and is removed once the fault is judged. The job kiri of
+# checks.yml failed once as Brood fetched a Feature: Kiri 0.3.0 did not find /bin/sh in a helper
+# container whose image holds it. This workflow repeats the three helper containers of that fetch
+# (crates/brood-core/src/features.rs) against the Kiri that checks.yml pins and against a later
+# one, with other containers coming and going beside them. It is no required check.
+#
+# A job that fails met the fault, or another one that its log names.
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/kiri-measure.yml
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 0.3.0
+            sha256: fe65b5fedbe368a5c050054e40f1186c51f4f39f2ca6ddec570d9abfb81d664e
+          - version: 0.3.3
+            sha256: 9be6d6829dc00aaeb3487b289899409797b8b6987e6b82f852abfd163df29dea
+    env:
+      KIRI_VERSION: ${{ matrix.version }}
+      KIRI_SHA256: ${{ matrix.sha256 }}
+    steps:
+      - name: Install Kiri and serve its API
+        run: |
+          deb="$RUNNER_TEMP/kiri-lite_${KIRI_VERSION}_amd64.deb"
+          curl -fsSL -o "$deb" \
+            "https://github.com/libracoder/kiri/releases/download/v${KIRI_VERSION}/kiri-lite_${KIRI_VERSION}_amd64.deb"
+          echo "$KIRI_SHA256  $deb" | sha256sum -c -
+          sudo apt-get install -y "$deb"
+          sudo kiri host-access "$USER"
+          sudo systemctl start kiri
+          socket=/run/kiri/docker.sock
+          for _ in $(seq 30); do
+            if [ -S "$socket" ]; then
+              sudo chmod a+rw "$socket"
+              DOCKER_HOST="unix://$socket" docker version >/dev/null 2>&1 && break
+            fi
+            sleep 1
+          done
+          DOCKER_HOST="unix://$socket" docker version
+          echo "ENGINE_SOCKET=$socket" >> "$GITHUB_ENV"
+      - name: Repeat the helper containers of a Feature's fetch
+        env:
+          MINUTES: "12"
+          FRESH_PULLS: "yes"
+        run: |
+          cat > "$RUNNER_TEMP/measure.py" <<'PYTHON'
+          import collections, http.client, json, os, socket, threading, time
+          from urllib.parse import quote
+
+          HELPER = ("ghcr.io/oras-project/oras@sha256:"
+                    "5fabb4e523de1781443c227fca62782a51aeacd044413c07f54dc64935d7f013")
+          BASE = "mcr.microsoft.com/devcontainers/base:debian"
+          VOLUME = "brood-measure"
+          FRESH = os.environ["FRESH_PULLS"] == "yes"
+          deadline = time.monotonic() + 60 * float(os.environ["MINUTES"])
+          counts, faults, lock = collections.Counter(), [], threading.Lock()
+
+
+          class Engine(http.client.HTTPConnection):
+              def __init__(self):
+                  super().__init__("localhost", timeout=120)
+
+              def connect(self):
+                  self.sock = socket.socket(socket.AF_UNIX)
+                  self.sock.settimeout(self.timeout)
+                  self.sock.connect(os.environ["ENGINE_SOCKET"])
+
+              def call(self, method, path, body=None, accept=()):
+                  data = None if body is None else json.dumps(body)
+                  head = {} if data is None else {"Content-Type": "application/json"}
+                  self.request(method, path, data, head)
+                  answer = self.getresponse()
+                  content = answer.read()
+                  if answer.status >= 400 and answer.status not in accept:
+                      raise RuntimeError(f"{method} {path[:60]}: {answer.status} {content[:300]!r}")
+                  return content
+
+
+          def create(engine, image, command, volume=True):
+              mounts = [{"Type": "volume", "Source": VOLUME, "Target": "/features"}]
+              body = {"Image": image, "Entrypoint": command, "User": "0", "WorkingDir": "/",
+                      "HostConfig": {"Mounts": mounts if volume else []}}
+              return json.loads(engine.call("POST", "/containers/create", body))["Id"]
+
+
+          def remove(engine, container):
+              engine.call("DELETE", f"/containers/{container}?force=true&v=true", accept=(404, 409))
+
+
+          def run(engine, command):
+              container = create(engine, HELPER, command)
+              try:
+                  engine.call("POST", f"/containers/{container}/start")
+                  code = json.loads(engine.call("POST", f"/containers/{container}/wait"))["StatusCode"]
+                  if code != 0:
+                      said = engine.call("GET", f"/containers/{container}/logs?stdout=1&stderr=1")
+                      raise RuntimeError(f"{command[0]} ended with {code}: {said[:300]!r}")
+              finally:
+                  remove(engine, container)
+
+
+          def look(engine):
+              container = create(engine, HELPER, ["true"])
+              try:
+                  engine.call("GET", f"/containers/{container}/archive?path=/features/none", accept=(404,))
+              finally:
+                  remove(engine, container)
+
+
+          def fault(what, error):
+              with lock:
+                  counts[f"fault: {what}"] += 1
+                  faults.append(f"{time.strftime('%H:%M:%S', time.gmtime())} {what}: {error}")
+
+
+          def fetches(times):
+              engine = Engine()
+              for _ in range(times):
+                  for what, step in (("resolve", lambda: run(engine, ["/bin/oras", "version"])),
+                                     ("read", lambda: look(engine)),
+                                     ("fetch", lambda: run(engine, ["/bin/sh", "-c", "exit 0"]))):
+                      try:
+                          step()
+                      except Exception as error:
+                          fault(what, error)
+                          engine.close()
+                  with lock:
+                      counts["sequences"] += 1
+
+
+          def beside(number, stop):
+              engine = Engine()
+              while not stop.is_set():
+                  container = None
+                  try:
+                      container = create(engine, BASE, ["sleep", "60"], volume=False)
+                      engine.call("POST", f"/containers/{container}/start")
+                      name = f"brood-measure-{number}"
+                      engine.call("POST", f"/commit?container={container}&repo={name}&tag=it", {})
+                      remove(engine, container)
+                      engine.call("DELETE", f"/images/{name}:it?force=true")
+                      with lock:
+                          counts["containers beside"] += 1
+                  except Exception as error:
+                      fault("beside", error)
+                      engine.close()
+                      if container:
+                          remove(engine, container)
+                      time.sleep(0.5)
+
+
+          def pull(engine, image):
+              said = engine.call("POST", f"/images/create?fromImage={quote(image, safe='')}")
+              if b'"error"' in said:
+                  raise RuntimeError(f"pull {image}: {said[-300:]!r}")
+
+
+          main = Engine()
+          pull(main, BASE)
+          pull(main, HELPER)
+          main.call("POST", "/volumes/create", {"Name": VOLUME})
+          while time.monotonic() < deadline:
+              if FRESH:
+                  main.call("DELETE", f"/images/{quote(HELPER, safe='')}?force=true", accept=(404,))
+              stop = threading.Event()
+              load = [threading.Thread(target=beside, args=(n, stop)) for n in range(2)]
+              for thread in load:
+                  thread.start()
+              try:
+                  pull(main, HELPER)
+                  # One alone right after the pull, as in the failed run, then three at once.
+                  fetches(3)
+                  work = [threading.Thread(target=fetches, args=(5,)) for _ in range(3)]
+                  for thread in work:
+                      thread.start()
+                  for thread in work:
+                      thread.join()
+              except Exception as error:
+                  fault("round", error)
+                  main.close()
+                  time.sleep(2)
+              finally:
+                  stop.set()
+                  for thread in load:
+                      thread.join()
+              counts["rounds"] += 1
+          main.call("DELETE", f"/volumes/{VOLUME}?force=true", accept=(404, 409))
+          for line in faults[:40]:
+              print(line)
+          print("measured:", dict(counts))
+          raise SystemExit(1 if faults or not counts["sequences"] else 0)
+          PYTHON
+          python3 "$RUNNER_TEMP/measure.py"
+      - name: Kiri's log, after a failure
+        if: failure()
+        run: sudo journalctl -u kiri --no-pager | grep -vE 'INFO  container (create|start|destroy)' | tail -200
