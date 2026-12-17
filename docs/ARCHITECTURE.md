@@ -101,6 +101,8 @@ The seven crates and the edges allowed between them are
   Its module `claude` shares the host's logins or withholds them, and its module `socket` keeps
   the engine's socket out of every Workspace
   ([SEC-logins-shared-with-local-sources](adr/SEC-logins-shared-with-local-sources.md)).
+  Its module `settings` reads and writes the user's settings, which give a start its defaults
+  ([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives

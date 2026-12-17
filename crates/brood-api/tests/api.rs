@@ -400,6 +400,18 @@ impl Served {
         daemon: bool,
         telemetry: Option<Arc<brood_api::telemetry::Telemetry>>,
     ) -> Self {
+        // A home of the tests' own, where the shared logins' folders are made.
+        Self::start_at(fake, claude, daemon, telemetry, &scratch().join("home")).await
+    }
+
+    /// `start_exporting`, with `home` as the home of the host's user, which holds the settings.
+    async fn start_at(
+        fake: Fake,
+        claude: &str,
+        daemon: bool,
+        telemetry: Option<Arc<brood_api::telemetry::Telemetry>>,
+        home: &std::path::Path,
+    ) -> Self {
         // `open_tunnel` reads a server binary before it execs; the fake's exec ignores it.
         let dir = std::env::temp_dir().join(format!("brood-api-server-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
@@ -412,8 +424,7 @@ impl Served {
         let address = listener.local_addr().unwrap();
         let token = brood_api::new_token().unwrap();
         let mut settings = brood_api::Settings::new(dir.clone(), token.clone());
-        // A home of the test's own, where the shared logins' folders are made.
-        let home = scratch().join("home").display().to_string();
+        let home = home.display().to_string();
         settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
         settings.claude = claude.to_string();
         settings.telemetry = telemetry;
@@ -441,9 +452,14 @@ impl Served {
 
     /// Sends a POST of `json` with the token, and returns the status and the body.
     async fn post(&self, path: &str, json: &str) -> (u16, Vec<u8>) {
+        self.send_json("POST", path, json).await
+    }
+
+    /// `post`, with another method.
+    async fn send_json(&self, method: &str, path: &str, json: &str) -> (u16, Vec<u8>) {
         let mut stream = tokio::net::TcpStream::connect(self.address).await.unwrap();
         let request = format!(
-            "POST {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: {}\r\n\
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: {}\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{json}",
             self.address,
             self.bearer(),
@@ -590,6 +606,7 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         ("/api/v1/events", vec![]),
         ("/api/v1/workspaces/alpha/terminal", vec![]),
         ("/api/v1/workspaces/alpha/sessions", vec![]),
+        ("/api/v1/settings", vec![]),
         ("/api/v1/workspaces/alpha/process?session=1", vec![]),
         (
             "/api/v1/workspaces/alpha/sessions",
@@ -1090,6 +1107,78 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     let (phases, done) = start_over(&served, request(true)).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
+}
+
+// Verifies: API-settings-kept-in-one-file
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
+    let home = scratch().join("home-of-settings");
+    std::fs::create_dir_all(&home).unwrap();
+    let file = home.join(".config/brood/settings.json");
+    let claude = "claude".to_string();
+    let served = Served::start_at(Fake::default(), &claude, false, None, &home).await;
+    let value = |body: &[u8], key: &str| {
+        let body: serde_json::Value = serde_json::from_slice(body).unwrap();
+        let settings = body["settings"].as_array().unwrap().clone();
+        settings.into_iter().find(|s| s["key"] == key).unwrap()
+    };
+    let patch = async |json: &str| served.send_json("PATCH", "/api/v1/settings", json).await;
+    let (status, body) = served.send("GET", "/api/v1/settings").await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        value(&body, "start.claude"),
+        serde_json::json!({
+            "key": "start.claude", "value": true, "from": "built-in", "waitsForServe": false
+        })
+    );
+    assert_eq!(value(&body, "telemetry.otlp")["waitsForServe"], true);
+    let (status, body) = patch(r#"{ "start.claude": false, "start.cloneInto": "/src" }"#).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(value(&body, "start.claude")["value"], false);
+    assert_eq!(value(&body, "start.cloneInto")["from"], "file");
+    let kept = std::fs::read_to_string(&file).unwrap();
+
+    // A change not allowed is refused whole.
+    for (wrong, says) in [
+        (
+            r#"{ "start.cloneInto": "/other", "start.claude": 1 }"#,
+            "start.claude",
+        ),
+        (r#"{ "start.cloneInto": "/other", "nope": true }"#, "'nope'"),
+        ("[]", "JSON object"),
+    ] {
+        let (status, body) = patch(wrong).await;
+        let body = String::from_utf8_lossy(&body).into_owned();
+        assert_eq!(status, 400, "{wrong}: {body}");
+        assert!(body.contains(says), "{wrong}: {body}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), kept, "{wrong}");
+    }
+
+    // The next start holds to the file.
+    let source = scratch().join("src").join("settings");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let source = source.display().to_string();
+    let (_, done) = start_over(&served, serde_json::json!({ "source": source })).await;
+    assert_eq!(done["done"]["claude"]["state"], "skipped", "{done}");
+
+    let (status, body) = patch(r#"{ "start.claude": null }"#).await;
+    assert_eq!(status, 200);
+    assert_eq!(value(&body, "start.claude")["from"], "built-in");
+
+    // A fault of the file is told by its name, and starts nothing.
+    std::fs::write(&file, "{").unwrap();
+    let (status, body) = served.send("GET", "/api/v1/settings").await;
+    let body = String::from_utf8_lossy(&body).into_owned();
+    assert_eq!(status, 500, "{body}");
+    assert!(body.contains("settings.json"), "{body}");
+    let (_, failed) = start_over(&served, serde_json::json!({ "source": source })).await;
+    let error = failed["error"].as_str().unwrap_or_default();
+    assert!(error.contains("settings.json"), "{failed}");
 }
 
 /// Sends a start request, and returns the phases reported and the last message.

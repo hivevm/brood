@@ -13,6 +13,7 @@ pub mod git;
 pub mod ids;
 pub mod opener;
 mod place;
+pub mod settings;
 mod socket;
 pub mod workspace;
 

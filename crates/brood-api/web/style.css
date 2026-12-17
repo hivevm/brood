@@ -337,6 +337,10 @@ main {
 .settings label { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.2rem; border-bottom: 1px solid var(--line); }
 .settings label:last-child { border-bottom: 0; }
 .settings select, .settings input[type="number"] { width: 11rem; }
+.settings input[type="text"] { flex: 0 0 15rem; width: 15rem; }
+.settings label small { display: block; color: var(--muted); }
+.settings .error { color: var(--danger); font-size: 0.85rem; }
+.settings .error:empty { display: none; }
 .settings input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0; }
 
 @media (max-width: 40rem) {

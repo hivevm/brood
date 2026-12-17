@@ -8,6 +8,7 @@
 pub mod after_start;
 pub mod lines;
 pub mod run;
+mod settings;
 pub mod telemetry;
 pub mod usage;
 
@@ -602,6 +603,10 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
         .route("/api/v1/engine", get(engine::offers::<B>))
+        .route(
+            "/api/v1/settings",
+            get(settings::list::<B>).patch(settings::change::<B>),
+        )
         .route("/api/v1/host/disks", get(disks::list::<B>))
         .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
@@ -1472,7 +1477,7 @@ async fn send_events<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) 
 struct StartRequest {
     source: String,
     into: Option<String>,
-    /// Install Claude Code where the Workspace lacks it; true where it is left out.
+    /// Install Claude Code where the Workspace lacks it; as the settings say where left out.
     claude: Option<bool>,
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
     #[serde(rename = "allowHostCommand", default)]
@@ -1578,19 +1583,32 @@ async fn run_start_steps<B: Backend>(
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
     let env = shared.env.clone();
-    let into = request.into.filter(|i| !i.is_empty()).map(PathBuf::from);
+    let read = env.clone();
+    let kept =
+        tokio::task::spawn_blocking(move || brood_core::settings::Kept::read(&|name| read(name)))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+    let start = kept.start(
+        &request.source,
+        brood_core::settings::Asked {
+            into: request.into.map(Into::into),
+            claude: request.claude,
+            request: workspace::Request {
+                allow_host_command: request.allow_host_command,
+                share_logins: request.share_logins,
+                display: request.display,
+                ..workspace::Request::default()
+            },
+        },
+    );
     let up = workspace::start(
         || Ok(&shared.backend),
         &request.source,
-        into.as_deref(),
+        start.into.as_deref(),
         &shared.host_user,
         &|name| env(name),
-        workspace::Request {
-            allow_host_command: request.allow_host_command,
-            share_logins: request.share_logins,
-            allow_host_ports: false,
-            display: request.display,
-        },
+        start.request,
         &progress,
     )
     .await
@@ -1603,7 +1621,7 @@ async fn run_start_steps<B: Backend>(
         let _ = notices.send(serde_json::json!({ "phase": key, "detail": detail }));
     };
     // A program in place of `claude` needs no install.
-    let with_claude = request.claude != Some(false) && shared.claude == "claude";
+    let with_claude = start.claude && shared.claude == "claude";
     let ready = after_start::run(
         &shared.backend,
         &up,

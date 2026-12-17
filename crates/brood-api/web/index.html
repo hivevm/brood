@@ -218,6 +218,14 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5 6.5 8 3 11.5M8.5 11.5H13"/></svg>
           Terminal
         </button>
+        <button type="button" class="item" data-settings-section="starts" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>
+          Starts
+        </button>
+        <button type="button" class="item" data-settings-section="telemetry" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3M11.5 11V6"/></svg>
+          Telemetry
+        </button>
       </nav>
       <div class="panes">
         <section id="settings-appearance" aria-labelledby="settings-appearance-title">
@@ -239,10 +247,26 @@
             <input type="checkbox" data-setting="terminalBlink">
           </label>
         </section>
+        <section id="settings-starts" aria-labelledby="settings-starts-title" hidden>
+          <h3 id="settings-starts-title">Starts</h3>
+          <label><span>Install Claude Code where a Workspace lacks it <small></small></span>
+            <input type="checkbox" data-host-setting="start.claude">
+          </label>
+          <label><span>Clone Git URLs into this folder of the host <small></small></span>
+            <input type="text" data-host-setting="start.cloneInto" placeholder="Brood's volume" spellcheck="false">
+          </label>
+        </section>
+        <section id="settings-telemetry" aria-labelledby="settings-telemetry-title" hidden>
+          <h3 id="settings-telemetry-title">Telemetry</h3>
+          <label><span>OTLP/HTTP collector <small></small></span>
+            <input type="text" data-host-setting="telemetry.otlp" placeholder="None, nothing is sent" spellcheck="false">
+          </label>
+        </section>
+        <p id="settings-error" class="error" role="alert"></p>
       </div>
       <footer>
-        <span class="muted">Kept in this browser; each change holds at once.</span>
-        <button type="button" id="reset-settings">Reset all</button>
+        <span id="settings-kept" class="muted"></span>
+        <button type="button" id="reset-settings">Reset this section</button>
       </footer>
     </div>
   </dialog>

@@ -290,6 +290,36 @@ What the engine offers its containers ([API-engine-cpus-shown](adr/API-engine-cp
 `cpus` counts logical CPUs, as the engine does, and not cores. A `cpuPercent` of 100 is one of them.
 It is `null` where the engine reports none. An engine that fails is answered with `502`.
 
+### `GET /api/v1/settings`
+
+The user's settings, which give options of `brood` and of this API their defaults
+([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). The
+[handbook](HANDBOOK.md#settings) tells what each one does.
+
+```json
+{ "settings": [
+    { "key": "start.claude", "value": false, "from": "file", "waitsForServe": false },
+    { "key": "telemetry.otlp", "value": null, "from": "built-in", "waitsForServe": true } ],
+  "unknown": [] }
+```
+
+`from` is `built-in`, `file`, or the name of the variable of `brood serve` that wins over the file.
+An option of `brood serve`, such as `--otlp`, wins over all and is not in the list. Where
+`waitsForServe` is true, a change waits for the next start of `brood serve`. `unknown` names keys of
+the file this version does not know. A file that cannot be read, or that holds a value not allowed,
+gets `500` with its name and the key.
+
+### `PATCH /api/v1/settings`
+
+Changes the settings the body names, all or none, and answers as `GET` does. `null` takes a setting
+back to its built-in value:
+
+```json
+{ "start.cloneInto": "/home/me/src", "start.claude": null }
+```
+
+An unknown key or a value not allowed gets `400`, and nothing changes.
+
 ### `GET /api/v1/host/disks`
 
 The file systems that hold the engine's data, with their size, what is used, and what is available
@@ -353,9 +383,10 @@ it begins. The client sends one text message first:
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
-folder to clone a Git URL into, in place of the volume `dc-projects`. `claude` is optional and
-true where left out: the start installs Claude Code where the Workspace's user lacks it, from the
-host's copy of Anthropic's release
+folder to clone a Git URL into, in place of the volume `dc-projects`. Where it is left out or
+`null`, the setting `start.cloneInto` holds, and an empty text means the volume. `claude` is
+optional, and the setting `start.claude` holds where it is left out: with it, the start installs
+Claude Code where the Workspace's user lacks it, from the host's copy of Anthropic's release
 ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host

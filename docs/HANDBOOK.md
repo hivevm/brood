@@ -198,7 +198,8 @@ folder can be deleted at any time.
 
 Where the host has no `curl`, or the copy does not serve, Anthropic's own installer runs in the
 Workspace. It needs `bash` and `curl` or `wget` in the image. Where the image lacks them, `brood up`
-names the reason and starts the Workspace all the same. `--no-claude` skips the install.
+names the reason and starts the Workspace all the same. `--no-claude` skips the install, and
+`brood settings start.claude false` skips it for each start.
 
 ```console
 $ brood use hello
@@ -313,6 +314,32 @@ brood: opening http://localhost:5173
   terminal. Any other variable is refused by name.
 - The web UI lists both in the tab Run, and shows there the output of what it starts
   ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)).
+
+### Settings
+
+`brood settings` lists what you would otherwise repeat at each call, with each value and where it
+comes from. `brood settings <key> <value>` sets one, and `brood settings --unset <key>` takes it
+back:
+
+```console
+$ brood settings start.claude false
+KEY              VALUE  FROM
+start.claude     false  file
+start.cloneInto  -      built-in
+telemetry.otlp   -      built-in
+```
+
+| Setting | What it does | The option that wins |
+|---|---|---|
+| `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
+| `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
+| `telemetry.otlp` | the collector `brood serve` sends to; none at first | `--otlp`, and the `OTEL_*` variables |
+
+They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. They are
+in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
+([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). A Git URL that already runs
+from the volume stays there, whatever `start.cloneInto` says. No setting stands in for an option
+that lets a repository at your host, such as `--allow-host-command`.
 
 ## 5. Git URLs and the host's logins
 
@@ -583,8 +610,9 @@ UI starts a Git URL without the host's logins and without its host command; use 
 options for those.
 
 *Settings*, below *New*, opens a dialog. It sets the colours, light, dark, or as the system has
-them, and the text size and the cursor of the terminals. Each change holds at once, also in a
-terminal that is open, and stays in this browser alone.
+them, and the text size and the cursor of the terminals. Each such change holds at once, also in a
+terminal that is open, and stays in this browser alone. The sections *Starts* and *Telemetry* change
+the [settings](#settings) of the host, which `brood` reads too.
 
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.
@@ -700,7 +728,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 
 | Command | What it does |
 |---|---|
-| `brood up <folder or url>` | start a Workspace; `--into`, `--no-claude`, `--allow-host-command`, `--share-logins`, `--allow-host-ports`, `--display` |
+| `brood up <folder or url>` | start a Workspace; `--into`, `--claude`, `--no-claude`, `--allow-host-command`, `--share-logins`, `--allow-host-ports`, `--display` |
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
 | `brood rm <name>` | remove a Workspace's container; `--force` |
@@ -716,6 +744,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood daemon` | hold the forwards in the foreground |
 | `brood daemon status` | list the forwards the daemon holds |
 | `brood daemon stop` | end the daemon and its forwards |
+| `brood settings [<key> <value>]` | list the settings, or set one; `--unset` |
 | `brood serve` | serve the web UI and the local API; `--port`, `--otlp` |
 | `brood stats [<name>]` | what the running Workspaces use; one in full with its peaks |
 | `brood task [<label>]` | list or run a task of `.vscode/tasks.json`; `--container` |

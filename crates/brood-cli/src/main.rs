@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Connection, Size};
 use brood_core::workspace::{self, Outcome};
-use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir};
+use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir, settings};
 use clap::{Parser, Subcommand};
 
 mod daemon;
@@ -39,9 +39,13 @@ enum Command {
         /// The folder that holds the Dev Container definition, or a Git URL.
         source: String,
         /// Clone a Git URL into the subfolder <name> of this host folder instead of the volume,
-        /// and start it as a local folder.
+        /// and start it as a local folder; '' for the volume where the setting start.cloneInto
+        /// names a folder.
         #[arg(long, value_name = "FOLDER")]
-        into: Option<std::path::PathBuf>,
+        into: Option<std::ffi::OsString>,
+        /// Install Claude Code where the Workspace lacks it, as without a setting.
+        #[arg(long, conflicts_with = "no_claude")]
+        claude: bool,
         /// Install no Claude Code where the Workspace lacks it.
         #[arg(long)]
         no_claude: bool,
@@ -64,6 +68,18 @@ enum Command {
     },
     /// List the Workspaces with their name, source, and state.
     Ls,
+    /// List the settings, which give options their defaults, each with its value and where that
+    /// comes from; or set one, or take one back.
+    Settings {
+        /// The setting to set, such as start.claude.
+        #[arg(requires = "value")]
+        key: Option<String>,
+        /// Its value.
+        value: Option<String>,
+        /// Take this setting back to its built-in value.
+        #[arg(long, value_name = "KEY", conflicts_with = "key")]
+        unset: Option<String>,
+    },
     /// Serve the local API and the web UI on 127.0.0.1, and print the UI's URL with a one-time
     /// token. Runs until it is stopped.
     Serve {
@@ -72,7 +88,8 @@ enum Command {
         port: u16,
         /// Send the metrics, logs, and traces of brood serve and its Workspaces to the OTLP/HTTP
         /// collector at this base URL, such as http://localhost:4318. Without it, the OTEL_*
-        /// variables name the collector; without either, nothing is sent.
+        /// variables name the collector, else the setting telemetry.otlp; without any, nothing is
+        /// sent.
         #[arg(long, value_name = "URL")]
         otlp: Option<String>,
     },
@@ -238,6 +255,7 @@ async fn main() -> ExitCode {
         Command::Up {
             source,
             into,
+            claude,
             no_claude,
             allow_host_command,
             share_logins,
@@ -249,9 +267,16 @@ async fn main() -> ExitCode {
                 share_logins,
                 allow_host_ports,
                 display,
+                ..workspace::Request::default()
             };
-            up(&source, into.as_deref(), !no_claude, request).await
+            let asked = settings::Asked {
+                into,
+                claude: (claude || no_claude).then_some(claude),
+                request,
+            };
+            up(&source, asked).await
         }
+        Command::Settings { key, value, unset } => change_settings(key, value, unset),
         Command::Ls => ls().await,
         Command::Serve { port, otlp } => serve(port, otlp.as_deref()).await,
         Command::Use { name } => use_workspace(&name).await,
@@ -363,13 +388,52 @@ async fn main() -> ExitCode {
 
 type Done = Result<(), Box<dyn std::error::Error>>;
 
-async fn up(
-    source: &str,
-    into: Option<&std::path::Path>,
-    with_claude: bool,
-    request: workspace::Request,
-) -> Done {
+/// Reads the settings, and names the keys of the file Brood does not know, once for each run
+/// (API-settings-kept-in-one-file §6).
+fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
+    let kept = settings::Kept::read(&|name| std::env::var(name).ok())?;
+    for key in &kept.unknown {
+        eprintln!("brood: the settings hold '{key}', which this brood does not know");
+    }
+    Ok(kept)
+}
+
+/// `brood settings`: lists the settings, or changes one first (API-settings-kept-in-one-file §7).
+fn change_settings(key: Option<String>, value: Option<String>, unset: Option<String>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
+    let change = match (key, value) {
+        (Some(key), Some(value)) => {
+            let value = settings::parse(&key, &value);
+            Some((key, Some(value)))
+        }
+        _ => unset.map(|key| (key, None)),
+    };
+    if let Some(change) = change {
+        settings::change(&env, &[change])?;
+    }
+    let listed = read_settings()?.list(&env);
+    let text = |value: &serde_json::Value| match value.as_str() {
+        Some(text) => text.to_string(),
+        None if value.is_null() => "-".into(),
+        None => value.to_string(),
+    };
+    let values: Vec<String> = listed.iter().map(|s| text(&s.value)).collect();
+    let keys = listed.iter().map(|s| s.key.len()).max().unwrap_or(0);
+    let width = values.iter().map(String::len).max().unwrap_or(0).max(5);
+    println!("{:keys$}  {:width$}  FROM", "KEY", "VALUE");
+    for (setting, value) in listed.iter().zip(&values) {
+        println!("{:keys$}  {value:width$}  {}", setting.key, setting.from);
+    }
+    Ok(())
+}
+
+async fn up(source: &str, asked: settings::Asked) -> Done {
+    let env = |name: &str| std::env::var(name).ok();
+    let settings::Start {
+        into,
+        claude: with_claude,
+        request,
+    } = read_settings()?.start(source, asked);
     let progress = |phase: workspace::Phase| match (&phase, phase.detail()) {
         // A command's output goes out as it came.
         (workspace::Phase::Output(text), _) => eprint!("{text}"),
@@ -387,7 +451,16 @@ async fn up(
         Ok(&*slot.insert(DockerBackend::connect()?))
     };
     let host_user = brood_core::git::host_user();
-    let up = workspace::start(connect, source, into, &host_user, &env, request, &progress).await?;
+    let up = workspace::start(
+        connect,
+        source,
+        into.as_deref(),
+        &host_user,
+        &env,
+        request,
+        &progress,
+    )
+    .await?;
     let backend = connected.expect("a started Workspace has connected to the engine");
     let notice = |key: &'static str, detail: Option<&str>| match detail {
         Some(detail) => eprintln!("brood: {key} {detail}"),
@@ -524,8 +597,10 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
     use brood_api::telemetry::{self, Severity};
     // A collector named wrongly ends serve before it listens; one out of reach never does
     // (OPS-serve-exports-telemetry-over-otlp §1, §2, §3).
-    let collector = telemetry::collector(otlp, &|name| std::env::var(name).ok())
-        .map_err(|e| format!("serve: {e}"))?;
+    let env = |name: &str| std::env::var(name).ok();
+    let kept = read_settings()?.otlp(&env);
+    let collector =
+        telemetry::collector(otlp.or(kept.as_deref()), &env).map_err(|e| format!("serve: {e}"))?;
     let exported = match &collector {
         Some(collector) => Some(telemetry::Telemetry::start(collector)?),
         None => None,

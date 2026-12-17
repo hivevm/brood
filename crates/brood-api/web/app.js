@@ -5,7 +5,7 @@
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as markdown } from "/markdown.js";
-import { onChange, settings } from "/settings.js";
+import { hostSettings, onChange, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
 const list = $("workspaces");
@@ -217,12 +217,15 @@ function showStartHint() {
   const folder = $("folder");
   const path = folder.value.trim();
   $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
-  folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
+  // The folder the settings clone into, where none is given.
+  const kept = hostSettings["start.cloneInto"]?.value;
+  folder.placeholder = url ? kept ?? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
   from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
   $("start-hint").textContent = !url ? "Starts the project in this folder."
     : path ? "Clones the repository into a subfolder of this folder, and starts it."
+      : kept ? `Clones the repository into a subfolder of ${kept}, as the settings say, and starts it.`
       : "Clones the repository into Brood's volume dc-projects, and starts it.";
 }
 
@@ -300,6 +303,7 @@ $("chooser-choose").addEventListener("click", () => {
 
 $("clone-from").addEventListener("input", showStartHint);
 $("folder").addEventListener("input", showStartHint);
+onChange(showStartHint);
 showStartHint();
 
 $("start").addEventListener("submit", (event) => {

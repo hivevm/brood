@@ -375,6 +375,9 @@ pub struct Request {
     pub allow_host_ports: bool,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
+    /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
+    /// stays there (API-settings-kept-in-one-file §2).
+    pub into_is_default: bool,
 }
 
 /// Where `brood up` reports each phase as it begins; it may be called from any thread.
@@ -412,6 +415,14 @@ async fn plan_source<'b, B: Backend + 'b>(
 ) -> Result<(&'b B, Plan), CoreError> {
     if git::is_url(source) {
         let backend = connect()?;
+        // Nothing is cloned for a Workspace that has its clone in the volume already.
+        let into = match into {
+            Some(_) if request.into_is_default => {
+                let there = list(backend).await?.into_iter().any(|w| w.source == source);
+                into.filter(|_| !there)
+            }
+            into => into,
+        };
         let plan = plan_url_with(backend, source, into, host_user, env, request, progress).await?;
         Ok((backend, plan))
     } else if into.is_some() {
@@ -3401,6 +3412,7 @@ mod tests {
             share_logins: true,
             allow_host_ports: true,
             display: true,
+            into_is_default: true,
         };
         let local = folder("request", "hello", IMAGE);
         let into = local.parent().unwrap().join("into");
@@ -3431,6 +3443,42 @@ mod tests {
             .await
             .unwrap_or_else(|e| panic!("{source} into {target:?}: {e}"));
             assert_eq!(planned.request, request, "{source} into {target:?}");
+        }
+    }
+
+    // Verifies: API-settings-kept-in-one-file
+    #[tokio::test]
+    async fn a_default_folder_to_clone_into_leaves_a_url_in_the_volume_where_it_runs_there() {
+        let into = folder("default-into", "hello", IMAGE);
+        let into = into.parent().unwrap();
+        let clone = into.join("hello");
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        std::fs::write(
+            clone.join(".git/config"),
+            format!("[remote \"origin\"]\n\turl = {URL}\n"),
+        )
+        .unwrap();
+        let request = Request {
+            into_is_default: true,
+            ..Request::default()
+        };
+        for (there, in_volume) in [(None, false), (Some(URL), true)] {
+            let mut backend = volume_with_definition(false);
+            if let Some(source) = there {
+                backend.containers = FakeBackend::with(&[("id", "hello", source)]).containers;
+            }
+            let (_, planned) = plan_source(
+                || Ok(&backend),
+                URL,
+                Some(into),
+                "1000:1000",
+                &no_env,
+                request,
+                &|_| {},
+            )
+            .await
+            .unwrap();
+            assert_eq!(planned.volume_clone, in_volume, "{there:?}");
         }
     }
 

@@ -1,0 +1,71 @@
+//! `GET` and `PATCH /api/v1/settings`: the user's settings, which the CLI reads too
+//! (API-settings-kept-in-one-file §8).
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use brood_core::Backend;
+use brood_core::settings::{self, Kept, SettingsError};
+use serde_json::{Map, Value, json};
+
+use crate::{Shared, error};
+
+/// `GET /api/v1/settings`: each setting, with its value and where that comes from.
+pub(crate) async fn list<B: Backend + 'static>(State(shared): State<Arc<Shared<B>>>) -> Response {
+    answer(shared, |env| Kept::read(env)).await
+}
+
+/// `PATCH /api/v1/settings`: changes the settings the body names, all or none; `null` takes one
+/// back to its built-in value. It answers as `GET` does.
+pub(crate) async fn change<B: Backend + 'static>(
+    State(shared): State<Arc<Shared<B>>>,
+    body: String,
+) -> Response {
+    let Ok(changes) = serde_json::from_str::<Map<String, Value>>(&body) else {
+        return error(
+            StatusCode::BAD_REQUEST,
+            "the body must be a JSON object of settings",
+        );
+    };
+    let changes: Vec<_> = changes
+        .into_iter()
+        .map(|(key, value)| (key, Some(value).filter(|v| !v.is_null())))
+        .collect();
+    answer(shared, move |env| settings::change(env, &changes)).await
+}
+
+/// The settings `read` gives, as the answer. It runs on a thread of its own, since it waits for the
+/// disk and the lock.
+async fn answer<B: Backend + 'static>(
+    shared: Arc<Shared<B>>,
+    read: impl FnOnce(&dyn Fn(&str) -> Option<String>) -> Result<Kept, SettingsError> + Send + 'static,
+) -> Response {
+    let env = shared.env.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let env = |name: &str| env(name);
+        read(&env).map(|kept| {
+            let settings: Vec<Value> = kept
+                .list(&env)
+                .into_iter()
+                .map(|s| {
+                    json!({
+                        "key": s.key, "value": s.value, "from": s.from,
+                        // `brood serve` read it as it started (§9).
+                        "waitsForServe": s.key == settings::TELEMETRY_OTLP,
+                    })
+                })
+                .collect();
+            json!({ "settings": settings, "unknown": kept.unknown })
+        })
+    })
+    .await;
+    match done {
+        Ok(Ok(settings)) => Json(settings).into_response(),
+        Ok(Err(e @ SettingsError::Refused(_))) => error(StatusCode::BAD_REQUEST, e),
+        Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}

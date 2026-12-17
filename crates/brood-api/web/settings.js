@@ -1,5 +1,7 @@
-// The settings of the web UI that concern this browser alone: they stay in its storage, and no
-// request carries them. Each control of the dialog names its setting in `data-setting`.
+// The settings dialog. What concerns this browser alone stays in its storage, and no request
+// carries it: each of its controls names its setting in `data-setting`. The host's settings, which
+// the CLI reads too, go through the API: their controls name them in `data-host-setting`
+// (API-settings-kept-in-one-file).
 
 const KEY = "brood.settings";
 const DEFAULTS = { theme: "system", terminalSize: 14, terminalBlink: true };
@@ -13,6 +15,7 @@ const ALLOWED = {
 
 const dialog = document.getElementById("settings");
 const controls = [...dialog.querySelectorAll("[data-setting]")];
+const hostControls = [...dialog.querySelectorAll("[data-host-setting]")];
 const sections = [...dialog.querySelectorAll("[data-settings-section]")];
 const listeners = [];
 
@@ -41,6 +44,7 @@ function apply() {
     if (control.type === "checkbox") control.checked = value;
     else control.value = value;
   }
+  for (const control of hostControls) applyHost(control, hostSettings[control.dataset.hostSetting]);
   for (const listener of listeners) listener(settings);
 }
 
@@ -61,21 +65,85 @@ for (const control of controls) {
   });
 }
 
+// The host's settings, by their keys, as the API answered last.
+export const hostSettings = {};
+
+// Shows a setting of the host. One the API did not answer, or a variable sets, takes no change.
+function applyHost(control, setting) {
+  const byVariable = setting && !["built-in", "file"].includes(setting.from);
+  control.disabled = !setting || byVariable;
+  if (control.type === "checkbox") control.checked = setting?.value ?? false;
+  else control.value = setting?.value ?? "";
+  control.parentElement.querySelector("small").textContent = byVariable
+    ? `The variable ${setting.from} of brood serve sets this.`
+    : setting?.waitsForServe ? "A change waits for the next brood serve." : "";
+}
+
+// Reads the host's settings, after changing those `changes` names; one request after another, so
+// that the last answer is the last state. A change refused shows why, and leaves the setting.
+let asked = Promise.resolve();
+function askHost(changes) {
+  asked = asked.then(async () => {
+    let error = "";
+    try {
+      const response = await fetch("/api/v1/settings", changes && {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(changes),
+      });
+      const answer = await response.json();
+      if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
+      for (const setting of answer.settings) hostSettings[setting.key] = setting;
+    } catch (e) {
+      error = e.message;
+    }
+    document.getElementById("settings-error").textContent = error;
+    apply();
+  });
+}
+
+for (const control of hostControls) {
+  control.addEventListener("change", () => {
+    // `null` takes a setting back, and so does an emptied text.
+    const value = control.type === "checkbox" ? control.checked : control.value.trim() || null;
+    askHost({ [control.dataset.hostSetting]: value });
+  });
+}
+
+// The controls of the section shown, of those given.
+let section = null;
+const shownOf = (all) => all.filter((control) => section.contains(control));
+
 function showSection(name) {
   for (const button of sections) {
     const shown = button.dataset.settingsSection === name;
+    const pane = document.getElementById(`settings-${button.dataset.settingsSection}`);
     button.setAttribute("aria-current", shown);
-    document.getElementById(`settings-${button.dataset.settingsSection}`).hidden = !shown;
+    pane.hidden = !shown;
+    if (shown) section = pane;
   }
+  document.getElementById("settings-kept").textContent = shownOf(hostControls).length
+    ? "Kept on the host, for the brood command too."
+    : "Kept in this browser; each change holds at once.";
+}
+
+function resetSection() {
+  const own = shownOf(controls).map((control) => control.dataset.setting);
+  if (own.length) change(Object.fromEntries(own.map((name) => [name, DEFAULTS[name]])));
+  const host = shownOf(hostControls).map((control) => control.dataset.hostSetting);
+  if (host.length) askHost(Object.fromEntries(host.map((key) => [key, null])));
 }
 
 for (const button of sections) {
   button.addEventListener("click", () => showSection(button.dataset.settingsSection));
 }
 
-document.getElementById("open-settings").addEventListener("click", () => dialog.showModal());
+document.getElementById("open-settings").addEventListener("click", () => {
+  askHost();
+  dialog.showModal();
+});
 document.getElementById("close-settings").addEventListener("click", () => dialog.close());
-document.getElementById("reset-settings").addEventListener("click", () => change(DEFAULTS));
+document.getElementById("reset-settings").addEventListener("click", resetSection);
 // A click beside the dialog closes it: only the backdrop has the dialog itself as its target.
 dialog.addEventListener("click", (event) => {
   if (event.target === dialog) dialog.close();
@@ -89,3 +157,5 @@ addEventListener("storage", (event) => {
 });
 
 apply();
+showSection("appearance");
+askHost();
