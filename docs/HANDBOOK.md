@@ -313,7 +313,11 @@ brood: opening http://localhost:5173
   brood lists it and names it where it would run. `${workspaceFolder}`,
   `${workspaceFolderBasename}`, `${env:NAME}`, and `${input:id}` are read; an input is asked on the
   terminal. Any other variable is refused by name.
-- The web UI lists both in the tab Run, and shows there the output of what it starts
+- The web UI lists both on the left of the tab Run, each with *Start*, *Restart*, and *Stop*, and
+  shows the output of the one chosen beside them. *Stop* sends SIGTERM, and offers SIGKILL where the
+  program runs on. While a compound still starts, it sends SIGTERM to what started so far, as does a
+  reload of the page; what ignores it runs on in the column of Sessions. A background task that a
+  configuration started first runs on, and has a *Stop* of its own
   ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)).
 
 ### Settings
@@ -493,7 +497,10 @@ from `xauth`. It gives `/dev/dri` with its groups too, where the host has a GPU;
 renders in software. `bun tauri dev` in the Workspace then opens its window on your desktop.
 
 - It takes effect when the container is created. A container made without it starts as it is, and
-  `brood up` names `brood rm <name>` and `brood up --display`, which create it anew.
+  `brood up` names `brood rm <name>` and `brood up --display`, which create it anew. In the web UI,
+  *Show its windows on this host* in the Workspace's menu does both after it asks; for a Git URL's
+  Workspace it names the two commands. The tab Run offers the same where a program's output says
+  that it found no display.
 - The display is the one of the environment `brood up` or `brood serve` runs in. Where it has none,
   as over SSH, `--display` refuses, and a definition's ask is named and the Workspace starts
   without it. The X11 cookie is written again at each start, and `brood rm` removes it.

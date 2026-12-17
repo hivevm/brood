@@ -127,6 +127,19 @@ pub fn of_host(workspace: &str, host: &Host<'_>) -> Result<Display, String> {
     Ok(display)
 }
 
+/// Whether the host has a display to give, or why not, as `of_host` finds it for a start. It writes
+/// no cookie and changes nothing.
+pub fn offered(env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
+    let host = Host {
+        env,
+        exists: &|p: &Path| p.exists(),
+        gpu: &Vec::new,
+        cookie: &|_, _| Ok(()),
+        state: PathBuf::new(),
+    };
+    of_host("", &host).map(|_| ())
+}
+
 /// Whether the Workspace of `plan` shows its windows on the host's display: as the user asked, or
 /// as a local folder's Definition asks (SEC-host-display-for-workspace §1).
 pub fn wanted(plan: &Plan) -> bool {
@@ -187,7 +200,6 @@ impl Reader {
 /// that container, and its cookie written again where a container with it starts again.
 pub struct Start {
     name: String,
-    wanted: bool,
     display: Option<Display>,
 }
 
@@ -244,7 +256,6 @@ pub async fn start<B: Backend>(
     }
     Ok(Start {
         name: plan.name.clone(),
-        wanted,
         display,
     })
 }
@@ -252,17 +263,24 @@ pub async fn start<B: Backend>(
 impl Start {
     /// Writes the X11 cookie of a container with the display again as it starts again, since a
     /// login of the host makes a new one (§3). It writes only where the host has a local display
-    /// and the Workspace's cookie file exists; nothing fails where it cannot.
+    /// and the Workspace's cookie file exists; nothing fails where it cannot. The file alone
+    /// decides, since a start need not ask for the display again. One that a removal past Brood
+    /// left behind gets a new cookie too, in a file no container mounts.
     pub fn refresh(&self) {
-        if !self.wanted {
-            return;
-        }
         let env = |n: &str| std::env::var(n).ok();
-        let file = cookie_file(&state_dir(&env), &self.name);
+        self.refresh_with(&env, &host_cookie);
+    }
+
+    fn refresh_with(
+        &self,
+        env: &dyn Fn(&str) -> Option<String>,
+        cookie: &dyn Fn(&str, &Path) -> Result<(), String>,
+    ) {
+        let file = cookie_file(&state_dir(env), &self.name);
         if let Some(display) = env("DISPLAY").filter(|d| d.starts_with(':'))
             && file.exists()
         {
-            let _ = host_cookie(&display, &file);
+            let _ = cookie(&display, &file);
         }
     }
 
@@ -485,6 +503,35 @@ mod tests {
         assert!(error.contains("neither"), "{error}");
         let none = |_: &str| None;
         assert!(of_host("alpha", &host_with(&none, &exists, &no_gpu, &ok)).is_err());
+    }
+
+    /// The one start of a container with the display that asks for none is the web UI's and a
+    /// plain `brood up`.
+    #[test]
+    fn a_start_again_writes_the_cookie_of_a_workspace_that_has_one_and_of_no_other() {
+        let state = std::env::temp_dir().join(format!("brood-cookie-{}", std::process::id()));
+        let file = cookie_file(&state.join("brood"), "alpha");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "old").unwrap();
+        let home = state.display().to_string();
+        let env = |n: &str| match n {
+            "XDG_STATE_HOME" => Some(home.clone()),
+            "DISPLAY" => Some(":0".into()),
+            _ => None,
+        };
+        let cookie = |display: &str, file: &Path| {
+            std::fs::write(file, format!("new of {display}")).map_err(|e| e.to_string())
+        };
+        for name in ["alpha", "beta"] {
+            let start = Start {
+                name: name.into(),
+                display: None,
+            };
+            start.refresh_with(&env, &cookie);
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new of :0");
+        assert!(!cookie_file(&state.join("brood"), "beta").exists());
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     #[test]

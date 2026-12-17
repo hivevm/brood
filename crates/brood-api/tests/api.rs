@@ -597,10 +597,40 @@ async fn the_list_answers_any_client_with_the_token() {
         list,
         serde_json::json!([
             { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha",
-              "forwards": [] },
+              "display": false, "logins": null, "forwards": [] },
             { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta",
-              "forwards": [] }
+              "display": false, "logins": null, "forwards": [] }
         ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
+    //! Verifies: SEC-host-display-for-workspace G-26
+    let fake = Fake::with(TWO);
+    for (label, value) in [("brood.display", "1"), ("brood.logins", "work")] {
+        fake.containers.lock().unwrap()[0]
+            .labels
+            .insert(label.into(), value.into());
+    }
+    let served = Served::start(fake).await;
+    let get = async |path: &str| -> serde_json::Value {
+        let (status, _, body) = served
+            .get(path, &[("Authorization", &served.bearer())])
+            .await;
+        assert_eq!(status, 200, "{path}");
+        serde_json::from_slice(&body).unwrap()
+    };
+    let list = get("/api/v1/workspaces").await;
+    assert_eq!(list[0]["display"], true);
+    assert_eq!(list[0]["logins"], "work");
+    assert_eq!(list[1]["display"], false);
+    // The test's environment names no display.
+    let host = get("/api/v1/host/display").await;
+    assert_eq!(host["available"], false);
+    assert!(
+        host["reason"].as_str().unwrap().contains("display"),
+        "{host}"
     );
 }
 
@@ -2177,6 +2207,97 @@ async fn output_of(fake: &Fake, id: u64) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The process id a command wrote to `file`, once it did.
+async fn pid_in(file: &std::path::Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match std::fs::read_to_string(file) {
+            Ok(pid) if pid.ends_with('\n') => return pid.trim().to_string(),
+            _ => {}
+        }
+        assert!(Instant::now() < deadline, "{} never came", file.display());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Whether the process `pid` runs; one that ended and nobody waited for does not.
+fn runs(pid: &str) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
+}
+
+/// Waits for the end of the process `pid`, which `what` names.
+async fn ends(pid: &str, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while runs(pid) {
+        assert!(Instant::now() < deadline, "{what} runs on");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compound_that_does_not_get_through_leaves_no_session_unnamed() {
+    //! Verifies: API-vscode-runs-with-aliases G-28
+    let folder = std::env::temp_dir().join(format!("brood-api-unanswered-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join(".vscode")).unwrap();
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [
+          { "label": "slow", "type": "shell", "command": "echo $$ > slow.pid; exec sleep 60" },
+          { "label": "broken", "type": "shell", "command": "exit 3" } ] }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join(".vscode/launch.json"),
+        r#"{ "configurations": [
+          { "name": "Server", "type": "node-terminal", "request": "launch",
+            "command": "echo $$ > server.pid; exec sleep 60" },
+          { "name": "Client", "type": "node-terminal", "request": "launch", "command": "true",
+            "preLaunchTask": "slow" },
+          { "name": "Broken", "type": "node-terminal", "request": "launch", "command": "true",
+            "preLaunchTask": "broken" }
+        ], "compounds": [
+          { "name": "Slow", "configurations": ["Server", "Client"] },
+          { "name": "Fails", "configurations": ["Server", "Broken"] } ] }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(TWO);
+    *fake.folder.lock().unwrap() = Some(std::fs::canonicalize(&folder).unwrap());
+    let served = Served::start(fake.clone()).await;
+
+    // The client goes away while the second configuration is prepared: the first one ends too,
+    // since nobody was told of it.
+    let gone = served.post("/api/v1/workspaces/alpha/run", r#"{"compound":"Slow"}"#);
+    let server = tokio::select! {
+        _ = gone => panic!("the run answered before the second configuration was prepared"),
+        server = async {
+            pid_in(&folder.join("slow.pid")).await;
+            pid_in(&folder.join("server.pid")).await
+        } => server,
+    };
+    ends(&server, "the first configuration").await;
+
+    // The second configuration fails: the error names the Session that runs on.
+    std::fs::remove_file(folder.join("server.pid")).unwrap();
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"compound":"Fails"}"#)
+        .await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 400, "{answer}");
+    let id = answer["sessions"][0].as_u64().expect("the Session's id");
+    let server = pid_in(&folder.join("server.pid")).await;
+    assert!(runs(&server));
+    let (status, _) = served
+        .send(
+            "POST",
+            &format!("/api/v1/workspaces/alpha/sessions/{id}/kill"),
+        )
+        .await;
+    assert_eq!(status, 200);
+    ends(&server, "the Session the error named").await;
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_the_hosts_browser() {
     //! Verifies: API-vscode-runs-with-aliases G-28
@@ -2312,6 +2433,23 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
     assert_eq!(status, 200, "{tiny}");
     let out = output_of(&fake, tiny["sessions"][0].as_u64().unwrap()).await;
     assert!(out.contains("built-and-ran from-launch"), "{out}");
+
+    // A client that goes away ends what runs before the main command, and nothing runs after it.
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [
+          { "label": "slow", "type": "shell", "command": "echo $$ > slow.pid; exec sleep 60" },
+          { "label": "after", "type": "shell", "dependsOn": ["slow"], "command": "touch after.txt" } ] }"#,
+    )
+    .unwrap();
+    let gone = served.post("/api/v1/workspaces/alpha/run", r#"{"task":"after"}"#);
+    let slow = folder.join("slow.pid");
+    let pid = tokio::select! {
+        _ = gone => panic!("the run answered before its dependency ended"),
+        pid = pid_in(&slow) => pid,
+    };
+    ends(&pid, "the dependency").await;
+    assert!(!folder.join("after.txt").exists());
 
     // An unknown variable is refused by name before anything runs.
     std::fs::remove_file(folder.join("prep.txt")).unwrap();

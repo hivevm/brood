@@ -153,6 +153,7 @@ The seven crates and the edges allowed between them are
   ([API-engine-cpus-shown](adr/API-engine-cpus-shown.md)).
   Its module `disks` reads the used and the free space of the file systems that hold the engine's
   data ([API-engine-disk-space-shown-live](adr/API-engine-disk-space-shown-live.md)).
+  Its module `host_display` tells whether the host has a display to give.
   Its module `host_folders` lists the names of the folders in one folder of the host, for the start
   of a Workspace ([API-host-folders-listed-by-name](adr/API-host-folders-listed-by-name.md)).
   Its module `run` runs the tasks and launch configurations of a Workspace's `.vscode`, which the

@@ -156,6 +156,7 @@
           </button>
           <div id="menu" popover>
             <button type="button" id="show-start" title="What its start reported">Show its start</button>
+            <button type="button" id="give-display" title="Create its container anew, with this host's display">Show its windows on this host…</button>
             <button type="button" id="remove-workspace" title="Remove the container; its source stays">Remove</button>
           </div>
         </div>
@@ -197,23 +198,29 @@
         <p id="prompt-hint">Enter sends, Shift+Enter adds a line</p>
       </div>
       <div id="tab-run" class="tab" hidden>
-        <div class="tools">
-          <button type="button" id="refresh-run">Refresh</button>
-          <span id="run-status"></span>
-        </div>
-        <div class="run-lists">
-          <section>
-            <h2>Tasks</h2>
-            <ul id="run-tasks"></ul>
-          </section>
-          <section>
+        <div class="runs">
+          <nav class="run-lists" aria-label="Launch configurations and tasks">
             <h2>Launch</h2>
             <ul id="run-launches"></ul>
+            <h2>Tasks</h2>
+            <ul id="run-tasks"></ul>
+            <p id="run-status"></p>
+            <button type="button" id="refresh-run" class="small" title="Read .vscode again">Refresh</button>
+          </nav>
+          <section class="run-view" aria-labelledby="run-title">
+            <header class="run-head">
+              <strong id="run-title"></strong>
+              <span id="process-status"></span>
+              <span id="run-tools" class="run-tools"></span>
+            </header>
+            <p id="run-display" class="run-note" hidden>
+              <span>This program found no display: the Workspace was created without the host's.</span>
+              <button type="button" id="run-give-display" class="small">Show its windows on this host…</button>
+            </p>
+            <pre id="run-out"></pre>
+            <pre id="process-out"></pre>
           </section>
         </div>
-        <pre id="run-out"></pre>
-        <p id="process-status"></p>
-        <pre id="process-out"></pre>
       </div>
       <div id="tab-files" class="tab" hidden>
         <nav id="crumbs" class="crumbs" aria-label="Folder"></nav>

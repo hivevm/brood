@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
 use crate::claude::{self, Shared};
+use crate::display::DISPLAY_LABEL;
 use crate::git::{self, Target};
 use crate::ids::HostIds;
 use crate::profiles::{LOGINS_LABEL, Logins};
@@ -1253,6 +1254,10 @@ pub struct Workspace {
     pub source: String,
     pub state: String,
     pub container: String,
+    /// Whether its container was given the host's display (SEC-host-display-for-workspace §5).
+    pub display: bool,
+    /// The logins its container was created with: `host`, `none`, or a profile's name.
+    pub logins: Option<String>,
 }
 
 /// The Workspaces on the engine, by name (ARC-workspaces-recorded-as-container-labels §2).
@@ -1267,6 +1272,8 @@ pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> 
                 source: c.labels.get(SOURCE_LABEL).cloned().unwrap_or_default(),
                 state: c.state,
                 container: c.id,
+                display: c.labels.contains_key(DISPLAY_LABEL),
+                logins: c.labels.get(LOGINS_LABEL).cloned(),
             })
         })
         .collect();
@@ -1822,6 +1829,8 @@ mod tests {
             source: source.display().to_string(),
             state: state.into(),
             container: "c1".into(),
+            display: false,
+            logins: None,
         }
     }
 

@@ -314,6 +314,9 @@ pub trait Report: Send + Sync {
     /// A line on what `dispatch` started, opened, or did not run, for a caller that shows it as
     /// it comes; `Started` holds the same.
     fn told(&self, _line: &str) {}
+    /// The Session of a main command, as soon as it started; `Started` holds the same once
+    /// `dispatch` is through.
+    fn started(&self, _session: u64) {}
     /// Called once a compound's configurations started; `dispatch` waits for their addresses
     /// until each opened or what this returns ends. By default it ends at once, as the API
     /// answers: each configuration's watcher runs on and opens its address on its own.
@@ -370,9 +373,9 @@ pub async fn dispatch(
             } else if attach {
                 started.attach = Some((main, None));
             } else {
-                started
-                    .sessions
-                    .push(start_detached(connection, &main).await?);
+                let id = start_detached(connection, &main).await?;
+                report.started(id);
+                started.sessions.push(id);
             }
             return Ok(started);
         }
@@ -399,6 +402,7 @@ pub async fn dispatch(
             }
             Launched::Run(main, ready) => {
                 let id = start_detached(connection, &main).await?;
+                report.started(id);
                 report.told(&format!("'{name}' runs on as Session {id}"));
                 started.sessions.push(id);
                 if let Some(ready) = ready {

@@ -15,6 +15,7 @@ pub mod usage;
 mod containers;
 mod disks;
 mod engine;
+mod host_display;
 mod host_folders;
 mod lifecycle;
 mod logins;
@@ -615,6 +616,7 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/logins/{name}", delete(logins::remove::<B>))
         .route("/api/v1/host/disks", get(disks::list::<B>))
+        .route("/api/v1/host/display", get(host_display::offered::<B>))
         .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))
@@ -760,6 +762,10 @@ pub struct WorkspaceView {
     pub source: String,
     pub state: String,
     pub container: String,
+    /// Whether its windows can open on the host's display (SEC-host-display-for-workspace §5).
+    pub display: bool,
+    /// The logins its container was created with, so that a client can create it anew with them.
+    pub logins: Option<String>,
     /// The ports the daemon forwards for it, each with the error that keeps it closed.
     pub forwards: Vec<ForwardView>,
 }
@@ -802,6 +808,8 @@ impl From<Workspace> for WorkspaceView {
             source: w.source,
             state: w.state,
             container: w.container,
+            display: w.display,
+            logins: w.logins,
             forwards: Vec::new(),
         }
     }
@@ -1339,19 +1347,26 @@ struct RunRequest {
     inputs: std::collections::HashMap<String, String>,
 }
 
-/// What runs before the main command, kept for the answer: brood's own lines and the output.
+/// What a run did so far, kept for the answer: brood's own lines and the output of what runs
+/// before the main command, and the Sessions of the main commands that started.
 #[derive(Default)]
-struct Kept(std::sync::Mutex<String>);
+struct Kept {
+    log: std::sync::Mutex<String>,
+    sessions: std::sync::Mutex<Vec<u64>>,
+}
 
 impl run::Report for Kept {
+    fn started(&self, session: u64) {
+        self.sessions.lock().unwrap().push(session);
+    }
     fn note(&self, line: &str) {
-        let mut kept = self.0.lock().unwrap();
+        let mut kept = self.log.lock().unwrap();
         kept.push_str("brood: ");
         kept.push_str(line);
         kept.push('\n');
     }
     fn output(&self, data: &[u8], _error: bool) {
-        let mut kept = self.0.lock().unwrap();
+        let mut kept = self.log.lock().unwrap();
         // The last MAX_OUTPUT bytes are kept.
         kept.push_str(&String::from_utf8_lossy(data));
         if kept.len() > MAX_OUTPUT {
@@ -1360,6 +1375,29 @@ impl run::Report for Kept {
                 .find(|i| kept.is_char_boundary(*i))
                 .unwrap_or(cut);
             kept.drain(..cut);
+        }
+    }
+}
+
+/// Ends the Sessions a run started where the client went away before the answer named them: it
+/// could not end them itself.
+struct Unanswered {
+    connection: Option<brood_client::Connection>,
+    kept: Kept,
+}
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        let sessions = std::mem::take(&mut *self.kept.sessions.lock().unwrap());
+        if let Some(mut connection) = self.connection.take()
+            && !sessions.is_empty()
+            && let Ok(term) = brood_client::signal_number("TERM")
+        {
+            tokio::spawn(async move {
+                for id in sessions {
+                    let _ = connection.kill(id, term).await;
+                }
+            });
         }
     }
 }
@@ -1402,7 +1440,10 @@ async fn run_one<B: Backend>(
         request.inputs.clone(),
         &ask,
     );
-    let kept = Kept::default();
+    let mut unanswered = Unanswered {
+        connection: Some(connection.clone_handle()),
+        kept: Kept::default(),
+    };
     let ran = match run_target(&request) {
         Ok(target) => {
             run::dispatch(
@@ -1411,14 +1452,16 @@ async fn run_one<B: Backend>(
                 target,
                 false,
                 &mut values,
-                &kept,
+                &unanswered.kept,
                 &shared.opener,
             )
             .await
         }
         Err(e) => Err(e),
     };
-    let log = kept.0.into_inner().unwrap();
+    unanswered.connection = None;
+    let log = std::mem::take(&mut *unanswered.kept.log.lock().unwrap());
+    let sessions = std::mem::take(&mut *unanswered.kept.sessions.lock().unwrap());
     match ran {
         Ok(started) => axum::Json(serde_json::json!({
             "sessions": started.sessions,
@@ -1429,7 +1472,7 @@ async fn run_one<B: Backend>(
         .into_response(),
         Err(e) => (
             StatusCode::BAD_REQUEST,
-            axum::Json(serde_json::json!({ "error": e, "log": log })),
+            axum::Json(serde_json::json!({ "error": e, "log": log, "sessions": sessions })),
         )
             .into_response(),
     }
@@ -1715,6 +1758,8 @@ async fn claude<B: Backend>(
         source: String::new(),
         state: "running".into(),
         container: container.clone(),
+        display: false,
+        logins: None,
     };
     let mut args = vec!["-p".to_string(), request.prompt];
     args.extend(request.args);

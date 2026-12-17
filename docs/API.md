@@ -64,12 +64,13 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 ```json
 [
   { "name": "brood", "source": "/home/me/src/brood", "state": "running", "container": "3f2a9c81d0e4…",
+    "display": true, "logins": "host",
     "forwards": [
       { "port": 8000, "host_port": 8000, "label": "App", "protocol": "http", "found": false, "error": null },
       { "port": 5173, "host_port": 5174, "label": null, "protocol": null, "found": true, "error": null }
     ] },
   { "name": "hello", "source": "https://github.com/team/hello.git", "state": "exited", "container": "9be0…",
-    "forwards": [] }
+    "display": false, "logins": "none", "forwards": [] }
 ]
 ```
 
@@ -79,6 +80,8 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `source` | The local folder, or the Git URL of a clone in the volume `dc-projects`. |
 | `state` | The engine's state of its container: `running`, `exited`, `created`, `paused`, and so on. |
 | `container` | The id of its container. |
+| `display` | Whether its container was created with the host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). |
+| `logins` | The logins its container was created with: `host`, `none`, or a profile's name; null where it records none. |
 | `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
 
 Status `502` with an error says the container engine could not be reached.
@@ -183,6 +186,12 @@ request is refused naming it.
 ```json
 { "sessions": [7], "opened": [], "notes": [], "log": "brood: running 'prep'\n…" }
 ```
+
+The answer comes once what is needed first ran, such as a build. A client that closes its request
+before ends that, and nothing runs after it. What a compound started by then gets `SIGTERM`; a
+background task started by then runs on. The web UI stops a run this way until it is answered, and
+then by the `kill` of its Sessions. A run that fails answers `error` and `log`, and in `sessions`
+what a compound started before, which runs on.
 
 `sessions` are the Sessions started, which the process socket opens. `opened` are the URLs opened
 on the host, and `notes` what was not run. `log` holds what ran before, and the error's answer
@@ -401,6 +410,18 @@ its own `/`, if that is an overlay that writes into the folder. A folder that ca
 its `path` alone, such as that of an engine in a virtual machine, or one that does not answer within
 2 seconds. The list is empty for an engine that is not reached through a local socket. An engine
 that fails is answered with `502`.
+
+### `GET /api/v1/host/display`
+
+Whether this host has a display to give a Workspace, read from the environment of `brood serve`
+([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). `reason` says why not:
+
+```json
+{ "available": false, "reason": "the host has neither a Wayland socket nor a local X11 display to give" }
+```
+
+A start with `display` is refused for the same reason. The web UI asks here before it removes a
+container to create it anew with the display.
 
 ### `GET /api/v1/host/folders?path=<path>`
 
