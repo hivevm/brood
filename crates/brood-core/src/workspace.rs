@@ -259,6 +259,7 @@ fn logins(
     env: &dyn Fn(&str) -> Option<String>,
     choice: &Logins,
 ) -> Result<Shared, CoreError> {
+    claude::refuse_copy(definition, env)?;
     match choice {
         Logins::Host => claude::share(definition, env),
         Logins::None => claude::withhold(definition, env),
@@ -476,8 +477,14 @@ async fn plan_source<'b, B: Backend + 'b>(
         // Nothing is cloned for a URL that has its clone in the volume already.
         let into = match into {
             Some(_) if request.into_is_default => {
-                let there = git::volume_holds(backend, source).await?;
-                into.filter(|_| !there)
+                // One that runs from a host folder has that folder as its source.
+                let name = git::repo_name(source)?;
+                let elsewhere = list(backend).await?;
+                let elsewhere = elsewhere
+                    .iter()
+                    .any(|w| w.name == name && w.source != source);
+                let keeps = !elsewhere && git::volume_holds(backend, source).await?;
+                into.filter(|_| !keeps)
             }
             into => into,
         };
@@ -3718,8 +3725,17 @@ mod tests {
             into_is_default: true,
             ..Request::default()
         };
-        for there in [false, true] {
-            let backend = volume_with_definition(there);
+        let source = std::fs::canonicalize(&clone).unwrap().display().to_string();
+        for (there, runs_from_host, in_volume) in [
+            (false, false, false),
+            (true, false, true),
+            // A clone left in the volume does not draw a Workspace away from its host folder.
+            (true, true, false),
+        ] {
+            let mut backend = volume_with_definition(there);
+            if runs_from_host {
+                backend.containers = FakeBackend::with(&[("id", "hello", &source)]).containers;
+            }
             let (_, planned) = plan_source(
                 || Ok(&backend),
                 URL,
@@ -3731,7 +3747,7 @@ mod tests {
             )
             .await
             .unwrap();
-            assert_eq!(planned.volume_clone, there);
+            assert_eq!(planned.volume_clone, in_volume);
         }
     }
 

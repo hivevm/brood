@@ -357,6 +357,8 @@ the host's access from it unless you ask
 | `initializeCommand` on the host | runs | only with `--allow-host-command` |
 | A mount of a login folder, or of one that holds it, such as `source=${localEnv:HOME}` | allowed with the host's logins | refused without `--logins host` |
 | `${localEnv:GH_TOKEN}` and other login variables | read with the host's logins | refused without `--logins host` |
+| A mount of Brood's settings and login profiles | allowed with the host's logins | refused without `--logins host` |
+| A mount of Brood's copy of Claude Code, such as `source=${localEnv:HOME}/.cache` | refused | refused |
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
@@ -401,8 +403,7 @@ $ gh auth login
 - `brood settings logins.default <name>` gives it to each local folder that names no other. A Git
   URL never gets a login unless you name it at its start.
 - A definition's own mount of `~/.claude` or of gh's folder gets the profile's folder in its place,
-  which the phase `logins-replaced` names. Any other mount that reaches a login, Brood's settings,
-  or its copy of Claude Code is refused.
+  which the phase `logins-replaced` names. Any other mount that reaches a login is refused.
 - A profile has settings, plugins, and transcripts of its own, which its Workspaces share. Every
   process in them can read its logins.
 - `brood logins` lists the profiles, and `brood logins rm <name>` removes one that no Workspace has.

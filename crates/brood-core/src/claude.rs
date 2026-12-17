@@ -308,9 +308,8 @@ fn candidate_folders(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Vec<
 /// What a Workspace of `definition` gets where its logins are withheld: nothing. Refuses, before
 /// any call to the engine, a mount of the Definition's own from the host whose source is a login
 /// folder, lies in one, or holds one, as `$HOME` does; and one whose source is no absolute path, or
-/// any such mount where no login folder can be told (SEC-logins-chosen-by-profile §4). Brood's own
-/// folders count too: the one of the settings and profiles, and the one of the host's copy of Claude
-/// Code, from which other Workspaces are installed (OPS-claude-kept-on-host §5).
+/// any such mount where no login folder can be told (SEC-logins-chosen-by-profile §4). The folder
+/// of Brood's settings and profiles counts too.
 pub fn withhold(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
@@ -366,26 +365,54 @@ pub fn withhold(
                 }
             }
         }
-        let own = [
-            ("settings and login profiles", crate::settings::folder(env)),
-            ("copy of Claude Code", crate::claude_copy::folder(env)),
-        ];
-        for (what, folder) in own {
-            let Some(folder) = folder.map(|f| resolved(&f)) else {
-                continue;
-            };
-            if source.starts_with(&folder) || folder.starts_with(&source) {
-                return Err(refuse(
-                    mount,
-                    format!("reaches brood's own {what} ({})", folder.display()),
-                ));
-            }
+        if let Some(folder) = crate::settings::folder(env).map(|f| resolved(&f))
+            && (source.starts_with(&folder) || folder.starts_with(&source))
+        {
+            return Err(refuse(
+                mount,
+                format!(
+                    "reaches brood's settings and login profiles ({})",
+                    folder.display()
+                ),
+            ));
         }
     }
     Ok(Shared {
         withheld: true,
         ..Shared::default()
     })
+}
+
+/// Refuses, whatever the choice of logins, a mount of `definition` that reaches the host's copy of
+/// Claude Code, from which every other Workspace is installed (OPS-claude-kept-on-host §5). One that
+/// holds the whole home passes here: with the host's logins a local folder may bind it, and
+/// `withhold` refuses it otherwise.
+pub fn refuse_copy(
+    definition: &Definition,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CoreError> {
+    let Some(copy) = crate::claude_copy::folder(env).map(|f| resolved(&f)) else {
+        return Ok(());
+    };
+    let home = env("HOME").filter(|h| !h.is_empty());
+    let home = home.map(|h| resolved(Path::new(&h)));
+    for mount in std::iter::once(&definition.workspace_mount).chain(&definition.mounts) {
+        let Some(source) = crate::host_path(mount).map(resolved) else {
+            continue;
+        };
+        let holds_home = home.as_ref().is_some_and(|h| h.starts_with(&source));
+        if source.starts_with(&copy) || (copy.starts_with(&source) && !holds_home) {
+            return Err(CoreError::Workspace(format!(
+                "{}: the mount {} → {} reaches brood's copy of Claude Code ({}), from which other \
+                 Workspaces are installed; no Workspace may reach it, so drop that mount",
+                definition.file.display(),
+                mount.source.as_deref().unwrap_or_default(),
+                mount.target,
+                copy.display()
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Creates each missing folder with the mode `0700`, since the engine binds no missing source
@@ -408,7 +435,7 @@ pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-chosen-by-profile
+    //! Verifies: SEC-logins-chosen-by-profile OPS-claude-kept-on-host
     use super::*;
     use std::collections::{BTreeMap, HashMap};
 
@@ -680,14 +707,41 @@ mod tests {
     }
 
     #[test]
+    fn the_hosts_copy_of_claude_code_is_mounted_by_no_definition() {
+        let env = host(HOME);
+        for (source, refused) in [
+            ("/nonexistent/home/u/.cache", true),
+            ("/nonexistent/home/u/.cache/brood", true),
+            ("/nonexistent/home/u/.cache/brood/claude/linux-x64", true),
+            ("/nonexistent/home/u/x/../.cache/", true),
+            ("/nonexistent/home/u/.cache/pip", false),
+            // The home as a whole: the choice of logins decides.
+            ("/nonexistent/home/u", false),
+            ("/", false),
+        ] {
+            let d = definition(vec![bind(source, "/x")], &[]);
+            match refuse_copy(&d, &env) {
+                Ok(()) => assert!(!refused, "{source}"),
+                Err(e) => {
+                    let e = e.to_string();
+                    assert!(
+                        refused && e.contains("→ /x") && !e.contains("--logins"),
+                        "{e}"
+                    );
+                }
+            }
+        }
+        let elsewhere = host(&[("HOME", "/h"), ("XDG_CACHE_HOME", "/c")]);
+        refuse_copy(&definition(vec![bind("/c", "/x")], &[]), &elsewhere).unwrap_err();
+    }
+
+    #[test]
     fn what_remains_beside_a_profile_may_reach_no_login() {
         let (home, env, work) = with_profile("remains");
         for source in [
             home.clone(),
             home.join(".claude/projects"),
             home.join(".config"),
-            home.join(".cache"),
-            home.join(".cache/brood/claude/linux-x64"),
             home.join(".config/brood/settings.json"),
             work.join("claude"),
             work.parent().unwrap().to_path_buf(),

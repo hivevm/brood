@@ -304,9 +304,11 @@ $("chooser-choose").addEventListener("click", () => {
   $("folder-chooser").close();
 });
 
-// A Git URL fills in the folder the settings clone into, once; emptied, it means the volume.
+// A Git URL fills in the folder the settings clone into, once for each start. As long as the field
+// holds what was filled in, the start names no folder and the settings decide; emptied, it names the
+// volume.
 let filledIn = "";
-$("clone-from").addEventListener("input", () => {
+function fillIn() {
   const folder = $("folder");
   const kept = hostSettings["start.cloneInto"]?.value ?? "";
   if (!$("clone-from").value.trim()) {
@@ -316,9 +318,10 @@ $("clone-from").addEventListener("input", () => {
     folder.value = filledIn = kept;
   }
   showStartHint();
-});
+}
+$("clone-from").addEventListener("input", fillIn);
 $("folder").addEventListener("input", showStartHint);
-onChange(showStartHint);
+onChange(fillIn);
 showStartHint();
 
 $("start").addEventListener("submit", (event) => {
@@ -334,8 +337,7 @@ $("start").addEventListener("submit", (event) => {
   socket.addEventListener("open", () => {
     socket.send(JSON.stringify({
       source: url || folder,
-      // Empty, it means the volume, whatever the settings say.
-      into: url ? folder : null,
+      into: url && folder !== filledIn ? folder : null,
       logins: $("logins").value || null,
       display: $("display").checked,
     }));
@@ -358,7 +360,7 @@ $("start").addEventListener("submit", (event) => {
       phases.append(element("li", { textContent: `${message.done.name} is ${message.done.outcome === "running" ? "running already" : "running"}` }));
       $("clone-from").value = "";
       $("folder").value = "";
-      showStartHint();
+      fillIn();
       const running = workspaces.find((w) => w.name === message.done.name && w.state === "running");
       if (running) { if (!$("new-workspace").hidden) select(running); } else startedName = message.done.name;
     } else if (message.error) {

@@ -318,7 +318,8 @@ back to its built-in value:
 { "start.cloneInto": "/home/me/src", "start.claude": null }
 ```
 
-An unknown key or a value not allowed gets `400`, and nothing changes.
+An unknown key or a value not allowed gets `400`, and nothing changes. Where the file holds another
+wrong value besides, the change is made, and the answer is `500` with the fault that is left.
 
 ### `GET /api/v1/logins`
 

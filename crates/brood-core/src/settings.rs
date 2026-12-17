@@ -344,7 +344,13 @@ pub fn change(
     }
     // Checked only now: a file with two wrong values is mended one after the other, and the one
     // that is left is named.
-    Kept::from(&named, values)
+    let changed = values != before;
+    Kept::from(&named, values).map_err(|e| match e {
+        SettingsError::File(why) if changed => {
+            SettingsError::File(format!("the change is made, and one fault is left: {why}"))
+        }
+        e => e,
+    })
 }
 
 fn read_object(file: &Path) -> Result<Map<String, Value>, SettingsError> {
@@ -623,7 +629,11 @@ mod tests {
         // Two wrong ones are mended one by one, and the one left is named.
         home.write(r#"{ "start.claude": "yes", "start.cloneInto": 7 }"#);
         let error = change(&env, &[(START_CLAUDE.into(), None)]).unwrap_err();
-        assert!(error.to_string().contains("start.cloneInto"), "{error}");
+        let error = error.to_string();
+        assert!(
+            error.contains("the change is made") && error.contains("start.cloneInto"),
+            "{error}"
+        );
         change(&env, &[(START_CLONE_INTO.into(), None)]).unwrap();
         home.write("{");
         change(&env, &set(START_CLAUDE, json!(true))).unwrap_err();

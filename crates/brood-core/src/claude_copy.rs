@@ -74,17 +74,13 @@ impl Copies {
             .create(&kept)
             .map_err(|e| format!("the host cannot keep a copy in {}: {e}", kept.display()))?;
         let _lock = self.lock().await?;
-        let current = async {
-            let version = version_of(self.read("stable").await?)?;
-            let manifest = self.read(&format!("{version}/manifest.json")).await?;
-            Ok((sum_of(&manifest, platform)?, version))
-        };
-        let (sum, version) = match current.await {
-            Ok(current) => current,
+        let beside =
+            |version: &str| std::fs::read_to_string(sum_file(&kept, version)).unwrap_or_default();
+        let version = match self.read("stable").await.and_then(version_of) {
+            Ok(version) => version,
             Err(why) => {
                 for version in versions(&kept) {
-                    let sum = std::fs::read_to_string(sum_file(&kept, &version));
-                    if let Some(file) = checked(&kept, &version, sum.unwrap_or_default()).await {
+                    if let Some(file) = checked(&kept, &version, &beside(&version)).await {
                         return Ok(Copy {
                             file,
                             version,
@@ -95,16 +91,22 @@ impl Copies {
                 return Err(why);
             }
         };
-        // Compared with the manifest's sum, not with the one on the disk beside it.
-        if let Some(file) = checked(&kept, &version, sum.clone()).await {
+        // The manifest's sum decides, not the one on the disk, which is read only without it.
+        let manifest = self.read(&format!("{version}/manifest.json")).await;
+        let sum = manifest.and_then(|text| sum_of(&text, platform));
+        let known = sum.clone().unwrap_or_else(|_| beside(&version));
+        if let Some(file) = checked(&kept, &version, &known).await {
             return Ok(Copy {
                 file,
                 version,
                 unchecked: None,
             });
         }
+        let sum = sum?;
         loading();
         let part = kept.join("loading");
+        // What a load cut off left there is not written through.
+        let _ = std::fs::remove_file(&part);
         let loaded = self
             .curl(
                 &format!("{version}/{platform}/claude"),
@@ -132,7 +134,7 @@ impl Copies {
             let _ = std::fs::remove_file(sum_file(&kept, &old));
             let _ = std::fs::remove_file(kept.join(&old));
         }
-        let file = checked(&kept, &version, sum)
+        let file = checked(&kept, &version, &sum)
             .await
             .ok_or("the copy just loaded cannot be read")?;
         Ok(Copy {
@@ -260,7 +262,7 @@ fn versions(kept: &Path) -> Vec<String> {
 }
 
 /// The binary of `version` in `kept`, where it has the SHA-256 `sum` (§6).
-async fn checked(kept: &Path, version: &str, sum: String) -> Option<File> {
+async fn checked(kept: &Path, version: &str, sum: &str) -> Option<File> {
     let path = kept.join(version);
     let file = File::open(&path).ok()?;
     // Compared through the open file, which a rename over the path cannot exchange.
@@ -451,6 +453,20 @@ cat "$root/releases/${{1#{RELEASES}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
         let copy = host.copies.get("linux-x64", || told.set(true)).await;
         assert_eq!(content(copy.unwrap()), "first");
         assert!(told.get());
+    }
+
+    #[tokio::test]
+    async fn an_older_copy_does_not_serve_where_only_the_newer_manifest_is_missing() {
+        let host = Host::new("manifest");
+        host.release("2.1.345", "first").await;
+        host.copies.get("linux-x64", || {}).await.unwrap();
+        std::fs::remove_file(host.root.join("releases/2.1.345/manifest.json")).unwrap();
+        let copy = host.copies.get("linux-x64", || {}).await.unwrap();
+        assert_eq!((content(copy).as_str(), host.kept().len()), ("first", 2));
+        host.release("2.1.350", "second").await;
+        std::fs::remove_file(host.root.join("releases/2.1.350/manifest.json")).unwrap();
+        let why = host.copies.get("linux-x64", || {}).await.unwrap_err();
+        assert!(why.contains("2.1.350/manifest.json"), "{why}");
     }
 
     #[tokio::test]

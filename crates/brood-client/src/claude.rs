@@ -59,8 +59,9 @@ echo "brood-says=linux-$arch"
 "#;
 
 /// Makes a folder of the user's own for the host's copy, outside `/tmp`, which an image may mount
-/// without `exec`.
+/// without `exec`. One older than an hour is of a start cut off while the copy was still on its way.
 const FOLDER: &str = r#"
+find "$HOME/.cache" -maxdepth 1 -name 'brood-claude.*' -mmin +60 -exec rm -rf {} + 2>/dev/null
 mkdir -p "$HOME/.cache" && folder=$(mktemp -d "$HOME/.cache/brood-claude.XXXXXX") || exit 3
 echo "brood-says=$folder"
 "#;
@@ -72,7 +73,8 @@ const INSTALL_COPY: &str = r#"
 copy="$1/claude"
 trap 'rm -f "$copy"; rmdir "$1" 2>/dev/null' EXIT
 # dash runs the EXIT trap at no signal, and a dropped install is hung up.
-trap 'exit 9' HUP TERM INT
+child=""
+trap 'kill "$child" 2>/dev/null; exit 9' HUP TERM INT
 # Without a version, the copy did not arrive whole, and only its removal is left to do.
 [ -n "$2" ] || exit 8
 # The install writes nothing into the host's configuration, which the Workspace shares.
@@ -83,7 +85,11 @@ if ! "$copy" --version >/dev/null 2>&1 </dev/null; then
 fi
 limit=""
 if command -v timeout >/dev/null 2>&1; then limit="timeout 120"; fi
-if $limit "$copy" install stable >&2 </dev/null && [ -x "$HOME/.local/bin/claude" ]; then exit 0; fi
+# Behind the shell, so that a signal ends the wait at once: timeout is no part of its group.
+$limit "$copy" install stable >&2 </dev/null &
+child=$!
+if wait "$child" && [ -x "$HOME/.local/bin/claude" ]; then exit 0; fi
+child=""
 versions="$HOME/.local/share/claude/versions"
 mkdir -p "$versions" "$HOME/.local/bin" && mv -f "$copy" "$versions/$2" \
   && ln -sf "$versions/$2" "$HOME/.local/bin/claude"
@@ -515,6 +521,42 @@ mod tests {
         assert_eq!((code, left), (7, false), "{stderr}");
         assert!(stderr.contains("does not run in this image"), "{stderr}");
         assert!(!b.root.join("home/.local").exists());
+    }
+
+    #[test]
+    fn a_copy_whose_install_is_hung_up_is_removed_at_once() {
+        let mut tools = COPY_TOOLS.to_vec();
+        tools.extend(["sleep", "timeout"]);
+        let b = Box_::new("copyhup", &tools);
+        let folder = b.root.join("home/copy");
+        std::fs::create_dir_all(&folder).unwrap();
+        let started = b.root.join("started");
+        let body = format!(
+            "#!/bin/sh\n[ \"$1\" = install ] || exit 0\n: > {}\nexec sleep 30\n",
+            started.display()
+        );
+        write_exec(&folder.join("claude"), &body);
+        let argv = copy_command(folder.to_str().unwrap(), "2.1.345");
+        let mut shell = std::process::Command::new(which("sh"))
+            .args(&argv[1..])
+            .env_clear()
+            .env("PATH", b.root.join("bin"))
+            .env("HOME", b.root.join("home"))
+            .spawn()
+            .unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !started.exists() {
+            assert!(std::time::Instant::now() < until, "the install never began");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let hung_up = std::time::Instant::now();
+        let sent = std::process::Command::new("kill")
+            .args(["-HUP", &shell.id().to_string()])
+            .status();
+        assert!(sent.unwrap().success());
+        assert_eq!(shell.wait().unwrap().code(), Some(9));
+        assert!(hung_up.elapsed() < std::time::Duration::from_secs(20));
+        assert!(!folder.exists());
     }
 
     #[test]
