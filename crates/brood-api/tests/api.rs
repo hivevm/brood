@@ -4,6 +4,9 @@
 //! container is in `tests/engine.rs`.
 //! Verifies: G-10 API-ui-through-local-http-api
 
+#[path = "../../brood-client/tests/common/mod.rs"]
+mod common;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -11,6 +14,7 @@ use std::time::{Duration, Instant};
 use brood_core::{
     Backend, ContainerInfo, ContainerSpec, ContainerSummary, CoreError, ImageInfo, Tunnel,
 };
+use common::free_port;
 use futures_util::{SinkExt, StreamExt};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -1297,9 +1301,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_frees_them_on_stop() {
     //! Verifies: API-daemon-holds-ports-both-ways
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = free.local_addr().unwrap().port();
-    drop(free);
+    let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
     let served = Served::start(fake.clone()).await;
     let forwards = || async {
@@ -1368,12 +1370,6 @@ fn only_found(port: u16) -> brood_core::PortsAttributes {
             ..Default::default()
         }),
     }
-}
-
-/// A port of 127.0.0.1 that nothing listens on now.
-fn free_port() -> u16 {
-    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    free.local_addr().unwrap().port()
 }
 
 /// Waits until `check` holds for the forwards, at most 20 seconds.

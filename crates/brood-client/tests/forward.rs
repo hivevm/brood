@@ -3,11 +3,14 @@
 //! local server. The test against a real container is in `crates/brood-cli/tests/workspaces.rs`.
 //! Verifies: API-daemon-holds-ports-both-ways
 
+mod common;
+
 use std::time::Duration;
 
 use brood_client::Connection;
 use brood_client::forward::{Auto, Ended, Notice, Rule, hold, listen, serve};
 use brood_server::{BroodService, Identity};
+use common::free_port;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -65,10 +68,7 @@ async fn bytes_cross_both_ways_and_each_side_closes_the_other() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_port_is_named_and_a_taken_host_port_too() {
     let connection = connection().await;
-    // A port nothing listens on: bound, then given up.
-    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let nothing = free.local_addr().unwrap().port();
-    drop(free);
+    let nothing = free_port();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap().port();
     let (failed, mut failures) = tokio::sync::mpsc::unbounded_channel();
@@ -124,15 +124,6 @@ async fn next_notice(
     })
     .await
     .expect("the notice came")
-}
-
-/// A port on this machine that nothing listens on: bound, then given up.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 #[tokio::test(flavor = "multi_thread")]
