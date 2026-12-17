@@ -212,11 +212,12 @@ async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_n
     let connection = connection().await;
     // Servers of the "Workspace": in this test, on this machine, so that the host port of each is
     // taken and the holder serves the next free one. The system gives neither port to another
-    // program by default, which would keep the port open after its server stopped. `free_port`
-    // hands out none this high, so the next one is no other test's.
-    let first = 20000 + (std::process::id() % 5000) as u16;
+    // program by default, which would keep the port open after its server stopped. The range is
+    // this test's alone: above what `free_port` hands out, and below the ports of `udp_echo`, whose
+    // test takes a TCP port of the same number for its own.
+    let first = 19000 + (std::process::id() % 900) as u16;
     let mut found = None;
-    for port in first..30000 {
+    for port in first..20000 {
         if let Ok(bound) = TcpListener::bind(("127.0.0.1", port)).await {
             found = Some(bound);
             break;
