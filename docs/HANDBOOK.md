@@ -358,7 +358,7 @@ the host's access from it unless you ask
 | A mount of a login folder, or of one that holds it, such as `source=${localEnv:HOME}` | allowed with the host's logins | refused without `--logins host` |
 | `${localEnv:GH_TOKEN}` and other login variables | read with the host's logins | refused without `--logins host` |
 | A mount of Brood's settings and login profiles | allowed with the host's logins | refused without `--logins host` |
-| A mount of Brood's copy of Claude Code, such as `source=${localEnv:HOME}/.cache` | refused | refused |
+| A mount of Brood's copy of Claude Code, such as `source=${localEnv:HOME}/.cache` | refused, unless it is the whole home with the host's logins | refused, with the same exception |
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |

@@ -2914,6 +2914,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    // Verifies: OPS-claude-kept-on-host
+    #[test]
+    fn a_start_with_the_hosts_logins_refuses_a_mount_of_the_hosts_copy() {
+        let local = folder(
+            "mounts-copy",
+            "alpha",
+            r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.cache,target=/c,type=bind" ] }"#,
+        );
+        let error = plan(&local, &no_env).unwrap_err().to_string();
+        assert!(error.contains("copy of Claude Code"), "{error}");
+    }
+
     // Verifies: SEC-logins-chosen-by-profile
     #[tokio::test]
     async fn the_default_logins_hold_for_a_local_folder_and_never_for_a_git_url() {

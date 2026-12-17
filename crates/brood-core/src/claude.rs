@@ -385,8 +385,8 @@ pub fn withhold(
 
 /// Refuses, whatever the choice of logins, a mount of `definition` that reaches the host's copy of
 /// Claude Code, from which every other Workspace is installed (OPS-claude-kept-on-host §5). One that
-/// holds the whole home passes here: with the host's logins a local folder may bind it, and
-/// `withhold` refuses it otherwise.
+/// holds the whole home passes here: with the host's logins a Workspace may bind it, and `withhold`
+/// refuses it otherwise.
 pub fn refuse_copy(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,

@@ -314,7 +314,8 @@ function fillIn() {
   if (!$("clone-from").value.trim()) {
     if (filledIn && folder.value === filledIn) folder.value = "";
     filledIn = "";
-  } else if (!filledIn && !folder.value && kept) {
+  } else if (filledIn ? folder.value === filledIn : !folder.value) {
+    // Still as filled in, or not filled in yet: the folder the settings name now.
     folder.value = filledIn = kept;
   }
   showStartHint();
