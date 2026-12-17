@@ -67,8 +67,8 @@ and install each Workspace that lacks it from there.
    Then Brood must run Anthropic's installer in the Workspace and say why. It fetches the installer
    whole, with `curl` or a GNU `wget`. Only then it runs the installer with `bash`, on the channel
    `stable`. It must refuse BusyBox `wget`, which checks no certificates.
-9. **Not fatal.** Where both ways fail or exceed a time limit, Brood must name the reason, and what
-   to add to the image where the image lacks it. The Workspace still starts, and `brood up` still
+9. **Not fatal.** Where both ways fail or exceed a time limit, Brood must name the reason. Where the
+   image lacks something, it must name what to add. The Workspace still starts, and `brood up` still
    ends with status 0.
 10. **Reported.** The start reports the phase `loading-claude` while the host loads, and
     `installing-claude` while the Workspace installs. Its result reports Claude Code as `present`,
