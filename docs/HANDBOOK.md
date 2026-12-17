@@ -632,21 +632,24 @@ and *New*, in the menu at its foot, starts one from a folder, which a dialog hel
 from a Git URL. Each start stands in the list at once and shows there what it reports, so several
 may run at the same time. A start that failed stays until you start it again or dismiss it, and the
 menu of a Workspace shows its start again. A reload of the page forgets these reports, while the
-starts go on. Below them stand the other containers, the volumes, and the networks of the engine, to
-look at and not to change. Each group folds. The foot shows the used and the free space of the
-partition that holds the engine's data, and how many CPUs the engine offers. For the Workspace
-selected, the middle opens a terminal, runs Claude Code interactively, shows its files read-only,
-and runs its tasks; the menu beside its name removes it. *Shell* and *Claude Code, interactive* go
-back to the one the page opened before where it still runs, and *New shell* starts another. Its tab
-Claude is a chat with Claude Code: Enter sends a prompt, Shift+Enter adds a line, each answer shows
-its Markdown, and each next prompt goes on with the same conversation until *New chat* starts
-another. The browser keeps each Workspace's chat, its last 100 messages. The column on the right,
-which the button at the top right shows and hides, holds its state, its source, its use and peaks,
-its storage on the disk, its forwarded ports, and its Sessions, each with buttons to open, watch, or
-end it. The UI ends a login shell with SIGHUP and any other Session with SIGTERM, and offers SIGKILL
-for one that runs on. A port served over TCP is a link that opens it in a new tab. A stopped
-Workspace shows this column and the menu alone, until it runs again. The UI starts a Git URL without
-a login unless you choose one, and always without its host command; use
+starts go on. Below them stand the other containers, the volumes, and the networks of the engine. A
+container selected there shows its logs, and *Start*, *Stop*, and *Remove*, each of which asks
+first. Only a stopped one is removed, and its volumes stay. The engine removes one started with
+`--rm` once it stops, its anonymous volumes included, and the UI asks again before that. The volumes
+and networks are there to look at and not to change. Each group folds. The foot shows the used and
+the free space of the partition that holds the engine's data, and how many CPUs the engine offers.
+For the Workspace selected, the middle opens a terminal, runs Claude Code interactively, shows its
+files read-only, and runs its tasks; the menu beside its name removes it. *Shell* and *Claude Code,
+interactive* go back to the one the page opened before where it still runs, and *New shell* starts
+another. Its tab Claude is a chat with Claude Code: Enter sends a prompt, Shift+Enter adds a line,
+each answer shows its Markdown, and each next prompt goes on with the same conversation until *New
+chat* starts another. The browser keeps each Workspace's chat, its last 100 messages. The column on
+the right, which the button at the top right shows and hides, holds its state, its source, its use
+and peaks, its storage on the disk, its forwarded ports, and its Sessions, each with buttons to
+open, watch, or end it. The UI ends a login shell with SIGHUP and any other Session with SIGTERM,
+and offers SIGKILL for one that runs on. A port served over TCP is a link that opens it in a new
+tab. A stopped Workspace shows this column and the menu alone, until it runs again. The UI starts a
+Git URL without a login unless you choose one, and always without its host command; use
 `brood up --allow-host-command` for that.
 
 *Settings*, in the same menu, opens a dialog. It sets the colours, light, dark, or as the system has

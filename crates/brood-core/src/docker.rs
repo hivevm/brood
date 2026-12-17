@@ -484,6 +484,36 @@ impl Backend for DockerBackend {
             .map_err(engine)
     }
 
+    async fn stop(&self, container: &str) -> Result<(), CoreError> {
+        self.docker
+            .stop_container(
+                container,
+                None::<bollard::query_parameters::StopContainerOptions>,
+            )
+            .await
+            .map_err(engine)
+    }
+
+    async fn remove_stopped(&self, container: &str) -> Result<(), CoreError> {
+        let options = RemoveContainerOptionsBuilder::new()
+            .force(false)
+            .v(false)
+            .build();
+        self.docker
+            .remove_container(container, Some(options))
+            .await
+            .map_err(engine)
+    }
+
+    async fn removed_once_stopped(&self, container: &str) -> Result<bool, CoreError> {
+        let inspect = self
+            .docker
+            .inspect_container(container, None)
+            .await
+            .map_err(engine)?;
+        Ok(inspect.host_config.and_then(|h| h.auto_remove) == Some(true))
+    }
+
     async fn file_size(&self, container: &str, path: &str) -> Result<Option<u64>, CoreError> {
         let options = ContainerArchiveInfoOptionsBuilder::new().path(path).build();
         match self
@@ -714,7 +744,7 @@ fn log_stream(
 }
 
 /// A container of the engine's list as `docker ps -a` shows it
-/// (API-foreign-containers-watched-read-only §2).
+/// (API-foreign-containers-started-stopped-removed §2).
 fn entry_of(c: bollard::models::ContainerSummary) -> ContainerEntry {
     let name = c
         .names
@@ -1153,7 +1183,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
-    // Verifies: API-foreign-containers-watched-read-only G-31
+    // Verifies: API-foreign-containers-started-stopped-removed G-31
     #[test]
     fn a_container_of_the_engines_list_reads_as_docker_ps_shows_it() {
         let answer = r#"{

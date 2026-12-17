@@ -1,6 +1,6 @@
 # API-foreign-containers-watched-read-only: The UI shows the containers Brood did not start, with their use and their logs, and changes none of them
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by API-foreign-containers-started-stopped-removed
 - **Date:** 2026-12-09
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, the containers endpoints of the API, and the web UI

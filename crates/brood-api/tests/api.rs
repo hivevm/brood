@@ -44,6 +44,10 @@ struct Fake {
     server: Arc<std::sync::OnceLock<Arc<brood_server::BroodService>>>,
     /// The containers of the engine beside the Workspaces, which Brood did not start.
     others: Arc<Mutex<Vec<brood_core::ContainerEntry>>>,
+    /// What was asked of `others`, such as `stop id-db`, in order.
+    changes: Arc<Mutex<Vec<String>>>,
+    /// The ids of those among `others` the engine removes once they stop.
+    removed_once_stopped: Arc<Mutex<Vec<String>>>,
     /// How long each count of a container's use takes, as the engine's two samples do.
     count_takes: Arc<Mutex<Duration>>,
     /// The volumes of the engine, and the size of each the engine measured.
@@ -75,6 +79,12 @@ impl Fake {
             })
             .collect();
         fake
+    }
+
+    /// Keeps what is asked of any container, so that a test sees what must not be asked too.
+    fn change(&self, verb: &str, container: &str) {
+        let change = format!("{verb} {container}");
+        self.changes.lock().unwrap().push(change);
     }
 
     fn set_state(&self, name: &str, state: &str) {
@@ -175,6 +185,7 @@ impl Backend for Fake {
         Ok(id)
     }
     async fn start(&self, container: &str) -> Result<(), CoreError> {
+        self.change("start", container);
         for c in self.containers.lock().unwrap().iter_mut() {
             if c.id == container {
                 c.state = "running".into();
@@ -277,6 +288,18 @@ impl Backend for Fake {
             .unwrap()
             .retain(|c| c.id != container);
         Ok(())
+    }
+    async fn stop(&self, container: &str) -> Result<(), CoreError> {
+        self.change("stop", container);
+        Ok(())
+    }
+    async fn remove_stopped(&self, container: &str) -> Result<(), CoreError> {
+        self.change("remove", container);
+        Ok(())
+    }
+    async fn removed_once_stopped(&self, container: &str) -> Result<bool, CoreError> {
+        let ids = self.removed_once_stopped.lock().unwrap();
+        Ok(ids.iter().any(|id| id == container))
     }
     async fn file_size(&self, _: &str, _: &str) -> Result<Option<u64>, CoreError> {
         Ok(None)
@@ -2577,7 +2600,7 @@ fn with_others() -> Fake {
     fake
 }
 
-// Verifies: API-foreign-containers-watched-read-only G-31
+// Verifies: API-foreign-containers-started-stopped-removed G-31
 #[tokio::test(flavor = "multi_thread")]
 async fn the_containers_brood_did_not_start_are_listed_with_the_count_of_each_running_one() {
     let fake = with_others();
@@ -2630,7 +2653,7 @@ async fn the_containers_brood_did_not_start_are_listed_with_the_count_of_each_ru
     );
 }
 
-// Verifies: API-foreign-containers-watched-read-only G-31
+// Verifies: API-foreign-containers-started-stopped-removed G-31
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logs_of_a_foreign_container_follow_its_last_lines_and_any_other_is_missing() {
     let served = Served::start(with_others()).await;
@@ -2665,9 +2688,9 @@ async fn the_logs_of_a_foreign_container_follow_its_last_lines_and_any_other_is_
     }
 }
 
-// Verifies: API-foreign-containers-watched-read-only G-31
+// Verifies: API-foreign-containers-started-stopped-removed G-31
 #[tokio::test(flavor = "multi_thread")]
-async fn the_containers_endpoints_answer_no_method_that_could_change_a_container() {
+async fn the_list_and_the_logs_of_containers_answer_no_method_that_could_change_one() {
     let served = Served::start(with_others()).await;
     for path in ["/api/v1/containers", "/api/v1/containers/db/logs"] {
         for method in ["POST", "PUT", "PATCH", "DELETE"] {
@@ -2676,6 +2699,92 @@ async fn the_containers_endpoints_answer_no_method_that_could_change_a_container
             assert_eq!(status, 405, "{method} {path}: {body}");
         }
     }
+}
+
+/// The requests that change the container `id`.
+fn changes_of(id: &str) -> [(&'static str, String); 3] {
+    [
+        ("POST", format!("/api/v1/containers/{id}/start")),
+        ("POST", format!("/api/v1/containers/{id}/stop")),
+        ("DELETE", format!("/api/v1/containers/{id}")),
+    ]
+}
+
+// Verifies: API-foreign-containers-started-stopped-removed
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_container_is_started_stopped_and_removed_and_any_other_is_missing() {
+    let fake = with_others();
+    let served = Served::start(fake.clone()).await;
+    // A stop of a stopped one and a start of a running one succeed and change nothing.
+    for (method, path) in [
+        ("POST", "/api/v1/containers/old/stop"),
+        ("POST", "/api/v1/containers/db/start"),
+    ] {
+        assert_eq!(served.send(method, path).await.0, 200, "{path}");
+    }
+    assert!(fake.changes.lock().unwrap().is_empty());
+    for (method, path) in [
+        ("POST", "/api/v1/containers/db/stop"),
+        ("POST", "/api/v1/containers/id-old/start"),
+        ("DELETE", "/api/v1/containers/old"),
+    ] {
+        let (status, body) = served.send(method, path).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, 200, "{method} {path}: {body}");
+    }
+    let asked = ["stop id-db", "start id-old", "remove id-old"];
+    assert_eq!(*fake.changes.lock().unwrap(), asked);
+    // Neither a Workspace, nor a helper, nor a container that is not there.
+    for id in ["alpha", "id-alpha", "brood-clone", "id-clone", "gone"] {
+        for (method, path) in changes_of(id) {
+            assert_eq!(served.send(method, &path).await.0, 404, "{method} {path}");
+        }
+    }
+    assert_eq!(*fake.changes.lock().unwrap(), asked);
+    // An engine that fails is named.
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    for (method, path) in changes_of("db") {
+        assert_eq!(served.send(method, &path).await.0, 502, "{method} {path}");
+    }
+}
+
+// Verifies: API-foreign-containers-started-stopped-removed
+#[tokio::test(flavor = "multi_thread")]
+async fn a_container_that_runs_is_paused_or_restarts_is_not_removed() {
+    let fake = with_others();
+    let served = Served::start(fake.clone()).await;
+    for state in ["running", "paused", "restarting"] {
+        fake.others.lock().unwrap()[0].state = state.into();
+        for path in ["/api/v1/containers/db", "/api/v1/containers/db?force=true"] {
+            let (status, body) = served.send("DELETE", path).await;
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(status, 409, "{state}: {body}");
+        }
+    }
+    assert!(fake.changes.lock().unwrap().is_empty());
+}
+
+// Verifies: API-foreign-containers-started-stopped-removed
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_that_removes_the_container_is_refused_until_the_client_says_so() {
+    let fake = with_others();
+    *fake.removed_once_stopped.lock().unwrap() = vec!["id-db".into()];
+    let served = Served::start(fake.clone()).await;
+    for path in [
+        "/api/v1/containers/db/stop",
+        "/api/v1/containers/db/stop?remove=false",
+    ] {
+        let (status, body) = served.send("POST", path).await;
+        assert_eq!(status, 409, "{path}");
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains(r#""removes":true"#), "{body}");
+    }
+    assert!(fake.changes.lock().unwrap().is_empty());
+    let (status, _) = served
+        .send("POST", "/api/v1/containers/db/stop?remove=true")
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(*fake.changes.lock().unwrap(), ["stop id-db"]);
 }
 
 /// The engine of [`with_others`] with volumes and networks: `db` mounts `shop_data` and joins
@@ -2805,7 +2914,7 @@ async fn the_volumes_and_networks_endpoints_answer_no_method_that_could_change_o
     }
 }
 
-// Verifies: API-foreign-containers-watched-read-only API-volumes-networks-watched-read-only G-31 G-32
+// Verifies: API-foreign-containers-started-stopped-removed API-volumes-networks-watched-read-only G-31 G-32
 #[tokio::test(flavor = "multi_thread")]
 async fn the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_another_order() {
     let fake = with_volumes_and_networks();

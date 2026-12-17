@@ -19,7 +19,7 @@
       <p id="empty" hidden>No Workspace yet; <em>New</em> in the menu below starts one.</p>
     </details>
     <details class="section" data-section="containers" open>
-      <summary title="Containers of the engine that Brood did not start; watched, never changed"><h2>Containers</h2><span id="count-containers" class="count"></span></summary>
+      <summary title="Containers of the engine that Brood did not start"><h2>Containers</h2><span id="count-containers" class="count"></span></summary>
       <ul id="containers" class="engine" aria-label="Other containers"></ul>
       <p id="no-containers" hidden>No other container.</p>
     </details>
@@ -100,7 +100,12 @@
           <strong id="container-title"></strong>
           <span id="container-state" class="state"></span>
         </div>
-        <span class="muted">Watched only; Brood did not start it</span>
+        <div class="container-actions">
+          <span class="muted">Brood did not start it</span>
+          <button type="button" id="container-start">Start</button>
+          <button type="button" id="container-stop">Stop</button>
+          <button type="button" id="container-remove" title="Its volumes stay">Remove</button>
+        </div>
       </header>
       <div class="container-body">
         <div class="container-top">

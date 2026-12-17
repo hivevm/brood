@@ -245,6 +245,37 @@ an engine that failed or took too long with `502`. Nothing else in the API measu
 The same of a container Brood did not start, by its id or its name. A Workspace, a helper, or a
 container that is not there is answered with `404`.
 
+### `POST /api/v1/containers/{id}/start`
+
+Starts a container Brood did not start, by its id or its name. One that runs stays as it is. The
+server answers once the engine is done, with the container:
+
+```json
+{ "id": "3f2a9c81d0e4…", "name": "db" }
+```
+
+A Workspace, a helper, or a container that is not there is answered with `404`, and an engine that
+failed or took too long with `502`. The stream of the containers reports the new state. The web UI
+asks before each of these three requests
+([API-foreign-containers-started-stopped-removed](adr/API-foreign-containers-started-stopped-removed.md)).
+
+### `POST /api/v1/containers/{id}/stop?remove=<bool>`
+
+Stops such a container with the signal and the time to wait the engine has for it, and answers as
+the start does. A stopped one stays as it is. The engine removes a container started with `--rm`
+once it stops, and its anonymous volumes with it; its named volumes stay. Where `remove` is not
+`true`, the server then answers `409` and leaves it running:
+
+```json
+{ "error": "the engine removes db once it stops; remove=true stops it all the same", "removes": true }
+```
+
+### `DELETE /api/v1/containers/{id}`
+
+Removes such a container and keeps its volumes, anonymous ones included. It answers as the start
+does. One that runs, is paused, or restarts is answered with `409` and stays; no parameter removes
+it.
+
 ### `GET /api/v1/usage/brood`
 
 What Brood's own processes on the host use: this `brood serve`, and the brood daemon where one
@@ -564,9 +595,8 @@ Closing the socket detaches; the command runs on.
 ### `GET /api/v1/containers`
 
 The containers of the engine that Brood did not start, stopped ones included, as they change. A
-container that carries the label `brood.workspace` or `brood.helper` is not among them. Nothing
-in the API starts, stops, removes, or execs in one of them
-([API-foreign-containers-watched-read-only](adr/API-foreign-containers-watched-read-only.md)).
+container that carries the label `brood.workspace` or `brood.helper` is not among them
+([API-foreign-containers-started-stopped-removed](adr/API-foreign-containers-started-stopped-removed.md)).
 The server asks the engine once a second and sends the whole list when it changes. Every
 5 seconds it counts what each running one uses, as `GET /api/v1/usage` counts a Workspace, and
 sends the list again with the counts.
@@ -668,7 +698,8 @@ ends the stream.
 new ones from a folder it lets the user choose or from a Git URL, and opens a terminal, Claude Code,
 the files, and the Sessions of the one selected. Of a stopped one it shows the details alone. It
 lists the other containers of the engine apart from them, those of a Compose project under its name,
-and shows the details and the logs of the one selected. Below them it lists the volumes and the
+and shows the details and the logs of the one selected, which it starts, stops, or removes after it
+asked. Below them it lists the volumes and the
 networks of the engine, grouped the same way, and shows the facts and the users of the one selected.
 It measures the storage of the Workspace or the container whose details are open, again after a
 rest, and at once on a click. At the foot of the list it shows the used and the free space of the

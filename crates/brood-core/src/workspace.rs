@@ -1350,6 +1350,11 @@ pub async fn remove<B: Backend>(
     Ok(workspace)
 }
 
+/// Whether a container in `state` runs, is paused, or restarts, so that a stop changes it.
+pub fn active(state: &str) -> bool {
+    matches!(state, "running" | "paused" | "restarting")
+}
+
 /// The container a command acts on, the one resolution of every command that acts in one.
 ///
 /// - Given an argument, the container of the Workspace of that name. Where no Workspace carries

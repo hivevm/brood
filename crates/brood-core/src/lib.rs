@@ -41,7 +41,7 @@ pub trait Backend: Send + Sync {
     ) -> impl Future<Output = Result<Vec<ContainerSummary>, CoreError>> + Send;
 
     /// Every container of the engine, running or not, as `docker ps -a` shows it
-    /// (API-foreign-containers-watched-read-only §2).
+    /// (API-foreign-containers-started-stopped-removed §2).
     fn containers(&self) -> impl Future<Output = Result<Vec<ContainerEntry>, CoreError>> + Send;
 
     /// Every volume of the engine (API-volumes-networks-watched-read-only §1).
@@ -154,7 +154,7 @@ pub trait Backend: Send + Sync {
     ) -> impl Future<Output = Result<LogStream, CoreError>> + Send;
 
     /// The container's last `lines` lines of standard output and error, then each it writes, until
-    /// it stops (API-foreign-containers-watched-read-only §2).
+    /// it stops (API-foreign-containers-started-stopped-removed §2).
     fn tail_logs(
         &self,
         container: &str,
@@ -163,6 +163,22 @@ pub trait Backend: Send + Sync {
 
     /// Removes the container, running or not.
     fn remove(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Stops a container with the signal and the time to wait the engine has for it, and answers
+    /// once it stopped (API-foreign-containers-started-stopped-removed §2).
+    fn stop(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Removes a stopped container and keeps its volumes, anonymous ones included. The engine
+    /// refuses one that runs (API-foreign-containers-started-stopped-removed §2).
+    fn remove_stopped(&self, container: &str)
+    -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Whether the engine removes a container once it stops, as one started with `--rm`
+    /// (API-foreign-containers-started-stopped-removed §2).
+    fn removed_once_stopped(
+        &self,
+        container: &str,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
     /// The size of the file at `path` in the container, from the engine's stat of it; `None`
     /// where nothing lies there.
@@ -321,7 +337,7 @@ pub struct ContainerSummary {
 }
 
 /// A container of the engine, whoever started it, as `docker ps -a` shows it
-/// (API-foreign-containers-watched-read-only §2).
+/// (API-foreign-containers-started-stopped-removed §2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ContainerEntry {
     pub id: String,

@@ -636,6 +636,12 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/containers", get(containers::stream::<B>))
         .route("/api/v1/containers/{id}/logs", get(containers::logs::<B>))
+        .route("/api/v1/containers/{id}", delete(containers::remove::<B>))
+        .route(
+            "/api/v1/containers/{id}/start",
+            post(containers::start::<B>),
+        )
+        .route("/api/v1/containers/{id}/stop", post(containers::stop::<B>))
         .route("/api/v1/volumes", get(volumes_networks::volumes::<B>))
         .route("/api/v1/networks", get(volumes_networks::networks::<B>));
     for (path, kind, body) in FILES {

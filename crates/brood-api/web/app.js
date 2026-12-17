@@ -25,7 +25,7 @@ let session = null;
 let processView = null;
 // The containers Brood did not start, as their stream last told them; the id of the one shown in
 // the middle, the socket of its logs, and when they were last asked for, so that a stream that
-// fails is not asked again at once (API-foreign-containers-watched-read-only).
+// fails is not asked again at once (API-foreign-containers-started-stopped-removed).
 let containers = [];
 let shownContainer = null;
 let containerLogs = null;
@@ -1556,9 +1556,9 @@ async function runOne(request, needed) {
 
 $("refresh-run").addEventListener("click", () => loadRunnables());
 
-// The containers of the engine that Brood did not start, watched and never changed: their list,
-// kept live by their stream, and the facts, use, and logs of the one shown
-// (API-foreign-containers-watched-read-only).
+// The containers of the engine that Brood did not start: their list, kept live by their stream, and
+// the facts, use, and logs of the one shown, which the user starts, stops, or removes there
+// (API-foreign-containers-started-stopped-removed).
 
 function watchContainers() {
   const socket = new WebSocket(`${wsBase}/api/v1/containers`);
@@ -1738,6 +1738,7 @@ function renderContainer() {
   if (!c) {
     $("container-state").textContent = "gone";
     $("container-state").className = "state";
+    showContainerActions(null);
     $("container-storage").hidden = true;
     $("container-log-status").textContent = "The container is no longer there.";
     containerLogs?.close();
@@ -1746,6 +1747,7 @@ function renderContainer() {
   $("container-title").textContent = shownName(c);
   $("container-state").textContent = c.state;
   $("container-state").className = `state ${c.state}`;
+  showContainerActions(c);
   const facts = [
     ["Name", shownName(c) === c.name ? null : c.name],
     ["Folder", projectFolder(c)],
@@ -1764,6 +1766,78 @@ function renderContainer() {
   if (!containerLogs && (logsAsked === 0 || (c.state === "running" && Date.now() - logsAsked > 5000))) {
     followLogs(c.id);
   }
+}
+
+// The containers a request changes now, by id, so that none is asked twice.
+const changingContainers = new Set();
+
+// A container that runs, is paused, or restarts is stopped; any other is started or removed.
+function showContainerActions(c) {
+  const stops = c != null && active(c.state);
+  $("container-stop").hidden = !stops;
+  $("container-start").hidden = c == null || stops;
+  $("container-remove").hidden = c == null || stops;
+  for (const verb of ["start", "stop", "remove"]) {
+    $(`container-${verb}`).disabled = c != null && changingContainers.has(c.id);
+  }
+}
+
+// What a question calls a container: its name, and the project it belongs to.
+function askedName(c) {
+  const project = composeProject(c);
+  const folder = projectFolder(c);
+  const of = [
+    project ? `Compose project ${project}` : null,
+    folder ? `project folder ${folder}` : null,
+  ].filter(Boolean).join(", ");
+  return of ? `${c.name} (${of})` : c.name;
+}
+
+// Changes the container shown, after asking. A stop that would remove the container is asked
+// again, since the engine removes one started with --rm (§7, §9).
+async function changeContainer(verb) {
+  const c = containers.find((x) => x.id === shownContainer);
+  if (!c || changingContainers.has(c.id)) return;
+  const name = askedName(c);
+  const question = {
+    start: `Start ${name}?`,
+    stop: `Stop ${name}? Brood did not start it; what uses it loses it.`,
+    remove: `Remove ${name}? The files in the container are lost. Its volumes stay.`,
+  }[verb];
+  if (!confirm(question)) return;
+  const path = `/api/v1/containers/${encodeURIComponent(c.id)}`;
+  const ask = (query = "") => verb === "remove"
+    ? fetch(path, { method: "DELETE" })
+    : fetch(`${path}/${verb}${query}`, { method: "POST" });
+  changingContainers.add(c.id);
+  renderContainers();
+  try {
+    let response = await ask();
+    let answer = await response.json().catch(() => ({}));
+    if (answer.removes) {
+      if (!confirm(`${name} was started with --rm, so the stop removes it.\n\n`
+        + "The files in it are lost, and so are its anonymous volumes with their data. Its named volumes stay.\n\nStop it all the same?")) return;
+      response = await ask("?remove=true");
+      answer = await response.json().catch(() => ({}));
+    }
+    // An alert, since the user may look at something else by now.
+    if (!response.ok) {
+      alert(`${c.name}: ${answer.error ?? `refused with ${response.status}`}`);
+    } else if (verb === "remove" && shownContainer === c.id) {
+      showMiddle("placeholder");
+      $("placeholder").textContent = `${c.name} is removed.`;
+      render();
+    }
+  } catch (e) {
+    alert(`${c.name}: ${e}`);
+  } finally {
+    changingContainers.delete(c.id);
+    renderContainers();
+  }
+}
+
+for (const verb of ["start", "stop", "remove"]) {
+  $(`container-${verb}`).addEventListener("click", () => changeContainer(verb));
 }
 
 function showContainerUsage(u) {

@@ -1,6 +1,6 @@
 # API-foreign-containers-started-stopped-removed: The UI shows the containers Brood did not start, and starts, stops, and removes one of them after a confirmation
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-17
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, the containers endpoints of the API, and the web UI

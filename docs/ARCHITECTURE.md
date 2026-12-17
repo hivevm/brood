@@ -142,8 +142,8 @@ The seven crates and the edges allowed between them are
   ask, and holds the host's ports a Workspace reaches
   ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
   Its module `containers` streams the foreign containers with their counts, and the logs of one,
-  through the Backend alone, and changes none of them
-  ([API-foreign-containers-watched-read-only](adr/API-foreign-containers-watched-read-only.md)).
+  and starts, stops, or removes one, through the Backend alone
+  ([API-foreign-containers-started-stopped-removed](adr/API-foreign-containers-started-stopped-removed.md)).
   Its module `volumes_networks` streams the volumes and networks of the engine with the
   containers that use each, and the size of each volume, and changes none of them
   ([API-volumes-networks-watched-read-only](adr/API-volumes-networks-watched-read-only.md)).

@@ -1,18 +1,20 @@
-//! The containers Brood did not start, watched and never changed: their list with each running
-//! one's use, and the logs of one (API-foreign-containers-watched-read-only).
+//! The containers Brood did not start: their list with each running one's use, the logs of one,
+//! and its start, stop, and removal (API-foreign-containers-started-stopped-removed).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use brood_core::{Backend, ContainerEntry, LogPart, PublishedPort};
+use brood_core::workspace::active;
+use brood_core::{Backend, ContainerEntry, CoreError, LogPart, PublishedPort};
 use futures_util::StreamExt;
+use serde::Deserialize;
 
-use crate::{POLL, Refusal, Shared, usage};
+use crate::{POLL, Refusal, Shared, error, usage};
 
 /// How often the stream of the containers counts what each running one uses (§3).
 const COUNT_EVERY: Duration = Duration::from_secs(5);
@@ -243,6 +245,91 @@ async fn send_logs<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>, id
         if send(&mut socket, message).await.is_err() || last {
             return;
         }
+    }
+}
+
+/// What a change answers: the container it changed, or the engine's failure.
+fn changed(entry: &ContainerEntry, done: Result<(), CoreError>) -> Response {
+    match done {
+        Ok(()) => {
+            axum::Json(serde_json::json!({ "id": entry.id, "name": entry.name })).into_response()
+        }
+        Err(e) => error(StatusCode::BAD_GATEWAY, e),
+    }
+}
+
+/// `POST /api/v1/containers/{id}/start`: starts a foreign container; one that runs stays as it is
+/// (§5). `id` is the container's id or its name, here and below.
+pub(crate) async fn start<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(id): Path<String>,
+) -> Response {
+    match foreign_named(&shared.backend, &id).await {
+        Ok(entry) if entry.state == "running" => changed(&entry, Ok(())),
+        Ok(entry) => changed(&entry, shared.backend.start(&entry.id).await),
+        Err(refused) => refused.into_response(),
+    }
+}
+
+/// Whether a stop goes on although the engine removes the container with it.
+#[derive(Deserialize)]
+pub(crate) struct Stop {
+    remove: Option<bool>,
+}
+
+/// `POST /api/v1/containers/{id}/stop?remove=<bool>`: stops a foreign container; a stopped one
+/// stays as it is (§5). Where the engine removes it once it stops and `remove` is not `true`, it
+/// answers `409` and leaves it running (§7).
+pub(crate) async fn stop<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(id): Path<String>,
+    Query(stop): Query<Stop>,
+) -> Response {
+    let entry = match foreign_named(&shared.backend, &id).await {
+        Ok(entry) => entry,
+        Err(refused) => return refused.into_response(),
+    };
+    if !active(&entry.state) {
+        return changed(&entry, Ok(()));
+    }
+    if stop.remove != Some(true) {
+        match shared.backend.removed_once_stopped(&entry.id).await {
+            Ok(false) => {}
+            Ok(true) => {
+                return (
+                    StatusCode::CONFLICT,
+                    axum::Json(serde_json::json!({
+                        "error": format!(
+                            "the engine removes {} once it stops; remove=true stops it all the same",
+                            entry.name
+                        ),
+                        "removes": true,
+                    })),
+                )
+                    .into_response();
+            }
+            Err(e) => return error(StatusCode::BAD_GATEWAY, e),
+        }
+    }
+    changed(&entry, shared.backend.stop(&entry.id).await)
+}
+
+/// `DELETE /api/v1/containers/{id}`: removes a stopped foreign container and keeps its volumes
+/// (§5). One that runs, is paused, or restarts is answered with `409` and stays (§6).
+pub(crate) async fn remove<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(id): Path<String>,
+) -> Response {
+    match foreign_named(&shared.backend, &id).await {
+        Ok(entry) if active(&entry.state) => error(
+            StatusCode::CONFLICT,
+            format!(
+                "{} is {}; stop it before its removal",
+                entry.name, entry.state
+            ),
+        ),
+        Ok(entry) => changed(&entry, shared.backend.remove_stopped(&entry.id).await),
+        Err(refused) => refused.into_response(),
     }
 }
 
