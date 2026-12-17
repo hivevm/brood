@@ -202,6 +202,7 @@ const phaseNames = {
   starting: "Starting the container",
   "giving-clone": "Giving the clone to its user",
   placing: "Placing the Brood Server",
+  "loading-claude": "Loading Claude Code on the host",
   "installing-claude": "Installing Claude Code",
 };
 

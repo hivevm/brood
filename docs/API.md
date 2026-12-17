@@ -354,9 +354,9 @@ it begins. The client sends one text message first:
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
 folder to clone a Git URL into, in place of the volume `dc-projects`. `claude` is optional and
-true where left out: the start installs Claude Code with Anthropic's installer where the
-Workspace's user lacks it
-([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
+true where left out: the start installs Claude Code where the Workspace's user lacks it, from the
+host's copy of Anthropic's release
+([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `shareLogins` is
@@ -385,17 +385,19 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"starting","detail":null}` | Starting the container. |
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
 | `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |
-| `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked. |
+| `{"phase":"loading-claude","detail":null}` | Loading the current release of Claude Code on the host, which had no copy of it. |
+| `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked. `detail` is a sentence where the host's copy was not checked for a newer version, and where Anthropic's installer runs in the Workspace instead; the second follows the first where the copy did not install. |
 | `{"phase":"running-command","detail":"<property> [<entry>]"}` | Running a lifecycle command; `initializeCommand` on the host, before `creating` or `starting`. |
 | `{"phase":"output","detail":"<text>"}` | Output of the build or of the lifecycle command running, as it comes. |
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace
-that runs already reports only `placing`, `installing-claude` where it lacks Claude Code, and what
-its Definition holds that Brood does not apply, such as `shutdownAction`, as `not-applied`. A
-start goes on to its end when the client closes the socket early, so that no container is left
-half made. An install of Claude Code ends within 15 minutes; past that, it is `unavailable`.
+that runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks
+Claude Code, and what its Definition holds that Brood does not apply, such as `shutdownAction`, as
+`not-applied`. A start goes on to its end when the client closes the socket early, so that no
+container is left half made. Loading Claude Code, and each install, end within 15 minutes; past
+that, the next way is tried, and without one it is `unavailable`.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>&watch=<bool>`
 

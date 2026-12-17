@@ -1596,11 +1596,11 @@ async fn run_start_steps<B: Backend>(
     .await
     .map_err(|e| e.to_string())?;
     let notices = messages.clone();
-    let notice = move |key: &'static str| {
+    let notice = move |key: &'static str, detail: Option<&str>| {
         if let Some(trace) = trace {
             trace.event(key);
         }
-        let _ = notices.send(serde_json::json!({ "phase": key, "detail": null }));
+        let _ = notices.send(serde_json::json!({ "phase": key, "detail": detail }));
     };
     // A program in place of `claude` needs no install.
     let with_claude = request.claude != Some(false) && shared.claude == "claude";
@@ -1608,7 +1608,7 @@ async fn run_start_steps<B: Backend>(
         &shared.backend,
         &up,
         &shared.server_dir,
-        with_claude,
+        with_claude.then(|| brood_core::claude_copy::Copies::of_host(&|name| env(name))),
         &notice,
         &progress,
     )

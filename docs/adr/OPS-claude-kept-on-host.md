@@ -1,6 +1,6 @@
 # OPS-claude-kept-on-host: Brood loads Claude Code once on the host and installs each Workspace from that copy
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-17
 - **Deciders:** Brood maintainers
 - **Applies to:** `brood up`, the start of a Workspace through the API, `brood claude`, the Claude Code endpoints of the API, and the folder `brood/claude` in the host user's cache

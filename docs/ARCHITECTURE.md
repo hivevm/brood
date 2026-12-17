@@ -380,9 +380,11 @@ The files and processes services ride the same tunnel (G-7):
 4. The module `after_start` of `brood-api` takes the steps after the start: it places the Brood
    Server as for `brood ping`, and `brood-client` runs the Handshake.
 5. Unless `--no-claude` says otherwise, the module `claude` of `brood-client` asks the login shell
-   for `claude`. Where it finds none, it runs Anthropic's installer as the Workspace's user, with
-   `curl` or `wget` and `bash`
-   ([OPS-claude-installed-by-official-installer](adr/OPS-claude-installed-by-official-installer.md)).
+   for `claude`. Where it finds none, the module `claude_copy` of `brood-core` has the host's `curl`
+   load Anthropic's release into the host's cache, unless it is there, and checks its SHA-256.
+   `brood-client` writes it into the Workspace, where it installs itself as the Workspace's user.
+   Without such a copy, Anthropic's installer runs there, with `curl` or `wget` and `bash`
+   ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 6. It runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 

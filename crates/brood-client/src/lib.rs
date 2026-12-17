@@ -404,6 +404,48 @@ impl Connection {
         Ok(reply.into_inner().written)
     }
 
+    /// Writes what `file` holds from its position on to the file at `path`, as
+    /// [`Connection::write_file`] does, without holding it whole in memory.
+    pub async fn write_file_from(
+        &mut self,
+        path: &str,
+        mut file: std::fs::File,
+        mode: u32,
+    ) -> Result<u64, ClientError> {
+        let (pieces, messages) = tokio::sync::mpsc::channel(16);
+        let open = WriteIn::Open(WriteFileOpen {
+            path: path.to_string(),
+            mode,
+            create_parents: false,
+        });
+        let reading = tokio::task::spawn_blocking(move || {
+            let send = |input| {
+                let message = WriteFileInput { input: Some(input) };
+                // A call that ended early says why itself.
+                pieces.blocking_send(message).is_ok()
+            };
+            let mut more = send(open);
+            while more {
+                let mut piece = vec![0; 64 * 1024];
+                let read = std::io::Read::read(&mut file, &mut piece)?;
+                piece.truncate(read);
+                more = read > 0 && send(WriteIn::Data(piece));
+            }
+            Ok::<(), std::io::Error>(())
+        });
+        let messages = tokio_stream::wrappers::ReceiverStream::new(messages);
+        let reply = self
+            .client
+            .write_file(messages)
+            .await
+            .map_err(ClientError::Call)?;
+        reading
+            .await
+            .unwrap_or_else(|e| Err(std::io::Error::other(e)))
+            .map_err(|e| ClientError::Call(tonic::Status::internal(format!("read: {e}"))))?;
+        Ok(reply.into_inner().written)
+    }
+
     /// The entries of the directory at `path`, sorted by name.
     pub async fn list_dir(&mut self, path: &str) -> Result<Vec<DirEntry>, ClientError> {
         let reply = self

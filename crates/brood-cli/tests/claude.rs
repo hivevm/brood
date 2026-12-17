@@ -2,7 +2,7 @@
 //! the `claude` command in the Workspace and a host home of the test's own, so that the user's
 //! own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh, which builds the server
 //! binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-logins-shared-with-local-sources
+//! Verifies: G-8 SEC-logins-shared-with-local-sources OPS-claude-kept-on-host
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -78,13 +78,23 @@ impl Scratch {
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("GH_CONFIG_DIR")
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_CACHE_HOME")
             .stdin(Stdio::null());
         command
     }
 
     /// Runs `brood <args>` and returns its status, standard output, and standard error.
     fn brood(&self, args: &[&str]) -> (Option<i32>, String, String) {
-        let output = self.command(args).output().expect("run brood");
+        self.brood_with_path(args, &std::env::var("PATH").unwrap())
+    }
+
+    /// Runs `brood <args>` with the host's programs at `path`.
+    fn brood_with_path(&self, args: &[&str], path: &str) -> (Option<i32>, String, String) {
+        let output = self
+            .command(args)
+            .env("PATH", path)
+            .output()
+            .expect("run brood");
         (
             output.status.code(),
             String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -251,6 +261,65 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert!(stdout.contains("sees [host-secret ]"), "{stdout}\n{stderr}");
 }
 
+/// A `curl` that answers as Anthropic's release folder does, with a Claude Code whose own install
+/// fails, as it does without network.
+const CURL: &str = r#"#!/bin/sh
+out=/dev/stdout
+while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
+binary() {
+  printf '#!/bin/sh\n[ "$1" != install ] || exit 1\necho "copy[$*]"\n'
+}
+case "$1" in
+  */stable) echo 9.9.9 ;;
+  */9.9.9/manifest.json)
+    sum=$(binary | sha256sum | cut -d' ' -f1)
+    echo "{\"platforms\":{\"linux-x64\":{\"checksum\":\"$sum\"}}}" ;;
+  */9.9.9/linux-x64/claude) binary > "$out" ;;
+  *) echo "unexpected $1" >&2; exit 22 ;;
+esac
+"#;
+
+#[test]
+#[ignore = "needs a container engine"]
+fn every_workspace_gets_claude_code_from_the_hosts_one_copy_which_none_can_reach() {
+    let scratch = Scratch::new("copy");
+    let bin = scratch.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("curl"), CURL).unwrap();
+    std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    for (case, loads) in [("first", true), ("second", false)] {
+        let name = format!("brood-cl-{case}-{}", std::process::id());
+        let folder = scratch.root.join("src").join(&name);
+        std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+        // The image has neither curl nor wget.
+        std::fs::write(
+            folder.join(".devcontainer/devcontainer.json"),
+            r#"{ "image": "debian:bookworm-slim" }"#,
+        )
+        .unwrap();
+        let (status, stdout, stderr) =
+            scratch.brood_with_path(&["up", folder.to_str().unwrap()], &path);
+        assert_eq!(status, Some(0), "brood up failed: {stderr}");
+        assert!(
+            stdout.contains("claude:    installed"),
+            "{stdout}\n{stderr}"
+        );
+        assert_eq!(stderr.contains("brood: loading-claude"), loads, "{stderr}");
+        let (status, _, stderr) = scratch.brood(&["use", &name]);
+        assert_eq!(status, Some(0), "{stderr}");
+        let (status, stdout, stderr) = scratch.brood(&["claude", "-p", "hi"]);
+        assert_eq!(status, Some(0), "{stdout}\n{stderr}");
+        assert!(stdout.contains("copy[-p hi]"), "{stdout}\n{stderr}");
+        let cache = format!("{}/.cache", scratch.home());
+        let mounts = mounts_of(&folder);
+        assert!(
+            mounts.iter().all(|(source, _)| !source.starts_with(&cache)),
+            "{mounts:?}"
+        );
+    }
+}
+
 #[test]
 #[ignore = "needs a container engine"]
 fn up_names_why_claude_code_cannot_be_installed_and_starts_all_the_same() {
@@ -258,15 +327,22 @@ fn up_names_why_claude_code_cannot_be_installed_and_starts_all_the_same() {
     let name = format!("brood-cl-bare-{}", std::process::id());
     let folder = scratch.root.join("src").join(&name);
     std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
-    // The image has bash, but neither curl nor wget.
+    // The image has bash, but neither curl nor wget, and the host has no curl either.
     std::fs::write(
         folder.join(".devcontainer/devcontainer.json"),
         r#"{ "image": "debian:bookworm-slim" }"#,
     )
     .unwrap();
-    let (status, stdout, stderr) = scratch.brood(&["up", folder.to_str().unwrap()]);
+    let (status, stdout, stderr) =
+        scratch.brood_with_path(&["up", folder.to_str().unwrap()], "/nonexistent");
     assert_eq!(status, Some(0), "brood up failed: {stderr}");
-    assert!(stderr.contains("brood: installing-claude"), "{stderr}");
+    assert!(
+        stderr.contains(
+            "brood: installing-claude with Anthropic's installer in the Workspace: \
+             the host has no curl"
+        ),
+        "{stderr}"
+    );
     assert!(
         stdout.contains("claude:    unavailable (the image has neither curl nor wget"),
         "{stdout}"

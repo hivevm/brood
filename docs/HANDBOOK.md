@@ -38,7 +38,9 @@ those of the [glossary](GLOSSARY.md).
 - A Linux host on x86_64. The release ships no binary for macOS or Windows yet.
 - A container engine with a Docker-compatible API: Docker, Podman, or Kiri. Rootless engines work.
 - Containers on x86_64 or aarch64. Each image needs nothing of Brood's.
-- Network access for pulling images, Features, and Claude Code's installer.
+- Network access for pulling images, Features, and Claude Code.
+- `curl` on the host, so that Claude Code is loaded once for all Workspaces. Without it, each
+  Workspace loads its own.
 
 Each pull request tests `brood` on a Linux host on x86_64, against containers on x86_64. The
 tests run on Docker, rootful and rootless Podman, and Kiri. That is what the specification's
@@ -120,6 +122,7 @@ brood: pulling mcr.microsoft.com/devcontainers/base:debian
 brood: creating
 brood: starting
 brood: placing
+brood: loading-claude
 brood: installing-claude
 workspace: hello
 source:    /home/me/src/hello
@@ -187,10 +190,15 @@ Workspace that was current is no longer.
 
 ### Claude Code in a Workspace
 
-`brood up` installs Claude Code where the Workspace's user lacks it. It runs Anthropic's own
-installer, channel `stable`, as that user, which needs `bash` and `curl` or `wget` in the image.
-Where the image lacks them, `brood up` names the reason and starts the Workspace all the same.
-`--no-claude` skips the install.
+`brood up` installs Claude Code where the Workspace's user lacks it. The host keeps one copy of
+Anthropic's release `stable` in `~/.cache/brood/claude`, or under `$XDG_CACHE_HOME`, about 300 MB.
+Each install asks Anthropic first which version is current, and the host's `curl` loads it only
+where the copy is older. Without network, the copy serves as it is, and `brood up` says so. The
+folder can be deleted at any time.
+
+Where the host has no `curl`, or the copy does not serve, Anthropic's own installer runs in the
+Workspace. It needs `bash` and `curl` or `wget` in the image. Where the image lacks them, `brood up`
+names the reason and starts the Workspace all the same. `--no-claude` skips the install.
 
 ```console
 $ brood use hello
@@ -648,8 +656,8 @@ Other troubles:
   before Brood disabled the label keeps SELinux's separation; `brood rm` it and `brood up` it
   again. `brood up` names the phase `selinux-off` for the new one
   ([chapter 6](#6-what-brood-reads-of-devcontainerjson)).
-- **Claude Code is not installed.** The image lacks `bash`, or `curl` and `wget`; `brood up`
-  named it. Add them to the image, or a Feature that brings them.
+- **Claude Code is not installed.** The host has no `curl`, and the image lacks `bash`, or `curl`
+  and `wget`; `brood up` named it. Install `curl` on the host, or add them to the image.
 
 ## 11. Upgrading
 

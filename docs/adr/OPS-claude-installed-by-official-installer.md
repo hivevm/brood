@@ -1,7 +1,7 @@
 # OPS-claude-installed-by-official-installer: brood up installs Claude Code natively with Anthropic's own installer, where a Workspace lacks it
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-11-29
+- **Status:** ⚪ superseded by OPS-claude-kept-on-host
+- **Date:** 2026-12-17
 - **Deciders:** Brood maintainers
 - **Applies to:** `brood up`, the start of a Workspace through the API, `brood claude`, and the Claude Code endpoints of the API
 

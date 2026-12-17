@@ -389,12 +389,15 @@ async fn up(
     let host_user = brood_core::git::host_user();
     let up = workspace::start(connect, source, into, &host_user, &env, request, &progress).await?;
     let backend = connected.expect("a started Workspace has connected to the engine");
-    let notice = |key: &'static str| eprintln!("brood: {key}");
+    let notice = |key: &'static str, detail: Option<&str>| match detail {
+        Some(detail) => eprintln!("brood: {key} {detail}"),
+        None => eprintln!("brood: {key}"),
+    };
     let ready = brood_api::after_start::run(
         &backend,
         &up,
         &server_dir()?,
-        with_claude,
+        with_claude.then(|| brood_core::claude_copy::Copies::of_host(&env)),
         &notice,
         &progress,
     )

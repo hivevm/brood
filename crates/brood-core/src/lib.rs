@@ -3,6 +3,7 @@
 
 mod build;
 pub mod claude;
+pub mod claude_copy;
 pub mod display;
 mod docker;
 #[cfg(test)]
