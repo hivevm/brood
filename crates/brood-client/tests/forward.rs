@@ -3,11 +3,14 @@
 //! local server. The test against a real container is in `crates/brood-cli/tests/workspaces.rs`.
 //! Verifies: API-daemon-holds-ports-both-ways
 
+mod common;
+
 use std::time::Duration;
 
 use brood_client::Connection;
 use brood_client::forward::{Auto, Ended, Notice, Rule, hold, listen, serve};
 use brood_server::{BroodService, Identity};
+use common::free_port;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -65,10 +68,7 @@ async fn bytes_cross_both_ways_and_each_side_closes_the_other() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_port_is_named_and_a_taken_host_port_too() {
     let connection = connection().await;
-    // A port nothing listens on: bound, then given up.
-    let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let nothing = free.local_addr().unwrap().port();
-    drop(free);
+    let nothing = free_port();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let host = listener.local_addr().unwrap().port();
     let (failed, mut failures) = tokio::sync::mpsc::unbounded_channel();
@@ -124,15 +124,6 @@ async fn next_notice(
     })
     .await
     .expect("the notice came")
-}
-
-/// A port on this machine that nothing listens on: bound, then given up.
-fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -220,8 +211,19 @@ async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_n
     //! Verifies: API-daemon-holds-ports-both-ways G-18
     let connection = connection().await;
     // Servers of the "Workspace": in this test, on this machine, so that the host port of each is
-    // taken and the holder serves the next free one.
-    let found = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    // taken and the holder serves the next free one. The system gives neither port to another
+    // program by default, which would keep the port open after its server stopped. The range is
+    // this test's alone: above what `free_port` hands out, and below the ports of `udp_echo`, whose
+    // test takes a TCP port of the same number for its own.
+    let first = 19000 + (std::process::id() % 900) as u16;
+    let mut found = None;
+    for port in first..20000 {
+        if let Ok(bound) = TcpListener::bind(("127.0.0.1", port)).await {
+            found = Some(bound);
+            break;
+        }
+    }
+    let found = found.expect("a free port");
     let port = found.local_addr().unwrap().port();
     let ignored = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let ignored_port = ignored.local_addr().unwrap().port();
@@ -422,7 +424,7 @@ async fn a_udp_port_a_process_binds_is_found_and_served() {
 async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_closes() {
     //! Verifies: SEC-host-ports-refuse-the-engine G-25
     let host = upper_server().await;
-    let inside = listen_free().await;
+    let inside = free_port();
     let connection = connection().await;
     let (opened, mut is_open) = tokio::sync::oneshot::channel();
     let failures = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -466,8 +468,8 @@ async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_clos
     }
 
     // A host that refuses: the connection in the container closes without a byte.
-    let refused = listen_free().await;
-    let closed_port = listen_free().await;
+    let refused = free_port();
+    let closed_port = free_port();
     let (opened, is_open) = tokio::sync::oneshot::channel();
     let reported = failures.clone();
     let held = {
@@ -517,12 +519,6 @@ async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_clos
     held.abort();
 }
 
-/// A port free on this machine now.
-async fn listen_free() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    listener.local_addr().unwrap().port()
-}
-
 /// A server on 127.0.0.1 that answers `GET /_ping` as the container engine does while `engine`
 /// is set, and with `404` otherwise. Any other connection gets its bytes back in upper case.
 async fn fake_engine(engine: std::sync::Arc<std::sync::atomic::AtomicBool>) -> u16 {
@@ -569,7 +565,7 @@ async fn a_host_port_where_the_engine_answers_is_refused_at_listen_and_before_a_
     // The engine answers at Listen: the port is refused, and nothing listens in the container.
     let engine = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
     let host = fake_engine(engine.clone()).await;
-    let inside = listen_free().await;
+    let inside = free_port();
     let refused = tokio::time::timeout(
         Duration::from_secs(10),
         brood_client::forward::reach_host_at(

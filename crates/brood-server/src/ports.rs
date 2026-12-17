@@ -184,16 +184,17 @@ mod tests {
     async fn the_listener_a_listen_call_opens_is_never_reported() {
         //! Verifies: SEC-host-ports-refuse-the-engine G-25
         let pending = std::sync::Arc::new(crate::forward::Pending::default());
-        // The socket that finds a free port never listens: a child another test forks holds a copy
-        // of it until its exec, and a copy that listens would fail the bind of the call.
-        let port = {
-            let probe = tokio::net::TcpSocket::new_v4().unwrap();
-            probe.set_reuseaddr(true).unwrap();
-            probe
-                .bind((std::net::Ipv4Addr::LOCALHOST, 0).into())
-                .unwrap();
-            probe.local_addr().unwrap().port()
-        };
+        // A port below the ephemeral range, which the system gives to nobody else by default. The
+        // socket that finds it never listens: a child another test forks holds a copy of it until
+        // its exec, and a copy that listens would fail the bind of the call.
+        let port = (9000 + (std::process::id() % 900) as u16..10000)
+            .find(|port| {
+                let probe = tokio::net::TcpSocket::new_v4().unwrap();
+                probe.set_reuseaddr(true).unwrap();
+                let address = (std::net::Ipv4Addr::LOCALHOST, *port).into();
+                probe.bind(address).is_ok()
+            })
+            .expect("a free port");
         let mut events = watch(
             PROC_NET,
             Duration::from_millis(10),
