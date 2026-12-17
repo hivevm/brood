@@ -95,7 +95,8 @@ Only a normalization renumbers them
     remove its container with every Session and keep its clone. Where Sessions run, it shall ask
     first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
 15. **G-15** — When a user runs `brood kill <id>` or ends a Session in the UI, the system shall send
-    its process group a signal, `SIGTERM` unless the user names another, without attaching to it.
+    its process group a signal without attaching to it. It shall send `SIGTERM` unless the user
+    names another, and from the UI `SIGHUP` to a login shell, which ignores `SIGTERM`.
 16. **G-16** — When a client watches a Session, the system shall send it the Session's output as it
     comes, without its input reaching the Session and without taking the Session over from the
     client that writes.

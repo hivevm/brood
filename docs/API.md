@@ -450,12 +450,13 @@ that is no such request gets an error. The server then sends text messages:
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 
-The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace
-that runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks
-Claude Code, and what its Definition holds that Brood does not apply, such as `shutdownAction`, as
+The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
+runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude
+Code, and what its Definition holds that Brood does not apply, such as `shutdownAction`, as
 `not-applied`. A start goes on to its end when the client closes the socket early, so that no
-container is left half made. Loading Claude Code, and each install, end within 15 minutes; past
-that, the next way is tried, and without one it is `unavailable`.
+container is left half made. Several starts may run at once, each on a socket of its own. Loading
+Claude Code, and each install, end within 15 minutes; past that, the next way is tried, and without
+one it is `unavailable`.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>&watch=<bool>`
 
@@ -536,8 +537,10 @@ Sends a signal to the process group of a Session, without attaching to it. The b
 
 `signal` is a name, with or without `SIG`, or a number, as Linux numbers it; `TERM` where none is
 given. The answer is `{ "session": 3, "signal": 9 }`. A signal that cannot be read gets `400`; a
-Session that has ended or is unknown, the error of the Brood Server. The web UI's column of
-Sessions ends a Session by its button "End", and watches one by its button "Watch".
+Session that has ended or is unknown, the error of the Brood Server. An interactive shell ignores
+`TERM` and ends by `HUP`. The web UI's column of Sessions ends a Session by its button "End", a
+login shell with `HUP` and any other with `TERM`, and offers `KILL` for one that runs on. It watches
+one by its button "Watch".
 
 ### `GET /api/v1/workspaces/{name}/process?session=<id>&watch=<bool>`
 

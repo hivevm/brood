@@ -239,7 +239,8 @@ $ brood attach 1
   first, and a terminal's screen is redrawn. A second attach takes the Session over; the first is
   told so.
 - **Watch** with `brood attach --watch <id>`, without typing into it. Any number may watch.
-- **End** a Session with `brood kill <id>`, with SIGTERM unless `--signal <name>` names another.
+- **End** a Session with `brood kill <id>`, with SIGTERM unless `--signal <name>` names another. An
+  interactive shell ignores SIGTERM; `--signal HUP` ends it.
 - A lost connection is opened again for up to 30 seconds, with the output that came meanwhile.
 
 `brood exec [<name>] -- <command>` runs a command without a terminal, as a Session too. Its
@@ -627,22 +628,28 @@ brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 
 `brood serve` serves the web UI on `127.0.0.1` with a one-time token, on a port the system picks
 unless `--port` names one. The sidebar lists every Workspace with its state and its use, kept live,
-and *New* starts one from a folder, which a dialog helps to choose, or from a Git URL. Below them
-stand the other containers, the volumes, and the networks of the engine, to look at and not to
-change. Each group folds. The foot shows the used and the free space of the partition that holds the
-engine's data, and how many CPUs the engine offers. For the Workspace selected, the middle opens a
-terminal, runs Claude Code interactively, shows its files read-only, and runs its tasks; the menu
-beside its name removes it. Its tab Claude is a chat with Claude Code: Enter sends a prompt,
-Shift+Enter adds a line, each answer shows its Markdown, and each next prompt goes on with the same
-conversation until *New chat* starts another. The browser keeps each Workspace's chat, its last 100
-messages. The column on the right, which the button at the top right shows and hides, holds its
-state, its source, its use and peaks, its storage on the disk, its forwarded ports, and its
-Sessions, each with buttons to open, watch, or end it. A port served over TCP is a link that opens
-it in a new tab. A stopped Workspace shows this column and the menu alone, until it runs again. The
-UI starts a Git URL without a login unless you choose one, and always without its host command; use
+and *New*, in the menu at its foot, starts one from a folder, which a dialog helps to choose, or
+from a Git URL. Each start stands in the list at once and shows there what it reports, so several
+may run at the same time. A start that failed stays until you start it again or dismiss it, and the
+menu of a Workspace shows its start again. A reload of the page forgets these reports, while the
+starts go on. Below them stand the other containers, the volumes, and the networks of the engine, to
+look at and not to change. Each group folds. The foot shows the used and the free space of the
+partition that holds the engine's data, and how many CPUs the engine offers. For the Workspace
+selected, the middle opens a terminal, runs Claude Code interactively, shows its files read-only,
+and runs its tasks; the menu beside its name removes it. *Shell* and *Claude Code, interactive* go
+back to the one the page opened before where it still runs, and *New shell* starts another. Its tab
+Claude is a chat with Claude Code: Enter sends a prompt, Shift+Enter adds a line, each answer shows
+its Markdown, and each next prompt goes on with the same conversation until *New chat* starts
+another. The browser keeps each Workspace's chat, its last 100 messages. The column on the right,
+which the button at the top right shows and hides, holds its state, its source, its use and peaks,
+its storage on the disk, its forwarded ports, and its Sessions, each with buttons to open, watch, or
+end it. The UI ends a login shell with SIGHUP and any other Session with SIGTERM, and offers SIGKILL
+for one that runs on. A port served over TCP is a link that opens it in a new tab. A stopped
+Workspace shows this column and the menu alone, until it runs again. The UI starts a Git URL without
+a login unless you choose one, and always without its host command; use
 `brood up --allow-host-command` for that.
 
-*Settings*, below *New*, opens a dialog. It sets the colours, light, dark, or as the system has
+*Settings*, in the same menu, opens a dialog. It sets the colours, light, dark, or as the system has
 them, and the text size and the cursor of the terminals. Each such change holds at once, also in a
 terminal that is open, and stays in this browser alone. The sections *Starts*, *Logins*, and
 *Telemetry* change the [settings](#settings) of the host, which `brood` reads too.

@@ -42,6 +42,7 @@ function apply() {
   for (const control of controls) {
     const value = settings[control.dataset.setting];
     if (control.type === "checkbox") control.checked = value;
+    else if (control.type === "radio") control.checked = control.value === value;
     else control.value = value;
   }
   for (const control of hostControls) applyHost(control, hostSettings[control.dataset.hostSetting]);
