@@ -195,7 +195,9 @@ const phaseNames = {
   "not-applied": "Not applied",
   "host-network": "On the host's network",
   "host-requirements": "Less than hostRequirements asks",
-  "logins-withheld": "Without the host's logins",
+  "logins-withheld": "Without a login",
+  "logins-replaced": "With the profile's login",
+  "logins-missing": "Sign in",
   "selinux-off": "Without SELinux separation",
   "running-command": "Running",
   creating: "Creating the container",
@@ -221,6 +223,10 @@ function showStartHint() {
   const kept = hostSettings["start.cloneInto"]?.value;
   folder.placeholder = url ? kept ?? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
+  // What holds without a choice: a Git URL never gets a login unasked.
+  const logins = hostSettings["logins.default"]?.value ?? "host";
+  $("logins-default").textContent = url ? "As usual: none for a Git URL"
+    : `As the settings say: ${{ host: "the host's own", none: "none" }[logins] ?? `profile ${logins}`}`;
   from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
   $("start-hint").textContent = !url ? "Starts the project in this folder."
@@ -320,6 +326,7 @@ $("start").addEventListener("submit", (event) => {
     socket.send(JSON.stringify({
       source: url || folder,
       into: (url && folder) || null,
+      logins: $("logins").value || null,
       display: $("display").checked,
     }));
   });

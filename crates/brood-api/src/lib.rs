@@ -17,6 +17,7 @@ mod disks;
 mod engine;
 mod host_folders;
 mod lifecycle;
+mod logins;
 mod storage;
 mod volumes_networks;
 
@@ -33,6 +34,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size, forward};
+use brood_core::profiles::Logins;
 use brood_core::workspace::{self, Workspace};
 use brood_core::{Backend, open_tunnel};
 use serde::{Deserialize, Serialize};
@@ -607,6 +609,11 @@ fn router_with<B: Backend + 'static>(
             "/api/v1/settings",
             get(settings::list::<B>).patch(settings::change::<B>),
         )
+        .route(
+            "/api/v1/logins",
+            get(logins::list::<B>).post(logins::make::<B>),
+        )
+        .route("/api/v1/logins/{name}", delete(logins::remove::<B>))
         .route("/api/v1/host/disks", get(disks::list::<B>))
         .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
@@ -1482,7 +1489,10 @@ struct StartRequest {
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
-    /// Share the host's logins with a Git URL's Workspace (SEC-logins-shared-with-local-sources §2).
+    /// The logins a new Workspace gets: `host`, `none`, or a profile's name
+    /// (SEC-logins-chosen-by-profile §2).
+    logins: Option<String>,
+    /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
     share_logins: bool,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
@@ -1582,6 +1592,13 @@ async fn run_start_steps<B: Backend>(
         }
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
+    let logins = match &request.logins {
+        Some(text) => Some(Logins::parse(text).map_err(|e| e.to_string())?),
+        None => request.share_logins.then_some(Logins::Host),
+    };
+    if request.share_logins && logins != Some(Logins::Host) {
+        return Err("shareLogins asks for the host's logins, and logins for others".into());
+    }
     let env = shared.env.clone();
     let read = env.clone();
     let kept =
@@ -1596,7 +1613,7 @@ async fn run_start_steps<B: Backend>(
             claude: request.claude,
             request: workspace::Request {
                 allow_host_command: request.allow_host_command,
-                share_logins: request.share_logins,
+                logins,
                 display: request.display,
                 ..workspace::Request::default()
             },

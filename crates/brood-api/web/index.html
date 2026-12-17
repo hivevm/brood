@@ -62,6 +62,12 @@
           <button type="button" id="choose-folder" aria-haspopup="dialog">Choose…</button>
         </div>
         <p id="start-hint" class="muted"></p>
+        <label for="logins">Logins of Claude Code and gh</label>
+        <select id="logins" name="logins" data-login-profiles>
+          <option value="" id="logins-default"></option>
+          <option value="host">The host's own; every process in the Workspace can read them</option>
+          <option value="none">None</option>
+        </select>
         <label class="check" title="Its windows open on this host's display (Wayland, X11, GPU). Any process in it can read an X11 screen and keys. Linux hosts only; takes effect for a new container.">
           <input type="checkbox" id="display" name="display"> Show its windows on this display
         </label>
@@ -222,6 +228,10 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>
           Starts
         </button>
+        <button type="button" class="item" data-settings-section="logins" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="2.5"/><path d="M8 8h5.5v2.5M11 8v2"/></svg>
+          Logins
+        </button>
         <button type="button" class="item" data-settings-section="telemetry" aria-current="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3M11.5 11V6"/></svg>
           Telemetry
@@ -255,6 +265,22 @@
           <label><span>Clone Git URLs into this folder of the host <small></small></span>
             <input type="text" data-host-setting="start.cloneInto" placeholder="Brood's volume" spellcheck="false">
           </label>
+        </section>
+        <section id="settings-logins" aria-labelledby="settings-logins-title" hidden>
+          <h3 id="settings-logins-title">Logins</h3>
+          <label><span>Logins of a local folder's new Workspace <small></small></span>
+            <select data-host-setting="logins.default" data-login-profiles>
+              <option value="host">The host's own</option>
+              <option value="none">None</option>
+            </select>
+          </label>
+          <p class="muted">A profile keeps logins of Claude Code and gh apart from the host's own. Start a Workspace with it and sign in there; each Workspace of the profile then has the login.</p>
+          <ul id="login-profiles" class="profiles"></ul>
+          <form id="add-profile" class="with-button">
+            <input id="profile-name" aria-label="Name of a new profile" placeholder="work" required
+              maxlength="32" pattern="[a-z][a-z0-9\-]*" title="a-z, 0-9, and -, starting with a letter">
+            <button type="submit">Add profile</button>
+          </form>
         </section>
         <section id="settings-telemetry" aria-labelledby="settings-telemetry-title" hidden>
           <h3 id="settings-telemetry-title">Telemetry</h3>

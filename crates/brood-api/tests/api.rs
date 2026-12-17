@@ -607,6 +607,7 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         ("/api/v1/workspaces/alpha/terminal", vec![]),
         ("/api/v1/workspaces/alpha/sessions", vec![]),
         ("/api/v1/settings", vec![]),
+        ("/api/v1/logins", vec![]),
         ("/api/v1/workspaces/alpha/process?session=1", vec![]),
         (
             "/api/v1/workspaces/alpha/sessions",
@@ -1070,7 +1071,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-shared-with-local-sources
+// Verifies: SEC-logins-chosen-by-profile
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition binds the host's Claude Code
@@ -1101,7 +1102,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
         refused["error"]
             .as_str()
             .unwrap_or_default()
-            .contains("--share-logins"),
+            .contains("--logins host"),
         "{refused}"
     );
     let (phases, done) = start_over(&served, request(true)).await;
@@ -1179,6 +1180,70 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     let (_, failed) = start_over(&served, serde_json::json!({ "source": source })).await;
     let error = failed["error"].as_str().unwrap_or_default();
     assert!(error.contains("settings.json"), "{failed}");
+}
+
+// Verifies: SEC-logins-chosen-by-profile
+#[tokio::test(flavor = "multi_thread")]
+async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
+    let home = scratch().join("home-of-logins");
+    std::fs::create_dir_all(&home).unwrap();
+    let fake = Fake::default();
+    let served = Served::start_at(fake.clone(), "claude", false, None, &home).await;
+    let json = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
+    let (status, body) = served.send("GET", "/api/v1/logins").await;
+    assert_eq!(
+        (status, json(&body)),
+        (200, serde_json::json!({ "profiles": [] }))
+    );
+    let (status, body) = served.post("/api/v1/logins", r#"{ "name": "work" }"#).await;
+    assert_eq!(status, 200);
+    let folder = home.join(".config/brood/logins/work");
+    let made = serde_json::json!({ "name": "work", "claude": false, "gh": false });
+    assert_eq!(json(&body)["profiles"], serde_json::json!([made]));
+    for wrong in [r#"{ "name": "work" }"#, r#"{ "name": "../x" }"#, "{}"] {
+        let (status, _) = served.post("/api/v1/logins", wrong).await;
+        assert_eq!(status, 400, "{wrong}");
+    }
+    // What a login's file holds reaches no answer.
+    std::fs::write(folder.join("claude/.credentials.json"), "top-secret").unwrap();
+    let (_, body) = served.send("GET", "/api/v1/logins").await;
+    assert_eq!(json(&body)["profiles"][0]["claude"], true);
+    assert!(!String::from_utf8_lossy(&body).contains("top-secret"));
+
+    let source = scratch().join("src").join("with-profile");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let start = |logins: &str, share: bool| {
+        serde_json::json!({
+            "source": source.display().to_string(), "claude": false,
+            "logins": logins, "shareLogins": share,
+        })
+    };
+    for (request, says) in [
+        (start("gone", false), "'gone'"),
+        (start("work", true), "shareLogins"),
+    ] {
+        let (_, refused) = start_over(&served, request).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains(says), "{refused}");
+    }
+    let (phases, done) = start_over(&served, start("work", false)).await;
+    assert!(done["done"].is_object(), "{done}");
+    assert!(phases.iter().any(|p| p == "logins-missing"), "{phases:?}");
+    let (status, body) = served.delete("/api/v1/logins/work").await;
+    assert_eq!(status, 400, "{}", json(&body));
+    assert!(folder.exists());
+    fake.containers.lock().unwrap().clear();
+    let (status, body) = served.delete("/api/v1/logins/work").await;
+    assert_eq!(
+        (status, json(&body)),
+        (200, serde_json::json!({ "profiles": [] }))
+    );
+    assert!(!folder.exists());
 }
 
 /// Sends a start request, and returns the phases reported and the last message.

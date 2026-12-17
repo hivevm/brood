@@ -79,34 +79,86 @@ function applyHost(control, setting) {
     : setting?.waitsForServe ? "A change waits for the next brood serve." : "";
 }
 
-// Reads the host's settings, after changing those `changes` names; one request after another, so
-// that the last answer is the last state. A change refused shows why, and leaves the setting.
+async function request(path, method = "GET", body = undefined) {
+  const response = await fetch(`/api/v1/${path}`, {
+    method,
+    ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  const answer = await response.json();
+  if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
+  return answer;
+}
+
+// Makes the change `first` asks for, then reads the host's settings and login profiles; one after
+// another, so that the last answer is the last state. A change refused shows why, and leaves
+// everything as it was. It ends with whether nothing was refused.
 let asked = Promise.resolve();
-function askHost(changes) {
+function askHost(first = async () => {}) {
   asked = asked.then(async () => {
     let error = "";
     try {
-      const response = await fetch("/api/v1/settings", changes && {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(changes),
-      });
-      const answer = await response.json();
-      if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
-      for (const setting of answer.settings) hostSettings[setting.key] = setting;
+      await first();
     } catch (e) {
       error = e.message;
     }
+    try {
+      showProfiles((await request("logins")).profiles);
+      for (const setting of (await request("settings")).settings) hostSettings[setting.key] = setting;
+    } catch (e) {
+      error ||= e.message;
+    }
     document.getElementById("settings-error").textContent = error;
     apply();
+    return !error;
   });
+  return asked;
 }
+
+const changeHost = (changes) => askHost(() => request("settings", "PATCH", changes));
+
+// Lists the login profiles in the dialog, and offers them in each choice of logins.
+function showProfiles(profiles) {
+  for (const select of document.querySelectorAll("[data-login-profiles]")) {
+    const chosen = select.value;
+    for (const option of select.querySelectorAll("[data-profile]")) option.remove();
+    for (const { name } of profiles) {
+      const option = new Option(`Profile ${name}`, name);
+      option.dataset.profile = "";
+      select.append(option);
+    }
+    select.value = [...select.options].some((o) => o.value === chosen) ? chosen : select.options[0].value;
+  }
+  document.getElementById("login-profiles").replaceChildren(...profiles.map((profile) => {
+    const row = document.createElement("li");
+    const text = document.createElement("span");
+    const state = document.createElement("small");
+    const remove = document.createElement("button");
+    const signed = (what, has) => `${what}: ${has ? "signed in" : "no login"}`;
+    state.className = "muted";
+    state.textContent = `${signed("Claude Code", profile.claude)}, ${signed("gh", profile.gh)}`;
+    text.append(`${profile.name} `, state);
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => {
+      if (!confirm(`Remove the profile ${profile.name} with its logins and transcripts?`)) return;
+      askHost(() => request(`logins/${encodeURIComponent(profile.name)}`, "DELETE"));
+    });
+    row.append(text, remove);
+    return row;
+  }));
+}
+
+document.getElementById("add-profile").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const name = document.getElementById("profile-name");
+  if (await askHost(() => request("logins", "POST", { name: name.value.trim() }))) name.value = "";
+});
 
 for (const control of hostControls) {
   control.addEventListener("change", () => {
     // `null` takes a setting back, and so does an emptied text.
     const value = control.type === "checkbox" ? control.checked : control.value.trim() || null;
-    askHost({ [control.dataset.hostSetting]: value });
+    changeHost({ [control.dataset.hostSetting]: value });
   });
 }
 
@@ -131,7 +183,7 @@ function resetSection() {
   const own = shownOf(controls).map((control) => control.dataset.setting);
   if (own.length) change(Object.fromEntries(own.map((name) => [name, DEFAULTS[name]])));
   const host = shownOf(hostControls).map((control) => control.dataset.hostSetting);
-  if (host.length) askHost(Object.fromEntries(host.map((key) => [key, null])));
+  if (host.length) changeHost(Object.fromEntries(host.map((key) => [key, null])));
 }
 
 for (const button of sections) {

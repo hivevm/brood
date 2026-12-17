@@ -2,7 +2,7 @@
 //! the `claude` command in the Workspace and a host home of the test's own, so that the user's
 //! own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh, which builds the server
 //! binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-logins-shared-with-local-sources OPS-claude-kept-on-host
+//! Verifies: G-8 SEC-logins-chosen-by-profile OPS-claude-kept-on-host
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -376,7 +376,7 @@ fn up_refuses_another_mount_where_a_login_goes_before_the_engine() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success(), "brood up accepted the mount");
     assert!(
-        stderr.contains("where brood shares the host's gh login"),
+        stderr.contains("where this Workspace gets the gh login"),
         "{stderr}"
     );
     assert!(!stderr.contains("container engine"), "{stderr}");

@@ -1,7 +1,7 @@
 //! `brood settings` lists, sets, and takes back the user's settings, and the other commands hold to
 //! them.
 //!
-//! Verifies: API-settings-kept-in-one-file
+//! Verifies: API-settings-kept-in-one-file SEC-logins-chosen-by-profile
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -27,6 +27,7 @@ impl Home {
             .env_remove("OTEL_SDK_DISABLED")
             .env_remove("OTEL_EXPORTER_OTLP_ENDPOINT")
             .env("DOCKER_HOST", "unix:///nonexistent/brood.sock")
+            .stdin(std::process::Stdio::null())
             .output()
             .expect("run brood");
         let text = |bytes| String::from_utf8(bytes).unwrap();
@@ -95,4 +96,37 @@ fn an_unknown_key_is_named_once() {
     let (ok, _, stderr) = home.brood(&["settings"]);
     assert!(ok);
     assert_eq!(stderr.matches("later.key").count(), 1, "{stderr}");
+}
+
+#[test]
+fn login_profiles_are_added_listed_and_never_removed_unasked() {
+    let home = Home::new("logins");
+    let (ok, _, stderr) = home.brood(&["logins", "add", "work"]);
+    assert!(ok, "{stderr}");
+    let folder = home.0.join(".config/brood/logins/work");
+    std::fs::write(folder.join("gh/hosts.yml"), "oauth_token: secret").unwrap();
+    let (ok, listed, stderr) = home.brood(&["logins"]);
+    assert!(ok, "{stderr}");
+    assert_eq!(row(&listed, "work"), ["-", "signed", "in"]);
+    assert!(!listed.contains("secret"), "{listed}");
+    let (ok, _, stderr) = home.brood(&["logins", "add", "host"]);
+    assert!(!ok && stderr.contains("'host'"), "{stderr}");
+    // Standard input is no terminal here, so nothing can be asked.
+    let (ok, _, stderr) = home.brood(&["logins", "rm", "work"]);
+    assert!(!ok && stderr.contains("--force"), "{stderr}");
+    assert!(folder.exists());
+    let (ok, listed, _) = home.brood(&["settings", "logins.default", "work"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "logins.default"), ["work", "file"]);
+    // The profile is looked up before the engine is.
+    let source = home.0.join("src/alpha");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let source = source.to_str().unwrap();
+    let (ok, _, stderr) = home.brood(&["up", source, "--logins", "gone"]);
+    assert!(!ok && stderr.contains("'gone'"), "{stderr}");
 }

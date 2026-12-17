@@ -1,6 +1,6 @@
 //! The container engine's socket, which no Workspace may reach (Q-1): a bind of the Definition
 //! whose source is the socket, or a folder that holds it, is refused for every source
-//! (SEC-logins-shared-with-local-sources §6).
+//! (SEC-logins-chosen-by-profile §6).
 
 use std::path::{Path, PathBuf};
 
@@ -61,7 +61,7 @@ fn refuse_among(definition: &Definition, sockets: &[PathBuf]) -> Result<(), Core
     let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
     for mount in own {
         // A mount from the host, by the one rule of `host_path`; a source that is no absolute
-        // path reaches no socket the engine would mount (SEC-logins-shared-with-local-sources §6).
+        // path reaches no socket the engine would mount (SEC-logins-chosen-by-profile §6).
         let Some(source) = crate::host_path(mount) else {
             continue;
         };
@@ -85,7 +85,7 @@ fn refuse_among(definition: &Definition, sockets: &[PathBuf]) -> Result<(), Core
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-shared-with-local-sources Q-1
+    //! Verifies: SEC-logins-chosen-by-profile Q-1
     use super::*;
 
     fn definition(mounts: &str) -> Definition {

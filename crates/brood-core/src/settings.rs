@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::profiles::Logins;
 use crate::workspace::Request;
 
+pub const LOGINS_DEFAULT: &str = "logins.default";
 pub const START_CLAUDE: &str = "start.claude";
 pub const START_CLONE_INTO: &str = "start.cloneInto";
 pub const TELEMETRY_OTLP: &str = "telemetry.otlp";
@@ -19,6 +21,8 @@ pub const TELEMETRY_OTLP: &str = "telemetry.otlp";
 /// What a setting takes, with its built-in value.
 #[derive(Clone, Copy)]
 enum Kind {
+    /// The choice of logins for a local folder: `host`, `none`, or a profile's name.
+    Logins,
     Flag(bool),
     /// An absolute folder of the host, or `null`.
     Folder,
@@ -28,6 +32,7 @@ enum Kind {
 
 /// Every setting (§2).
 const SETTINGS: &[(&str, Kind)] = &[
+    (LOGINS_DEFAULT, Kind::Logins),
     (START_CLAUDE, Kind::Flag(true)),
     (START_CLONE_INTO, Kind::Folder),
     (TELEMETRY_OTLP, Kind::Collector),
@@ -36,6 +41,7 @@ const SETTINGS: &[(&str, Kind)] = &[
 impl Kind {
     fn built_in(self) -> Value {
         match self {
+            Kind::Logins => Logins::default().to_string().into(),
             Kind::Flag(value) => value.into(),
             Kind::Folder | Kind::Collector => Value::Null,
         }
@@ -44,6 +50,7 @@ impl Kind {
     /// What is wrong with `value`, where it is not allowed.
     fn check(self, value: &Value) -> Result<(), &'static str> {
         let allowed = match (self, value) {
+            (Kind::Logins, value) => value.as_str().is_some_and(|t| Logins::parse(t).is_ok()),
             (Kind::Flag(_), value) => value.is_boolean(),
             (_, Value::Null) => true,
             (Kind::Folder, Value::String(path)) => path.starts_with('/'),
@@ -51,6 +58,7 @@ impl Kind {
             _ => false,
         };
         allowed.then_some(()).ok_or(match self {
+            Kind::Logins => "it takes host, none, or the name of a login profile",
             Kind::Flag(_) => "it takes true or false",
             Kind::Folder => "it takes an absolute folder of the host",
             Kind::Collector => {
@@ -129,10 +137,15 @@ pub struct Kept {
 /// `brood/settings.json` under `$XDG_CONFIG_HOME`, else under `~/.config` (§1); `None` where the
 /// host names neither folder.
 pub fn file(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    folder(env).map(|brood| brood.join("settings.json"))
+}
+
+/// The folder of Brood in the user's configuration.
+pub(crate) fn folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
     let config = absolute("XDG_CONFIG_HOME")
         .or_else(|| absolute("HOME").map(|home| home.join(".config")))?;
-    Some(config.join("brood").join("settings.json"))
+    Some(config.join("brood"))
 }
 
 impl Kept {
@@ -188,6 +201,13 @@ impl Kept {
             .collect()
     }
 
+    /// The choice of logins for a local folder that names none
+    /// (SEC-logins-chosen-by-profile §8).
+    pub fn logins(&self) -> Logins {
+        let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
+        Logins::parse(&text).unwrap_or_default()
+    }
+
     /// The collector `brood serve` sends to where neither its option nor a variable says (§3).
     pub fn otlp(&self, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
         match otlp_variable(env) {
@@ -204,6 +224,7 @@ impl Kept {
             claude,
             mut request,
         } = asked;
+        request.default_logins = self.logins();
         let into = match into {
             Some(into) => Some(into).filter(|i| !i.is_empty()).map(PathBuf::from),
             None => {
@@ -278,6 +299,13 @@ pub fn change(
         if let Some(value) = value {
             kind.check(value)
                 .map_err(|why| SettingsError::Refused(format!("{key} cannot be {value}: {why}")))?;
+            // A profile that does not exist would make each start of a local folder refuse.
+            if let Some(Ok(Logins::Profile(name))) =
+                (key == LOGINS_DEFAULT).then(|| Logins::parse(value.as_str().unwrap_or_default()))
+            {
+                crate::profiles::folder(env, &name)
+                    .map_err(|e| SettingsError::Refused(format!("{key}: {e}")))?;
+            }
         }
     }
     let named = file(env).ok_or_else(|| {
@@ -543,6 +571,7 @@ mod tests {
             .iter()
             .map(|(key, kind)| {
                 let value = match kind {
+                    Kind::Logins => json!("work"),
                     Kind::Flag(built_in) => json!(!built_in),
                     Kind::Folder => json!("/src"),
                     Kind::Collector => json!("http://localhost:4318"),
@@ -554,10 +583,12 @@ mod tests {
         let request = kept
             .start("https://example.com/a.git", Asked::default())
             .request;
+        assert_eq!(request.logins_of(true), Logins::None);
         assert_eq!(
             request,
             Request {
                 into_is_default: true,
+                default_logins: Logins::Profile("work".into()),
                 ..Request::default()
             }
         );
@@ -599,6 +630,8 @@ mod tests {
         let env = home.env();
         for (key, value) in [
             ("start.unknown", json!(true)),
+            (LOGINS_DEFAULT, json!("No Name")),
+            (LOGINS_DEFAULT, json!("no-such-profile")),
             (START_CLAUDE, json!("false")),
             (START_CLONE_INTO, json!("src")),
             (START_CLONE_INTO, json!(7)),

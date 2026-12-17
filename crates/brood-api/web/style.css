@@ -338,6 +338,8 @@ main {
 .settings label:last-child { border-bottom: 0; }
 .settings select, .settings input[type="number"] { width: 11rem; }
 .settings input[type="text"] { flex: 0 0 15rem; width: 15rem; }
+.profiles { list-style: none; margin: 0.6rem 0; padding: 0; }
+.profiles li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; }
 .settings label small { display: block; color: var(--muted); }
 .settings .error { color: var(--danger); font-size: 0.85rem; }
 .settings .error:empty { display: none; }
