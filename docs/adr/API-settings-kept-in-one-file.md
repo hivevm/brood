@@ -49,9 +49,9 @@ write.
 4. **No protection by default.** No setting may stand in for `--allow-host-command`,
    `--share-logins`, `--allow-host-ports`, or `--display`. None may give a login to a Git URL.
 5. **No secret.** No setting holds a token, a password, or a header of the collector.
-6. **Faults.** Where the file is no valid JSON or a value is not allowed, a command that reads it
-   must refuse, naming the file and the key. Brood must keep a key it does not know, and name it
-   once for each run.
+6. **Faults.** A command that reads the file must refuse where it is no valid JSON or a value is
+   not allowed. It must name the file and the key. Brood must keep a key it does not know, and name
+   it once for each run.
 7. **CLI.** `brood settings` lists each setting with its value and where the value comes from.
    `brood settings <key> <value>` sets one, and `brood settings --unset <key>` takes it back.
 8. **API.** `GET /api/v1/settings` answers the same list. `PATCH /api/v1/settings` changes the keys
