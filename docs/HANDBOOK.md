@@ -574,6 +574,10 @@ it in a new tab. A stopped Workspace shows this column and the menu alone, until
 UI starts a Git URL without the host's logins and without its host command; use `brood up` with the
 options for those.
 
+*Settings*, below *New*, opens a dialog. It sets the colours, light, dark, or as the system has
+them, and the text size and the cursor of the terminals. Each change holds at once, also in a
+terminal that is open, and stays in this browser alone.
+
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.
 

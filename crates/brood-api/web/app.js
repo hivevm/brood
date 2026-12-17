@@ -5,6 +5,7 @@
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as markdown } from "/markdown.js";
+import { onChange, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
 const list = $("workspaces");
@@ -427,7 +428,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false } 
   const what = attach ? `${watch ? "watching " : ""}Session ${attach}` : claude ? "Claude Code" : "shell";
   status.textContent = `${what} · connecting`;
 
-  const terminal = new Terminal({ cursorBlink: true, fontSize: 14 });
+  const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize });
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   terminal.open(pane);
@@ -488,6 +489,11 @@ function openTerminal({ claude = false, session: attach = null, watch = false } 
     if (!watch && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ resize: { rows, cols } }));
   });
   session = {
+    restyle() {
+      terminal.options.cursorBlink = settings.terminalBlink;
+      terminal.options.fontSize = settings.terminalSize;
+      fit.fit();
+    },
     close() {
       ended = true;
       observer.disconnect();
@@ -496,6 +502,8 @@ function openTerminal({ claude = false, session: attach = null, watch = false } 
     },
   };
 }
+
+onChange(() => session?.restyle());
 
 // Whether `workspace` is still the one selected, so that a late answer writes nowhere else.
 function still(workspace) {

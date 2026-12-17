@@ -18,6 +18,10 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
         New
       </button>
+      <button type="button" id="open-settings" class="item" aria-haspopup="dialog">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><path d="M10 3.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zM6 9.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6z"/></svg>
+        Settings
+      </button>
     </nav>
     <details class="section" data-section="workspaces" open>
       <summary><h2>Workspaces</h2><span id="count-workspaces" class="count"></span></summary>
@@ -195,6 +199,51 @@
     <div class="row">
       <button type="button" id="chooser-cancel">Cancel</button>
       <button type="button" id="chooser-choose" class="primary">Choose this folder</button>
+    </div>
+  </dialog>
+  <dialog id="settings" aria-labelledby="settings-title">
+    <div class="settings">
+      <header>
+        <h2 id="settings-title">Settings</h2>
+        <button type="button" id="close-settings" class="icon" title="Close" aria-label="Close">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
+      </header>
+      <nav aria-label="Sections">
+        <button type="button" class="item" data-settings-section="appearance" aria-current="true">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 0 11zM8 2.5a5.5 5.5 0 0 1 0 11"/></svg>
+          Appearance
+        </button>
+        <button type="button" class="item" data-settings-section="terminal" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5 6.5 8 3 11.5M8.5 11.5H13"/></svg>
+          Terminal
+        </button>
+      </nav>
+      <div class="panes">
+        <section id="settings-appearance" aria-labelledby="settings-appearance-title">
+          <h3 id="settings-appearance-title">Appearance</h3>
+          <label>Colours
+            <select data-setting="theme">
+              <option value="system">As the system</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+        </section>
+        <section id="settings-terminal" aria-labelledby="settings-terminal-title" hidden>
+          <h3 id="settings-terminal-title">Terminal</h3>
+          <label>Text size in pixels, 8 to 32
+            <input type="number" data-setting="terminalSize" min="8" max="32" step="1">
+          </label>
+          <label>Blinking cursor
+            <input type="checkbox" data-setting="terminalBlink">
+          </label>
+        </section>
+      </div>
+      <footer>
+        <span class="muted">Kept in this browser; each change holds at once.</span>
+        <button type="button" id="reset-settings">Reset all</button>
+      </footer>
     </div>
   </dialog>
   <aside id="details" aria-label="Details" hidden>

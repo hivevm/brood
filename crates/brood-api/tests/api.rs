@@ -683,6 +683,7 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
     for asset in [
         "/app.js",
         "/markdown.js",
+        "/settings.js",
         "/style.css",
         "/vendor/xterm.mjs",
         "/vendor/xterm.css",
