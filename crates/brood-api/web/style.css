@@ -16,6 +16,7 @@
   --bar-cpu: light-dark(#3b78d8, #6f9ff0);
   --bar-memory: light-dark(#d9773b, #ec9a66);
   --send: light-dark(#c6613f, #d97757);
+  --check: light-dark(#2f7de1, #6f9ff0);
   --radius: 0.6rem;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
@@ -460,8 +461,11 @@ main {
 .tab[hidden] { display: none; }
 .tools { display: flex; align-items: center; gap: 0.4rem; }
 
-#terminal { flex: 1; min-height: 0; }
+/* The terminal takes these two colors from here. */
+#terminal { flex: 1; min-height: 0; color: var(--text); background: var(--bg); }
 #terminal:empty { display: none; }
+/* The vendored style sheet makes it black. */
+#terminal .xterm-viewport { background-color: transparent; }
 
 /* Claude: the chat above, the composer below, and under it a quiet line as in Claude Code. */
 
@@ -606,28 +610,54 @@ button.attach:hover { background: var(--hover); color: var(--text); }
   font-size: 0.85rem;
 }
 .prompt-foot .spacer { flex: 1; }
-.prompt-foot select, .prompt-foot button {
-  appearance: none;
-  /* As wide as the value shown, not as the longest one. */
-  field-sizing: content;
+.prompt-foot button {
   max-width: 100%;
-  padding: 0.15rem 0.4rem;
-  font: inherit;
-  color: inherit;
+  padding: 0.2rem 0.5rem;
   background: transparent;
   border-color: transparent;
-  border-radius: 0.35rem;
-  cursor: pointer;
+  border-radius: 0.45rem;
 }
-.prompt-foot select:hover, .prompt-foot button:hover { background: var(--hover); }
-#chat-effort, #remote { color: var(--muted); }
-#remote { display: inline-flex; align-items: center; gap: 0.4rem; }
+.prompt-foot button:hover, #chat-model.open, #chat-mode.open { background: var(--hover); }
+#chat-model .effort { margin-left: 0.4rem; color: var(--muted); }
+#chat-mode[data-mode="dontAsk"], #chat-mode[data-mode="bypassPermissions"] { color: var(--danger); }
+#remote { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--muted); }
 #remote::before { content: ""; width: 0.5rem; height: 0.5rem; border: 1px solid currentColor; border-radius: 50%; }
 #remote[aria-pressed="true"] { color: var(--text); }
 #remote[aria-pressed="true"]::before { background: var(--running); border-color: var(--running); }
-/* The open list is the browser's own: it needs colors of its own. */
-.prompt-foot option { color: var(--text); background: var(--panel); }
-#chat-mode[data-mode="dontAsk"], #chat-mode[data-mode="bypassPermissions"] { color: var(--danger); }
+
+/* The menus of model, effort, and mode. */
+.choices {
+  position: fixed;
+  inset: auto;
+  min-width: 13rem;
+  max-height: 80vh;
+  margin: 0;
+  padding: 0.35rem;
+  overflow-y: auto;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 0.16);
+  font-size: 0.9rem;
+}
+.choices button {
+  all: unset;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.4rem 0.6rem;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+.choices button:focus, .choices button[aria-expanded="true"] { background: var(--hover); }
+.choices .label { flex: 1; white-space: nowrap; }
+.choices .aside { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
+.choices svg { color: var(--muted); }
+.choices svg.tick { color: var(--check); }
+.choices hr { margin: 0.35rem 0.6rem; border: none; border-top: 1px solid var(--line); }
 
 .attachments, .slash {
   list-style: none;

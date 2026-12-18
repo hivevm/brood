@@ -206,30 +206,11 @@
         <div class="prompt-foot">
           <button type="button" id="remote" aria-pressed="false">Remote</button>
           <span class="spacer"></span>
-          <select id="chat-model" aria-label="Model" title="Model">
-            <option value="">Model</option>
-            <option value="opus">Opus</option>
-            <option value="sonnet">Sonnet</option>
-            <option value="haiku">Haiku</option>
-            <option value="fable">Fable</option>
-          </select>
-          <select id="chat-effort" aria-label="Effort" title="Effort">
-            <option value="">Effort</option>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-            <option value="xhigh">Extra high</option>
-            <option value="max">Max</option>
-          </select>
-          <select id="chat-mode" aria-label="Mode" title="Mode (Shift+Tab)">
-            <option value="">Mode</option>
-            <option value="acceptEdits">Accept edits</option>
-            <option value="plan">Plan</option>
-            <option value="auto">Auto</option>
-            <option value="dontAsk">Don't ask</option>
-            <option value="bypassPermissions">Bypass permissions</option>
-          </select>
+          <button type="button" id="chat-model" popovertarget="model-menu" aria-haspopup="menu" title="Model and effort"></button>
+          <button type="button" id="chat-mode" popovertarget="mode-menu" aria-haspopup="menu" title="Mode (Shift+Tab)"></button>
         </div>
+        <div id="model-menu" class="choices" role="menu" aria-label="Model and effort" popover></div>
+        <div id="mode-menu" class="choices" role="menu" aria-label="Mode" popover></div>
       </div>
       <div id="tab-run" class="tab" hidden>
         <div class="runs">

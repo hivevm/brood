@@ -663,6 +663,39 @@ async function openOwn(kind) {
   openTerminal({ claude: kind !== "shell", session: found?.id ?? null, kind });
 }
 
+// The terminal's colors, which follow the page's theme: text and background are the page's own, the
+// 16 named colors stand readable on it.
+const darkScheme = matchMedia("(prefers-color-scheme: dark)");
+const namedColors = {
+  light: {
+    black: "#1f1f1e", red: "#b3261e", green: "#2a7a4b", yellow: "#8a5a00",
+    blue: "#2459b8", magenta: "#8a3aa8", cyan: "#1f6f78", white: "#73726c",
+    brightBlack: "#5f5e59", brightRed: "#c9372c", brightGreen: "#2e8b57", brightYellow: "#9a6700",
+    brightBlue: "#3b78d8", brightMagenta: "#a44cc4", brightCyan: "#25808a", brightWhite: "#3a3a37",
+  },
+  dark: {
+    black: "#1f1e1d", red: "#f2827a", green: "#5fbf86", yellow: "#e3b341",
+    blue: "#6f9ff0", magenta: "#c792ea", cyan: "#6cc5cf", white: "#d5d4ce",
+    brightBlack: "#8a8983", brightRed: "#ff9e96", brightGreen: "#7ed6a2", brightYellow: "#f0c862",
+    brightBlue: "#92b8f7", brightMagenta: "#d9b0f3", brightCyan: "#8fdae2", brightWhite: "#ffffff",
+  },
+};
+
+function terminalColors() {
+  const dark = settings.theme === "dark" || (settings.theme === "system" && darkScheme.matches);
+  const { color, backgroundColor } = getComputedStyle(pane);
+  return {
+    theme: {
+      ...namedColors[dark ? "dark" : "light"],
+      foreground: color, background: backgroundColor, cursor: color, cursorAccent: backgroundColor,
+      selectionBackground: dark ? "#4a5a78" : "#bcd3f7",
+    },
+    // A program that takes the background for dark writes in pale colors: on the light one each is
+    // darkened until it reads.
+    minimumContrastRatio: dark ? 1 : 4.5,
+  };
+}
+
 // A terminal: the login shell, Claude Code in the Workspace's folder, or a terminal Session that
 // runs. Closing it, or the page, detaches; the Session runs on.
 function openTerminal({ claude = false, session: attach = null, watch = false, kind = claude ? "claude" : "shell" } = {}) {
@@ -674,7 +707,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
     : claude ? "Claude Code" : "shell";
   status.textContent = `${what} · connecting`;
 
-  const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize });
+  const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize, ...terminalColors() });
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   terminal.open(pane);
@@ -743,6 +776,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
     restyle() {
       terminal.options.cursorBlink = settings.terminalBlink;
       terminal.options.fontSize = settings.terminalSize;
+      Object.assign(terminal.options, terminalColors());
       fit.fit();
     },
     close() {
@@ -755,6 +789,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
 }
 
 onChange(() => session?.restyle());
+darkScheme.addEventListener("change", () => session?.restyle());
 
 // Whether `workspace` is still the one selected, so that a late answer writes nowhere else.
 function still(workspace) {
@@ -808,18 +843,6 @@ function optionsOf(chat) {
   return chat.options;
 }
 
-const pickers = { model: "chat-model", effort: "chat-effort", mode: "chat-mode" };
-
-// Shows a value in its picker, with an entry of its own where the picker lacks it, such as a full
-// model name given by /model.
-function pick(id, value) {
-  const select = $(id);
-  if (value && ![...select.options].some((o) => o.value === value)) {
-    select.append(element("option", { value, textContent: id === "chat-model" ? modelName(value) : value }));
-  }
-  select.value = value;
-}
-
 // `claude-opus-5-5` as "Opus 5.5"; any other name as it is.
 function modelName(id) {
   const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(id) ?? [];
@@ -827,13 +850,37 @@ function modelName(id) {
   return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
 }
 
+// What the menus offer, each value with its name. `/model` takes any other model as well.
+const offered = {
+  model: ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"].map((id) => [id, modelName(id)]),
+  effort: [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]],
+  mode: [["acceptEdits", "Accept edits"], ["plan", "Plan"], ["auto", "Auto"], ["dontAsk", "Don't ask"],
+    ["bypassPermissions", "Bypass permissions"]],
+};
+
+function nameOf(key, value) {
+  const known = offered[key].find(([v]) => v === value)?.[1] ?? (key === "model" ? modelName(value) : value);
+  return known[0].toUpperCase() + known.slice(1);
+}
+
+// The buttons under the prompt show what is chosen. The default model shows the one Claude Code
+// picked last; the default effort shows nothing.
 function showOptions(chat) {
-  const options = optionsOf(chat);
-  for (const [key, id] of Object.entries(pickers)) pick(id, options[key]);
-  // The default model shows the one Claude Code picked last.
-  $("chat-model").options[0].textContent = chat.model ? modelName(chat.model) : "Model";
+  const { model, effort, mode } = optionsOf(chat);
+  const shown = model || chat.model;
+  $("chat-model").replaceChildren(shown ? nameOf("model", shown) : "Default model",
+    ...(effort ? [element("span", { className: "effort", textContent: nameOf("effort", effort) })] : []));
+  $("chat-mode").textContent = mode ? nameOf("mode", mode) : "Default mode";
   // The style sheet marks the modes that ask for nothing.
-  $("chat-mode").dataset.mode = options.mode;
+  $("chat-mode").dataset.mode = mode;
+}
+
+function setOption(key, value) {
+  if (!selected) return;
+  const chat = chatOf(selected.name);
+  optionsOf(chat)[key] = value;
+  saveChat(selected.name, chat);
+  showOptions(chat);
 }
 
 // The modes Shift+Tab goes through, in Claude Code's order; from any other it goes to the first.
@@ -842,21 +889,128 @@ const cycledModes = ["", "acceptEdits", "plan", "auto"];
 
 function cycleMode() {
   if (!selected) return;
-  const chat = chatOf(selected.name);
-  const options = optionsOf(chat);
-  options.mode = cycledModes[(cycledModes.indexOf(options.mode) + 1) % cycledModes.length];
-  saveChat(selected.name, chat);
-  showOptions(chat);
+  const { mode } = optionsOf(chatOf(selected.name));
+  setOption("mode", cycledModes[(cycledModes.indexOf(mode) + 1) % cycledModes.length]);
 }
 
-for (const [key, id] of Object.entries(pickers)) {
-  $(id).addEventListener("change", () => {
-    if (!selected) return;
-    const chat = chatOf(selected.name);
-    optionsOf(chat)[key] = $(id).value;
-    saveChat(selected.name, chat);
-    showOptions(chat);
+// The menus of model, effort, and mode. The effort's opens beside its entry in the model's.
+
+function icon(path, className = "") {
+  const holder = element("span");
+  holder.innerHTML = `<svg viewBox="0 0 16 16" class="${className}" aria-hidden="true">${path}</svg>`;
+  return holder.firstChild;
+}
+
+// The entries of one option: each value, the one chosen with a check, the others with the digit
+// that chooses them, and last the default.
+function choicesOf(key, menu) {
+  const chat = chatOf(selected.name);
+  const value = optionsOf(chat)[key];
+  const entries = [...offered[key]];
+  // One given by its command, such as another model.
+  if (value && !entries.some(([v]) => v === value)) entries.push([value, nameOf(key, value)]);
+  entries.push(["", key === "model" && chat.model ? `Default (${nameOf("model", chat.model)})` : "Default"]);
+  return entries.map(([v, name], i) => {
+    const chosen = v === value;
+    const entry = element("button", { type: "button", role: "menuitemradio", ariaChecked: String(chosen) },
+      element("span", { className: "label", textContent: name }),
+      chosen ? icon('<path d="M3 8.5l3.5 3.5L13 4.5"/>', "tick")
+        : element("span", { className: "aside", textContent: String(i + 1) }));
+    entry.dataset.digit = i + 1;
+    entry.addEventListener("click", () => {
+      setOption(key, v);
+      menu.hidePopover();
+      $("prompt-text").focus();
+    });
+    return entry;
   });
+}
+
+function entriesOf(menu) {
+  return [...menu.children].filter((node) => node.matches("button"));
+}
+
+function focusChosen(menu) {
+  (entriesOf(menu).find((b) => b.ariaChecked === "true") ?? entriesOf(menu)[0]).focus();
+}
+
+// The arrows move in a menu and a digit chooses; Escape closes it by itself.
+function menuKeys(menu, event) {
+  const entries = entriesOf(menu);
+  const at = entries.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[event.key];
+  if (to !== undefined) entries.at(to % entries.length).focus();
+  else if (/^[1-9]$/.test(event.key)) entries.find((b) => b.dataset.digit === event.key)?.click();
+  else return;
+  event.preventDefault();
+}
+
+function effortEntry() {
+  const effort = optionsOf(chatOf(selected.name)).effort;
+  const sub = element("div", { id: "effort-menu", className: "choices", role: "menu", ariaLabel: "Effort", popover: "auto" });
+  const row = element("button", { type: "button", id: "effort-entry", role: "menuitem", ariaHasPopup: "menu", ariaExpanded: "false" },
+    element("span", { className: "label", textContent: "Effort" }),
+    element("span", { className: "aside", textContent: effort ? nameOf("effort", effort) : "Default" }),
+    icon('<path d="M6 3.5 10.5 8 6 12.5"/>'));
+  sub.append(...choicesOf("effort", $("model-menu")));
+  const open = (focus) => {
+    sub.togglePopover(true);
+    const at = row.getBoundingClientRect();
+    // At the right of its entry, or at the left where the window ends.
+    const left = at.right + 4 + sub.offsetWidth <= innerWidth ? at.right + 4 : Math.max(4, at.left - sub.offsetWidth - 4);
+    Object.assign(sub.style, { left: `${left}px`, bottom: `${Math.max(4, innerHeight - at.bottom - 6)}px` });
+    if (focus) focusChosen(sub);
+  };
+  sub.addEventListener("toggle", (event) => { row.ariaExpanded = String(event.newState === "open"); });
+  sub.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      sub.hidePopover();
+      row.focus();
+    } else {
+      menuKeys(sub, event);
+    }
+  });
+  row.addEventListener("mouseenter", () => open(false));
+  row.addEventListener("click", () => open(true));
+  row.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight") return;
+    event.preventDefault();
+    open(true);
+  });
+  return [row, sub];
+}
+
+for (const key of ["model", "mode"]) {
+  const menu = $(`${key}-menu`);
+  const button = $(`chat-${key}`);
+  menu.addEventListener("beforetoggle", (event) => {
+    if (event.target !== menu) return;
+    button.classList.toggle("open", event.newState === "open");
+    if (event.newState !== "open" || !selected) return;
+    menu.replaceChildren(...choicesOf(key, menu),
+      ...(key === "model" ? [element("hr"), ...effortEntry()] : []));
+    const at = button.getBoundingClientRect();
+    Object.assign(menu.style, { right: `${innerWidth - at.right}px`, bottom: `${innerHeight - at.top + 6}px` });
+  });
+  menu.addEventListener("toggle", (event) => {
+    if (event.target === menu && event.newState === "open" && !menu.contains(document.activeElement)) focusChosen(menu);
+  });
+  menu.addEventListener("keydown", (event) => menuKeys(menu, event));
+  // The pointer marks as the arrows do, and leaves the effort's menu.
+  menu.addEventListener("mouseover", (event) => {
+    const entry = event.target.closest("button");
+    if (!entry) return;
+    entry.focus();
+    if (entry.parentElement === menu && entry.id !== "effort-entry") $("effort-menu")?.togglePopover(false);
+  });
+}
+
+// Opens the menu that holds an option, for its command without a value.
+function openChoices(key) {
+  $(key === "mode" ? "mode-menu" : "model-menu").togglePopover(true);
+  if (key === "effort") $("effort-entry").click();
 }
 
 function argsOf(chat) {
@@ -906,7 +1060,7 @@ function renderChat() {
 
 // What one run of Claude Code answered, as a message of the chat; the conversation's id where
 // it gave one.
-function reply(answer, chat) {
+function reply(answer, chat, model) {
   const how = answer.exit.signal ? `signal ${answer.exit.signal}` : `status ${answer.exit.code}`;
   const stderr = answer.stderr.trim();
   if (answer.exit.code === 127) {
@@ -922,7 +1076,8 @@ function reply(answer, chat) {
     if (result.session_id) chat.conversation = result.session_id;
     const models = Object.keys(result.modelUsage ?? {});
     // The first model is the one the conversation ran with; others helped, such as for a title.
-    if (models.length) chat.model = models[0];
+    // Without a model asked for, it is the default.
+    if (models.length && !model) chat.model = models[0];
     const meta = [`Session ${answer.session}`];
     if (models.length) meta.push(models.join(", "));
     if (result.duration_ms != null) meta.push(`${(result.duration_ms / 1000).toFixed(1)} s`);
@@ -983,6 +1138,7 @@ $("prompt").addEventListener("submit", async (event) => {
     ...(chat.conversation ? ["--resume", chat.conversation] : []),
     ...argsOf(chat),
   ];
+  const { model } = optionsOf(chat);
   let message;
   try {
     const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/claude`, {
@@ -992,7 +1148,7 @@ $("prompt").addEventListener("submit", async (event) => {
     });
     const answer = await response.json();
     message = response.ok
-      ? reply(answer, chat)
+      ? reply(answer, chat, model)
       : { role: "error", text: answer.error ?? `refused with ${response.status}` };
   } catch (e) {
     message = { role: "error", text: String(e) };
@@ -1187,11 +1343,7 @@ function command(text) {
   const value = rest.join(" ");
   const chat = chatOf(selected.name);
   const options = optionsOf(chat);
-  const set = (key, v) => {
-    options[key] = v === "default" ? "" : v;
-    saveChat(selected.name, chat);
-    showOptions(chat);
-  };
+  const set = (key, v) => setOption(key, v === "default" ? "" : v);
   switch (word) {
     case "clear":
       newChat();
@@ -1200,7 +1352,7 @@ function command(text) {
     case "effort":
     case "mode":
       if (value) set(word, value);
-      else $(pickers[word]).focus();
+      else openChoices(word);
       return true;
     case "plan":
       set("mode", options.mode === "plan" ? "" : "plan");
