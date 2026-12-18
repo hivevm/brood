@@ -1,6 +1,6 @@
 # API-uploads-written-into-workspace: The API writes a file the user hands over into a folder of its own in the Workspace
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-18
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, the uploads endpoint of the API, and the Claude chat of the web UI
