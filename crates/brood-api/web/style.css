@@ -137,6 +137,12 @@ h1 {
   padding: 0.1rem 0.5rem;
 }
 
+/* The connection's badge: a light tint of the color of its state. */
+#connection { color: var(--state); border-color: color-mix(in srgb, var(--tint, var(--state)) 45%, transparent); background: color-mix(in srgb, var(--tint, var(--state)) 14%, transparent); }
+#connection[data-state="good"] { --state: light-dark(#1f7043, #5fbf86); }
+#connection[data-state="waiting"] { --state: light-dark(#7a5200, #f0c862); --tint: #f5b800; }
+#connection[data-state="bad"] { --state: var(--danger); }
+
 .item, #workspaces button, .engine button {
   all: unset;
   box-sizing: border-box;

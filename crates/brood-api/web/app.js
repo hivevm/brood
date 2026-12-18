@@ -194,24 +194,37 @@ $("new").addEventListener("click", () => {
   $("clone-from").focus();
 });
 
+// The badge of the connection to brood serve: its `state` gives the color, `good`, `waiting`, or
+// `bad`, and `why` its tooltip.
+function showConnection(state, text, why = "") {
+  connection.dataset.state = state;
+  // Written only when it changes, since a screen reader says it each time.
+  if (connection.textContent !== text) connection.textContent = text;
+  connection.title = why;
+}
+
 function watch() {
+  let opened = false;
   const socket = new WebSocket(`${wsBase}/api/v1/events`);
-  socket.addEventListener("open", () => { connection.textContent = "live"; });
+  socket.addEventListener("open", () => {
+    opened = true;
+    showConnection("good", "live");
+  });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     if (message.workspaces) {
-      connection.textContent = "live";
-      connection.title = "";
+      showConnection("good", "live");
       workspaces = message.workspaces;
       render();
       openStarted();
     } else if (message.error) {
-      connection.textContent = "engine error";
-      connection.title = message.error;
+      showConnection("bad", "engine error", message.error);
     }
   });
   socket.addEventListener("close", () => {
-    connection.textContent = "reconnecting";
+    // One that broke is tried again; one that did not even open found no server.
+    if (opened) showConnection("waiting", "reconnecting");
+    else showConnection("bad", "offline", "brood serve does not answer. After a restart, open the address it prints: its token is new.");
     setTimeout(watch, 2000);
   });
 }
