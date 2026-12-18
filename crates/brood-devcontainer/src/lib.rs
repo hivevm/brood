@@ -118,7 +118,8 @@ pub struct Definition {
     /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14),
     /// then the keys of `hostRequirements` Brood does not check, then the relabel options of its
     /// mounts (API-relabel-options-read-not-applied §3), then each `--security-opt` of `runArgs`
-    /// (API-security-opt-read-not-applied §3).
+    /// (API-security-opt-read-not-applied §3). `brood-core` adds the mounts of the engine's socket
+    /// it leaves out (SEC-engine-socket-left-out §6).
     pub not_acted_on: Vec<String>,
 }
 

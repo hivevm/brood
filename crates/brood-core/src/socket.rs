@@ -78,7 +78,7 @@ fn leave_out_among(definition: &mut Definition, sockets: &[PathBuf]) -> Result<(
         match reached(mount, sockets) {
             None => kept.push(mount.clone()),
             Some((source, socket)) if source == socket => left_out.push(format!(
-                "the mount {} → {} of the container engine's socket, which no Workspace may reach,",
+                "the mount of the container engine's socket ({} → {})",
                 mount.source.as_deref().unwrap_or_default(),
                 mount.target
             )),

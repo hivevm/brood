@@ -380,8 +380,8 @@ the host's access from it unless you ask
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
-| A mount of the engine's socket | left out, and named as not applied | left out, and named as not applied |
-| A mount of a folder that holds the engine's socket, such as `/run` | refused | refused |
+| A mount of an engine's socket that exists on the host | left out, and named as not applied | left out, and named as not applied |
+| A mount of a folder that holds the engine's socket, such as `/run`, or a `workspaceMount` that reaches it | refused | refused |
 
 - **The host's logins.** With the choice `host`, Brood mounts the host's login folders: the one
   `CLAUDE_CONFIG_DIR` names, else `~/.claude`; and the one `GH_CONFIG_DIR` names, else
@@ -560,9 +560,11 @@ the option and does not apply it. `brood up` names it with the mount's target in
 ([API-relabel-options-read-not-applied](adr/API-relabel-options-read-not-applied.md)).
 
 **The engine's socket.** A definition written for VS Code may mount the socket of Docker or Podman.
-Brood starts the Workspace without that mount and names it in the phase `not-applied`. `docker` and
-`podman` in the Workspace then reach no engine, also where `containerEnv` sets `DOCKER_HOST`. A
-folder that holds the socket, such as `/run` or the whole home, is refused
+Where that socket exists on the host, Brood starts the Workspace without the mount and names it in
+the phase `not-applied`. `docker` and `podman` in the Workspace then reach no engine, also where
+`containerEnv` sets `DOCKER_HOST`. A mount of a folder that holds the socket, such as `/run`, is
+refused, and so is the whole home where the socket lies in it. A `workspaceMount` that reaches the
+socket is refused too
 ([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
 
 ## 7. Forwarded ports
@@ -755,7 +757,7 @@ a refusal or a failure.
 | `is no Workspace name` | the folder's or repository's name breaks the rule of chapter 3 | rename the folder |
 | `--logins host` | a definition reaches a login its Workspace does not get | read the definition, then add the option, or change the definition |
 | `--allow-host-command` | a Git URL's `initializeCommand` | read it, then add the option |
-| `container engine's socket` | a mount of a folder that holds the socket | mount a folder below it; no Workspace may reach the engine |
+| `container engine's socket` | a mount of a folder that holds the socket, or a `workspaceMount` that reaches it | mount a folder without the socket; no Workspace may reach the engine |
 | `the container engine failed` | the engine is not reached, or refused a call | check `DOCKER_HOST`, see [chapter 2](#ready-the-engine) |
 | `no Brood Server binary` | `brood-server/` is not beside `brood` | keep the release folder whole, or set `BROOD_SERVER_DIR` |
 | `protocol version mismatch` | a Workspace runs a Brood Server of another protocol | `brood restart-server`, see [chapter 11](#11-upgrading) |

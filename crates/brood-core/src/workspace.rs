@@ -3220,6 +3220,18 @@ mod tests {
         assert!(plan(&source, &env).is_ok());
     }
 
+    /// A host folder for `--into` that holds a clone of `URL` with `definition`.
+    fn cloned_into(case: &str, definition: &str) -> PathBuf {
+        let clone = folder(case, "hello", definition);
+        std::fs::create_dir_all(clone.join(".git")).unwrap();
+        std::fs::write(
+            clone.join(".git/config"),
+            format!("[remote \"origin\"]\n\turl = {URL}\n"),
+        )
+        .unwrap();
+        clone.parent().unwrap().to_path_buf()
+    }
+
     // Verifies: SEC-engine-socket-left-out Q-1
     #[tokio::test]
     async fn a_folder_that_holds_the_engines_socket_is_refused_for_every_source() {
@@ -3241,6 +3253,13 @@ mod tests {
         }
         let source = folder("socket", "alpha", &definition);
         let error = plan(&source, &env).unwrap_err().to_string();
+        assert!(error.contains("container engine's socket"), "{error}");
+        let root = cloned_into("socket-into", &definition);
+        let backend = FakeBackend::default();
+        let error = plan_url(&backend, URL, Some(&root), "1000:1000", &env)
+            .await
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("container engine's socket"), "{error}");
     }
 
@@ -3264,9 +3283,11 @@ mod tests {
                              "source=cache,target=/cache,type=volume" ] }}"#
         );
         let local = folder("engine-definition", "alpha", &definition);
-        for (source, backend) in [
-            (local.to_str().unwrap(), FakeBackend::default()),
-            (URL, volume_with(&definition)),
+        let root = cloned_into("engine-definition-into", &definition);
+        for (source, into, backend) in [
+            (local.to_str().unwrap(), None, FakeBackend::default()),
+            (URL, None, volume_with(&definition)),
+            (URL, Some(root.as_path()), FakeBackend::default()),
         ] {
             let notes = std::sync::Mutex::new(Vec::new());
             let progress = |p: Phase| {
@@ -3277,7 +3298,7 @@ mod tests {
             start(
                 || Ok(&backend),
                 source,
-                None,
+                into,
                 "1000:1000",
                 &env,
                 Request::default(),
@@ -3292,6 +3313,14 @@ mod tests {
                 !targets.contains(&"/var/run/docker.sock"),
                 "{source}: {targets:?}"
             );
+            // The Definition's variables stay as written, also the one that names the engine.
+            assert!(
+                created
+                    .env
+                    .contains(&"DOCKER_HOST=unix:///var/run/docker.sock".to_string()),
+                "{source}: {:?}",
+                created.env
+            );
             // The engine reports no SELinux here, so nothing else asks for the option.
             assert!(created.security_opt.is_empty(), "{source}");
             let notes = notes.into_inner().unwrap();
@@ -3305,20 +3334,49 @@ mod tests {
         }
     }
 
+    // Verifies: API-security-opt-read-not-applied SEC-selinux-off-for-host-paths
+    #[tokio::test]
+    async fn a_security_opt_is_named_and_not_applied_where_the_engine_reports_selinux() {
+        let definition =
+            r#"{ "image": "debian", "runArgs": [ "--security-opt", "seccomp=unconfined" ] }"#;
+        let source = folder("security-opt-selinux", "alpha", definition);
+        let backend = FakeBackend {
+            selinux: true,
+            ..FakeBackend::default()
+        };
+        let notes = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            if let Phase::NotApplied(text) = p {
+                notes.lock().unwrap().push(text);
+            }
+        };
+        start(
+            || Ok(&backend),
+            source.to_str().unwrap(),
+            None,
+            "1000:1000",
+            &no_env,
+            Request::default(),
+            &progress,
+        )
+        .await
+        .unwrap();
+        let notes = notes.into_inner().unwrap();
+        assert!(
+            notes
+                .iter()
+                .any(|n| n.contains("--security-opt seccomp=unconfined")),
+            "{notes:?}"
+        );
+        // Only what Brood itself sets for the bind of the folder reaches the engine.
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(created.security_opt, ["label=disable"]);
+    }
+
     // Verifies: SEC-engine-socket-left-out
     #[tokio::test]
     async fn a_clone_into_a_host_folder_has_the_logins_withheld_until_started_as_a_folder() {
-        let root = folder("into-logins", "unused", IMAGE)
-            .parent()
-            .unwrap()
-            .join("into");
-        std::fs::create_dir_all(root.join("hello/.git")).unwrap();
-        std::fs::write(root.join("hello/.devcontainer.json"), IMAGE).unwrap();
-        std::fs::write(
-            root.join("hello/.git/config"),
-            format!("[remote \"origin\"]\n\turl = {URL}\n"),
-        )
-        .unwrap();
+        let root = cloned_into("into-logins", IMAGE);
         let backend = FakeBackend::default();
         let planned = plan_url(&backend, URL, Some(&root), "1000:1000", &no_env)
             .await
