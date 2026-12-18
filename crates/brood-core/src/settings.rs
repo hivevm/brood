@@ -202,7 +202,7 @@ impl Kept {
     }
 
     /// The choice of logins for a local folder that names none
-    /// (SEC-logins-chosen-by-profile §8).
+    /// (SEC-engine-socket-left-out §8).
     pub fn logins(&self) -> Logins {
         let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
         Logins::parse(&text).unwrap_or_default()

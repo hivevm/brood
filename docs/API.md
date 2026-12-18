@@ -468,7 +468,7 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace
-([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)). Where it is left out or
+([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)). Where it is left out or
 `null`, a local folder gets what the setting `logins.default` says, and a Git URL gets none.
 `"shareLogins": true` is the same as `"logins": "host"`.
 `display` is optional and false where left out: with it, a new container shows its windows on the
@@ -489,7 +489,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | The folder of the login profile lies where the Definition mounts the host's own; one for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
-| `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; or IDs the remote user keeps. |
+| `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; a `--security-opt` of `runArgs`; a mount of the engine's socket; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"selinux-off","detail":"<sentence>"}` | The new container binds a host path under an engine that confines by SELinux, and runs with `label=disable`, without SELinux separation from the host ([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)). |
 | `{"phase":"starting","detail":null}` | Starting the container. |

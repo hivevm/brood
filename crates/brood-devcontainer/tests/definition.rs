@@ -400,6 +400,56 @@ fn run_args_of_the_list_are_read_in_both_forms_with_variables() {
 }
 
 #[test]
+fn each_security_opt_is_read_in_both_forms_and_named_as_not_acted_on() {
+    //! Verifies: API-security-opt-read-not-applied G-11
+    let with = |case: &str, args: &str| {
+        let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
+        let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
+        read(&folder, &env)
+    };
+    let definition = with(
+        "so-forms",
+        r#"["--security-opt", "label=disable", "--hostname=box",
+            "--security-opt=seccomp=unconfined", "--security-opt", "no-new-privileges"]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        definition.not_acted_on,
+        [
+            "the run argument --security-opt label=disable",
+            "the run argument --security-opt seccomp=unconfined",
+            "the run argument --security-opt no-new-privileges",
+        ]
+    );
+    // The arguments around them are read as without them.
+    assert_eq!(
+        definition.run_args,
+        with("so-without", r#"["--hostname=box"]"#)
+            .unwrap()
+            .run_args
+    );
+    for (case, args) in [
+        ("so-last", r#"["--security-opt"]"#),
+        ("so-empty", r#"["--security-opt="]"#),
+        ("so-blank", r#"["--security-opt", ""]"#),
+    ] {
+        let message = with(case, args).unwrap_err().to_string();
+        assert!(
+            message.contains("--security-opt names no value"),
+            "{case}: {message}"
+        );
+    }
+    // Another flag beside it stays refused.
+    let message = with(
+        "so-other",
+        r#"["--security-opt=label=disable", "--cap-add=SYS_PTRACE"]"#,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(message.contains("'--cap-add=SYS_PTRACE'"), "{message}");
+}
+
+#[test]
 fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
     //! Verifies: API-run-args-and-host-requirements G-11
     let refused = |case: &str, args: &str| {
