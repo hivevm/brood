@@ -687,10 +687,12 @@ prompt cannot ask; another mode allows more. A `/` lists commands: `/model`, `/e
 `/plan`, `/clear`, and `/remote-control` act in the page, and any other, such as a skill in the
 Workspace's `.claude`, goes to Claude Code. A file pasted, dropped, or added with *+*, such as a
 screenshot, goes into `.brood/uploads/` of the Workspace's folder, which git ignores, and the prompt
-names it. *Remote*, at the left under the prompt, starts Claude Code with Remote Control in the
-background, going on with the chat's conversation, to drive it from claude.ai or the Claude app;
-another click ends it. It runs as a Session, which the list of Sessions opens where Claude Code asks
-for something first, such as a login or whether to trust the folder. The column on the right, which
+names it; the files stay there until you delete them. *Remote*, at the left under the prompt, starts
+Claude Code with Remote Control in the background, to drive it from claude.ai or the Claude app;
+another click ends it. It goes on from a copy of the chat's conversation, so neither side sees what
+the other says afterwards. A green *Remote* says that this Claude Code runs, not that claude.ai
+reached it. It runs as a Session, which the list of Sessions opens where Claude Code asks for
+something first, such as a login or whether to trust the folder. The column on the right, which
 the button at the top right shows and hides, holds its state, its source, its use and peaks, its
 storage on the disk, its forwarded ports, and its Sessions, each with buttons to open, watch, or end
 it. The UI ends a login shell with SIGHUP and any other Session with SIGTERM, and offers SIGKILL for

@@ -838,6 +838,25 @@ fn error(status: StatusCode, message: impl std::fmt::Display) -> Response {
         .into_response()
 }
 
+/// The body of a request, read whole. One that is refused, such as one past the limit of its route,
+/// is answered as every other failure is, in JSON.
+struct Body(axum::body::Bytes);
+
+impl<S: Send + Sync> axum::extract::FromRequest<S> for Body {
+    type Rejection = Response;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Response> {
+        match axum::body::Bytes::from_request(request, state).await {
+            Ok(body) => Ok(Body(body)),
+            Err(refused) if refused.status() == StatusCode::PAYLOAD_TOO_LARGE => Err(error(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the body is larger than this endpoint takes",
+            )),
+            Err(refused) => Err(error(refused.status(), refused.body_text())),
+        }
+    }
+}
+
 async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>, String> {
     let list = workspace::list(&shared.backend)
         .await
@@ -1425,7 +1444,7 @@ impl Drop for Unanswered {
 async fn run_one<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
-    body: axum::body::Bytes,
+    Body(body): Body,
 ) -> Response {
     let request: RunRequest = match serde_json::from_slice(&body) {
         Ok(request) => request,
@@ -1749,7 +1768,7 @@ struct ClaudeRequest {
 async fn claude<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
-    body: axum::body::Bytes,
+    Body(body): Body,
 ) -> Response {
     let request: ClaudeRequest = match serde_json::from_slice(&body) {
         Ok(request) => request,
@@ -1947,16 +1966,13 @@ async fn upload<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
     Query(query): Query<UploadQuery>,
-    body: axum::body::Bytes,
+    Body(body): Body,
 ) -> Response {
     let (mut connection, folder) = match connection(&shared, &name).await {
         Ok(opened) => opened,
         Err(refused) => return refused.into_response(),
     };
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
+    let since = upload_time();
     let folder = format!("{}/{UPLOADS}", folder.trim_end_matches('/'));
     let path = format!(
         "{folder}/{since}-{}",
@@ -1977,6 +1993,19 @@ async fn upload<B: Backend>(
             .into_response(),
         Err(e) => client_error(e),
     }
+}
+
+/// The milliseconds since the Unix epoch, each answered once, so that two uploads at the same time
+/// with the same name are two files.
+fn upload_time() -> u64 {
+    static LAST: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let mut last = LAST.lock().unwrap();
+    *last = now.max(*last + 1);
+    *last
 }
 
 /// The name an upload is kept by: the last part of the name the client gave, of letters, digits,
@@ -2022,10 +2051,15 @@ struct Opening {
     /// With `claude`: Claude Code with Remote Control.
     #[serde(rename = "remoteControl")]
     remote_control: Option<bool>,
-    /// With `claude`: the conversation Claude Code goes on with.
+    /// With `claude`: the conversation Claude Code goes on with; with Remote Control, in a copy.
     resume: Option<String>,
     /// With `claude`: the model Claude Code runs with.
     model: Option<String>,
+    /// With `claude`: the effort Claude Code runs with.
+    effort: Option<String>,
+    /// With `claude`: the permission mode Claude Code starts in.
+    #[serde(rename = "permissionMode")]
+    permission_mode: Option<String>,
 }
 
 /// The arguments of Claude Code in a terminal that `opening` asks for, or why they are refused:
@@ -2035,7 +2069,17 @@ fn terminal_claude_args(opening: &Opening) -> Result<Vec<String>, String> {
     if opening.remote_control == Some(true) {
         args.push("--remote-control".to_string());
     }
-    for (flag, value) in [("--resume", &opening.resume), ("--model", &opening.model)] {
+    // Two that write one conversation lose messages of each other: who drives Claude Code remotely
+    // goes on in a copy.
+    if opening.remote_control == Some(true) && opening.resume.is_some() {
+        args.push("--fork-session".to_string());
+    }
+    for (flag, value) in [
+        ("--resume", &opening.resume),
+        ("--model", &opening.model),
+        ("--effort", &opening.effort),
+        ("--permission-mode", &opening.permission_mode),
+    ] {
         let Some(value) = value else { continue };
         if value.is_empty() || value.starts_with('-') {
             return Err(format!("{flag} takes no value '{value}'"));
@@ -2268,7 +2312,7 @@ struct Kill {
 async fn kill<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path((name, id)): Path<(String, u64)>,
-    body: axum::body::Bytes,
+    Body(body): Body,
 ) -> Response {
     let request: Kill = if body.is_empty() {
         Kill::default()
@@ -2617,6 +2661,13 @@ async fn run_terminal<B: Backend>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn no_two_uploads_get_one_time() {
+        //! Verifies: API-uploads-written-into-workspace
+        let times: Vec<u64> = (0..1000).map(|_| super::upload_time()).collect();
+        assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
     #[test]
     fn under_the_hosts_own_network_no_found_port_is_forwarded() {
         //! Verifies: API-daemon-holds-ports-both-ways G-18

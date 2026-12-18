@@ -562,6 +562,7 @@ function select(workspace) {
     $("run-display").hidden = true;
     runnables = [];
     listed = [];
+    listedOf = null;
     $("content").textContent = "";
     $("entries").replaceChildren();
     $("crumbs").replaceChildren();
@@ -947,8 +948,12 @@ function focusChosen(menu) {
   (entriesOf(menu).find((b) => b.ariaChecked === "true") ?? entriesOf(menu)[0]).focus();
 }
 
-// The arrows move in a menu and a digit chooses; Escape closes it by itself.
+// The arrows move in a menu and a digit chooses; Escape closes it by itself, and Tab leaves it.
 function menuKeys(menu, event) {
+  if (event.key === "Tab") {
+    (menu.parentElement.closest("[popover]") ?? menu).hidePopover();
+    return;
+  }
   const entries = entriesOf(menu);
   const at = entries.indexOf(document.activeElement);
   const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[event.key];
@@ -1125,11 +1130,16 @@ $("prompt").addEventListener("submit", async (event) => {
   const workspace = selected;
   if (!workspace) return;
   let text = $("prompt-text").value.trim();
-  // A command of the page runs at once, also while Claude Code works.
-  if (text.startsWith("/") && command(text)) {
-    $("prompt-text").value = "";
-    fitPrompt();
-    return;
+  // A command of the page runs at once; all but /clear also while Claude Code works.
+  if (text.startsWith("/")) {
+    const left = command(text);
+    if (left === null) return;
+    if (!left) {
+      $("prompt-text").value = "";
+      fitPrompt();
+      return;
+    }
+    text = left;
   }
   if (pending.has(workspace.name) || uploading(workspace.name)) return;
   const files = (attached[workspace.name] ?? []).filter((f) => f.state === "done");
@@ -1137,7 +1147,8 @@ $("prompt").addEventListener("submit", async (event) => {
   const chat = chatOf(workspace.name);
   chat.messages.push({ role: "user", text, files: files.map((f) => f.name) });
   saveChat(workspace.name, chat);
-  delete attached[workspace.name];
+  // One that failed stays, with its error, until the user leaves it out.
+  attached[workspace.name] = (attached[workspace.name] ?? []).filter((f) => f.state === "failed");
   $("prompt-text").value = "";
   fitPrompt();
   pending.add(workspace.name);
@@ -1195,27 +1206,35 @@ function remoteOf(sessions) {
 
 function showRemote() {
   const running = remoteOf(listed);
-  const busy = Boolean(selected) && switching.has(selected.name);
   $("remote").ariaPressed = String(Boolean(running));
-  $("remote").disabled = busy;
+  // Until the list of Sessions came, nothing says what a click would do.
+  $("remote").disabled = !selected || listedOf !== selected.name || switching.has(selected.name);
   $("remote").title = running ? `Remote Control runs in Session ${running.id}; a click ends it` : "Start Remote Control in the background";
 }
 
-// Starts it, going on with the chat's conversation where there is one. It answers once Claude Code
-// ran for 3 seconds, and throws where it ended before that.
+// Starts it with the chat's options, going on from the chat's conversation where there is one, in a
+// copy, since the chat may go on too. It answers once Claude Code ran for 3 seconds, and throws
+// where it ended before that.
 function startRemote(workspace) {
   const chat = chatOf(workspace.name);
   const query = new URLSearchParams({ rows: 40, cols: 120, claude: true, remoteControl: true });
   if (chat.conversation) query.set("resume", chat.conversation);
-  if (optionsOf(chat).model) query.set("model", optionsOf(chat).model);
+  const { model, effort, mode } = optionsOf(chat);
+  if (model) query.set("model", model);
+  if (effort) query.set("effort", effort);
+  if (mode) query.set("permissionMode", mode);
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(`${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal?${query}`);
     socket.binaryType = "arraybuffer";
-    let timer = null;
+    let timer = setTimeout(() => {
+      reject(new Error("The Workspace did not answer within 30 seconds."));
+      socket.close();
+    }, 30000);
     socket.addEventListener("message", (event) => {
       if (typeof event.data !== "string") return;
       const message = JSON.parse(event.data);
       if (message.session !== undefined) {
+        clearTimeout(timer);
         timer = setTimeout(() => {
           resolve();
           socket.close();
@@ -1239,16 +1258,25 @@ function startRemote(workspace) {
   });
 }
 
+// Does what the button says: it ends the Session shown, or starts one where none is shown. Where the
+// Sessions changed since, it only shows what is so now.
 async function toggleRemote() {
   const workspace = selected;
-  if (!workspace || locked || switching.has(workspace.name)) return;
+  if (!workspace || locked || $("remote").disabled) return;
+  const shown = remoteOf(listed);
   switching.add(workspace.name);
   showRemote();
   try {
     // Asked anew, since the list shown may be some seconds old.
     const running = remoteOf(await fetchSessions(workspace));
-    if (running) await endWith(workspace, running, "TERM");
-    else await startRemote(workspace);
+    if (!shown && !running) {
+      await startRemote(workspace);
+    } else if (shown && running?.id === shown.id && running.started === shown.started) {
+      // One opened in a terminal, here or elsewhere, is ended only after asking.
+      if (!running.attached || confirm(`A terminal shows Session ${running.id}, which runs Remote Control. End it?`)) {
+        await endWith(workspace, running, "TERM");
+      }
+    }
   } catch (e) {
     alert(`Remote Control of ${workspace.name}: ${e.message ?? e}`);
   }
@@ -1300,6 +1328,7 @@ async function attach(files) {
         { method: "POST", body: file },
       );
       const answer = await response.json().catch(() => ({}));
+      if (response.status === 413) throw new Error("larger than 20 MiB");
       if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
       item.path = answer.path;
       item.state = "done";
@@ -1316,7 +1345,8 @@ $("attach-input").addEventListener("change", () => {
   attach($("attach-input").files);
   $("attach-input").value = "";
 });
-// A pasted file, such as a screenshot, is attached; pasted text stays text.
+// A pasted file, such as a screenshot, is attached. A paste of text goes into the prompt, also where
+// it brings a file, as one from a spreadsheet brings its picture.
 $("prompt-text").addEventListener("paste", (event) => {
   const files = event.clipboardData?.files;
   if (!files?.length) return;
@@ -1337,8 +1367,8 @@ $("tab-claude").addEventListener("drop", (event) => {
 
 const choices = {
   model: ["default", "opus", "sonnet", "haiku", "fable"],
-  effort: ["default", "low", "medium", "high", "xhigh", "max"],
-  mode: ["default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions"],
+  effort: ["default", ...offered.effort.map(([v]) => v)],
+  mode: ["default", ...offered.mode.map(([v]) => v)],
 };
 
 const pageCommands = [
@@ -1346,43 +1376,56 @@ const pageCommands = [
   { name: "model", what: `the model: ${choices.model.join(", ")}, or a full name` },
   { name: "effort", what: `the effort: ${choices.effort.join(", ")}` },
   { name: "mode", what: `what Claude Code may do unasked: ${choices.mode.join(", ")}` },
-  { name: "plan", what: "plan first, change nothing; again to leave it" },
+  { name: "plan", what: "plan first, change nothing, with a task to send it; alone again to leave it" },
   { name: "remote-control", what: "start Remote Control in the background, or end it" },
 ];
 
-// Runs `text` where it names a command of the page, and says whether it did.
+// Runs `text` where it names a command of the page. It answers what is left to send to Claude Code:
+// all of `text` where it names none, "" where nothing is, and null where the command was refused, so
+// that the prompt keeps it.
 function command(text) {
-  const [word, ...rest] = text.slice(1).split(/\s+/);
-  const value = rest.join(" ");
+  // The rest as it stands, since a task may have lines and indents.
+  const [, word, value] = /^\/(\S*)\s*([\s\S]*)$/.exec(text);
   const chat = chatOf(selected.name);
   const options = optionsOf(chat);
   const set = (key, v) => setOption(key, v === "default" ? "" : v);
+  const refuse = (why) => {
+    alert(`/${word}: ${why}`);
+    return null;
+  };
+  if (value && ["clear", "remote-control"].includes(word)) return refuse("it takes no text, and nothing was sent.");
   switch (word) {
     case "clear":
+      if (pending.has(selected.name)) return refuse("Claude Code is working; clear the chat once it answered.");
       newChat();
-      return true;
+      return "";
     case "model":
     case "effort":
     case "mode":
+      // Claude Code knows more models than the page does, but no other effort or mode.
+      if (value && word !== "model" && !choices[word].includes(value)) return refuse(`it takes ${choices[word].join(", ")}.`);
       if (value) set(word, value);
       else openChoices(word);
-      return true;
+      return "";
     case "plan":
-      set("mode", options.mode === "plan" ? "" : "plan");
-      return true;
+      set("mode", options.mode === "plan" && !value ? "" : "plan");
+      return value;
     case "remote-control":
+      if ($("remote").disabled) return refuse("the Sessions are not listed yet, or it is being switched; try again.");
       toggleRemote();
-      return true;
+      return "";
     default:
-      return false;
+      return text;
   }
 }
 
 // The skills and commands in the Workspace's `.claude`, by Workspace name, read once a page.
+// One that could not be read is read again.
 const workspaceCommands = {};
 
 async function folderEntries(workspace, path) {
   const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/files${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+  if (!response.ok && response.status !== 404) throw new Error(`refused with ${response.status}`);
   return response.ok ? response.json() : { path, entries: [] };
 }
 
@@ -1399,7 +1442,10 @@ function loadWorkspaceCommands(workspace) {
       ...commands.entries.filter((e) => e.name.endsWith(".md"))
         .map((e) => ({ name: e.name.slice(0, -3), what: "command of the Workspace" })),
     ];
-  })().catch(() => []);
+  })().catch(() => {
+    delete workspaceCommands[workspace.name];
+    return [];
+  });
   return workspaceCommands[workspace.name];
 }
 
@@ -1410,6 +1456,7 @@ let slashMarked = 0;
 function closeSlash() {
   slashShown = [];
   $("slash").hidden = true;
+  $("prompt-text").removeAttribute("aria-activedescendant");
 }
 
 async function showSlash() {
@@ -1418,19 +1465,28 @@ async function showSlash() {
   const match = /^\/(\S*)(\s+(\S*))?$/.exec(text);
   if (!workspace || !match) return closeSlash();
   const [, word, space, value = ""] = match;
-  let entries;
   if (space !== undefined) {
     // After the command, the values it takes.
-    entries = (choices[word] ?? []).filter((c) => c.startsWith(value)).map((c) => ({ name: `${word} ${c}`, what: "" }));
-  } else {
-    const all = [...pageCommands, ...await loadWorkspaceCommands(workspace)];
-    if ($("prompt-text").value !== text || !still(workspace)) return;
-    entries = all.filter((c) => c.name.startsWith(word));
+    listSlash((choices[word] ?? []).filter((c) => c.startsWith(value)).map((c) => ({ name: `${word} ${c}`, what: "" })));
+    return;
   }
+  // The page's own at once, and the Workspace's once they are read.
+  const named = (commands) => commands.filter((c) => c.name.startsWith(word));
+  listSlash(named(pageCommands));
+  const more = named(await loadWorkspaceCommands(workspace));
+  if (!more.length || $("prompt-text").value !== text || !still(workspace)) return;
+  // Closed meanwhile, it stays closed.
+  if (document.activeElement !== $("prompt-text") || (!slashShown.length && named(pageCommands).length)) return;
+  const marked = slashMarked;
+  listSlash([...named(pageCommands), ...more]);
+  markSlash(marked);
+}
+
+function listSlash(entries) {
   slashShown = entries;
   slashMarked = 0;
   $("slash").replaceChildren(...entries.map((c, i) => {
-    const item = element("li", { role: "option", ariaSelected: String(i === 0) },
+    const item = element("li", { id: `slash-${i}`, role: "option", ariaSelected: String(i === 0) },
       element("span", { className: "name", textContent: `/${c.name}` }),
       element("span", { className: "what", textContent: c.what }));
     item.addEventListener("mousedown", (event) => {
@@ -1440,6 +1496,8 @@ async function showSlash() {
     return item;
   }));
   $("slash").hidden = entries.length === 0;
+  if (entries.length) $("prompt-text").setAttribute("aria-activedescendant", "slash-0");
+  else $("prompt-text").removeAttribute("aria-activedescendant");
 }
 
 function complete(entry) {
@@ -1455,6 +1513,7 @@ function markSlash(by) {
     item.ariaSelected = String(i === slashMarked);
     if (i === slashMarked) item.scrollIntoView({ block: "nearest" });
   });
+  $("prompt-text").setAttribute("aria-activedescendant", `slash-${slashMarked}`);
 }
 
 $("prompt-text").addEventListener("input", showSlash);
@@ -1538,6 +1597,7 @@ async function loadSessions() {
   }
   if (!still(workspace) || locked) return;
   listed = answered;
+  listedOf = workspace.name;
   renderRuns();
   showRemote();
   $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
@@ -2207,6 +2267,8 @@ let runnables = [];
 let runInputs = [];
 // The Sessions of the Workspace selected, as last listed.
 let listed = [];
+// The Workspace they are of, once its list came.
+let listedOf = null;
 // What the list shows, to build it again only when it changes.
 let runsShown = "";
 // By Workspace and key: the request under way, which aborts what runs before the main command; the

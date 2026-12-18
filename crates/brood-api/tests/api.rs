@@ -1393,7 +1393,7 @@ async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model(
     let mut socket = served
         .socket(
             "/api/v1/workspaces/alpha/terminal?claude=true&remoteControl=true\
-             &resume=0b6c-41&model=sonnet",
+             &resume=0b6c-41&model=sonnet&effort=high&permissionMode=plan",
         )
         .await
         .unwrap();
@@ -1403,13 +1403,18 @@ async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model(
         .unwrap();
     let seen = read_until(&mut socket, "got[typed]").await;
     assert!(
-        seen.contains("stub[--remote-control --resume 0b6c-41 --model sonnet]"),
+        seen.contains(
+            "stub[--remote-control --fork-session --resume 0b6c-41 --model sonnet --effort high \
+             --permission-mode plan]"
+        ),
         "{seen:?}"
     );
     // A value that would read as a flag is refused before the upgrade.
     for path in [
         "/api/v1/workspaces/alpha/terminal?claude=true&resume=--dangerously-skip-permissions",
         "/api/v1/workspaces/alpha/terminal?claude=true&model=",
+        "/api/v1/workspaces/alpha/terminal?claude=true&effort=-x",
+        "/api/v1/workspaces/alpha/terminal?claude=true&permissionMode=",
     ] {
         match served.socket(path).await {
             Err(WsError::Http(response)) => assert_eq!(response.status(), 400, "{path}"),
@@ -1504,6 +1509,7 @@ async fn the_files_of_a_workspace_list_and_open_read_only() {
     }
 }
 
+// Verifies: API-uploads-written-into-workspace
 #[tokio::test(flavor = "multi_thread")]
 async fn an_upload_lands_under_the_uploads_folder_by_a_name_of_its_own() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -1534,14 +1540,34 @@ async fn an_upload_lands_under_the_uploads_folder_by_a_name_of_its_own() {
     );
 
     let large = "x".repeat(brood_api::MAX_UPLOAD + 1);
-    let (status, _) = served
+    let (status, body) = served
         .post("/api/v1/workspaces/alpha/uploads?name=big", &large)
         .await;
     assert_eq!(status, 413);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(answer["error"].is_string(), "{answer}");
     let (status, _) = served
         .post("/api/v1/workspaces/beta/uploads?name=x", "x")
         .await;
     assert_eq!(status, 409);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_past_the_limit_is_refused_in_json() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let large = "x".repeat(3 * 1024 * 1024);
+    for (method, path) in [
+        ("POST", "/api/v1/workspaces/alpha/claude"),
+        ("POST", "/api/v1/workspaces/alpha/run"),
+        ("POST", "/api/v1/workspaces/alpha/sessions/1/kill"),
+        ("POST", "/api/v1/logins"),
+        ("PATCH", "/api/v1/settings"),
+    ] {
+        let (status, body) = served.send_json(method, path, &large).await;
+        assert_eq!(status, 413, "{path}");
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(answer["error"].is_string(), "{path}: {answer}");
+    }
 }
 
 type Socket =
@@ -3544,6 +3570,20 @@ fn the_web_uis_scripts_declare_no_top_level_name_twice() {
     ] {
         let mut seen = std::collections::HashSet::new();
         for line in text.lines() {
+            // `import { a, b as c } from "…"` declares `a` and `c`.
+            if let Some(names) = line
+                .strip_prefix("import {")
+                .and_then(|rest| rest.split_once('}'))
+            {
+                for name in names.0.split(',') {
+                    let name = name.rsplit(" as ").next().unwrap().trim();
+                    assert!(
+                        seen.insert(name.to_string()),
+                        "{script} declares {name} twice"
+                    );
+                }
+                continue;
+            }
             let line = line.strip_prefix("export ").unwrap_or(line);
             let line = line.strip_prefix("async ").unwrap_or(line);
             let Some(rest) = ["const ", "let ", "class ", "function "]

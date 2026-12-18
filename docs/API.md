@@ -48,6 +48,9 @@ included:
 { "error": "no Workspace is named 'gamma'; `brood ls` lists them" }
 ```
 
+A request body of more than 2 MiB is refused with `413`, except where an endpoint names another
+limit.
+
 One exception: a plain `GET` on a stream's path, without a WebSocket upgrade, gets the HTTP
 library's own plain-text refusal.
 
@@ -158,12 +161,13 @@ writes no file but an upload.
 
 ### `POST /api/v1/workspaces/{name}/uploads?name=<name>`
 
-Writes the body, up to 20 MiB, as a new file under `.brood/uploads/` of the Workspace's folder,
-such as a screenshot for Claude Code to read. The file is named by the milliseconds since the Unix
-epoch, a `-`, and the last part of `name`. Of that, letters, digits, `.`, `-`, and `_` stay, every
-other character becomes `_`, leading dots go, and at most 100 characters are kept; `upload` stands
-where nothing is left. Beside the files lies a `.gitignore` of `*`, written again on each upload,
-which keeps the folder out of git. The file and its folders belong to the Workspace's user.
+Writes the body, up to 20 MiB, as a new file under `.brood/uploads/` of the Workspace's folder, such
+as a screenshot for Claude Code to read. The file is named by the milliseconds since the Unix epoch,
+raised where another upload has them, a `-`, and the last part of `name`. Of that, letters, digits,
+`.`, `-`, and `_` stay, every other character becomes `_`, leading dots go, and at most 100
+characters are kept; `upload` stands where nothing is left. Beside the files lies a `.gitignore` of
+`*`, written again on each upload, which keeps the folder out of git. The file and its folders
+belong to the Workspace's user. Brood removes no upload.
 
 ```json
 { "path": "/workspaces/hello/.brood/uploads/1797580800000-screenshot.png", "size": 48213 }
@@ -532,24 +536,26 @@ container is left half made. Several starts may run at once, each on a socket of
 Claude Code, and each install, end within 15 minutes; past that, the next way is tried, and without
 one it is `unavailable`.
 
-### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&model=<model>&session=<id>&watch=<bool>`
+### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&model=<model>&effort=<effort>&permissionMode=<mode>&session=<id>&watch=<bool>`
 
 An interactive terminal: the login shell of the Workspace's user in the Workspace's folder, on a
 pseudo-terminal of the size given (24 by 80 where none is given). With `claude=true`, the login
 shell runs Claude Code in place of an interactive shell: with `--remote-control` where
-`remoteControl=true`, with `--resume <id>` where `resume` names a conversation, such as the
-`session_id` of a headless answer, and with `--model <model>` where `model` names one. A `resume` or
-`model` that is empty or starts with `-` is refused with `400`. With `session=<id>`, the socket
-attaches to that terminal Session instead, takes it over from the client that writes to it, and
-receives what it kept first. With `watch=true` as well, it watches the Session: it receives the same
-output, its input and resizes are ignored, and it takes nothing over. A watcher that reads slower
-than the Session writes is closed. The Workspace must be running.
+`remoteControl=true`, and with `--resume <id>` where `resume` names a conversation, such as the
+`session_id` of a headless answer. With both, `--fork-session` is added: Claude Code goes on in a
+copy, since two that write one conversation lose messages. `model`, `effort`, and `permissionMode`
+become `--model`, `--effort`, and `--permission-mode`. One of these four values that is empty or
+starts with `-` is refused with `400`; without `claude=true`, or with `session`, they are ignored.
+With `session=<id>`, the socket attaches to that terminal Session instead, takes it over from the
+client that writes to it, and receives what it kept first. With `watch=true` as well, it watches the
+Session: it receives the same output, its input and resizes are ignored, and it takes nothing over.
+A watcher that reads slower than the Session writes is closed. The Workspace must be running.
 
 Before the upgrade, the server refuses:
 
 | Status | Why |
 |--------|-----|
-| `400` | `resume` or `model` is empty or starts with `-`. |
+| `400` | With `claude=true`, `resume`, `model`, `effort`, or `permissionMode` is empty or starts with `-`. |
 | `404` | No Workspace has the name. |
 | `409` | The Workspace is not running. |
 | `502` | The container engine could not be reached. |
