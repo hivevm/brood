@@ -1362,6 +1362,16 @@ pub fn active(state: &str) -> bool {
     matches!(state, "running" | "paused" | "restarting")
 }
 
+/// Stops the container of `workspace` with all it runs, and keeps the container, so that
+/// `brood up` starts it again. One that does not run stays as it is. Returns whether it stopped one.
+pub async fn stop<B: Backend>(backend: &B, workspace: &Workspace) -> Result<bool, CoreError> {
+    if !active(&workspace.state) {
+        return Ok(false);
+    }
+    backend.stop(&workspace.container).await?;
+    Ok(true)
+}
+
 /// The container a command acts on, the one resolution of every command that acts in one.
 ///
 /// - Given an argument, the container of the Workspace of that name. Where no Workspace carries
@@ -2629,6 +2639,23 @@ mod tests {
             .to_string();
         assert!(error.contains("'gamma'"), "{error}");
         assert_eq!(backend.calls.lock().unwrap().len(), calls);
+    }
+
+    // Verifies: API-workspace-stop-keeps-container G-33
+    #[tokio::test]
+    async fn stop_stops_a_running_workspace_alone_and_keeps_its_container() {
+        let backend =
+            FakeBackend::with(&[("1", "alpha", "/src/alpha"), ("2", "beta", "/src/beta")]);
+        let alpha = find(&backend, "alpha").await.unwrap();
+        assert!(stop(&backend, &alpha).await.unwrap());
+        assert_eq!(*backend.calls.lock().unwrap(), ["stop 1"]);
+        assert_eq!(list(&backend).await.unwrap().len(), 2);
+
+        // One that stopped already is left alone.
+        backend.containers.lock().unwrap()[0].state = "exited".into();
+        let alpha = find(&backend, "alpha").await.unwrap();
+        assert!(!stop(&backend, &alpha).await.unwrap());
+        assert_eq!(*backend.calls.lock().unwrap(), ["stop 1"]);
     }
 
     #[tokio::test]

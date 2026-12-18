@@ -40,6 +40,8 @@ struct Fake {
     opened: Arc<Mutex<Vec<String>>>,
     /// How many Exec Tunnels fail to open before one opens.
     tunnel_failures: Arc<std::sync::atomic::AtomicU32>,
+    /// The Brood Server hangs: the relay reaches it, and it never answers.
+    hangs: Arc<std::sync::atomic::AtomicBool>,
     /// The one Brood Server every tunnel reaches, with its Sessions, made by the first tunnel.
     server: Arc<std::sync::OnceLock<Arc<brood_server::BroodService>>>,
     /// The containers of the engine beside the Workspaces, which Brood did not start.
@@ -291,6 +293,10 @@ impl Backend for Fake {
     }
     async fn stop(&self, container: &str) -> Result<(), CoreError> {
         self.change("stop", container);
+        let mut containers = self.containers.lock().unwrap();
+        for stopped in containers.iter_mut().filter(|c| c.id == container) {
+            stopped.state = "exited".into();
+        }
         Ok(())
     }
     async fn remove_stopped(&self, container: &str) -> Result<(), CoreError> {
@@ -339,6 +345,13 @@ impl Backend for Fake {
         tokio::io::AsyncWriteExt::write_all(&mut server_end, &[1])
             .await
             .map_err(CoreError::Io)?;
+        if self.hangs.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::spawn(async move {
+                let _open = server_end;
+                std::future::pending::<()>().await
+            });
+            return Ok(Box::pin(client_end));
+        }
         let service = self.server.get_or_init(|| {
             Arc::new(brood_server::BroodService::new(
                 brood_proto_version(),
@@ -451,6 +464,8 @@ impl Served {
         settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
         settings.claude = claude.to_string();
         settings.telemetry = telemetry;
+        // A Brood Server that never answers is named within a second, not ten.
+        settings.list_wait = Duration::from_secs(1);
         // No test opens a browser: the URLs are kept.
         settings.opener = {
             let opened = fake.opened.clone();
@@ -1744,6 +1759,89 @@ async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_ar
             .contains(&id.to_string()),
         "{message}"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_container() {
+    //! Verifies: API-workspace-stop-keeps-container G-33
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    let state = |name: &str| {
+        let containers = fake.containers.lock().unwrap();
+        let id = format!("id-{name}");
+        containers
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.state.clone())
+    };
+    let stop = async |name: &str, query: &str| {
+        let path = format!("/api/v1/workspaces/{name}/stop{query}");
+        let (status, body) = served.send("POST", &path).await;
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, answer)
+    };
+    // A shell runs in alpha once its terminal opened.
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal")
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"echo ready-$((40+2))\n".to_vec().into()))
+        .await
+        .unwrap();
+    read_until(&mut socket, "ready-42").await;
+
+    let (status, answer) = stop("alpha", "").await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"][0]["kind"], "terminal", "{answer}");
+    assert_eq!(state("alpha").unwrap(), "running");
+
+    // Nobody can ask a paused one for its Sessions, so it is neither stopped nor removed unasked.
+    fake.set_state("alpha", "paused");
+    let (status, answer) = stop("alpha", "").await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("paused"));
+    let (status, _) = served.delete("/api/v1/workspaces/alpha").await;
+    assert_eq!(status, 409);
+    assert_eq!(state("alpha").unwrap(), "paused");
+    fake.set_state("alpha", "running");
+
+    // Nor one whose Brood Server cannot be reached.
+    let failures = &fake.tunnel_failures;
+    failures.store(1, std::sync::atomic::Ordering::SeqCst);
+    let (status, answer) = stop("alpha", "").await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
+    let why = answer["error"].as_str().unwrap();
+    assert!(why.contains("the exec failed"), "{why}");
+    failures.store(1, std::sync::atomic::Ordering::SeqCst);
+    let (removal, _) = served.delete("/api/v1/workspaces/alpha").await;
+    assert_eq!(removal, 409);
+    assert_eq!(state("alpha").unwrap(), "running");
+
+    // Nor one whose Brood Server takes the connection and stays silent.
+    fake.hangs.store(true, std::sync::atomic::Ordering::SeqCst);
+    let removed = served.delete("/api/v1/workspaces/alpha");
+    let ((status, answer), (removal, _)) = tokio::join!(stop("alpha", ""), removed);
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
+    let why = answer["error"].as_str().unwrap();
+    assert!(why.contains("did not answer within 1 "), "{why}");
+    assert_eq!(removal, 409);
+    assert_eq!(state("alpha").unwrap(), "running");
+    fake.hangs.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    let (status, answer) = stop("alpha", "?force=true").await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["stopped"], "alpha");
+    assert_eq!(answer["ran"], true);
+    assert_eq!(state("alpha").unwrap(), "exited");
+    // One that does not run stays as it is, and says so; an unknown one is named.
+    let (status, answer) = stop("beta", "").await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["ran"], false);
+    assert_eq!(stop("gamma", "").await.0, 404);
 }
 
 #[tokio::test(flavor = "multi_thread")]

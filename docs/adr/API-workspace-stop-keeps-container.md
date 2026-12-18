@@ -1,6 +1,6 @@
 # API-workspace-stop-keeps-container: Brood stops a Workspace and keeps its container, from the CLI, the API, and the web UI
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-17
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the Workspace endpoints of the API, and the web UI

@@ -547,8 +547,10 @@ runs on until it ends
 ### `DELETE /api/v1/workspaces/{name}?force=<bool>`
 
 Removes the Workspace's container with all it runs. Its clone or host folder stays. Where
-Sessions run in a running Workspace and `force` is not `true`, the server answers `409` and
-removes nothing:
+Sessions run and `force` is not `true`, the server answers `409` and removes nothing. It does the
+same, with no Session in `sessions`, where it cannot list them: the Workspace is paused, its Brood
+Server does not answer within 10 seconds, or the engine fails while Brood asks. `error` then says
+which.
 
 ```json
 { "error": "Sessions run in 'app'; force=true removes it with them", "sessions": [{ "id": 1, "kind": "terminal", "command": [] }] }
@@ -560,8 +562,22 @@ Otherwise it answers what it removed:
 { "removed": "app", "container": "3f2a9c81d0e4…", "source": "/home/me/src/app" }
 ```
 
-`404` answers a name no Workspace has, and `502` an engine that failed. The events stream reports
-the Workspace gone. The web UI asks before it removes, and again where Sessions run.
+`404` answers a name no Workspace has, and `502` an engine that failed otherwise. The events
+stream reports the Workspace gone. The web UI asks before it removes, and again where Sessions run.
+
+### `POST /api/v1/workspaces/{name}/stop?force=<bool>`
+
+Stops the Workspace's container with all it runs, and keeps the container with its files. A start
+of the same source starts it again. One that does not run stays as it is. Where Sessions run and
+`force` is not `true`, the server answers `409` with them, as the removal does, and stops nothing.
+Otherwise it answers once the engine stopped it. `ran` is `false` for one that did not run:
+
+```json
+{ "stopped": "app", "container": "3f2a9c81d0e4…", "ran": true }
+```
+
+`404` answers a name no Workspace has, and `502` an engine that failed otherwise
+([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
 ### `GET /api/v1/workspaces/{name}/sessions`
 

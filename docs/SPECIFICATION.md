@@ -148,6 +148,9 @@ Only a normalization renumbers them
     itself removes one once it stops, the UI shall say before the stop what is lost.
 32. **G-32** — When a user opens the UI, it shall list each volume and network of the engine with
     the containers that use it and the size of each volume, and offer no control that changes it.
+33. **G-33** — When a user runs `brood stop <name>` or stops a Workspace in the UI, the system shall
+    stop its container with every Session and keep the container. Where Sessions run, it shall ask
+    first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
 
 ## Quality Goals
 

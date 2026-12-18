@@ -118,6 +118,9 @@ pub struct Settings {
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
     /// (API-vscode-runs-with-aliases §4, §5).
     pub opener: brood_core::opener::Opener,
+    /// How long a Brood Server may take to name its Sessions before a stop or a removal is
+    /// refused; `brood_client::LIST_WAIT` but in tests.
+    pub list_wait: std::time::Duration,
 }
 
 /// Asks for the process id of the brood daemon that runs; `None` where none answers.
@@ -136,6 +139,7 @@ impl Settings {
             daemon_pid: Arc::new(|| Box::pin(async { None })),
             telemetry: None,
             opener: brood_core::opener::host(),
+            list_wait: brood_client::LIST_WAIT,
         }
     }
 }
@@ -156,6 +160,7 @@ struct Shared<B> {
     daemon_pid: DaemonPid,
     telemetry: Option<Arc<telemetry::Telemetry>>,
     opener: brood_core::opener::Opener,
+    list_wait: std::time::Duration,
     /// The origins a browser sends from the server's own pages.
     origins: [String; 2],
     /// The `Host` headers a request to this server sends; a rebound name sends another.
@@ -584,6 +589,7 @@ fn router_with<B: Backend + 'static>(
         daemon_pid: settings.daemon_pid,
         telemetry: settings.telemetry,
         opener: settings.opener,
+        list_wait: settings.list_wait,
         origins: [
             format!("http://127.0.0.1:{port}"),
             format!("http://localhost:{port}"),
@@ -598,6 +604,7 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/events", get(events::<B>))
         .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
         .route("/api/v1/workspaces/{name}", delete(remove::<B>))
+        .route("/api/v1/workspaces/{name}/stop", post(stop::<B>))
         .route("/api/v1/workspaces/{name}/sessions", get(sessions::<B>))
         .route(
             "/api/v1/workspaces/{name}/sessions/{id}/kill",
@@ -2030,10 +2037,89 @@ async fn sessions<B: Backend>(
     }
 }
 
-/// Whether a removal goes on although Sessions run.
+/// Whether a removal or a stop goes on although Sessions run.
 #[derive(Deserialize)]
-struct Removal {
+struct Ending {
     force: Option<bool>,
+}
+
+/// The Workspace `name`, which a removal or a stop may end. Without `force`, one in which Sessions
+/// run is answered with `409` and them; `does` says what `force` does to it.
+async fn may_end<B: Backend>(
+    shared: &Arc<Shared<B>>,
+    name: &str,
+    ending: &Ending,
+    does: &str,
+) -> Result<workspace::Workspace, Box<Response>> {
+    let found = match workspace::find(&shared.backend, name).await {
+        Ok(found) => found,
+        Err(e @ brood_core::CoreError::Workspace(_)) => {
+            return Err(Box::new(error(StatusCode::NOT_FOUND, e.to_string())));
+        }
+        Err(e) => return Err(Box::new(error(StatusCode::BAD_GATEWAY, e.to_string()))),
+    };
+    if ending.force == Some(true) || !matches!(found.state.as_str(), "running" | "paused") {
+        return Ok(found);
+    }
+    let refused = |why: String, sessions: Vec<serde_json::Value>| {
+        let body = serde_json::json!({ "error": why, "sessions": sessions });
+        Err(Box::new(
+            (StatusCode::CONFLICT, axum::Json(body)).into_response(),
+        ))
+    };
+    let listed = if found.state == "paused" {
+        Err("it is paused".to_string())
+    } else {
+        let open = async {
+            let opened = connection(shared, name).await;
+            opened.map(|(connection, _)| connection).map_err(|r| r.1)
+        };
+        brood_client::running_sessions(shared.list_wait, open).await
+    };
+    let listed = match listed {
+        Ok(listed) => listed,
+        Err(e) => {
+            return refused(
+                format!("cannot list the Sessions of '{name}': {e}; force=true {does} it anyway"),
+                Vec::new(),
+            );
+        }
+    };
+    let sessions: Vec<_> = listed
+        .into_iter()
+        .map(|s| serde_json::json!({ "id": s.id, "kind": s.kind, "command": s.command }))
+        .collect();
+    if sessions.is_empty() {
+        return Ok(found);
+    }
+    refused(
+        format!("Sessions run in '{name}'; force=true {does} it with them"),
+        sessions,
+    )
+}
+
+/// `POST /api/v1/workspaces/{name}/stop?force=<bool>`: stops the Workspace's container with all it
+/// runs, and keeps the container; one that does not run stays as it is, and `ran` says which. Where
+/// Sessions run in it
+/// and `force` is not `true`, it answers `409` with them and stops nothing.
+async fn stop<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    Query(ending): Query<Ending>,
+) -> Response {
+    let found = match may_end(&shared, &name, &ending, "stops").await {
+        Ok(found) => found,
+        Err(refused) => return *refused,
+    };
+    match workspace::stop(&shared.backend, &found).await {
+        Ok(ran) => axum::Json(serde_json::json!({
+            "stopped": name,
+            "container": found.container,
+            "ran": ran,
+        }))
+        .into_response(),
+        Err(e) => error(StatusCode::BAD_GATEWAY, e.to_string()),
+    }
 }
 
 /// `DELETE /api/v1/workspaces/{name}?force=<bool>`: removes the Workspace's container with all it
@@ -2042,38 +2128,10 @@ struct Removal {
 async fn remove<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
-    Query(removal): Query<Removal>,
+    Query(ending): Query<Ending>,
 ) -> Response {
-    let found = match workspace::find(&shared.backend, &name).await {
-        Ok(found) => found,
-        Err(e @ brood_core::CoreError::Workspace(_)) => {
-            return error(StatusCode::NOT_FOUND, e.to_string());
-        }
-        Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
-    };
-    if removal.force != Some(true) && found.state == "running" {
-        let (mut connection, _) = match connection(&shared, &name).await {
-            Ok(opened) => opened,
-            Err(refused) => return refused.into_response(),
-        };
-        let running: Vec<_> = match connection.sessions().await {
-            Ok(list) => list.into_iter().filter(|s| s.exit.is_none()).collect(),
-            Err(e) => return client_error(e),
-        };
-        if !running.is_empty() {
-            let sessions: Vec<_> = running
-                .iter()
-                .map(|s| serde_json::json!({ "id": s.id, "kind": s.kind, "command": s.command }))
-                .collect();
-            return (
-                StatusCode::CONFLICT,
-                axum::Json(serde_json::json!({
-                    "error": format!("Sessions run in '{name}'; force=true removes it with them"),
-                    "sessions": sessions,
-                })),
-            )
-                .into_response();
-        }
+    if let Err(refused) = may_end(&shared, &name, &ending, "removes").await {
+        return *refused;
     }
     // The host's variables of the settings name the file, as they name every host path.
     let file = match workspace::current_file_in(

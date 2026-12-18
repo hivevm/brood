@@ -157,6 +157,8 @@
           <div id="menu" popover>
             <button type="button" id="show-start" title="What its start reported">Show its start</button>
             <button type="button" id="give-display" title="Create its container anew, with this host's display">Show its windows on this host…</button>
+            <button type="button" id="start-workspace" title="Start its container again">Start</button>
+            <button type="button" id="stop-workspace" title="Stop the container with all it runs; it stays">Stop</button>
             <button type="button" id="remove-workspace" title="Remove the container; its source stays">Remove</button>
           </div>
         </div>
@@ -172,7 +174,10 @@
         <button type="button" role="tab" data-tab="run" aria-selected="false">Run</button>
         <span id="status"></span>
       </nav>
-      <p id="locked-note" hidden></p>
+      <div id="locked-note" hidden>
+        <p id="locked-text"></p>
+        <button type="button" id="locked-start">Start</button>
+      </div>
       <div id="tab-terminal" class="tab">
         <div class="tools">
           <button type="button" id="open-shell" title="Go back to the shell opened here, or start one">Shell</button>

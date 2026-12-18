@@ -148,7 +148,11 @@ $("toggle-details").addEventListener("click", () => {
 $("menu").addEventListener("beforetoggle", (event) => {
   if (event.newState !== "open") return;
   $("show-start").hidden = !startOf(selected);
-  $("give-display").hidden = workspaces.find((w) => w.name === selected?.name)?.display ?? true;
+  const listedAs = workspaces.find((w) => w.name === selected?.name);
+  $("give-display").hidden = listedAs?.display ?? true;
+  const runs = active(listedAs?.state);
+  $("stop-workspace").hidden = !runs;
+  $("start-workspace").hidden = !listedAs || runs;
   const at = $("menu-button").getBoundingClientRect();
   Object.assign($("menu").style, { position: "fixed", inset: "auto", left: `${at.left}px`, top: `${at.bottom + 4}px` });
 });
@@ -564,7 +568,11 @@ function select(workspace) {
   $("title").textContent = workspace.name;
   status.textContent = workspace.source;
   if (locked) {
-    $("locked-note").textContent = `${workspace.name} is ${workspace.state}; start it again to open it.`;
+    $("locked-text").textContent = {
+      paused: `${workspace.name} is paused; stop it in the menu beside its name, then start it again.`,
+      restarting: `${workspace.name} is restarting; it opens once it runs.`,
+    }[workspace.state] ?? `${workspace.name} is ${workspace.state}; start it again to open it.`;
+    $("locked-start").hidden = active(workspace.state);
     return;
   }
   if (detailsWanted) loadSessions();
@@ -947,10 +955,10 @@ async function loadSessions() {
   try {
     answered = await fetchSessions(workspace);
   } catch (e) {
-    if (still(workspace)) $("no-sessions").textContent = String(e);
+    if (still(workspace) && !locked) $("no-sessions").textContent = String(e);
     return;
   }
-  if (!still(workspace)) return;
+  if (!still(workspace) || locked) return;
   listed = answered;
   renderRuns();
   $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
@@ -1162,23 +1170,30 @@ function showProcess(id, watch = false, entry = null) {
   };
 }
 
-// The removal of a Workspace: its container goes with what runs in it; its source stays.
+// The end of a Workspace: a stop keeps its container, a removal takes it. What runs in it goes with
+// either; its source stays.
 
-// Removes the container of a Workspace, and asks where Sessions run in it. Answers whether it went.
-async function removeContainer(workspace) {
-  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
-  let response = await fetch(path, { method: "DELETE" });
-  if (response.status === 409) {
-    const answer = await response.json();
-    const running = answer.sessions
-      .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
-      .join("\n");
-    if (!confirm(`Sessions run in ${workspace.name}:\n${running}\n\nRemove it with them?`)) return false;
-    response = await fetch(`${path}?force=true`, { method: "DELETE" });
-  }
-  if (!response.ok) {
-    const answer = await response.json().catch(() => ({}));
-    status.textContent = answer.error ?? `the removal was refused with ${response.status}`;
+// Asks `brood serve` to end a Workspace, and the user where Sessions run in it. Answers whether it
+// did.
+async function endWorkspace(workspace, method, path, question) {
+  try {
+    let response = await fetch(path, { method });
+    let answer = await response.json().catch(() => ({}));
+    if (response.status === 409) {
+      const running = (answer.sessions ?? [])
+        .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
+        .join("\n");
+      // Without a Session, the answer says why none could be listed.
+      const why = running ? `Sessions run in ${workspace.name}:\n${running}`
+        : `${answer.error}\n\nWhat runs in ${workspace.name} ends.`;
+      if (!confirm(`${why}\n\n${question}`)) return false;
+      response = await fetch(`${path}?force=true`, { method });
+      answer = await response.json().catch(() => ({}));
+    }
+    if (!response.ok) throw new Error(answer.error ?? `the request was refused with ${response.status}`);
+  } catch (e) {
+    // An alert, since the user may look at something else by now.
+    alert(`${workspace.name}: ${e.message}`);
     return false;
   }
   // What ran in it is gone.
@@ -1191,12 +1206,56 @@ async function removeContainer(workspace) {
   }
   const start = startOf(workspace);
   if (start && start.state !== "starting") forgetStart(start);
+  return true;
+}
+
+// Removes the container of a Workspace. Answers whether it went.
+async function removeContainer(workspace) {
+  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
+  if (!await endWorkspace(workspace, "DELETE", path, "Remove it all the same?")) return false;
   if (still(workspace)) {
     closeTabs();
     selected = null;
   }
   return true;
 }
+
+$("stop-workspace").addEventListener("click", async () => {
+  const workspace = selected;
+  $("menu").hidePopover();
+  if (!workspace) return;
+  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}/stop`;
+  status.textContent = `stopping ${workspace.name} …`;
+  const stopped = await endWorkspace(workspace, "POST", path, "Stop it all the same?");
+  if (!stopped) {
+    if (still(workspace) && status.textContent.startsWith("stopping")) status.textContent = workspace.source;
+    return;
+  }
+  // The events stream tells of the stop up to a second later.
+  const listedAs = workspaces.find((w) => w.name === workspace.name);
+  if (listedAs?.state === "running") listedAs.state = "exited";
+  if (!still(workspace)) return render();
+  const looked = !$("workspace").hidden;
+  // It opens anew, locked, since what its tabs show is gone.
+  closeTabs();
+  if (looked) {
+    $("workspace").hidden = true;
+    select(listedAs ?? { ...workspace, state: "exited" });
+  } else {
+    selected = null;
+    render();
+  }
+});
+
+// Starts the container of a Workspace that stopped, as `brood up` does with its source. The
+// container keeps the display and the logins it was created with.
+function startWorkspace() {
+  if ($("menu").matches(":popover-open")) $("menu").hidePopover();
+  const workspace = workspaces.find((w) => w.name === selected?.name);
+  if (workspace) begin({ source: workspace.source, into: null, logins: workspace.logins }, workspace.source);
+}
+$("start-workspace").addEventListener("click", startWorkspace);
+$("locked-start").addEventListener("click", startWorkspace);
 
 $("remove-workspace").addEventListener("click", async () => {
   const workspace = selected;

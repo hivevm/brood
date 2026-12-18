@@ -8,6 +8,7 @@ use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 pub use brood_proto::PROTOCOL_VERSION;
 use brood_proto::v1::brood_client::BroodClient;
@@ -333,6 +334,33 @@ impl Connection {
     }
 }
 
+/// How long a Brood Server may take to be reached and to name its Sessions before it counts as one
+/// that does not answer.
+pub const LIST_WAIT: Duration = Duration::from_secs(10);
+
+/// The Sessions that run, those with no exit, on the server `open` connects to; otherwise why they
+/// cannot be listed. A server that hangs takes the connection and never answers, so this waits
+/// at most `wait`, which is `LIST_WAIT` but in tests.
+pub async fn running_sessions<E: fmt::Display>(
+    wait: Duration,
+    open: impl Future<Output = Result<Connection, E>>,
+) -> Result<Vec<SessionInfo>, String> {
+    let listed = async {
+        let mut connection = open.await.map_err(|e| e.to_string())?;
+        connection.sessions().await.map_err(|e| e.to_string())
+    };
+    let mut sessions = tokio::time::timeout(wait, listed)
+        .await
+        .unwrap_or_else(|_| {
+            Err(format!(
+                "its Brood Server was not reached or did not answer within {} seconds",
+                wait.as_secs_f32()
+            ))
+        })?;
+    sessions.retain(|info| info.exit.is_none());
+    Ok(sessions)
+}
+
 impl Connection {
     /// The content of the file at `path`, an absolute path in the container.
     pub async fn read_file(&mut self, path: &str) -> Result<Vec<u8>, ClientError> {
@@ -644,7 +672,7 @@ pub struct Process {
 }
 
 /// How long a detach waits for the server to say that everything sent before went in.
-const DETACH_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const DETACH_WAIT: Duration = Duration::from_secs(2);
 
 /// The sending side of a command: its standard input and its signals.
 #[derive(Clone)]

@@ -464,12 +464,21 @@ except that no file of it is read through a symbolic link, and a build reads not
    stream, resumed after a stop, and each process Session found running through a watcher on a
    tunnel of its own
    ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)).
+8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
+   running and paused Workspaces and the daemon, which run on, with the command that ends each.
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,
-where any runs. `workspace::remove` of `brood-core` then removes the container through the
-Backend, which keeps the volume `dc-projects` and the derived images, and clears the file of the
-current Workspace where it names this one. The API's `DELETE` does the same with `force`.
+where any runs. It refuses too where they cannot be listed: in a paused Workspace, or where the
+Brood Server is not reached or does not answer within 10 seconds. `workspace::remove` of
+`brood-core` then removes the container through the Backend, which keeps the volume `dc-projects`
+and the derived images, and clears the file of the current Workspace where it names this one. The
+API's `DELETE` does the same with `force`.
+
+`brood stop <name> [--force]` asks and refuses in the same way. `workspace::stop` of `brood-core`
+then stops the container through the Backend, and keeps it and the file of the current Workspace.
+The API's `POST` on `stop` does the same with `force`
+([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
 Every command that acts in a Workspace's container finds it through `workspace::resolve` of
 `brood-core`, directly, through `session::connect`, or through `target` of `brood-cli`. Given an
