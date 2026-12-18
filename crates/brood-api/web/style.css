@@ -468,7 +468,19 @@ main {
 .tools { display: flex; align-items: center; gap: 0.4rem; }
 
 /* The terminal takes these two colors from here. */
-#terminal { flex: 1; min-height: 0; color: var(--text); background: var(--bg); }
+#terminal {
+  flex: 1;
+  min-height: 0;
+  /* The terminal is fitted to the height inside the border. */
+  box-sizing: content-box;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+/* Its own padding, which the fit takes off; the parent's it would not. */
+#terminal .xterm { padding: 0.5rem 0.6rem; }
 #terminal:empty { display: none; }
 /* The vendored style sheet makes it black. */
 #terminal .xterm-viewport { background-color: transparent; }

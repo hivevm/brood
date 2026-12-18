@@ -676,8 +676,8 @@ async function openOwn(kind) {
   openTerminal({ claude: kind !== "shell", session: found?.id ?? null, kind });
 }
 
-// The terminal's colors, which follow the page's theme: text and background are the page's own, the
-// 16 named colors stand readable on it.
+// The terminal's colors, which follow the page's theme: text and background come from the style
+// sheet, the 16 named colors stand readable on them.
 const darkScheme = matchMedia("(prefers-color-scheme: dark)");
 const namedColors = {
   light: {
@@ -687,7 +687,7 @@ const namedColors = {
     brightBlue: "#3b78d8", brightMagenta: "#a44cc4", brightCyan: "#25808a", brightWhite: "#3a3a37",
   },
   dark: {
-    black: "#1f1e1d", red: "#f2827a", green: "#5fbf86", yellow: "#e3b341",
+    black: "#6b6a65", red: "#f2827a", green: "#5fbf86", yellow: "#e3b341",
     blue: "#6f9ff0", magenta: "#c792ea", cyan: "#6cc5cf", white: "#d5d4ce",
     brightBlack: "#8a8983", brightRed: "#ff9e96", brightGreen: "#7ed6a2", brightYellow: "#f0c862",
     brightBlue: "#92b8f7", brightMagenta: "#d9b0f3", brightCyan: "#8fdae2", brightWhite: "#ffffff",
