@@ -575,7 +575,8 @@ function select(workspace) {
     $("locked-start").hidden = active(workspace.state);
     return;
   }
-  if (detailsWanted) loadSessions();
+  showRemote();
+  loadSessions();
   renderChat();
   fitPrompt();
   // The shell this page opened here before, or a new one. Any other Session is opened from the
@@ -639,7 +640,7 @@ async function rememberOwn(workspace, kind, id) {
 
 // Goes back to the shell or the Claude Code this page opened in the Workspace, where it still
 // runs, and starts one otherwise: a change between the two leaves no Session behind.
-async function openOwn(kind, options = {}) {
+async function openOwn(kind) {
   const workspace = selected;
   // The last choice counts, so that one still looked up opens no more.
   const ask = ++asked;
@@ -659,28 +660,18 @@ async function openOwn(kind, options = {}) {
     if (found?.attached && kept.restored) found = null;
   }
   if (found) delete kept.restored;
-  openTerminal({ claude: kind !== "shell", session: found?.id ?? null, kind, options });
-}
-
-// The query that hands `options` to a new Claude Code in a terminal.
-function claudeQuery({ remoteControl = false, resume = null, model = "" } = {}) {
-  let query = remoteControl ? "&remoteControl=true" : "";
-  if (resume) query += `&resume=${encodeURIComponent(resume)}`;
-  if (model) query += `&model=${encodeURIComponent(model)}`;
-  return query;
+  openTerminal({ claude: kind !== "shell", session: found?.id ?? null, kind });
 }
 
 // A terminal: the login shell, Claude Code in the Workspace's folder, or a terminal Session that
 // runs. Closing it, or the page, detaches; the Session runs on.
-
-// `options` go to a new Claude Code: `remoteControl`, the conversation to `resume`, and `model`.
-function openTerminal({ claude = false, session: attach = null, watch = false, kind = claude ? "claude" : "shell", options = {} } = {}) {
+function openTerminal({ claude = false, session: attach = null, watch = false, kind = claude ? "claude" : "shell" } = {}) {
   const workspace = selected;
   asked++;
   session?.close();
   pane.replaceChildren();
   const what = attach ? `${watch ? "watching " : ""}Session ${attach}`
-    : claude ? (options.remoteControl ? "Claude Code, Remote Control" : "Claude Code") : "shell";
+    : claude ? "Claude Code" : "shell";
   status.textContent = `${what} · connecting`;
 
   const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize });
@@ -690,7 +681,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
   fit.fit();
 
   const url = `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal`
-    + `?rows=${terminal.rows}&cols=${terminal.cols}${claude && !attach ? `&claude=true${claudeQuery(options)}` : ""}`
+    + `?rows=${terminal.rows}&cols=${terminal.cols}${claude && !attach ? "&claude=true" : ""}`
     + `${attach ? `&session=${attach}` : ""}${watch ? "&watch=true" : ""}`;
   let id = attach;
   const socket = new WebSocket(url);
@@ -824,16 +815,38 @@ const pickers = { model: "chat-model", effort: "chat-effort", mode: "chat-mode" 
 function pick(id, value) {
   const select = $(id);
   if (value && ![...select.options].some((o) => o.value === value)) {
-    select.append(element("option", { value, textContent: value }));
+    select.append(element("option", { value, textContent: id === "chat-model" ? modelName(value) : value }));
   }
   select.value = value;
+}
+
+// `claude-opus-5-5` as "Opus 5.5"; any other name as it is.
+function modelName(id) {
+  const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(id) ?? [];
+  if (!family) return id;
+  return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
 }
 
 function showOptions(chat) {
   const options = optionsOf(chat);
   for (const [key, id] of Object.entries(pickers)) pick(id, options[key]);
-  // The default model names the one Claude Code picked last.
-  $("chat-model").options[0].textContent = chat.model ? `default · ${chat.model}` : "default";
+  // The default model shows the one Claude Code picked last.
+  $("chat-model").options[0].textContent = chat.model ? modelName(chat.model) : "Model";
+  // The style sheet marks the modes that ask for nothing.
+  $("chat-mode").dataset.mode = options.mode;
+}
+
+// The modes Shift+Tab goes through, in Claude Code's order; from any other it goes to the first.
+// The ones that ask least, `dontAsk` and `bypassPermissions`, are only chosen by name.
+const cycledModes = ["", "acceptEdits", "plan", "auto"];
+
+function cycleMode() {
+  if (!selected) return;
+  const chat = chatOf(selected.name);
+  const options = optionsOf(chat);
+  options.mode = cycledModes[(cycledModes.indexOf(options.mode) + 1) % cycledModes.length];
+  saveChat(selected.name, chat);
+  showOptions(chat);
 }
 
 for (const [key, id] of Object.entries(pickers)) {
@@ -842,6 +855,7 @@ for (const [key, id] of Object.entries(pickers)) {
     const chat = chatOf(selected.name);
     optionsOf(chat)[key] = $(id).value;
     saveChat(selected.name, chat);
+    showOptions(chat);
   });
 }
 
@@ -927,7 +941,7 @@ function reply(answer, chat) {
   const ok = answer.exit.code === 0 && !answer.exit.signal;
   const text = answer.stdout.trim()
     || (chat.conversation && !ok
-      ? "Claude Code could not go on with this conversation; New chat starts another."
+      ? "Claude Code could not go on with this conversation; /clear starts another."
       : "Claude Code printed nothing.");
   return {
     role: ok ? "assistant" : "error",
@@ -999,19 +1013,84 @@ function newChat() {
   $("prompt-text").focus();
 }
 
-$("new-chat").addEventListener("click", newChat);
+// Claude Code with Remote Control, which claude.ai and the Claude app drive. It runs in the
+// background as a Session of the Workspace: the page starts it, detaches, and shows no terminal.
+// The list of Sessions says whether it is on, so a reload or another page shows the same.
 
-// Claude Code with Remote Control in the terminal, going on with this conversation where there
-// is one, so that claude.ai and the Claude app can drive it. Where this page started one that
-// still runs, it goes back to that one.
-function remoteControl() {
-  if (!selected) return;
-  const chat = chatOf(selected.name);
-  document.querySelector('[role="tab"][data-tab="terminal"]').click();
-  openOwn("remote", { remoteControl: true, resume: chat.conversation, model: optionsOf(chat).model });
+// The Workspaces whose Remote Control is being switched.
+const switching = new Set();
+
+function remoteOf(sessions) {
+  return sessions.find((s) => s.kind === "terminal" && !s.exit && s.command.includes("--remote-control"));
 }
 
-$("remote-control").addEventListener("click", remoteControl);
+function showRemote() {
+  const running = remoteOf(listed);
+  const busy = Boolean(selected) && switching.has(selected.name);
+  $("remote").ariaPressed = String(Boolean(running));
+  $("remote").disabled = busy;
+  $("remote").title = running ? `Remote Control runs in Session ${running.id}; a click ends it` : "Start Remote Control in the background";
+}
+
+// Starts it, going on with the chat's conversation where there is one. It answers once Claude Code
+// ran for 3 seconds, and throws where it ended before that.
+function startRemote(workspace) {
+  const chat = chatOf(workspace.name);
+  const query = new URLSearchParams({ rows: 40, cols: 120, claude: true, remoteControl: true });
+  if (chat.conversation) query.set("resume", chat.conversation);
+  if (optionsOf(chat).model) query.set("model", optionsOf(chat).model);
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(`${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal?${query}`);
+    socket.binaryType = "arraybuffer";
+    let timer = null;
+    socket.addEventListener("message", (event) => {
+      if (typeof event.data !== "string") return;
+      const message = JSON.parse(event.data);
+      if (message.session !== undefined) {
+        timer = setTimeout(() => {
+          resolve();
+          socket.close();
+        }, 3000);
+      } else if (message.exit) {
+        reject(new Error(message.exit.code === 127
+          ? "Claude Code is not installed in the Workspace."
+          : `Claude Code ended with ${message.exit.signal ? `signal ${message.exit.signal}` : `status ${message.exit.code}`}.`));
+      } else if (message.taken_over) {
+        // Another client opened the Session, so it runs.
+        resolve();
+      } else if (message.error) {
+        reject(new Error(message.error));
+      }
+    });
+    // After an answer above, this changes nothing.
+    socket.addEventListener("close", () => {
+      clearTimeout(timer);
+      reject(new Error("The connection to the Workspace closed."));
+    });
+  });
+}
+
+async function toggleRemote() {
+  const workspace = selected;
+  if (!workspace || locked || switching.has(workspace.name)) return;
+  switching.add(workspace.name);
+  showRemote();
+  try {
+    // Asked anew, since the list shown may be some seconds old.
+    const running = remoteOf(await fetchSessions(workspace));
+    if (running) await endWith(workspace, running, "TERM");
+    else await startRemote(workspace);
+  } catch (e) {
+    alert(`Remote Control of ${workspace.name}: ${e.message ?? e}`);
+  }
+  switching.delete(workspace.name);
+  if (still(workspace)) {
+    showRemote();
+    await loadSessions();
+  }
+}
+
+$("remote").addEventListener("click", toggleRemote);
 
 // Files for the next prompt: each is uploaded at once into the Workspace's folder, and the prompt
 // names where it lies.
@@ -1099,7 +1178,7 @@ const pageCommands = [
   { name: "effort", what: `the effort: ${choices.effort.join(", ")}` },
   { name: "mode", what: `what Claude Code may do unasked: ${choices.mode.join(", ")}` },
   { name: "plan", what: "plan first, change nothing; again to leave it" },
-  { name: "remote-control", what: "go on in Claude Code with Remote Control" },
+  { name: "remote-control", what: "start Remote Control in the background, or end it" },
 ];
 
 // Runs `text` where it names a command of the page, and says whether it did.
@@ -1127,7 +1206,7 @@ function command(text) {
       set("mode", options.mode === "plan" ? "" : "plan");
       return true;
     case "remote-control":
-      remoteControl();
+      toggleRemote();
       return true;
     default:
       return false;
@@ -1137,18 +1216,18 @@ function command(text) {
 // The skills and commands in the Workspace's `.claude`, by Workspace name, read once a page.
 const workspaceCommands = {};
 
-async function listed(workspace, path) {
+async function folderEntries(workspace, path) {
   const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/files${path ? `?path=${encodeURIComponent(path)}` : ""}`);
   return response.ok ? response.json() : { path, entries: [] };
 }
 
 function loadWorkspaceCommands(workspace) {
   workspaceCommands[workspace.name] ??= (async () => {
-    const folder = (await listed(workspace, null)).path;
+    const folder = (await folderEntries(workspace, null)).path;
     if (!folder) return [];
     const [skills, commands] = await Promise.all([
-      listed(workspace, `${folder}/.claude/skills`),
-      listed(workspace, `${folder}/.claude/commands`),
+      folderEntries(workspace, `${folder}/.claude/skills`),
+      folderEntries(workspace, `${folder}/.claude/commands`),
     ]);
     return [
       ...skills.entries.filter((e) => e.kind !== "file").map((e) => ({ name: e.name, what: "skill of the Workspace" })),
@@ -1218,8 +1297,13 @@ $("prompt-text").addEventListener("blur", closeSlash);
 
 // Enter sends; Shift+Enter, or Enter while a word is still composed, adds a line. While the list
 // of commands is open, the arrows move in it, Tab takes the entry marked, and so does Enter where
-// it is not yet what is typed; Escape closes it.
+// it is not yet what is typed; Escape closes it. Shift+Tab goes to the next mode.
 $("prompt-text").addEventListener("keydown", (event) => {
+  if (event.key === "Tab" && event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    cycleMode();
+    return;
+  }
   if (slashShown.length && !event.isComposing) {
     const marked = slashShown[slashMarked];
     const typed = $("prompt-text").value.trim() === `/${marked.name}`;
@@ -1290,6 +1374,7 @@ async function loadSessions() {
   if (!still(workspace) || locked) return;
   listed = answered;
   renderRuns();
+  showRemote();
   $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
   const now = Math.floor(Date.now() / 1000);
   // The list is built again only when it changed, so that a focus or a click stays.
@@ -1392,7 +1477,7 @@ function clearSession(workspace, info) {
 }
 
 setInterval(() => {
-  const seen = !$("details").hidden || (!$("workspace").hidden && current() === "run");
+  const seen = !$("details").hidden || (!$("workspace").hidden && ["run", "claude"].includes(current()));
   if (selected && seen && !document.hidden) loadSessions();
 }, 3000);
 

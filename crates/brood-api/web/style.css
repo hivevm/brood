@@ -463,12 +463,7 @@ main {
 #terminal { flex: 1; min-height: 0; }
 #terminal:empty { display: none; }
 
-/* Claude: the chat above, the composer below. */
-
-.chat-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; }
-.chat-tools .spacer { flex: 1; }
-.chat-tools .pick { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; color: var(--muted); }
-.chat-tools .pick select { font-size: 0.8rem; padding: 0.15rem 0.3rem; }
+/* Claude: the chat above, the composer below, and under it a quiet line as in Claude Code. */
 
 button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 
@@ -599,6 +594,41 @@ button[type="submit"].send:hover { filter: brightness(0.93); }
 button.attach { background: transparent; border-color: transparent; color: var(--muted); }
 button.attach:hover { background: var(--hover); color: var(--text); }
 
+.prompt-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.1rem 0.3rem;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 0 0.5rem;
+  font-size: 0.85rem;
+}
+.prompt-foot .spacer { flex: 1; }
+.prompt-foot select, .prompt-foot button {
+  appearance: none;
+  /* As wide as the value shown, not as the longest one. */
+  field-sizing: content;
+  max-width: 100%;
+  padding: 0.15rem 0.4rem;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 0.35rem;
+  cursor: pointer;
+}
+.prompt-foot select:hover, .prompt-foot button:hover { background: var(--hover); }
+#chat-effort, #remote { color: var(--muted); }
+#remote { display: inline-flex; align-items: center; gap: 0.4rem; }
+#remote::before { content: ""; width: 0.5rem; height: 0.5rem; border: 1px solid currentColor; border-radius: 50%; }
+#remote[aria-pressed="true"] { color: var(--text); }
+#remote[aria-pressed="true"]::before { background: var(--running); border-color: var(--running); }
+/* The open list is the browser's own: it needs colors of its own. */
+.prompt-foot option { color: var(--text); background: var(--panel); }
+#chat-mode[data-mode="dontAsk"], #chat-mode[data-mode="bypassPermissions"] { color: var(--danger); }
+
 .attachments, .slash {
   list-style: none;
   width: 100%;
@@ -640,7 +670,6 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 .slash li .name { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 .slash li .what { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-#prompt-hint { width: 100%; max-width: 48rem; margin: 0 auto; padding: 0 1rem; color: var(--muted); font-size: 0.8rem; }
 
 /* Run and Files. */
 

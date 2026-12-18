@@ -3532,3 +3532,35 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     assert_eq!(status, 502, "{body}");
     assert!(body["error"].is_string(), "{body}");
 }
+
+/// A name declared twice at the top of a script is a syntax error: the browser runs none of it, and
+/// the page stays at "connecting".
+#[test]
+fn the_web_uis_scripts_declare_no_top_level_name_twice() {
+    for (script, text) in [
+        ("app.js", include_str!("../web/app.js")),
+        ("markdown.js", include_str!("../web/markdown.js")),
+        ("settings.js", include_str!("../web/settings.js")),
+    ] {
+        let mut seen = std::collections::HashSet::new();
+        for line in text.lines() {
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let line = line.strip_prefix("async ").unwrap_or(line);
+            let Some(rest) = ["const ", "let ", "class ", "function "]
+                .iter()
+                .find_map(|word| line.strip_prefix(word))
+            else {
+                continue;
+            };
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+                .collect();
+            assert!(
+                name.is_empty() || seen.insert(name.clone()),
+                "{script} declares {name} twice"
+            );
+        }
+        assert!(!seen.is_empty(), "{script}: no declaration found");
+    }
+}
