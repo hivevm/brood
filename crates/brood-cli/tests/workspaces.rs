@@ -897,7 +897,12 @@ fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
     assert!(shown.contains("[vscode 2 1]"), "{shown}");
 
     // Stopped and brought up again: the start command runs, the create commands do not.
-    stop(&name);
+    let (ok, stdout, stderr) = scratch.brood(&["stop", &name, "--force"]);
+    assert!(ok, "brood stop failed: {stderr}");
+    assert!(
+        stdout.contains(&format!("stopped workspace {name}")),
+        "{stdout}"
+    );
     let (ok, _, stderr) = scratch.up(&folder);
     assert!(ok, "brood up of the stopped Workspace failed: {stderr}");
     let shown = scratch.shell(counts);

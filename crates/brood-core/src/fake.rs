@@ -267,6 +267,20 @@ impl Backend for FakeBackend {
         Ok(())
     }
 
+    async fn stop(&self, container: &str) -> Result<(), CoreError> {
+        self.call(format!("stop {container}"));
+        Ok(())
+    }
+
+    async fn remove_stopped(&self, container: &str) -> Result<(), CoreError> {
+        self.call(format!("remove stopped {container}"));
+        Ok(())
+    }
+
+    async fn removed_once_stopped(&self, _: &str) -> Result<bool, CoreError> {
+        Ok(false)
+    }
+
     async fn file_size(&self, _container: &str, path: &str) -> Result<Option<u64>, CoreError> {
         if self.stat_fails {
             return Err(CoreError::Engine("no stat of a path".into()));

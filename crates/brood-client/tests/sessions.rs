@@ -530,6 +530,39 @@ async fn a_session_ends_by_its_id_without_an_attach() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_interactive_shell_outlives_sigterm_and_ends_by_sighup() {
+    //! The web UI ends a login shell with SIGHUP, since SIGTERM leaves it running.
+    //! Verifies: API-sessions-resume-where-stopped G-15
+    let server = server();
+    let mut connection = connect(&server).await;
+    let command = ["sh".to_string(), "-i".to_string()];
+    let mut shell = connection
+        .terminal_running("", SIZE, &command, "")
+        .await
+        .expect("terminal");
+    let id = shell.id();
+    // The shell computes the answer, so that the echo of the typed line does not match.
+    shell.keys().write(b"echo up=$((40+2))\n").await.unwrap();
+    read_until(&mut shell, "up=42").await;
+    connection.kill(id, 15).await.expect("SIGTERM");
+    shell.keys().write(b"echo on=$((40+3))\n").await.unwrap();
+    read_until(&mut shell, "on=43").await;
+    connection.kill(id, 1).await.expect("SIGHUP");
+    let ended = async {
+        loop {
+            match shell.next().await.expect("terminal output") {
+                Some(Event::Output(_)) => {}
+                Some(Event::Exit(_)) => break,
+                other => panic!("expected the exit, got {other:?}"),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), ended)
+        .await
+        .expect("SIGHUP ends the shell");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_watcher_sees_what_the_writer_sees_and_cannot_type() {
     //! Verifies: API-sessions-resume-where-stopped G-16
     let server = server();

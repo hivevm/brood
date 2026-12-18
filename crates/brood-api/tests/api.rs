@@ -40,10 +40,16 @@ struct Fake {
     opened: Arc<Mutex<Vec<String>>>,
     /// How many Exec Tunnels fail to open before one opens.
     tunnel_failures: Arc<std::sync::atomic::AtomicU32>,
+    /// The Brood Server hangs: the relay reaches it, and it never answers.
+    hangs: Arc<std::sync::atomic::AtomicBool>,
     /// The one Brood Server every tunnel reaches, with its Sessions, made by the first tunnel.
     server: Arc<std::sync::OnceLock<Arc<brood_server::BroodService>>>,
     /// The containers of the engine beside the Workspaces, which Brood did not start.
     others: Arc<Mutex<Vec<brood_core::ContainerEntry>>>,
+    /// What was asked of `others`, such as `stop id-db`, in order.
+    changes: Arc<Mutex<Vec<String>>>,
+    /// The ids of those among `others` the engine removes once they stop.
+    removed_once_stopped: Arc<Mutex<Vec<String>>>,
     /// How long each count of a container's use takes, as the engine's two samples do.
     count_takes: Arc<Mutex<Duration>>,
     /// The volumes of the engine, and the size of each the engine measured.
@@ -75,6 +81,12 @@ impl Fake {
             })
             .collect();
         fake
+    }
+
+    /// Keeps what is asked of any container, so that a test sees what must not be asked too.
+    fn change(&self, verb: &str, container: &str) {
+        let change = format!("{verb} {container}");
+        self.changes.lock().unwrap().push(change);
     }
 
     fn set_state(&self, name: &str, state: &str) {
@@ -175,6 +187,7 @@ impl Backend for Fake {
         Ok(id)
     }
     async fn start(&self, container: &str) -> Result<(), CoreError> {
+        self.change("start", container);
         for c in self.containers.lock().unwrap().iter_mut() {
             if c.id == container {
                 c.state = "running".into();
@@ -278,6 +291,22 @@ impl Backend for Fake {
             .retain(|c| c.id != container);
         Ok(())
     }
+    async fn stop(&self, container: &str) -> Result<(), CoreError> {
+        self.change("stop", container);
+        let mut containers = self.containers.lock().unwrap();
+        for stopped in containers.iter_mut().filter(|c| c.id == container) {
+            stopped.state = "exited".into();
+        }
+        Ok(())
+    }
+    async fn remove_stopped(&self, container: &str) -> Result<(), CoreError> {
+        self.change("remove", container);
+        Ok(())
+    }
+    async fn removed_once_stopped(&self, container: &str) -> Result<bool, CoreError> {
+        let ids = self.removed_once_stopped.lock().unwrap();
+        Ok(ids.iter().any(|id| id == container))
+    }
     async fn file_size(&self, _: &str, _: &str) -> Result<Option<u64>, CoreError> {
         Ok(None)
     }
@@ -316,6 +345,13 @@ impl Backend for Fake {
         tokio::io::AsyncWriteExt::write_all(&mut server_end, &[1])
             .await
             .map_err(CoreError::Io)?;
+        if self.hangs.load(std::sync::atomic::Ordering::SeqCst) {
+            tokio::spawn(async move {
+                let _open = server_end;
+                std::future::pending::<()>().await
+            });
+            return Ok(Box::pin(client_end));
+        }
         let service = self.server.get_or_init(|| {
             Arc::new(brood_server::BroodService::new(
                 brood_proto_version(),
@@ -428,6 +464,8 @@ impl Served {
         settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
         settings.claude = claude.to_string();
         settings.telemetry = telemetry;
+        // A Brood Server that never answers is named within a second, not ten.
+        settings.list_wait = Duration::from_secs(1);
         // No test opens a browser: the URLs are kept.
         settings.opener = {
             let opened = fake.opened.clone();
@@ -574,10 +612,40 @@ async fn the_list_answers_any_client_with_the_token() {
         list,
         serde_json::json!([
             { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha",
-              "forwards": [] },
+              "display": false, "logins": null, "forwards": [] },
             { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta",
-              "forwards": [] }
+              "display": false, "logins": null, "forwards": [] }
         ])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
+    //! Verifies: SEC-host-display-for-workspace G-26
+    let fake = Fake::with(TWO);
+    for (label, value) in [("brood.display", "1"), ("brood.logins", "work")] {
+        fake.containers.lock().unwrap()[0]
+            .labels
+            .insert(label.into(), value.into());
+    }
+    let served = Served::start(fake).await;
+    let get = async |path: &str| -> serde_json::Value {
+        let (status, _, body) = served
+            .get(path, &[("Authorization", &served.bearer())])
+            .await;
+        assert_eq!(status, 200, "{path}");
+        serde_json::from_slice(&body).unwrap()
+    };
+    let list = get("/api/v1/workspaces").await;
+    assert_eq!(list[0]["display"], true);
+    assert_eq!(list[0]["logins"], "work");
+    assert_eq!(list[1]["display"], false);
+    // The test's environment names no display.
+    let host = get("/api/v1/host/display").await;
+    assert_eq!(host["available"], false);
+    assert!(
+        host["reason"].as_str().unwrap().contains("display"),
+        "{host}"
     );
 }
 
@@ -1694,6 +1762,89 @@ async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_ar
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_container() {
+    //! Verifies: API-workspace-stop-keeps-container G-33
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
+    let state = |name: &str| {
+        let containers = fake.containers.lock().unwrap();
+        let id = format!("id-{name}");
+        containers
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.state.clone())
+    };
+    let stop = async |name: &str, query: &str| {
+        let path = format!("/api/v1/workspaces/{name}/stop{query}");
+        let (status, body) = served.send("POST", &path).await;
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        (status, answer)
+    };
+    // A shell runs in alpha once its terminal opened.
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal")
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"echo ready-$((40+2))\n".to_vec().into()))
+        .await
+        .unwrap();
+    read_until(&mut socket, "ready-42").await;
+
+    let (status, answer) = stop("alpha", "").await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"][0]["kind"], "terminal", "{answer}");
+    assert_eq!(state("alpha").unwrap(), "running");
+
+    // Nobody can ask a paused one for its Sessions, so it is neither stopped nor removed unasked.
+    fake.set_state("alpha", "paused");
+    let (status, answer) = stop("alpha", "").await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("paused"));
+    let (status, _) = served.delete("/api/v1/workspaces/alpha").await;
+    assert_eq!(status, 409);
+    assert_eq!(state("alpha").unwrap(), "paused");
+    fake.set_state("alpha", "running");
+
+    // Nor one whose Brood Server cannot be reached.
+    let failures = &fake.tunnel_failures;
+    failures.store(1, std::sync::atomic::Ordering::SeqCst);
+    let (status, answer) = stop("alpha", "").await;
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
+    let why = answer["error"].as_str().unwrap();
+    assert!(why.contains("the exec failed"), "{why}");
+    failures.store(1, std::sync::atomic::Ordering::SeqCst);
+    let (removal, _) = served.delete("/api/v1/workspaces/alpha").await;
+    assert_eq!(removal, 409);
+    assert_eq!(state("alpha").unwrap(), "running");
+
+    // Nor one whose Brood Server takes the connection and stays silent.
+    fake.hangs.store(true, std::sync::atomic::Ordering::SeqCst);
+    let removed = served.delete("/api/v1/workspaces/alpha");
+    let ((status, answer), (removal, _)) = tokio::join!(stop("alpha", ""), removed);
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
+    let why = answer["error"].as_str().unwrap();
+    assert!(why.contains("did not answer within 1 "), "{why}");
+    assert_eq!(removal, 409);
+    assert_eq!(state("alpha").unwrap(), "running");
+    fake.hangs.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    let (status, answer) = stop("alpha", "?force=true").await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["stopped"], "alpha");
+    assert_eq!(answer["ran"], true);
+    assert_eq!(state("alpha").unwrap(), "exited");
+    // One that does not run stays as it is, and says so; an unknown one is named.
+    let (status, answer) = stop("beta", "").await;
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["ran"], false);
+    assert_eq!(stop("gamma", "").await.0, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
     //! Verifies: G-14
     let fake = Fake::with(TWO);
@@ -2154,6 +2305,97 @@ async fn output_of(fake: &Fake, id: u64) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The process id a command wrote to `file`, once it did.
+async fn pid_in(file: &std::path::Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        match std::fs::read_to_string(file) {
+            Ok(pid) if pid.ends_with('\n') => return pid.trim().to_string(),
+            _ => {}
+        }
+        assert!(Instant::now() < deadline, "{} never came", file.display());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Whether the process `pid` runs; one that ended and nobody waited for does not.
+fn runs(pid: &str) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z "))
+}
+
+/// Waits for the end of the process `pid`, which `what` names.
+async fn ends(pid: &str, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while runs(pid) {
+        assert!(Instant::now() < deadline, "{what} runs on");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_compound_that_does_not_get_through_leaves_no_session_unnamed() {
+    //! Verifies: API-vscode-runs-with-aliases G-28
+    let folder = std::env::temp_dir().join(format!("brood-api-unanswered-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(folder.join(".vscode")).unwrap();
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [
+          { "label": "slow", "type": "shell", "command": "echo $$ > slow.pid; exec sleep 60" },
+          { "label": "broken", "type": "shell", "command": "exit 3" } ] }"#,
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join(".vscode/launch.json"),
+        r#"{ "configurations": [
+          { "name": "Server", "type": "node-terminal", "request": "launch",
+            "command": "echo $$ > server.pid; exec sleep 60" },
+          { "name": "Client", "type": "node-terminal", "request": "launch", "command": "true",
+            "preLaunchTask": "slow" },
+          { "name": "Broken", "type": "node-terminal", "request": "launch", "command": "true",
+            "preLaunchTask": "broken" }
+        ], "compounds": [
+          { "name": "Slow", "configurations": ["Server", "Client"] },
+          { "name": "Fails", "configurations": ["Server", "Broken"] } ] }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(TWO);
+    *fake.folder.lock().unwrap() = Some(std::fs::canonicalize(&folder).unwrap());
+    let served = Served::start(fake.clone()).await;
+
+    // The client goes away while the second configuration is prepared: the first one ends too,
+    // since nobody was told of it.
+    let gone = served.post("/api/v1/workspaces/alpha/run", r#"{"compound":"Slow"}"#);
+    let server = tokio::select! {
+        _ = gone => panic!("the run answered before the second configuration was prepared"),
+        server = async {
+            pid_in(&folder.join("slow.pid")).await;
+            pid_in(&folder.join("server.pid")).await
+        } => server,
+    };
+    ends(&server, "the first configuration").await;
+
+    // The second configuration fails: the error names the Session that runs on.
+    std::fs::remove_file(folder.join("server.pid")).unwrap();
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/run", r#"{"compound":"Fails"}"#)
+        .await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 400, "{answer}");
+    let id = answer["sessions"][0].as_u64().expect("the Session's id");
+    let server = pid_in(&folder.join("server.pid")).await;
+    assert!(runs(&server));
+    let (status, _) = served
+        .send(
+            "POST",
+            &format!("/api/v1/workspaces/alpha/sessions/{id}/kill"),
+        )
+        .await;
+    assert_eq!(status, 200);
+    ends(&server, "the Session the error named").await;
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_the_hosts_browser() {
     //! Verifies: API-vscode-runs-with-aliases G-28
@@ -2289,6 +2531,23 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
     assert_eq!(status, 200, "{tiny}");
     let out = output_of(&fake, tiny["sessions"][0].as_u64().unwrap()).await;
     assert!(out.contains("built-and-ran from-launch"), "{out}");
+
+    // A client that goes away ends what runs before the main command, and nothing runs after it.
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [
+          { "label": "slow", "type": "shell", "command": "echo $$ > slow.pid; exec sleep 60" },
+          { "label": "after", "type": "shell", "dependsOn": ["slow"], "command": "touch after.txt" } ] }"#,
+    )
+    .unwrap();
+    let gone = served.post("/api/v1/workspaces/alpha/run", r#"{"task":"after"}"#);
+    let slow = folder.join("slow.pid");
+    let pid = tokio::select! {
+        _ = gone => panic!("the run answered before its dependency ended"),
+        pid = pid_in(&slow) => pid,
+    };
+    ends(&pid, "the dependency").await;
+    assert!(!folder.join("after.txt").exists());
 
     // An unknown variable is refused by name before anything runs.
     std::fs::remove_file(folder.join("prep.txt")).unwrap();
@@ -2577,7 +2836,7 @@ fn with_others() -> Fake {
     fake
 }
 
-// Verifies: API-foreign-containers-watched-read-only G-31
+// Verifies: API-foreign-containers-started-stopped-removed G-31
 #[tokio::test(flavor = "multi_thread")]
 async fn the_containers_brood_did_not_start_are_listed_with_the_count_of_each_running_one() {
     let fake = with_others();
@@ -2630,7 +2889,7 @@ async fn the_containers_brood_did_not_start_are_listed_with_the_count_of_each_ru
     );
 }
 
-// Verifies: API-foreign-containers-watched-read-only G-31
+// Verifies: API-foreign-containers-started-stopped-removed G-31
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logs_of_a_foreign_container_follow_its_last_lines_and_any_other_is_missing() {
     let served = Served::start(with_others()).await;
@@ -2665,9 +2924,9 @@ async fn the_logs_of_a_foreign_container_follow_its_last_lines_and_any_other_is_
     }
 }
 
-// Verifies: API-foreign-containers-watched-read-only G-31
+// Verifies: API-foreign-containers-started-stopped-removed G-31
 #[tokio::test(flavor = "multi_thread")]
-async fn the_containers_endpoints_answer_no_method_that_could_change_a_container() {
+async fn the_list_and_the_logs_of_containers_answer_no_method_that_could_change_one() {
     let served = Served::start(with_others()).await;
     for path in ["/api/v1/containers", "/api/v1/containers/db/logs"] {
         for method in ["POST", "PUT", "PATCH", "DELETE"] {
@@ -2676,6 +2935,92 @@ async fn the_containers_endpoints_answer_no_method_that_could_change_a_container
             assert_eq!(status, 405, "{method} {path}: {body}");
         }
     }
+}
+
+/// The requests that change the container `id`.
+fn changes_of(id: &str) -> [(&'static str, String); 3] {
+    [
+        ("POST", format!("/api/v1/containers/{id}/start")),
+        ("POST", format!("/api/v1/containers/{id}/stop")),
+        ("DELETE", format!("/api/v1/containers/{id}")),
+    ]
+}
+
+// Verifies: API-foreign-containers-started-stopped-removed
+#[tokio::test(flavor = "multi_thread")]
+async fn a_foreign_container_is_started_stopped_and_removed_and_any_other_is_missing() {
+    let fake = with_others();
+    let served = Served::start(fake.clone()).await;
+    // A stop of a stopped one and a start of a running one succeed and change nothing.
+    for (method, path) in [
+        ("POST", "/api/v1/containers/old/stop"),
+        ("POST", "/api/v1/containers/db/start"),
+    ] {
+        assert_eq!(served.send(method, path).await.0, 200, "{path}");
+    }
+    assert!(fake.changes.lock().unwrap().is_empty());
+    for (method, path) in [
+        ("POST", "/api/v1/containers/db/stop"),
+        ("POST", "/api/v1/containers/id-old/start"),
+        ("DELETE", "/api/v1/containers/old"),
+    ] {
+        let (status, body) = served.send(method, path).await;
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(status, 200, "{method} {path}: {body}");
+    }
+    let asked = ["stop id-db", "start id-old", "remove id-old"];
+    assert_eq!(*fake.changes.lock().unwrap(), asked);
+    // Neither a Workspace, nor a helper, nor a container that is not there.
+    for id in ["alpha", "id-alpha", "brood-clone", "id-clone", "gone"] {
+        for (method, path) in changes_of(id) {
+            assert_eq!(served.send(method, &path).await.0, 404, "{method} {path}");
+        }
+    }
+    assert_eq!(*fake.changes.lock().unwrap(), asked);
+    // An engine that fails is named.
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    for (method, path) in changes_of("db") {
+        assert_eq!(served.send(method, &path).await.0, 502, "{method} {path}");
+    }
+}
+
+// Verifies: API-foreign-containers-started-stopped-removed
+#[tokio::test(flavor = "multi_thread")]
+async fn a_container_that_runs_is_paused_or_restarts_is_not_removed() {
+    let fake = with_others();
+    let served = Served::start(fake.clone()).await;
+    for state in ["running", "paused", "restarting"] {
+        fake.others.lock().unwrap()[0].state = state.into();
+        for path in ["/api/v1/containers/db", "/api/v1/containers/db?force=true"] {
+            let (status, body) = served.send("DELETE", path).await;
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(status, 409, "{state}: {body}");
+        }
+    }
+    assert!(fake.changes.lock().unwrap().is_empty());
+}
+
+// Verifies: API-foreign-containers-started-stopped-removed
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_that_removes_the_container_is_refused_until_the_client_says_so() {
+    let fake = with_others();
+    *fake.removed_once_stopped.lock().unwrap() = vec!["id-db".into()];
+    let served = Served::start(fake.clone()).await;
+    for path in [
+        "/api/v1/containers/db/stop",
+        "/api/v1/containers/db/stop?remove=false",
+    ] {
+        let (status, body) = served.send("POST", path).await;
+        assert_eq!(status, 409, "{path}");
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains(r#""removes":true"#), "{body}");
+    }
+    assert!(fake.changes.lock().unwrap().is_empty());
+    let (status, _) = served
+        .send("POST", "/api/v1/containers/db/stop?remove=true")
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(*fake.changes.lock().unwrap(), ["stop id-db"]);
 }
 
 /// The engine of [`with_others`] with volumes and networks: `db` mounts `shop_data` and joins
@@ -2805,7 +3150,7 @@ async fn the_volumes_and_networks_endpoints_answer_no_method_that_could_change_o
     }
 }
 
-// Verifies: API-foreign-containers-watched-read-only API-volumes-networks-watched-read-only G-31 G-32
+// Verifies: API-foreign-containers-started-stopped-removed API-volumes-networks-watched-read-only G-31 G-32
 #[tokio::test(flavor = "multi_thread")]
 async fn the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_another_order() {
     let fake = with_volumes_and_networks();

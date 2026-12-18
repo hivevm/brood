@@ -284,3 +284,104 @@ async fn the_api_starts_a_workspace_and_runs_claude_code_in_it() {
     );
     assert!(raw.contains(r#""code":7"#), "{raw}");
 }
+
+/// Removes a container with its anonymous volumes when dropped, where the test left it.
+struct Left {
+    id: String,
+    volume: Option<String>,
+}
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        let (id, volume) = (self.id.clone(), self.volume.clone());
+        let _ = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let docker = Docker::connect_with_defaults().expect("engine");
+                    let options = RemoveContainerOptionsBuilder::new()
+                        .force(true)
+                        .v(true)
+                        .build();
+                    let _ = docker.remove_container(&id, Some(options)).await;
+                    if let Some(volume) = volume {
+                        let none = None::<bollard::query_parameters::RemoveVolumeOptions>;
+                        let _ = docker.remove_volume(&volume, none).await;
+                    }
+                });
+        })
+        .join();
+    }
+}
+
+// Verifies: API-foreign-containers-started-stopped-removed
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a container engine"]
+async fn the_backend_stops_starts_and_removes_a_container_and_keeps_its_anonymous_volume() {
+    let backend = DockerBackend::connect().expect("engine");
+    backend.pull(IMAGE).await.expect("pull the image");
+    let docker = Docker::connect_with_defaults().expect("engine");
+    let create = async |auto_remove: bool| {
+        let body = ContainerCreateBody {
+            image: Some(IMAGE.into()),
+            // The shell ends by the signal of the stop, so that the test waits for no kill.
+            cmd: Some(
+                [
+                    "sh",
+                    "-c",
+                    "trap 'exit 0' TERM; while :; do sleep 0.1; done",
+                ]
+                .map(String::from)
+                .into(),
+            ),
+            host_config: Some(bollard::models::HostConfig {
+                auto_remove: Some(auto_remove),
+                mounts: Some(vec![bollard::models::Mount {
+                    target: Some("/kept".into()),
+                    typ: Some(bollard::models::MountType::VOLUME),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let options = None::<bollard::query_parameters::CreateContainerOptions>;
+        let id = docker
+            .create_container(options, body)
+            .await
+            .expect("create")
+            .id;
+        let mut left = Left { id, volume: None };
+        backend.start(&left.id).await.expect("start");
+        let inspect = docker.inspect_container(&left.id, None).await.unwrap();
+        left.volume = inspect.mounts.unwrap_or_default()[0].name.clone();
+        left
+    };
+    let state = async |id: &str| {
+        let entries = backend.containers().await.unwrap();
+        entries.into_iter().find(|c| c.id == id).map(|c| c.state)
+    };
+
+    let kept = create(false).await;
+    assert!(!backend.removed_once_stopped(&kept.id).await.unwrap());
+    assert!(
+        backend.remove_stopped(&kept.id).await.is_err(),
+        "the engine refuses the removal of a running container"
+    );
+    assert_eq!(state(&kept.id).await.as_deref(), Some("running"));
+    backend.stop(&kept.id).await.unwrap();
+    assert_eq!(state(&kept.id).await.as_deref(), Some("exited"));
+    backend.start(&kept.id).await.unwrap();
+    assert_eq!(state(&kept.id).await.as_deref(), Some("running"));
+    backend.stop(&kept.id).await.unwrap();
+    backend.remove_stopped(&kept.id).await.unwrap();
+    assert_eq!(state(&kept.id).await, None);
+    let volume = kept.volume.as_deref().expect("an anonymous volume");
+    let volumes = backend.volumes().await.unwrap();
+    assert!(volumes.iter().any(|v| v.name == volume), "{volume} is gone");
+
+    let passing = create(true).await;
+    assert!(backend.removed_once_stopped(&passing.id).await.unwrap());
+}

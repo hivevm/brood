@@ -25,7 +25,7 @@ let session = null;
 let processView = null;
 // The containers Brood did not start, as their stream last told them; the id of the one shown in
 // the middle, the socket of its logs, and when they were last asked for, so that a stream that
-// fails is not asked again at once (API-foreign-containers-watched-read-only).
+// fails is not asked again at once (API-foreign-containers-started-stopped-removed).
 let containers = [];
 let shownContainer = null;
 let containerLogs = null;
@@ -56,32 +56,52 @@ function runningOf(items) {
 // The list of Workspaces, kept live by the events stream.
 
 function render() {
-  $("empty").hidden = workspaces.length > 0;
+  // A start stands in the list by itself until the engine shows its Workspace.
+  const alone = starts.filter((s) => s.state !== "done" && !workspaces.some((w) => startOf(w) === s));
+  $("empty").hidden = workspaces.length + alone.length > 0;
   $("count-workspaces").textContent = runningOf(workspaces);
   list.replaceChildren(
+    ...alone.map((s) => {
+      const button = element("button", { type: "button" },
+        element("div", { className: "name" },
+          element("span", { textContent: s.label }),
+          element("span", { className: `state ${s.state}`, textContent: startStates[s.state] })),
+        element("div", { className: "source", textContent: s.source }));
+      button.setAttribute("aria-current", String(s === shownStart));
+      button.addEventListener("click", () => showStart(s));
+      return element("li", {}, button);
+    }),
     ...workspaces.map((w) => {
+      const start = startOf(w);
+      const open = start && start.state !== "done" ? start : null;
       const button = element(
         "button",
         { type: "button" },
         element("div", { className: "name" },
           element("span", { textContent: w.name }),
-          element("span", { className: `state ${w.state}`, textContent: w.state })),
+          open
+            ? element("span", { className: `state ${open.state}`, textContent: startStates[open.state] })
+            : element("span", { className: `state ${w.state}`, textContent: w.state })),
         element("div", { className: "source", textContent: w.source }),
         ...(w.state === "running" ? [element("div", {
           className: "usage",
           textContent: usage[w.name] ? usageLine(usage[w.name]) : "",
         })] : []),
       );
-      button.setAttribute("aria-current", String(w.name === selected?.name && !shownContainer && !shownObject));
+      button.setAttribute("aria-current", String(shownStart
+        ? start === shownStart
+        : w.name === selected?.name && !shownContainer && !shownObject));
       button.dataset.name = w.name;
-      button.addEventListener("click", () => select(w));
+      button.addEventListener("click", () => (open ? showStart(open) : select(w)));
       return element("li", {}, button);
     }),
   );
   renderDetails();
-  // A locked Workspace that runs again opens, while the user still looks at it.
+  renderStart();
+  // A locked Workspace that runs again opens, while the user still looks at it, once its start
+  // is through.
   const again = locked && !$("workspace").hidden && workspaces.find((w) => w.name === selected?.name);
-  if (again && again.state === "running") select(again);
+  if (again && again.state === "running" && startOf(again)?.state !== "starting") select(again);
 }
 
 // The details column of the Workspace selected, as the events stream last told it.
@@ -127,15 +147,23 @@ $("toggle-details").addEventListener("click", () => {
 // The menu of the Workspace selected, placed below its button.
 $("menu").addEventListener("beforetoggle", (event) => {
   if (event.newState !== "open") return;
+  $("show-start").hidden = !startOf(selected);
+  const listedAs = workspaces.find((w) => w.name === selected?.name);
+  $("give-display").hidden = listedAs?.display ?? true;
+  const runs = active(listedAs?.state);
+  $("stop-workspace").hidden = !runs;
+  $("start-workspace").hidden = !listedAs || runs;
   const at = $("menu-button").getBoundingClientRect();
   Object.assign($("menu").style, { position: "fixed", inset: "auto", left: `${at.left}px`, top: `${at.bottom + 4}px` });
 });
 
-// The middle shows one of four: the placeholder, the start of a Workspace, the Workspace, or a
-// container Brood did not start.
+// The middle shows one of these: the placeholder, the form that starts a Workspace, what a start
+// reports, the Workspace, or a container, volume, or network Brood did not start.
 function showMiddle(which) {
   $("placeholder").hidden = which !== "placeholder";
   $("new-workspace").hidden = which !== "new";
+  $("starting").hidden = which !== "starting";
+  if (which !== "starting") shownStart = null;
   $("workspace").hidden = which !== "workspace";
   $("container").hidden = which !== "container";
   $("object").hidden = which !== "object";
@@ -146,13 +174,23 @@ function showMiddle(which) {
     renderObjects("networks");
   }
   $("new").setAttribute("aria-current", String(which === "new"));
-  // A start opens its Workspace only while the user still looks at it.
-  if (which !== "new") startedName = null;
 }
+
+// The menu at the foot of the sidebar opens above its button and closes with a choice.
+$("app-menu").addEventListener("beforetoggle", (event) => {
+  if (event.newState !== "open") return;
+  const at = $("app-menu-button").getBoundingClientRect();
+  Object.assign($("app-menu").style, {
+    left: `${at.left}px`, bottom: `${innerHeight - at.top + 4}px`, width: `${at.width}px`,
+  });
+});
+$("app-menu").addEventListener("click", (event) => {
+  if (event.target.closest("button")) $("app-menu").hidePopover();
+});
 
 $("new").addEventListener("click", () => {
   showMiddle("new");
-  $("details").hidden = true;
+  render();
   $("clone-from").focus();
 });
 
@@ -166,12 +204,7 @@ function watch() {
       connection.title = "";
       workspaces = message.workspaces;
       render();
-      // A Workspace the page just started opens once the list shows it running.
-      const started = workspaces.find((w) => w.name === startedName && w.state === "running");
-      if (started && !$("new-workspace").hidden) {
-        startedName = null;
-        select(started);
-      }
+      openStarted();
     } else if (message.error) {
       connection.textContent = "engine error";
       connection.title = message.error;
@@ -183,7 +216,9 @@ function watch() {
   });
 }
 
-// Starting a Workspace, with its phases as they begin.
+// The starts this page asked for, several at once where the user likes. Each shows its phases as
+// they begin at its own place in the list of Workspaces, and the form only begins it. A start runs
+// to its end without the page, so one that the page forgot by a reload still ends as a Workspace.
 
 const phaseNames = {
   cloning: "Cloning",
@@ -208,8 +243,146 @@ const phaseNames = {
   "installing-claude": "Installing Claude Code",
 };
 
-// The name of the Workspace the page started last, until the list shows it running.
-let startedName = null;
+const startStates = { starting: "starting", failed: "start failed", done: "started" };
+
+// Each start: its request, the folder or URL its Workspace will name as its source, its state, the
+// Workspace's name once it runs, and the list of its phases, which fills while it is not shown.
+const starts = [];
+// The start the middle shows.
+let shownStart = null;
+
+// The start of a Workspace: by its name once the start told it, by its source until then.
+function startOf(workspace) {
+  return starts.find((s) => (s.name ? s.name === workspace.name : s.source === workspace.source));
+}
+
+function forgetStart(start) {
+  const at = starts.indexOf(start);
+  if (at >= 0) starts.splice(at, 1);
+}
+
+function begin(request, source) {
+  const earlier = starts.find((s) => s.source === source);
+  if (earlier?.state === "starting") return showStart(earlier);
+  if (earlier) forgetStart(earlier);
+  const start = {
+    request,
+    source,
+    label: source.split(/[/:]/).pop().replace(/\.git$/, "") || source,
+    state: "starting",
+    name: null,
+    // Whether its Workspace opens by itself once it runs, while the user still looks at the start.
+    follow: true,
+    log: element("ol", { className: "phases" }),
+  };
+  starts.push(start);
+  const note = (text, className = "") => start.log.append(element("li", { className, textContent: text }));
+  const end = (state) => {
+    start.state = state;
+    render();
+    openStarted();
+  };
+  const socket = new WebSocket(`${wsBase}/api/v1/start`);
+  socket.addEventListener("open", () => socket.send(JSON.stringify(request)));
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    // The newest line stays in sight, unless the user scrolled up.
+    const view = $("start-log");
+    const atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
+    if (message.phase === "output") {
+      // A command's output, as it comes, in one block below its phase.
+      let block = start.log.lastElementChild;
+      if (!block || block.tagName !== "PRE") {
+        block = element("pre", { className: "output" });
+        start.log.append(block);
+      }
+      const blockAtEnd = block.scrollHeight - block.scrollTop - block.clientHeight < 40;
+      block.append(message.detail ?? "");
+      if (blockAtEnd) block.scrollTop = block.scrollHeight;
+    } else if (message.phase) {
+      const text = phaseNames[message.phase] ?? message.phase;
+      note(message.detail ? `${text} · ${message.detail}` : text);
+    } else if (message.done) {
+      start.name = message.done.name;
+      // Its container stood still before this start, so that a terminal from then is gone. One
+      // opened while the start went on runs, and stays.
+      if (message.done.outcome !== "running" && selected?.name === start.name && !session?.runs()) {
+        drafts[selected.name] = $("prompt-text").value;
+        const looked = !$("workspace").hidden;
+        const workspace = { ...selected, state: "running" };
+        closeTabs();
+        selected = null;
+        // In view, it opens anew at once; otherwise once the user selects it.
+        if (looked) select(workspace);
+      }
+      note(`${start.name} is ${message.done.outcome === "running" ? "running already" : "running"}`);
+      end("done");
+    } else if (message.error) {
+      note(message.error, "error");
+      end("failed");
+    }
+    if (start === shownStart && atEnd) view.scrollTop = view.scrollHeight;
+  });
+  socket.addEventListener("close", () => {
+    if (start.state !== "starting") return;
+    note("the connection to the start broke; it may still run to its end", "error");
+    end("failed");
+  });
+  showStart(start);
+}
+
+function showStart(start) {
+  showMiddle("starting");
+  shownStart = start;
+  $("start-log").replaceChildren(start.log);
+  render();
+  // Each block of output lost its place while it was not shown.
+  for (const view of [...start.log.querySelectorAll(".output"), $("start-log")]) view.scrollTop = view.scrollHeight;
+}
+
+// The head and the buttons of the start shown.
+function renderStart() {
+  const start = shownStart;
+  if (!start) return;
+  $("start-title").textContent = start.name ?? start.label;
+  $("start-state").textContent = startStates[start.state];
+  $("start-state").className = `state ${start.state}`;
+  $("start-source").textContent = start.source;
+  $("start-open").hidden = start.state === "starting"
+    || !workspaces.some((w) => startOf(w) === start);
+  $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
+}
+
+// The Workspace of the start shown opens once the list shows it running.
+function openStarted() {
+  if (shownStart?.state !== "done" || !shownStart.follow) return;
+  const workspace = workspaces.find((w) => w.name === shownStart.name && w.state === "running");
+  if (workspace) select(workspace);
+}
+
+$("start-open").addEventListener("click", () => {
+  const workspace = workspaces.find((w) => startOf(w) === shownStart);
+  if (workspace) select(workspace);
+});
+$("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
+$("start-dismiss").addEventListener("click", () => {
+  const workspace = workspaces.find((w) => startOf(w) === shownStart);
+  forgetStart(shownStart);
+  if (workspace) {
+    select(workspace);
+    return;
+  }
+  showMiddle("placeholder");
+  $("placeholder").textContent = "Select a Workspace.";
+  render();
+});
+$("show-start").addEventListener("click", () => {
+  $("menu").hidePopover();
+  const start = selected && startOf(selected);
+  if (!start) return;
+  start.follow = false;
+  showStart(start);
+});
 
 // Says what a start does with the two fields as they are: a Git URL is cloned, into the folder
 // where one is given and into Brood's volume otherwise; a folder alone is the project itself.
@@ -329,53 +502,35 @@ $("start").addEventListener("submit", (event) => {
   event.preventDefault();
   const url = $("clone-from").value.trim();
   const folder = $("folder").value.trim();
-  const button = event.target.querySelector("button[type=submit]");
-  const phases = $("phases");
-  phases.replaceChildren();
-  button.disabled = true;
-  const socket = new WebSocket(`${wsBase}/api/v1/start`);
-  let ended = false;
-  socket.addEventListener("open", () => {
-    socket.send(JSON.stringify({
-      source: url || folder,
-      into: url && folder !== filledIn ? folder : null,
-      logins: $("logins").value || null,
-      display: $("display").checked,
-    }));
-  });
-  socket.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
-    if (message.phase === "output") {
-      // A command's output, as it comes, in one block below its phase.
-      let block = phases.lastElementChild;
-      if (!block || block.tagName !== "PRE") {
-        block = element("pre", { className: "output" });
-        phases.append(block);
-      }
-      block.textContent += message.detail ?? "";
-    } else if (message.phase) {
-      const text = phaseNames[message.phase] ?? message.phase;
-      phases.append(element("li", { textContent: message.detail ? `${text} · ${message.detail}` : text }));
-    } else if (message.done) {
-      ended = true;
-      phases.append(element("li", { textContent: `${message.done.name} is ${message.done.outcome === "running" ? "running already" : "running"}` }));
-      $("clone-from").value = "";
-      $("folder").value = "";
-      fillIn();
-      const running = workspaces.find((w) => w.name === message.done.name && w.state === "running");
-      if (running) { if (!$("new-workspace").hidden) select(running); } else startedName = message.done.name;
-    } else if (message.error) {
-      ended = true;
-      phases.append(element("li", { className: "error", textContent: message.error }));
-    }
-  });
-  socket.addEventListener("close", () => {
-    button.disabled = false;
-    if (!ended) phases.append(element("li", { className: "error", textContent: "the start stopped without a result" }));
-  });
+  const request = {
+    source: url || folder,
+    into: url && folder !== filledIn ? folder : null,
+    logins: $("logins").value || null,
+    display: $("display").checked,
+  };
+  // As the Workspace will name its source: a clone in a host folder names its folder there.
+  const path = folder.replace(/(.)\/+$/, "$1");
+  const source = url && path ? `${path}/${url.replace(/\/+$/, "").split(/[/:]/).pop().replace(/\.git$/, "")}` : url || path;
+  $("clone-from").value = "";
+  $("folder").value = "";
+  fillIn();
+  begin(request, source);
 });
 
 // The selected Workspace and its tabs.
+
+// Whether a container in `state` can be stopped; any other can be started.
+function active(state) {
+  return ["running", "paused", "restarting"].includes(state);
+}
+
+// Closes the terminal and the process the tabs show; both Sessions run on.
+function closeTabs() {
+  session?.close();
+  session = null;
+  processView?.close();
+  processView = null;
+}
 
 function select(workspace) {
   const stopped = workspace.state !== "running";
@@ -386,12 +541,14 @@ function select(workspace) {
     // Each Workspace keeps the prompt not yet sent.
     if (selected) drafts[selected.name] = $("prompt-text").value;
     $("prompt-text").value = drafts[workspace.name] ?? "";
-    session?.close();
-    session = null;
-    processView?.close();
-    processView = null;
+    closeTabs();
     $("process-out").replaceChildren();
     $("process-status").textContent = "";
+    $("run-title").textContent = "";
+    $("run-out").textContent = "";
+    $("run-display").hidden = true;
+    runnables = [];
+    listed = [];
     $("content").textContent = "";
     $("entries").replaceChildren();
     $("crumbs").replaceChildren();
@@ -402,6 +559,7 @@ function select(workspace) {
   }
   selected = workspace;
   locked = stopped;
+  renderRuns();
   $("workspace").classList.toggle("locked", locked);
   $("locked-note").hidden = !locked;
   for (const tab of document.querySelectorAll('[role="tab"]')) tab.disabled = locked;
@@ -410,15 +568,19 @@ function select(workspace) {
   $("title").textContent = workspace.name;
   status.textContent = workspace.source;
   if (locked) {
-    $("locked-note").textContent = `${workspace.name} is ${workspace.state}; start it again to open it.`;
+    $("locked-text").textContent = {
+      paused: `${workspace.name} is paused; stop it in the menu beside its name, then start it again.`,
+      restarting: `${workspace.name} is restarting; it opens once it runs.`,
+    }[workspace.state] ?? `${workspace.name} is ${workspace.state}; start it again to open it.`;
+    $("locked-start").hidden = active(workspace.state);
     return;
   }
   if (detailsWanted) loadSessions();
   renderChat();
   fitPrompt();
-  // A new shell; a Session that runs on is opened from the column of Sessions, so that the page
-  // takes over no client's Session unasked.
-  if (!session) openTerminal({});
+  // The shell this page opened here before, or a new one. Any other Session is opened from the
+  // column of Sessions, so that the page takes over no client's Session unasked.
+  if (!session) openOwn("shell");
   if (current() === "files") browse(null);
   if (current() === "run") loadRunnables();
 }
@@ -435,19 +597,77 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
     }
     if (tab.dataset.tab === "files" && !$("entries").childElementCount) browse(null);
     if (tab.dataset.tab === "run") loadRunnables();
-    // A hidden tab has no height to scroll; it shows its newest message when it opens.
-    if (tab.dataset.tab === "claude") $("chat").scrollTop = $("chat").scrollHeight;
+    // A hidden tab has no height: the chat scrolls to its newest message, and the prompt takes the
+    // height of its text, when the tab opens.
+    if (tab.dataset.tab === "claude") {
+      fitPrompt();
+      $("chat").scrollTop = $("chat").scrollHeight;
+    }
   });
 }
 
-$("open-shell").addEventListener("click", () => openTerminal({}));
-$("open-claude").addEventListener("click", () => openTerminal({ claude: true }));
+$("open-shell").addEventListener("click", () => openOwn("shell"));
+$("open-claude").addEventListener("click", () => openOwn("claude"));
+$("new-shell").addEventListener("click", () => openTerminal({}));
+
+// The Sessions this page opened, by Workspace: its `shell` and its `claude`, each with its id and
+// its start, since the ids begin again with the Brood Server. They outlive a reload of the page.
+// One read back after a reload is `restored` until the page attaches to it again.
+const own = JSON.parse(sessionStorage.getItem("brood.own") ?? "{}");
+for (const kinds of Object.values(own)) {
+  for (const kept of Object.values(kinds)) kept.restored = true;
+}
+let asked = 0;
+
+function saveOwn() {
+  sessionStorage.setItem("brood.own", JSON.stringify(own));
+}
+
+function forgetOwn(workspace, id) {
+  for (const [kind, kept] of Object.entries(own[workspace.name] ?? {})) {
+    if (kept.id === id) delete own[workspace.name][kind];
+  }
+  saveOwn();
+}
+
+async function rememberOwn(workspace, kind, id) {
+  const info = (await fetchSessions(workspace).catch(() => [])).find((s) => s.id === id && !s.exit);
+  if (!info) return;
+  (own[workspace.name] ??= {})[kind] = { id, started: info.started };
+  saveOwn();
+}
+
+// Goes back to the shell or the Claude Code this page opened in the Workspace, where it still
+// runs, and starts one otherwise: a change between the two leaves no Session behind.
+async function openOwn(kind) {
+  const workspace = selected;
+  // The last choice counts, so that one still looked up opens no more.
+  const ask = ++asked;
+  if (session?.kind === kind && session.runs()) return session.focus();
+  const kept = own[workspace.name]?.[kind];
+  let found = null;
+  if (kept) {
+    const listed = await fetchSessions(workspace).catch(() => null);
+    if (ask !== asked || !still(workspace)) return;
+    // Another Session now would leave the one kept behind, which may well run.
+    if (!listed) {
+      status.textContent = "the Sessions could not be listed; open it again";
+      return;
+    }
+    found = listed.find((s) => s.id === kept.id && s.started === kept.started && !s.exit);
+    // After a reload another client may write to it, such as a copy of this page.
+    if (found?.attached && kept.restored) found = null;
+  }
+  if (found) delete kept.restored;
+  openTerminal({ claude: kind === "claude", session: found?.id ?? null, kind });
+}
 
 // A terminal: the login shell, Claude Code in the Workspace's folder, or a terminal Session that
 // runs. Closing it, or the page, detaches; the Session runs on.
 
-function openTerminal({ claude = false, session: attach = null, watch = false } = {}) {
+function openTerminal({ claude = false, session: attach = null, watch = false, kind = claude ? "claude" : "shell" } = {}) {
   const workspace = selected;
+  asked++;
   session?.close();
   pane.replaceChildren();
   const what = attach ? `${watch ? "watching " : ""}Session ${attach}` : claude ? "Claude Code" : "shell";
@@ -460,7 +680,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false } 
   fit.fit();
 
   const url = `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal`
-    + `?rows=${terminal.rows}&cols=${terminal.cols}${claude ? "&claude=true" : ""}`
+    + `?rows=${terminal.rows}&cols=${terminal.cols}${claude && !attach ? "&claude=true" : ""}`
     + `${attach ? `&session=${attach}` : ""}${watch ? "&watch=true" : ""}`;
   let id = attach;
   const socket = new WebSocket(url);
@@ -481,10 +701,12 @@ function openTerminal({ claude = false, session: attach = null, watch = false } 
     const message = JSON.parse(event.data);
     if (message.session !== undefined) {
       id = message.session;
+      if (!attach) rememberOwn(workspace, kind, id);
       status.textContent = `${what === `Session ${id}` ? what : `${what}, Session ${id}`} · ${workspace.source}`;
       return;
     }
     ended = true;
+    if (!watch) forgetOwn(workspace, id);
     if (message.exit) {
       const how = message.exit.signal ? `signal ${message.exit.signal}` : `status ${message.exit.code}`;
       status.textContent = `${what} ended with ${how}`;
@@ -514,6 +736,9 @@ function openTerminal({ claude = false, session: attach = null, watch = false } 
     if (!watch && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ resize: { rows, cols } }));
   });
   session = {
+    kind: watch ? null : kind,
+    runs: () => !ended && socket.readyState <= WebSocket.OPEN,
+    focus: () => terminal.focus(),
     restyle() {
       terminal.options.cursorBlink = settings.terminalBlink;
       terminal.options.fontSize = settings.terminalSize;
@@ -726,14 +951,16 @@ function sessionState(s) {
 async function loadSessions() {
   const workspace = selected;
   if (!workspace || locked) return;
-  let listed;
+  let answered;
   try {
-    listed = await fetchSessions(workspace);
+    answered = await fetchSessions(workspace);
   } catch (e) {
-    if (still(workspace)) $("no-sessions").textContent = String(e);
+    if (still(workspace) && !locked) $("no-sessions").textContent = String(e);
     return;
   }
-  if (!still(workspace)) return;
+  if (!still(workspace) || locked) return;
+  listed = answered;
+  renderRuns();
   $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
   const now = Math.floor(Date.now() / 1000);
   // The list is built again only when it changed, so that a focus or a click stays.
@@ -762,30 +989,82 @@ async function loadSessions() {
         tool(`Open Session ${s.id}`, '<path d="M6 3H3v10h10v-3M9 2h5v5M14 2 7 9"/>', () => openSession(s, false)),
         tool(`Watch Session ${s.id}`, '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/>',
           () => openSession(s, true), Boolean(s.exit)),
-        tool(`End Session ${s.id}`, '<path d="M4 4l8 8M12 4l-8 8"/>', () => endSession(workspace, s), Boolean(s.exit), "end")));
+        tool(s.exit ? `Clear Session ${s.id} and its output` : `End Session ${s.id}`, '<path d="M4 4l8 8M12 4l-8 8"/>', () => (s.exit ? clearSession(workspace, s) : endSession(workspace, s)), false, "end")));
   }));
 }
 
 $("refresh-sessions").addEventListener("click", () => loadSessions());
 
-// Ends a Session by its id with SIGTERM, after asking (API-sessions-resume-where-stopped §7).
-async function endSession(workspace, info) {
-  const what = info.command.length ? info.command.join(" ") : "the login shell";
-  if (!confirm(`End Session ${info.id} (${what})?`)) return;
+async function signalSession(workspace, info, signal) {
   const response = await fetch(
     `/api/v1/workspaces/${encodeURIComponent(workspace.name)}/sessions/${info.id}/kill`,
-    { method: "POST" });
-  if (!response.ok) {
-    const answer = await response.json().catch(() => ({}));
-    // An alert, since the next poll of the list would clear a line beneath it.
-    alert(`Session ${info.id} did not end: ${answer.error ?? `refused with ${response.status}`}`);
-    return;
-  }
-  sessionsShown = "";
-  setTimeout(loadSessions, 500);
+    { method: "POST", body: JSON.stringify({ signal }) });
+  if (response.ok) return true;
+  const answer = await response.json().catch(() => ({}));
+  // One that ended by itself just before needs no signal.
+  const now = await fetchSessions(workspace).catch(() => null);
+  if (now && !now.some((s) => s.id === info.id && s.started === info.started && !s.exit)) return true;
+  // An alert, since the next poll of the list would clear a line beneath it.
+  alert(`Session ${info.id} did not end: ${answer.error ?? `refused with ${response.status}`}`);
+  return false;
 }
+
+// The Session once it ended, null where a client received its exit and it is gone, or undefined
+// where it still runs after 3 seconds.
+async function endOf(workspace, info) {
+  for (let i = 0; i < 10; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const now = (await fetchSessions(workspace)).find((s) => s.id === info.id && s.started === info.started);
+    if (!now) return null;
+    if (now.exit) return now;
+  }
+  return undefined;
+}
+
+// Sends `signal` to a Session and waits for its end; one that runs on gets SIGKILL, where the user
+// agrees. Answers whether it ended.
+async function endWith(workspace, info, signal) {
+  if (!await signalSession(workspace, info, signal)) return false;
+  let now = await endOf(workspace, info);
+  if (now === undefined) {
+    if (!confirm(`Session ${info.id} of ${workspace.name} still runs after SIG${signal}. End it with SIGKILL?`)) return false;
+    if (!await signalSession(workspace, info, "KILL")) return false;
+    now = await endOf(workspace, info);
+  }
+  // The end was asked for, so a terminal nobody is attached to leaves the list at once; a
+  // command keeps its output until the user clears it.
+  if (now && !now.attached && now.kind === "terminal") clearSession(workspace, now);
+  return now !== undefined;
+}
+
+// Ends a Session by its id, after asking (API-sessions-resume-where-stopped §7). An interactive
+// shell ignores SIGTERM, so the login shell gets SIGHUP, as from a terminal that closes. One that
+// runs on gets SIGKILL, where the user agrees.
+async function endSession(workspace, info) {
+  const shell = info.kind === "terminal" && !info.command.length;
+  const signal = shell ? "HUP" : "TERM";
+  const what = shell ? "the login shell" : info.command.join(" ");
+  if (!confirm(`End Session ${info.id} (${what}) with SIG${signal}?`)) return;
+  try {
+    await endWith(workspace, info, signal);
+  } catch (e) {
+    alert(`Session ${info.id}: ${e}`);
+  } finally {
+    if (still(workspace)) loadSessions();
+  }
+}
+
+// Receives the exit of a Session that ended, which takes it from the list
+// (API-sessions-resume-where-stopped §6).
+function clearSession(workspace, info) {
+  const socket = new WebSocket(`${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/`
+    + `${info.kind === "terminal" ? "terminal" : "process"}?session=${info.id}`);
+  socket.addEventListener("close", () => { if (still(workspace)) loadSessions(); });
+}
+
 setInterval(() => {
-  if (selected && !$("details").hidden && !document.hidden) loadSessions();
+  const seen = !$("details").hidden || (!$("workspace").hidden && current() === "run");
+  if (selected && seen && !document.hidden) loadSessions();
 }, 3000);
 
 // The address of a forward on the host, as the browser there opens it.
@@ -813,35 +1092,64 @@ function forwardText(f) {
 function openSession(info, watch) {
   if (info.kind === "terminal") {
     document.querySelector('[role="tab"][data-tab="terminal"]').click();
-    openTerminal({ session: info.id, watch });
+    const kinds = Object.entries(own[selected.name] ?? {});
+    const kind = kinds.find(([, kept]) => kept.id === info.id && kept.started === info.started)?.[0] ?? null;
+    openTerminal({ session: info.id, watch, kind });
   } else {
+    const workspace = selected;
+    const entry = runnables.find((e) => sessionsOf(workspace, e, [info]).length);
+    if (entry) {
+      runChosen[workspace.name] = entry.key;
+      showRunHead(entry);
+    } else {
+      delete runChosen[workspace.name];
+      $("run-title").textContent = `Session ${info.id}`;
+      $("run-out").textContent = "";
+    }
+    showProcess(info.id, watch, entry);
+    renderRuns();
     document.querySelector('[role="tab"][data-tab="run"]').click();
-    showProcess(info.id, watch);
   }
 }
 
-// A process Session in the tab Run: its kept output, then what it prints, then its exit.
-function showProcess(id, watch = false) {
+// A process Session in the tab Run: its kept output, then what it prints, then its exit, which is
+// kept for the entry it belongs to.
+function showProcess(id, watch = false, entry = null) {
   const workspace = selected;
   processView?.close();
   const out = $("process-out");
   out.replaceChildren();
+  $("run-display").hidden = true;
+  // The end of the output so far, where a program says that it found no display.
+  let tail = "";
+  const print = (text, node = text) => {
+    // The newest line stays in sight, unless the user scrolled up.
+    const atEnd = out.scrollHeight - out.scrollTop - out.clientHeight < 40;
+    out.append(node);
+    if (atEnd) out.scrollTop = out.scrollHeight;
+    tail = (tail + text).slice(-2000);
+    hintDisplay(tail);
+  };
   $("process-status").textContent = `Session ${id} · connecting`;
   const socket = new WebSocket(
     `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/process?session=${id}${watch ? "&watch=true" : ""}`);
   let ended = false;
   socket.addEventListener("message", (event) => {
+    // Another output took its place.
+    if (ended) return;
     const message = JSON.parse(event.data);
     if (message.session !== undefined) {
       $("process-status").textContent = `Session ${id} · attached`;
     } else if (message.stdout !== undefined) {
-      out.append(message.stdout);
+      print(message.stdout);
     } else if (message.stderr !== undefined) {
-      out.append(element("span", { className: "stderr", textContent: message.stderr }));
+      print(message.stderr, element("span", { className: "stderr", textContent: message.stderr }));
     } else if (message.exit) {
       ended = true;
       const how = message.exit.signal ? `signal ${message.exit.signal}` : `status ${message.exit.code}`;
-      $("process-status").textContent = `Session ${id} ended with ${how}`;
+      const text = `Session ${id} ended with ${how}`;
+      $("process-status").textContent = text;
+      if (entry) runEnded.set(runId(workspace, entry.key), { exit: message.exit, text, output: [...out.childNodes] });
       loadSessions();
     } else if (message.taken_over) {
       ended = true;
@@ -862,42 +1170,141 @@ function showProcess(id, watch = false) {
   };
 }
 
-// The removal of a Workspace: its container goes with what runs in it; its source stays.
+// The end of a Workspace: a stop keeps its container, a removal takes it. What runs in it goes with
+// either; its source stays.
+
+// Asks `brood serve` to end a Workspace, and the user where Sessions run in it. Answers whether it
+// did.
+async function endWorkspace(workspace, method, path, question) {
+  try {
+    let response = await fetch(path, { method });
+    let answer = await response.json().catch(() => ({}));
+    if (response.status === 409) {
+      const running = (answer.sessions ?? [])
+        .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
+        .join("\n");
+      // Without a Session, the answer says why none could be listed.
+      const why = running ? `Sessions run in ${workspace.name}:\n${running}`
+        : `${answer.error}\n\nWhat runs in ${workspace.name} ends.`;
+      if (!confirm(`${why}\n\n${question}`)) return false;
+      response = await fetch(`${path}?force=true`, { method });
+      answer = await response.json().catch(() => ({}));
+    }
+    if (!response.ok) throw new Error(answer.error ?? `the request was refused with ${response.status}`);
+  } catch (e) {
+    // An alert, since the user may look at something else by now.
+    alert(`${workspace.name}: ${e.message}`);
+    return false;
+  }
+  // What ran in it is gone.
+  delete own[workspace.name];
+  saveOwn();
+  localStorage.removeItem(`brood.runs.${workspace.name}`);
+  delete runChosen[workspace.name];
+  for (const kept of [runLogs, runErrors, runAnswers, runEnded]) {
+    for (const id of kept.keys()) if (id.startsWith(`${workspace.name}\n`)) kept.delete(id);
+  }
+  const start = startOf(workspace);
+  if (start && start.state !== "starting") forgetStart(start);
+  return true;
+}
+
+// Removes the container of a Workspace. Answers whether it went.
+async function removeContainer(workspace) {
+  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
+  if (!await endWorkspace(workspace, "DELETE", path, "Remove it all the same?")) return false;
+  if (still(workspace)) {
+    closeTabs();
+    selected = null;
+  }
+  return true;
+}
+
+$("stop-workspace").addEventListener("click", async () => {
+  const workspace = selected;
+  $("menu").hidePopover();
+  if (!workspace) return;
+  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}/stop`;
+  status.textContent = `stopping ${workspace.name} …`;
+  const stopped = await endWorkspace(workspace, "POST", path, "Stop it all the same?");
+  if (!stopped) {
+    if (still(workspace) && status.textContent.startsWith("stopping")) status.textContent = workspace.source;
+    return;
+  }
+  // The events stream tells of the stop up to a second later.
+  const listedAs = workspaces.find((w) => w.name === workspace.name);
+  if (listedAs?.state === "running") listedAs.state = "exited";
+  if (!still(workspace)) return render();
+  const looked = !$("workspace").hidden;
+  // It opens anew, locked, since what its tabs show is gone.
+  closeTabs();
+  if (looked) {
+    $("workspace").hidden = true;
+    select(listedAs ?? { ...workspace, state: "exited" });
+  } else {
+    selected = null;
+    render();
+  }
+});
+
+// Starts the container of a Workspace that stopped, as `brood up` does with its source. The
+// container keeps the display and the logins it was created with.
+function startWorkspace() {
+  if ($("menu").matches(":popover-open")) $("menu").hidePopover();
+  const workspace = workspaces.find((w) => w.name === selected?.name);
+  if (workspace) begin({ source: workspace.source, into: null, logins: workspace.logins }, workspace.source);
+}
+$("start-workspace").addEventListener("click", startWorkspace);
+$("locked-start").addEventListener("click", startWorkspace);
 
 $("remove-workspace").addEventListener("click", async () => {
   const workspace = selected;
   $("menu").hidePopover();
   if (!workspace) return;
   if (!confirm(`Remove ${workspace.name}? Its container goes; ${workspace.source} stays.`)) return;
-  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
-  let response = await fetch(path, { method: "DELETE" });
-  if (response.status === 409) {
-    const answer = await response.json();
-    const running = answer.sessions
-      .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
-      .join("\n");
-    if (!confirm(`Sessions run in ${workspace.name}:\n${running}\n\nRemove it with them?`)) return;
-    response = await fetch(`${path}?force=true`, { method: "DELETE" });
-  }
-  if (!response.ok) {
-    const answer = await response.json().catch(() => ({}));
-    status.textContent = answer.error ?? `the removal was refused with ${response.status}`;
-    return;
-  }
+  const shown = () => still(workspace) && !$("workspace").hidden;
+  const looked = shown();
+  if (!await removeContainer(workspace)) return;
   // Its chat goes with it: a new Workspace of the same name starts without it.
   delete chats[workspace.name];
   delete drafts[workspace.name];
   localStorage.removeItem(chatKey(workspace.name));
-  if (!still(workspace)) return;
-  session?.close();
-  session = null;
-  processView?.close();
-  processView = null;
-  selected = null;
+  if (!looked || selected) return;
   showMiddle("placeholder");
   $("placeholder").textContent = `${workspace.name} is removed; \`brood up ${workspace.source}\` brings it back.`;
   render();
 });
+
+// Creates the container of the Workspace selected anew with the host's display, which a container
+// gets only when it is created (SEC-host-display-for-workspace §5). It asks first, and keeps the
+// logins the container had. Nothing is removed where the host has no display to give.
+async function giveDisplay() {
+  if ($("menu").matches(":popover-open")) $("menu").hidePopover();
+  const workspace = workspaces.find((w) => w.name === selected?.name);
+  if (!workspace) return;
+  // What a Git URL's definition needs of this host is allowed on the command line alone, where
+  // the user names it: a start from here could be refused once the container is gone.
+  if (!workspace.source.startsWith("/")) {
+    alert(`${workspace.name} comes from a Git URL. Create its container anew on the command line:\n\n`
+      + `brood rm ${workspace.name}\n`
+      + `brood up --display${workspace.logins ? ` --logins ${workspace.logins}` : ""} ${workspace.source}\n\n`
+      + "Give --allow-host-command and --allow-host-ports again where it was created with them.");
+    return;
+  }
+  const host = await answer("/api/v1/host/display");
+  if (!host?.available) {
+    alert(`This host gives no display: ${host?.reason ?? "brood serve did not answer"}. Start brood serve in your desktop session.`);
+    return;
+  }
+  if (!confirm(`Create the container of ${workspace.name} anew, with this host's display?\n\n`
+    + `What runs in it ends, and what was installed in it by hand goes; ${workspace.source} and the volumes stay. `
+    + "Where the new one cannot be created, such as after a change of the devcontainer.json that Brood refuses, "
+    + "there is none until a start succeeds.\n\n"
+    + "Where the host has X11, any process in the Workspace can then read the screen and the keys typed.")) return;
+  if (!await removeContainer(workspace)) return;
+  begin({ source: workspace.source, into: null, logins: workspace.logins, display: true }, workspace.source);
+}
+$("give-display").addEventListener("click", () => giveDisplay());
 
 // The files, read-only.
 
@@ -1212,93 +1619,324 @@ function size(bytes) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
 }
 
-// The tab Run: the Workspace's VS Code tasks and launch configurations, each run as a process
-// Session shown below them (API-vscode-runs-with-aliases §7).
+// The tab Run: the Workspace's launch configurations and tasks on the left, each with its buttons
+// Start, Restart, and Stop, and the output of the one chosen on the right. Each runs as a process
+// Session (API-vscode-runs-with-aliases §7), which Stop signals and which outlives the page.
 
+// What `.vscode` of the Workspace selected names, as last read: each entry with its `key`.
+let runnables = [];
 let runInputs = [];
+// The Sessions of the Workspace selected, as last listed.
+let listed = [];
+// What the list shows, to build it again only when it changes.
+let runsShown = "";
+// By Workspace and key: the request under way, which aborts what runs before the main command; the
+// log of what ran before it; the error it ended with; the answers to its inputs; what is stopping.
+// The answers stay out of the browser's storage, since one can be a password.
+const runRequests = new Map();
+const runLogs = new Map();
+const runErrors = new Map();
+const runAnswers = new Map();
+const runStopping = new Set();
+// The Session an entry ran last, once this page received its exit, which takes it from the Brood
+// Server: its exit and its output.
+const runEnded = new Map();
+// The entry whose output is shown, by Workspace.
+const runChosen = {};
+
+const runId = (workspace, key) => `${workspace.name}\n${key}`;
+
+// The Sessions each entry started, by its key, kept for each page of this browser: the id and the
+// start of each, since the ids begin again with the Brood Server.
+function runsOf(name) {
+  try {
+    return JSON.parse(localStorage.getItem(`brood.runs.${name}`)) ?? {};
+  } catch {
+    return {};
+  }
+}
+
+function keepRun(name, key, sessions) {
+  const kept = runsOf(name);
+  kept[key] = sessions;
+  localStorage.setItem(`brood.runs.${name}`, JSON.stringify(kept));
+}
+
+// The Sessions of an entry among `among`, those that ended too. A background task names itself in
+// its command, so that one a launch or `brood task` started is found as well.
+function sessionsOf(workspace, entry, among = listed) {
+  const kept = runsOf(workspace.name)[entry.key] ?? [];
+  return among.filter((s) => s.kind === "process" && (
+    kept.some((k) => k.id === s.id && k.started === s.started)
+    || (entry.request.task && s.command[0] === "env" && s.command[1] === `BROOD_TASK=${entry.request.task}`)));
+}
+
+function runState(workspace, entry) {
+  const id = runId(workspace, entry.key);
+  if (runStopping.has(id)) return { state: "stopping", text: "stopping …" };
+  if (runRequests.has(id)) return { state: "preparing", text: "preparing …" };
+  const sessions = sessionsOf(workspace, entry);
+  const live = sessions.filter((s) => !s.exit);
+  if (live.length) {
+    // A compound that failed part way runs on with what it started before.
+    const partly = runErrors.has(id) ? " · not all of it started" : "";
+    return { state: "live", text: `running · Session ${live.map((s) => s.id).join(", ")}${partly}` };
+  }
+  if (runErrors.has(id)) return { state: "failed", text: "failed" };
+  const exit = sessions.at(-1)?.exit ?? runEnded.get(id)?.exit;
+  if (exit) {
+    const { signal, code } = exit;
+    return { state: signal || !code ? "ended" : "failed", text: signal ? `ended by signal ${signal}` : `ended with ${code}` };
+  }
+  return { state: "", text: "" };
+}
+
+const runIcons = {
+  start: '<path d="M5 3.5v9l7-4.5z"/>',
+  restart: '<path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/>',
+  stop: '<path d="M4.5 4.5h7v7h-7z"/>',
+};
+
+// The buttons of an entry, as its state allows them.
+function runTools(workspace, entry, state) {
+  const button = (kind, label, onClick) => {
+    const b = element("button", { type: "button", className: kind, title: `${label} ${entry.name}`, disabled: state === "stopping" });
+    b.setAttribute("aria-label", `${label} ${entry.name}`);
+    b.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${runIcons[kind]}</svg>`;
+    b.addEventListener("click", () => onClick(workspace, entry));
+    return b;
+  };
+  if (state === "live") return [button("restart", "Restart", restartRun), button("stop", "Stop", stopRun)];
+  if (state === "preparing" || state === "stopping") return [button("stop", "Stop", stopRun)];
+  return [button("start", "Start", startRun)];
+}
+
+function chosenRun() {
+  return selected ? runnables.find((e) => e.key === runChosen[selected.name]) : undefined;
+}
+
+function renderRuns() {
+  const workspace = selected;
+  if (!workspace) return;
+  const states = runnables.map((entry) => runState(workspace, entry));
+  const chosen = runChosen[workspace.name];
+  // Built again only when it changed, so that a focus or a click stays.
+  const shown = JSON.stringify([workspace.name, chosen, runnables, states]);
+  if (shown === runsShown) return;
+  runsShown = shown;
+  const focused = document.activeElement?.closest?.(".run")?.dataset.key;
+  const row = (entry, { state, text }) => {
+    const about = element("small", { className: `muted ${state}`, textContent: text || entry.about });
+    const name = element("button", { type: "button", className: "name", title: entry.about },
+      element("span", { textContent: entry.name }), about);
+    name.addEventListener("click", () => chooseRun(workspace, entry));
+    const li = element("li", { className: entry.key === chosen ? "run shown" : "run" },
+      name, element("span", { className: "run-tools" }, ...runTools(workspace, entry, state)));
+    li.dataset.key = entry.key;
+    return li;
+  };
+  const rows = runnables.map((entry, i) => [entry, row(entry, states[i])]);
+  $("run-launches").replaceChildren(...rows.filter(([e]) => !e.request.task).map(([, li]) => li));
+  $("run-tasks").replaceChildren(...rows.filter(([e]) => e.request.task).map(([, li]) => li));
+  if (focused) rows.find(([e]) => e.key === focused)?.[1].querySelector(".run-tools button:not(:disabled), .name")?.focus();
+  const at = runnables.findIndex((e) => e.key === chosen);
+  $("run-tools").replaceChildren(...(at < 0 ? [] : runTools(workspace, runnables[at], states[at].state)));
+}
+
+// Shows the output of an entry: what ran before it, then its last Session.
+function chooseRun(workspace, entry) {
+  runChosen[workspace.name] = entry.key;
+  showRunHead(entry);
+  const last = sessionsOf(workspace, entry).at(-1);
+  const ended = runEnded.get(runId(workspace, entry.key));
+  if (runRequests.has(runId(workspace, entry.key))) {
+    // Its output comes once it started.
+  } else if (last) {
+    showProcess(last.id, true, entry);
+  } else if (ended) {
+    $("process-out").replaceChildren(...ended.output);
+    $("process-status").textContent = ended.text;
+    hintDisplay($("process-out").textContent.slice(-2000));
+  }
+  renderRuns();
+}
+
+// The title, the log, and the error of an entry, with no Session below them.
+function showRunHead(entry) {
+  const id = runId(selected, entry.key);
+  processView?.close();
+  processView = null;
+  $("run-title").textContent = entry.name;
+  $("process-out").replaceChildren();
+  $("run-out").textContent = runLogs.get(id) ?? "";
+  $("run-display").hidden = true;
+  $("process-status").textContent = runRequests.has(id)
+    ? "preparing: what runs before it shows once that is through" : runErrors.get(id) ?? "";
+  hintDisplay($("run-out").textContent);
+}
+
+// Offers the host's display where a program's output says that it found none.
+function hintDisplay(text) {
+  const w = workspaces.find((x) => x.name === selected?.name);
+  if (!w || w.display) return;
+  if (/Failed to initialize gtk|cannot open display|can't open display|could not connect to display|no DISPLAY\b|DISPLAY environment variable|neither WAYLAND_DISPLAY/i.test(text)) {
+    $("run-display").hidden = false;
+  }
+}
 
 async function loadRunnables() {
   const workspace = selected;
   if (!workspace) return;
   $("run-status").textContent = "reading .vscode …";
-  let response, listed;
+  let response, read;
   try {
     response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`);
-    listed = await response.json();
+    read = await response.json();
   } catch (e) {
-    $("run-status").textContent = `could not read the Workspace's tasks: ${e}`;
+    if (still(workspace)) $("run-status").textContent = `could not read the Workspace's tasks: ${e}`;
     return;
   }
-  if (selected?.name !== workspace.name) return;
+  if (!still(workspace)) return;
   if (!response.ok) {
-    $("run-status").textContent = listed.error;
-    $("run-tasks").replaceChildren();
-    $("run-launches").replaceChildren();
+    $("run-status").textContent = read.error;
+    runnables = [];
+    renderRuns();
     return;
   }
-  runInputs = listed.inputs;
-  $("run-status").textContent = "";
-  const item = (text, about, request, inputs) => {
-    const button = element("button", { type: "button", textContent: text, title: about });
-    button.addEventListener("click", () => runOne(request, inputs));
-    return element("li", {}, button, about ? element("span", { className: "muted", textContent: ` ${about}` }) : "");
-  };
-  $("run-tasks").replaceChildren(
-    ...listed.tasks.map((t) => item(t.label, !t.runs ? "an extension of VS Code runs it" : t.background ? "background" : "", { task: t.label }, t.inputs)),
-  );
-  $("run-launches").replaceChildren(
-    ...listed.launches.map((l) => item(l.name, l.runs ? l.type : `${l.type}: its preLaunchTask alone`, { launch: l.name }, l.inputs)),
-    ...listed.compounds.map((c) => item(c.name, `compound: ${c.configurations.join(", ")}`, { compound: c.name }, c.inputs)),
-  );
+  runInputs = read.inputs;
+  const entry = (kind, name, about, inputs) => ({ key: `${kind}:${name}`, name, about, request: { [kind]: name }, inputs });
+  runnables = [
+    ...read.launches.map((l) => entry("launch", l.name, l.runs ? l.type : `${l.type}: its preLaunchTask alone`, l.inputs)),
+    ...read.compounds.map((c) => entry("compound", c.name, `compound: ${c.configurations.join(", ")}`, c.inputs)),
+    ...read.tasks.map((t) => entry("task", t.label, !t.runs ? "an extension of VS Code runs it" : t.background ? "background" : "", t.inputs)),
+  ];
+  $("run-status").textContent = runnables.length ? "" : "No launch configuration or task in .vscode.";
+  await loadSessions();
+  if (!still(workspace)) return;
+  // The output of the one chosen before, or of one that runs.
+  if (!processView && !$("run-title").textContent) {
+    const entry = chosenRun() ?? runnables.find((e) => runState(workspace, e).state === "live");
+    if (entry) chooseRun(workspace, entry);
+  }
+  renderRuns();
 }
 
-async function runOne(request, needed) {
-  const workspace = selected;
+// The answers to the inputs of an entry, asked one by one, or null where the user gave up.
+function askInputs(entry) {
   const inputs = {};
-  for (const id of needed) {
+  for (const id of entry.inputs) {
     const input = runInputs.find((i) => i.id === id);
     const about = input?.description || id;
     const options = input?.options?.length ? ` (${input.options.join(", ")})` : "";
     const answer = window.prompt(`${about}${options}`, input?.default ?? "");
-    if (answer === null) return;
+    if (answer === null) return null;
     if (input?.options?.length && !input.options.includes(answer)) {
       $("run-status").textContent = `'${answer}' is none of the options of ${id}`;
-      return;
+      return null;
     }
     inputs[id] = answer;
   }
-  $("run-status").textContent = "running …";
-  $("run-out").textContent = "";
-  let response, answer;
+  return inputs;
+}
+
+async function startRun(workspace, entry, again = null) {
+  const id = runId(workspace, entry.key);
+  if (runRequests.has(id)) return;
+  $("run-status").textContent = "";
+  const inputs = again ?? askInputs(entry);
+  if (!inputs) return;
+  const request = new AbortController();
+  runRequests.set(id, request);
+  runAnswers.set(id, inputs);
+  runLogs.delete(id);
+  runErrors.delete(id);
+  runEnded.delete(id);
+  runChosen[workspace.name] = entry.key;
+  if (still(workspace)) {
+    showRunHead(entry);
+    renderRuns();
+  }
+  let sessions = [];
   try {
-    response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`, {
+    // What it ran before and what ended goes, so that no ended Session piles up.
+    const before = sessionsOf(workspace, entry, await fetchSessions(workspace));
+    for (const s of before) if (s.exit) clearSession(workspace, s);
+    const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/run`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...request, inputs }),
+      body: JSON.stringify({ ...entry.request, inputs }),
+      signal: request.signal,
     });
-    answer = await response.json();
+    const answer = await response.json();
+    runLogs.set(id, [answer.log ?? "", ...(answer.notes ?? []).map((n) => `brood: ${n}`),
+      ...(answer.opened ?? []).map((u) => `brood: opened ${u} on the host`)].join("\n").trim());
+    // A compound that failed names what it started before, which Stop then ends.
+    sessions = answer.sessions ?? [];
+    if (sessions.length) {
+      const now = await fetchSessions(workspace);
+      keepRun(workspace.name, entry.key, now.filter((s) => sessions.includes(s.id)).map(({ id, started }) => ({ id, started })));
+    }
+    if (!response.ok) throw new Error(answer.error);
   } catch (e) {
-    $("run-status").textContent = `the run failed: ${e}`;
-    return;
+    runErrors.set(id, request.signal.aborted ? "stopped before it started" : e.message);
+    // The status line soon tells of the Session that runs, so the log keeps the error.
+    if (sessions.length) runLogs.set(id, `${runLogs.get(id) ?? ""}\nbrood: ${e.message}`.trim());
   }
-  if (selected?.name !== workspace.name) return;
-  const lines = [answer.log ?? "", ...(answer.notes ?? []).map((n) => `brood: ${n}`), ...(answer.opened ?? []).map((u) => `brood: opened ${u} on the host`)];
-  $("run-out").textContent = lines.join("\n").trim();
-  if (!response.ok) {
-    $("run-status").textContent = answer.error;
-    return;
+  runRequests.delete(id);
+  if (!still(workspace)) return;
+  if (runChosen[workspace.name] === entry.key) {
+    showRunHead(entry);
+    if (sessions.length) showProcess(sessions.at(-1), true, entry);
+    else if (!runErrors.has(id)) $("process-status").textContent = "done";
   }
-  $("run-status").textContent = answer.sessions?.length ? `started Session ${answer.sessions.join(", ")}` : "done";
-  if (answer.sessions?.length) {
-    showProcess(answer.sessions[answer.sessions.length - 1], true);
+  await loadSessions();
+  renderRuns();
+}
+
+// Ends what an entry runs: what still runs before its main command, and what a compound started
+// so far, by the end of the request; its Sessions by SIGTERM, then by SIGKILL where the user
+// agrees. A background task it started first runs on, as in VS Code; that one has a Stop of its
+// own. Answers whether nothing is left.
+async function stopRun(workspace, entry) {
+  const id = runId(workspace, entry.key);
+  const request = runRequests.get(id);
+  if (request) {
+    request.abort();
+    return true;
   }
+  if (runStopping.has(id)) return false;
+  runStopping.add(id);
+  if (still(workspace)) renderRuns();
+  let ended = true;
+  try {
+    for (const s of sessionsOf(workspace, entry, await fetchSessions(workspace)).filter((s) => !s.exit)) {
+      if (!await endWith(workspace, s, "TERM")) ended = false;
+    }
+  } catch (e) {
+    ended = false;
+    alert(`${entry.name}: ${e}`);
+  }
+  runStopping.delete(id);
+  if (still(workspace)) {
+    await loadSessions();
+    renderRuns();
+  }
+  return ended;
+}
+
+// Stops an entry and starts it again with the answers its inputs had. After a reload of the page
+// they are asked again, before the stop, so that giving up there leaves it running.
+async function restartRun(workspace, entry) {
+  const inputs = runAnswers.get(runId(workspace, entry.key)) ?? askInputs(entry);
+  if (inputs && await stopRun(workspace, entry)) await startRun(workspace, entry, inputs);
 }
 
 $("refresh-run").addEventListener("click", () => loadRunnables());
+$("run-give-display").addEventListener("click", () => giveDisplay());
 
-// The containers of the engine that Brood did not start, watched and never changed: their list,
-// kept live by their stream, and the facts, use, and logs of the one shown
-// (API-foreign-containers-watched-read-only).
+// The containers of the engine that Brood did not start: their list, kept live by their stream, and
+// the facts, use, and logs of the one shown, which the user starts, stops, or removes there
+// (API-foreign-containers-started-stopped-removed).
 
 function watchContainers() {
   const socket = new WebSocket(`${wsBase}/api/v1/containers`);
@@ -1478,6 +2116,7 @@ function renderContainer() {
   if (!c) {
     $("container-state").textContent = "gone";
     $("container-state").className = "state";
+    showContainerActions(null);
     $("container-storage").hidden = true;
     $("container-log-status").textContent = "The container is no longer there.";
     containerLogs?.close();
@@ -1486,6 +2125,7 @@ function renderContainer() {
   $("container-title").textContent = shownName(c);
   $("container-state").textContent = c.state;
   $("container-state").className = `state ${c.state}`;
+  showContainerActions(c);
   const facts = [
     ["Name", shownName(c) === c.name ? null : c.name],
     ["Folder", projectFolder(c)],
@@ -1504,6 +2144,78 @@ function renderContainer() {
   if (!containerLogs && (logsAsked === 0 || (c.state === "running" && Date.now() - logsAsked > 5000))) {
     followLogs(c.id);
   }
+}
+
+// The containers a request changes now, by id, so that none is asked twice.
+const changingContainers = new Set();
+
+// A container that runs, is paused, or restarts is stopped; any other is started or removed.
+function showContainerActions(c) {
+  const stops = c != null && active(c.state);
+  $("container-stop").hidden = !stops;
+  $("container-start").hidden = c == null || stops;
+  $("container-remove").hidden = c == null || stops;
+  for (const verb of ["start", "stop", "remove"]) {
+    $(`container-${verb}`).disabled = c != null && changingContainers.has(c.id);
+  }
+}
+
+// What a question calls a container: its name, and the project it belongs to.
+function askedName(c) {
+  const project = composeProject(c);
+  const folder = projectFolder(c);
+  const of = [
+    project ? `Compose project ${project}` : null,
+    folder ? `project folder ${folder}` : null,
+  ].filter(Boolean).join(", ");
+  return of ? `${c.name} (${of})` : c.name;
+}
+
+// Changes the container shown, after asking. A stop that would remove the container is asked
+// again, since the engine removes one started with --rm (§7, §9).
+async function changeContainer(verb) {
+  const c = containers.find((x) => x.id === shownContainer);
+  if (!c || changingContainers.has(c.id)) return;
+  const name = askedName(c);
+  const question = {
+    start: `Start ${name}?`,
+    stop: `Stop ${name}? Brood did not start it; what uses it loses it.`,
+    remove: `Remove ${name}? The files in the container are lost. Its volumes stay.`,
+  }[verb];
+  if (!confirm(question)) return;
+  const path = `/api/v1/containers/${encodeURIComponent(c.id)}`;
+  const ask = (query = "") => verb === "remove"
+    ? fetch(path, { method: "DELETE" })
+    : fetch(`${path}/${verb}${query}`, { method: "POST" });
+  changingContainers.add(c.id);
+  renderContainers();
+  try {
+    let response = await ask();
+    let answer = await response.json().catch(() => ({}));
+    if (answer.removes) {
+      if (!confirm(`${name} was started with --rm, so the stop removes it.\n\n`
+        + "The files in it are lost, and so are its anonymous volumes with their data. Its named volumes stay.\n\nStop it all the same?")) return;
+      response = await ask("?remove=true");
+      answer = await response.json().catch(() => ({}));
+    }
+    // An alert, since the user may look at something else by now.
+    if (!response.ok) {
+      alert(`${c.name}: ${answer.error ?? `refused with ${response.status}`}`);
+    } else if (verb === "remove" && shownContainer === c.id) {
+      showMiddle("placeholder");
+      $("placeholder").textContent = `${c.name} is removed.`;
+      render();
+    }
+  } catch (e) {
+    alert(`${c.name}: ${e}`);
+  } finally {
+    changingContainers.delete(c.id);
+    renderContainers();
+  }
+}
+
+for (const verb of ["start", "stop", "remove"]) {
+  $(`container-${verb}`).addEventListener("click", () => changeContainer(verb));
 }
 
 function showContainerUsage(u) {

@@ -88,3 +88,48 @@ fn one_daemon_runs_tells_of_itself_and_stops() {
     assert!(!ok && stderr.contains("no brood daemon runs"), "{stderr}");
     let _ = std::fs::remove_dir_all(&runtime);
 }
+
+#[test]
+fn serve_names_the_daemon_that_runs_on_after_ctrl_c() {
+    use std::io::{BufRead, BufReader, Read};
+    let runtime = std::env::temp_dir().join(format!("brood-serve-it-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&runtime);
+    std::fs::create_dir_all(&runtime).unwrap();
+    let _engine = std::os::unix::net::UnixListener::bind(runtime.join("engine.sock")).unwrap();
+
+    let mut serve = brood(&runtime)
+        .arg("serve")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("start brood serve");
+    let mut output = BufReader::new(serve.stdout.take().unwrap());
+    let mut line = String::new();
+    while !line.contains("holds the forwards") {
+        line.clear();
+        assert!(output.read_line(&mut line).unwrap() > 0, "serve ended");
+    }
+    // It catches Ctrl-C from before that line on.
+    let sent = Command::new("kill")
+        .args(["-INT", &serve.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    let mut rest = String::new();
+    output.read_to_string(&mut rest).unwrap();
+    let ended = serve.wait().unwrap();
+    let (ok, status, _) = run(&runtime, &["daemon", "status"]);
+    let (stopped, _, _) = run(&runtime, &["daemon", "stop"]);
+    let _ = std::fs::remove_dir_all(&runtime);
+
+    assert!(ended.success(), "{ended}: {rest}");
+    assert!(ok && stopped, "the daemon did not run on after serve");
+    assert!(rest.contains("these run on without it"), "{rest}");
+    assert!(rest.contains("`brood daemon stop`"), "{rest}");
+    let pid = rest
+        .split("(pid ")
+        .nth(1)
+        .and_then(|r| r.split(')').next())
+        .expect("the daemon's process id");
+    assert!(status.contains(&format!("pid {pid}")), "{status}");
+}

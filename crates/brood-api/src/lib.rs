@@ -15,6 +15,7 @@ pub mod usage;
 mod containers;
 mod disks;
 mod engine;
+mod host_display;
 mod host_folders;
 mod lifecycle;
 mod logins;
@@ -117,6 +118,9 @@ pub struct Settings {
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
     /// (API-vscode-runs-with-aliases §4, §5).
     pub opener: brood_core::opener::Opener,
+    /// How long a Brood Server may take to name its Sessions before a stop or a removal is
+    /// refused; `brood_client::LIST_WAIT` but in tests.
+    pub list_wait: std::time::Duration,
 }
 
 /// Asks for the process id of the brood daemon that runs; `None` where none answers.
@@ -135,6 +139,7 @@ impl Settings {
             daemon_pid: Arc::new(|| Box::pin(async { None })),
             telemetry: None,
             opener: brood_core::opener::host(),
+            list_wait: brood_client::LIST_WAIT,
         }
     }
 }
@@ -155,6 +160,7 @@ struct Shared<B> {
     daemon_pid: DaemonPid,
     telemetry: Option<Arc<telemetry::Telemetry>>,
     opener: brood_core::opener::Opener,
+    list_wait: std::time::Duration,
     /// The origins a browser sends from the server's own pages.
     origins: [String; 2],
     /// The `Host` headers a request to this server sends; a rebound name sends another.
@@ -583,6 +589,7 @@ fn router_with<B: Backend + 'static>(
         daemon_pid: settings.daemon_pid,
         telemetry: settings.telemetry,
         opener: settings.opener,
+        list_wait: settings.list_wait,
         origins: [
             format!("http://127.0.0.1:{port}"),
             format!("http://localhost:{port}"),
@@ -597,6 +604,7 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/events", get(events::<B>))
         .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
         .route("/api/v1/workspaces/{name}", delete(remove::<B>))
+        .route("/api/v1/workspaces/{name}/stop", post(stop::<B>))
         .route("/api/v1/workspaces/{name}/sessions", get(sessions::<B>))
         .route(
             "/api/v1/workspaces/{name}/sessions/{id}/kill",
@@ -615,6 +623,7 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/logins/{name}", delete(logins::remove::<B>))
         .route("/api/v1/host/disks", get(disks::list::<B>))
+        .route("/api/v1/host/display", get(host_display::offered::<B>))
         .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))
@@ -636,6 +645,12 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/containers", get(containers::stream::<B>))
         .route("/api/v1/containers/{id}/logs", get(containers::logs::<B>))
+        .route("/api/v1/containers/{id}", delete(containers::remove::<B>))
+        .route(
+            "/api/v1/containers/{id}/start",
+            post(containers::start::<B>),
+        )
+        .route("/api/v1/containers/{id}/stop", post(containers::stop::<B>))
         .route("/api/v1/volumes", get(volumes_networks::volumes::<B>))
         .route("/api/v1/networks", get(volumes_networks::networks::<B>));
     for (path, kind, body) in FILES {
@@ -754,6 +769,10 @@ pub struct WorkspaceView {
     pub source: String,
     pub state: String,
     pub container: String,
+    /// Whether its windows can open on the host's display (SEC-host-display-for-workspace §5).
+    pub display: bool,
+    /// The logins its container was created with, so that a client can create it anew with them.
+    pub logins: Option<String>,
     /// The ports the daemon forwards for it, each with the error that keeps it closed.
     pub forwards: Vec<ForwardView>,
 }
@@ -796,6 +815,8 @@ impl From<Workspace> for WorkspaceView {
             source: w.source,
             state: w.state,
             container: w.container,
+            display: w.display,
+            logins: w.logins,
             forwards: Vec::new(),
         }
     }
@@ -1333,19 +1354,26 @@ struct RunRequest {
     inputs: std::collections::HashMap<String, String>,
 }
 
-/// What runs before the main command, kept for the answer: brood's own lines and the output.
+/// What a run did so far, kept for the answer: brood's own lines and the output of what runs
+/// before the main command, and the Sessions of the main commands that started.
 #[derive(Default)]
-struct Kept(std::sync::Mutex<String>);
+struct Kept {
+    log: std::sync::Mutex<String>,
+    sessions: std::sync::Mutex<Vec<u64>>,
+}
 
 impl run::Report for Kept {
+    fn started(&self, session: u64) {
+        self.sessions.lock().unwrap().push(session);
+    }
     fn note(&self, line: &str) {
-        let mut kept = self.0.lock().unwrap();
+        let mut kept = self.log.lock().unwrap();
         kept.push_str("brood: ");
         kept.push_str(line);
         kept.push('\n');
     }
     fn output(&self, data: &[u8], _error: bool) {
-        let mut kept = self.0.lock().unwrap();
+        let mut kept = self.log.lock().unwrap();
         // The last MAX_OUTPUT bytes are kept.
         kept.push_str(&String::from_utf8_lossy(data));
         if kept.len() > MAX_OUTPUT {
@@ -1354,6 +1382,29 @@ impl run::Report for Kept {
                 .find(|i| kept.is_char_boundary(*i))
                 .unwrap_or(cut);
             kept.drain(..cut);
+        }
+    }
+}
+
+/// Ends the Sessions a run started where the client went away before the answer named them: it
+/// could not end them itself.
+struct Unanswered {
+    connection: Option<brood_client::Connection>,
+    kept: Kept,
+}
+
+impl Drop for Unanswered {
+    fn drop(&mut self) {
+        let sessions = std::mem::take(&mut *self.kept.sessions.lock().unwrap());
+        if let Some(mut connection) = self.connection.take()
+            && !sessions.is_empty()
+            && let Ok(term) = brood_client::signal_number("TERM")
+        {
+            tokio::spawn(async move {
+                for id in sessions {
+                    let _ = connection.kill(id, term).await;
+                }
+            });
         }
     }
 }
@@ -1396,7 +1447,10 @@ async fn run_one<B: Backend>(
         request.inputs.clone(),
         &ask,
     );
-    let kept = Kept::default();
+    let mut unanswered = Unanswered {
+        connection: Some(connection.clone_handle()),
+        kept: Kept::default(),
+    };
     let ran = match run_target(&request) {
         Ok(target) => {
             run::dispatch(
@@ -1405,14 +1459,16 @@ async fn run_one<B: Backend>(
                 target,
                 false,
                 &mut values,
-                &kept,
+                &unanswered.kept,
                 &shared.opener,
             )
             .await
         }
         Err(e) => Err(e),
     };
-    let log = kept.0.into_inner().unwrap();
+    unanswered.connection = None;
+    let log = std::mem::take(&mut *unanswered.kept.log.lock().unwrap());
+    let sessions = std::mem::take(&mut *unanswered.kept.sessions.lock().unwrap());
     match ran {
         Ok(started) => axum::Json(serde_json::json!({
             "sessions": started.sessions,
@@ -1423,7 +1479,7 @@ async fn run_one<B: Backend>(
         .into_response(),
         Err(e) => (
             StatusCode::BAD_REQUEST,
-            axum::Json(serde_json::json!({ "error": e, "log": log })),
+            axum::Json(serde_json::json!({ "error": e, "log": log, "sessions": sessions })),
         )
             .into_response(),
     }
@@ -1709,6 +1765,8 @@ async fn claude<B: Backend>(
         source: String::new(),
         state: "running".into(),
         container: container.clone(),
+        display: false,
+        logins: None,
     };
     let mut args = vec!["-p".to_string(), request.prompt];
     args.extend(request.args);
@@ -1979,10 +2037,89 @@ async fn sessions<B: Backend>(
     }
 }
 
-/// Whether a removal goes on although Sessions run.
+/// Whether a removal or a stop goes on although Sessions run.
 #[derive(Deserialize)]
-struct Removal {
+struct Ending {
     force: Option<bool>,
+}
+
+/// The Workspace `name`, which a removal or a stop may end. Without `force`, one in which Sessions
+/// run is answered with `409` and them; `does` says what `force` does to it.
+async fn may_end<B: Backend>(
+    shared: &Arc<Shared<B>>,
+    name: &str,
+    ending: &Ending,
+    does: &str,
+) -> Result<workspace::Workspace, Box<Response>> {
+    let found = match workspace::find(&shared.backend, name).await {
+        Ok(found) => found,
+        Err(e @ brood_core::CoreError::Workspace(_)) => {
+            return Err(Box::new(error(StatusCode::NOT_FOUND, e.to_string())));
+        }
+        Err(e) => return Err(Box::new(error(StatusCode::BAD_GATEWAY, e.to_string()))),
+    };
+    if ending.force == Some(true) || !matches!(found.state.as_str(), "running" | "paused") {
+        return Ok(found);
+    }
+    let refused = |why: String, sessions: Vec<serde_json::Value>| {
+        let body = serde_json::json!({ "error": why, "sessions": sessions });
+        Err(Box::new(
+            (StatusCode::CONFLICT, axum::Json(body)).into_response(),
+        ))
+    };
+    let listed = if found.state == "paused" {
+        Err("it is paused".to_string())
+    } else {
+        let open = async {
+            let opened = connection(shared, name).await;
+            opened.map(|(connection, _)| connection).map_err(|r| r.1)
+        };
+        brood_client::running_sessions(shared.list_wait, open).await
+    };
+    let listed = match listed {
+        Ok(listed) => listed,
+        Err(e) => {
+            return refused(
+                format!("cannot list the Sessions of '{name}': {e}; force=true {does} it anyway"),
+                Vec::new(),
+            );
+        }
+    };
+    let sessions: Vec<_> = listed
+        .into_iter()
+        .map(|s| serde_json::json!({ "id": s.id, "kind": s.kind, "command": s.command }))
+        .collect();
+    if sessions.is_empty() {
+        return Ok(found);
+    }
+    refused(
+        format!("Sessions run in '{name}'; force=true {does} it with them"),
+        sessions,
+    )
+}
+
+/// `POST /api/v1/workspaces/{name}/stop?force=<bool>`: stops the Workspace's container with all it
+/// runs, and keeps the container; one that does not run stays as it is, and `ran` says which. Where
+/// Sessions run in it
+/// and `force` is not `true`, it answers `409` with them and stops nothing.
+async fn stop<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    Query(ending): Query<Ending>,
+) -> Response {
+    let found = match may_end(&shared, &name, &ending, "stops").await {
+        Ok(found) => found,
+        Err(refused) => return *refused,
+    };
+    match workspace::stop(&shared.backend, &found).await {
+        Ok(ran) => axum::Json(serde_json::json!({
+            "stopped": name,
+            "container": found.container,
+            "ran": ran,
+        }))
+        .into_response(),
+        Err(e) => error(StatusCode::BAD_GATEWAY, e.to_string()),
+    }
 }
 
 /// `DELETE /api/v1/workspaces/{name}?force=<bool>`: removes the Workspace's container with all it
@@ -1991,38 +2128,10 @@ struct Removal {
 async fn remove<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
-    Query(removal): Query<Removal>,
+    Query(ending): Query<Ending>,
 ) -> Response {
-    let found = match workspace::find(&shared.backend, &name).await {
-        Ok(found) => found,
-        Err(e @ brood_core::CoreError::Workspace(_)) => {
-            return error(StatusCode::NOT_FOUND, e.to_string());
-        }
-        Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
-    };
-    if removal.force != Some(true) && found.state == "running" {
-        let (mut connection, _) = match connection(&shared, &name).await {
-            Ok(opened) => opened,
-            Err(refused) => return refused.into_response(),
-        };
-        let running: Vec<_> = match connection.sessions().await {
-            Ok(list) => list.into_iter().filter(|s| s.exit.is_none()).collect(),
-            Err(e) => return client_error(e),
-        };
-        if !running.is_empty() {
-            let sessions: Vec<_> = running
-                .iter()
-                .map(|s| serde_json::json!({ "id": s.id, "kind": s.kind, "command": s.command }))
-                .collect();
-            return (
-                StatusCode::CONFLICT,
-                axum::Json(serde_json::json!({
-                    "error": format!("Sessions run in '{name}'; force=true removes it with them"),
-                    "sessions": sessions,
-                })),
-            )
-                .into_response();
-        }
+    if let Err(refused) = may_end(&shared, &name, &ending, "removes").await {
+        return *refused;
     }
     // The host's variables of the settings name the file, as they name every host path.
     let file = match workspace::current_file_in(

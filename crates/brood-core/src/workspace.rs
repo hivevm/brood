@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
 use crate::claude::{self, Shared};
+use crate::display::DISPLAY_LABEL;
 use crate::git::{self, Target};
 use crate::ids::HostIds;
 use crate::profiles::{LOGINS_LABEL, Logins};
@@ -1253,6 +1254,10 @@ pub struct Workspace {
     pub source: String,
     pub state: String,
     pub container: String,
+    /// Whether its container was given the host's display (SEC-host-display-for-workspace §5).
+    pub display: bool,
+    /// The logins its container was created with: `host`, `none`, or a profile's name.
+    pub logins: Option<String>,
 }
 
 /// The Workspaces on the engine, by name (ARC-workspaces-recorded-as-container-labels §2).
@@ -1267,6 +1272,8 @@ pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> 
                 source: c.labels.get(SOURCE_LABEL).cloned().unwrap_or_default(),
                 state: c.state,
                 container: c.id,
+                display: c.labels.contains_key(DISPLAY_LABEL),
+                logins: c.labels.get(LOGINS_LABEL).cloned(),
             })
         })
         .collect();
@@ -1348,6 +1355,21 @@ pub async fn remove<B: Backend>(
         Err(e) => return Err(CoreError::Io(e)),
     }
     Ok(workspace)
+}
+
+/// Whether a container in `state` runs, is paused, or restarts, so that a stop changes it.
+pub fn active(state: &str) -> bool {
+    matches!(state, "running" | "paused" | "restarting")
+}
+
+/// Stops the container of `workspace` with all it runs, and keeps the container, so that
+/// `brood up` starts it again. One that does not run stays as it is. Returns whether it stopped one.
+pub async fn stop<B: Backend>(backend: &B, workspace: &Workspace) -> Result<bool, CoreError> {
+    if !active(&workspace.state) {
+        return Ok(false);
+    }
+    backend.stop(&workspace.container).await?;
+    Ok(true)
 }
 
 /// The container a command acts on, the one resolution of every command that acts in one.
@@ -1817,6 +1839,8 @@ mod tests {
             source: source.display().to_string(),
             state: state.into(),
             container: "c1".into(),
+            display: false,
+            logins: None,
         }
     }
 
@@ -2615,6 +2639,23 @@ mod tests {
             .to_string();
         assert!(error.contains("'gamma'"), "{error}");
         assert_eq!(backend.calls.lock().unwrap().len(), calls);
+    }
+
+    // Verifies: API-workspace-stop-keeps-container G-33
+    #[tokio::test]
+    async fn stop_stops_a_running_workspace_alone_and_keeps_its_container() {
+        let backend =
+            FakeBackend::with(&[("1", "alpha", "/src/alpha"), ("2", "beta", "/src/beta")]);
+        let alpha = find(&backend, "alpha").await.unwrap();
+        assert!(stop(&backend, &alpha).await.unwrap());
+        assert_eq!(*backend.calls.lock().unwrap(), ["stop 1"]);
+        assert_eq!(list(&backend).await.unwrap().len(), 2);
+
+        // One that stopped already is left alone.
+        backend.containers.lock().unwrap()[0].state = "exited".into();
+        let alpha = find(&backend, "alpha").await.unwrap();
+        assert!(!stop(&backend, &alpha).await.unwrap());
+        assert_eq!(*backend.calls.lock().unwrap(), ["stop 1"]);
     }
 
     #[tokio::test]

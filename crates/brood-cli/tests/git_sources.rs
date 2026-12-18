@@ -4,7 +4,7 @@
 //! repository. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR.
 //! Verifies: G-4 G-14 ARC-git-urls-cloned-by-helper ARC-workspace-paths-and-clone-targets
-//! Verifies: ARC-images-built-from-dockerfile G-21
+//! Verifies: ARC-images-built-from-dockerfile G-21 API-workspace-stop-keeps-container G-33
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -380,6 +380,10 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
         .status()
         .unwrap();
     running.wait().unwrap();
+    let (ok, _, stderr) = fixture.brood(&["stop", &demo]);
+    assert!(!ok, "brood stop stopped a Workspace with a running Session");
+    assert!(stderr.contains("sleep 300"), "{stderr}");
+    assert!(stderr.contains("--force"), "{stderr}");
     let (ok, _, stderr) = fixture.brood(&["rm", &demo]);
     assert!(!ok, "brood rm removed a Workspace with a running Session");
     assert!(stderr.contains("sleep 300"), "{stderr}");

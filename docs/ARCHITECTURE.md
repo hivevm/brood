@@ -142,8 +142,8 @@ The seven crates and the edges allowed between them are
   ask, and holds the host's ports a Workspace reaches
   ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
   Its module `containers` streams the foreign containers with their counts, and the logs of one,
-  through the Backend alone, and changes none of them
-  ([API-foreign-containers-watched-read-only](adr/API-foreign-containers-watched-read-only.md)).
+  and starts, stops, or removes one, through the Backend alone
+  ([API-foreign-containers-started-stopped-removed](adr/API-foreign-containers-started-stopped-removed.md)).
   Its module `volumes_networks` streams the volumes and networks of the engine with the
   containers that use each, and the size of each volume, and changes none of them
   ([API-volumes-networks-watched-read-only](adr/API-volumes-networks-watched-read-only.md)).
@@ -153,6 +153,7 @@ The seven crates and the edges allowed between them are
   ([API-engine-cpus-shown](adr/API-engine-cpus-shown.md)).
   Its module `disks` reads the used and the free space of the file systems that hold the engine's
   data ([API-engine-disk-space-shown-live](adr/API-engine-disk-space-shown-live.md)).
+  Its module `host_display` tells whether the host has a display to give.
   Its module `host_folders` lists the names of the folders in one folder of the host, for the start
   of a Workspace ([API-host-folders-listed-by-name](adr/API-host-folders-listed-by-name.md)).
   Its module `run` runs the tasks and launch configurations of a Workspace's `.vscode`, which the
@@ -445,7 +446,8 @@ except that no file of it is read through a symbolic link, and a build reads not
    resizes to the terminal of the Brood Server. Its shell starts in the Workspace's folder. With
    `claude=true` the terminal runs Claude Code there, as `brood claude` does; with `session=<id>`
    it attaches to a terminal Session, as `brood attach` does, and with `watch=true` too it
-   watches one. Its first message names the Session. Selecting a Workspace opens a new shell.
+   watches one. Its first message names the Session. Selecting a Workspace opens
+   the shell the page opened there before, or a new one; the page keeps the ids of its own Sessions.
    The column of Sessions lists them through `ListSessions`, and opens a terminal there or a
    process Session on a WebSocket of its own, shown in the tab Run. Closing the page detaches.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
@@ -462,12 +464,21 @@ except that no file of it is read through a symbolic link, and a build reads not
    stream, resumed after a stop, and each process Session found running through a watcher on a
    tunnel of its own
    ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)).
+8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
+   running and paused Workspaces and the daemon, which run on, with the command that ends each.
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,
-where any runs. `workspace::remove` of `brood-core` then removes the container through the
-Backend, which keeps the volume `dc-projects` and the derived images, and clears the file of the
-current Workspace where it names this one. The API's `DELETE` does the same with `force`.
+where any runs. It refuses too where they cannot be listed: in a paused Workspace, or where the
+Brood Server is not reached or does not answer within 10 seconds. `workspace::remove` of
+`brood-core` then removes the container through the Backend, which keeps the volume `dc-projects`
+and the derived images, and clears the file of the current Workspace where it names this one. The
+API's `DELETE` does the same with `force`.
+
+`brood stop <name> [--force]` asks and refuses in the same way. `workspace::stop` of `brood-core`
+then stops the container through the Backend, and keeps it and the file of the current Workspace.
+The API's `POST` on `stop` does the same with `force`
+([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
 Every command that acts in a Workspace's container finds it through `workspace::resolve` of
 `brood-core`, directly, through `session::connect`, or through `target` of `brood-cli`. Given an

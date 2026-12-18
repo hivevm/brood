@@ -179,12 +179,25 @@ Given none, these commands act on the current Workspace, and fail with a message
 `brood use` where there is none; `brood stats` shows every running Workspace instead. `brood up`
 does not make a Workspace current; `brood use <name>` does.
 
+### Stop a Workspace
+
+`brood stop <name>` stops the Workspace's container with all it runs, its Brood Server and its
+Sessions included. The container stays with its files, and `brood up` starts it again. Where
+Sessions run, `brood stop` lists them and asks on a terminal, and refuses elsewhere; `--force`
+stops it all the same. It refuses too where it cannot list them: in a paused Workspace, or where the
+Brood Server is not reached or does not answer within 10 seconds. In the web UI, *Stop* in the menu
+beside the Workspace's name asks in each of these cases.
+
+*Start* there brings a stopped one back. It gives no permission: where a Git URL's definition has an
+`initializeCommand`, or the Workspace reaches ports of the host, use `brood up` with
+`--allow-host-command` or `--allow-host-ports`. The container stays until then.
+
 ### Remove a Workspace
 
 `brood rm <name>` removes the Workspace's container with all it runs. Its clone in `dc-projects`,
 or its host folder, stays, so that `brood up` brings it back. Where Sessions run, `brood rm` lists
-them and asks on a terminal, and refuses elsewhere; `--force` removes it all the same. A
-Workspace that was current is no longer.
+them and asks on a terminal, and refuses elsewhere; `--force` removes it all the same. It refuses
+too where it cannot list them, as `brood stop` does. A Workspace that was current is no longer.
 
 ## 4. Agentic work
 
@@ -239,7 +252,8 @@ $ brood attach 1
   first, and a terminal's screen is redrawn. A second attach takes the Session over; the first is
   told so.
 - **Watch** with `brood attach --watch <id>`, without typing into it. Any number may watch.
-- **End** a Session with `brood kill <id>`, with SIGTERM unless `--signal <name>` names another.
+- **End** a Session with `brood kill <id>`, with SIGTERM unless `--signal <name>` names another. An
+  interactive shell ignores SIGTERM; `--signal HUP` ends it.
 - A lost connection is opened again for up to 30 seconds, with the output that came meanwhile.
 
 `brood exec [<name>] -- <command>` runs a command without a terminal, as a Session too. Its
@@ -312,7 +326,11 @@ brood: opening http://localhost:5173
   brood lists it and names it where it would run. `${workspaceFolder}`,
   `${workspaceFolderBasename}`, `${env:NAME}`, and `${input:id}` are read; an input is asked on the
   terminal. Any other variable is refused by name.
-- The web UI lists both in the tab Run, and shows there the output of what it starts
+- The web UI lists both on the left of the tab Run, each with *Start*, *Restart*, and *Stop*, and
+  shows the output of the one chosen beside them. *Stop* sends SIGTERM, and offers SIGKILL where the
+  program runs on. While a compound still starts, it sends SIGTERM to what started so far, as does a
+  reload of the page; what ignores it runs on in the column of Sessions. A background task that a
+  configuration started first runs on, and has a *Stop* of its own
   ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)).
 
 ### Settings
@@ -492,7 +510,10 @@ from `xauth`. It gives `/dev/dri` with its groups too, where the host has a GPU;
 renders in software. `bun tauri dev` in the Workspace then opens its window on your desktop.
 
 - It takes effect when the container is created. A container made without it starts as it is, and
-  `brood up` names `brood rm <name>` and `brood up --display`, which create it anew.
+  `brood up` names `brood rm <name>` and `brood up --display`, which create it anew. In the web UI,
+  *Show its windows on this host* in the Workspace's menu does both after it asks; for a Git URL's
+  Workspace it names the two commands. The tab Run offers the same where a program's output says
+  that it found no display.
 - The display is the one of the environment `brood up` or `brood serve` runs in. Where it has none,
   as over SSH, `--display` refuses, and a definition's ask is named and the Workspace starts
   without it. The X11 cookie is written again at each start, and `brood rm` removes it.
@@ -627,25 +648,45 @@ brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 
 `brood serve` serves the web UI on `127.0.0.1` with a one-time token, on a port the system picks
 unless `--port` names one. The sidebar lists every Workspace with its state and its use, kept live,
-and *New* starts one from a folder, which a dialog helps to choose, or from a Git URL. Below them
-stand the other containers, the volumes, and the networks of the engine, to look at and not to
-change. Each group folds. The foot shows the used and the free space of the partition that holds the
-engine's data, and how many CPUs the engine offers. For the Workspace selected, the middle opens a
-terminal, runs Claude Code interactively, shows its files read-only, and runs its tasks; the menu
-beside its name removes it. Its tab Claude is a chat with Claude Code: Enter sends a prompt,
+and *New*, in the menu at its foot, starts one from a folder, which a dialog helps to choose, or
+from a Git URL. Each start stands in the list at once and shows there what it reports, so several
+may run at the same time. A start that failed stays until you start it again or dismiss it, and the
+menu of a Workspace shows its start again. A reload of the page forgets these reports, while the
+starts go on. Below them stand the other containers, the volumes, and the networks of the engine. A
+container selected there shows its logs, and *Start*, *Stop*, and *Remove*, each of which asks
+first. Only a stopped one is removed, and its volumes stay. The engine removes one started with
+`--rm` once it stops, its anonymous volumes included, and the UI asks again before that. The volumes
+and networks are there to look at and not to change. Each group folds. The foot shows the used and
+the free space of the partition that holds the engine's data, and how many CPUs the engine offers.
+For the Workspace selected, the middle opens a terminal, runs Claude Code interactively, shows its
+files read-only, and runs its tasks; the menu beside its name stops, starts, and removes it. *Shell*
+and *Claude Code, interactive* go back to the one the page opened before where it still runs, and
+*New shell* starts another. Its tab Claude is a chat with Claude Code: Enter sends a prompt,
 Shift+Enter adds a line, each answer shows its Markdown, and each next prompt goes on with the same
 conversation until *New chat* starts another. The browser keeps each Workspace's chat, its last 100
 messages. The column on the right, which the button at the top right shows and hides, holds its
 state, its source, its use and peaks, its storage on the disk, its forwarded ports, and its
-Sessions, each with buttons to open, watch, or end it. A port served over TCP is a link that opens
-it in a new tab. A stopped Workspace shows this column and the menu alone, until it runs again. The
-UI starts a Git URL without a login unless you choose one, and always without its host command; use
-`brood up --allow-host-command` for that.
+Sessions, each with buttons to open, watch, or end it. The UI ends a login shell with SIGHUP and any
+other Session with SIGTERM, and offers SIGKILL for one that runs on. A port served over TCP is a
+link that opens it in a new tab. A stopped Workspace shows this column, the menu, and a *Start*,
+until it runs again. The UI starts a Git URL without a login unless you choose one, and always
+without its host command; use `brood up --allow-host-command` for that.
 
-*Settings*, below *New*, opens a dialog. It sets the colours, light, dark, or as the system has
+*Settings*, in the same menu, opens a dialog. It sets the colours, light, dark, or as the system has
 them, and the text size and the cursor of the terminals. Each such change holds at once, also in a
 terminal that is open, and stays in this browser alone. The sections *Starts*, *Logins*, and
 *Telemetry* change the [settings](#settings) of the host, which `brood` reads too.
+
+Ctrl-C ends `brood serve` alone. The Workspaces run on with their Sessions, and the
+[daemon](#the-daemon) with the forwards. `brood serve` names each as it ends, with the command that
+stops it:
+
+```text
+brood serve: stopped
+brood serve: these run on without it:
+  Workspace hello with its Sessions; `brood stop hello` stops it
+  brood daemon (pid 4711) with the forwards; `brood daemon stop` ends it
+```
 
 The UI uses only the local HTTP and WebSocket API of `brood serve`, which any other client may use
 too. [`docs/API.md`](API.md) describes it.
@@ -764,6 +805,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood up <folder or url>` | start a Workspace; `--into`, `--claude`, `--no-claude`, `--allow-host-command`, `--logins`, `--share-logins`, `--allow-host-ports`, `--display` |
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
+| `brood stop <name>` | stop a Workspace and keep its container; `--force` |
 | `brood rm <name>` | remove a Workspace's container; `--force` |
 | `brood ping [<name>]` | place the Brood Server and print its Handshake |
 | `brood restart-server [<name>]` | start the Brood Server of this `brood` |

@@ -64,12 +64,13 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 ```json
 [
   { "name": "brood", "source": "/home/me/src/brood", "state": "running", "container": "3f2a9c81d0e4…",
+    "display": true, "logins": "host",
     "forwards": [
       { "port": 8000, "host_port": 8000, "label": "App", "protocol": "http", "found": false, "error": null },
       { "port": 5173, "host_port": 5174, "label": null, "protocol": null, "found": true, "error": null }
     ] },
   { "name": "hello", "source": "https://github.com/team/hello.git", "state": "exited", "container": "9be0…",
-    "forwards": [] }
+    "display": false, "logins": "none", "forwards": [] }
 ]
 ```
 
@@ -79,6 +80,8 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `source` | The local folder, or the Git URL of a clone in the volume `dc-projects`. |
 | `state` | The engine's state of its container: `running`, `exited`, `created`, `paused`, and so on. |
 | `container` | The id of its container. |
+| `display` | Whether its container was created with the host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). |
+| `logins` | The logins its container was created with: `host`, `none`, or a profile's name; null where it records none. |
 | `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
 
 Status `502` with an error says the container engine could not be reached.
@@ -184,6 +187,12 @@ request is refused naming it.
 { "sessions": [7], "opened": [], "notes": [], "log": "brood: running 'prep'\n…" }
 ```
 
+The answer comes once what is needed first ran, such as a build. A client that closes its request
+before ends that, and nothing runs after it. What a compound started by then gets `SIGTERM`; a
+background task started by then runs on. The web UI stops a run this way until it is answered, and
+then by the `kill` of its Sessions. A run that fails answers `error` and `log`, and in `sessions`
+what a compound started before, which runs on.
+
 `sessions` are the Sessions started, which the process socket opens. `opened` are the URLs opened
 on the host, and `notes` what was not run. `log` holds what ran before, and the error's answer
 holds it too.
@@ -244,6 +253,37 @@ an engine that failed or took too long with `502`. Nothing else in the API measu
 
 The same of a container Brood did not start, by its id or its name. A Workspace, a helper, or a
 container that is not there is answered with `404`.
+
+### `POST /api/v1/containers/{id}/start`
+
+Starts a container Brood did not start, by its id or its name. One that runs stays as it is. The
+server answers once the engine is done, with the container:
+
+```json
+{ "id": "3f2a9c81d0e4…", "name": "db" }
+```
+
+A Workspace, a helper, or a container that is not there is answered with `404`, and an engine that
+failed or took too long with `502`. The stream of the containers reports the new state. The web UI
+asks before each of these three requests
+([API-foreign-containers-started-stopped-removed](adr/API-foreign-containers-started-stopped-removed.md)).
+
+### `POST /api/v1/containers/{id}/stop?remove=<bool>`
+
+Stops such a container with the signal and the time to wait the engine has for it, and answers as
+the start does. A stopped one stays as it is. The engine removes a container started with `--rm`
+once it stops, and its anonymous volumes with it; its named volumes stay. Where `remove` is not
+`true`, the server then answers `409` and leaves it running:
+
+```json
+{ "error": "the engine removes db once it stops; remove=true stops it all the same", "removes": true }
+```
+
+### `DELETE /api/v1/containers/{id}`
+
+Removes such a container and keeps its volumes, anonymous ones included. It answers as the start
+does. One that runs, is paused, or restarts is answered with `409` and stays; no parameter removes
+it.
 
 ### `GET /api/v1/usage/brood`
 
@@ -371,6 +411,18 @@ its `path` alone, such as that of an engine in a virtual machine, or one that do
 2 seconds. The list is empty for an engine that is not reached through a local socket. An engine
 that fails is answered with `502`.
 
+### `GET /api/v1/host/display`
+
+Whether this host has a display to give a Workspace, read from the environment of `brood serve`
+([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). `reason` says why not:
+
+```json
+{ "available": false, "reason": "the host has neither a Wayland socket nor a local X11 display to give" }
+```
+
+A start with `display` is refused for the same reason. The web UI asks here before it removes a
+container to create it anew with the display.
+
 ### `GET /api/v1/host/folders?path=<path>`
 
 The folders inside one folder of the host, by their names alone, for a UI to offer them for a
@@ -450,12 +502,13 @@ that is no such request gets an error. The server then sends text messages:
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 
-The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace
-that runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks
-Claude Code, and what its Definition holds that Brood does not apply, such as `shutdownAction`, as
+The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
+runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude
+Code, and what its Definition holds that Brood does not apply, such as `shutdownAction`, as
 `not-applied`. A start goes on to its end when the client closes the socket early, so that no
-container is left half made. Loading Claude Code, and each install, end within 15 minutes; past
-that, the next way is tried, and without one it is `unavailable`.
+container is left half made. Several starts may run at once, each on a socket of its own. Loading
+Claude Code, and each install, end within 15 minutes; past that, the next way is tried, and without
+one it is `unavailable`.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>&watch=<bool>`
 
@@ -494,8 +547,10 @@ runs on until it ends
 ### `DELETE /api/v1/workspaces/{name}?force=<bool>`
 
 Removes the Workspace's container with all it runs. Its clone or host folder stays. Where
-Sessions run in a running Workspace and `force` is not `true`, the server answers `409` and
-removes nothing:
+Sessions run and `force` is not `true`, the server answers `409` and removes nothing. It does the
+same, with no Session in `sessions`, where it cannot list them: the Workspace is paused, its Brood
+Server does not answer within 10 seconds, or the engine fails while Brood asks. `error` then says
+which.
 
 ```json
 { "error": "Sessions run in 'app'; force=true removes it with them", "sessions": [{ "id": 1, "kind": "terminal", "command": [] }] }
@@ -507,8 +562,22 @@ Otherwise it answers what it removed:
 { "removed": "app", "container": "3f2a9c81d0e4…", "source": "/home/me/src/app" }
 ```
 
-`404` answers a name no Workspace has, and `502` an engine that failed. The events stream reports
-the Workspace gone. The web UI asks before it removes, and again where Sessions run.
+`404` answers a name no Workspace has, and `502` an engine that failed otherwise. The events
+stream reports the Workspace gone. The web UI asks before it removes, and again where Sessions run.
+
+### `POST /api/v1/workspaces/{name}/stop?force=<bool>`
+
+Stops the Workspace's container with all it runs, and keeps the container with its files. A start
+of the same source starts it again. One that does not run stays as it is. Where Sessions run and
+`force` is not `true`, the server answers `409` with them, as the removal does, and stops nothing.
+Otherwise it answers once the engine stopped it. `ran` is `false` for one that did not run:
+
+```json
+{ "stopped": "app", "container": "3f2a9c81d0e4…", "ran": true }
+```
+
+`404` answers a name no Workspace has, and `502` an engine that failed otherwise
+([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
 ### `GET /api/v1/workspaces/{name}/sessions`
 
@@ -536,8 +605,10 @@ Sends a signal to the process group of a Session, without attaching to it. The b
 
 `signal` is a name, with or without `SIG`, or a number, as Linux numbers it; `TERM` where none is
 given. The answer is `{ "session": 3, "signal": 9 }`. A signal that cannot be read gets `400`; a
-Session that has ended or is unknown, the error of the Brood Server. The web UI's column of
-Sessions ends a Session by its button "End", and watches one by its button "Watch".
+Session that has ended or is unknown, the error of the Brood Server. An interactive shell ignores
+`TERM` and ends by `HUP`. The web UI's column of Sessions ends a Session by its button "End", a
+login shell with `HUP` and any other with `TERM`, and offers `KILL` for one that runs on. It watches
+one by its button "Watch".
 
 ### `GET /api/v1/workspaces/{name}/process?session=<id>&watch=<bool>`
 
@@ -561,9 +632,8 @@ Closing the socket detaches; the command runs on.
 ### `GET /api/v1/containers`
 
 The containers of the engine that Brood did not start, stopped ones included, as they change. A
-container that carries the label `brood.workspace` or `brood.helper` is not among them. Nothing
-in the API starts, stops, removes, or execs in one of them
-([API-foreign-containers-watched-read-only](adr/API-foreign-containers-watched-read-only.md)).
+container that carries the label `brood.workspace` or `brood.helper` is not among them
+([API-foreign-containers-started-stopped-removed](adr/API-foreign-containers-started-stopped-removed.md)).
 The server asks the engine once a second and sends the whole list when it changes. Every
 5 seconds it counts what each running one uses, as `GET /api/v1/usage` counts a Workspace, and
 sends the list again with the counts.
@@ -665,7 +735,8 @@ ends the stream.
 new ones from a folder it lets the user choose or from a Git URL, and opens a terminal, Claude Code,
 the files, and the Sessions of the one selected. Of a stopped one it shows the details alone. It
 lists the other containers of the engine apart from them, those of a Compose project under its name,
-and shows the details and the logs of the one selected. Below them it lists the volumes and the
+and shows the details and the logs of the one selected, which it starts, stops, or removes after it
+asked. Below them it lists the volumes and the
 networks of the engine, grouped the same way, and shows the facts and the users of the one selected.
 It measures the storage of the Workspace or the container whose details are open, again after a
 rest, and at once on a click. At the foot of the list it shows the used and the free space of the

@@ -106,11 +106,22 @@ enum Command {
     },
     /// Remove a Workspace's container with all it runs. Its clone or host folder stays, so that
     /// `brood up` brings it back. Where Sessions run, brood asks first on a terminal and refuses
-    /// elsewhere, unless --force is given.
+    /// elsewhere. Where they cannot be listed, as in a paused Workspace, it refuses. --force removes
+    /// it all the same.
     Rm {
         /// The name of the Workspace.
         name: String,
         /// Remove it although Sessions run in it.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Stop a Workspace's container with all it runs, and keep it, so that `brood up` starts it
+    /// again. Where Sessions run, brood asks first on a terminal and refuses elsewhere. Where they
+    /// cannot be listed, as in a paused Workspace, it refuses. --force stops it all the same.
+    Stop {
+        /// The name of the Workspace.
+        name: String,
+        /// Stop it although Sessions run in it.
         #[arg(long)]
         force: bool,
     },
@@ -320,6 +331,7 @@ async fn main() -> ExitCode {
         Command::Serve { port, otlp } => serve(port, otlp.as_deref()).await,
         Command::Use { name } => use_workspace(&name).await,
         Command::Rm { name, force } => rm(&name, force).await,
+        Command::Stop { name, force } => stop(&name, force).await,
         Command::Kill {
             id,
             container,
@@ -738,7 +750,10 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
     // (API-daemon-holds-ports-both-ways §9, §11).
-    if start_daemon().await.is_some() {
+    let held = start_daemon().await.is_some();
+    // Caught from before the next line on, so that a Ctrl-C right after it ends serve in order.
+    let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
+    if held {
         say(
             Severity::Info,
             "brood serve: brood daemon holds the forwards".into(),
@@ -761,19 +776,70 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
         let dir = dir.clone();
         Box::pin(async move { daemon::status(&dir?).await.map(|s| s.forwards) })
     });
-    let Some(exported) = exported else {
-        brood_api::serve(listener, backend, settings, source).await?;
-        return Ok(());
-    };
-    // At Ctrl-C, the last export is sent, waited for at most 2 seconds.
     tokio::select! {
         served = brood_api::serve(listener, backend, settings, source) => served?,
-        _ = tokio::signal::ctrl_c() => {
-            exported.message(Severity::Info, "brood serve: stopped");
+        _ = interrupt.recv() => {
+            say(Severity::Info, "brood serve: stopped".into());
+            // A second Ctrl-C waits for no answer of the engine.
+            tokio::select! {
+                lines = left_running() => lines.iter().for_each(|line| println!("{line}")),
+                _ = interrupt.recv() => {}
+            }
         }
     }
-    exported.shutdown().await;
+    // The last export is sent, waited for at most 2 seconds.
+    if let Some(exported) = exported {
+        exported.shutdown().await;
+    }
     Ok(())
+}
+
+/// How long `brood serve` waits at its end for the engine and the daemon to say what runs on.
+const LEFT_WAIT: Duration = Duration::from_secs(2);
+
+/// What runs on once `brood serve` ended, and the command that ends each: the Workspaces with their
+/// Sessions (G-12), and the daemon with the forwards (G-19).
+async fn left_running() -> Vec<String> {
+    let workspaces = async {
+        let backend = DockerBackend::connect().ok()?;
+        let listed = workspace::list(&backend).await.ok()?;
+        Some(
+            listed
+                .into_iter()
+                .filter(|w| matches!(w.state.as_str(), "running" | "paused"))
+                .map(|w| w.name)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let daemon = async { daemon::status(&daemon::dir().ok()?).await.map(|s| s.pid) };
+    let (workspaces, daemon) = tokio::join!(
+        tokio::time::timeout(LEFT_WAIT, workspaces),
+        tokio::time::timeout(LEFT_WAIT, daemon)
+    );
+    left_lines(workspaces.ok().flatten().as_deref(), daemon.ok().flatten())
+}
+
+/// The lines of `left_running`, for the running and paused Workspaces, or `None` where the engine
+/// did not name them, and the daemon's process id. None where nothing runs on.
+fn left_lines(workspaces: Option<&[String]>, daemon: Option<u32>) -> Vec<String> {
+    let mut lines = Vec::new();
+    match workspaces {
+        Some(names) => lines.extend(names.iter().map(|name| {
+            format!("  Workspace {name} with its Sessions; `brood stop {name}` stops it")
+        })),
+        None => lines.push(
+            "  any Workspace that ran, which the engine did not name; `brood ls` lists them".into(),
+        ),
+    }
+    if let Some(pid) = daemon {
+        lines.push(format!(
+            "  brood daemon (pid {pid}) with the forwards; `brood daemon stop` ends it"
+        ));
+    }
+    if !lines.is_empty() {
+        lines.insert(0, "brood serve: these run on without it:".into());
+    }
+    lines
 }
 
 /// Shows the forwards the daemon holds of a Workspace, starting the daemon where none runs. It
@@ -901,25 +967,8 @@ async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
 async fn rm(name: &str, force: bool) -> Done {
     let backend = DockerBackend::connect()?;
     let found = workspace::find(&backend, name).await?;
-    if !force && found.state == "running" {
-        let running = running_sessions(&found.container).await.map_err(|e| {
-            format!("cannot list the Sessions of '{name}': {e}; `--force` removes it anyway")
-        })?;
-        if !running.is_empty() {
-            eprintln!("Sessions run in '{name}':");
-            for info in &running {
-                eprintln!("  {}  {}  {}", info.id, info.kind, session::command(info));
-            }
-            if !rustix::termios::isatty(std::io::stdin()) {
-                return Err(format!(
-                    "'{name}' keeps running; `brood rm {name} --force` removes it with them"
-                )
-                .into());
-            }
-            if !confirmed(format!("Remove '{name}' with them? [y/N] ")).await? {
-                return Err(format!("'{name}' keeps running").into());
-            }
-        }
+    if !force {
+        agreed(&found, "rm", "removes", "Remove").await?;
     }
     let removed = workspace::remove(&backend, name, &workspace::current_file()?).await?;
     println!(
@@ -930,17 +979,62 @@ async fn rm(name: &str, force: bool) -> Done {
     Ok(())
 }
 
-/// The Sessions that run in `container`: those with no exit.
-async fn running_sessions(
-    container: &str,
-) -> Result<Vec<brood_client::SessionInfo>, Box<dyn std::error::Error>> {
-    let (_, mut connection) = session::connect(Some(container)).await?;
-    Ok(connection
-        .sessions()
-        .await?
-        .into_iter()
-        .filter(|info| info.exit.is_none())
-        .collect())
+/// Stops the Workspace `name` and keeps its container, after asking where Sessions run in it, as
+/// `rm` does.
+async fn stop(name: &str, force: bool) -> Done {
+    let backend = DockerBackend::connect()?;
+    let found = workspace::find(&backend, name).await?;
+    if !force {
+        agreed(&found, "stop", "stops", "Stop").await?;
+    }
+    if workspace::stop(&backend, &found).await? {
+        println!(
+            "stopped workspace {name} (container {}); `brood up {}` starts it again",
+            workspace::short(&found.container),
+            found.source
+        );
+    } else {
+        println!("workspace {name} does not run; it is {}", found.state);
+    }
+    Ok(())
+}
+
+/// Lets `brood <command>` end the Sessions of a Workspace: at once where none runs, after a
+/// question on a terminal, and never elsewhere. `does` and `ask` say in words what it does.
+async fn agreed(found: &workspace::Workspace, command: &str, does: &str, ask: &str) -> Done {
+    let name = &found.name;
+    let unlisted = |why: String| {
+        format!("cannot list the Sessions of '{name}': {why}; `--force` {does} it anyway")
+    };
+    match found.state.as_str() {
+        "running" => {}
+        "paused" => return Err(unlisted("it is paused".into()).into()),
+        _ => return Ok(()),
+    }
+    let open = async {
+        let opened = session::connect(Some(&found.container)).await;
+        opened.map(|(_, connection)| connection)
+    };
+    let running = brood_client::running_sessions(brood_client::LIST_WAIT, open)
+        .await
+        .map_err(unlisted)?;
+    if running.is_empty() {
+        return Ok(());
+    }
+    eprintln!("Sessions run in '{name}':");
+    for info in &running {
+        eprintln!("  {}  {}  {}", info.id, info.kind, session::command(info));
+    }
+    if !rustix::termios::isatty(std::io::stdin()) {
+        return Err(format!(
+            "'{name}' keeps running; `brood {command} {name} --force` {does} it with them"
+        )
+        .into());
+    }
+    if !confirmed(format!("{ask} '{name}' with them? [y/N] ")).await? {
+        return Err(format!("'{name}' keeps running").into());
+    }
+    Ok(())
 }
 
 async fn use_workspace(name: &str) -> Done {
@@ -1537,7 +1631,7 @@ impl Drop for RawMode {
 
 #[cfg(test)]
 mod tests {
-    use super::ago;
+    use super::{ago, left_lines};
 
     #[test]
     fn a_span_shows_its_largest_unit() {
@@ -1545,5 +1639,16 @@ mod tests {
         assert_eq!(ago(300), "5m");
         assert_eq!(ago(3 * 3600 + 5), "3h");
         assert_eq!(ago(2 * 86_400), "2d");
+    }
+
+    #[test]
+    fn serve_names_what_runs_on_and_how_to_end_it() {
+        assert!(left_lines(Some(&[]), None).is_empty());
+        let lines = left_lines(Some(&["hello".into()]), Some(4711)).join("\n");
+        assert!(lines.contains("`brood stop hello`"), "{lines}");
+        assert!(lines.contains("(pid 4711)"), "{lines}");
+        assert!(lines.contains("`brood daemon stop`"), "{lines}");
+        let unknown = left_lines(None, None).join("\n");
+        assert!(unknown.contains("`brood ls`"), "{unknown}");
     }
 }
