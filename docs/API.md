@@ -147,7 +147,7 @@ the permission bits, `modified` the seconds since the Unix epoch.
 
 The content of a file, as `application/octet-stream`, up to 1 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
-writes no file.
+writes no file but an upload.
 
 | Status | Why |
 |--------|-----|
@@ -155,6 +155,28 @@ writes no file.
 | `403` | The Workspace's user may not read it. |
 | `404` | No file lies there. |
 | `413` | The file is larger than 1 MiB. |
+
+### `POST /api/v1/workspaces/{name}/uploads?name=<name>`
+
+Writes the body, up to 20 MiB, as a new file under `.brood/uploads/` of the Workspace's folder,
+such as a screenshot for Claude Code to read. The file is named by the milliseconds since the Unix
+epoch, a `-`, and the last part of `name`. Of that, letters, digits, `.`, `-`, and `_` stay, every
+other character becomes `_`, leading dots go, and at most 100 characters are kept; `upload` stands
+where nothing is left. Beside the files lies a `.gitignore` of `*`, written again on each upload,
+which keeps the folder out of git. The file and its folders belong to the Workspace's user.
+
+```json
+{ "path": "/workspaces/hello/.brood/uploads/1797580800000-screenshot.png", "size": 48213 }
+```
+
+| Status | Why |
+|--------|-----|
+| `201` | The file was written. |
+| `403` | The Workspace's user may not write there. |
+| `404` | No Workspace has the name. |
+| `409` | The Workspace is not running. |
+| `413` | The body is larger than 20 MiB. |
+| `502` | The container engine, or the Brood Server in the Workspace, could not be reached, or failed. |
 
 ### `GET /api/v1/workspaces/{name}/run`
 
@@ -510,13 +532,16 @@ container is left half made. Several starts may run at once, each on a socket of
 Claude Code, and each install, end within 15 minutes; past that, the next way is tried, and without
 one it is `unavailable`.
 
-### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>&watch=<bool>`
+### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&model=<model>&session=<id>&watch=<bool>`
 
 An interactive terminal: the login shell of the Workspace's user in the Workspace's folder, on a
 pseudo-terminal of the size given (24 by 80 where none is given). With `claude=true`, the login
-shell runs Claude Code in place of an interactive shell. With `session=<id>`, the socket attaches
-to that terminal Session instead, takes it over from the client that writes to it, and receives
-what it kept first. With `watch=true` as well, it watches the Session: it receives the same
+shell runs Claude Code in place of an interactive shell: with `--remote-control` where
+`remoteControl=true`, with `--resume <id>` where `resume` names a conversation, such as the
+`session_id` of a headless answer, and with `--model <model>` where `model` names one. A `resume` or
+`model` that is empty or starts with `-` is refused with `400`. With `session=<id>`, the socket
+attaches to that terminal Session instead, takes it over from the client that writes to it, and
+receives what it kept first. With `watch=true` as well, it watches the Session: it receives the same
 output, its input and resizes are ignored, and it takes nothing over. A watcher that reads slower
 than the Session writes is closed. The Workspace must be running.
 
@@ -524,6 +549,7 @@ Before the upgrade, the server refuses:
 
 | Status | Why |
 |--------|-----|
+| `400` | `resume` or `model` is empty or starts with `-`. |
 | `404` | No Workspace has the name. |
 | `409` | The Workspace is not running. |
 | `502` | The container engine could not be reached. |

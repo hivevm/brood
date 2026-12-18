@@ -29,7 +29,7 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -148,6 +148,10 @@ impl Settings {
 pub const MAX_FILE: usize = 1024 * 1024;
 /// The most of each output stream `POST .../claude` keeps; the rest is dropped.
 pub const MAX_OUTPUT: usize = 4 * 1024 * 1024;
+/// The largest file `POST .../uploads` takes.
+pub const MAX_UPLOAD: usize = 20 * 1024 * 1024;
+/// The folder, under the Workspace's own, that `POST .../uploads` writes into.
+pub const UPLOADS: &str = ".brood/uploads";
 
 /// What every handler shares.
 struct Shared<B> {
@@ -628,6 +632,10 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))
         .route("/api/v1/workspaces/{name}/file", get(read_file::<B>))
+        .route(
+            "/api/v1/workspaces/{name}/uploads",
+            post(upload::<B>).layer(DefaultBodyLimit::max(MAX_UPLOAD)),
+        )
         .route(
             "/api/v1/workspaces/{name}/run",
             get(runnables::<B>).post(run_one::<B>),
@@ -1925,6 +1933,75 @@ async fn read_file<B: Backend>(
     }
 }
 
+/// The query of `POST .../uploads`.
+#[derive(Deserialize)]
+struct UploadQuery {
+    name: Option<String>,
+}
+
+/// `POST /api/v1/workspaces/{name}/uploads?name=`: writes the body, a file the user hands over
+/// such as a screenshot, under `UPLOADS` in the Workspace's folder, by a name of its own, and
+/// answers its path. Beside it lies a `.gitignore` that keeps the folder out of git. The API
+/// writes no other file.
+async fn upload<B: Backend>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    Query(query): Query<UploadQuery>,
+    body: axum::body::Bytes,
+) -> Response {
+    let (mut connection, folder) = match connection(&shared, &name).await {
+        Ok(opened) => opened,
+        Err(refused) => return refused.into_response(),
+    };
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let folder = format!("{}/{UPLOADS}", folder.trim_end_matches('/'));
+    let path = format!(
+        "{folder}/{since}-{}",
+        upload_name(query.name.as_deref().unwrap_or(""))
+    );
+    let written = async {
+        connection
+            .write_file(&format!("{folder}/.gitignore"), b"*\n", 0, true)
+            .await?;
+        connection.write_file(&path, &body, 0, true).await
+    }
+    .await;
+    match written {
+        Ok(size) => (
+            StatusCode::CREATED,
+            axum::Json(serde_json::json!({ "path": path, "size": size })),
+        )
+            .into_response(),
+        Err(e) => client_error(e),
+    }
+}
+
+/// The name an upload is kept by: the last part of the name the client gave, of letters, digits,
+/// `.`, `-`, and `_` alone, the rest as `_`, at most 100 characters, and `upload` where none is
+/// left. It starts with no dot, so that no upload hides or names `.gitignore`.
+fn upload_name(given: &str) -> String {
+    let last = given.rsplit(['/', '\\']).next().unwrap_or("");
+    let kept: String = last
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let kept: String = kept.trim_start_matches('.').chars().take(100).collect();
+    if kept.is_empty() {
+        "upload".into()
+    } else {
+        kept
+    }
+}
+
 /// What the client sends to a terminal, in order.
 enum Typed {
     Data(Vec<u8>),
@@ -1942,6 +2019,30 @@ struct Opening {
     session: Option<u64>,
     /// Watch that Session: no input, no resize, no takeover.
     watch: Option<bool>,
+    /// With `claude`: Claude Code with Remote Control.
+    #[serde(rename = "remoteControl")]
+    remote_control: Option<bool>,
+    /// With `claude`: the conversation Claude Code goes on with.
+    resume: Option<String>,
+    /// With `claude`: the model Claude Code runs with.
+    model: Option<String>,
+}
+
+/// The arguments of Claude Code in a terminal that `opening` asks for, or why they are refused:
+/// a value that is empty or starts with `-` would read as a flag of its own.
+fn terminal_claude_args(opening: &Opening) -> Result<Vec<String>, String> {
+    let mut args = Vec::new();
+    if opening.remote_control == Some(true) {
+        args.push("--remote-control".to_string());
+    }
+    for (flag, value) in [("--resume", &opening.resume), ("--model", &opening.model)] {
+        let Some(value) = value else { continue };
+        if value.is_empty() || value.starts_with('-') {
+            return Err(format!("{flag} takes no value '{value}'"));
+        }
+        args.extend([flag.to_string(), value.clone()]);
+    }
+    Ok(args)
 }
 
 /// A message the client sends on a terminal's WebSocket as text.
@@ -1987,7 +2088,10 @@ async fn terminal<B: Backend + 'static>(
                 Err(e) => return error(StatusCode::BAD_GATEWAY, e),
             };
             let command = if opening.claude == Some(true) {
-                claude_argv(&shared.claude, &[])
+                match terminal_claude_args(&opening) {
+                    Ok(args) => claude_argv(&shared.claude, &args),
+                    Err(refused) => return error(StatusCode::BAD_REQUEST, refused),
+                }
             } else {
                 Vec::new()
             };

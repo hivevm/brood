@@ -1388,6 +1388,37 @@ async fn claude_opens_interactively_in_the_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let mut socket = served
+        .socket(
+            "/api/v1/workspaces/alpha/terminal?claude=true&remoteControl=true\
+             &resume=0b6c-41&model=sonnet",
+        )
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"typed\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "got[typed]").await;
+    assert!(
+        seen.contains("stub[--remote-control --resume 0b6c-41 --model sonnet]"),
+        "{seen:?}"
+    );
+    // A value that would read as a flag is refused before the upgrade.
+    for path in [
+        "/api/v1/workspaces/alpha/terminal?claude=true&resume=--dangerously-skip-permissions",
+        "/api/v1/workspaces/alpha/terminal?claude=true&model=",
+    ] {
+        match served.socket(path).await {
+            Err(WsError::Http(response)) => assert_eq!(response.status(), 400, "{path}"),
+            other => panic!("{path}: expected 400, got {:?}", other.map(|_| ())),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn claude_not_installed_ends_with_127_and_a_bad_request_is_json() {
     let served = Served::start_with(Fake::with(TWO), "brood-no-such-claude").await;
     let (status, body) = served
@@ -1471,6 +1502,46 @@ async fn the_files_of_a_workspace_list_and_open_read_only() {
         let (status, head, _) = served.get(path, &auth).await;
         assert_eq!(status, wanted, "{path}: {head}");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_lands_under_the_uploads_folder_by_a_name_of_its_own() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let uploads = scratch().join("work").join(brood_api::UPLOADS);
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/uploads?name=..%2F..%2F.bashrc%20copy.png",
+            "picture",
+        )
+        .await;
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let path = std::path::PathBuf::from(answer["path"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(), uploads, "{answer}");
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert!(name.ends_with("-bashrc_copy.png"), "{name}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"picture");
+    assert_eq!(answer["size"], 7);
+    // The folder keeps itself out of git.
+    assert_eq!(std::fs::read(uploads.join(".gitignore")).unwrap(), b"*\n");
+
+    let (status, body) = served.post("/api/v1/workspaces/alpha/uploads", "").await;
+    assert_eq!(status, 201);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        answer["path"].as_str().unwrap().ends_with("-upload"),
+        "{answer}"
+    );
+
+    let large = "x".repeat(brood_api::MAX_UPLOAD + 1);
+    let (status, _) = served
+        .post("/api/v1/workspaces/alpha/uploads?name=big", &large)
+        .await;
+    assert_eq!(status, 413);
+    let (status, _) = served
+        .post("/api/v1/workspaces/beta/uploads?name=x", "x")
+        .await;
+    assert_eq!(status, 409);
 }
 
 type Socket =

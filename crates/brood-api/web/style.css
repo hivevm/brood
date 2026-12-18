@@ -465,7 +465,10 @@ main {
 
 /* Claude: the chat above, the composer below. */
 
-.chat-tools { display: flex; justify-content: flex-end; }
+.chat-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; }
+.chat-tools .spacer { flex: 1; }
+.chat-tools .pick { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.8rem; color: var(--muted); }
+.chat-tools .pick select { font-size: 0.8rem; padding: 0.15rem 0.3rem; }
 
 button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 
@@ -592,6 +595,50 @@ button.send {
 
 button[type="submit"].send { background: var(--send); border-color: var(--send); color: #ffffff; }
 button[type="submit"].send:hover { filter: brightness(0.93); }
+
+button.attach { background: transparent; border-color: transparent; color: var(--muted); }
+button.attach:hover { background: var(--hover); color: var(--text); }
+
+.attachments, .slash {
+  list-style: none;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto 0.4rem;
+  padding: 0;
+}
+.attachments[hidden], .slash[hidden] { display: none; }
+.attachments { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.attachments li, .message .files li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  padding: 0.15rem 0.3rem 0.15rem 0.6rem;
+  font-size: 0.8rem;
+  background: var(--sunken);
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.attachments li.uploading { color: var(--muted); }
+.attachments li.failed { color: var(--danger); }
+.attachments li button { padding: 0 0.35rem; font-size: 0.8rem; background: transparent; border-color: transparent; }
+.message .files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; list-style: none; margin: 0.3rem 0 0; padding: 0; }
+.message .files li { padding-right: 0.6rem; color: var(--muted); }
+.message.user { flex-direction: column; align-items: flex-end; }
+
+.slash {
+  max-height: 14rem;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 4px 20px rgb(0 0 0 / 0.08);
+}
+.slash li { display: flex; gap: 0.8rem; padding: 0.35rem 0.75rem; cursor: pointer; font-size: 0.85rem; }
+.slash li[aria-selected="true"], .slash li:hover { background: var(--hover); }
+.slash li .name { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+.slash li .what { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 #prompt-hint { width: 100%; max-width: 48rem; margin: 0 auto; padding: 0 1rem; color: var(--muted); font-size: 0.8rem; }
 

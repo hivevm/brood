@@ -188,19 +188,56 @@
       </div>
       <div id="tab-claude" class="tab" hidden>
         <div class="chat-tools">
+          <label class="pick" title="The model each prompt runs with; default is the one Claude Code picks">Model
+            <select id="chat-model">
+              <option value="">default</option>
+              <option>opus</option>
+              <option>sonnet</option>
+              <option>haiku</option>
+              <option>fable</option>
+            </select>
+          </label>
+          <label class="pick" title="How hard Claude Code thinks">Effort
+            <select id="chat-effort">
+              <option value="">default</option>
+              <option>low</option>
+              <option>medium</option>
+              <option>high</option>
+              <option>xhigh</option>
+              <option>max</option>
+            </select>
+          </label>
+          <label class="pick" title="What Claude Code may do unasked; with a prompt it cannot ask, and what needs asking is denied">Mode
+            <select id="chat-mode">
+              <option value="">default</option>
+              <option value="acceptEdits">accept edits</option>
+              <option value="plan">plan</option>
+              <option value="auto">auto</option>
+              <option value="dontAsk">don't ask</option>
+              <option value="bypassPermissions">bypass permissions</option>
+            </select>
+          </label>
+          <span class="spacer"></span>
+          <button type="button" id="remote-control" class="small" title="Go on with this conversation in Claude Code with Remote Control, in the terminal, to drive it from claude.ai or the Claude app">Remote Control</button>
           <button type="button" id="new-chat" class="small" title="Start another conversation with Claude Code">New chat</button>
         </div>
         <div id="chat" aria-live="polite">
           <p id="chat-empty">No messages yet</p>
           <div id="messages"></div>
         </div>
+        <ul id="slash" class="slash" role="listbox" aria-label="Commands" hidden></ul>
+        <ul id="attachments" class="attachments" aria-label="Attached files" hidden></ul>
         <form id="prompt" class="composer">
-          <textarea id="prompt-text" rows="1" placeholder="Ask Claude Code…" aria-label="Prompt" aria-describedby="prompt-hint" required></textarea>
+          <button type="button" id="attach" class="send attach" title="Add files or screenshots; pasting or dropping them works too" aria-label="Add files">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+          </button>
+          <input type="file" id="attach-input" multiple hidden>
+          <textarea id="prompt-text" rows="1" placeholder="Ask Claude Code, / for commands…" aria-label="Prompt" aria-describedby="prompt-hint"></textarea>
           <button type="submit" class="send" title="Send (Enter)" aria-label="Send">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>
           </button>
         </form>
-        <p id="prompt-hint">Enter sends, Shift+Enter adds a line</p>
+        <p id="prompt-hint">Enter sends, Shift+Enter adds a line, / lists commands; paste or drop screenshots and files</p>
       </div>
       <div id="tab-run" class="tab" hidden>
         <div class="runs">

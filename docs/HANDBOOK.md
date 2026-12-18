@@ -679,7 +679,14 @@ and *Claude Code, interactive* go back to the one the page opened before where i
 *New shell* starts another. Its tab Claude is a chat with Claude Code: Enter sends a prompt,
 Shift+Enter adds a line, each answer shows its Markdown, and each next prompt goes on with the same
 conversation until *New chat* starts another. The browser keeps each Workspace's chat, its last 100
-messages. The column on the right, which the button at the top right shows and hides, holds its
+messages. Above it, *Model*, *Effort*, and *Mode* set what each prompt runs with; each answer
+names the model and the tools that were denied, since a prompt cannot ask, and *Mode* allows more.
+A `/` lists commands: `/model`, `/effort`, `/mode`, `/plan`, `/clear`, and `/remote-control` act in
+the page, and any other, such as a skill in the Workspace's `.claude`, goes to Claude Code. A file
+pasted, dropped, or added with *+*, such as a screenshot, goes into `.brood/uploads/` of the
+Workspace's folder, which git ignores, and the prompt names it. *Remote Control* goes on with the
+conversation in Claude Code with Remote Control, in the terminal, to drive it from claude.ai or the
+Claude app. The column on the right, which the button at the top right shows and hides, holds its
 state, its source, its use and peaks, its storage on the disk, its forwarded ports, and its
 Sessions, each with buttons to open, watch, or end it. The UI ends a login shell with SIGHUP and any
 other Session with SIGTERM, and offers SIGKILL for one that runs on. A port served over TCP is a
