@@ -1666,11 +1666,24 @@ impl Drop for RawMode {
 mod tests {
     use super::{ago, left_lines, listen};
 
-    /// A file for the port in a folder of the test's own, which is not there yet.
-    fn port_file(case: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("brood-port-{case}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir.join("brood/serve-port")
+    /// A folder of the test's own, which is not there yet and goes with the test.
+    struct Dir(std::path::PathBuf);
+
+    impl Dir {
+        fn new(case: &str) -> Self {
+            let name = format!("brood-port-{case}-{}", std::process::id());
+            Self(std::env::temp_dir().join(name))
+        }
+
+        fn file(&self) -> std::path::PathBuf {
+            self.0.join("brood/serve-port")
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
     }
 
     /// The port `listen` took; it is free again once this returns.
@@ -1684,7 +1697,8 @@ mod tests {
     #[tokio::test]
     async fn serve_without_a_port_takes_the_last_one_again() {
         //! Verifies: API-ui-through-local-http-api
-        let file = port_file("again");
+        let dir = Dir::new("again");
+        let file = dir.file();
         // Below the ports a system picks, so that no other test is given it while it is free.
         let given = (0..10_000)
             .map(|i| 20_000 + (std::process::id() as u16 % 10_000 + i) % 10_000)
@@ -1702,7 +1716,8 @@ mod tests {
     #[tokio::test]
     async fn serve_takes_another_port_where_the_last_is_taken_and_refuses_one_given() {
         //! Verifies: API-ui-through-local-http-api
-        let file = port_file("taken");
+        let dir = Dir::new("taken");
+        let file = dir.file();
         let held = listen(None, &file).await.unwrap();
         let taken = held.local_addr().unwrap().port();
         let other = port_of(None, &file).await;
@@ -1717,7 +1732,9 @@ mod tests {
 
     #[tokio::test]
     async fn serve_starts_where_the_kept_port_cannot_be_read_or_written() {
-        let file = port_file("unreadable");
+        //! Verifies: API-ui-through-local-http-api
+        let dir = Dir::new("unreadable");
+        let file = dir.file();
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         for content in ["", "no port", "70000", "-1"] {
             std::fs::write(&file, content).unwrap();

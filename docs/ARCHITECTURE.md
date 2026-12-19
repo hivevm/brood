@@ -546,8 +546,9 @@ places:
   user kept its own UID or GID in place of the host user's, and the Features fetched into the
   volume `brood-features`;
 - the clones in the volume `dc-projects`;
-- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`, and the X11 cookie of
-  each Workspace given the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
+- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`, the port of the last
+  `brood serve` in `$XDG_STATE_HOME/brood/serve-port`, and the X11 cookie of each Workspace given
+  the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
 - the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
   `/tmp/brood-<uid>/`;
 - the settings in `$XDG_CONFIG_HOME/brood/settings.json`, and the login profiles in

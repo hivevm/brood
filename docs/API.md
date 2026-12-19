@@ -12,7 +12,8 @@ $ brood serve --port 8417
 brood serve: open http://127.0.0.1:8417/?token=3f9c…e21a
 ```
 
-- The server listens on `127.0.0.1` alone. Without `--port`, the system picks a free port.
+- The server listens on `127.0.0.1` alone. Without `--port`, it takes the port of its last start,
+  where that is free, else one the system picks. `--port 0` always asks the system.
 - Each start makes a new token of 128 random bits, as 32 hexadecimal digits.
 - The server runs until it is stopped.
 
