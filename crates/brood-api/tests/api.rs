@@ -1185,6 +1185,22 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
             .contains("--logins host"),
         "{refused}"
     );
+    // By these words the web UI knows the refusal, and offers the start with the host's logins.
+    let app = include_str!("../web/app.js");
+    let words = app
+        .split("const loginsRefused = \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("loginsRefused in app.js");
+    let definition = clone.join(".devcontainer.json");
+    let mount = std::fs::read_to_string(&definition).unwrap();
+    let variable = r#"{ "image": "debian", "remoteEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+    for reaches in [variable, &mount] {
+        std::fs::write(&definition, reaches).unwrap();
+        let (_, refused) = start_over(&served, request(false)).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains(words), "{refused}");
+    }
     let (phases, done) = start_over(&served, request(true)).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");

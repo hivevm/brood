@@ -261,6 +261,8 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 // Each start: its request, the folder or URL its Workspace will name as its source, its state, the
 // Workspace's name once it runs, and the list of its phases, which fills while it is not shown.
 const starts = [];
+// What Brood says where it refuses a Definition that reaches a login its Workspace does not get.
+const loginsRefused = "names the logins it gets";
 // The start the middle shows.
 let shownStart = null;
 
@@ -284,6 +286,8 @@ function begin(request, source) {
     label: source.split(/[/:]/).pop().replace(/\.git$/, "") || source,
     state: "starting",
     name: null,
+    // Whether it was refused for want of the host's logins.
+    wantsLogins: false,
     // Whether its Workspace opens by itself once it runs, while the user still looks at the start.
     follow: true,
     log: element("ol", { className: "phases" }),
@@ -332,6 +336,7 @@ function begin(request, source) {
       end("done");
     } else if (message.error) {
       note(message.error, "error");
+      start.wantsLogins = message.error.includes(loginsRefused);
       end("failed");
     }
     if (start === shownStart && atEnd) view.scrollTop = view.scrollHeight;
@@ -364,6 +369,7 @@ function renderStart() {
   $("start-open").hidden = start.state === "starting"
     || !workspaces.some((w) => startOf(w) === start);
   $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
+  $("start-with-logins").hidden = !start.wantsLogins;
 }
 
 // The Workspace of the start shown opens once the list shows it running.
@@ -378,6 +384,15 @@ $("start-open").addEventListener("click", () => {
   if (workspace) select(workspace);
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
+// A login is given only where the user asks for it (SEC-engine-socket-left-out §2), so it asks first.
+$("start-with-logins").addEventListener("click", () => {
+  const { request, source } = shownStart;
+  if (!confirm(`Start ${source} with the host's own logins?\n\n`
+    + "Every process in the Workspace can then use your logins of Claude Code and gh, and change what "
+    + "lies beside them, such as settings and transcripts. The same holds for the folder the log names. "
+    + "Read its devcontainer.json first, and go on only where you trust the repository.")) return;
+  begin({ ...request, logins: "host" }, source);
+});
 $("start-dismiss").addEventListener("click", () => {
   const workspace = workspaces.find((w) => startOf(w) === shownStart);
   forgetStart(shownStart);
