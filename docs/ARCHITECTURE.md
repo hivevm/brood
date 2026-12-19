@@ -101,7 +101,7 @@ The seven crates and the edges allowed between them are
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
   Its module `claude` gives a Workspace its logins or withholds them, its module `profiles` keeps
   the login profiles, and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)).
+  ([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
   Its module `settings` reads and writes the user's settings, which give a start its defaults
   ([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)).
   Its module `git` clones a Git URL by a helper container
@@ -340,8 +340,9 @@ The files and processes services ride the same tunnel (G-7):
    place, and that of the Definition's own mounts of them. Another mount at the place of a login
    ends it here. Without the host's logins, a mount of the Definition's own that still reaches a
    login, or a `${localEnv:...}` of a login's variable, ends
-   it. For every source, a mount that reaches the engine's socket ends it, in the module `socket`
-   ([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)).
+   it. For every source, the module `socket` takes a mount of the engine's socket out of the
+   Definition, and a mount of a folder that holds the socket ends it
+   ([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
    The ports of `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only
    with `--allow-host-ports`
    ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
@@ -447,7 +448,7 @@ except that no file of it is read through a symbolic link, and a build reads not
    `claude=true` the terminal runs Claude Code there, as `brood claude` does; with `session=<id>`
    it attaches to a terminal Session, as `brood attach` does, and with `watch=true` too it
    watches one. Its first message names the Session. Selecting a Workspace opens
-   the shell the page opened there before, or a new one; the page keeps the ids of its own Sessions.
+   the shell the page opened there before, or a new one; the page keeps the id of that shell.
    The column of Sessions lists them through `ListSessions`, and opens a terminal there or a
    process Session on a WebSocket of its own, shown in the tab Run. Closing the page detaches.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
@@ -545,8 +546,9 @@ places:
   user kept its own UID or GID in place of the host user's, and the Features fetched into the
   volume `brood-features`;
 - the clones in the volume `dc-projects`;
-- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`, and the X11 cookie of
-  each Workspace given the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
+- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`, the port of the last
+  `brood serve` in `$XDG_STATE_HOME/brood/serve-port`, and the X11 cookie of each Workspace given
+  the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
 - the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
   `/tmp/brood-<uid>/`;
 - the settings in `$XDG_CONFIG_HOME/brood/settings.json`, and the login profiles in

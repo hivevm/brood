@@ -4,13 +4,14 @@
 // (API-settings-kept-in-one-file).
 
 const KEY = "brood.settings";
-const DEFAULTS = { theme: "system", terminalSize: 14, terminalBlink: true };
+const DEFAULTS = { theme: "system", terminalSize: 14, terminalBlink: true, promptSuggestions: true };
 
 // Whether a value read from the storage is one a setting takes; another gives the default.
 const ALLOWED = {
   theme: (v) => ["system", "light", "dark"].includes(v),
   terminalSize: (v) => Number.isInteger(v) && v >= 8 && v <= 32,
   terminalBlink: (v) => typeof v === "boolean",
+  promptSuggestions: (v) => typeof v === "boolean",
 };
 
 const dialog = document.getElementById("settings");

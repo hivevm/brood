@@ -771,12 +771,20 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
         "/markdown.js",
         "/settings.js",
         "/style.css",
+        "/icon.svg",
         "/vendor/xterm.mjs",
         "/vendor/xterm.css",
         "/vendor/addon-fit.mjs",
+        "/vendor/figtree.woff2",
     ] {
         let (status, head, _) = served.get(asset, &[("Cookie", &cookie)]).await;
         assert_eq!(status, 200, "{asset}: {head}");
+        assert_eq!(
+            asset.ends_with(".woff2"),
+            head.to_ascii_lowercase()
+                .contains("content-type: font/woff2"),
+            "{asset}: {head}"
+        );
     }
 }
 
@@ -852,9 +860,13 @@ async fn a_terminal_of_a_stopped_or_unknown_workspace_is_refused() {
 }
 
 #[test]
-fn the_vendored_scripts_match_their_recorded_checksums() {
+fn the_vendored_files_match_their_recorded_checksums() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
     let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    // A font the page does not find falls back unseen, so the style sheet names the file served.
+    let style = include_str!("../web/style.css");
+    assert!(style.contains(r#"src: url("/vendor/figtree.woff2") format("woff2");"#));
+    assert!(style.contains("font-family: Figtree, system-ui,"));
     let mut checked = 0;
     for line in sums.lines() {
         let (sum, file) = line.split_once("  ").expect("a line of sha256sum");
@@ -866,7 +878,7 @@ fn the_vendored_scripts_match_their_recorded_checksums() {
         assert_eq!(actual.split(' ').next(), Some(sum), "{file}");
         checked += 1;
     }
-    assert_eq!(checked, 3);
+    assert_eq!(checked, 4);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1001,7 +1013,7 @@ async fn closing_the_terminal_detaches_and_its_shell_runs_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_served_scripts_are_the_vendored_releases() {
+async fn the_served_files_are_the_vendored_releases() {
     let served = Served::start(Fake::default()).await;
     let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
@@ -1139,7 +1151,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-chosen-by-profile
+// Verifies: SEC-engine-socket-left-out
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition binds the host's Claude Code
@@ -1173,6 +1185,22 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
             .contains("--logins host"),
         "{refused}"
     );
+    // By these words the web UI knows the refusal, and offers the start with the host's logins.
+    let app = include_str!("../web/app.js");
+    let words = app
+        .split("const loginsRefused = \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("loginsRefused in app.js");
+    let definition = clone.join(".devcontainer.json");
+    let mount = std::fs::read_to_string(&definition).unwrap();
+    let variable = r#"{ "image": "debian", "remoteEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+    for reaches in [variable, &mount] {
+        std::fs::write(&definition, reaches).unwrap();
+        let (_, refused) = start_over(&served, request(false)).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains(words), "{refused}");
+    }
     let (phases, done) = start_over(&served, request(true)).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
@@ -1250,7 +1278,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-chosen-by-profile
+// Verifies: SEC-engine-socket-left-out
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
     let home = scratch().join("home-of-logins");
@@ -1336,6 +1364,7 @@ async fn start_over(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
+    //! Verifies: API-claude-prompt-read-as-stream G-8
     let served = Served::start(Fake::with(TWO)).await;
     let (status, body) = served
         .post(
@@ -1362,6 +1391,86 @@ async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
     assert_eq!(status, 409);
 }
 
+/// Starts a detached prompt of `claude`, a script in place of Claude Code, and returns the server
+/// and the Session's id.
+async fn detached(fake: Fake, name: &str, claude: &str) -> (Served, u64) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = scratch().join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{claude}")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let served = Served::start_with(fake, &path.display().to_string()).await;
+    let asked = served.post(
+        "/api/v1/workspaces/alpha/claude",
+        r#"{ "prompt": "say hi", "args": ["--verbose"], "detach": true }"#,
+    );
+    // The bound only fails a run that waits for Claude Code to end.
+    let (status, body) = tokio::time::timeout(Duration::from_secs(20), asked)
+        .await
+        .expect("an answer while Claude Code runs");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = answer["session"].as_u64().expect("a Session id");
+    assert_eq!(answer, serde_json::json!({ "session": id }));
+    (served, id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_prompt_is_read_while_claude_code_runs() {
+    //! Verifies: API-claude-prompt-read-as-stream G-8
+    // It ends only once the test saw its first line, and finds its input at the end at once.
+    let seen = scratch().join("detached-seen");
+    let _ = std::fs::remove_file(&seen);
+    let script = format!(
+        "read -r line\necho \"first [$*] got[$line]\"\n\
+         until [ -e {} ]; do sleep 0.05; done\necho last\nexit 3\n",
+        seen.display()
+    );
+    let (served, id) = detached(Fake::with(TWO), "claude-detached", &script).await;
+    let mut socket = served
+        .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
+        .await
+        .unwrap();
+    let first = next_text(&mut socket).await;
+    assert_eq!(
+        first["stdout"], "first [-p say hi --verbose] got[]\n",
+        "{first}"
+    );
+    std::fs::write(&seen, "").unwrap();
+    assert_eq!(next_text(&mut socket).await["stdout"], "last\n");
+    assert_eq!(next_text(&mut socket).await["exit"]["code"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
+    //! Verifies: API-claude-prompt-read-as-stream
+    // 6 MiB before anybody reads, more than the waiting endpoint and the Session keep.
+    let printed = scratch().join("long-printed");
+    let _ = std::fs::remove_file(&printed);
+    let script = format!(
+        "head -c 6291456 /dev/zero | tr '\\0' x\necho\necho the-result\ntouch {}\n",
+        printed.display()
+    );
+    let (served, id) = detached(Fake::with(TWO), "claude-long", &script).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !printed.exists() {
+        assert!(Instant::now() < deadline, "the script did not end");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut socket = served
+        .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
+        .await
+        .unwrap();
+    let mut tail = String::new();
+    loop {
+        let message = next_text(&mut socket).await;
+        if message.get("exit").is_some() {
+            break;
+        }
+        tail.push_str(message["stdout"].as_str().unwrap_or_default());
+    }
+    assert!(tail.ends_with("x\nthe-result\n"), "{} bytes", tail.len());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_opens_interactively_in_the_terminal() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -1385,6 +1494,42 @@ async fn claude_opens_interactively_in_the_terminal() {
         }
     };
     assert_eq!(exit["exit"]["code"], 7);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let mut socket = served
+        .socket(
+            "/api/v1/workspaces/alpha/terminal?claude=true&remoteControl=true\
+             &resume=0b6c-41&model=sonnet&effort=high&permissionMode=plan",
+        )
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"typed\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "got[typed]").await;
+    assert!(
+        seen.contains(
+            "stub[--remote-control --fork-session --resume 0b6c-41 --model sonnet --effort high \
+             --permission-mode plan]"
+        ),
+        "{seen:?}"
+    );
+    // A value that would read as a flag is refused before the upgrade.
+    for path in [
+        "/api/v1/workspaces/alpha/terminal?claude=true&resume=--dangerously-skip-permissions",
+        "/api/v1/workspaces/alpha/terminal?claude=true&model=",
+        "/api/v1/workspaces/alpha/terminal?claude=true&effort=-x",
+        "/api/v1/workspaces/alpha/terminal?claude=true&permissionMode=",
+    ] {
+        match served.socket(path).await {
+            Err(WsError::Http(response)) => assert_eq!(response.status(), 400, "{path}"),
+            other => panic!("{path}: expected 400, got {:?}", other.map(|_| ())),
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1470,6 +1615,69 @@ async fn the_files_of_a_workspace_list_and_open_read_only() {
     ] {
         let (status, head, _) = served.get(path, &auth).await;
         assert_eq!(status, wanted, "{path}: {head}");
+    }
+}
+
+// Verifies: API-uploads-written-into-workspace
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_lands_under_the_uploads_folder_by_a_name_of_its_own() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let uploads = scratch().join("work").join(brood_api::UPLOADS);
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/uploads?name=..%2F..%2F.bashrc%20copy.png",
+            "picture",
+        )
+        .await;
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let path = std::path::PathBuf::from(answer["path"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(), uploads, "{answer}");
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert!(name.ends_with("-bashrc_copy.png"), "{name}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"picture");
+    assert_eq!(answer["size"], 7);
+    // The folder keeps itself out of git.
+    assert_eq!(std::fs::read(uploads.join(".gitignore")).unwrap(), b"*\n");
+
+    let (status, body) = served.post("/api/v1/workspaces/alpha/uploads", "").await;
+    assert_eq!(status, 201);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        answer["path"].as_str().unwrap().ends_with("-upload"),
+        "{answer}"
+    );
+
+    let large = "x".repeat(brood_api::MAX_UPLOAD + 1);
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/uploads?name=big", &large)
+        .await;
+    assert_eq!(status, 413);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(answer["error"].is_string(), "{answer}");
+    let (status, _) = served
+        .post("/api/v1/workspaces/beta/uploads?name=x", "x")
+        .await;
+    assert_eq!(status, 409);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_past_the_limit_is_refused_in_json() {
+    let served = Served::start(Fake::with(TWO)).await;
+    // One byte past axum's limit of 2 MiB. The server reads it all before it refuses; of a larger one
+    // it closes the connection while the rest is still sent.
+    let large = "x".repeat(2 * 1024 * 1024 + 1);
+    for (method, path) in [
+        ("POST", "/api/v1/workspaces/alpha/claude"),
+        ("POST", "/api/v1/workspaces/alpha/run"),
+        ("POST", "/api/v1/workspaces/alpha/sessions/1/kill"),
+        ("POST", "/api/v1/logins"),
+        ("PATCH", "/api/v1/settings"),
+    ] {
+        let (status, body) = served.send_json(method, path, &large).await;
+        assert_eq!(status, 413, "{path}");
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(answer["error"].is_string(), "{path}: {answer}");
     }
 }
 
@@ -1668,7 +1876,8 @@ async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output() {
     //! Verifies: API-sessions-resume-where-stopped G-10 G-13
-    let served = Served::start(Fake::with(TWO)).await;
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
     let mut socket = served
         .socket("/api/v1/workspaces/alpha/terminal")
         .await
@@ -1712,7 +1921,9 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
     assert_eq!(row["attached"], false);
     assert!(row["exit"].is_null(), "{row}");
 
-    let mut again = served
+    // So does a page of the next `brood serve`, since the Brood Server kept the Session.
+    let next = Served::start(fake).await;
+    let mut again = next
         .socket(&format!("/api/v1/workspaces/alpha/terminal?session={id}"))
         .await
         .unwrap();
@@ -2100,7 +2311,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp G-30
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-claude-prompt-read-as-stream G-30
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let fake = Fake::with(TWO);
@@ -2133,6 +2344,16 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         )
         .await;
     assert_eq!(status, 200);
+    // A detached one ends long before the next look for Sessions, so only its own watcher sends it.
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/claude",
+            r#"{"prompt":"sent-detached","detach":true}"#,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let detached = format!("Session {} ended with 7", answer["session"]);
     let wanted = [
         ("/v1/traces", "GET /api/v1/workspaces"),
         ("/v1/traces", "http.route"),
@@ -2140,6 +2361,8 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         ("/v1/metrics", "process.memory.usage"),
         ("/v1/logs", "hello from the container"),
         ("/v1/logs", "sent-to-the-collector"),
+        ("/v1/logs", "sent-detached"),
+        ("/v1/logs", detached.as_str()),
         ("/v1/logs", "watched-by-serve"),
     ];
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -2161,6 +2384,15 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         );
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+    // The watcher that sent the detached one left its output and its exit to the client.
+    let path = format!(
+        "/api/v1/workspaces/alpha/process?session={}",
+        answer["session"]
+    );
+    let mut socket = served.socket(&path).await.unwrap();
+    let printed = next_text(&mut socket).await;
+    assert!(printed.to_string().contains("sent-detached"), "{printed}");
+    assert_eq!(next_text(&mut socket).await["exit"]["code"], 7);
     // The token of the API never reaches the collector.
     assert!(
         !["/v1/traces", "/v1/metrics", "/v1/logs"]
@@ -3460,4 +3692,96 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     let (status, body) = engine().await;
     assert_eq!(status, 502, "{body}");
     assert!(body["error"].is_string(), "{body}");
+}
+
+/// A prompt cannot ask, so a new chat lets Claude Code edit files. No test here can run the page:
+/// the mode is looked for in its script.
+#[test]
+fn a_new_chat_of_the_web_ui_accepts_edits() {
+    let app = include_str!("../web/app.js");
+    for rule in [
+        r#"const presetMode = "acceptEdits";"#,
+        r#"chat.options ??= { model: "", effort: "", mode: presetMode };"#,
+        // After `/clear`, and where `/plan` is left.
+        "options.mode ||= presetMode;",
+        r#"options.mode === "plan" && !value ? presetMode : "plan""#,
+        r#"...(mode ? ["--permission-mode", mode] : []),"#,
+    ] {
+        assert!(app.contains(rule), "no {rule}");
+    }
+}
+
+/// The page goes back to a shell by the rules below, which no test here can run: each is looked for
+/// in the page's script. A login shell is a terminal Session without a command.
+/// Verifies: API-sessions-resume-where-stopped
+#[test]
+fn the_web_ui_goes_back_to_its_own_shell_or_the_youngest_without_a_client() {
+    let app = include_str!("../web/app.js");
+    let body = |function: &str| {
+        app.split(&format!("function {function}"))
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .unwrap_or_else(|| panic!("{function} in app.js"))
+    };
+    for (function, rule) in [
+        ("shellToResume(", "if (mine && !mine.attached) return mine;"),
+        (
+            "shellToResume(",
+            r#"s.kind === "terminal" && !s.command.length && !s.exit && !s.attached"#,
+        ),
+        (
+            "shellToResume(",
+            "b.started - a.started || b.id - a.id)[0] ?? null",
+        ),
+        ("openShell(", "const found = shellToResume(sessions, kept);"),
+    ] {
+        assert!(body(function).contains(rule), "no {rule} in {function}");
+    }
+    assert!(app.contains(r#"$("new-shell").addEventListener("click", () => openTerminal({}));"#));
+}
+
+/// A name declared twice at the top of a script is a syntax error: the browser runs none of it, and
+/// the page stays at "connecting".
+#[test]
+fn the_web_uis_scripts_declare_no_top_level_name_twice() {
+    for (script, text) in [
+        ("app.js", include_str!("../web/app.js")),
+        ("markdown.js", include_str!("../web/markdown.js")),
+        ("settings.js", include_str!("../web/settings.js")),
+    ] {
+        let mut seen = std::collections::HashSet::new();
+        for line in text.lines() {
+            // `import { a, b as c } from "…"` declares `a` and `c`.
+            if let Some(names) = line
+                .strip_prefix("import {")
+                .and_then(|rest| rest.split_once('}'))
+            {
+                for name in names.0.split(',') {
+                    let name = name.rsplit(" as ").next().unwrap().trim();
+                    assert!(
+                        seen.insert(name.to_string()),
+                        "{script} declares {name} twice"
+                    );
+                }
+                continue;
+            }
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let line = line.strip_prefix("async ").unwrap_or(line);
+            let Some(rest) = ["const ", "let ", "class ", "function "]
+                .iter()
+                .find_map(|word| line.strip_prefix(word))
+            else {
+                continue;
+            };
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+                .collect();
+            assert!(
+                name.is_empty() || seen.insert(name.clone()),
+                "{script} declares {name} twice"
+            );
+        }
+        assert!(!seen.is_empty(), "{script}: no declaration found");
+    }
 }

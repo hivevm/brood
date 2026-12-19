@@ -1,7 +1,7 @@
 # SEC-logins-chosen-by-profile: A Workspace gets the logins the user chose, the host's own, those of a profile Brood keeps, or none
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-12-17
+- **Status:** ⚪ superseded by SEC-engine-socket-left-out
+- **Date:** 2026-12-18
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code
 - **Supersedes:** [SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)

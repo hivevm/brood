@@ -1,5 +1,5 @@
 //! `/api/v1/logins`: the login profiles of the host, which a start chooses by name
-//! (SEC-logins-chosen-by-profile §12). No answer carries a login, only whether there is one (§11).
+//! (SEC-engine-socket-left-out §12). No answer carries a login, only whether there is one (§11).
 
 use std::sync::Arc;
 
@@ -11,7 +11,7 @@ use brood_core::{Backend, CoreError, profiles};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{Shared, error};
+use crate::{Body, Shared, error};
 
 /// `GET /api/v1/logins`: each profile, and which of its logins it holds.
 pub(crate) async fn list<B: Backend + 'static>(State(shared): State<Arc<Shared<B>>>) -> Response {
@@ -38,9 +38,9 @@ pub(crate) struct Made {
 /// `POST /api/v1/logins`: makes an empty profile, and answers as `GET` does.
 pub(crate) async fn make<B: Backend + 'static>(
     State(shared): State<Arc<Shared<B>>>,
-    body: String,
+    Body(body): Body,
 ) -> Response {
-    let Ok(Made { name }) = serde_json::from_str(&body) else {
+    let Ok(Made { name }) = serde_json::from_slice(&body) else {
         return error(StatusCode::BAD_REQUEST, "the body must name the profile");
     };
     let env = shared.env.clone();

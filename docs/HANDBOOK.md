@@ -365,7 +365,7 @@ that lets a repository at your host, such as `--allow-host-command`.
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md),
+([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -380,7 +380,8 @@ the host's access from it unless you ask
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
-| A mount of the engine's socket | refused | refused |
+| A mount of an engine's socket that exists on the host | left out, and named as not applied | left out, and named as not applied |
+| A mount of a folder that holds the engine's socket, such as `/run`, or a `workspaceMount` that reaches it | refused | refused |
 
 - **The host's logins.** With the choice `host`, Brood mounts the host's login folders: the one
   `CLAUDE_CONFIG_DIR` names, else `~/.claude`; and the one `GH_CONFIG_DIR` names, else
@@ -404,7 +405,7 @@ the host's access from it unless you ask
 
 A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
 account or a GitHub token with few rights
-([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)):
+([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)):
 
 ```console
 $ brood logins add work
@@ -417,7 +418,8 @@ $ gh auth login
   has the login from then on. `brood up` names what is missing in the phase `logins-missing`.
 - `--logins <name>` chooses it for a new Workspace, `--logins host` the host's own, and
   `--logins none` none. `--share-logins` is the same as `--logins host`. The web UI offers the
-  choice at each start.
+  choice at each start. Where a start is refused because the definition reaches a login, the web UI
+  offers to start it with the host's logins, and asks first.
 - `brood settings logins.default <name>` gives it to each local folder that names no other. A Git
   URL never gets a login unless you name it at its start.
 - A definition's own mount of `~/.claude` or of gh's folder gets the profile's folder in its place,
@@ -445,7 +447,7 @@ definition with any other property by name, before it calls the engine
 | `remoteUser`, `containerUser` | the user of the processes Brood starts, and of the container |
 | `containerEnv` | the container's environment |
 | `remoteEnv` | the environment of the processes Brood starts; `${containerEnv:NAME}` reads the container's |
-| `mounts` | binds, volumes, and tmpfs, as strings or objects; a relabel option is named and not applied, see below |
+| `mounts` | binds, volumes, and tmpfs, as strings or objects; a relabel option, and a mount of the engine's socket, is named and not applied, see below |
 | `features` | Features from an OCI registry, installed into a derived image |
 | `overrideFeatureInstallOrder` | the order of Features that could install together |
 | `initializeCommand` | runs on the host before the container; for a Git URL only on request |
@@ -453,7 +455,7 @@ definition with any other property by name, before it calls the engine
 | `postStartCommand` | runs at each start |
 | `forwardPorts`, `portsAttributes`, `otherPortsAttributes` | ports forwarded to the host, see [chapter 7](#7-forwarded-ports) |
 | `appPort` | forwarded as `forwardPorts`; `"8080:80"` serves port 80 at the host's 8080 |
-| `runArgs` | eight flags of `docker run`, see below |
+| `runArgs` | eight flags of `docker run`; `--security-opt` is named and not applied, see below |
 | `hostRequirements` | `cpus` and `memory` checked against the engine; `storage` and `gpu` named as not acted on |
 | `shutdownAction` | accepted, named as not acted on |
 | `customizations` | `brood` read: `hostPorts`, see [chapter 7](#7-forwarded-ports), and `display`, see below; the other tools' ignored |
@@ -474,7 +476,8 @@ tagged `brood-build:<hash>` of its inputs, and a later `brood up` with the same 
 nothing
 ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
 
-**`runArgs`.** Eight flags, as `--flag=value` or as two elements; any other is refused by name
+**`runArgs`.** Eight flags, as `--flag=value` or as two elements; any other but `--security-opt` is
+refused by name
 ([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)):
 
 - `--add-host <name>:<address>`, the address an IP address or `host-gateway`;
@@ -491,6 +494,11 @@ nothing
 - `--memory-swap <size>`, memory and swap together, with `--memory`; or `-1` for no limit of
   swap;
 - `--cpus <n>`, such as `1.5`.
+
+`--security-opt <value>` is read and not applied, and `brood up` names each value in the phase
+`not-applied`. Brood sets `label=disable` itself where a container needs it. A value that confines
+more, such as `no-new-privileges`, has no effect either
+([API-security-opt-read-not-applied](adr/API-security-opt-read-not-applied.md)).
 
 **`hostRequirements`.** `brood up` compares `cpus` and `memory`, such as `"8gb"`, with what the
 engine offers, its virtual machine's on macOS. Where it offers less, the phase `host-requirements`
@@ -551,6 +559,14 @@ the option and does not apply it. `brood up` names it with the mount's target in
 `not-applied`, with or without SELinux, and that of a Feature's mount when it creates the container.
 `Z` therefore gives the mount no label of its own
 ([API-relabel-options-read-not-applied](adr/API-relabel-options-read-not-applied.md)).
+
+**The engine's socket.** A definition written for VS Code may mount the socket of Docker or Podman.
+Where that socket exists on the host, Brood starts the Workspace without the mount and names it in
+the phase `not-applied`. `docker` and `podman` in the Workspace then reach no engine, also where
+`containerEnv` sets `DOCKER_HOST`. A mount of a folder that holds the socket, such as `/run`, is
+refused, and so is the whole home where the socket lies in it. A `workspaceMount` that reaches the
+socket is refused too
+([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
 
 ## 7. Forwarded ports
 
@@ -646,36 +662,68 @@ $ brood serve
 brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 ```
 
-`brood serve` serves the web UI on `127.0.0.1` with a one-time token, on a port the system picks
-unless `--port` names one. The sidebar lists every Workspace with its state and its use, kept live,
-and *New*, in the menu at its foot, starts one from a folder, which a dialog helps to choose, or
-from a Git URL. Each start stands in the list at once and shows there what it reports, so several
-may run at the same time. A start that failed stays until you start it again or dismiss it, and the
-menu of a Workspace shows its start again. A reload of the page forgets these reports, while the
-starts go on. Below them stand the other containers, the volumes, and the networks of the engine. A
-container selected there shows its logs, and *Start*, *Stop*, and *Remove*, each of which asks
-first. Only a stopped one is removed, and its volumes stay. The engine removes one started with
-`--rm` once it stops, its anonymous volumes included, and the UI asks again before that. The volumes
-and networks are there to look at and not to change. Each group folds. The foot shows the used and
-the free space of the partition that holds the engine's data, and how many CPUs the engine offers.
-For the Workspace selected, the middle opens a terminal, runs Claude Code interactively, shows its
-files read-only, and runs its tasks; the menu beside its name stops, starts, and removes it. *Shell*
-and *Claude Code, interactive* go back to the one the page opened before where it still runs, and
-*New shell* starts another. Its tab Claude is a chat with Claude Code: Enter sends a prompt,
-Shift+Enter adds a line, each answer shows its Markdown, and each next prompt goes on with the same
-conversation until *New chat* starts another. The browser keeps each Workspace's chat, its last 100
-messages. The column on the right, which the button at the top right shows and hides, holds its
-state, its source, its use and peaks, its storage on the disk, its forwarded ports, and its
-Sessions, each with buttons to open, watch, or end it. The UI ends a login shell with SIGHUP and any
-other Session with SIGTERM, and offers SIGKILL for one that runs on. A port served over TCP is a
-link that opens it in a new tab. A stopped Workspace shows this column, the menu, and a *Start*,
-until it runs again. The UI starts a Git URL without a login unless you choose one, and always
-without its host command; use `brood up --allow-host-command` for that.
+`brood serve` serves the web UI on `127.0.0.1` with a one-time token. It listens on the port of the
+last `brood serve`, where that is free, so that the browser finds the chats and the settings it
+keeps for that address; otherwise on one the system picks, and `--port` names another. The sidebar
+lists every Workspace with its state and its use, kept live, and *New*, in the menu at its foot,
+starts one from a folder, which a dialog helps to choose, or from a Git URL. Each start stands in
+the list at once and shows there what it reports, so several may run at the same time. A start that
+failed stays until you start it again or dismiss it, and the menu of a Workspace shows its start
+again. A reload of the page forgets these reports, while the starts go on. Below them stand the
+other containers, the volumes, and the networks of the engine. A container selected there shows its
+logs, and *Start*, *Stop*, and *Remove*, each of which asks first. Only a stopped one is removed,
+and its volumes stay. The engine removes one started with `--rm` once it stops, its anonymous
+volumes included, and the UI asks again before that. The volumes and networks are there to look at
+and not to change. Each group folds. The foot shows the used and the free space of the partition
+that holds the engine's data, and how many CPUs the engine offers. For the Workspace selected, the
+middle opens a terminal, chats with Claude Code, shows its files read-only, and runs its tasks; the
+menu beside its name stops, starts, and removes it. *Shell* goes back to the one the page opened
+before where it still runs, else to the youngest that runs without a client, such as after a new
+`brood serve`, and starts one where there is none. It leaves alone one that another client writes
+to. *New shell* starts another. `claude` in a shell runs Claude Code interactively, or
+`~/.local/bin/claude` where the shell's `PATH` lacks that folder. The terminal has the colors of the
+page, light or dark. Its tab Claude is a chat with Claude Code: Enter sends a prompt, Shift+Enter
+adds a line, while Claude Code works the chat shows what it does, each answer shows its Markdown as
+soon as it is there, and each next prompt goes on with the same conversation until `/clear` starts
+another. After an answer, Claude Code may suggest the next prompt, grey in the empty field: Tab or
+the right arrow takes it, Enter then sends it, and typing dismisses it. Each suggestion counts
+toward your usage limit; *Settings* turns them off. The browser keeps each Workspace's chat, its
+last 100 messages. A file an answer names, by a link or by a path such as `src/main.rs:12`, opens
+beside the chat on a click: Markdown rendered or as its source, any other text with its line
+numbers. Strokes beside the rendered one stand for its headings: the colored one shows where you
+read, and under the pointer they open to a list that goes to the heading you click. A name without a
+folder or an extension, such as `Cargo.toml`, opens only where it is a link. Markdown larger than
+256 KiB, or with a line of more than 5,000 characters, shows as its source. A binary file is there
+only to download, and one larger than 1 MiB does not open. The line under the prompt, as in Claude
+Code, sets what each prompt runs with: the model, the effort, and the mode, which Shift+Tab in the
+prompt switches too. A new chat has the mode *Accept edits*, in which Claude Code changes files
+without asking; *Default* leaves the mode to Claude Code's own settings. `/clear` in that mode, and
+leaving `/plan`, go back to *Accept edits*. A chat your browser kept from before stays in its mode
+until then. *Remote* starts in the chat's mode too. In their menus the arrows move, and a digit
+chooses; `/model` also takes the name of a model the menu lacks. Each answer names the model and the
+tools that were denied, since a prompt cannot ask; another mode allows more. A `/` lists commands:
+`/model`, `/effort`, `/mode`, `/plan`, `/clear`, and `/remote-control` act in the page, and any
+other, such as a skill in the Workspace's `.claude`, goes to Claude Code. A file pasted, dropped, or
+added with *+*, such as a screenshot, goes into `.brood/uploads/` of the Workspace's folder, which
+git ignores, and the prompt names it; the files stay there until you delete them. *Remote*, at the
+left under the prompt, starts Claude Code with Remote Control in the background, to drive it from
+claude.ai or the Claude app; another click ends it. It goes on from a copy of the chat's
+conversation, so neither side sees what the other says afterwards. A green *Remote* says that this
+Claude Code runs, not that claude.ai reached it. It runs as a Session, which the list of Sessions
+opens where Claude Code asks for something first, such as a login or whether to trust the folder.
+The column on the right, which the button at the top right shows and hides, holds its state, its
+source, its use and peaks, its storage on the disk, its forwarded ports, and its Sessions, each with
+buttons to open, watch, or end it. The UI ends a login shell with SIGHUP and any other Session with
+SIGTERM, and offers SIGKILL for one that runs on. A port served over TCP is a link that opens it in
+a new tab. A stopped Workspace shows this column, the menu, and a *Start*, until it runs again. The
+UI starts a Git URL without a login unless you choose one, and always without its host command; use
+`brood up --allow-host-command` for that.
 
 *Settings*, in the same menu, opens a dialog. It sets the colours, light, dark, or as the system has
-them, and the text size and the cursor of the terminals. Each such change holds at once, also in a
-terminal that is open, and stays in this browser alone. The sections *Starts*, *Logins*, and
-*Telemetry* change the [settings](#settings) of the host, which `brood` reads too.
+them, the text size and the cursor of the terminals, and whether the chat suggests the next prompt.
+Each such change holds at once, also in a terminal that is open, and stays in this browser alone.
+The sections *Starts*, *Logins*, and *Telemetry* change the [settings](#settings) of the host, which
+`brood` reads too.
 
 Ctrl-C ends `brood serve` alone. The Workspaces run on with their Sessions, and the
 [daemon](#the-daemon) with the forwards. `brood serve` names each as it ends, with the command that
@@ -737,12 +785,12 @@ a refusal or a failure.
 | `uses properties brood does not interpret yet` | a property outside [chapter 6](#6-what-brood-reads-of-devcontainerjson) | remove it, or start the container another way |
 | `the variable … is not interpreted by brood` | a variable outside chapter 6 | write the value out |
 | `the key '…' is not interpreted by brood` | a key of `build` other than its four | remove it |
-| `the run argument '…' is not interpreted by brood` | a flag of `runArgs` outside the eight | remove it |
+| `the run argument '…' is not interpreted by brood` | a flag of `runArgs` outside [chapter 6](#6-what-brood-reads-of-devcontainerjson) | remove it |
 | `a Workspace named '<name>' already exists` | another source has that name | rename the folder, or `brood rm` the other |
 | `is no Workspace name` | the folder's or repository's name breaks the rule of chapter 3 | rename the folder |
 | `--logins host` | a definition reaches a login its Workspace does not get | read the definition, then add the option, or change the definition |
 | `--allow-host-command` | a Git URL's `initializeCommand` | read it, then add the option |
-| `container engine's socket` | a mount reaches the engine | remove the mount; no Workspace may reach the engine |
+| `container engine's socket` | a mount of a folder that holds the socket, or a `workspaceMount` that reaches it | mount a folder without the socket; no Workspace may reach the engine |
 | `the container engine failed` | the engine is not reached, or refused a call | check `DOCKER_HOST`, see [chapter 2](#ready-the-engine) |
 | `no Brood Server binary` | `brood-server/` is not beside `brood` | keep the release folder whole, or set `BROOD_SERVER_DIR` |
 | `protocol version mismatch` | a Workspace runs a Brood Server of another protocol | `brood restart-server`, see [chapter 11](#11-upgrading) |

@@ -1,6 +1,7 @@
 //! The run arguments of a named list, each read into what the engine's API takes
 //! (API-run-args-and-host-requirements), its limits of memory and CPUs included
-//! (API-run-args-and-host-requirements §6).
+//! (API-run-args-and-host-requirements §6). `--security-opt` is read and not applied
+//! (API-security-opt-read-not-applied).
 
 use serde_json::Value;
 
@@ -30,7 +31,10 @@ pub struct RunArgs {
     pub nano_cpus: Option<i64>,
 }
 
-/// The flags Brood interprets (§2).
+/// Read and not applied, whatever its value (API-security-opt-read-not-applied §1, §2).
+const SECURITY_OPT: &str = "--security-opt";
+
+/// The flags Brood reads (§2).
 const FLAGS: &[&str] = &[
     "--add-host",
     "--network",
@@ -40,6 +44,7 @@ const FLAGS: &[&str] = &[
     "--memory",
     "--memory-swap",
     "--cpus",
+    SECURITY_OPT,
 ];
 
 /// The flags of a tmpfs Brood passes to the engine, each beside its opposite
@@ -59,14 +64,16 @@ fn invalid(message: String) -> DefinitionError {
 }
 
 /// Reads `runArgs`, its elements substituted by `substitute`, into what it asks of the container
-/// (§1 to §3).
+/// (§1 to §3), and a line for each argument it does not apply
+/// (API-security-opt-read-not-applied §3).
 pub(crate) fn read(
     value: Option<&Value>,
     substitute: &dyn Fn(&str) -> Result<String, DefinitionError>,
-) -> Result<RunArgs, DefinitionError> {
+) -> Result<(RunArgs, Vec<String>), DefinitionError> {
     let mut args = RunArgs::default();
+    let mut not_applied = Vec::new();
     let Some(value) = value else {
-        return Ok(args);
+        return Ok((args, not_applied));
     };
     let list = value
         .as_array()
@@ -150,6 +157,12 @@ pub(crate) fn read(
                 }
                 args.hostname = Some(value.clone());
             }
+            SECURITY_OPT => {
+                if value.is_empty() {
+                    return Err(invalid(format!("{flag} names no value")));
+                }
+                not_applied.push(format!("the run argument {flag} {value}"));
+            }
             _ => {
                 let (path, options) = tmpfs(&value).map_err(|why| refuse(&why))?;
                 if args.tmpfs.insert(path, options).is_some() {
@@ -171,7 +184,7 @@ pub(crate) fn read(
             )));
         }
     }
-    Ok(args)
+    Ok((args, not_applied))
 }
 
 /// A size of memory as `docker run --memory` takes it: a number of bytes, or with a suffix `b`,

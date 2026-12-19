@@ -94,9 +94,10 @@ enum Command {
     /// Serve the local API and the web UI on 127.0.0.1, and print the UI's URL with a one-time
     /// token. Runs until it is stopped.
     Serve {
-        /// The port to listen on; one the system picks where it is 0.
-        #[arg(long, default_value_t = 0)]
-        port: u16,
+        /// The port to listen on; one the system picks where it is 0. Without it, the port of the
+        /// last brood serve where it is free, else one the system picks.
+        #[arg(long)]
+        port: Option<u16>,
         /// Send the metrics, logs, and traces of brood serve and its Workspaces to the OTLP/HTTP
         /// collector at this base URL, such as http://localhost:4318. Without it, the OTEL_*
         /// variables name the collector, else the setting telemetry.otlp; without any, nothing is
@@ -449,7 +450,7 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-chosen-by-profile §12).
+/// `brood logins`: lists the profiles, or makes or removes one (SEC-engine-socket-left-out §12).
 async fn logins(action: Option<LoginsAction>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
@@ -547,7 +548,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     };
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-logins-chosen-by-profile §3, §6).
+    // SEC-engine-socket-left-out §3, §6).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {
@@ -698,7 +699,38 @@ async fn ls() -> Done {
     Ok(())
 }
 
-async fn serve(port: u16, otlp: Option<&str>) -> Done {
+/// Listens on `port`; without one, on the port that `file` keeps from the last `brood serve`, so
+/// that a browser finds the page's storage again, which it keeps per port. Where that port is
+/// taken, or the file holds none, the system picks one. The port is then kept in `file`, and a
+/// file that cannot be written is only named.
+async fn listen(
+    port: Option<u16>,
+    file: &std::path::Path,
+) -> std::io::Result<tokio::net::TcpListener> {
+    let last = || std::fs::read_to_string(file).ok()?.trim().parse().ok();
+    let listener = match (port, last()) {
+        (Some(port), _) => brood_api::bind(port).await?,
+        (None, Some(last)) => match brood_api::bind(last).await {
+            Ok(listener) => listener,
+            Err(_) => brood_api::bind(0).await?,
+        },
+        (None, None) => brood_api::bind(0).await?,
+    };
+    let bound = listener.local_addr()?.port();
+    let kept = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(file, format!("{bound}\n")));
+    if let Err(e) = kept {
+        eprintln!(
+            "brood serve: cannot keep the port for the next start in {}: {e}",
+            file.display()
+        );
+    }
+    Ok(listener)
+}
+
+async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     use brood_api::telemetry::{self, Severity};
     // A collector named wrongly ends serve before it listens; one out of reach never does
     // (OPS-serve-exports-telemetry-over-otlp §1, §2, §3).
@@ -721,7 +753,8 @@ async fn serve(port: u16, otlp: Option<&str>) -> Done {
         }
     };
     let backend = DockerBackend::connect()?;
-    let listener = brood_api::bind(port).await?;
+    let state = brood_core::display::state_dir(&env);
+    let listener = listen(port, &state.join("serve-port")).await?;
     let token = brood_api::new_token()?;
     // The URL carries the token, which the collector does not get.
     println!("brood serve: open {}", brood_api::url(&listener, &token)?);
@@ -1631,7 +1664,100 @@ impl Drop for RawMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{ago, left_lines};
+    use super::{ago, left_lines, listen};
+
+    /// A folder of the test's own, which is not there yet and goes with the test.
+    struct Dir(std::path::PathBuf);
+
+    impl Dir {
+        fn new(case: &str) -> Self {
+            let name = format!("brood-port-{case}-{}", std::process::id());
+            Self(std::env::temp_dir().join(name))
+        }
+
+        fn file(&self) -> std::path::PathBuf {
+            self.0.join("brood/serve-port")
+        }
+    }
+
+    impl Drop for Dir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The port `listen` took; it is free again once this returns.
+    async fn port_of(port: Option<u16>, file: &std::path::Path) -> u16 {
+        let listener = listen(port, file).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        assert!(address.ip().is_loopback(), "{address}");
+        address.port()
+    }
+
+    #[tokio::test]
+    async fn serve_without_a_port_takes_the_last_one_again() {
+        //! Verifies: API-ui-through-local-http-api
+        let dir = Dir::new("again");
+        let file = dir.file();
+        // Below the ports a system picks, so that no other test is given it while it is free.
+        let given = (0..10_000)
+            .map(|i| 20_000 + (std::process::id() as u16 % 10_000 + i) % 10_000)
+            .find(|port| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok())
+            .unwrap();
+        // One given holds, and is the last one from then on. A process that a test beside this one
+        // starts has a copy of the listener for a moment, until it runs its program, so a port let
+        // go may be taken a little longer.
+        let mut again = false;
+        for _ in 0..100 {
+            if let Ok(listener) = listen(Some(given), &file).await {
+                assert_eq!(listener.local_addr().unwrap().port(), given);
+                drop(listener);
+                again = port_of(None, &file).await == given && port_of(None, &file).await == given;
+            }
+            if again {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(again, "{given} was never taken again");
+        // 0 asks the system for another.
+        assert_ne!(port_of(Some(0), &file).await, given);
+    }
+
+    #[tokio::test]
+    async fn serve_takes_another_port_where_the_last_is_taken_and_refuses_one_given() {
+        //! Verifies: API-ui-through-local-http-api
+        let dir = Dir::new("taken");
+        let file = dir.file();
+        let held = listen(None, &file).await.unwrap();
+        let taken = held.local_addr().unwrap().port();
+        let other = port_of(None, &file).await;
+        assert_ne!(other, taken);
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{other}\n")
+        );
+        let refused = listen(Some(taken), &file).await.unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::AddrInUse);
+    }
+
+    #[tokio::test]
+    async fn serve_starts_where_the_kept_port_cannot_be_read_or_written() {
+        //! Verifies: API-ui-through-local-http-api
+        let dir = Dir::new("unreadable");
+        let file = dir.file();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        for content in ["", "no port", "70000", "-1"] {
+            std::fs::write(&file, content).unwrap();
+            assert_ne!(port_of(None, &file).await, 0, "{content:?}");
+        }
+        std::fs::write(&file, [0xff, 0xfe]).unwrap();
+        assert_ne!(port_of(None, &file).await, 0);
+        // A folder in its place is neither read nor written, also as root.
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert_ne!(port_of(None, &file).await, 0);
+    }
 
     #[test]
     fn a_span_shows_its_largest_unit() {

@@ -4,14 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Brood</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <aside id="sidebar">
     <header>
-      <h1>Brood</h1>
-      <span id="connection" class="pill">connecting</span>
+      <h1><img src="/icon.svg" alt="">Brood</h1>
+      <span id="connection" class="pill" role="status" data-state="waiting">connecting</span>
     </header>
     <details class="section" data-section="workspaces" open>
       <summary><h2>Workspaces</h2><span id="count-workspaces" class="count"></span></summary>
@@ -91,6 +92,7 @@
       <div class="start-actions">
         <button type="button" id="start-dismiss">Dismiss</button>
         <button type="button" id="start-again">Start again</button>
+        <button type="button" id="start-with-logins">Start with the host's logins…</button>
         <button type="button" id="start-open" class="primary">Open the Workspace</button>
       </div>
     </section>
@@ -181,26 +183,66 @@
       <div id="tab-terminal" class="tab">
         <div class="tools">
           <button type="button" id="open-shell" title="Go back to the shell opened here, or start one">Shell</button>
-          <button type="button" id="open-claude" title="Go back to the Claude Code opened here, or start it">Claude Code, interactive</button>
           <button type="button" id="new-shell" title="Start another shell; the one before runs on">New shell</button>
         </div>
         <div id="terminal"></div>
       </div>
       <div id="tab-claude" class="tab" hidden>
-        <div class="chat-tools">
-          <button type="button" id="new-chat" class="small" title="Start another conversation with Claude Code">New chat</button>
+        <div class="chat-side">
+          <div id="chat" aria-live="polite">
+            <p id="chat-empty">No messages yet</p>
+            <div id="messages"></div>
+          </div>
+          <ul id="slash" class="slash" role="listbox" aria-label="Commands" hidden></ul>
+          <ul id="attachments" class="attachments" aria-label="Attached files" hidden></ul>
+          <form id="prompt" class="composer">
+            <button type="button" id="attach" class="send attach" title="Add files or screenshots; pasting or dropping them works too" aria-label="Add files">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+            </button>
+            <input type="file" id="attach-input" multiple hidden>
+            <textarea id="prompt-text" rows="1" placeholder="Ask Claude Code, / for commands…" aria-label="Prompt"
+              aria-autocomplete="list" aria-controls="slash"></textarea>
+            <button type="submit" class="send" title="Send (Enter)" aria-label="Send">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>
+            </button>
+          </form>
+          <div class="prompt-foot">
+            <button type="button" id="remote" aria-pressed="false">Remote</button>
+            <span class="spacer"></span>
+            <button type="button" id="chat-model" popovertarget="model-menu" aria-haspopup="menu" title="Model and effort"></button>
+            <button type="button" id="chat-mode" popovertarget="mode-menu" aria-haspopup="menu" title="Mode (Shift+Tab)"></button>
+          </div>
+          <div id="model-menu" class="choices" role="menu" aria-label="Model and effort" popover></div>
+          <div id="mode-menu" class="choices" role="menu" aria-label="Mode" popover></div>
         </div>
-        <div id="chat" aria-live="polite">
-          <p id="chat-empty">No messages yet</p>
-          <div id="messages"></div>
-        </div>
-        <form id="prompt" class="composer">
-          <textarea id="prompt-text" rows="1" placeholder="Ask Claude Code…" aria-label="Prompt" aria-describedby="prompt-hint" required></textarea>
-          <button type="submit" class="send" title="Send (Enter)" aria-label="Send">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>
-          </button>
-        </form>
-        <p id="prompt-hint">Enter sends, Shift+Enter adds a line</p>
+        <section id="preview" hidden>
+          <header>
+            <span id="preview-name"></span>
+            <div id="preview-views" class="segments" role="radiogroup" aria-label="View">
+              <label title="Rendered">
+                <input type="radio" name="preview-view" value="rendered" aria-label="Rendered">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.6"/></svg>
+              </label>
+              <label title="Source">
+                <input type="radio" name="preview-view" value="source" aria-label="Source">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4.5 1.5 8 5 11.5M11 4.5 14.5 8 11 11.5M9 3.5l-2 9"/></svg>
+              </label>
+            </div>
+            <button type="button" id="preview-download" class="icon" title="Download" aria-label="Download">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M5 7l3 3 3-3M3 13.5h10"/></svg>
+            </button>
+            <button type="button" id="preview-copy" class="icon" title="Copy" aria-label="Copy">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
+            </button>
+            <button type="button" id="preview-close" class="icon" title="Close" aria-label="Close the preview">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+          </header>
+          <div class="preview-main">
+            <nav id="preview-outline" aria-label="Headings"><div></div></nav>
+            <div id="preview-body" role="region" tabindex="0" aria-labelledby="preview-name"></div>
+          </div>
+        </section>
       </div>
       <div id="tab-run" class="tab" hidden>
         <div class="runs">
@@ -263,6 +305,10 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5 6.5 8 3 11.5M8.5 11.5H13"/></svg>
           Terminal
         </button>
+        <button type="button" class="item" data-settings-section="chat" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
+          Chat
+        </button>
         <button type="button" class="item" data-settings-section="starts" aria-current="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>
           Starts
@@ -305,6 +351,13 @@
           <label>Blinking cursor
             <input type="checkbox" data-setting="terminalBlink">
           </label>
+        </section>
+        <section id="settings-chat" aria-labelledby="settings-chat-title" hidden>
+          <h3 id="settings-chat-title">Chat</h3>
+          <label>Suggest the next prompt
+            <input type="checkbox" data-setting="promptSuggestions">
+          </label>
+          <p class="muted">Claude Code asks its model once more after an answer, which counts toward your usage limit.</p>
         </section>
         <section id="settings-starts" aria-labelledby="settings-starts-title" hidden>
           <h3 id="settings-starts-title">Starts</h3>

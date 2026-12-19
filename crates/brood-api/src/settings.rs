@@ -11,7 +11,7 @@ use brood_core::Backend;
 use brood_core::settings::{self, Kept, SettingsError};
 use serde_json::{Map, Value, json};
 
-use crate::{Shared, error};
+use crate::{Body, Shared, error};
 
 /// `GET /api/v1/settings`: each setting, with its value and where that comes from.
 pub(crate) async fn list<B: Backend + 'static>(State(shared): State<Arc<Shared<B>>>) -> Response {
@@ -22,9 +22,9 @@ pub(crate) async fn list<B: Backend + 'static>(State(shared): State<Arc<Shared<B
 /// back to its built-in value. It answers as `GET` does.
 pub(crate) async fn change<B: Backend + 'static>(
     State(shared): State<Arc<Shared<B>>>,
-    body: String,
+    Body(body): Body,
 ) -> Response {
-    let Ok(changes) = serde_json::from_str::<Map<String, Value>>(&body) else {
+    let Ok(changes) = serde_json::from_slice::<Map<String, Value>>(&body) else {
         return error(
             StatusCode::BAD_REQUEST,
             "the body must be a JSON object of settings",
