@@ -769,19 +769,39 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 
 /* A file an answer names, and its preview beside the chat. */
 
-.file-link { all: unset; cursor: pointer; color: var(--check); text-decoration: underline; text-underline-offset: 2px; }
-.file-link:focus-visible { outline: 2px solid currentColor; border-radius: 0.2rem; }
+.markdown .file-link { color: var(--check); }
 
-#tab-claude { flex-direction: row; gap: 0; padding: 0; container-type: inline-size; }
+#tab-claude { flex-direction: row; gap: 0; padding: 0; position: relative; container-type: inline-size; }
 .chat-side { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; gap: 0.6rem; padding: 0.75rem 1.25rem 1rem; }
 #preview { display: flex; flex-direction: column; flex: 1 1 0; min-width: 0; border-left: 1px solid var(--line); }
 #preview[hidden], #preview header > [hidden] { display: none; }
 #preview header { display: flex; align-items: center; gap: 0.25rem; padding: 0.4rem 0.75rem 0.4rem 1.25rem; border-bottom: 1px solid var(--line); }
 #preview-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9rem; }
-#preview-copy.done { color: var(--running); }
-#preview-body { flex: 1; min-height: 0; overflow: auto; }
+#preview-copy[data-state="done"] { color: var(--running); }
+#preview-copy[data-state="failed"] { color: var(--danger); }
+#preview-body { flex: 1; min-width: 0; overflow: auto; }
+.preview-main { display: flex; flex: 1; min-height: 0; }
+/* A stroke for each heading, the one read now in color; many share the height there is. Under the
+   pointer or the focus they open over the text to a list of the headings. */
+.preview-main { position: relative; }
+#preview-outline { flex: none; width: 2.25rem; }
+#preview-outline[hidden] { display: none; }
+#preview-outline > div { position: absolute; z-index: 1; inset: 0.75rem auto auto 0.25rem; display: flex; flex-direction: column; max-height: calc(100% - 1.5rem); padding: 0.3rem; border: 1px solid transparent; border-radius: var(--radius); }
+#preview-outline button { all: unset; flex: 0 1 0.6rem; min-height: 0; display: flex; align-items: center; gap: 0.75rem; cursor: pointer; }
+#preview-outline button::before { content: ""; flex: none; width: 0.9rem; height: 2px; border-radius: 1px; background: var(--muted); opacity: 0.5; }
+#preview-outline button.read::before { background: var(--text); opacity: 0.8; }
+#preview-outline button[aria-current]::before { width: 1.2rem; background: var(--check); opacity: 1; }
+#preview-outline span { display: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#preview-outline > div:is(:hover, :has(:focus-visible)) { max-width: min(22rem, calc(100% - 1rem)); overflow-y: auto; background: var(--panel); border-color: var(--line); box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); }
+#preview-outline > div:is(:hover, :has(:focus-visible)) button { flex: none; padding: 0.25rem 0.6rem 0.25rem 0.3rem; border-radius: 0.4rem; font-size: 0.85rem; }
+#preview-outline > div:is(:hover, :has(:focus-visible)) button::before { width: 1rem; }
+#preview-outline > div:is(:hover, :has(:focus-visible)) span { display: block; }
+#preview-outline button:is(:hover, :focus-visible) { background: var(--hover); }
+#preview-outline button[aria-current] span { font-weight: 600; }
+#preview-outline button:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) span { padding-left: 0.75rem; }
+#preview-body:focus-visible { outline: 2px solid var(--selected); outline-offset: -2px; }
 /* A line break in a file wraps its source, where one in an answer is meant. */
-#preview-body br { display: none; }
+#preview-body br.soft { display: none; }
 #preview-body > .markdown, #preview-body > p { margin: 0; padding: 1rem 1.25rem 2rem; }
 
 .source { position: relative; display: flex; width: max-content; min-width: 100%; font: 0.85rem/1.5 ui-monospace, "SF Mono", Menlo, monospace; }
@@ -789,10 +809,11 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 .source .numbers { padding-left: 1.25rem; text-align: right; color: var(--muted); user-select: none; }
 .source .mark { position: absolute; inset: calc(0.75rem + var(--line-at)) 0 auto; height: 1lh; background: var(--selected); }
 
-/* Too narrow for two: the preview covers the chat until it is closed. */
+/* Too narrow for two: the preview covers the chat until it is closed. The chat keeps its place, so
+   that its height and its scroll position stay right. */
 @container (max-width: 44rem) {
-  .chat-side:has(+ #preview:not([hidden])) { display: none; }
-  #preview { border-left: none; }
+  .chat-side:has(+ #preview:not([hidden])) { visibility: hidden; }
+  #preview { position: absolute; inset: 0; border-left: none; background: var(--bg); }
 }
 
 /* The details of the Workspace selected: Environment, Usage, Forwards, Sessions. */
