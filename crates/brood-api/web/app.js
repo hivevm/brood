@@ -2117,28 +2117,38 @@ function renderPreview() {
     body.replaceChildren(element("p", { className: "muted", textContent: note }));
   } else if (renders && !preview.source) {
     body.replaceChildren(page);
+    // First, since it takes its width from the text.
+    showOutline([...page.querySelectorAll(HEADINGS)]);
     if (anchor) showHeading(page, anchor);
+    return;
   } else {
     showSource(body, text, line);
   }
-  showOutline(text != null && renders && !preview.source ? [...page.querySelectorAll(HEADINGS)] : []);
+  showOutline([]);
 }
 
 const HEADINGS = "h1, h2, h3, h4, h5, h6";
 // The headings the outline beside a rendered file stands for.
 let outlined = [];
+// The one chosen in it, and how far the file was scrolled then: near the end a heading does not reach
+// the top.
+let chosenHeading = null;
 
 // Draws the outline: a stroke for each heading, which opens to a list of their texts under the
-// pointer or the focus, and goes to the heading on a click. One heading needs none, and some hundred
-// find no room.
+// pointer or the focus, and goes to the heading on a click. One heading needs none, and more than a
+// thousand find no room.
 function showOutline(headings) {
-  outlined = headings.length > 1 && headings.length <= 200 ? headings : [];
+  const named = headings.filter((heading) => heading.textContent);
+  outlined = named.length > 1 && named.length <= 1000 ? named : [];
+  chosenHeading = null;
   $("preview-outline").hidden = !outlined.length;
-  $("preview-outline").firstElementChild.replaceChildren(...outlined.map((heading) => {
+  $("preview-outline").firstElementChild.replaceChildren(...outlined.map((heading, i) => {
     const entry = element("button", { type: "button" }, element("span", { textContent: heading.textContent }));
     entry.dataset.level = heading.tagName.slice(1);
     entry.addEventListener("click", () => {
       heading.scrollIntoView();
+      chosenHeading = { i, top: $("preview-body").scrollTop };
+      markOutline();
       // Without the focus the list closes, where the keyboard opened it.
       $("preview-body").focus();
     });
@@ -2148,13 +2158,14 @@ function showOutline(headings) {
 }
 
 // Marks the heading read now, and those before it: the last one at or above the top, and at the end
-// of the file the last. Tab reaches the marked one, and the arrows the others.
+// of the file the last, or the one chosen until the file is scrolled on. Tab reaches the marked one, and the arrows the others.
 function markOutline() {
   if (!outlined.length) return;
   const body = $("preview-body");
   const top = body.getBoundingClientRect().top + 24;
   const atEnd = body.scrollTop > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 2;
-  const now = atEnd ? outlined.length - 1
+  if (chosenHeading?.top !== body.scrollTop) chosenHeading = null;
+  const now = chosenHeading ? chosenHeading.i : atEnd ? outlined.length - 1
     : Math.max(0, outlined.findLastIndex((heading) => heading.getBoundingClientRect().top <= top));
   [...$("preview-outline").firstElementChild.children].forEach((entry, i) => {
     entry.classList.toggle("read", i < now);
@@ -2173,6 +2184,7 @@ $("preview-outline").addEventListener("keydown", (event) => {
   document.activeElement[to]?.focus();
 });
 $("preview-body").addEventListener("scroll", markOutline);
+addEventListener("resize", markOutline);
 
 // Shows `text` with the numbers of its lines, and marks the line `line` where there is one.
 function showSource(body, text, line) {
@@ -2217,10 +2229,15 @@ function openFile(event, base) {
   }
 }
 
-$("messages").addEventListener("click", (event) => openFile(event, null));
-$("preview-body").addEventListener("click", (event) => {
-  openFile(event, preview.path.slice(0, preview.path.lastIndexOf("/")) || "/");
-});
+// The middle button too, which would open a second page.
+for (const kind of ["click", "auxclick"]) {
+  $("messages").addEventListener(kind, (event) => {
+    if (event.button !== 2) openFile(event, null);
+  });
+  $("preview-body").addEventListener(kind, (event) => {
+    if (event.button !== 2) openFile(event, preview.path.slice(0, preview.path.lastIndexOf("/")) || "/");
+  });
+}
 $("preview-views").addEventListener("change", (event) => {
   preview.source = event.target.value === "source";
   renderPreview();

@@ -684,7 +684,8 @@ a path such as `src/main.rs:12`, opens beside the chat on a click: Markdown rend
 source, any other text with its line numbers. Strokes beside the rendered one stand for its
 headings: the colored one shows where you read, and under the pointer they open to a list that goes
 to the heading you click. A name without a folder or an extension, such as `Cargo.toml`, opens only
-where it is a link. A binary file is there only to download, and one larger than 1 MiB does not
+where it is a link. Markdown larger than 256 KiB, or with a line of more than 5,000 characters,
+shows as its source. A binary file is there only to download, and one larger than 1 MiB does not
 open. The line under the prompt, as in Claude Code, sets what each prompt runs with: the model, the
 effort, and the mode, which Shift+Tab in the prompt switches too. In their menus the arrows move,
 and a digit chooses; `/model` also takes the name of a model the menu lacks. Each answer names the

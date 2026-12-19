@@ -3,8 +3,8 @@
 // sets their text, and never parses HTML, so that no answer can put markup or script on the page.
 // A link opens only where its address is http, https, or mailto. One to a file keeps
 // its address in `data-file`, and so does a code span that reads as a path; the page that shows the
-// text says what a click on it does. An image is its alternative text. The text may be a file of
-// 1 MiB that nobody vetted, so no pattern here may take long on an odd line.
+// text says what a click on it does. An image is a link to it. Nobody vetted the text, which may
+// be a whole file, so no pattern here may take long on an odd line.
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
 // Whether `line` closes a fence opened by `marker`: the same character, at least as many, alone.
@@ -208,6 +208,11 @@ function tableAt(lines, start) {
   return [node("div", { className: "table" }, table), i];
 }
 
+// The address of a link or an image, whose parentheses come in pairs, and the title after it. No
+// two alternatives here or below may read one text in two ways: that takes a time exponential in
+// its length.
+const ADDRESS = /\(\s*<?((?:\([^()\s>]*\)|[^()\s>])+)>?(?:\s+"[^"]*")?\s*\)/.source;
+
 // Escaped characters first, then code spans, emphasis, struck text, links, and bare addresses; a line break inside a
 // paragraph stays one. One that the text does not ask for, by two spaces before it, is `soft`, and
 // has a space beside it for a page that hides it.
@@ -219,10 +224,10 @@ const INLINE = new RegExp([
   /~~(?=\S)([\s\S]*?\S)~~/.source,
   /\*(?=[^\s*])([\s\S]*?[^\s*])\*/.source,
   /(?<![\w])_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)/.source,
-  // The text may hold an image, as a badge does; the address, parentheses in pairs.
-  /\[((?:!\[[^\]\n]*\]\([^)\n]*\)|[^\]\n])+)\]\(\s*<?((?:\([^()\s>]*\)|[^)\s>])+)>?(?:\s+"[^"]*")?\s*\)/.source,
+  // The text may hold an image, as a badge does.
+  /\[((?:!\[[^[\]\n]*\]\([^()\n]*\)|[^\]\n])+)\]/.source + ADDRESS,
   /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]])/.source,
-  /!\[([^\]\n]*)\]\([^)\n]*\)/.source,
+  /!\[([^[\]\n]*)\]/.source + ADDRESS,
 ].join("|"), "g");
 
 // A code span that names a file: a path with a folder and an extension, and maybe a line.
@@ -256,7 +261,8 @@ function inline(text, linked = false) {
     } else if (m[11] !== undefined) {
       out.push(linked ? m[11] : link(m[11], [m[11]]));
     } else {
-      out.push(m[12]);
+      const name = m[12] || "image";
+      out.push(linked ? name : link(m[13], [name]));
     }
   }
   if (last < text.length) out.push(...lineBreaks(text.slice(last)));

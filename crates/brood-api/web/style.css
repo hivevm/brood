@@ -780,10 +780,9 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 #preview-copy[data-state="done"] { color: var(--running); }
 #preview-copy[data-state="failed"] { color: var(--danger); }
 #preview-body { flex: 1; min-width: 0; overflow: auto; }
-.preview-main { display: flex; flex: 1; min-height: 0; }
 /* A stroke for each heading, the one read now in color; many share the height there is. Under the
    pointer or the focus they open over the text to a list of the headings. */
-.preview-main { position: relative; }
+.preview-main { position: relative; display: flex; flex: 1; min-height: 0; }
 #preview-outline { flex: none; width: 2.25rem; }
 #preview-outline[hidden] { display: none; }
 #preview-outline > div { position: absolute; z-index: 1; inset: 0.75rem auto auto 0.25rem; display: flex; flex-direction: column; max-height: calc(100% - 1.5rem); padding: 0.3rem; border: 1px solid transparent; border-radius: var(--radius); }
