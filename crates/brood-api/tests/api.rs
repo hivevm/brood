@@ -3678,6 +3678,23 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     assert!(body["error"].is_string(), "{body}");
 }
 
+/// A prompt cannot ask, so a new chat lets Claude Code edit files. No test here can run the page:
+/// the mode is looked for in its script.
+#[test]
+fn a_new_chat_of_the_web_ui_accepts_edits() {
+    let app = include_str!("../web/app.js");
+    for rule in [
+        r#"const presetMode = "acceptEdits";"#,
+        r#"chat.options ??= { model: "", effort: "", mode: presetMode };"#,
+        // After `/clear`, and where `/plan` is left.
+        "options.mode ||= presetMode;",
+        r#"options.mode === "plan" && !value ? presetMode : "plan""#,
+        r#"...(mode ? ["--permission-mode", mode] : []),"#,
+    ] {
+        assert!(app.contains(rule), "no {rule}");
+    }
+}
+
 /// The page goes back to a Session by the rules below, which no test here can run: each is looked for
 /// in the page's script. It knows Claude Code by the command that `brood` and the API start.
 /// Verifies: API-sessions-resume-where-stopped
