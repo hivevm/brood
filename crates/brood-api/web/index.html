@@ -305,6 +305,10 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5 6.5 8 3 11.5M8.5 11.5H13"/></svg>
           Terminal
         </button>
+        <button type="button" class="item" data-settings-section="chat" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
+          Chat
+        </button>
         <button type="button" class="item" data-settings-section="starts" aria-current="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>
           Starts
@@ -347,6 +351,13 @@
           <label>Blinking cursor
             <input type="checkbox" data-setting="terminalBlink">
           </label>
+        </section>
+        <section id="settings-chat" aria-labelledby="settings-chat-title" hidden>
+          <h3 id="settings-chat-title">Chat</h3>
+          <label>Suggest the next prompt
+            <input type="checkbox" data-setting="promptSuggestions">
+          </label>
+          <p class="muted">Claude Code asks its model once more after an answer, which counts toward your usage limit.</p>
         </section>
         <section id="settings-starts" aria-labelledby="settings-starts-title" hidden>
           <h3 id="settings-starts-title">Starts</h3>
