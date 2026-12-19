@@ -5,6 +5,7 @@
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as markdown } from "/markdown.js";
+import { Held, isHeld, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import { hostSettings, onChange, settings } from "/settings.js";
 
@@ -607,7 +608,6 @@ function select(workspace) {
     $("locked-start").hidden = active(workspace.state);
     return;
   }
-  showRemote();
   loadSessions();
   renderChat();
   lookAtConversation();
@@ -843,19 +843,16 @@ function still(workspace) {
   return selected?.name === workspace.name;
 }
 
-// Claude Code as a chat: each prompt runs it headless and is read as it comes, and each next prompt
-// resumes the conversation by the id the last answer gave. The browser keeps each Workspace's
-// chat, its last 100 messages, so that a reload or a switch shows it again.
+// Claude Code as a chat: one process stays open for it as a Session, which takes each prompt and, with
+// Remote Control on, those of claude.ai too (API-chat-holds-one-claude-open). The history comes from
+// the transcript of Claude Code. The browser keeps each Workspace's options, its conversation, and
+// the prompts not taken up yet, and nothing of the history.
 
 const chats = {};
-// The prompt that Claude Code works on now or that waits for it, by Workspace name. Each is a turn
-// of its own, which a process of an earlier one, still running, leaves alone.
-const pending = new Map();
-// What Claude Code does for the prompt pending, in a line, by Workspace name.
-const doing = {};
-// The end of the last turn of each chat, whose process may run on after its answer, as for a
-// suggestion.
-const turns = new WeakMap();
+// The Claude Code this page holds open for the chat of each Workspace, by its name.
+const held = {};
+// The Workspaces whose Claude Code this page starts or attaches to right now.
+const opening = new Set();
 // The next prompt Claude Code suggests, by Workspace name.
 const suggested = {};
 // The Workspaces whose Claude Code knows no `--prompt-suggestions`.
@@ -878,7 +875,14 @@ function chatOf(name) {
     } catch {
       kept = null;
     }
-    chats[name] = kept?.messages ? kept : { conversation: null, messages: [] };
+    const chat = kept?.messages ? kept : { form: 2, conversation: null, messages: [] };
+    // A chat kept by an earlier page held the history itself. It shows until the transcript is read.
+    if (chat.form !== 2) {
+      Object.assign(chat, { form: 2, before: chat.messages, messages: [] });
+      delete chat.opened;
+      delete chat.process;
+    }
+    chats[name] = chat;
   }
   return chats[name];
 }
@@ -893,8 +897,8 @@ function saveChat(name, chat) {
   }
 }
 
-// A chat begins with the mode that accepts edits, since a prompt cannot ask and Claude Code's own
-// default denies each one.
+// A chat begins with the mode that accepts edits, as the maintainer asked. In Claude Code's own
+// default, the chat asks for each.
 const presetMode = "acceptEdits";
 
 // What each prompt hands Claude Code besides the conversation, by Workspace: `model`, `effort`,
@@ -942,6 +946,33 @@ function setOption(key, value) {
   optionsOf(chat)[key] = value;
   saveChat(selected.name, chat);
   showOptions(chat);
+  if (held[selected.name]) applyOption(selected.name, chat, held[selected.name], key, value);
+}
+
+// Hands an option to the Claude Code that is open. Where it refuses, as it does a mode without
+// limits that it was not started with, the next prompt starts another process with it. One that
+// works or that Remote Control drives keeps the option it has.
+async function applyOption(name, chat, claude, key, value) {
+  const request = {
+    model: { subtype: "set_model", ...(value ? { model: value } : {}) },
+    effort: { subtype: "apply_flag_settings", settings: { effortLevel: value || null } },
+    mode: { subtype: "set_permission_mode", mode: value || "default" },
+  }[key];
+  try {
+    await claude.ask(request);
+    claude.options[key] = value;
+    claude.renew.delete(key);
+  } catch (e) {
+    if (held[name] !== claude || optionsOf(chat)[key] !== value) return;
+    if (!claude.busy && claude.remote.state === "off") {
+      claude.renew.add(key);
+      return;
+    }
+    optionsOf(chat)[key] = claude.options[key];
+    saveChat(name, chat);
+    if (selected?.name === name) showOptions(chat);
+    alert(`/${key}: ${e.message}\nIt can be chosen once Claude Code is idle and Remote Control is off.`);
+  }
 }
 
 // The modes Shift+Tab goes through, in Claude Code's order; from any other it goes to the first.
@@ -1078,8 +1109,7 @@ function openChoices(key) {
   if (key === "effort") $("effort-entry").click();
 }
 
-function argsOf(chat) {
-  const { model, effort, mode } = optionsOf(chat);
+function argsOf({ model, effort, mode }) {
   return [
     ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []),
@@ -1087,14 +1117,18 @@ function argsOf(chat) {
   ];
 }
 
-function renderChat() {
+// Draws the chat. It stays at its end where it was there, or where `toEnd` asks for it.
+function renderChat(toEnd = true) {
   if (!selected) return;
   const name = selected.name;
   const chat = chatOf(name);
+  const claude = held[name];
+  const box = $("chat");
+  const isAtEnd = toEnd || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   showOptions(chat);
   showSuggestion();
   renderAttachments();
-  const nodes = chat.messages.map((m) => {
+  const nodes = [...(histories[name]?.end == null ? chat.before ?? [] : []), ...chat.messages].map((m) => {
     if (m.role === "user") {
       const parts = [element("div", { className: "bubble", textContent: m.text })];
       if (m.files?.length) {
@@ -1114,32 +1148,43 @@ function renderChat() {
     }
     return element("div", { className: `message ${m.role === "error" ? "error" : "assistant"}` }, ...parts);
   });
-  if (pending.has(name)) {
+  if (opening.has(name) || (claude?.busy && !claude.questions.size)) {
     nodes.push(element("div", { className: "message assistant working" },
-      element("span", { className: "dots", textContent: "Claude Code is working" }),
+      element("span", { className: "dots", textContent: opening.has(name) ? "Claude Code is starting" : "Claude Code is working" }),
       // Not read aloud at each change, as the answer is.
-      element("div", { className: "doing", ariaLive: "off", textContent: doing[name] ?? "" })));
+      element("div", { className: "doing", ariaLive: "off", textContent: claude?.doing ?? "" })));
   }
   $("messages").replaceChildren(...nodes);
   renderHistory();
+  renderQuestions();
   showChatState();
+  showRemote();
   $("chat-empty").hidden = nodes.length > 0 || $("history").childElementCount > 0;
-  $("chat").scrollTop = $("chat").scrollHeight;
+  if (isAtEnd) box.scrollTop = box.scrollHeight;
 }
 
-// A conversation of the Workspace's folder, read from its transcript
-// (API-conversations-read-from-transcripts). A chat that shows one has `opened` set and keeps its
-// id alone; its own prompt stands below until the transcript holds it. `foreign` says that the
-// chat has not written to it yet, and `copy` that its next prompt goes on in a copy.
+// Draws the chat soon, once for all that came meanwhile.
+let drawing = null;
+
+function draw(name) {
+  if (selected?.name !== name) return;
+  drawing ??= setTimeout(() => {
+    drawing = null;
+    renderChat(false);
+  }, 30);
+}
+
+// The history of the chat's conversation, read from its transcript, with what Claude Code said since.
 
 const histories = {};
-// What is known of the chat's conversation, by Workspace name: its `id`, its `state`, the `session`
-// of Brood that runs it, and `why` nobody knows.
+// What is known of the chat's conversation while this page does not hold it, by Workspace name: its
+// `id`, its `state`, the `session` of Brood that runs it, whether a chat holds that one (`isHeld`)
+// and a page writes to it (`isAttached`), and `why` nobody knows.
 const conversationStates = {};
 
 function historyOf(name) {
   const chat = chatOf(name);
-  if (!chat.opened || !chat.conversation) return null;
+  if (!chat.conversation) return null;
   if (histories[name]?.id !== chat.conversation) {
     // A copy shows what the conversation before it said, until its own transcript is read.
     const before = histories[name]?.shown ?? [];
@@ -1149,26 +1194,41 @@ function historyOf(name) {
   return histories[name];
 }
 
+// What was said, in order: the transcript as far as it was read, and what this page heard since. A
+// message stands there once, by its `uuid` (§6). One from before what was read is left out.
+function spokenIn(name) {
+  const history = historyOf(name);
+  const shown = [...(history?.shown ?? [])];
+  const [first] = shown;
+  for (const message of held[name]?.live ?? []) {
+    if (history?.has(message.uuid) || (first?.at && message.at && message.at < first.at)) continue;
+    let place = shown.length;
+    while (place > 0 && message.at && shown[place - 1].at > message.at) place -= 1;
+    shown.splice(place, 0, message);
+  }
+  return shown;
+}
+
 function stateShown(name) {
   const known = conversationStates[name];
   return known && known.id === chatOf(name).conversation ? known : null;
 }
 
-// Whether the chat itself runs Claude Code, which then is the one writer.
-function runsItself(name) {
-  return pending.has(name) || turns.has(chatOf(name));
-}
-
-// Whether a prompt must wait: another process writes the conversation, or may (§8).
+// Whether a prompt must wait: another process writes the conversation, or may (§16, §17).
 function isBlocked(name) {
   const known = stateShown(name);
-  // Remote Control may be about to take the conversation up, which it asked about already.
-  if (switching.has(name) && chatOf(name).conversation) return true;
-  return Boolean(known && known.state !== "ended" && !chatOf(name).copy && !runsItself(name));
+  return Boolean(known && known.state !== "ended" && !chatOf(name).copy && !held[name]);
+}
+
+function showSend() {
+  const { name } = selected;
+  $("prompt").querySelector('button[type="submit"]').disabled = opening.has(name) || uploading(name) || isBlocked(name);
 }
 
 function renderHistory() {
-  const history = historyOf(selected.name);
+  const { name } = selected;
+  const history = historyOf(name);
+  const metas = held[name]?.metas;
   const nodes = [];
   if (history?.earlier) {
     const earlier = element("button", { type: "button", className: "earlier", textContent: "Show earlier messages" });
@@ -1186,12 +1246,17 @@ function renderHistory() {
     nodes.push(element("div", { className: "message error" },
       element("div", { className: "markdown", textContent: `The history could not be read: ${history.error}` }), again));
   }
-  for (const message of grouped(history?.shown ?? [])) {
+  for (const message of grouped(spokenIn(name))) {
+    const meta = message.role === "assistant" ? metas?.get(message.uuid) : undefined;
     // Each is built once, since a long history is drawn again with every answer.
-    message.node ??= message.role === "user"
-      ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
-      : message.role === "tools" ? element("div", { className: "message tools", textContent: message.text })
-        : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)));
+    if (!message.node || message.metaShown !== meta) {
+      message.metaShown = meta;
+      message.node = message.role === "user"
+        ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
+        : message.role === "tools" ? element("div", { className: "message tools", textContent: message.text })
+          : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)),
+            ...(meta ? [element("div", { className: "meta", textContent: meta })] : []));
+    }
     nodes.push(message.node);
   }
   $("history").replaceChildren(...nodes);
@@ -1221,47 +1286,144 @@ async function showEarlier(button, history) {
   $("chat").scrollTop = $("chat").scrollHeight - below;
 }
 
-// What the line above the prompt says of the conversation, and what it offers there (§8).
+// What Claude Code asks and waits for (§8). Each question is built once, so that an answer typed in
+// part stays while the chat goes on.
+
+const questionNodes = new WeakMap();
+
+function renderQuestions() {
+  const claude = held[selected.name];
+  const nodes = [...(claude?.questions ?? [])].map(([id, request]) => {
+    if (!questionNodes.has(request)) questionNodes.set(request, questionNode(claude, id, request));
+    return questionNodes.get(request);
+  });
+  const shown = [...$("questions").children];
+  if (shown.length === nodes.length && nodes.every((node, i) => node === shown[i])) return;
+  $("questions").replaceChildren(...nodes);
+  // Where one left, the next moves under the pointer; a double click must not answer it unread.
+  if (nodes.length && shown.some((node) => !nodes.includes(node))) {
+    $("questions").inert = true;
+    setTimeout(() => { $("questions").inert = false; }, 600);
+  }
+}
+
+function questionNode(claude, id, request) {
+  const input = request.input ?? {};
+  const respond = (response) => {
+    try {
+      claude.answer(id, response);
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+  const button = (textContent, onClick) => {
+    const made = element("button", { type: "button", textContent });
+    made.addEventListener("click", onClick);
+    return made;
+  };
+  const deny = (label) => button(label, () => respond({ behavior: "deny", message: "The user declined it." }));
+  const parts = [];
+  if (request.tool_name === "AskUserQuestion" && Array.isArray(input.questions)) {
+    const asked = input.questions.map((question, n) => choiceOf(question, `${id}-${n}`));
+    parts.push(...asked.map(({ node }) => node), element("div", { className: "answers" },
+      button("Answer", () => {
+        const answers = Object.fromEntries(asked.map(({ question, value }) => [question, value()]));
+        const open = Object.entries(answers).find(([, value]) => !value);
+        if (open) return alert(`No answer is chosen for: ${open[0]}`);
+        respond({ behavior: "allow", updatedInput: { ...input, answers } });
+      }), deny("Decline")));
+  } else {
+    const { tool_name: tool, display_name: title } = request;
+    parts.push(element("strong", { textContent: `Claude Code asks to use ${title && title !== tool ? `${title} (${tool})` : tool}` }));
+    if (request.description) parts.push(element("div", { textContent: request.description }));
+    if (request.decision_reason) parts.push(element("div", { textContent: request.decision_reason }));
+    // All of the input shows, since all of it is allowed. A plan and a command read better as such.
+    const { plan, command: line, ...rest } = input;
+    const isPlan = tool === "ExitPlanMode" && typeof plan === "string";
+    const isCommand = tool === "Bash" && typeof line === "string" && plan === undefined;
+    if (isPlan) parts.push(element("div", { className: "markdown" }, markdown(plan)));
+    if (isCommand) parts.push(element("pre", { textContent: line }));
+    const others = isPlan ? { ...rest, ...(line === undefined ? {} : { command: line }) } : isCommand ? rest : input;
+    if (!(isPlan || isCommand) || Object.keys(others).length) parts.push(element("pre", { textContent: JSON.stringify(others, null, 2) }));
+    parts.push(element("div", { className: "answers" }, button("Allow", () => respond({ behavior: "allow", updatedInput: input })), deny("Deny")));
+  }
+  return element("div", { className: "question", role: "group", ariaLabel: "A question of Claude Code" }, ...parts);
+}
+
+// One question with its options and a field for another answer: its node, and what is chosen.
+function choiceOf({ question, header, options, multiSelect }, group) {
+  const kind = multiSelect ? "checkbox" : "radio";
+  const boxes = (Array.isArray(options) ? options : []).map((option) => {
+    const box = element("input", { type: kind, name: group, value: option.label });
+    return { box, node: element("label", {}, box, element("span", {}, element("strong", { textContent: option.label }),
+      ...(option.description ? [element("span", { className: "about", textContent: option.description })] : []))) };
+  });
+  const other = element("input", { type: "text", placeholder: "Another answer", ariaLabel: `Another answer: ${question}` });
+  // Another answer takes the place of a single choice.
+  other.addEventListener("input", () => { if (!multiSelect && other.value.trim()) for (const { box } of boxes) box.checked = false; });
+  for (const { box } of boxes) box.addEventListener("change", () => { if (!multiSelect && box.checked) other.value = ""; });
+  return {
+    question,
+    value: () => [...boxes.filter(({ box }) => box.checked).map(({ box }) => box.value), other.value.trim()].filter(Boolean).join(", "),
+    node: element("fieldset", {}, element("legend", { textContent: header ? `${header}: ${question}` : question }),
+      ...boxes.map(({ node }) => node), other),
+  };
+}
+
+// What the line above the prompt says of Remote Control and of the conversation, and what it offers
+// there (§7, §16, §17).
 function showChatState() {
   const { name } = selected;
+  const workspace = selected;
   const chat = chatOf(name);
+  const claude = held[name];
   const known = stateShown(name);
-  const copy = (label = "Go on in a copy") => {
-    const button = element("button", { type: "button", textContent: label });
-    button.addEventListener("click", () => {
-      if (chat.copy) delete chat.copy;
-      else chat.copy = true;
-      saveChat(name, chat);
-      showChatState();
-      $("prompt-text").focus();
-    });
-    return button;
-  };
-  $("prompt").querySelector('button[type="submit"]').disabled = pending.has(name) || uploading(name) || isBlocked(name);
+  showSend();
   const info = known?.session == null ? null : listed.find((s) => s.id === known.session && !s.exit);
   // Built again only when it changed, so that the focus stays on its buttons.
-  const key = JSON.stringify([name, known, info?.kind, chat.copy, chat.opened, chat.foreign, selected.logins, runsItself(name), switching.has(name)]);
+  const key = JSON.stringify([name, known, info?.kind, chat.copy, chat.foreign, chat.conversation, selected.logins, Boolean(claude), claude?.remote, opening.has(name)]);
   if ($("chat-state").dataset.key === key) return;
   $("chat-state").dataset.key = key;
   const shown = [];
   const say = (textContent) => shown.push(element("span", { textContent }));
-  if (switching.has(name) && chat.conversation) {
-    say("Remote Control is being switched; the chat takes a prompt after that.");
-  } else if (known && !runsItself(name)) {
-    const terminal = info?.kind === "terminal" ? [toTerminal("Open its terminal", info)] : [];
+  const offer = (textContent, onClick) => {
+    const button = element("button", { type: "button", textContent });
+    button.addEventListener("click", onClick);
+    shown.push(button);
+  };
+  const offerCopy = (label = "Go on in a copy") => offer(label, () => {
+    if (chat.copy) delete chat.copy;
+    else chat.copy = true;
+    saveChat(name, chat);
+    showChatState();
+    $("prompt-text").focus();
+  });
+  if (claude) {
+    const { state, url, why } = claude.remote;
+    if (state === "connecting") say("Remote Control is connecting…");
+    else if (state === "on") say(`Remote Control is on: this chat and claude.ai share the conversation.${why ? ` It could not be switched off: ${why}` : ""}`);
+    else if (state === "failed") say(`Remote Control lost its connection: ${why}`);
+    else if (why) say(`Remote Control is off: ${why}`);
+    if (url) shown.push(element("a", { href: url, target: "_blank", rel: "noopener noreferrer", textContent: "Open it on claude.ai" }));
+  } else if (known && !opening.has(name)) {
     if (chat.copy) {
       say("The next prompt goes on in a copy of this conversation.");
-      shown.push(copy("Not in a copy"));
+      offerCopy("Not in a copy");
+    } else if (known.isHeld) {
+      say(known.isAttached ? "Another page holds this chat, and this one follows it." : "The connection to Claude Code closed.");
+      offer("Go on here", () => regain(workspace, chat, known.session));
+      if (known.isAttached) offerCopy();
     } else if (known.state === "running") {
       say(known.session == null ? "Claude Code runs this conversation, and the chat follows it. It takes a prompt here once that ended."
         : `Session ${known.session} runs this conversation, and the chat follows it. It takes a prompt here once that ended.`);
-      shown.push(...terminal, copy());
+      if (info?.kind === "terminal") shown.push(toTerminal("Open its terminal", info));
+      offerCopy();
     } else if (known.state === "unknown") {
       say(`Whether Claude Code runs this conversation is not known: ${known.why ?? "no reason given"}. Two that write it lose messages.`);
-      shown.push(copy());
-    } else if (chat.opened && chat.foreign && selected.logins !== "none") {
+      offerCopy();
+    } else if (chat.foreign && selected.logins !== "none") {
       say("A Claude Code on the host or in another container that shares these logins may have this conversation open, which Brood does not see.");
-      shown.push(copy());
+      offerCopy();
     }
   }
   $("chat-state").replaceChildren(...shown);
@@ -1271,147 +1433,193 @@ function showChatState() {
 // Asks what is known of the chat's conversation now. Where the question fails, nobody knows.
 async function askState(workspace, chat) {
   const id = chat.conversation;
-  let known;
+  const known = { id, state: "ended", session: null, isHeld: false, isAttached: false, why: null };
+  const answered = () => {
+    if (chats[workspace.name] === chat) conversationStates[workspace.name] = known;
+    return known;
+  };
+  // The process of this chat comes first: it may not have said its conversation yet.
+  let sessions = null;
+  if (chat.process) {
+    try {
+      sessions = await fetchSessions(workspace);
+    } catch (e) {
+      Object.assign(known, { state: "unknown", why: e.message ?? String(e) });
+      return answered();
+    }
+    const own = ownOf(chat.process, sessions);
+    if (own) {
+      Object.assign(known, { state: "running", session: own.id, isHeld: true, isAttached: own.attached });
+      return answered();
+    }
+    // It may have said something after the last page closed, which its transcript then holds.
+    const { named } = chat.process;
+    if (named && named !== id) {
+      try {
+        const { conversations } = await listConversations(workspace.name);
+        if (chat.process?.named === named && conversations.some((c) => c.id === named)) {
+          if (!chat.process.isCopy && chats[workspace.name] === chat) delete histories[workspace.name];
+          chat.conversation = named;
+          delete chat.process.isCopy;
+          delete chat.foreign;
+          return askState(workspace, chat);
+        }
+      } catch (e) {
+        Object.assign(known, { state: "unknown", why: e.message ?? String(e) });
+        return answered();
+      }
+    }
+    known.isGone = true;
+  }
   try {
-    const { conversations, unknown } = await listConversations(workspace.name);
+    const { conversations, unknown } = id ? await listConversations(workspace.name) : { conversations: [], unknown: null };
     const found = conversations.find((c) => c.id === id);
     // One without a transcript cannot be running here, unless nobody knows what runs.
-    known = { id, state: found?.state ?? (unknown ? "unknown" : "ended"), session: found?.session ?? null, why: unknown };
+    Object.assign(known, { state: found?.state ?? (unknown ? "unknown" : "ended"), session: found?.session ?? null, why: unknown });
   } catch (e) {
-    known = { id, state: "unknown", session: null, why: e.message ?? String(e) };
+    Object.assign(known, { state: "unknown", why: e.message ?? String(e) });
   }
-  if (chats[workspace.name] === chat) conversationStates[workspace.name] = known;
-  return known;
+  if (known.session !== null) {
+    sessions ??= await fetchSessions(workspace).catch(() => []);
+    const session = sessions.find((s) => s.id === known.session);
+    if (session && isHeld(session)) {
+      Object.assign(known, { state: "running", session: session.id, isHeld: true, isAttached: session.attached });
+    }
+  }
+  return answered();
 }
 
-// Looks at the chat's conversation anew: whether it runs, and what its transcript says since. One
-// that another process runs is shown from its transcript from then on, since the chat misses what
-// is said there.
+// The Session of a chat's process among those that run. The ids begin again with the Brood Server,
+// so the command and the start say whether it is it.
+function ownOf({ session, started }, sessions) {
+  return sessions.find((s) => s.id === session && isHeld(s) && [null, s.started].includes(started));
+}
+
+// The process of the chat is gone. A copy that never said its id is still to be made.
+function forget(chat) {
+  if (chat.process?.isCopy) chat.copy = true;
+  delete chat.process;
+}
+
+// Looks at the chat's conversation anew: whether it runs, and what its transcript says since. The
+// process of the chat that nobody writes to is attached to again (§6).
 let looking = null;
 async function lookAtConversation() {
   const workspace = selected;
   if (!workspace || locked) return;
-  const chat = chatOf(workspace.name);
-  if (!chat.conversation || runsItself(workspace.name)) return;
+  const { name } = workspace;
+  const chat = chatOf(name);
   // One look at a time; the Workspace selected since gets its own.
-  if (looking === chat) return;
+  if (looking === chat || opening.has(name)) return;
   looking = chat;
   try {
-    const known = await askState(workspace, chat);
-    if (chats[workspace.name] !== chat || runsItself(workspace.name)) return;
-    if (known.state === "running" && !chat.opened) showFromTranscript(workspace, chat);
-    const history = historyOf(workspace.name);
-    const isFirst = history?.end === null;
-    const failed = history?.error;
-    const isNew = await read(history);
-    if (!still(workspace) || chats[workspace.name] !== chat) return;
-    if (isNew) dropRecorded(workspace, chat, history);
-    const box = $("chat");
-    const isAtEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
-    if (isNew || failed !== history?.error) {
-      renderHistory();
-      $("chat-empty").hidden = $("history").childElementCount + $("messages").childElementCount > 0;
-      if (isFirst || isAtEnd) box.scrollTop = box.scrollHeight;
+    if (!held[name] && (chat.conversation || chat.process)) {
+      const known = await askState(workspace, chat);
+      if (chats[name] !== chat || held[name] || opening.has(name)) return;
+      if (known.isGone && chat.process) {
+        forget(chat);
+        // What the transcript holds was taken up.
+        const isRead = await refresh(workspace, chat);
+        if (chats[name] !== chat || held[name] || opening.has(name)) return;
+        noteLost(chat, () => false, isRead);
+        saveChat(name, chat);
+        draw(name);
+        return;
+      }
+      // One chosen to go on in a copy leaves the original alone.
+      if (known.isHeld && !known.isAttached && !chat.copy) {
+        await regain(workspace, chat, known.session);
+      }
     }
-    showChatState();
+    await refresh(workspace, chat);
   } finally {
     if (looking === chat) looking = null;
   }
 }
 
-// From now on the chat shows its conversation from the transcript.
-function showFromTranscript(workspace, chat) {
-  chat.opened = true;
-  saveChat(workspace.name, chat);
-}
-
-// Reads what came since, and answers whether there was anything. A failure stands in the history.
-async function read(history) {
-  if (!history) return false;
-  try {
-    const isNew = await history.latest();
-    history.error = null;
-    return isNew;
-  } catch (e) {
-    history.error = e.message ?? String(e);
-    return false;
-  }
-}
-
-// Takes from the chat what its transcript holds by now. A prompt the transcript lacks stays, with
-// what followed it, such as one that Claude Code refused before it wrote it down; and so does the
-// last error, which no transcript holds. `seen` are the messages that stood there before the
-// prompt, where they are known: an equal text among them is an earlier one.
-function dropRecorded(workspace, chat, history, seen = null) {
+// Reads what the transcript says since, and takes from the chat what it holds by now. It answers
+// whether the transcript was read to its end, or there is none.
+async function refresh(workspace, chat) {
   const { name } = workspace;
-  if (!chat.messages.length || history.unreadable) return;
-  const plain = (text) => text.replace(/\s+/g, " ").trim();
-  const since = history.messages.filter((m) => !seen?.has(m));
-  // Each prompt of the transcript stands for one of the chat, also at a later look.
-  history.counted ??= new Set();
-  const prompts = since.filter((m) => m.role === "user" && !history.counted.has(m));
-  let kept = [];
-  // A prompt and what followed it stay or go together. Once a later one is held, what stands before
-  // it would show below it, and goes.
-  let group = [];
-  const close = () => {
-    const [first] = group;
-    // The prompt sent last stays while it waits or runs.
-    const isWaiting = pending.has(name) && first?.role === "user" && group.at(-1) === chat.messages.at(-1);
-    const held = first?.role === "user" && !isWaiting ? prompts.findIndex((p) => plain(p.text).startsWith(plain(first.text))) : -1;
-    const isHeld = held >= 0;
-    if (isHeld) for (const prompt of prompts.splice(0, held + 1)) history.counted.add(prompt);
-    const isAnswered = since.length > 0 && group.some((m) => m.role === "assistant");
-    if (!isHeld && !isAnswered) kept.push(...group);
-    else kept = group.at(-1) === chat.messages.at(-1) && group.at(-1).role === "error" ? [group.at(-1)] : [];
-    group = [];
-  };
-  for (const message of chat.messages) {
-    if (message.role === "user" && group.length) close();
-    group.push(message);
+  const history = chats[name] === chat ? historyOf(name) : null;
+  let isRead = true;
+  if (history) {
+    try {
+      await history.latest();
+      history.error = null;
+    } catch (e) {
+      isRead = e.status === 404;
+      // Claude Code writes the transcript with the first prompt.
+      history.error = e.status === 404 && (held[name] || chat.process || chat.before) ? null : e.message ?? String(e);
+    }
+    if (chats[name] !== chat) return false;
+    if (history.end !== null && !history.unreadable) delete chat.before;
   }
-  close();
-  if (kept.length === chat.messages.length) return;
-  chat.messages = kept;
+  settle(name, chat);
+  draw(name);
+  return isRead;
+}
+
+// A prompt that Claude Code took up stands in what it said, and leaves the chat's own messages.
+function settle(name, chat) {
+  const history = histories[name]?.id === chat.conversation ? histories[name] : null;
+  const live = held[name]?.live ?? [];
+  const kept = chat.messages.filter((m) => !m.uuid || !(history?.has(m.uuid) || live.some((l) => l.uuid === m.uuid)));
+  if (kept.length !== chat.messages.length) chat.messages = kept;
+  if (held[name] && history) held[name].live = live.filter((m) => !history.has(m.uuid));
   saveChat(name, chat);
-  if (still(workspace)) renderChat();
 }
 
-// After a prompt in a conversation shown from its transcript, reads the answer from there.
-async function readAnswer(workspace, chat, seen) {
+// Says it of each prompt that went lost with its connection or its process; the text stays to be read.
+function noteLost(chat, isKnown, isRead = true) {
+  const lost = chat.messages.filter((m) => m.role === "user" && m.uuid && !m.isLost && !isKnown(m.uuid));
+  if (!lost.length) return;
+  for (const message of lost) message.isLost = true;
+  chat.messages.push({ role: "error", text: isRead
+    ? "Claude Code ended or lost its connection before it took up the prompt above. Send it again."
+    : "Claude Code ended, and the history could not be read. Whether it took up the prompt above is not known." });
+}
+
+// Goes on with the Claude Code that a page held before: this one before a reload, or another.
+async function regain(workspace, chat, session) {
   const { name } = workspace;
-  if (!chat.opened || chats[name] !== chat) return;
-  const history = historyOf(name);
-  await read(history);
-  if (chats[name] !== chat) return;
-  dropRecorded(workspace, chat, history, seen);
-  if (still(workspace)) renderChat();
+  if (held[name] || opening.has(name)) return;
+  opening.add(name);
+  draw(name);
+  try {
+    const claude = await attachTo(workspace, chat, session);
+    setTimeout(async () => {
+      if (held[name] !== claude || chats[name] !== chat) return;
+      const isRead = await refresh(workspace, chat);
+      if (!isRead || held[name] !== claude || chats[name] !== chat) return;
+      noteLost(chat, (uuid) => claude.known.has(uuid) || claude.waiting.has(uuid));
+      saveChat(name, chat);
+      draw(name);
+    }, 3000);
+  } catch {
+    // The next look says what is so then.
+  } finally {
+    opening.delete(name);
+  }
+  await refresh(workspace, chat);
 }
 
 function openConversation(workspace, id) {
-  if (switching.has(workspace.name)) {
-    alert("Remote Control is being switched; open another conversation after that.");
-    return;
-  }
-  if (runsItself(workspace.name)) {
-    alert("Claude Code is working; open another conversation once it answered.");
-    return;
-  }
-  newChat();
-  Object.assign(chatOf(workspace.name), { conversation: id, opened: true, foreign: true });
+  if (!newChat()) return;
+  Object.assign(chatOf(workspace.name), { conversation: id, foreign: true });
   saveChat(workspace.name, chatOf(workspace.name));
   renderChat();
   lookAtConversation();
 }
 
-// What runs is followed, while the page and the chat are in view (§7). Where nobody knew what runs,
-// it is asked again now and then, since the reason may have passed.
+// What runs elsewhere is followed, while the page and the chat are in view (§16). Where nobody knew
+// what runs, it is asked again now and then, since the reason may have passed.
 let ticks = 0;
 setInterval(() => {
   ticks += 1;
-  if (!selected || locked || document.hidden || $("workspace").hidden || current() !== "claude") return;
+  if (!selected || locked || document.hidden || $("workspace").hidden || current() !== "claude" || held[selected.name]) return;
   const state = stateShown(selected.name)?.state;
-  if (state === "running" || (state === "unknown" && ticks % 5 === 0) || (remoteOf(listed) && listedOf === selected.name)) lookAtConversation();
+  if (state === "running" || chatOf(selected.name).process || (state === "unknown" && ticks % 5 === 0)) lookAtConversation();
 }, 3000);
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && selected && !$("workspace").hidden && current() === "claude") lookAtConversation();
@@ -1470,214 +1678,206 @@ async function fillConversations(menu) {
   menu.addEventListener("keydown", (event) => { if (entriesOf(menu).length) menuKeys(menu, event); });
 }
 
-// A line of Claude Code's as what it does now, or null where it says nothing of that.
-function doingOf(line) {
-  const block = line.type === "assistant" ? line.message?.content?.at(-1) : null;
-  if (block?.type === "thinking") return "Thinking";
-  const input = block?.input ?? {};
-  const text = block?.type === "text" ? block.text
-    : block?.type === "tool_use" ? [block.name, input.description ?? input.file_path ?? input.command
-      ?? input.pattern ?? input.query ?? input.url].filter(Boolean).join(" · ")
-      : null;
-  return text ? text.trim().replace(/\s+/g, " ").slice(0, 200) : null;
+// An error with what Claude Code printed to stderr, which the chat shows with it.
+function failure(text, stderr = "") {
+  return Object.assign(new Error(text), { stderr: stderr.trim() });
 }
 
-// What a chat's prompt runs with, as chosen when it was sent.
-function turnOf(chat) {
-  return { args: argsOf(chat), model: optionsOf(chat).model, copy: chat.copy === true };
+// Why a Claude Code ended that nobody asked to.
+function endOfHeld(claude) {
+  const { exit, stderr, other, error } = claude;
+  if (!exit) return failure(error ?? "The connection to Claude Code closed.", stderr);
+  if (exit.code === 127) return failure("Claude Code did not start; is it installed in the Workspace?", stderr);
+  const how = exit.signal ? `signal ${exit.signal}` : `status ${exit.code}`;
+  return failure(`${other.trim() ? `${other.trim()}\n\n` : ""}Claude Code ended with ${how}; the next prompt starts it again.`, stderr);
 }
 
-function showDoing(workspace, text) {
-  doing[workspace.name] = text;
-  const shown = still(workspace) && $("messages").querySelector(".working .doing");
-  if (shown) shown.textContent = text;
-}
-
-// What Claude Code gave as the result of a run, as a message of the chat; the conversation's id
-// where it gave one.
-function replyOf(result, run, chat, model) {
-  if (result.session_id) {
-    // A copy has an id of its own, and the chat writes it from now on. Where nobody knows what
-    // runs, each prompt goes on in a copy, as the user chose.
-    const { state } = conversationStates[run.workspace] ?? {};
-    if (chat.copy && result.session_id !== chat.conversation && ["ended", "running"].includes(state)) delete chat.copy;
-    chat.conversation = result.session_id;
-    delete chat.foreign;
-  }
-  const models = Object.keys(result.modelUsage ?? {});
-  // The first model is the one the conversation ran with; others helped, such as for a title.
-  // Without a model asked for, it is the default.
-  if (models.length && !model) chat.model = models[0];
-  const meta = [`Session ${run.session}`];
-  if (models.length) meta.push(models.join(", "));
-  if (result.duration_ms != null) meta.push(`${(result.duration_ms / 1000).toFixed(1)} s`);
-  if (result.num_turns != null) meta.push(`${result.num_turns} turns`);
-  if (result.total_cost_usd != null) meta.push(`$${result.total_cost_usd.toFixed(4)}`);
-  // With a prompt Claude Code cannot ask; the mode decides what it may do unasked.
-  const denied = [...new Set((result.permission_denials ?? []).map((d) => d.tool_name).filter(Boolean))];
-  if (denied.length) meta.push(`denied: ${denied.join(", ")}; the mode allows more`);
-  // `subtype` names a failed run as `error_…`; `is_error` says it where Claude Code sets it.
-  const failed = result.is_error === true || String(result.subtype ?? "").startsWith("error");
-  // A run stopped short, such as by its limit of turns, may give no result.
-  const text = typeof result.result === "string" && result.result
-    ? result.result : `Claude Code stopped without a result (${result.subtype ?? "no subtype"}).`;
-  return { role: failed ? "error" : "assistant", text, meta: meta.join(" · "), stderr: run.stderr.trim() };
-}
-
-// A run that ended without a result, as a message of the chat.
-function replyWithout(run, chat) {
-  const stderr = run.stderr.trim();
-  if (run.error) return { role: "error", text: run.error, stderr };
-  if (run.exit.code === 127) {
-    return { role: "error", text: "Claude Code did not start; is it installed in the Workspace?", stderr };
-  }
-  const how = run.exit.signal ? `signal ${run.exit.signal}` : `status ${run.exit.code}`;
-  const ok = run.exit.code === 0 && !run.exit.signal;
-  const text = run.other.trim()
-    || (chat.conversation && !ok
-      ? "Claude Code could not go on with this conversation; /clear starts another."
-      : "Claude Code printed nothing.");
-  return { role: ok ? "assistant" : "error", text, meta: `Session ${run.session} · ended with ${how}`, stderr };
-}
-
-// Runs Claude Code with a prompt as a Session and reads it as it comes
-// (API-claude-prompt-read-as-stream). `onSession` gets the Session's id, and `onLine` each line it
-// prints as JSON, with the run. The run comes back once it ended: its `exit` or its `error`, its
-// `stderr`, and in `other` what was no JSON. A line may be cut where the page read too slowly, so
-// one that does not parse is no error.
-async function runClaude(workspace, prompt, args, onLine, onSession) {
-  const at = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
-  const run = { workspace: workspace.name, session: null, exit: null, error: null, stderr: "", other: "" };
-  try {
-    const response = await fetch(`${at}/claude`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, args, detach: true }),
-    });
-    const answer = await response.json();
-    if (!response.ok) return { ...run, error: answer.error ?? `refused with ${response.status}` };
-    run.session = answer.session;
-    onSession(run.session);
-  } catch (e) {
-    return { ...run, error: String(e) };
-  }
-  let rest = "";
-  const read = (line) => {
-    let parsed = null;
-    try {
-      parsed = JSON.parse(line);
-    } catch { /* Not JSON. */ }
-    if (parsed?.type) onLine(parsed, run);
-    else run.other = `${run.other}${line}\n`.slice(-20000);
-  };
-  await new Promise((resolve) => {
-    const socket = new WebSocket(`${wsBase}${at}/process?session=${run.session}`);
-    socket.addEventListener("message", (event) => {
-      const message = JSON.parse(event.data);
-      if (message.stdout !== undefined) {
-        const lines = (rest + message.stdout).split("\n");
-        rest = lines.pop();
-        lines.forEach(read);
-      } else if (message.stderr !== undefined) {
-        run.stderr = (run.stderr + message.stderr).slice(-20000);
-      } else if (message.exit) {
-        run.exit = message.exit;
-        if (rest) read(rest);
-      } else if (message.taken_over) {
-        run.error = `Another client took Session ${run.session} over; Claude Code runs on there.`;
-      } else if (message.error) {
-        run.error = message.error;
-      }
-      if (run.exit || run.error) resolve();
-    });
-    socket.addEventListener("close", () => {
-      if (!run.exit) run.error ??= `The connection to Session ${run.session} closed; Claude Code may run on there.`;
-      resolve();
-    });
-  });
-  return run;
-}
-
-// Waits until the process that the chat started last ended, where the page did not see its end: it
-// was reloaded, or another client took the Session over. Returns why the server refuses to say so,
-// as to the page of an earlier `brood serve` or for a paused Workspace: the process may still run
-// then, so the chat keeps it. After any other failure it asks again.
-async function untilEnded(workspace, chat) {
-  for (;;) {
-    let refused = null;
-    const sessions = await fetchSessions(workspace).catch((e) => {
-      if (e.status < 500) refused = e.message;
-      return null;
-    });
-    if (refused) return refused;
-    // The ids begin again with the Brood Server, so the command says whether it is a prompt.
-    if (sessions && !sessions.some((s) => s.id === chat.process && !s.exit && s.command.includes("stream-json"))) break;
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
-  delete chat.process;
-  return null;
-}
-
-// Sends a prompt of the chat and puts each answer into it, the first as soon as it is there; one
-// `refused` already gets only the reason.
-async function ask(workspace, chat, prompt, turn, refused = null) {
+// Attaches to the Session of an open Claude Code, which is the chat's from then on.
+// `given` are the options it was started with, where this page starts it.
+async function attachTo(workspace, chat, session, given = null) {
   const { name } = workspace;
-  const show = () => {
+  const claude = new Held(name, session, (kind, value) => heard(workspace, chat, claude, kind, value));
+  claude.options = given ?? { ...optionsOf(chat) };
+  // The options it refused, which need another process.
+  claude.renew = new Set();
+  // One that ends while it starts is told by who started it.
+  claude.isStarting = given !== null;
+  // The kept output may lack the link by now.
+  if (chat.process?.session !== session) chat.process = { session, started: null };
+  const { remote } = chat.process;
+  if (remote?.url) claude.remote = { ...remote };
+  held[name] = claude;
+  try {
+    await claude.attach(wsBase);
+  } catch (e) {
+    if (held[name] === claude) delete held[name];
+    throw e;
+  }
+  saveChat(name, chat);
+  // A page opened later tells by its start that the Session is the same one.
+  fetchSessions(workspace).then((sessions) => {
+    if (chat.process?.session !== session) return;
+    chat.process.started = sessions.find((s) => s.id === session)?.started ?? null;
     saveChat(name, chat);
-    if (still(workspace)) renderChat();
-  };
-  const isPending = () => pending.get(name) === turn;
-  let last = null;
-  const onLine = (line, run) => {
-    const now = doingOf(line);
-    if (now && isPending()) showDoing(workspace, now);
-    if (line.type === "result") {
-      last = replyOf(line, run, chat, turn.model);
-      // A further answer, as after a task in the background, stands before a prompt sent since.
-      const waits = pending.has(name) && !isPending() && chats[name] === chat;
-      chat.messages.splice(chat.messages.length - (waits ? 1 : 0), 0, last);
-      // The process may run on for its suggestion, while the user reads and types.
-      if (isPending()) pending.delete(name);
-      show();
-    } else if (line.type === "prompt_suggestion" && typeof line.suggestion === "string") {
-      // Too late where the user typed, sent the next prompt, or cleared the chat.
-      const typed = still(workspace) ? $("prompt-text").value : drafts[name];
-      if (typed || pending.has(name) || chats[name] !== chat || !settings.promptSuggestions) return;
-      suggested[name] = line.suggestion.trim();
-      showSuggestion();
+  }).catch(() => {});
+  return claude;
+}
+
+// Starts Claude Code for the chat, or goes on with the one that still runs for it. It throws where
+// it does not start, and with `isBlocked` where another process writes the conversation (§17).
+async function openClaude(workspace, chat) {
+  const { name } = workspace;
+  const toCopy = () => chat.copy === true && Boolean(chat.conversation);
+  if (held[name] && !toCopy()) return held[name];
+  opening.add(name);
+  draw(name);
+  try {
+    if ((chat.conversation || chat.process) && !toCopy()) {
+      const known = await askState(workspace, chat);
+      // It may have been a copy that said nothing, which is then made anew.
+      if (known.isGone) forget(chat);
+      if (known.isHeld && !known.isAttached && !toCopy()) return await attachTo(workspace, chat, known.session);
+      if (known.state !== "ended" && !toCopy()) throw Object.assign(new Error("Another Claude Code runs this conversation."), { isBlocked: true });
     }
-  };
-  const start = async (suggestions) => {
-    if (refused) return { error: refused, stderr: "" };
-    const run = await runClaude(workspace, prompt, [
-      "--output-format", "stream-json", "--verbose",
-      ...(suggestions ? ["--prompt-suggestions"] : []),
-      ...(chat.conversation ? ["--resume", chat.conversation, ...(turn.copy ? ["--fork-session"] : [])] : []),
-      ...turn.args,
-    ], onLine, (session) => {
-      chat.process = session;
+    const isCopy = toCopy();
+    for (;;) {
+      const suggestions = settings.promptSuggestions && !withoutSuggestions.has(name);
+      // What is chosen from now on goes to it once it answers.
+      const given = { ...optionsOf(chat) };
+      const session = await startHeld(name, [
+        ...(suggestions ? ["--prompt-suggestions"] : []),
+        ...(chat.conversation ? ["--resume", chat.conversation, ...(isCopy ? ["--fork-session"] : [])] : []),
+        ...argsOf(given),
+      ]);
+      // Kept before anything else can fail, so that the page finds it again.
+      chat.process = { session, started: null, isCopy };
+      delete chat.copy;
       saveChat(name, chat);
-    });
-    if (run.exit) delete chat.process;
-    return run;
-  };
-  const suggestions = settings.promptSuggestions && !withoutSuggestions.has(name);
-  let run = await start(suggestions);
-  // An older Claude Code refuses the flag before it reads the prompt.
-  if (suggestions && !last && /unknown option.*--prompt-suggestions/.test(run.stderr)) {
-    withoutSuggestions.add(name);
-    run = await start(false);
+      const claude = await attachTo(workspace, chat, session, given);
+      try {
+        await claude.ask({ subtype: "initialize" });
+      } catch (e) {
+        // One that is only slow takes the prompt once it is ready.
+        if (claude.over) {
+          // An older Claude Code refuses the flag before it reads anything.
+          if (suggestions && /unknown option.*--prompt-suggestions/.test(claude.stderr)) {
+            withoutSuggestions.add(name);
+            continue;
+          }
+          throw endOfHeld(claude);
+        }
+        if (!e.late) throw e;
+      } finally {
+        claude.isStarting = false;
+      }
+      const chosen = optionsOf(chat);
+      await Promise.all(["model", "effort", "mode"].filter((key) => chosen[key] !== given[key])
+        .map((key) => applyOption(name, chat, claude, key, chosen[key])));
+      return claude;
+    }
+  } finally {
+    opening.delete(name);
+    draw(name);
   }
-  if (last) {
-    // Drawn again only for what came on stderr after the answer, since that scrolls to the end.
-    const stderr = run.stderr.trim();
-    if (last.stderr === stderr) return saveChat(name, chat);
-    last.stderr = stderr;
-  } else {
-    chat.messages.push(replyWithout(run, chat));
-    if (isPending()) pending.delete(name);
+}
+
+// What the open Claude Code said, for the chat that holds it.
+function heard(workspace, chat, claude, kind, value) {
+  const { name } = workspace;
+  // The chat was left, and its process ends.
+  if (chats[name] !== chat || claude.isLeft) return;
+  const options = optionsOf(chat);
+  switch (kind) {
+    case "conversation":
+      if (chat.conversation !== value) {
+        // Only a copy goes on from what stood there.
+        if (!chat.process?.isCopy) delete histories[name];
+        chat.conversation = value;
+      }
+      if (chat.process) delete chat.process.isCopy;
+      delete chat.foreign;
+      delete conversationStates[name];
+      break;
+    case "named":
+      if (chat.process) chat.process.named = value;
+      break;
+    case "mode":
+      // The remote side may have changed it.
+      if (claude.renew.has("mode")) break;
+      options.mode = claude.options.mode = value === "default" ? "" : value;
+      break;
+    case "suggestion": {
+      // Too late where the user typed or sent the next prompt.
+      const typed = still(workspace) ? $("prompt-text").value : drafts[name];
+      if (typed || claude.busy || !settings.promptSuggestions) return;
+      suggested[name] = value;
+      if (still(workspace)) showSuggestion();
+      return;
+    }
+    case "result":
+      // Without a model asked for, the one it ran with is the default.
+      if (!options.model && claude.model) chat.model = claude.model;
+      // What went wrong before is over once an answer came. A prompt not taken up yet stays.
+      if (!value.failed) {
+        chat.messages = chat.messages.filter((m) => m.role === "user" && !m.isLost
+          && (claude.waiting.has(m.uuid) || !claude.known.has(m.uuid)));
+      }
+      // The kept output says it again to a page that attaches.
+      if (value.text && !(value.id && chat.messages.some((m) => m.result === value.id))) chat.messages.push({ result: value.id, role: value.failed ? "error" : "assistant", text: value.text, meta: value.meta, stderr: claude.stderr.trim() });
+      claude.stderr = "";
+      refresh(workspace, chat);
+      break;
+    case "end":
+      if (held[name] === claude) delete held[name];
+      if (value === "exit") {
+        const { state, why } = claude.remote;
+        forget(chat);
+        conversationStates[name] = { id: chat.conversation, state: "ended", session: null };
+        if (!claude.isStarting && (claude.busy || state !== "off")) {
+          const { message, stderr } = endOfHeld(claude);
+          const remote = state === "off" ? "" : ` Remote Control ended with it${why ? `: ${why}` : ""}.`;
+          for (const prompt of chat.messages) if (prompt.role === "user") prompt.isLost = true;
+          chat.messages.push({ role: "error", text: `${message}${remote}`, stderr });
+        }
+      } else if (value === "taken") {
+        conversationStates[name] = { id: chat.conversation, state: "running", session: claude.session, isHeld: true, isAttached: true };
+      }
+      refresh(workspace, chat);
+      break;
+    case "change":
+      if (chat.process) chat.process.remote = { ...claude.remote };
+      if (claude.busy && suggested[name]) delete suggested[name];
+      settle(name, chat);
+      break;
   }
-  show();
+  saveChat(name, chat);
+  draw(name);
+}
+
+// Asks a Session to end. One that is gone needs no asking.
+async function killSession(name, session) {
+  const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(name)}/sessions/${session}/kill`, { method: "POST" });
+  if (response.ok || response.status === 404) return;
+  throw new Error((await response.json().catch(() => ({}))).error ?? `refused with ${response.status}`);
+}
+
+// Ends the process of a chat that this page does not hold, where it still runs.
+async function endUnheld(workspace, process) {
+  const own = ownOf(process, await fetchSessions(workspace));
+  if (own) await killSession(workspace.name, own.id);
+}
+
+// Ends the open Claude Code of a chat, and comes back once it ended. It throws where it runs on.
+async function endHeld(name, claude) {
+  claude.isLeft = true;
+  if (held[name] === claude) delete held[name];
+  try {
+    await killSession(name, claude.session);
+    for (let n = 0; n < 100 && !claude.over; n += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!claude.over) throw new Error("it did not end within 10 seconds");
+  } finally {
+    claude.leave();
+  }
 }
 
 // The suggestion stands in the empty prompt as its placeholder, so that it goes with the first
@@ -1705,8 +1905,9 @@ $("prompt").addEventListener("submit", async (event) => {
   closeSlash();
   const workspace = selected;
   if (!workspace) return;
+  const { name } = workspace;
   let text = $("prompt-text").value.trim();
-  // A command of the page runs at once; all but /clear also while Claude Code works.
+  // A command of the page runs at once; every other one goes to Claude Code.
   if (text.startsWith("/")) {
     const left = command(text);
     if (left === null) return;
@@ -1717,194 +1918,128 @@ $("prompt").addEventListener("submit", async (event) => {
     }
     text = left;
   }
-  if (pending.has(workspace.name) || uploading(workspace.name) || isBlocked(workspace.name)) return;
-  const files = (attached[workspace.name] ?? []).filter((f) => f.state === "done");
+  if (opening.has(name) || uploading(name) || isBlocked(name)) return;
+  const files = (attached[name] ?? []).filter((f) => f.state === "done");
   if (!text && !files.length) return;
-  const chat = chatOf(workspace.name);
+  const chat = chatOf(name);
   const typedText = text;
-  const seen = new Set(historyOf(workspace.name)?.messages);
-  const message = { role: "user", text, files: files.map((f) => f.name) };
+  const message = { role: "user", text, files: files.map((f) => f.name), uuid: newId() };
   chat.messages.push(message);
-  saveChat(workspace.name, chat);
+  saveChat(name, chat);
   // One that failed stays, with its error, until the user leaves it out.
-  attached[workspace.name] = (attached[workspace.name] ?? []).filter((f) => f.state === "failed");
+  attached[name] = (attached[name] ?? []).filter((f) => f.state === "failed");
   $("prompt-text").value = "";
   fitPrompt();
   dropSuggestion();
-  delete doing[workspace.name];
-  const turn = turnOf(chat);
-  pending.set(workspace.name, turn);
   renderChat();
   // Claude Code reads the files where the upload put them, in the Workspace's folder.
   if (files.length) {
     text = `${text || "See the attached files."}\n\nAttached files:\n${files.map((f) => `- ${f.path}`).join("\n")}`;
   }
-  // Two processes must not write one conversation.
-  const before = turns.get(chat);
-  const now = (async () => {
-    if (before || (chat.process && chat.conversation)) showDoing(workspace, "Waiting for the last run to end");
-    await before;
-    // Without a conversation to go on with, the prompt starts one of its own.
-    const refused = chat.process && chat.conversation ? await untilEnded(workspace, chat) : null;
-    showDoing(workspace, "");
-    // Another process may have taken the conversation up since: then the prompt goes back (§8).
-    if (chat.conversation && !turn.copy && !refused && (await askState(workspace, chat)).state !== "ended") {
-      chat.messages = chat.messages.filter((m) => m !== message);
-      if (pending.get(workspace.name) === turn) pending.delete(workspace.name);
-      if (chats[workspace.name] !== chat) return;
-      saveChat(workspace.name, chat);
-      attached[workspace.name] = [...files, ...(attached[workspace.name] ?? [])];
-      // In front of what the user typed since.
-      const before = (since) => [typedText, since].filter(Boolean).join("\n\n");
-      if (still(workspace)) $("prompt-text").value = before($("prompt-text").value);
-      else drafts[workspace.name] = before(drafts[workspace.name]);
-      return;
+  try {
+    const before = held[name];
+    // An option it could not take needs another process.
+    if (before?.renew.size && !before.busy && before.remote.state === "off") {
+      opening.add(name);
+      try {
+        await endHeld(name, before);
+        forget(chat);
+      } finally {
+        opening.delete(name);
+      }
     }
-    await ask(workspace, chat, text, turn, refused);
-  })();
-  turns.set(chat, now);
-  await now;
-  if (turns.get(chat) === now) turns.delete(chat);
-  await readAnswer(workspace, chat, seen);
-  if (still(workspace) && chats[workspace.name] === chat && !runsItself(workspace.name)) {
-    renderAttachments();
-    fitPrompt();
-    showChatState();
-    if (isBlocked(workspace.name)) lookAtConversation();
+    const claude = await openClaude(workspace, chat);
+    claude.prompt(text, message.uuid);
+  } catch (e) {
+    if (chats[name] !== chat) return;
+    if (e.isBlocked) {
+      // The prompt goes back, in front of what the user typed since.
+      chat.messages = chat.messages.filter((m) => m !== message);
+      attached[name] = [...files, ...(attached[name] ?? [])];
+      const joined = (since) => [typedText, since].filter(Boolean).join("\n\n");
+      if (still(workspace)) $("prompt-text").value = joined($("prompt-text").value);
+      else drafts[name] = joined(drafts[name]);
+      if (still(workspace)) fitPrompt();
+    } else {
+      message.isLost = true;
+      chat.messages.push({ role: "error", text: e.message ?? String(e), stderr: e.stderr });
+    }
+    saveChat(name, chat);
+    if (still(workspace)) renderChat();
+    if (e.isBlocked) lookAtConversation();
   }
 });
 
-// Another conversation keeps the options of the one before, but for the default mode.
+// The id of a prompt, by which Claude Code's output and its transcript name it. `randomUUID` is
+// missing where the page came over plain HTTP from another host.
+function newId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
+}
+
+// Begins another chat, whose Claude Code ends with it (§5), and answers whether it did. Another
+// conversation keeps the options of the one before, but for the default mode.
 function newChat() {
-  if (!selected) return;
-  const before = chatOf(selected.name);
+  if (!selected) return false;
+  const { name } = selected;
+  if (opening.has(name)) {
+    alert("Claude Code is starting; try again once it runs.");
+    return false;
+  }
+  const workspace = selected;
+  const claude = held[name];
+  const before = chatOf(name);
+  // One this page does not hold right now, such as after a reload. One that another page took over
+  // stays with that page.
+  const isElsewhere = !claude && Boolean(before.process && stateShown(name)?.isAttached);
+  if (isElsewhere && !confirm("Another page seems to hold the Claude Code of this chat, and it runs on there. Go on?")) return false;
+  const unheld = claude || isElsewhere ? null : before.process;
+  const ends = [
+    unheld ? `The Claude Code of this chat may still run${unheld.remote?.url ? ", with Remote Control on" : ""}.` : "",
+    claude?.busy ? "Claude Code is working." : "",
+    claude && ["on", "connecting", "failed"].includes(claude.remote.state) ? "Remote Control runs in this chat." : "",
+  ].filter(Boolean).join(" ");
+  if (ends && !confirm(`${ends} Another conversation ends it. Go on?`)) return false;
+  const ending = claude ? endHeld(name, claude) : unheld ? endUnheld(workspace, unheld) : null;
+  ending?.catch((e) => alert(`Claude Code of ${name} may run on as Session ${(claude ?? unheld).session}: ${e.message ?? e}\nThe list of Sessions ends it.`));
   const options = { ...optionsOf(before) };
   options.mode ||= presetMode;
-  chats[selected.name] = { conversation: null, messages: [], options, model: before.model };
-  delete histories[selected.name];
-  delete conversationStates[selected.name];
-  saveChat(selected.name, chats[selected.name]);
+  chats[name] = { form: 2, conversation: null, messages: [], options, model: before.model };
+  delete histories[name];
+  delete conversationStates[name];
+  saveChat(name, chats[name]);
   dropSuggestion();
   renderChat();
   $("prompt-text").focus();
+  return true;
 }
 
-// Claude Code with Remote Control, which claude.ai and the Claude app drive. It runs in the
-// background as a Session of the Workspace: the page starts it, detaches, and shows no terminal.
-// The list of Sessions says whether it is on, so a reload or another page shows the same.
-
-// The Workspaces whose Remote Control is being switched.
-const switching = new Set();
-
-function remoteOf(sessions) {
-  return sessions.find((s) => s.kind === "terminal" && !s.exit && s.command.includes("--remote-control"));
-}
+// Remote Control, which claude.ai and the Claude app drive. It runs in the chat's own Claude Code, so
+// both sides write into one conversation (§7).
 
 function showRemote() {
-  const running = remoteOf(listed);
-  $("remote").ariaPressed = String(Boolean(running));
-  // Until the list of Sessions came, nothing says what a click would do.
-  $("remote").disabled = !selected || listedOf !== selected.name || switching.has(selected.name);
-  $("remote").title = running ? `Remote Control runs in Session ${running.id}; a click ends it` : "Start Remote Control in the background";
+  const { state, why } = held[selected?.name]?.remote ?? { state: "off" };
+  $("remote").ariaPressed = String(state === "on");
+  $("remote").disabled = !selected || opening.has(selected.name) || state === "connecting";
+  $("remote").title = state === "on" && !why ? "Remote Control is on; a click ends it"
+    : why ? `Remote Control: ${why}` : "Share this chat with claude.ai and the Claude app";
 }
 
-// Starts it with the chat's options, going on with the chat's conversation where there is one, or
-// with a copy of it where `copy` says so. It answers once Claude Code ran for 3 seconds, and throws
-// where it ended before that.
-function startRemote(workspace, chat, copy) {
-  const query = new URLSearchParams({ rows: 40, cols: 120, claude: true, remoteControl: true });
-  if (chat.conversation) query.set("resume", chat.conversation);
-  if (chat.conversation && !copy) query.set("fork", false);
-  const { model, effort, mode } = optionsOf(chat);
-  if (model) query.set("model", model);
-  if (effort) query.set("effort", effort);
-  if (mode) query.set("permissionMode", mode);
-  return new Promise((resolve, reject) => {
-    const socket = new WebSocket(`${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal?${query}`);
-    socket.binaryType = "arraybuffer";
-    let timer = setTimeout(() => {
-      reject(new Error("The Workspace did not answer within 30 seconds."));
-      socket.close();
-    }, 30000);
-    socket.addEventListener("message", (event) => {
-      if (typeof event.data !== "string") return;
-      const message = JSON.parse(event.data);
-      if (message.session !== undefined) {
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          resolve();
-          socket.close();
-        }, 3000);
-      } else if (message.exit) {
-        reject(new Error(message.exit.code === 127
-          ? "Claude Code is not installed in the Workspace."
-          : `Claude Code ended with ${message.exit.signal ? `signal ${message.exit.signal}` : `status ${message.exit.code}`}.`));
-      } else if (message.taken_over) {
-        // Another client opened the Session, so it runs.
-        resolve();
-      } else if (message.error) {
-        reject(new Error(message.error));
-      }
-    });
-    // After an answer above, this changes nothing.
-    socket.addEventListener("close", () => {
-      clearTimeout(timer);
-      reject(new Error("The connection to the Workspace closed."));
-    });
-  });
-}
-
-// Starts Remote Control on the chat's own conversation, which the chat follows meanwhile (§9). Where
-// another process writes it, or may, it goes on in a copy, where the user agrees.
-async function startOnConversation(workspace) {
-  const chat = chatOf(workspace.name);
-  if (pending.has(workspace.name)) throw new Error("Claude Code is working; start it once the chat has its answer.");
-  if (!chat.conversation) return startRemote(workspace, chat, false);
-  await turns.get(chat);
-  const refused = chat.process ? await untilEnded(workspace, chat) : null;
-  if (refused) throw new Error(refused);
-  const { state } = await askState(workspace, chat);
-  // Asked of this conversation alone, so another one opened meanwhile, or /clear, ends it here.
-  if (chats[workspace.name] !== chat) throw new Error("The chat shows another conversation by now; start it again.");
-  const copy = state !== "ended";
-  if (copy && !confirm(state === "running"
-    ? "Claude Code runs the chat's conversation already. Start Remote Control on a copy of it?"
-    : "Nobody knows whether Claude Code runs the chat's conversation. Start Remote Control on a copy of it?")) return;
-  await startRemote(workspace, chat, copy);
-  if (!copy && chats[workspace.name] === chat && !chat.opened) showFromTranscript(workspace, chat);
-}
-
-// Does what the button says: it ends the Session shown, or starts one where none is shown. Where the
-// Sessions changed since, it only shows what is so now.
 async function toggleRemote() {
   const workspace = selected;
   if (!workspace || locked || $("remote").disabled) return;
-  const shown = remoteOf(listed);
-  switching.add(workspace.name);
-  showRemote();
-  showChatState();
+  const { name } = workspace;
+  if (held[name]?.remote.state === "on") return held[name].setRemote(false);
   try {
-    // Asked anew, since the list shown may be some seconds old.
-    const running = remoteOf(await fetchSessions(workspace));
-    if (!shown && !running) {
-      await startOnConversation(workspace);
-    } else if (shown && running?.id === shown.id && running.started === shown.started) {
-      // One opened in a terminal, here or elsewhere, is ended only after asking.
-      if (!running.attached || confirm(`A terminal shows Session ${running.id}, which runs Remote Control. End it?`)) {
-        await endWith(workspace, running, "TERM");
-      }
-    }
+    if (isBlocked(name)) throw new Error("another Claude Code runs this conversation, or may; go on in a copy, or end it first.");
+    await (await openClaude(workspace, chatOf(name))).setRemote(true, name);
   } catch (e) {
-    alert(`Remote Control of ${workspace.name}: ${e.message ?? e}`);
-  }
-  // The prompt waits until it is known what runs now.
-  if (chatOf(workspace.name).conversation) await askState(workspace, chatOf(workspace.name));
-  switching.delete(workspace.name);
-  if (still(workspace)) {
-    showRemote();
-    await loadSessions();
-    showChatState();
-    await lookAtConversation();
+    alert(`Remote Control of ${name}: ${e.message ?? e}`);
+    lookAtConversation();
   }
 }
 
@@ -1931,7 +2066,7 @@ function renderAttachments() {
     return element("li", { className: f.state, title: f.path ?? f.error ?? f.name }, label, remove);
   }));
   $("attachments").hidden = list.length === 0;
-  $("prompt").querySelector('button[type="submit"]').disabled = pending.has(name) || uploading(name) || isBlocked(name);
+  showSend();
 }
 
 async function attach(files) {
@@ -1999,7 +2134,7 @@ const pageCommands = [
   { name: "mode", what: `what Claude Code may do unasked: ${choices.mode.join(", ")}` },
   { name: "plan", what: "plan first, change nothing, with a task to send it; alone again to leave it" },
   { name: "resume", what: "go on with another conversation of this folder" },
-  { name: "remote-control", what: "start Remote Control in the background, or end it" },
+  { name: "remote-control", what: "share this chat with claude.ai, or end that" },
 ];
 
 // Runs `text` where it names a command of the page. It answers what is left to send to Claude Code:
@@ -2018,9 +2153,7 @@ function command(text) {
   if (value && ["clear", "resume", "remote-control"].includes(word)) return refuse("it takes no text, and nothing was sent.");
   switch (word) {
     case "clear":
-      if (pending.has(selected.name)) return refuse("Claude Code is working; clear the chat once it answered.");
-      newChat();
-      return "";
+      return newChat() ? "" : null;
     case "model":
     case "effort":
     case "mode":
@@ -2036,7 +2169,7 @@ function command(text) {
       $("conversations-menu").togglePopover(true);
       return "";
     case "remote-control":
-      if ($("remote").disabled) return refuse("the Sessions are not listed yet, or it is being switched; try again.");
+      if ($("remote").disabled) return refuse("Claude Code is starting, or it is being switched; try again.");
       toggleRemote();
       return "";
     default:
@@ -2237,7 +2370,6 @@ async function loadSessions() {
   listed = answered;
   listedOf = workspace.name;
   renderRuns();
-  showRemote();
   $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
   const now = Math.floor(Date.now() / 1000);
   // The list is built again only when it changed, so that a focus or a click stays.
@@ -2541,6 +2673,8 @@ $("remove-workspace").addEventListener("click", async () => {
   const looked = shown();
   if (!await removeContainer(workspace)) return;
   // Its chat goes with it: a new Workspace of the same name starts without it.
+  held[workspace.name]?.leave();
+  delete held[workspace.name];
   delete chats[workspace.name];
   delete histories[workspace.name];
   delete conversationStates[workspace.name];

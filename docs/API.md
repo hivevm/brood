@@ -107,7 +107,8 @@ its user, and answers once it ended. Claude Code gets no input.
 { "prompt": "Summarise the README", "args": ["--model", "sonnet"], "detach": false }
 ```
 
-`args` is optional and goes to Claude Code after `-p <prompt>`. A body that is no such JSON gets
+`args` is optional and goes to Claude Code after `-p <prompt>`. Either `prompt` or `open` is needed,
+see below, and both together get `400`. A body that is no such JSON gets
 `400` with an error. `detach` is optional too, see below. The answer:
 
 ```json
@@ -124,9 +125,21 @@ With `"detach": true`, the server answers `{ "session": 7 }` as soon as the Sess
 then reads it as it comes with `GET /api/v1/workspaces/{name}/process?session=7`, up to its exit. No
 limit cuts the end of the output. A client that attaches late or reads slower than Claude Code
 prints gets its last 1 MiB, and may find its first line cut
-([API-claude-prompt-read-as-stream](adr/API-claude-prompt-read-as-stream.md)). The web UI's chat
-runs each prompt this way, with `--output-format stream-json` and `--verbose`, and with
-`--prompt-suggestions` where its setting asks for suggestions.
+([API-claude-prompt-read-as-stream](adr/API-claude-prompt-read-as-stream.md)).
+
+With `"open": true` and no `prompt`, the server starts `claude -p` with `args`, leaves its input
+open, and answers `{ "session": 7 }` as soon as the Session runs. The client writes to it and reads
+it over the same `.../process`, until it ends the Session
+([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)):
+
+```json
+{ "open": true, "args": ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] }
+```
+
+Claude Code then takes one JSON object per line and answers with such lines, which Brood does not
+read. The web UI's chat holds one open this way. It adds `--replay-user-messages`,
+`--permission-prompt-tool stdio`, and, where its setting asks for suggestions,
+`--prompt-suggestions`.
 
 Claude Code runs from the login shell's `PATH`, or from `~/.local/bin/claude`, where its installer
 puts it. An exit code of `127` says neither holds it: the Workspace lacks Claude Code.

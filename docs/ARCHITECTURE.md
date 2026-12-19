@@ -328,7 +328,9 @@ The files and processes services ride the same tunnel (G-7):
    command is bound to its call, and a dropped call sends its group `SIGHUP`; Brood's own steps
    after a start run so. `brood exec` starts a Session, joins it to `brood`'s own standard
    streams, and ends with its status. Ctrl-C sends `SIGINT`; `SIGTERM`, `SIGHUP`, `SIGQUIT`, and a
-   lost tunnel detach. The UI's Claude Code with a prompt is a Session too.
+   lost tunnel detach. The UI's chat holds one Claude Code open as such a Session and writes each
+   prompt to its input
+   ([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)).
 5. A `start` with `login_shell` runs the command through the login shell, as the terminal does.
    `brood claude -p` runs Claude Code so, and closes its input at once where `brood`'s own is a
    terminal, since Claude Code reads a piped input up to its end.
