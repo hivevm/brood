@@ -1555,7 +1555,9 @@ async fn an_upload_lands_under_the_uploads_folder_by_a_name_of_its_own() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_body_past_the_limit_is_refused_in_json() {
     let served = Served::start(Fake::with(TWO)).await;
-    let large = "x".repeat(3 * 1024 * 1024);
+    // One byte past axum's limit of 2 MiB. The server reads it all before it refuses; of a larger one
+    // it closes the connection while the rest is still sent.
+    let large = "x".repeat(2 * 1024 * 1024 + 1);
     for (method, path) in [
         ("POST", "/api/v1/workspaces/alpha/claude"),
         ("POST", "/api/v1/workspaces/alpha/run"),
