@@ -1337,6 +1337,7 @@ async fn start_over(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
+    //! Verifies: API-claude-prompt-read-as-stream G-8
     let served = Served::start(Fake::with(TWO)).await;
     let (status, body) = served
         .post(
@@ -1416,8 +1417,18 @@ async fn a_detached_prompt_is_read_while_claude_code_runs() {
 async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
     //! Verifies: API-claude-prompt-read-as-stream
     // 6 MiB before anybody reads, more than the waiting endpoint and the Session keep.
-    let script = "head -c 6291456 /dev/zero | tr '\\0' x\necho\necho the-result\n";
-    let (served, id) = detached(Fake::with(TWO), "claude-long", script).await;
+    let printed = scratch().join("long-printed");
+    let _ = std::fs::remove_file(&printed);
+    let script = format!(
+        "head -c 6291456 /dev/zero | tr '\\0' x\necho\necho the-result\ntouch {}\n",
+        printed.display()
+    );
+    let (served, id) = detached(Fake::with(TWO), "claude-long", &script).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !printed.exists() {
+        assert!(Instant::now() < deadline, "the script did not end");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
     let mut socket = served
         .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
         .await

@@ -816,12 +816,14 @@ function still(workspace) {
 // chat, its last 100 messages, so that a reload or a switch shows it again.
 
 const chats = {};
-// The Workspaces whose prompt Claude Code works on now.
-const pending = new Set();
+// The prompt that Claude Code works on now or that waits for it, by Workspace name. Each is a turn
+// of its own, which a process of an earlier one, still running, leaves alone.
+const pending = new Map();
 // What Claude Code does for the prompt pending, in a line, by Workspace name.
 const doing = {};
-// The end of the last process of each chat, which may run on after its answer, as for a suggestion.
-const processes = new WeakMap();
+// The end of the last turn of each chat, whose process may run on after its answer, as for a
+// suggestion.
+const turns = new WeakMap();
 // The next prompt Claude Code suggests, by Workspace name.
 const suggested = {};
 // The Workspaces whose Claude Code knows no `--prompt-suggestions`.
@@ -1100,6 +1102,11 @@ function doingOf(line) {
   return text ? text.trim().replace(/\s+/g, " ").slice(0, 200) : null;
 }
 
+// What a chat's prompt runs with, as chosen when it was sent.
+function turnOf(chat) {
+  return { args: argsOf(chat), model: optionsOf(chat).model };
+}
+
 function showDoing(workspace, text) {
   doing[workspace.name] = text;
   const shown = still(workspace) && $("messages").querySelector(".working .doing");
@@ -1147,10 +1154,10 @@ function replyWithout(run, chat) {
 }
 
 // Runs Claude Code with a prompt as a Session and reads it as it comes
-// (API-claude-prompt-read-as-stream). `onLine` gets each line it prints as JSON, with the run. The
+// (API-claude-prompt-read-as-stream). `onSession` gets the Session's id, and `onLine` each line it prints as JSON, with the run. The
 // run comes back once it ended: its `exit` or its `error`, its `stderr`, and in `other` what was no
 // JSON. A line may be cut where the page read too slowly, so one that does not parse is no error.
-async function runClaude(workspace, prompt, args, onLine) {
+async function runClaude(workspace, prompt, args, onLine, onSession) {
   const at = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
   const run = { session: null, exit: null, error: null, stderr: "", other: "" };
   try {
@@ -1162,6 +1169,7 @@ async function runClaude(workspace, prompt, args, onLine) {
     const answer = await response.json();
     if (!response.ok) return { ...run, error: answer.error ?? `refused with ${response.status}` };
     run.session = answer.session;
+    onSession(run.session);
   } catch (e) {
     return { ...run, error: String(e) };
   }
@@ -1202,23 +1210,37 @@ async function runClaude(workspace, prompt, args, onLine) {
   return run;
 }
 
+// Waits until the process that the chat started last ended, where the page did not see its end: it
+// was reloaded, or another client took the Session over.
+async function untilEnded(workspace, chat) {
+  for (;;) {
+    const sessions = await fetchSessions(workspace).catch(() => []);
+    // The ids begin again with the Brood Server, so the command says whether it is a prompt.
+    if (!sessions.some((s) => s.id === chat.process && !s.exit && s.command.includes("stream-json"))) break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  delete chat.process;
+}
+
 // Sends a prompt of the chat and puts each answer into it, the first as soon as it is there.
-async function ask(workspace, chat, prompt) {
-  const { model } = optionsOf(chat);
+async function ask(workspace, chat, prompt, turn) {
   const { name } = workspace;
   const show = () => {
     saveChat(name, chat);
     if (still(workspace)) renderChat();
   };
+  const isPending = () => pending.get(name) === turn;
   let last = null;
   const onLine = (line, run) => {
     const now = doingOf(line);
-    if (now) showDoing(workspace, now);
+    if (now && isPending()) showDoing(workspace, now);
     if (line.type === "result") {
-      last = replyOf(line, run, chat, model);
-      chat.messages.push(last);
+      last = replyOf(line, run, chat, turn.model);
+      // A further answer, as after a task in the background, stands before a prompt sent since.
+      const waits = pending.has(name) && !isPending() && chats[name] === chat;
+      chat.messages.splice(chat.messages.length - (waits ? 1 : 0), 0, last);
       // The process may run on for its suggestion, while the user reads and types.
-      pending.delete(name);
+      if (isPending()) pending.delete(name);
       show();
     } else if (line.type === "prompt_suggestion" && typeof line.suggestion === "string") {
       // Too late where the user typed, sent the next prompt, or cleared the chat.
@@ -1228,26 +1250,34 @@ async function ask(workspace, chat, prompt) {
       showSuggestion();
     }
   };
-  const argsWith = (suggestions) => [
-    "--output-format", "stream-json", "--verbose",
-    ...(suggestions ? ["--prompt-suggestions"] : []),
-    ...(chat.conversation ? ["--resume", chat.conversation] : []),
-    ...argsOf(chat),
-  ];
+  const start = async (suggestions) => {
+    const run = await runClaude(workspace, prompt, [
+      "--output-format", "stream-json", "--verbose",
+      ...(suggestions ? ["--prompt-suggestions"] : []),
+      ...(chat.conversation ? ["--resume", chat.conversation] : []),
+      ...turn.args,
+    ], onLine, (session) => {
+      chat.process = session;
+      saveChat(name, chat);
+    });
+    if (run.exit) delete chat.process;
+    return run;
+  };
   const suggestions = settings.promptSuggestions && !withoutSuggestions.has(name);
-  let run = await runClaude(workspace, prompt, argsWith(suggestions), onLine);
+  let run = await start(suggestions);
   // An older Claude Code refuses the flag before it reads the prompt.
   if (suggestions && !last && /unknown option.*--prompt-suggestions/.test(run.stderr)) {
     withoutSuggestions.add(name);
-    run = await runClaude(workspace, prompt, argsWith(false), onLine);
+    run = await start(false);
   }
   if (last) {
-    // What came on stderr after the answer.
-    if (last.stderr === run.stderr.trim()) return;
-    last.stderr = run.stderr.trim();
+    // Drawn again only for what came on stderr after the answer, since that scrolls to the end.
+    const stderr = run.stderr.trim();
+    if (last.stderr === stderr) return saveChat(name, chat);
+    last.stderr = stderr;
   } else {
     chat.messages.push(replyWithout(run, chat));
-    pending.delete(name);
+    if (isPending()) pending.delete(name);
   }
   show();
 }
@@ -1301,20 +1331,25 @@ $("prompt").addEventListener("submit", async (event) => {
   fitPrompt();
   dropSuggestion();
   delete doing[workspace.name];
-  pending.add(workspace.name);
+  const turn = turnOf(chat);
+  pending.set(workspace.name, turn);
   renderChat();
   // Claude Code reads the files where the upload put them, in the Workspace's folder.
   if (files.length) {
     text = `${text || "See the attached files."}\n\nAttached files:\n${files.map((f) => `- ${f.path}`).join("\n")}`;
   }
   // Two processes must not write one conversation.
-  const before = processes.get(chat);
+  const before = turns.get(chat);
   const now = (async () => {
+    if (before || chat.process) showDoing(workspace, "Waiting for the last run to end");
     await before;
-    await ask(workspace, chat, text);
+    if (chat.process) await untilEnded(workspace, chat);
+    showDoing(workspace, "");
+    await ask(workspace, chat, text, turn);
   })();
-  processes.set(chat, now);
+  turns.set(chat, now);
   await now;
+  if (turns.get(chat) === now) turns.delete(chat);
 });
 
 // Another conversation keeps the options of the one before.
@@ -2053,6 +2088,8 @@ $("remove-workspace").addEventListener("click", async () => {
   // Its chat goes with it: a new Workspace of the same name starts without it.
   delete chats[workspace.name];
   delete drafts[workspace.name];
+  delete suggested[workspace.name];
+  withoutSuggestions.delete(workspace.name);
   localStorage.removeItem(chatKey(workspace.name));
   if (!looked || selected) return;
   showMiddle("placeholder");

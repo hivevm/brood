@@ -1879,11 +1879,12 @@ async fn claude_detached<B: Backend>(
 ) -> Result<u64, brood_client::ClientError> {
     let process = connection.run_session(argv, &[], folder, true).await?;
     let id = process.id().ok_or(brood_client::ClientError::Closed)?;
-    process.control().close_stdin().await?;
-    process.detach().await;
+    // Claimed at once, before the look for Sessions finds it, whose watcher would take its exit.
     let telemetry = shared.telemetry.as_ref().filter(|t| t.logs_wanted());
-    if let Some(telemetry) = telemetry.filter(|t| t.claim(&workspace.container, id)) {
-        let telemetry = Arc::clone(telemetry);
+    let claimed = telemetry.filter(|t| t.claim(&workspace.container, id));
+    let closed = process.control().close_stdin().await;
+    process.detach().await;
+    if let Some(telemetry) = claimed.cloned() {
         tokio::spawn(async move {
             // The connection holds the tunnel to the Brood Server until the Session ended.
             match connection.watch_process(id).await {
@@ -1893,6 +1894,7 @@ async fn claude_detached<B: Backend>(
             }
         });
     }
+    closed?;
     Ok(id)
 }
 
