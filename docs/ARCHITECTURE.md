@@ -101,7 +101,7 @@ The seven crates and the edges allowed between them are
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
   Its module `claude` gives a Workspace its logins or withholds them, its module `profiles` keeps
   the login profiles, and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)).
+  ([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
   Its module `settings` reads and writes the user's settings, which give a start its defaults
   ([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)).
   Its module `git` clones a Git URL by a helper container
@@ -340,8 +340,9 @@ The files and processes services ride the same tunnel (G-7):
    place, and that of the Definition's own mounts of them. Another mount at the place of a login
    ends it here. Without the host's logins, a mount of the Definition's own that still reaches a
    login, or a `${localEnv:...}` of a login's variable, ends
-   it. For every source, a mount that reaches the engine's socket ends it, in the module `socket`
-   ([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)).
+   it. For every source, the module `socket` takes a mount of the engine's socket out of the
+   Definition, and a mount of a folder that holds the socket ends it
+   ([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
    The ports of `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only
    with `--allow-host-ports`
    ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).

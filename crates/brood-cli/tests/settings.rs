@@ -1,7 +1,7 @@
 //! `brood settings` lists, sets, and takes back the user's settings, and the other commands hold to
 //! them.
 //!
-//! Verifies: API-settings-kept-in-one-file SEC-logins-chosen-by-profile
+//! Verifies: API-settings-kept-in-one-file SEC-engine-socket-left-out
 
 use std::path::PathBuf;
 use std::process::Command;
