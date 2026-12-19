@@ -49,6 +49,10 @@ name: Checks
 # Docker Engine API on /run/kiri/docker.sock for the group 'kiri'. 'kiri host-access' gives the
 # runner's user access and starts the engine, as the package asks. The socket is opened to that
 # user with 'chmod a+rw' as well, since a group joined now counts only for later logins.
+# RUST_TEST_THREADS is 1 there, so that the tests of the checklist do not use Kiri side by side; the
+# unit tests of that job run one by one with them. On Kiri 0.3.0 the image that fetches a Feature at
+# times lacked /bin/sh right after its pull, both times while other tests built and started
+# containers. That they cause it is a guess.
 #
 # Every job is bounded by a timeout — a hung step would otherwise occupy a runner until the
 # platform's own six-hour limit — and every checkout runs with 'persist-credentials: false': the
@@ -267,6 +271,7 @@ jobs:
         env:
           BROOD_INTEGRATION: --require-engine --checklist
           CHECK_ALL_JOBS: 1
+          RUST_TEST_THREADS: 1
           INTO: ${{ github.base_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
