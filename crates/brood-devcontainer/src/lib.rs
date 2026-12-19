@@ -119,7 +119,7 @@ pub struct Definition {
     /// then the keys of `hostRequirements` Brood does not check, then the relabel options of its
     /// mounts (API-relabel-options-read-not-applied §3), then each `--security-opt` of `runArgs`
     /// (API-security-opt-read-not-applied §3). `brood-core` adds the mounts of the engine's socket
-    /// it leaves out (SEC-engine-socket-left-out §6).
+    /// it leaves out (SEC-logins-for-trusted-urls §6).
     pub not_acted_on: Vec<String>,
 }
 

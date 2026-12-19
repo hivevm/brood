@@ -1602,7 +1602,7 @@ struct StartRequest {
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
     /// The logins a new Workspace gets: `host`, `none`, or a profile's name
-    /// (SEC-engine-socket-left-out §2).
+    /// (SEC-logins-for-trusted-urls §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]

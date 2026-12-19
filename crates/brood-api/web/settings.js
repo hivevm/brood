@@ -1,7 +1,7 @@
 // The settings dialog. What concerns this browser alone stays in its storage, and no request
 // carries it: each of its controls names its setting in `data-setting`. The host's settings, which
 // the CLI reads too, go through the API: their controls name them in `data-host-setting`
-// (API-settings-kept-in-one-file).
+// (API-settings-name-trusted-urls).
 
 const KEY = "brood.settings";
 const DEFAULTS = { theme: "system", terminalSize: 14, terminalBlink: true, promptSuggestions: true };

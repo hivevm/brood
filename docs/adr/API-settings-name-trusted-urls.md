@@ -1,6 +1,6 @@
 # API-settings-name-trusted-urls: Brood keeps the user's settings in one JSON file on the host, and one of them names the Git URLs that get a login
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-19
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the file `brood/settings.json` in the host user's configuration, the settings dialog of the web UI

@@ -300,7 +300,7 @@ async fn reaches_clones<B: Backend>(
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
 /// folder, its name keeps the rules, its Definition holds only what Brood interprets, and it
-/// leaves room for the host's logins (SEC-engine-socket-left-out §3). `env` answers
+/// leaves room for the host's logins (SEC-logins-for-trusted-urls §3). `env` answers
 /// `${localEnv:...}` and names the host's folders.
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
     let request = Request::default();
@@ -309,7 +309,7 @@ pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan,
 }
 
 /// `plan` for `request`, with the logins of `chosen`; `from_url` tells a clone of a Git URL from a
-/// folder the user named (SEC-engine-socket-left-out §1, §2).
+/// folder the user named (SEC-logins-for-trusted-urls §1, §2).
 fn plan_folder(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
@@ -352,7 +352,7 @@ fn plan_folder(
 }
 
 /// The host's environment as a Definition reads it by `${localEnv:...}`, noting each variable of
-/// a login it reads where the host's logins are not given (SEC-engine-socket-left-out §4).
+/// a login it reads where the host's logins are not given (SEC-logins-for-trusted-urls §4).
 struct LoginVariables<'a> {
     env: &'a dyn Fn(&str) -> Option<String>,
     share: bool,
@@ -433,7 +433,7 @@ fn logins(
     }
 }
 
-/// What the profile `name` holds no login of, as a sentence (SEC-engine-socket-left-out §10).
+/// What the profile `name` holds no login of, as a sentence (SEC-logins-for-trusted-urls §10).
 fn missing_logins(name: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let profile = crate::profiles::read(env, name).ok()?;
     let (what, how) = match (profile.claude, profile.gh) {
@@ -482,7 +482,7 @@ pub enum Phase {
     /// The engine offers less than `hostRequirements` asks, as a sentence; the Workspace starts all
     /// the same (API-run-args-and-host-requirements §9).
     HostRequirements(String),
-    /// A new container gets no login (SEC-engine-socket-left-out §4); why a trusted source gave
+    /// A new container gets no login (SEC-logins-for-trusted-urls §4); why a trusted source gave
     /// none, as a sentence, where one matches.
     LoginsWithheld(Option<String>),
     /// A trusted source gives a new container its logins, as a sentence
@@ -570,7 +570,7 @@ impl Phase {
 pub struct Request {
     /// Run a Git URL's `initializeCommand` on the host (SEC-lifecycle-and-host-commands §4).
     pub allow_host_command: bool,
-    /// The logins the call names (SEC-engine-socket-left-out §2).
+    /// The logins the call names (SEC-logins-for-trusted-urls §2).
     pub logins: Option<Logins>,
     /// The logins a local folder gets where the call names none (§8 there).
     pub default_logins: Logins,
@@ -586,14 +586,14 @@ pub struct Request {
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
     /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
-    /// stays there (API-settings-kept-in-one-file §2).
+    /// stays there (API-settings-name-trusted-urls §2).
     pub into_is_default: bool,
 }
 
 impl Request {
     /// The logins a new Workspace gets: those the call names, else the default for a local folder,
     /// and none for a Git URL that no trusted source matches, whatever the default is
-    /// (SEC-engine-socket-left-out §2).
+    /// (SEC-logins-for-trusted-urls §2).
     pub fn logins_of(&self, from_url: bool) -> Logins {
         match &self.logins {
             Some(named) => named.clone(),
@@ -610,7 +610,7 @@ pub type Progress<'a> = &'a (dyn Fn(Phase) + Send + Sync);
 /// start do: plans it for `request`, cloning a URL into the volume or into `into`, and brings it
 /// up, reporting each phase to `progress`. It calls `connect` for the engine only after the
 /// checks that need none, so that a refused local folder reaches no engine
-/// (API-subset-grown-by-accepted-adrs §9, SEC-engine-socket-left-out §3, §6).
+/// (API-subset-grown-by-accepted-adrs §9, SEC-logins-for-trusted-urls §3, §6).
 pub async fn start<'b, B: Backend + 'b>(
     connect: impl FnOnce() -> Result<&'b B, CoreError>,
     source: &str,
@@ -695,7 +695,7 @@ fn refuse_links_to_definition(folder: &Path) -> Result<(), CoreError> {
 /// finds the clone made before, and checks it as `plan` checks a folder (G-4,
 /// ARC-git-urls-cloned-by-helper). A clone on the host starts as a local folder. `host_user`
 /// (`uid:gid`) owns a clone on the host. The host's logins are withheld
-/// (SEC-engine-socket-left-out §2).
+/// (SEC-logins-for-trusted-urls §2).
 pub async fn plan_url<B: Backend>(
     backend: &B,
     url: &str,
@@ -716,7 +716,7 @@ pub async fn plan_url<B: Backend>(
 }
 
 /// `plan_url` for `request`, with the logins it names
-/// (SEC-engine-socket-left-out §2), and reporting each phase to `progress`.
+/// (SEC-logins-for-trusted-urls §2), and reporting each phase to `progress`.
 pub async fn plan_url_with<B: Backend>(
     backend: &B,
     url: &str,
@@ -1184,7 +1184,7 @@ pub async fn up_with<B: Backend>(
 }
 
 /// Makes the login folders the engine needs. A profile removed since the plan is refused, not made
-/// again: only the user makes one (SEC-engine-socket-left-out §7).
+/// again: only the user makes one (SEC-logins-for-trusted-urls §7).
 fn make_login_folders(plan: &Plan) -> Result<(), CoreError> {
     if let Logins::Profile(name) = &plan.choice
         && let Some(gone) = plan
@@ -1636,8 +1636,8 @@ pub async fn resolve<B: Backend>(
 mod tests {
     //! Verifies: ARC-workspace-paths-and-clone-targets API-subset-grown-by-accepted-adrs G-11
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-open-to-new-operations
-    //! Verifies: SEC-engine-socket-left-out ARC-git-urls-cloned-by-helper G-4
-    //! Verifies: SEC-engine-socket-left-out
+    //! Verifies: SEC-logins-for-trusted-urls ARC-git-urls-cloned-by-helper G-4
+    //! Verifies: SEC-logins-for-trusted-urls
     //! Verifies: API-subset-grown-by-accepted-adrs ARC-features-fetched-and-committed
     //! Verifies: SEC-lifecycle-and-host-commands G-22
     use super::*;
@@ -3043,7 +3043,7 @@ mod tests {
         backend
     }
 
-    // Verifies: SEC-engine-socket-left-out
+    // Verifies: SEC-logins-for-trusted-urls
     #[tokio::test]
     async fn a_git_urls_workspace_gets_the_logins_only_on_request() {
         let phases = std::sync::Mutex::new(Vec::new());
@@ -3123,7 +3123,7 @@ mod tests {
         phases.into_inner().unwrap()
     }
 
-    // Verifies: SEC-engine-socket-left-out
+    // Verifies: SEC-logins-for-trusted-urls
     #[tokio::test]
     async fn a_git_url_named_a_profile_gets_it_in_place_of_its_own_mount_of_the_login() {
         let (home, env) = env_with_profile("profile");
@@ -3181,7 +3181,7 @@ mod tests {
         assert!(error.contains("copy of Claude Code"), "{error}");
     }
 
-    // Verifies: SEC-engine-socket-left-out
+    // Verifies: SEC-logins-for-trusted-urls
     #[tokio::test]
     async fn the_default_logins_hold_for_a_local_folder_and_never_for_a_git_url() {
         let (home, env) = env_with_profile("default-logins");
@@ -3210,7 +3210,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-engine-socket-left-out
+    // Verifies: SEC-logins-for-trusted-urls
     #[tokio::test]
     async fn a_container_keeps_the_logins_it_was_created_with_and_the_start_says_so() {
         let (home, env) = env_with_profile("kept-logins");
@@ -3580,7 +3580,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-engine-socket-left-out
+    // Verifies: SEC-logins-for-trusted-urls
     #[tokio::test]
     async fn a_git_urls_bind_that_reaches_a_login_is_refused_unless_shared() {
         let home = no_env("HOME").unwrap();
@@ -3669,7 +3669,7 @@ mod tests {
         .map(|e| e.to_string())
     }
 
-    // Verifies: SEC-engine-socket-left-out
+    // Verifies: SEC-logins-for-trusted-urls
     #[tokio::test]
     async fn a_git_urls_mount_reaches_no_login_by_any_form_without_the_request() {
         let home = std::path::PathBuf::from(no_env("HOME").unwrap());
@@ -3726,7 +3726,7 @@ mod tests {
         assert!(error.contains(".claude"), "{error}");
     }
 
-    // Verifies: SEC-engine-socket-left-out
+    // Verifies: SEC-logins-for-trusted-urls
     #[tokio::test]
     async fn a_git_urls_definition_reads_no_login_variable_of_the_host_without_the_request() {
         let env = |name: &str| match name {
@@ -3769,7 +3769,7 @@ mod tests {
         clone.parent().unwrap().to_path_buf()
     }
 
-    // Verifies: SEC-engine-socket-left-out Q-1
+    // Verifies: SEC-logins-for-trusted-urls Q-1
     #[tokio::test]
     async fn a_folder_that_holds_the_engines_socket_is_refused_for_every_source() {
         let run = std::env::temp_dir().join(format!("brood-ws-engine-run-{}", std::process::id()));
@@ -3800,7 +3800,7 @@ mod tests {
         assert!(error.contains("container engine's socket"), "{error}");
     }
 
-    // Verifies: SEC-engine-socket-left-out API-security-opt-read-not-applied Q-1 G-11
+    // Verifies: SEC-logins-for-trusted-urls API-security-opt-read-not-applied Q-1 G-11
     #[tokio::test]
     async fn a_definition_for_the_hosts_engine_starts_without_its_socket_from_every_source() {
         let run = std::env::temp_dir().join(format!("brood-ws-engine-own-{}", std::process::id()));
@@ -3910,7 +3910,7 @@ mod tests {
         assert_eq!(created.security_opt, ["label=disable"]);
     }
 
-    // Verifies: SEC-engine-socket-left-out
+    // Verifies: SEC-logins-for-trusted-urls
     #[tokio::test]
     async fn a_clone_into_a_host_folder_has_the_logins_withheld_until_started_as_a_folder() {
         let root = cloned_into("into-logins", IMAGE);
@@ -4423,7 +4423,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-settings-kept-in-one-file
+    // Verifies: API-settings-name-trusted-urls
     #[tokio::test]
     async fn a_default_folder_to_clone_into_leaves_a_url_in_the_volume_where_it_runs_there() {
         let into = folder("default-into", "hello", IMAGE);
@@ -4466,7 +4466,7 @@ mod tests {
     }
 
     // Verifies: API-subset-grown-by-accepted-adrs
-    // Verifies: SEC-engine-socket-left-out
+    // Verifies: SEC-logins-for-trusted-urls
     #[tokio::test]
     async fn start_refuses_a_local_folder_before_it_connects_to_the_engine() {
         let outside = folder(

@@ -101,9 +101,9 @@ The seven crates and the edges allowed between them are
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
   Its module `claude` gives a Workspace its logins or withholds them, its module `profiles` keeps
   the login profiles, and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
+  ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
   Its module `settings` reads and writes the user's settings, which give a start its defaults
-  ([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). Its module `trust`
+  ([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). Its module `trust`
   matches a Git URL against the trusted sources among them, and its module `clones` records each
   clone Brood makes, so that no other passes for one
   ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
@@ -351,7 +351,7 @@ The files and processes services ride the same tunnel (G-7):
    login, or a `${localEnv:...}` of a login's variable, ends
    it. For every source, the module `socket` takes a mount of the engine's socket out of the
    Definition, and a mount of a folder that holds the socket ends it
-   ([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
+   ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
    The ports of `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only
    with `--allow-host-ports`
    ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).

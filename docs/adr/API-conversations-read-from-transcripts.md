@@ -1,6 +1,6 @@
 # API-conversations-read-from-transcripts: The API lists a Workspace's conversations with Claude Code and passes their transcripts on, and one process at a time writes each
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-19
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, `crates/brood-client/`, the Claude chat and the button *Remote* of the web UI, the terminal endpoint of the API where it starts Claude Code

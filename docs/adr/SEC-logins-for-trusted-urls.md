@@ -1,6 +1,6 @@
 # SEC-logins-for-trusted-urls: A Workspace gets the logins the user chose, for a Git URL at its start or by a list of trusted sources
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-19
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code
