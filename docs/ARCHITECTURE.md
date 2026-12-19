@@ -448,7 +448,7 @@ except that no file of it is read through a symbolic link, and a build reads not
    `claude=true` the terminal runs Claude Code there, as `brood claude` does; with `session=<id>`
    it attaches to a terminal Session, as `brood attach` does, and with `watch=true` too it
    watches one. Its first message names the Session. Selecting a Workspace opens
-   the shell the page opened there before, or a new one; the page keeps the ids of its own Sessions.
+   the shell the page opened there before, or a new one; the page keeps the id of that shell.
    The column of Sessions lists them through `ListSessions`, and opens a terminal there or a
    process Session on a WebSocket of its own, shown in the tab Run. Closing the page detaches.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
