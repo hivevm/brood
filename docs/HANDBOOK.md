@@ -153,8 +153,9 @@ $ brood up https://github.com/team/hello.git
 
 Brood clones the repository with a short-lived helper container, so the host needs no git. The
 clone lies in the volume `dc-projects`, at `dc-projects/<repo>`, and the Workspace sees its own
-clone alone. `--into ~/src` clones into `~/src/<repo>` on the host instead. A clone made before is
-reused as it is, without a fetch. Private repositories, branches, and removing a clone are not
+clone alone. `--into ~/src` clones into `~/src/<repo>` on the host instead. Where something else
+lies there already, Brood refuses to clone and leaves it as it is. A clone made before is reused as
+it is, without a fetch. Private repositories, branches, and removing a clone are not
 supported yet. A Git URL is code nobody on your host may have read, so Brood gives it less: see
 [chapter 5](#5-git-urls-and-the-hosts-logins).
 

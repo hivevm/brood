@@ -130,18 +130,27 @@ pub async fn clone<B: Backend>(
             ))),
         };
     }
+    if let Some(folder) = &folder {
+        refuse_taken(folder, url)?;
+    }
     // `--` ends git's options, so that a URL cannot pass as one.
     let command = ["git", "clone", "--", url, &name]
         .map(String::from)
         .to_vec();
     let (code, output) = helper(backend, mount, Some(user), command).await?;
     if code != 0 {
-        // git removes the folder of a clone that failed; a host folder is checked once more.
-        if let Some(folder) = &folder {
-            let _ = std::fs::remove_dir_all(folder);
-        }
+        // git removes what it made of a clone that failed. Brood removes nothing here: what lies in
+        // a host folder may be the user's. A git that was killed leaves a part, which would pass as
+        // the clone at the next start.
+        let left = folder.filter(|f| refuse_taken(f, url).is_err());
+        let left = left.map_or(String::new(), |folder| {
+            format!(
+                "; {} may hold a part of the clone: remove it before the next start",
+                folder.display()
+            )
+        });
         return Err(CoreError::Workspace(format!(
-            "git could not clone {url}: {}",
+            "git could not clone {url}: {}{left}",
             output.trim()
         )));
     }
@@ -149,6 +158,24 @@ pub async fn clone<B: Backend>(
         name,
         fresh: true,
         folder,
+    })
+}
+
+/// Refuses to clone `url` into `folder` where something other than an empty folder lies there.
+fn refuse_taken(folder: &Path, url: &str) -> Result<(), CoreError> {
+    let free = match std::fs::symlink_metadata(folder) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(found) if found.is_dir() => {
+            std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+        }
+        Ok(_) => false,
+    };
+    free.then_some(()).ok_or_else(|| {
+        CoreError::Workspace(format!(
+            "{} exists and is no clone of {url} that brood can reuse; move it away, or name \
+             another folder with --into",
+            folder.display()
+        ))
     })
 }
 
@@ -465,6 +492,43 @@ mod tests {
             "{error}"
         );
         refuse_host_links(&clone, &clone.join("real/devcontainer.json")).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_clone_into_a_host_folder_removes_nothing_that_lies_there() {
+        let root = std::env::temp_dir().join(format!("brood-into-taken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let url = "https://git.example/team/hello";
+        let folder = root.join("hello");
+        let work = folder.join("work.txt");
+        std::fs::create_dir_all(&folder).unwrap();
+        let into = Target::Host(root.clone());
+
+        // A plain folder, and a worktree or a submodule, whose `.git` is a file.
+        for other in ["notes.txt", ".git"] {
+            std::fs::write(&work, "mine").unwrap();
+            std::fs::write(folder.join(other), "gitdir: ../elsewhere").unwrap();
+            let backend = crate::fake::FakeBackend::default();
+            backend.exits.lock().unwrap().push_back(128);
+            let error = clone(&backend, url, &into, "1000:1000").await.unwrap_err();
+            assert!(error.to_string().contains("move it away"), "{error}");
+            assert!(backend.created.lock().unwrap().is_empty());
+            assert_eq!(std::fs::read_to_string(&work).unwrap(), "mine");
+            std::fs::remove_file(folder.join(other)).unwrap();
+        }
+
+        // An empty folder is cloned into, and one that fails says git's reason.
+        std::fs::remove_file(&work).unwrap();
+        let backend = crate::fake::FakeBackend::default();
+        backend.exits.lock().unwrap().push_back(128);
+        let error = clone(&backend, url, &into, "1000:1000").await.unwrap_err();
+        assert!(error.to_string().contains("git could not clone"), "{error}");
+        assert!(
+            !error.to_string().contains("a part of the clone"),
+            "{error}"
+        );
+        assert!(folder.exists());
         let _ = std::fs::remove_dir_all(root);
     }
 
