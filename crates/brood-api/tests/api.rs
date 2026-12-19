@@ -1363,6 +1363,76 @@ async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
     assert_eq!(status, 409);
 }
 
+/// Starts a detached prompt of `claude`, a script in place of Claude Code, and returns the server
+/// and the Session's id.
+async fn detached(fake: Fake, name: &str, claude: &str) -> (Served, u64) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = scratch().join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{claude}")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let served = Served::start_with(fake, &path.display().to_string()).await;
+    let asked = served.post(
+        "/api/v1/workspaces/alpha/claude",
+        r#"{ "prompt": "say hi", "args": ["--verbose"], "detach": true }"#,
+    );
+    // The bound only fails a run that waits for Claude Code to end.
+    let (status, body) = tokio::time::timeout(Duration::from_secs(20), asked)
+        .await
+        .expect("an answer while Claude Code runs");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = answer["session"].as_u64().expect("a Session id");
+    assert_eq!(answer, serde_json::json!({ "session": id }));
+    (served, id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_prompt_is_read_while_claude_code_runs() {
+    //! Verifies: API-claude-prompt-read-as-stream G-8
+    // It ends only once the test saw its first line, and finds its input at the end at once.
+    let seen = scratch().join("detached-seen");
+    let _ = std::fs::remove_file(&seen);
+    let script = format!(
+        "read -r line\necho \"first [$*] got[$line]\"\n\
+         until [ -e {} ]; do sleep 0.05; done\necho last\nexit 3\n",
+        seen.display()
+    );
+    let (served, id) = detached(Fake::with(TWO), "claude-detached", &script).await;
+    let mut socket = served
+        .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
+        .await
+        .unwrap();
+    let first = next_text(&mut socket).await;
+    assert_eq!(
+        first["stdout"], "first [-p say hi --verbose] got[]\n",
+        "{first}"
+    );
+    std::fs::write(&seen, "").unwrap();
+    assert_eq!(next_text(&mut socket).await["stdout"], "last\n");
+    assert_eq!(next_text(&mut socket).await["exit"]["code"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
+    //! Verifies: API-claude-prompt-read-as-stream
+    // 6 MiB before anybody reads, more than the waiting endpoint and the Session keep.
+    let script = "head -c 6291456 /dev/zero | tr '\\0' x\necho\necho the-result\n";
+    let (served, id) = detached(Fake::with(TWO), "claude-long", script).await;
+    let mut socket = served
+        .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
+        .await
+        .unwrap();
+    let mut tail = String::new();
+    loop {
+        let message = next_text(&mut socket).await;
+        if message.get("exit").is_some() {
+            break;
+        }
+        tail.push_str(message["stdout"].as_str().unwrap_or_default());
+    }
+    assert!(tail.ends_with("x\nthe-result\n"), "{} bytes", tail.len());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_opens_interactively_in_the_terminal() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -2200,7 +2270,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp G-30
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-claude-prompt-read-as-stream G-30
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let fake = Fake::with(TWO);
@@ -2233,6 +2303,16 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         )
         .await;
     assert_eq!(status, 200);
+    // A detached one ends long before the next look for Sessions, so only its own watcher sends it.
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/claude",
+            r#"{"prompt":"sent-detached","detach":true}"#,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let detached = format!("Session {} ended with 7", answer["session"]);
     let wanted = [
         ("/v1/traces", "GET /api/v1/workspaces"),
         ("/v1/traces", "http.route"),
@@ -2240,6 +2320,8 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         ("/v1/metrics", "process.memory.usage"),
         ("/v1/logs", "hello from the container"),
         ("/v1/logs", "sent-to-the-collector"),
+        ("/v1/logs", "sent-detached"),
+        ("/v1/logs", detached.as_str()),
         ("/v1/logs", "watched-by-serve"),
     ];
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -2261,6 +2343,15 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         );
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+    // The watcher that sent the detached one left its output and its exit to the client.
+    let path = format!(
+        "/api/v1/workspaces/alpha/process?session={}",
+        answer["session"]
+    );
+    let mut socket = served.socket(&path).await.unwrap();
+    let printed = next_text(&mut socket).await;
+    assert!(printed.to_string().contains("sent-detached"), "{printed}");
+    assert_eq!(next_text(&mut socket).await["exit"]["code"], 7);
     // The token of the API never reaches the collector.
     assert!(
         !["/v1/traces", "/v1/metrics", "/v1/logs"]

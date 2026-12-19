@@ -103,11 +103,11 @@ Runs Claude Code headless with a prompt, in the Workspace's folder, through the 
 its user, and answers once it ended. Claude Code gets no input.
 
 ```json
-{ "prompt": "Summarise the README", "args": ["--model", "sonnet"] }
+{ "prompt": "Summarise the README", "args": ["--model", "sonnet"], "detach": false }
 ```
 
 `args` is optional and goes to Claude Code after `-p <prompt>`. A body that is no such JSON gets
-`400` with an error. The answer:
+`400` with an error. `detach` is optional too, see below. The answer:
 
 ```json
 { "session": 7, "stdout": "…", "stderr": "", "truncated": false, "exit": { "code": 0, "signal": 0 } }
@@ -118,6 +118,14 @@ when the page closes, it runs on, and the Workspace's Sessions list it.
 
 Each of `stdout` and `stderr` keeps the first 4 MiB of what Claude Code printed; `truncated`
 says that more was dropped. The request stays open until Claude Code ends, with no time limit.
+
+With `"detach": true`, the server answers `{ "session": 7 }` as soon as the Session runs. The client
+then reads it as it comes with `GET /api/v1/workspaces/{name}/process?session=7`, up to its exit. No
+limit cuts the end of the output. A client that attaches late or reads slower than Claude Code
+prints gets its last 1 MiB, and may find its first line cut
+([API-claude-prompt-read-as-stream](adr/API-claude-prompt-read-as-stream.md)). The web UI's chat
+runs each prompt this way, with `--output-format stream-json` and `--verbose`, and with
+`--prompt-suggestions` where its setting asks for suggestions.
 
 Claude Code runs from the login shell's `PATH`, or from `~/.local/bin/claude`, where its installer
 puts it. An exit code of `127` says neither holds it: the Workspace lacks Claude Code.

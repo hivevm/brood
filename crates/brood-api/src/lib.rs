@@ -1765,11 +1765,15 @@ struct ClaudeRequest {
     prompt: String,
     #[serde(default)]
     args: Vec<String>,
+    /// Answer with the Session at once, which the client reads over `.../process`.
+    #[serde(default)]
+    detach: bool,
 }
 
 /// `POST /api/v1/workspaces/{name}/claude`: runs Claude Code headless with a prompt in the
 /// Workspace's folder, through the login shell, and answers with what it printed and how it
-/// ended, once it ended.
+/// ended, once it ended. With `detach`, it answers with the Session's id once that runs
+/// (API-claude-prompt-read-as-stream §1).
 async fn claude<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -1803,6 +1807,12 @@ async fn claude<B: Backend>(
     let mut args = vec!["-p".to_string(), request.prompt];
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);
+    if request.detach {
+        return match claude_detached(&shared, connection, &argv, &folder, workspace).await {
+            Ok(session) => axum::Json(serde_json::json!({ "session": session })).into_response(),
+            Err(e) => client_error(e),
+        };
+    }
     // A Session, which runs on when the request goes, as when the page closes
     // (API-sessions-resume-where-stopped §10).
     let ran = async {
@@ -1856,6 +1866,34 @@ async fn claude<B: Backend>(
         .into_response(),
         Err(e) => client_error(e),
     }
+}
+
+/// Starts `argv` as a Session without input that runs on without a client, and returns its id.
+/// Where logs are sent, a watcher reads it from its start (API-claude-prompt-read-as-stream §4).
+async fn claude_detached<B: Backend>(
+    shared: &Shared<B>,
+    mut connection: Connection,
+    argv: &[String],
+    folder: &str,
+    workspace: workspace::Workspace,
+) -> Result<u64, brood_client::ClientError> {
+    let process = connection.run_session(argv, &[], folder, true).await?;
+    let id = process.id().ok_or(brood_client::ClientError::Closed)?;
+    process.control().close_stdin().await?;
+    process.detach().await;
+    let telemetry = shared.telemetry.as_ref().filter(|t| t.logs_wanted());
+    if let Some(telemetry) = telemetry.filter(|t| t.claim(&workspace.container, id)) {
+        let telemetry = Arc::clone(telemetry);
+        tokio::spawn(async move {
+            // The connection holds the tunnel to the Brood Server until the Session ended.
+            match connection.watch_process(id).await {
+                // The client that asked may attach only after the exit, and takes it.
+                Ok(process) => send_process(telemetry, workspace, id, process.leave_exit()).await,
+                Err(_) => telemetry.release(&workspace.container, id),
+            }
+        });
+    }
+    Ok(id)
 }
 
 /// The command that runs Claude Code with `args`: `claude` from the login shell's `PATH` or where
