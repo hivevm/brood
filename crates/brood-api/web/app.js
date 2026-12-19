@@ -555,6 +555,7 @@ function select(workspace) {
     if (selected) drafts[selected.name] = $("prompt-text").value;
     $("prompt-text").value = drafts[workspace.name] ?? "";
     closeTabs();
+    closePreview();
     $("process-out").replaceChildren();
     $("process-status").textContent = "";
     $("run-title").textContent = "";
@@ -2004,6 +2005,149 @@ async function show(path) {
   const bytes = new Uint8Array(await response.arrayBuffer());
   $("content").textContent = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
+
+// The preview beside the chat: the file an answer names, opened by a click on its name.
+
+// The file shown: its `path`, the `name` it is shown by, its `bytes` and their `text`, the `line`
+// or `anchor` asked for, and whether its `source` is shown. One that could not be read has an
+// `error` in place of all but the first two.
+let preview = null;
+let previewAsked = 0;
+
+// What the address of a link names: the path, resolved against the folder `base`, and the line or
+// the heading after it, as in `docs/API.md:12`, `docs/API.md#L12`, and `docs/API.md#errors`. The
+// API takes no `..`.
+function fileOf(address, base) {
+  const [, name, line, fragment = ""] = /^([^#]*?)(?::(\d+)(?:[:-]\d+)*)?(?:#(.*))?$/.exec(address);
+  const decoded = (text) => {
+    try {
+      return decodeURIComponent(text);
+    } catch {
+      return text;
+    }
+  };
+  const parts = [];
+  for (const part of (name.startsWith("/") ? name : `${base}/${decoded(name)}`).split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  const at = line ?? /^L(\d+)/.exec(fragment)?.[1];
+  return { path: `/${parts.join("/")}`, line: at ? Number(at) : null, anchor: at ? "" : decoded(fragment) };
+}
+
+// Opens what `address` names, relative to the folder `base`, or to the Workspace's own.
+async function openPreview(address, base = null) {
+  const workspace = selected;
+  const asked = ++previewAsked;
+  const gone = () => asked !== previewAsked || !still(workspace);
+  let file = { path: address, name: address };
+  try {
+    const folder = (await folderEntries(workspace, null)).path;
+    file = fileOf(address, base ?? folder);
+    file.name = file.path.startsWith(`${folder}/`) ? file.path.slice(folder.length + 1) : file.path;
+    const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/file?path=${encodeURIComponent(file.path)}`);
+    if (!response.ok) {
+      const answer = await response.json().catch(() => ({}));
+      throw new Error(answer.error ?? `refused with ${response.status}`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (gone()) return;
+    // A line is shown in the source, which alone has lines.
+    preview = { ...file, bytes, text: bytes.includes(0) ? null : new TextDecoder().decode(bytes), source: file.line != null };
+  } catch (error) {
+    if (gone()) return;
+    preview = { path: file.path, name: file.name, error: error.message };
+  }
+  renderPreview();
+}
+
+function closePreview() {
+  previewAsked += 1;
+  preview = null;
+  $("preview").hidden = true;
+  $("preview-body").replaceChildren();
+}
+
+function renderPreview() {
+  const { path, name, text, line, anchor, error } = preview;
+  const cut = name.lastIndexOf("/") + 1;
+  const rendered = /\.(md|markdown)$/i.test(path) && text != null;
+  const body = $("preview-body");
+  $("preview").hidden = false;
+  $("preview-name").replaceChildren(element("span", { className: "muted", textContent: name.slice(0, cut) }), name.slice(cut));
+  $("preview-name").title = path;
+  $("preview-views").hidden = !rendered;
+  $("preview-views").querySelector(`[value="${preview.source ? "source" : "rendered"}"]`).checked = true;
+  $("preview-download").hidden = Boolean(error);
+  $("preview-copy").hidden = text == null;
+  body.scrollTo(0, 0);
+  if (text == null) {
+    body.replaceChildren(element("p", { className: "muted", textContent: error ?? "This file is binary; download it to open it." }));
+  } else if (rendered && !preview.source) {
+    const page = element("div", { className: "markdown" });
+    page.append(markdown(text));
+    body.replaceChildren(page);
+    if (anchor) showHeading(anchor);
+  } else {
+    const count = Math.max(1, text.split("\n").length - (text.endsWith("\n") ? 1 : 0));
+    const numbers = Array.from({ length: count }, (_, i) => i + 1).join("\n");
+    const source = element("div", { className: "source" },
+      element("pre", { className: "numbers", ariaHidden: "true", textContent: numbers }),
+      element("pre", { textContent: text }));
+    body.replaceChildren(source);
+    if (line == null) return;
+    const mark = element("div", { className: "mark" });
+    mark.style.setProperty("--line-at", `${Math.min(Math.max(line, 1), count) - 1}lh`);
+    source.prepend(mark);
+    mark.scrollIntoView({ block: "center" });
+  }
+}
+
+// Scrolls to the heading an address names, as GitHub makes the names: lower case, without
+// punctuation, with a `-` for each space.
+function showHeading(anchor) {
+  const named = (h) => h.textContent.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
+  [...$("preview-body").querySelectorAll("h1, h2, h3, h4, h5, h6")]
+    .find((h) => named(h) === anchor.toLowerCase())?.scrollIntoView();
+}
+
+$("messages").addEventListener("click", (event) => {
+  const link = event.target.closest(".file-link");
+  if (link) openPreview(link.dataset.file);
+});
+$("preview-body").addEventListener("click", (event) => {
+  const address = event.target.closest(".file-link")?.dataset.file;
+  if (!address) return;
+  if (address.startsWith("#")) showHeading(address.slice(1));
+  else openPreview(address, preview.path.slice(0, preview.path.lastIndexOf("/")) || "/");
+});
+$("preview-views").addEventListener("change", (event) => {
+  preview.source = event.target.value === "source";
+  renderPreview();
+});
+$("preview-close").addEventListener("click", () => {
+  closePreview();
+  $("prompt-text").focus();
+});
+$("preview-copy").addEventListener("click", async () => {
+  const button = $("preview-copy");
+  try {
+    await navigator.clipboard.writeText(preview.text);
+    button.title = "Copied";
+  } catch {
+    button.title = "Copy failed";
+  }
+  button.classList.toggle("done", button.title === "Copied");
+  setTimeout(() => {
+    button.title = "Copy";
+    button.classList.remove("done");
+  }, 1500);
+});
+$("preview-download").addEventListener("click", () => {
+  const href = URL.createObjectURL(new Blob([preview.bytes]));
+  element("a", { href, download: preview.path.split("/").pop() }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+});
 
 // What the Workspaces and Brood itself use, asked every 5 seconds while the page is seen.
 

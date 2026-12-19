@@ -1,7 +1,9 @@
 // Markdown as Claude Code writes it, turned into DOM nodes: headings, paragraphs, emphasis, code
 // spans and fenced blocks, lists, block quotes, tables, rules, and links. It builds nodes and
 // sets their text, and never parses HTML, so that no answer can put markup or script on the page.
-// A link opens only where its address is http, https, or mailto.
+// A link opens only where its address is http, https, or mailto. One to a file is a button that
+// keeps its address in `data-file`, and so is a code span that reads as a path; the page that
+// shows the answer says what a click on it does.
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
 // Whether `line` closes a fence opened by `marker`: the same character, at least as many, alone.
@@ -193,7 +195,7 @@ function tableAt(lines, start) {
 }
 
 // Escaped characters first, then code spans, emphasis, struck text, links, and bare addresses; a line break inside a
-// paragraph stays one.
+// paragraph stays one, with a space for a page that hides it.
 const INLINE = new RegExp([
   /\\([\\`*_{}[\]()#+\-.!|~>])/.source,
   /(`+)([^`]|[^`][\s\S]*?[^`])\2(?!`)/.source, // \2: the escape is group 1
@@ -206,7 +208,11 @@ const INLINE = new RegExp([
   /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]])/.source,
 ].join("|"), "g");
 
-function inline(text) {
+// A code span that names a file: a path with a folder and an extension, and maybe a line.
+const PATH = /^\.{0,2}\/?(?:[\w@.+-]+\/)+[\w@.+-]*\.[a-z]\w*(?::\d+(?:[:-]\d+)*)?$/i;
+
+// `linked` says that the text stands in a link, where a path is no link of its own.
+function inline(text, linked = false) {
   const out = [];
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
@@ -215,15 +221,17 @@ function inline(text) {
     if (m[1] !== undefined) {
       out.push(m[1]);
     } else if (m[2] !== undefined) {
-      out.push(node("code", { textContent: m[3].replace(/^ (.+) $/, "$1") }));
+      const code = m[3].replace(/^ (.+) $/, "$1");
+      const span = node("code", { textContent: code });
+      out.push(!linked && PATH.test(code) ? fileLink(code, [span]) : span);
     } else if (m[4] !== undefined || m[5] !== undefined) {
-      out.push(node("strong", {}, ...inline(m[4] ?? m[5])));
+      out.push(node("strong", {}, ...inline(m[4] ?? m[5], linked)));
     } else if (m[6] !== undefined) {
-      out.push(node("del", {}, ...inline(m[6])));
+      out.push(node("del", {}, ...inline(m[6], linked)));
     } else if (m[7] !== undefined || m[8] !== undefined) {
-      out.push(node("em", {}, ...inline(m[7] ?? m[8])));
+      out.push(node("em", {}, ...inline(m[7] ?? m[8], linked)));
     } else if (m[9] !== undefined) {
-      out.push(link(m[10], inline(m[9])));
+      out.push(link(m[10], inline(m[9], true)));
     } else {
       out.push(link(m[11], [m[11]]));
     }
@@ -234,10 +242,20 @@ function inline(text) {
 
 function lineBreaks(text) {
   const parts = text.split("\n");
-  return parts.flatMap((part, k) => (k ? [node("br"), part] : [part]));
+  return parts.flatMap((part, k) => (k ? [node("br"), `\n${part}`] : [part]));
 }
 
 function link(href, children) {
-  if (!/^(https?:|mailto:)/i.test(href)) return node("span", {}, ...children);
-  return node("a", { href, target: "_blank", rel: "noopener noreferrer" }, ...children);
+  if (/^(https?:|mailto:)/i.test(href)) {
+    return node("a", { href, target: "_blank", rel: "noopener noreferrer" }, ...children);
+  }
+  // Another scheme opens nothing; `Cargo.toml:12` has none, but a line.
+  if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(href)) return node("span", {}, ...children);
+  return fileLink(href, children);
+}
+
+function fileLink(address, children) {
+  const button = node("button", { type: "button", className: "file-link", title: address }, ...children);
+  button.dataset.file = address;
+  return button;
 }

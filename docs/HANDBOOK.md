@@ -679,7 +679,10 @@ and *Claude Code, interactive* go back to the one the page opened before where i
 *New shell* starts another. The terminal has the colors of the page, light or dark. Its tab Claude
 is a chat with Claude Code: Enter sends a prompt, Shift+Enter adds a line, each answer shows its
 Markdown, and each next prompt goes on with the same conversation until `/clear` starts another. The
-browser keeps each Workspace's chat, its last 100 messages. The line under the prompt, as in Claude
+browser keeps each Workspace's chat, its last 100 messages. A file an answer names, by a link or by
+a path such as `src/main.rs:12`, opens beside the chat on a click: Markdown rendered or as its
+source, any other text with its line numbers, up to 1 MiB, to read, copy, or download. The line
+under the prompt, as in Claude
 Code, sets what each prompt runs with: the model, the effort, and the mode, which Shift+Tab in the
 prompt switches too. In their menus the arrows move, and a digit chooses; `/model` also takes the
 name of a model the menu lacks. Each answer names the model and the tools that were denied, since a
