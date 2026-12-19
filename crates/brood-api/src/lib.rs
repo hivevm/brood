@@ -79,6 +79,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../web/style.css"),
     ),
     (
+        "/icon.svg",
+        "image/svg+xml",
+        include_bytes!("../web/icon.svg"),
+    ),
+    (
         "/vendor/xterm.mjs",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/vendor/xterm.mjs"),
@@ -92,6 +97,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         "/vendor/addon-fit.mjs",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/vendor/addon-fit.mjs"),
+    ),
+    (
+        "/vendor/figtree.woff2",
+        "font/woff2",
+        include_bytes!("../web/vendor/figtree.woff2"),
     ),
 ];
 

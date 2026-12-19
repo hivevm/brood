@@ -762,7 +762,7 @@ ends the stream.
 
 ## The web UI
 
-`GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored scripts under
+`GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored files under
 `/vendor/`. It is plain HTML and JavaScript without a build step. It lists the Workspaces, starts
 new ones from a folder it lets the user choose or from a Git URL, and opens a terminal, Claude Code,
 the files, and the Sessions of the one selected. Of a stopped one it shows the details alone. It
