@@ -727,7 +727,8 @@ soon as it is there, and each next prompt goes on with the same conversation unt
 another. After an answer, Claude Code may suggest the next prompt, grey in the empty field: Tab or
 the right arrow takes it, Enter then sends it, and typing dismisses it. Each suggestion counts
 toward your usage limit; *Settings* turns them off. The browser keeps each Workspace's chat, its
-last 100 messages. A file an answer names, by a link or by a path such as `src/main.rs:12`, opens
+last 100 messages; [*Conversations*](#conversations) finds the older ones. A file an answer names,
+by a link or by a path such as `src/main.rs:12`, opens
 beside the chat on a click: Markdown rendered or as its source, any other text with its line
 numbers. Strokes beside the rendered one stand for its headings: the colored one shows where you
 read, and under the pointer they open to a list that goes to the heading you click. A name without a
@@ -741,15 +742,16 @@ leaving `/plan`, go back to *Accept edits*. A chat your browser kept from before
 until then. *Remote* starts in the chat's mode too. In their menus the arrows move, and a digit
 chooses; `/model` also takes the name of a model the menu lacks. Each answer names the model and the
 tools that were denied, since a prompt cannot ask; another mode allows more. A `/` lists commands:
-`/model`, `/effort`, `/mode`, `/plan`, `/clear`, and `/remote-control` act in the page, and any
-other, such as a skill in the Workspace's `.claude`, goes to Claude Code. A file pasted, dropped, or
-added with *+*, such as a screenshot, goes into `.brood/uploads/` of the Workspace's folder, which
-git ignores, and the prompt names it; the files stay there until you delete them. *Remote*, at the
-left under the prompt, starts Claude Code with Remote Control in the background, to drive it from
-claude.ai or the Claude app; another click ends it. It goes on from a copy of the chat's
-conversation, so neither side sees what the other says afterwards. A green *Remote* says that this
-Claude Code runs, not that claude.ai reached it. It runs as a Session, which the list of Sessions
-opens where Claude Code asks for something first, such as a login or whether to trust the folder.
+`/model`, `/effort`, `/mode`, `/plan`, `/clear`, `/resume`, and `/remote-control` act in the page,
+and any other, such as a skill in the Workspace's `.claude`, goes to Claude Code. A file pasted,
+dropped, or added with *+*, such as a screenshot, goes into `.brood/uploads/` of the Workspace's
+folder, which git ignores, and the prompt names it; the files stay there until you delete them.
+*Remote*, at the left under the prompt, starts Claude Code with Remote Control in the background, to
+drive it from claude.ai or the Claude app; another click ends it. It goes on with the chat's
+conversation, which the chat shows meanwhile and goes on with once Remote Control ended. A green
+*Remote* says that this Claude Code runs, not that claude.ai reached it. It runs as a Session, which
+the list of Sessions opens where Claude Code asks for something first, such as a login or whether to
+trust the folder.
 The column on the right, which the button at the top right shows and hides, holds its state, its
 source, its use and peaks, its storage on the disk, its forwarded ports, and its Sessions, each with
 buttons to open, watch, or end it. The UI ends a login shell with SIGHUP and any other Session with
@@ -757,6 +759,30 @@ SIGTERM, and offers SIGKILL for one that runs on. A port served over TCP is a li
 a new tab. A stopped Workspace shows this column, the menu, and a *Start*, until it runs again. The
 UI starts a Git URL without a login unless you choose one, and always without its host command; use
 `brood up --allow-host-command` for that.
+
+### Conversations
+
+*Conversations*, under the prompt, lists those Claude Code had in the Workspace's folder, whether in
+this chat, a shell, an editor of the same container, or by Remote Control. `/resume` opens the list
+too. The one you choose shows its history in the chat, the latest messages first and earlier ones on
+a click: what you and Claude Code said, and the names of the tools used. The page reads it from
+Claude Code's own record each time and stores none of it.
+
+- **One that runs** is followed every three seconds, and takes no prompt from the chat, since two
+  that write one conversation lose messages. The line above the prompt opens its terminal, where
+  Brood has one, or goes on in a copy.
+- **One that ended** takes your next prompt.
+- **Where nobody knows,** as with a Claude Code too old for `claude agents --json`, each chat goes
+  on in a copy alone, from its second prompt on. The line above the prompt asks you once.
+- **Another container is not seen.** With the host's logins or a profile's, a Claude Code on the
+  host or in another container can have the same conversation open, where its folder has the same
+  path. The chat says so before your first prompt in a conversation you opened.
+
+Claude Code removes a conversation after 30 days by default. A new version of it may write its
+record in a form the page cannot read; the page then says so, and `claude --resume` in the terminal
+shows the history.
+
+### The settings dialog
 
 *Settings*, in the same menu, opens a dialog. It sets the colours, light, dark, or as the system has
 them, the text size and the cursor of the terminals, and whether the chat suggests the next prompt.

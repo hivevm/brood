@@ -462,8 +462,13 @@ impl Served {
         let token = brood_api::new_token().unwrap();
         let mut settings = brood_api::Settings::new(dir.clone(), token.clone());
         let home = home.display().to_string();
-        settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
+        settings.env = {
+            let home = home.clone();
+            Arc::new(move |name| (name == "HOME").then(|| home.clone()))
+        };
         settings.claude = claude.to_string();
+        // The tests' Brood Server runs as this process does, whose own conversations no test reads.
+        settings.claude_folder = Some(format!("{home}/.claude"));
         settings.telemetry = telemetry;
         // A Brood Server that never answers is named within a second, not ten.
         settings.list_wait = Duration::from_secs(1);
@@ -1501,6 +1506,7 @@ async fn claude_opens_interactively_in_the_terminal() {
     assert_eq!(exit["exit"]["code"], 7);
 }
 
+// Verifies: API-conversations-read-from-transcripts
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -1521,6 +1527,23 @@ async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model(
             "stub[--remote-control --fork-session --resume 0b6c-41 --model sonnet --effort high \
              --permission-mode plan]"
         ),
+        "{seen:?}"
+    );
+    // Only a client that says nobody else writes the conversation goes on with it itself.
+    let mut socket = served
+        .socket(
+            "/api/v1/workspaces/alpha/terminal?claude=true&remoteControl=true&resume=0b6c-41\
+             &fork=false",
+        )
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"typed\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "got[typed]").await;
+    assert!(
+        seen.contains("stub[--remote-control --resume 0b6c-41]"),
         "{seen:?}"
     );
     // A value that would read as a flag is refused before the upgrade.
@@ -3807,5 +3830,221 @@ fn the_web_uis_scripts_declare_no_top_level_name_twice() {
             );
         }
         assert!(!seen.is_empty(), "{script}: no declaration found");
+    }
+}
+
+/// A home with transcripts of the folder `work`, and a stand-in for `claude` beside it: `agents`
+/// prints what `agents.json` holds, or fails without that file, and any other call names itself
+/// there under the id in `id` and waits for a line.
+fn conversations(case: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = scratch().join(format!("conversations-{case}"));
+    let _ = std::fs::remove_dir_all(&home);
+    let folder = scratch().join("work").display().to_string();
+    let name: String = folder
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let transcripts = home.join(".claude/projects").join(name);
+    std::fs::create_dir_all(&transcripts).unwrap();
+    let claude = home.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\n\
+         if [ \"$1\" = agents ]; then cat agents.json; exit; fi\n\
+         printf '[{\"sessionId\":\"%s\",\"pid\":%s}]' \"$(cat id)\" $$ >agents.json\n\
+         echo ready; read -r line\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (home, transcripts, claude.display().to_string())
+}
+
+async fn json_of(served: &Served, path: &str) -> (u16, serde_json::Value) {
+    let bearer = served.bearer();
+    let (status, _, body) = served.get(path, &[("Authorization", &bearer)]).await;
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+const CONVERSATIONS: &str = "/api/v1/workspaces/alpha/conversations";
+const FIRST: &str = "11111111-1111-4111-8111-111111111111";
+const SECOND: &str = "22222222-2222-4222-8222-222222222222";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_conversations_of_the_folder_are_listed_with_their_state() {
+    //! Verifies: API-conversations-read-from-transcripts
+    let (home, transcripts, claude) = conversations("list");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    std::fs::write(transcripts.join(format!("{FIRST}.jsonl")), "{}\n").unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::open(transcripts.join(format!("{FIRST}.jsonl")))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    std::fs::write(transcripts.join(format!("{SECOND}.jsonl")), "{}\n{}\n").unwrap();
+    // No conversation: another name, and the folder of one's subagents.
+    std::fs::write(transcripts.join("notes.jsonl"), "{}\n").unwrap();
+    std::fs::create_dir_all(transcripts.join(FIRST)).unwrap();
+    // One of another folder is not named.
+    let other = home.join(".claude/projects/-elsewhere");
+    std::fs::create_dir_all(&other).unwrap();
+    let elsewhere = "33333333-3333-4333-8333-333333333333";
+    std::fs::write(other.join(format!("{elsewhere}.jsonl")), "{}\n").unwrap();
+
+    // `claude agents` fails: nobody knows what runs.
+    let (status, answer) = json_of(&served, CONVERSATIONS).await;
+    assert_eq!(status, 200, "{answer}");
+    let listed = answer["conversations"].as_array().unwrap();
+    let ids: Vec<_> = listed.iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [SECOND, FIRST], "{answer}");
+    assert_eq!(listed[0]["size"], 6);
+    assert!(listed.iter().all(|c| c["state"] == "unknown"), "{answer}");
+    assert!(answer["unknown"].is_string(), "{answer}");
+
+    // Claude Code in a terminal of Brood runs the first: its Session is named.
+    std::fs::write(home.join("id"), FIRST).unwrap();
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal?claude=true")
+        .await
+        .unwrap();
+    let Message::Text(text) = next_message(&mut socket).await else {
+        panic!("expected the Session's id");
+    };
+    let session = serde_json::from_str::<serde_json::Value>(&text).unwrap()["session"].clone();
+    read_until(&mut socket, "ready").await;
+    let (_, answer) = json_of(&served, CONVERSATIONS).await;
+    let listed = answer["conversations"].as_array().unwrap();
+    assert_eq!(listed[1]["state"], "running", "{answer}");
+    assert_eq!(listed[1]["session"], session, "{answer}");
+    assert_eq!(listed[0]["state"], "ended", "{answer}");
+    assert_eq!(answer["unknown"], serde_json::Value::Null);
+    socket
+        .send(Message::Binary(b"end\n".to_vec().into()))
+        .await
+        .unwrap();
+
+    // Until Claude Code names itself, the command of its Session tells; a copy is another one.
+    for (more, state) in [("&fork=false", "running"), ("", "ended")] {
+        let path = format!(
+            "/api/v1/workspaces/alpha/terminal?claude=true&remoteControl=true&resume={FIRST}{more}"
+        );
+        let mut socket = served.socket(&path).await.unwrap();
+        read_until(&mut socket, "ready").await;
+        std::fs::write(home.join("agents.json"), "[]").unwrap();
+        let (_, answer) = json_of(&served, CONVERSATIONS).await;
+        let listed = answer["conversations"].as_array().unwrap();
+        assert_eq!(listed[1]["state"], state, "{answer}");
+        assert_eq!(
+            listed[1]["session"].is_u64(),
+            state == "running",
+            "{answer}"
+        );
+        socket
+            .send(Message::Binary(b"end\n".to_vec().into()))
+            .await
+            .unwrap();
+        while !matches!(next_message(&mut socket).await, Message::Text(t) if t.contains("exit")) {}
+    }
+
+    // One that no Session of Brood runs has none, and noise of a login shell in front is skipped.
+    let pid = std::process::id();
+    let agents = format!("[motd]\n[{{\"sessionId\":\"{SECOND}\",\"pid\":{pid}}}]\n");
+    std::fs::write(home.join("agents.json"), agents).unwrap();
+    let (_, answer) = json_of(&served, CONVERSATIONS).await;
+    let listed = answer["conversations"].as_array().unwrap();
+    assert_eq!(listed[0]["state"], "running", "{answer}");
+    assert_eq!(listed[0]["session"], serde_json::Value::Null, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is() {
+    //! Verifies: API-conversations-read-from-transcripts
+    let (home, transcripts, claude) = conversations("read");
+    let (url, received) = collector().await;
+    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let served = Served::start_at(
+        Fake::with(TWO),
+        &claude,
+        false,
+        Some(telemetry.clone()),
+        &home,
+    )
+    .await;
+    let mut whole = String::new();
+    for n in 0..9000 {
+        whole.push_str(&format!(
+            "{{\"type\":\"never-seen-{n}\",\"text\":\"{}\"}}\n",
+            "ü".repeat(200)
+        ));
+        // One line longer than a part, in the middle and at neither end.
+        if n == 4000 {
+            whole.push_str(&format!("\"{}\"\n", "long".repeat(700_000)));
+        }
+    }
+    let file = transcripts.join(format!("{FIRST}.jsonl"));
+    // The last line is still being written.
+    std::fs::write(&file, format!("{whole}{{\"half")).unwrap();
+    let at = format!("{CONVERSATIONS}/{FIRST}");
+
+    let mut forward = String::new();
+    let mut after = 0;
+    loop {
+        let (status, part) = json_of(&served, &format!("{at}?after={after}")).await;
+        assert_eq!(status, 200, "{part}");
+        assert_eq!(part["start"], after);
+        let lines = part["lines"].as_str().unwrap();
+        after = part["end"].as_u64().unwrap();
+        if lines.is_empty() {
+            break;
+        }
+        assert!(lines.ends_with('\n'));
+        assert!(lines.len() <= 1 << 20 || lines.lines().count() == 1);
+        forward.push_str(lines);
+    }
+    assert!(forward == whole, "{} of {}", forward.len(), whole.len());
+
+    let mut backward = String::new();
+    let mut query = String::new();
+    loop {
+        let (status, part) = json_of(&served, &format!("{at}{query}")).await;
+        assert_eq!(status, 200, "{part}");
+        backward.insert_str(0, part["lines"].as_str().unwrap());
+        let start = part["start"].as_u64().unwrap();
+        if start == 0 {
+            break;
+        }
+        query = format!("?before={start}");
+    }
+    assert!(backward == whole, "{} of {}", backward.len(), whole.len());
+
+    // A first line one byte longer than a part, whose first byte alone is cut off.
+    let first = format!("{}\n", "x".repeat(1 << 20));
+    std::fs::write(transcripts.join(format!("{SECOND}.jsonl")), &first).unwrap();
+    let (_, part) = json_of(&served, &format!("{CONVERSATIONS}/{SECOND}")).await;
+    assert_eq!(part["end"], first.len());
+    assert_eq!(part["lines"].as_str().unwrap().len(), first.len());
+    std::fs::remove_file(transcripts.join(format!("{SECOND}.jsonl"))).unwrap();
+
+    for (path, refused) in [
+        (format!("{CONVERSATIONS}/..%2Fx"), 400),
+        (format!("{CONVERSATIONS}/{FIRST}.jsonl"), 400),
+        (format!("{at}?before=1&after=1"), 400),
+        (format!("{CONVERSATIONS}/{SECOND}"), 404),
+    ] {
+        let (status, answer) = json_of(&served, &path).await;
+        assert_eq!(status, refused, "{path}: {answer}");
+    }
+    // The collector got the calls, and no line of the transcript.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !holds(&received, "/v1/traces", "/conversations/{id}") {
+        assert!(std::time::Instant::now() < deadline, "no span arrived");
+        let flushed = telemetry.clone();
+        tokio::task::spawn_blocking(move || flushed.flush())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    for path in ["/v1/traces", "/v1/logs", "/v1/metrics"] {
+        assert!(!holds(&received, path, "never-seen"), "{path}");
     }
 }

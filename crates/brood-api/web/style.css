@@ -506,7 +506,7 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 #chat-empty { margin: auto; color: var(--muted); }
 #chat-empty[hidden] { display: none; }
 
-#messages {
+#messages, #history {
   display: flex;
   flex-direction: column;
   gap: 1.1rem;
@@ -516,7 +516,25 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
   padding: 0.5rem 0 1rem;
 }
 
-#messages:empty { display: none; }
+#messages:empty, #history:empty { display: none; }
+.message.tools { font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+#history .earlier { align-self: center; }
+
+#chat-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.6rem;
+  width: 100%;
+  max-width: 48rem;
+  margin: 0 auto;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+#chat-state[hidden] { display: none; }
+#chat-state span { flex: 1 1 16rem; }
+#chat-state button { padding: 0.2rem 0.6rem; }
 
 .message.user { display: flex; justify-content: flex-end; }
 
@@ -651,10 +669,14 @@ button.attach:hover { background: var(--hover); color: var(--text); }
   border-color: transparent;
   border-radius: 0.45rem;
 }
-.prompt-foot button:hover, #chat-model.open, #chat-mode.open { background: var(--hover); }
+.prompt-foot button:hover, #chat-model.open, #chat-mode.open, #conversations.open { background: var(--hover); }
 #chat-model .effort { margin-left: 0.4rem; color: var(--muted); }
 #chat-mode[data-mode="dontAsk"], #chat-mode[data-mode="bypassPermissions"] { color: var(--danger); }
 #remote { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--muted); }
+#conversations { color: var(--muted); }
+#conversations-menu { max-width: min(30rem, 90vw); }
+#conversations-menu .label { overflow: hidden; text-overflow: ellipsis; }
+#conversations-menu p { margin: 0; padding: 0.4rem 0.6rem; color: var(--muted); font-size: 0.85rem; }
 #remote::before { content: ""; width: 0.5rem; height: 0.5rem; border: 1px solid currentColor; border-radius: 50%; }
 #remote[aria-pressed="true"] { color: var(--text); }
 #remote[aria-pressed="true"]::before { background: var(--running); border-color: var(--running); }

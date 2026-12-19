@@ -31,6 +31,10 @@ pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// unset a variable on every engine, so `brood-core` passes the names here.
 pub const UNSET_VARIABLE: &str = "BROOD_UNSET";
 
+/// The variable that holds the id of the Session a process runs in, so that a program found by its
+/// pid names its Session (API-conversations-read-from-transcripts §2).
+pub const SESSION_VARIABLE: &str = "BROOD_SESSION";
+
 /// The names in a value of `UNSET_VARIABLE`.
 pub fn names_to_unset(value: &str) -> impl Iterator<Item = &str> {
     value.split(',').filter(|name| !name.is_empty())

@@ -5,6 +5,7 @@
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as markdown } from "/markdown.js";
+import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import { hostSettings, onChange, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
@@ -609,6 +610,7 @@ function select(workspace) {
   showRemote();
   loadSessions();
   renderChat();
+  lookAtConversation();
   fitPrompt();
   // The shell this page opened here before, one that runs without a client, or a new one. One a
   // client writes to is opened from the column of Sessions, so that the page takes over no
@@ -635,6 +637,7 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
     if (tab.dataset.tab === "claude") {
       fitPrompt();
       $("chat").scrollTop = $("chat").scrollHeight;
+      lookAtConversation();
     }
   });
 }
@@ -1118,9 +1121,353 @@ function renderChat() {
       element("div", { className: "doing", ariaLive: "off", textContent: doing[name] ?? "" })));
   }
   $("messages").replaceChildren(...nodes);
-  $("chat-empty").hidden = nodes.length > 0;
-  $("prompt").querySelector('button[type="submit"]').disabled = pending.has(name) || uploading(name);
+  renderHistory();
+  showChatState();
+  $("chat-empty").hidden = nodes.length > 0 || $("history").childElementCount > 0;
   $("chat").scrollTop = $("chat").scrollHeight;
+}
+
+// A conversation of the Workspace's folder, read from its transcript
+// (API-conversations-read-from-transcripts). A chat that shows one has `opened` set and keeps its
+// id alone; its own prompt stands below until the transcript holds it. `foreign` says that the
+// chat has not written to it yet, and `copy` that its next prompt goes on in a copy.
+
+const histories = {};
+// What is known of the chat's conversation, by Workspace name: its `id`, its `state`, the `session`
+// of Brood that runs it, and `why` nobody knows.
+const conversationStates = {};
+
+function historyOf(name) {
+  const chat = chatOf(name);
+  if (!chat.opened || !chat.conversation) return null;
+  if (histories[name]?.id !== chat.conversation) {
+    // A copy shows what the conversation before it said, until its own transcript is read.
+    const before = histories[name]?.shown ?? [];
+    histories[name] = new History(name, chat.conversation);
+    histories[name].inherited = before;
+  }
+  return histories[name];
+}
+
+function stateShown(name) {
+  const known = conversationStates[name];
+  return known && known.id === chatOf(name).conversation ? known : null;
+}
+
+// Whether the chat itself runs Claude Code, which then is the one writer.
+function runsItself(name) {
+  return pending.has(name) || turns.has(chatOf(name));
+}
+
+// Whether a prompt must wait: another process writes the conversation, or may (§8).
+function isBlocked(name) {
+  const known = stateShown(name);
+  // Remote Control may be about to take the conversation up, which it asked about already.
+  if (switching.has(name) && chatOf(name).conversation) return true;
+  return Boolean(known && known.state !== "ended" && !chatOf(name).copy && !runsItself(name));
+}
+
+function renderHistory() {
+  const history = historyOf(selected.name);
+  const nodes = [];
+  if (history?.earlier) {
+    const earlier = element("button", { type: "button", className: "earlier", textContent: "Show earlier messages" });
+    earlier.addEventListener("click", () => showEarlier(earlier, history));
+    nodes.push(earlier);
+  }
+  if (history?.unreadable) {
+    nodes.push(element("div", { className: "message error" },
+      element("div", { className: "markdown", textContent: "This page cannot read the history of this conversation. Claude Code may have changed its form; `claude --resume` in the terminal shows it." }),
+      toTerminal("Open the terminal", null)));
+  }
+  if (history?.error) {
+    const again = element("button", { type: "button", textContent: "Try again" });
+    again.addEventListener("click", lookAtConversation);
+    nodes.push(element("div", { className: "message error" },
+      element("div", { className: "markdown", textContent: `The history could not be read: ${history.error}` }), again));
+  }
+  for (const message of grouped(history?.shown ?? [])) {
+    // Each is built once, since a long history is drawn again with every answer.
+    message.node ??= message.role === "user"
+      ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
+      : message.role === "tools" ? element("div", { className: "message tools", textContent: message.text })
+        : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)));
+    nodes.push(message.node);
+  }
+  $("history").replaceChildren(...nodes);
+}
+
+// A button that goes to the tab Terminal, and opens the Session there where one is given.
+function toTerminal(label, info) {
+  const button = element("button", { type: "button", textContent: label });
+  button.addEventListener("click", () => {
+    if (info) openSession(info, false);
+    else document.querySelector('[role="tab"][data-tab="terminal"]').click();
+  });
+  return button;
+}
+
+async function showEarlier(button, history) {
+  button.disabled = true;
+  try {
+    await history.more();
+  } catch (e) {
+    alert(`The earlier messages: ${e.message ?? e}`);
+  }
+  if (!selected || historyOf(selected.name) !== history) return;
+  // What was in view stays there.
+  const below = $("chat").scrollHeight - $("chat").scrollTop;
+  renderHistory();
+  $("chat").scrollTop = $("chat").scrollHeight - below;
+}
+
+// What the line above the prompt says of the conversation, and what it offers there (§8).
+function showChatState() {
+  const { name } = selected;
+  const chat = chatOf(name);
+  const known = stateShown(name);
+  const copy = (label = "Go on in a copy") => {
+    const button = element("button", { type: "button", textContent: label });
+    button.addEventListener("click", () => {
+      if (chat.copy) delete chat.copy;
+      else chat.copy = true;
+      saveChat(name, chat);
+      showChatState();
+      $("prompt-text").focus();
+    });
+    return button;
+  };
+  $("prompt").querySelector('button[type="submit"]').disabled = pending.has(name) || uploading(name) || isBlocked(name);
+  const info = known?.session == null ? null : listed.find((s) => s.id === known.session && !s.exit);
+  // Built again only when it changed, so that the focus stays on its buttons.
+  const key = JSON.stringify([name, known, info?.kind, chat.copy, chat.opened, chat.foreign, selected.logins, runsItself(name), switching.has(name)]);
+  if ($("chat-state").dataset.key === key) return;
+  $("chat-state").dataset.key = key;
+  const shown = [];
+  const say = (textContent) => shown.push(element("span", { textContent }));
+  if (switching.has(name) && chat.conversation) {
+    say("Remote Control is being switched; the chat takes a prompt after that.");
+  } else if (known && !runsItself(name)) {
+    const terminal = info?.kind === "terminal" ? [toTerminal("Open its terminal", info)] : [];
+    if (chat.copy) {
+      say("The next prompt goes on in a copy of this conversation.");
+      shown.push(copy("Not in a copy"));
+    } else if (known.state === "running") {
+      say(known.session == null ? "Claude Code runs this conversation, and the chat follows it. It takes a prompt here once that ended."
+        : `Session ${known.session} runs this conversation, and the chat follows it. It takes a prompt here once that ended.`);
+      shown.push(...terminal, copy());
+    } else if (known.state === "unknown") {
+      say(`Whether Claude Code runs this conversation is not known: ${known.why ?? "no reason given"}. Two that write it lose messages.`);
+      shown.push(copy());
+    } else if (chat.opened && chat.foreign && selected.logins !== "none") {
+      say("A Claude Code on the host or in another container that shares these logins may have this conversation open, which Brood does not see.");
+      shown.push(copy());
+    }
+  }
+  $("chat-state").replaceChildren(...shown);
+  $("chat-state").hidden = !shown.length;
+}
+
+// Asks what is known of the chat's conversation now. Where the question fails, nobody knows.
+async function askState(workspace, chat) {
+  const id = chat.conversation;
+  let known;
+  try {
+    const { conversations, unknown } = await listConversations(workspace.name);
+    const found = conversations.find((c) => c.id === id);
+    // One without a transcript cannot be running here, unless nobody knows what runs.
+    known = { id, state: found?.state ?? (unknown ? "unknown" : "ended"), session: found?.session ?? null, why: unknown };
+  } catch (e) {
+    known = { id, state: "unknown", session: null, why: e.message ?? String(e) };
+  }
+  if (chats[workspace.name] === chat) conversationStates[workspace.name] = known;
+  return known;
+}
+
+// Looks at the chat's conversation anew: whether it runs, and what its transcript says since. One
+// that another process runs is shown from its transcript from then on, since the chat misses what
+// is said there.
+let looking = null;
+async function lookAtConversation() {
+  const workspace = selected;
+  if (!workspace || locked) return;
+  const chat = chatOf(workspace.name);
+  if (!chat.conversation || runsItself(workspace.name)) return;
+  // One look at a time; the Workspace selected since gets its own.
+  if (looking === chat) return;
+  looking = chat;
+  try {
+    const known = await askState(workspace, chat);
+    if (chats[workspace.name] !== chat || runsItself(workspace.name)) return;
+    if (known.state === "running" && !chat.opened) showFromTranscript(workspace, chat);
+    const history = historyOf(workspace.name);
+    const isFirst = history?.end === null;
+    const failed = history?.error;
+    const isNew = await read(history);
+    if (!still(workspace) || chats[workspace.name] !== chat) return;
+    if (isNew) dropRecorded(workspace, chat, history);
+    const box = $("chat");
+    const isAtEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    if (isNew || failed !== history?.error) {
+      renderHistory();
+      $("chat-empty").hidden = $("history").childElementCount + $("messages").childElementCount > 0;
+      if (isFirst || isAtEnd) box.scrollTop = box.scrollHeight;
+    }
+    showChatState();
+  } finally {
+    if (looking === chat) looking = null;
+  }
+}
+
+// From now on the chat shows its conversation from the transcript.
+function showFromTranscript(workspace, chat) {
+  chat.opened = true;
+  saveChat(workspace.name, chat);
+}
+
+// Reads what came since, and answers whether there was anything. A failure stands in the history.
+async function read(history) {
+  if (!history) return false;
+  try {
+    const isNew = await history.latest();
+    history.error = null;
+    return isNew;
+  } catch (e) {
+    history.error = e.message ?? String(e);
+    return false;
+  }
+}
+
+// Takes from the chat what its transcript holds by now. A prompt the transcript lacks stays, with
+// what followed it, such as one that Claude Code refused before it wrote it down; and so does the
+// last error, which no transcript holds. `seen` are the messages that stood there before the
+// prompt, where they are known: an equal text among them is an earlier one.
+function dropRecorded(workspace, chat, history, seen = null) {
+  const { name } = workspace;
+  if (!chat.messages.length || history.unreadable) return;
+  const plain = (text) => text.replace(/\s+/g, " ").trim();
+  const since = history.messages.filter((m) => !seen?.has(m));
+  // Each prompt of the transcript stands for one of the chat, also at a later look.
+  history.counted ??= new Set();
+  const prompts = since.filter((m) => m.role === "user" && !history.counted.has(m));
+  let kept = [];
+  // A prompt and what followed it stay or go together. Once a later one is held, what stands before
+  // it would show below it, and goes.
+  let group = [];
+  const close = () => {
+    const [first] = group;
+    // The prompt sent last stays while it waits or runs.
+    const isWaiting = pending.has(name) && first?.role === "user" && group.at(-1) === chat.messages.at(-1);
+    const held = first?.role === "user" && !isWaiting ? prompts.findIndex((p) => plain(p.text).startsWith(plain(first.text))) : -1;
+    const isHeld = held >= 0;
+    if (isHeld) for (const prompt of prompts.splice(0, held + 1)) history.counted.add(prompt);
+    const isAnswered = since.length > 0 && group.some((m) => m.role === "assistant");
+    if (!isHeld && !isAnswered) kept.push(...group);
+    else kept = group.at(-1) === chat.messages.at(-1) && group.at(-1).role === "error" ? [group.at(-1)] : [];
+    group = [];
+  };
+  for (const message of chat.messages) {
+    if (message.role === "user" && group.length) close();
+    group.push(message);
+  }
+  close();
+  if (kept.length === chat.messages.length) return;
+  chat.messages = kept;
+  saveChat(name, chat);
+  if (still(workspace)) renderChat();
+}
+
+// After a prompt in a conversation shown from its transcript, reads the answer from there.
+async function readAnswer(workspace, chat, seen) {
+  const { name } = workspace;
+  if (!chat.opened || chats[name] !== chat) return;
+  const history = historyOf(name);
+  await read(history);
+  if (chats[name] !== chat) return;
+  dropRecorded(workspace, chat, history, seen);
+  if (still(workspace)) renderChat();
+}
+
+function openConversation(workspace, id) {
+  if (switching.has(workspace.name)) {
+    alert("Remote Control is being switched; open another conversation after that.");
+    return;
+  }
+  if (runsItself(workspace.name)) {
+    alert("Claude Code is working; open another conversation once it answered.");
+    return;
+  }
+  newChat();
+  Object.assign(chatOf(workspace.name), { conversation: id, opened: true, foreign: true });
+  saveChat(workspace.name, chatOf(workspace.name));
+  renderChat();
+  lookAtConversation();
+}
+
+// What runs is followed, while the page and the chat are in view (§7). Where nobody knew what runs,
+// it is asked again now and then, since the reason may have passed.
+let ticks = 0;
+setInterval(() => {
+  ticks += 1;
+  if (!selected || locked || document.hidden || $("workspace").hidden || current() !== "claude") return;
+  const state = stateShown(selected.name)?.state;
+  if (state === "running" || (state === "unknown" && ticks % 5 === 0) || (remoteOf(listed) && listedOf === selected.name)) lookAtConversation();
+}, 3000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && selected && !$("workspace").hidden && current() === "claude") lookAtConversation();
+});
+
+// The menu of the conversations: each by its title, or the time of its last change until that is
+// read, and whether it runs.
+const MOST_CONVERSATIONS = 30;
+
+async function fillConversations(menu) {
+  const workspace = selected;
+  const note = (textContent) => element("p", { textContent });
+  menu.replaceChildren(note("Reading the conversations…"));
+  let answer;
+  try {
+    answer = await listConversations(workspace.name);
+  } catch (e) {
+    if (still(workspace)) menu.replaceChildren(note(e.message ?? String(e)));
+    return;
+  }
+  if (!still(workspace) || !menu.matches(":popover-open")) return;
+  const all = answer.conversations;
+  const shown = all.slice(0, MOST_CONVERSATIONS);
+  const now = Date.now() / 1000;
+  const entries = shown.map((c) => {
+    const label = element("span", { className: "label", textContent: new Date(c.changed * 1000).toLocaleString() });
+    const entry = element("button", { type: "button", role: "menuitemradio", ariaChecked: String(c.id === chatOf(workspace.name).conversation), title: c.id },
+      label, element("span", { className: "aside", textContent: c.state === "running" ? "running" : ago(Math.max(0, Math.floor(now - c.changed))) }));
+    entry.addEventListener("click", () => {
+      menu.hidePopover();
+      openConversation(workspace, c.id);
+    });
+    return { c, label, entry };
+  });
+  menu.replaceChildren(...entries.map(({ entry }) => entry),
+    ...(all.length ? [] : [note("Claude Code has no conversation in this folder.")]),
+    ...(all.length > shown.length ? [note(`The latest ${shown.length} of ${all.length}; \`claude --resume\` in the terminal offers all.`)] : []));
+  if (entries.length) focusChosen(menu);
+  for (const { c, label } of entries) {
+    if (!menu.matches(":popover-open") || !still(workspace)) return;
+    const named = await titleOfConversation(workspace.name, c).catch(() => null);
+    if (named) label.textContent = label.title = named;
+  }
+}
+
+{
+  const menu = $("conversations-menu");
+  const button = $("conversations");
+  menu.addEventListener("beforetoggle", (event) => {
+    button.classList.toggle("open", event.newState === "open");
+    if (event.newState !== "open" || !selected) return;
+    const at = button.getBoundingClientRect();
+    Object.assign(menu.style, { left: `${at.left}px`, bottom: `${innerHeight - at.top + 6}px` });
+  });
+  menu.addEventListener("toggle", (event) => { if (event.newState === "open" && selected) fillConversations(menu); });
+  menu.addEventListener("keydown", (event) => { if (entriesOf(menu).length) menuKeys(menu, event); });
 }
 
 // A line of Claude Code's as what it does now, or null where it says nothing of that.
@@ -1137,7 +1484,7 @@ function doingOf(line) {
 
 // What a chat's prompt runs with, as chosen when it was sent.
 function turnOf(chat) {
-  return { args: argsOf(chat), model: optionsOf(chat).model };
+  return { args: argsOf(chat), model: optionsOf(chat).model, copy: chat.copy === true };
 }
 
 function showDoing(workspace, text) {
@@ -1149,7 +1496,14 @@ function showDoing(workspace, text) {
 // What Claude Code gave as the result of a run, as a message of the chat; the conversation's id
 // where it gave one.
 function replyOf(result, run, chat, model) {
-  if (result.session_id) chat.conversation = result.session_id;
+  if (result.session_id) {
+    // A copy has an id of its own, and the chat writes it from now on. Where nobody knows what
+    // runs, each prompt goes on in a copy, as the user chose.
+    const { state } = conversationStates[run.workspace] ?? {};
+    if (chat.copy && result.session_id !== chat.conversation && ["ended", "running"].includes(state)) delete chat.copy;
+    chat.conversation = result.session_id;
+    delete chat.foreign;
+  }
   const models = Object.keys(result.modelUsage ?? {});
   // The first model is the one the conversation ran with; others helped, such as for a title.
   // Without a model asked for, it is the default.
@@ -1193,7 +1547,7 @@ function replyWithout(run, chat) {
 // one that does not parse is no error.
 async function runClaude(workspace, prompt, args, onLine, onSession) {
   const at = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
-  const run = { session: null, exit: null, error: null, stderr: "", other: "" };
+  const run = { workspace: workspace.name, session: null, exit: null, error: null, stderr: "", other: "" };
   try {
     const response = await fetch(`${at}/claude`, {
       method: "POST",
@@ -1298,7 +1652,7 @@ async function ask(workspace, chat, prompt, turn, refused = null) {
     const run = await runClaude(workspace, prompt, [
       "--output-format", "stream-json", "--verbose",
       ...(suggestions ? ["--prompt-suggestions"] : []),
-      ...(chat.conversation ? ["--resume", chat.conversation] : []),
+      ...(chat.conversation ? ["--resume", chat.conversation, ...(turn.copy ? ["--fork-session"] : [])] : []),
       ...turn.args,
     ], onLine, (session) => {
       chat.process = session;
@@ -1363,11 +1717,14 @@ $("prompt").addEventListener("submit", async (event) => {
     }
     text = left;
   }
-  if (pending.has(workspace.name) || uploading(workspace.name)) return;
+  if (pending.has(workspace.name) || uploading(workspace.name) || isBlocked(workspace.name)) return;
   const files = (attached[workspace.name] ?? []).filter((f) => f.state === "done");
   if (!text && !files.length) return;
   const chat = chatOf(workspace.name);
-  chat.messages.push({ role: "user", text, files: files.map((f) => f.name) });
+  const typedText = text;
+  const seen = new Set(historyOf(workspace.name)?.messages);
+  const message = { role: "user", text, files: files.map((f) => f.name) };
+  chat.messages.push(message);
   saveChat(workspace.name, chat);
   // One that failed stays, with its error, until the user leaves it out.
   attached[workspace.name] = (attached[workspace.name] ?? []).filter((f) => f.state === "failed");
@@ -1390,11 +1747,31 @@ $("prompt").addEventListener("submit", async (event) => {
     // Without a conversation to go on with, the prompt starts one of its own.
     const refused = chat.process && chat.conversation ? await untilEnded(workspace, chat) : null;
     showDoing(workspace, "");
+    // Another process may have taken the conversation up since: then the prompt goes back (§8).
+    if (chat.conversation && !turn.copy && !refused && (await askState(workspace, chat)).state !== "ended") {
+      chat.messages = chat.messages.filter((m) => m !== message);
+      if (pending.get(workspace.name) === turn) pending.delete(workspace.name);
+      if (chats[workspace.name] !== chat) return;
+      saveChat(workspace.name, chat);
+      attached[workspace.name] = [...files, ...(attached[workspace.name] ?? [])];
+      // In front of what the user typed since.
+      const before = (since) => [typedText, since].filter(Boolean).join("\n\n");
+      if (still(workspace)) $("prompt-text").value = before($("prompt-text").value);
+      else drafts[workspace.name] = before(drafts[workspace.name]);
+      return;
+    }
     await ask(workspace, chat, text, turn, refused);
   })();
   turns.set(chat, now);
   await now;
   if (turns.get(chat) === now) turns.delete(chat);
+  await readAnswer(workspace, chat, seen);
+  if (still(workspace) && chats[workspace.name] === chat && !runsItself(workspace.name)) {
+    renderAttachments();
+    fitPrompt();
+    showChatState();
+    if (isBlocked(workspace.name)) lookAtConversation();
+  }
 });
 
 // Another conversation keeps the options of the one before, but for the default mode.
@@ -1404,6 +1781,8 @@ function newChat() {
   const options = { ...optionsOf(before) };
   options.mode ||= presetMode;
   chats[selected.name] = { conversation: null, messages: [], options, model: before.model };
+  delete histories[selected.name];
+  delete conversationStates[selected.name];
   saveChat(selected.name, chats[selected.name]);
   dropSuggestion();
   renderChat();
@@ -1429,13 +1808,13 @@ function showRemote() {
   $("remote").title = running ? `Remote Control runs in Session ${running.id}; a click ends it` : "Start Remote Control in the background";
 }
 
-// Starts it with the chat's options, going on from the chat's conversation where there is one, in a
-// copy, since the chat may go on too. It answers once Claude Code ran for 3 seconds, and throws
+// Starts it with the chat's options, going on with the chat's conversation where there is one, or
+// with a copy of it where `copy` says so. It answers once Claude Code ran for 3 seconds, and throws
 // where it ended before that.
-function startRemote(workspace) {
-  const chat = chatOf(workspace.name);
+function startRemote(workspace, chat, copy) {
   const query = new URLSearchParams({ rows: 40, cols: 120, claude: true, remoteControl: true });
   if (chat.conversation) query.set("resume", chat.conversation);
+  if (chat.conversation && !copy) query.set("fork", false);
   const { model, effort, mode } = optionsOf(chat);
   if (model) query.set("model", model);
   if (effort) query.set("effort", effort);
@@ -1475,6 +1854,26 @@ function startRemote(workspace) {
   });
 }
 
+// Starts Remote Control on the chat's own conversation, which the chat follows meanwhile (§9). Where
+// another process writes it, or may, it goes on in a copy, where the user agrees.
+async function startOnConversation(workspace) {
+  const chat = chatOf(workspace.name);
+  if (pending.has(workspace.name)) throw new Error("Claude Code is working; start it once the chat has its answer.");
+  if (!chat.conversation) return startRemote(workspace, chat, false);
+  await turns.get(chat);
+  const refused = chat.process ? await untilEnded(workspace, chat) : null;
+  if (refused) throw new Error(refused);
+  const { state } = await askState(workspace, chat);
+  // Asked of this conversation alone, so another one opened meanwhile, or /clear, ends it here.
+  if (chats[workspace.name] !== chat) throw new Error("The chat shows another conversation by now; start it again.");
+  const copy = state !== "ended";
+  if (copy && !confirm(state === "running"
+    ? "Claude Code runs the chat's conversation already. Start Remote Control on a copy of it?"
+    : "Nobody knows whether Claude Code runs the chat's conversation. Start Remote Control on a copy of it?")) return;
+  await startRemote(workspace, chat, copy);
+  if (!copy && chats[workspace.name] === chat && !chat.opened) showFromTranscript(workspace, chat);
+}
+
 // Does what the button says: it ends the Session shown, or starts one where none is shown. Where the
 // Sessions changed since, it only shows what is so now.
 async function toggleRemote() {
@@ -1483,11 +1882,12 @@ async function toggleRemote() {
   const shown = remoteOf(listed);
   switching.add(workspace.name);
   showRemote();
+  showChatState();
   try {
     // Asked anew, since the list shown may be some seconds old.
     const running = remoteOf(await fetchSessions(workspace));
     if (!shown && !running) {
-      await startRemote(workspace);
+      await startOnConversation(workspace);
     } else if (shown && running?.id === shown.id && running.started === shown.started) {
       // One opened in a terminal, here or elsewhere, is ended only after asking.
       if (!running.attached || confirm(`A terminal shows Session ${running.id}, which runs Remote Control. End it?`)) {
@@ -1497,10 +1897,14 @@ async function toggleRemote() {
   } catch (e) {
     alert(`Remote Control of ${workspace.name}: ${e.message ?? e}`);
   }
+  // The prompt waits until it is known what runs now.
+  if (chatOf(workspace.name).conversation) await askState(workspace, chatOf(workspace.name));
   switching.delete(workspace.name);
   if (still(workspace)) {
     showRemote();
     await loadSessions();
+    showChatState();
+    await lookAtConversation();
   }
 }
 
@@ -1527,7 +1931,7 @@ function renderAttachments() {
     return element("li", { className: f.state, title: f.path ?? f.error ?? f.name }, label, remove);
   }));
   $("attachments").hidden = list.length === 0;
-  $("prompt").querySelector('button[type="submit"]').disabled = pending.has(name) || uploading(name);
+  $("prompt").querySelector('button[type="submit"]').disabled = pending.has(name) || uploading(name) || isBlocked(name);
 }
 
 async function attach(files) {
@@ -1594,6 +1998,7 @@ const pageCommands = [
   { name: "effort", what: `the effort: ${choices.effort.join(", ")}` },
   { name: "mode", what: `what Claude Code may do unasked: ${choices.mode.join(", ")}` },
   { name: "plan", what: "plan first, change nothing, with a task to send it; alone again to leave it" },
+  { name: "resume", what: "go on with another conversation of this folder" },
   { name: "remote-control", what: "start Remote Control in the background, or end it" },
 ];
 
@@ -1610,7 +2015,7 @@ function command(text) {
     alert(`/${word}: ${why}`);
     return null;
   };
-  if (value && ["clear", "remote-control"].includes(word)) return refuse("it takes no text, and nothing was sent.");
+  if (value && ["clear", "resume", "remote-control"].includes(word)) return refuse("it takes no text, and nothing was sent.");
   switch (word) {
     case "clear":
       if (pending.has(selected.name)) return refuse("Claude Code is working; clear the chat once it answered.");
@@ -1627,6 +2032,9 @@ function command(text) {
     case "plan":
       set("mode", options.mode === "plan" && !value ? presetMode : "plan");
       return value;
+    case "resume":
+      $("conversations-menu").togglePopover(true);
+      return "";
     case "remote-control":
       if ($("remote").disabled) return refuse("the Sessions are not listed yet, or it is being switched; try again.");
       toggleRemote();
@@ -2134,6 +2542,8 @@ $("remove-workspace").addEventListener("click", async () => {
   if (!await removeContainer(workspace)) return;
   // Its chat goes with it: a new Workspace of the same name starts without it.
   delete chats[workspace.name];
+  delete histories[workspace.name];
+  delete conversationStates[workspace.name];
   delete drafts[workspace.name];
   delete suggested[workspace.name];
   withoutSuggestions.delete(workspace.name);

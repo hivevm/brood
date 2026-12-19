@@ -131,6 +131,42 @@ runs each prompt this way, with `--output-format stream-json` and `--verbose`, a
 Claude Code runs from the login shell's `PATH`, or from `~/.local/bin/claude`, where its installer
 puts it. An exit code of `127` says neither holds it: the Workspace lacks Claude Code.
 
+### `GET /api/v1/workspaces/{name}/conversations`
+
+The conversations with Claude Code of the Workspace's folder, the latest first, whoever started them
+([API-conversations-read-from-transcripts](adr/API-conversations-read-from-transcripts.md)):
+
+```json
+{
+  "conversations": [
+    { "id": "fe486e47-…", "changed": 1797697904, "size": 12582912, "state": "running", "session": 4 }
+  ],
+  "unknown": null
+}
+```
+
+`changed` is the time of the last change in seconds since the Unix epoch, and `size` the bytes of
+the transcript. `state` is `running` where `claude agents --json` names the conversation, or a
+Session resumes it, else `ended`. Where that command fails, each is `unknown`, and the field
+`unknown` says why. `session` is the Session that runs it, or `null`. A Claude Code in another
+container that shares the login is not seen. A folder whose converted name has more than 200
+characters gets `501`.
+
+### `GET /api/v1/workspaces/{name}/conversations/{id}?before=<position>&after=<position>`
+
+Whole lines of the transcript of one conversation: at most 1 MiB of them, or one longer line:
+
+```json
+{ "start": 1048211, "end": 2096640, "size": 2096700, "lines": "{\"type\":\"user\",…}\n…" }
+```
+
+Without a position these are the last lines. `before` gives those before a position in bytes, and
+`after` those after it. `start` and `end` say where the lines lie, and `size` how long the file is.
+A line still being written is left out until it is whole. The lines are Claude Code's own, which
+Brood does not parse: their format changes between its versions, and they hold the results of tools,
+such as the content of files. An `id` that is no UUID, or both positions, get `400`. A conversation
+the folder does not have gets `404`.
+
 ### `GET /api/v1/workspaces/{name}/files?path=<path>`
 
 The entries of a folder in the Workspace, sorted by name. Without `path`, the Workspace's own
@@ -549,14 +585,15 @@ container is left half made. Several starts may run at once, each on a socket of
 Claude Code, and each install, end within 15 minutes; past that, the next way is tried, and without
 one it is `unavailable`.
 
-### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&model=<model>&effort=<effort>&permissionMode=<mode>&session=<id>&watch=<bool>`
+### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&fork=<bool>&model=<model>&effort=<effort>&permissionMode=<mode>&session=<id>&watch=<bool>`
 
 An interactive terminal: the login shell of the Workspace's user in the Workspace's folder, on a
 pseudo-terminal of the size given (24 by 80 where none is given). With `claude=true`, the login
 shell runs Claude Code in place of an interactive shell: with `--remote-control` where
 `remoteControl=true`, and with `--resume <id>` where `resume` names a conversation, such as the
 `session_id` of a headless answer. With both, `--fork-session` is added: Claude Code goes on in a
-copy, since two that write one conversation lose messages. `model`, `effort`, and `permissionMode`
+copy, since two that write one conversation lose messages. `fork=false` leaves that out, for a
+client that knows of no other process on the conversation. `model`, `effort`, and `permissionMode`
 become `--model`, `--effort`, and `--permission-mode`. One of these four values that is empty or
 starts with `-` is refused with `400`; without `claude=true`, or with `session`, they are ignored.
 With `session=<id>`, the socket attaches to that terminal Session instead, takes it over from the
