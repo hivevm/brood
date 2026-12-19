@@ -267,7 +267,8 @@ impl Telemetry {
         self.own.lock().unwrap().insert((container.to_string(), id))
     }
 
-    /// Releases the Session `id` of `container` once its exit was sent, after which it is not watched again.
+    /// Releases the Session `id` of `container` once its exit was sent, after which it is not
+    /// watched again.
     pub fn release(&self, container: &str, id: u64) {
         self.own
             .lock()

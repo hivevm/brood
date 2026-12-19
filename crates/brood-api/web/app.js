@@ -1154,9 +1154,10 @@ function replyWithout(run, chat) {
 }
 
 // Runs Claude Code with a prompt as a Session and reads it as it comes
-// (API-claude-prompt-read-as-stream). `onSession` gets the Session's id, and `onLine` each line it prints as JSON, with the run. The
-// run comes back once it ended: its `exit` or its `error`, its `stderr`, and in `other` what was no
-// JSON. A line may be cut where the page read too slowly, so one that does not parse is no error.
+// (API-claude-prompt-read-as-stream). `onSession` gets the Session's id, and `onLine` each line it
+// prints as JSON, with the run. The run comes back once it ended: its `exit` or its `error`, its
+// `stderr`, and in `other` what was no JSON. A line may be cut where the page read too slowly, so
+// one that does not parse is no error.
 async function runClaude(workspace, prompt, args, onLine, onSession) {
   const at = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
   const run = { session: null, exit: null, error: null, stderr: "", other: "" };
@@ -1214,9 +1215,11 @@ async function runClaude(workspace, prompt, args, onLine, onSession) {
 // was reloaded, or another client took the Session over.
 async function untilEnded(workspace, chat) {
   for (;;) {
-    const sessions = await fetchSessions(workspace).catch(() => []);
+    // Only a refusal, as of a Workspace that is gone or stopped, says that the process is no more;
+    // after another failure it may still run.
+    const sessions = await fetchSessions(workspace).catch((e) => (e.status < 500 ? [] : null));
     // The ids begin again with the Brood Server, so the command says whether it is a prompt.
-    if (!sessions.some((s) => s.id === chat.process && !s.exit && s.command.includes("stream-json"))) break;
+    if (sessions && !sessions.some((s) => s.id === chat.process && !s.exit && s.command.includes("stream-json"))) break;
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
   delete chat.process;
@@ -1341,9 +1344,10 @@ $("prompt").addEventListener("submit", async (event) => {
   // Two processes must not write one conversation.
   const before = turns.get(chat);
   const now = (async () => {
-    if (before || chat.process) showDoing(workspace, "Waiting for the last run to end");
+    if (before || (chat.process && chat.conversation)) showDoing(workspace, "Waiting for the last run to end");
     await before;
-    if (chat.process) await untilEnded(workspace, chat);
+    // Without a conversation to go on with, the prompt starts one of its own.
+    if (chat.process && chat.conversation) await untilEnded(workspace, chat);
     showDoing(workspace, "");
     await ask(workspace, chat, text, turn);
   })();
@@ -1747,7 +1751,9 @@ $("prompt-text").addEventListener("input", fitPrompt);
 async function fetchSessions(workspace) {
   const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/sessions`);
   const answer = await response.json();
-  if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(answer.error ?? `refused with ${response.status}`), { status: response.status });
+  }
   return answer;
 }
 
