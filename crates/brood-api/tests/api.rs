@@ -775,9 +775,16 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
         "/vendor/xterm.mjs",
         "/vendor/xterm.css",
         "/vendor/addon-fit.mjs",
+        "/vendor/figtree.woff2",
     ] {
         let (status, head, _) = served.get(asset, &[("Cookie", &cookie)]).await;
         assert_eq!(status, 200, "{asset}: {head}");
+        assert_eq!(
+            asset.ends_with(".woff2"),
+            head.to_ascii_lowercase()
+                .contains("content-type: font/woff2"),
+            "{asset}: {head}"
+        );
     }
 }
 
@@ -853,7 +860,7 @@ async fn a_terminal_of_a_stopped_or_unknown_workspace_is_refused() {
 }
 
 #[test]
-fn the_vendored_scripts_match_their_recorded_checksums() {
+fn the_vendored_files_match_their_recorded_checksums() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
     let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
     let mut checked = 0;
@@ -867,7 +874,7 @@ fn the_vendored_scripts_match_their_recorded_checksums() {
         assert_eq!(actual.split(' ').next(), Some(sum), "{file}");
         checked += 1;
     }
-    assert_eq!(checked, 3);
+    assert_eq!(checked, 4);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1002,7 +1009,7 @@ async fn closing_the_terminal_detaches_and_its_shell_runs_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_served_scripts_are_the_vendored_releases() {
+async fn the_served_files_are_the_vendored_releases() {
     let served = Served::start(Fake::default()).await;
     let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
