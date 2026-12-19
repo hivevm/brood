@@ -597,7 +597,7 @@ function select(workspace) {
   // The shell this page opened here before, one that runs without a client, or a new one. One a
   // client writes to is opened from the column of Sessions, so that the page takes over no
   // client's Session unasked.
-  if (!session) openOwn("shell");
+  if (!session) openShell();
   if (current() === "files") browse(null);
   if (current() === "run") loadRunnables();
 }
@@ -623,13 +623,11 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
   });
 }
 
-$("open-shell").addEventListener("click", () => openOwn("shell"));
-$("open-claude").addEventListener("click", () => openOwn("claude"));
+$("open-shell").addEventListener("click", () => openShell());
 $("new-shell").addEventListener("click", () => openTerminal({}));
 
-// The Sessions this page opened or went back to, by Workspace: its `shell` and its `claude`, each
-// with its id and its start, since the ids begin again with the Brood Server. They outlive a reload
-// of the page.
+// The shell this page opened or went back to, by Workspace: its id and its start, since the ids
+// begin again with the Brood Server. It outlives a reload of the page.
 const own = JSON.parse(sessionStorage.getItem("brood.own") ?? "{}");
 let asked = 0;
 
@@ -638,28 +636,15 @@ function saveOwn() {
 }
 
 function forgetOwn(workspace, id) {
-  for (const [kind, kept] of Object.entries(own[workspace.name] ?? {})) {
-    if (kept.id === id) delete own[workspace.name][kind];
-  }
+  if (own[workspace.name]?.id === id) delete own[workspace.name];
   saveOwn();
 }
 
-async function rememberOwn(workspace, kind, id) {
+async function rememberOwn(workspace, id) {
   const info = (await fetchSessions(workspace).catch(() => [])).find((s) => s.id === id && !s.exit);
   if (!info) return;
-  (own[workspace.name] ??= {})[kind] = { id, started: info.started };
+  own[workspace.name] = { id, started: info.started };
   saveOwn();
-}
-
-// The kind of a terminal Session that the page may go back to: "shell" for a login shell, "claude"
-// for Claude Code, and null for any other. `brood` and the API start Claude Code as
-// `sh -c <script> claude <arguments>`. One with Remote Control belongs to who drives it remotely.
-function kindOf(s) {
-  if (s.kind !== "terminal") return null;
-  if (!s.command.length) return "shell";
-  const [program, flag, , name, ...args] = s.command;
-  if (program !== "sh" || flag !== "-c" || name !== "claude") return null;
-  return args.some((arg) => arg.startsWith("--remote-control")) ? null : "claude";
 }
 
 // The page's own Session `kept` among `sessions`, where it still runs.
@@ -667,24 +652,24 @@ function ownAmong(sessions, kept) {
   return sessions?.find((s) => s.id === kept?.id && s.started === kept.started && !s.exit);
 }
 
-// The Session among `sessions` to go back to for `kind`: the page's own, `kept`, else the youngest
-// of the kind, else none. One that a client writes to is none to go back to, also the page's own.
-function sessionToResume(sessions, kind, kept) {
+// The login shell among `sessions` to go back to: the page's own, `kept`, else the youngest, else
+// none. One that a client writes to is none to go back to, also the page's own.
+function shellToResume(sessions, kept) {
   const mine = ownAmong(sessions, kept);
   if (mine && !mine.attached) return mine;
   return sessions
-    .filter((s) => kindOf(s) === kind && !s.exit && !s.attached)
+    .filter((s) => s.kind === "terminal" && !s.command.length && !s.exit && !s.attached)
     .sort((a, b) => b.started - a.started || b.id - a.id)[0] ?? null;
 }
 
-// Goes back to a shell or a Claude Code that runs in the Workspace, and starts one where there is
-// none: neither a change between the two nor a new `brood serve` leaves a Session behind.
-async function openOwn(kind) {
+// Goes back to a shell that runs in the Workspace, and starts one where there is none, so that a
+// new `brood serve` leaves no Session behind.
+async function openShell() {
   const workspace = selected;
   // The last choice counts, so that one still looked up opens no more.
   const ask = ++asked;
-  if (session?.kind === kind && session.runs()) return session.focus();
-  const kept = own[workspace.name]?.[kind];
+  if (session?.own && session.runs()) return session.focus();
+  const kept = own[workspace.name];
   let sessions;
   // The socket this page just closed, or had before a reload, may count as a client a moment longer.
   // One that writes on after a second is another client's.
@@ -699,12 +684,12 @@ async function openOwn(kind) {
     status.textContent = "the Sessions could not be listed; open it again";
     return;
   }
-  const found = sessionToResume(sessions, kind, kept);
+  const found = shellToResume(sessions, kept);
   if (found) {
-    (own[workspace.name] ??= {})[kind] = { id: found.id, started: found.started };
+    own[workspace.name] = { id: found.id, started: found.started };
     saveOwn();
   }
-  openTerminal({ claude: kind !== "shell", session: found?.id ?? null, kind });
+  openTerminal({ session: found?.id ?? null });
 }
 
 // The terminal's colors, which follow the page's theme: text and background come from the style
@@ -740,15 +725,14 @@ function terminalColors() {
   };
 }
 
-// A terminal: the login shell, Claude Code in the Workspace's folder, or a terminal Session that
-// runs. Closing it, or the page, detaches; the Session runs on.
-function openTerminal({ claude = false, session: attach = null, watch = false, kind = claude ? "claude" : "shell" } = {}) {
+// A terminal: a new login shell, or a terminal Session that runs, `isOwn` where it is the page's own
+// shell. Closing it, or the page, detaches; the Session runs on.
+function openTerminal({ session: attach = null, watch = false, isOwn = true } = {}) {
   const workspace = selected;
   asked++;
   session?.close();
   pane.replaceChildren();
-  const what = attach ? `${watch ? "watching " : ""}Session ${attach}`
-    : claude ? "Claude Code" : "shell";
+  const what = attach ? `${watch ? "watching " : ""}Session ${attach}` : "shell";
   status.textContent = `${what} · connecting`;
 
   const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize, ...terminalColors() });
@@ -758,7 +742,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
   fit.fit();
 
   const url = `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal`
-    + `?rows=${terminal.rows}&cols=${terminal.cols}${claude && !attach ? "&claude=true" : ""}`
+    + `?rows=${terminal.rows}&cols=${terminal.cols}`
     + `${attach ? `&session=${attach}` : ""}${watch ? "&watch=true" : ""}`;
   let id = attach;
   const socket = new WebSocket(url);
@@ -779,7 +763,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
     const message = JSON.parse(event.data);
     if (message.session !== undefined) {
       id = message.session;
-      if (!attach) rememberOwn(workspace, kind, id);
+      if (!attach) rememberOwn(workspace, id);
       status.textContent = `${what === `Session ${id}` ? what : `${what}, Session ${id}`} · ${workspace.source}`;
       return;
     }
@@ -814,7 +798,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
     if (!watch && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ resize: { rows, cols } }));
   });
   session = {
-    kind: watch ? null : kind,
+    own: isOwn && !watch,
     runs: () => !ended && socket.readyState <= WebSocket.OPEN,
     focus: () => terminal.focus(),
     restyle() {
@@ -1961,9 +1945,7 @@ function forwardText(f) {
 function openSession(info, watch) {
   if (info.kind === "terminal") {
     document.querySelector('[role="tab"][data-tab="terminal"]').click();
-    const kinds = Object.entries(own[selected.name] ?? {});
-    const kind = kinds.find(([, kept]) => kept.id === info.id && kept.started === info.started)?.[0] ?? null;
-    openTerminal({ session: info.id, watch, kind });
+    openTerminal({ session: info.id, watch, isOwn: ownAmong([info], own[selected.name]) !== undefined });
   } else {
     const workspace = selected;
     const entry = runnables.find((e) => sessionsOf(workspace, e, [info]).length);

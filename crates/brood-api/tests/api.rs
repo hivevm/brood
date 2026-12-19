@@ -3695,15 +3695,11 @@ fn a_new_chat_of_the_web_ui_accepts_edits() {
     }
 }
 
-/// The page goes back to a Session by the rules below, which no test here can run: each is looked for
-/// in the page's script. It knows Claude Code by the command that `brood` and the API start.
+/// The page goes back to a shell by the rules below, which no test here can run: each is looked for
+/// in the page's script. A login shell is a terminal Session without a command.
 /// Verifies: API-sessions-resume-where-stopped
 #[test]
-fn the_web_ui_goes_back_to_its_own_session_or_the_youngest_without_a_client() {
-    let command = brood_client::claude::command(&["--remote-control".into()]);
-    let [program, flag, _, name, argument] = &command[..] else {
-        panic!("{command:?}");
-    };
+fn the_web_ui_goes_back_to_its_own_shell_or_the_youngest_without_a_client() {
     let app = include_str!("../web/app.js");
     let body = |function: &str| {
         app.split(&format!("function {function}"))
@@ -3712,40 +3708,18 @@ fn the_web_ui_goes_back_to_its_own_session_or_the_youngest_without_a_client() {
             .unwrap_or_else(|| panic!("{function} in app.js"))
     };
     for (function, rule) in [
+        ("shellToResume(", "if (mine && !mine.attached) return mine;"),
         (
-            "kindOf(",
-            "if (!s.command.length) return \"shell\";".to_string(),
+            "shellToResume(",
+            r#"s.kind === "terminal" && !s.command.length && !s.exit && !s.attached"#,
         ),
         (
-            "kindOf(",
-            "const [program, flag, , name, ...args] = s.command;".into(),
+            "shellToResume(",
+            "b.started - a.started || b.id - a.id)[0] ?? null",
         ),
-        (
-            "kindOf(",
-            format!(r#"program !== "{program}" || flag !== "{flag}" || name !== "{name}""#),
-        ),
-        (
-            "kindOf(",
-            format!(r#"arg.startsWith("{argument}")) ? null"#),
-        ),
-        (
-            "sessionToResume(",
-            "if (mine && !mine.attached) return mine;".into(),
-        ),
-        (
-            "sessionToResume(",
-            "kindOf(s) === kind && !s.exit && !s.attached".into(),
-        ),
-        (
-            "sessionToResume(",
-            "b.started - a.started || b.id - a.id)[0] ?? null".into(),
-        ),
-        (
-            "openOwn(",
-            "const found = sessionToResume(sessions, kind, kept);".into(),
-        ),
+        ("openShell(", "const found = shellToResume(sessions, kept);"),
     ] {
-        assert!(body(function).contains(&rule), "no {rule} in {function}");
+        assert!(body(function).contains(rule), "no {rule} in {function}");
     }
     assert!(app.contains(r#"$("new-shell").addEventListener("click", () => openTerminal({}));"#));
 }
