@@ -2142,6 +2142,7 @@ function showOutline(headings) {
   outlined = named.length > 1 && named.length <= 1000 ? named : [];
   chosenHeading = null;
   $("preview-outline").hidden = !outlined.length;
+  $("preview-outline").classList.remove("closed");
   $("preview-outline").firstElementChild.replaceChildren(...outlined.map((heading, i) => {
     const entry = element("button", { type: "button" }, element("span", { textContent: heading.textContent }));
     entry.dataset.level = heading.tagName.slice(1);
@@ -2149,7 +2150,8 @@ function showOutline(headings) {
       heading.scrollIntoView();
       chosenHeading = { i, top: $("preview-body").scrollTop };
       markOutline();
-      // Without the focus the list closes, where the keyboard opened it.
+      // The list closes: for the pointer until it comes back, for the keyboard without the focus.
+      $("preview-outline").classList.toggle("closed", $("preview-outline").matches(":hover"));
       $("preview-body").focus();
     });
     return entry;
@@ -2157,8 +2159,9 @@ function showOutline(headings) {
   markOutline();
 }
 
-// Marks the heading read now, and those before it: the last one at or above the top, and at the end
-// of the file the last, or the one chosen until the file is scrolled on. Tab reaches the marked one, and the arrows the others.
+// Marks the heading read now, and those before it: the one chosen until the file is scrolled on,
+// else the last one at or above the top, and at the end of the file the last. Tab reaches the
+// marked one, and the arrows the others.
 function markOutline() {
   if (!outlined.length) return;
   const body = $("preview-body");
@@ -2173,6 +2176,7 @@ function markOutline() {
     entry.tabIndex = i === now ? 0 : -1;
   });
 }
+$("preview-outline").addEventListener("mouseleave", () => $("preview-outline").classList.remove("closed"));
 // A long list opens at the heading read now.
 $("preview-outline").addEventListener("mouseenter", () => {
   $("preview-outline").querySelector("[aria-current]").scrollIntoView({ block: "nearest" });

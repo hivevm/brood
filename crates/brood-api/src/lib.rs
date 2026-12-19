@@ -79,6 +79,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../web/style.css"),
     ),
     (
+        "/icon.svg",
+        "image/svg+xml",
+        include_bytes!("../web/icon.svg"),
+    ),
+    (
         "/vendor/xterm.mjs",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/vendor/xterm.mjs"),

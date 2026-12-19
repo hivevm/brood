@@ -129,6 +129,9 @@ h1 {
   letter-spacing: -0.01em;
 }
 
+#sidebar h1 { display: flex; align-items: center; gap: 0.45rem; }
+#sidebar h1 img { width: 1.6rem; height: 1.6rem; }
+
 .pill {
   font-size: 0.72rem;
   color: var(--muted);
@@ -791,10 +794,10 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 #preview-outline button.read::before { background: var(--text); opacity: 0.8; }
 #preview-outline button[aria-current]::before { width: 1.2rem; background: var(--check); opacity: 1; }
 #preview-outline span { display: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#preview-outline > div:is(:hover, :has(:focus-visible)) { max-width: min(22rem, calc(100% - 1rem)); overflow-y: auto; background: var(--panel); border-color: var(--line); box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); }
-#preview-outline > div:is(:hover, :has(:focus-visible)) button { flex: none; padding: 0.25rem 0.6rem 0.25rem 0.3rem; border-radius: 0.4rem; font-size: 0.85rem; }
-#preview-outline > div:is(:hover, :has(:focus-visible)) button::before { width: 1rem; }
-#preview-outline > div:is(:hover, :has(:focus-visible)) span { display: block; }
+#preview-outline > div:is(:hover:not(.closed > *), :has(:focus-visible)) { max-width: min(22rem, calc(100% - 1rem)); overflow-y: auto; background: var(--panel); border-color: var(--line); box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); }
+#preview-outline > div:is(:hover:not(.closed > *), :has(:focus-visible)) button { flex: none; padding: 0.25rem 0.6rem 0.25rem 0.3rem; border-radius: 0.4rem; font-size: 0.85rem; }
+#preview-outline > div:is(:hover:not(.closed > *), :has(:focus-visible)) button::before { width: 1rem; }
+#preview-outline > div:is(:hover:not(.closed > *), :has(:focus-visible)) span { display: block; }
 #preview-outline button:is(:hover, :focus-visible) { background: var(--hover); }
 #preview-outline button[aria-current] span { font-weight: 600; }
 #preview-outline button:is([data-level="3"], [data-level="4"], [data-level="5"], [data-level="6"]) span { padding-left: 0.75rem; }

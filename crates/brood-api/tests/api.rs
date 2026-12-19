@@ -771,6 +771,7 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
         "/markdown.js",
         "/settings.js",
         "/style.css",
+        "/icon.svg",
         "/vendor/xterm.mjs",
         "/vendor/xterm.css",
         "/vendor/addon-fit.mjs",
