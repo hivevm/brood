@@ -3567,9 +3567,9 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
 
 /// The page goes back to a Claude Code that runs by the command of its Session, so it looks for the
 /// command that `brood` and the API start, and leaves alone one with Remote Control.
+/// Verifies: API-sessions-resume-where-stopped
 #[test]
 fn the_web_ui_knows_claude_code_by_the_command_brood_starts() {
-    //! Verifies: API-sessions-resume-where-stopped
     let command = brood_client::claude::command(&["--remote-control".into()]);
     let [program, flag, _, name, argument] = &command[..] else {
         panic!("{command:?}");
