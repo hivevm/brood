@@ -905,10 +905,14 @@ function saveChat(name, chat) {
   }
 }
 
+// A chat begins with the mode that accepts edits, since a prompt cannot ask and Claude Code's own
+// default denies each one.
+const presetMode = "acceptEdits";
+
 // What each prompt hands Claude Code besides the conversation, by Workspace: `model`, `effort`,
 // and the permission `mode`; empty for Claude Code's own default. The chat keeps them.
 function optionsOf(chat) {
-  chat.options ??= { model: "", effort: "", mode: "" };
+  chat.options ??= { model: "", effort: "", mode: presetMode };
   return chat.options;
 }
 
@@ -1408,11 +1412,13 @@ $("prompt").addEventListener("submit", async (event) => {
   if (turns.get(chat) === now) turns.delete(chat);
 });
 
-// Another conversation keeps the options of the one before.
+// Another conversation keeps the options of the one before, but for the default mode.
 function newChat() {
   if (!selected) return;
   const before = chatOf(selected.name);
-  chats[selected.name] = { conversation: null, messages: [], options: { ...optionsOf(before) }, model: before.model };
+  const options = { ...optionsOf(before) };
+  options.mode ||= presetMode;
+  chats[selected.name] = { conversation: null, messages: [], options, model: before.model };
   saveChat(selected.name, chats[selected.name]);
   dropSuggestion();
   renderChat();
@@ -1634,7 +1640,7 @@ function command(text) {
       else openChoices(word);
       return "";
     case "plan":
-      set("mode", options.mode === "plan" && !value ? "" : "plan");
+      set("mode", options.mode === "plan" && !value ? presetMode : "plan");
       return value;
     case "remote-control":
       if ($("remote").disabled) return refuse("the Sessions are not listed yet, or it is being switched; try again.");
