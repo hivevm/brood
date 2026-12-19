@@ -682,40 +682,44 @@ interactive* go back to the one the page opened before where it still runs, else
 that runs without a client, such as after a new `brood serve`, and start one where there is none.
 They leave alone one that another client writes to, and one with Remote Control. *New shell* starts
 another. The terminal has the colors of the page, light or dark. Its tab Claude is a chat with
-Claude Code: Enter sends a prompt, Shift+Enter adds a line, each answer shows its Markdown, and each
-next prompt goes on with the same conversation until `/clear` starts another. The browser keeps each
-Workspace's chat, its last 100 messages. A file an answer names, by a link or by a path such as
-`src/main.rs:12`, opens beside the chat on a click: Markdown rendered or as its source, any other
-text with its line numbers. Strokes beside the rendered one stand for its headings: the colored one
-shows where you read, and under the pointer they open to a list that goes to the heading you click.
-A name without a folder or an extension, such as `Cargo.toml`, opens only where it is a link.
-Markdown larger than 256 KiB, or with a line of more than 5,000 characters, shows as its source. A
-binary file is there only to download, and one larger than 1 MiB does not open. The line under the
-prompt, as in Claude Code, sets what each prompt runs with: the model, the effort, and the mode,
-which Shift+Tab in the prompt switches too. In their menus the arrows move, and a digit chooses;
-`/model` also takes the name of a model the menu lacks. Each answer names the model and the tools
-that were denied, since a prompt cannot ask; another mode allows more. A `/` lists commands:
-`/model`, `/effort`, `/mode`, `/plan`, `/clear`, and `/remote-control` act in the page, and any
-other, such as a skill in the Workspace's `.claude`, goes to Claude Code. A file pasted, dropped, or
-added with *+*, such as a screenshot, goes into `.brood/uploads/` of the Workspace's folder, which
-git ignores, and the prompt names it; the files stay there until you delete them. *Remote*, at the
-left under the prompt, starts Claude Code with Remote Control in the background, to drive it from
-claude.ai or the Claude app; another click ends it. It goes on from a copy of the chat's
-conversation, so neither side sees what the other says afterwards. A green *Remote* says that this
-Claude Code runs, not that claude.ai reached it. It runs as a Session, which the list of Sessions
-opens where Claude Code asks for something first, such as a login or whether to trust the folder.
-The column on the right, which the button at the top right shows and hides, holds its state, its
-source, its use and peaks, its storage on the disk, its forwarded ports, and its Sessions, each with
-buttons to open, watch, or end it. The UI ends a login shell with SIGHUP and any other Session with
-SIGTERM, and offers SIGKILL for one that runs on. A port served over TCP is a link that opens it in
-a new tab. A stopped Workspace shows this column, the menu, and a *Start*, until it runs again. The
-UI starts a Git URL without a login unless you choose one, and always without its host command; use
-`brood up --allow-host-command` for that.
+Claude Code: Enter sends a prompt, Shift+Enter adds a line, while Claude Code works the chat shows
+what it does, each answer shows its Markdown as soon as it is there, and each next prompt goes on
+with the same conversation until `/clear` starts another. After an answer, Claude Code may suggest
+the next prompt, grey in the empty field: Tab or the right arrow takes it, Enter then sends it, and
+typing dismisses it. Each suggestion counts toward your usage limit; *Settings* turns them off. The
+browser keeps each Workspace's chat, its last 100 messages. A file an answer names, by a link or by
+a path such as `src/main.rs:12`, opens beside the chat on a click: Markdown rendered or as its
+source, any other text with its line numbers. Strokes beside the rendered one stand for its
+headings: the colored one shows where you read, and under the pointer they open to a list that goes
+to the heading you click. A name without a folder or an extension, such as `Cargo.toml`, opens only
+where it is a link. Markdown larger than 256 KiB, or with a line of more than 5,000 characters,
+shows as its source. A binary file is there only to download, and one larger than 1 MiB does not
+open. The line under the prompt, as in Claude Code, sets what each prompt runs with: the model, the
+effort, and the mode, which Shift+Tab in the prompt switches too. In their menus the arrows move,
+and a digit chooses; `/model` also takes the name of a model the menu lacks. Each answer names the
+model and the tools that were denied, since a prompt cannot ask; another mode allows more. A `/`
+lists commands: `/model`, `/effort`, `/mode`, `/plan`, `/clear`, and `/remote-control` act in the
+page, and any other, such as a skill in the Workspace's `.claude`, goes to Claude Code. A file
+pasted, dropped, or added with *+*, such as a screenshot, goes into `.brood/uploads/` of the
+Workspace's folder, which git ignores, and the prompt names it; the files stay there until you
+delete them. *Remote*, at the left under the prompt, starts Claude Code with Remote Control in the
+background, to drive it from claude.ai or the Claude app; another click ends it. It goes on from a
+copy of the chat's conversation, so neither side sees what the other says afterwards. A green
+*Remote* says that this Claude Code runs, not that claude.ai reached it. It runs as a Session, which
+the list of Sessions opens where Claude Code asks for something first, such as a login or whether to
+trust the folder. The column on the right, which the button at the top right shows and hides, holds
+its state, its source, its use and peaks, its storage on the disk, its forwarded ports, and its
+Sessions, each with buttons to open, watch, or end it. The UI ends a login shell with SIGHUP and any
+other Session with SIGTERM, and offers SIGKILL for one that runs on. A port served over TCP is a
+link that opens it in a new tab. A stopped Workspace shows this column, the menu, and a *Start*,
+until it runs again. The UI starts a Git URL without a login unless you choose one, and always
+without its host command; use `brood up --allow-host-command` for that.
 
 *Settings*, in the same menu, opens a dialog. It sets the colours, light, dark, or as the system has
-them, and the text size and the cursor of the terminals. Each such change holds at once, also in a
-terminal that is open, and stays in this browser alone. The sections *Starts*, *Logins*, and
-*Telemetry* change the [settings](#settings) of the host, which `brood` reads too.
+them, the text size and the cursor of the terminals, and whether the chat suggests the next prompt.
+Each such change holds at once, also in a terminal that is open, and stays in this browser alone.
+The sections *Starts*, *Logins*, and *Telemetry* change the [settings](#settings) of the host, which
+`brood` reads too.
 
 Ctrl-C ends `brood serve` alone. The Workspaces run on with their Sessions, and the
 [daemon](#the-daemon) with the forwards. `brood serve` names each as it ends, with the command that

@@ -840,13 +840,23 @@ function still(workspace) {
   return selected?.name === workspace.name;
 }
 
-// Claude Code as a chat: each prompt runs it headless and answers as JSON, and each next prompt
+// Claude Code as a chat: each prompt runs it headless and is read as it comes, and each next prompt
 // resumes the conversation by the id the last answer gave. The browser keeps each Workspace's
 // chat, its last 100 messages, so that a reload or a switch shows it again.
 
 const chats = {};
-// The Workspaces whose prompt Claude Code works on now.
-const pending = new Set();
+// The prompt that Claude Code works on now or that waits for it, by Workspace name. Each is a turn
+// of its own, which a process of an earlier one, still running, leaves alone.
+const pending = new Map();
+// What Claude Code does for the prompt pending, in a line, by Workspace name.
+const doing = {};
+// The end of the last turn of each chat, whose process may run on after its answer, as for a
+// suggestion.
+const turns = new WeakMap();
+// The next prompt Claude Code suggests, by Workspace name.
+const suggested = {};
+// The Workspaces whose Claude Code knows no `--prompt-suggestions`.
+const withoutSuggestions = new Set();
 // The prompt typed but not sent, by Workspace name.
 const drafts = {};
 // The files attached to the next prompt, by Workspace name: each with its `name`, its `state`
@@ -1075,6 +1085,7 @@ function renderChat() {
   const name = selected.name;
   const chat = chatOf(name);
   showOptions(chat);
+  showSuggestion();
   renderAttachments();
   const nodes = chat.messages.map((m) => {
     if (m.role === "user") {
@@ -1098,7 +1109,9 @@ function renderChat() {
   });
   if (pending.has(name)) {
     nodes.push(element("div", { className: "message assistant working" },
-      element("span", { className: "dots", textContent: "Claude Code is working" })));
+      element("span", { className: "dots", textContent: "Claude Code is working" }),
+      // Not read aloud at each change, as the answer is.
+      element("div", { className: "doing", ariaLive: "off", textContent: doing[name] ?? "" })));
   }
   $("messages").replaceChildren(...nodes);
   $("chat-empty").hidden = nodes.length > 0;
@@ -1106,53 +1119,228 @@ function renderChat() {
   $("chat").scrollTop = $("chat").scrollHeight;
 }
 
-// What one run of Claude Code answered, as a message of the chat; the conversation's id where
-// it gave one.
-function reply(answer, chat, model) {
-  const how = answer.exit.signal ? `signal ${answer.exit.signal}` : `status ${answer.exit.code}`;
-  const stderr = answer.stderr.trim();
-  if (answer.exit.code === 127) {
+// A line of Claude Code's as what it does now, or null where it says nothing of that.
+function doingOf(line) {
+  const block = line.type === "assistant" ? line.message?.content?.at(-1) : null;
+  if (block?.type === "thinking") return "Thinking";
+  const input = block?.input ?? {};
+  const text = block?.type === "text" ? block.text
+    : block?.type === "tool_use" ? [block.name, input.description ?? input.file_path ?? input.command
+      ?? input.pattern ?? input.query ?? input.url].filter(Boolean).join(" · ")
+      : null;
+  return text ? text.trim().replace(/\s+/g, " ").slice(0, 200) : null;
+}
+
+// What a chat's prompt runs with, as chosen when it was sent.
+function turnOf(chat) {
+  return { args: argsOf(chat), model: optionsOf(chat).model };
+}
+
+function showDoing(workspace, text) {
+  doing[workspace.name] = text;
+  const shown = still(workspace) && $("messages").querySelector(".working .doing");
+  if (shown) shown.textContent = text;
+}
+
+// What Claude Code gave as the result of a run, as a message of the chat; the conversation's id
+// where it gave one.
+function replyOf(result, run, chat, model) {
+  if (result.session_id) chat.conversation = result.session_id;
+  const models = Object.keys(result.modelUsage ?? {});
+  // The first model is the one the conversation ran with; others helped, such as for a title.
+  // Without a model asked for, it is the default.
+  if (models.length && !model) chat.model = models[0];
+  const meta = [`Session ${run.session}`];
+  if (models.length) meta.push(models.join(", "));
+  if (result.duration_ms != null) meta.push(`${(result.duration_ms / 1000).toFixed(1)} s`);
+  if (result.num_turns != null) meta.push(`${result.num_turns} turns`);
+  if (result.total_cost_usd != null) meta.push(`$${result.total_cost_usd.toFixed(4)}`);
+  // With a prompt Claude Code cannot ask; the mode decides what it may do unasked.
+  const denied = [...new Set((result.permission_denials ?? []).map((d) => d.tool_name).filter(Boolean))];
+  if (denied.length) meta.push(`denied: ${denied.join(", ")}; the mode allows more`);
+  // `subtype` names a failed run as `error_…`; `is_error` says it where Claude Code sets it.
+  const failed = result.is_error === true || String(result.subtype ?? "").startsWith("error");
+  // A run stopped short, such as by its limit of turns, may give no result.
+  const text = typeof result.result === "string" && result.result
+    ? result.result : `Claude Code stopped without a result (${result.subtype ?? "no subtype"}).`;
+  return { role: failed ? "error" : "assistant", text, meta: meta.join(" · "), stderr: run.stderr.trim() };
+}
+
+// A run that ended without a result, as a message of the chat.
+function replyWithout(run, chat) {
+  const stderr = run.stderr.trim();
+  if (run.error) return { role: "error", text: run.error, stderr };
+  if (run.exit.code === 127) {
     return { role: "error", text: "Claude Code did not start; is it installed in the Workspace?", stderr };
   }
-  let result = null;
-  try {
-    result = JSON.parse(answer.stdout);
-  } catch {
-    result = null;
-  }
-  if (result && (typeof result.result === "string" || result.subtype)) {
-    if (result.session_id) chat.conversation = result.session_id;
-    const models = Object.keys(result.modelUsage ?? {});
-    // The first model is the one the conversation ran with; others helped, such as for a title.
-    // Without a model asked for, it is the default.
-    if (models.length && !model) chat.model = models[0];
-    const meta = [`Session ${answer.session}`];
-    if (models.length) meta.push(models.join(", "));
-    if (result.duration_ms != null) meta.push(`${(result.duration_ms / 1000).toFixed(1)} s`);
-    if (result.num_turns != null) meta.push(`${result.num_turns} turns`);
-    if (result.total_cost_usd != null) meta.push(`$${result.total_cost_usd.toFixed(4)}`);
-    // With a prompt Claude Code cannot ask; the mode decides what it may do unasked.
-    const denied = [...new Set((result.permission_denials ?? []).map((d) => d.tool_name).filter(Boolean))];
-    if (denied.length) meta.push(`denied: ${denied.join(", ")}; the mode allows more`);
-    // `subtype` names a failed run as `error_…`; `is_error` says it where Claude Code sets it.
-    const failed = result.is_error === true || String(result.subtype ?? "").startsWith("error");
-    // A run stopped short, such as by its limit of turns, may give no result.
-    const text = typeof result.result === "string" && result.result
-      ? result.result : `Claude Code stopped without a result (${result.subtype ?? "no subtype"}).`;
-    return { role: failed ? "error" : "assistant", text, meta: meta.join(" · "), stderr };
-  }
-  const ok = answer.exit.code === 0 && !answer.exit.signal;
-  const text = answer.stdout.trim()
+  const how = run.exit.signal ? `signal ${run.exit.signal}` : `status ${run.exit.code}`;
+  const ok = run.exit.code === 0 && !run.exit.signal;
+  const text = run.other.trim()
     || (chat.conversation && !ok
       ? "Claude Code could not go on with this conversation; /clear starts another."
       : "Claude Code printed nothing.");
-  return {
-    role: ok ? "assistant" : "error",
-    text: text + (answer.truncated ? "\n\n[the output was cut at 4 MiB per stream]" : ""),
-    meta: `Session ${answer.session} · ended with ${how}`,
-    stderr,
-  };
+  return { role: ok ? "assistant" : "error", text, meta: `Session ${run.session} · ended with ${how}`, stderr };
 }
+
+// Runs Claude Code with a prompt as a Session and reads it as it comes
+// (API-claude-prompt-read-as-stream). `onSession` gets the Session's id, and `onLine` each line it
+// prints as JSON, with the run. The run comes back once it ended: its `exit` or its `error`, its
+// `stderr`, and in `other` what was no JSON. A line may be cut where the page read too slowly, so
+// one that does not parse is no error.
+async function runClaude(workspace, prompt, args, onLine, onSession) {
+  const at = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
+  const run = { session: null, exit: null, error: null, stderr: "", other: "" };
+  try {
+    const response = await fetch(`${at}/claude`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, args, detach: true }),
+    });
+    const answer = await response.json();
+    if (!response.ok) return { ...run, error: answer.error ?? `refused with ${response.status}` };
+    run.session = answer.session;
+    onSession(run.session);
+  } catch (e) {
+    return { ...run, error: String(e) };
+  }
+  let rest = "";
+  const read = (line) => {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(line);
+    } catch { /* Not JSON. */ }
+    if (parsed?.type) onLine(parsed, run);
+    else run.other = `${run.other}${line}\n`.slice(-20000);
+  };
+  await new Promise((resolve) => {
+    const socket = new WebSocket(`${wsBase}${at}/process?session=${run.session}`);
+    socket.addEventListener("message", (event) => {
+      const message = JSON.parse(event.data);
+      if (message.stdout !== undefined) {
+        const lines = (rest + message.stdout).split("\n");
+        rest = lines.pop();
+        lines.forEach(read);
+      } else if (message.stderr !== undefined) {
+        run.stderr = (run.stderr + message.stderr).slice(-20000);
+      } else if (message.exit) {
+        run.exit = message.exit;
+        if (rest) read(rest);
+      } else if (message.taken_over) {
+        run.error = `Another client took Session ${run.session} over; Claude Code runs on there.`;
+      } else if (message.error) {
+        run.error = message.error;
+      }
+      if (run.exit || run.error) resolve();
+    });
+    socket.addEventListener("close", () => {
+      if (!run.exit) run.error ??= `The connection to Session ${run.session} closed; Claude Code may run on there.`;
+      resolve();
+    });
+  });
+  return run;
+}
+
+// Waits until the process that the chat started last ended, where the page did not see its end: it
+// was reloaded, or another client took the Session over. Returns why the server refuses to say so,
+// as to the page of an earlier `brood serve` or for a paused Workspace: the process may still run
+// then, so the chat keeps it. After any other failure it asks again.
+async function untilEnded(workspace, chat) {
+  for (;;) {
+    let refused = null;
+    const sessions = await fetchSessions(workspace).catch((e) => {
+      if (e.status < 500) refused = e.message;
+      return null;
+    });
+    if (refused) return refused;
+    // The ids begin again with the Brood Server, so the command says whether it is a prompt.
+    if (sessions && !sessions.some((s) => s.id === chat.process && !s.exit && s.command.includes("stream-json"))) break;
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  delete chat.process;
+  return null;
+}
+
+// Sends a prompt of the chat and puts each answer into it, the first as soon as it is there; one
+// `refused` already gets only the reason.
+async function ask(workspace, chat, prompt, turn, refused = null) {
+  const { name } = workspace;
+  const show = () => {
+    saveChat(name, chat);
+    if (still(workspace)) renderChat();
+  };
+  const isPending = () => pending.get(name) === turn;
+  let last = null;
+  const onLine = (line, run) => {
+    const now = doingOf(line);
+    if (now && isPending()) showDoing(workspace, now);
+    if (line.type === "result") {
+      last = replyOf(line, run, chat, turn.model);
+      // A further answer, as after a task in the background, stands before a prompt sent since.
+      const waits = pending.has(name) && !isPending() && chats[name] === chat;
+      chat.messages.splice(chat.messages.length - (waits ? 1 : 0), 0, last);
+      // The process may run on for its suggestion, while the user reads and types.
+      if (isPending()) pending.delete(name);
+      show();
+    } else if (line.type === "prompt_suggestion" && typeof line.suggestion === "string") {
+      // Too late where the user typed, sent the next prompt, or cleared the chat.
+      const typed = still(workspace) ? $("prompt-text").value : drafts[name];
+      if (typed || pending.has(name) || chats[name] !== chat || !settings.promptSuggestions) return;
+      suggested[name] = line.suggestion.trim();
+      showSuggestion();
+    }
+  };
+  const start = async (suggestions) => {
+    if (refused) return { error: refused, stderr: "" };
+    const run = await runClaude(workspace, prompt, [
+      "--output-format", "stream-json", "--verbose",
+      ...(suggestions ? ["--prompt-suggestions"] : []),
+      ...(chat.conversation ? ["--resume", chat.conversation] : []),
+      ...turn.args,
+    ], onLine, (session) => {
+      chat.process = session;
+      saveChat(name, chat);
+    });
+    if (run.exit) delete chat.process;
+    return run;
+  };
+  const suggestions = settings.promptSuggestions && !withoutSuggestions.has(name);
+  let run = await start(suggestions);
+  // An older Claude Code refuses the flag before it reads the prompt.
+  if (suggestions && !last && /unknown option.*--prompt-suggestions/.test(run.stderr)) {
+    withoutSuggestions.add(name);
+    run = await start(false);
+  }
+  if (last) {
+    // Drawn again only for what came on stderr after the answer, since that scrolls to the end.
+    const stderr = run.stderr.trim();
+    if (last.stderr === stderr) return saveChat(name, chat);
+    last.stderr = stderr;
+  } else {
+    chat.messages.push(replyWithout(run, chat));
+    if (isPending()) pending.delete(name);
+  }
+  show();
+}
+
+// The suggestion stands in the empty prompt as its placeholder, so that it goes with the first
+// character typed.
+const promptHint = $("prompt-text").placeholder;
+
+function showSuggestion() {
+  $("prompt-text").placeholder = (selected && suggested[selected.name]) || promptHint;
+}
+
+function dropSuggestion() {
+  if (!selected) return;
+  delete suggested[selected.name];
+  showSuggestion();
+}
+
+onChange(() => {
+  if (settings.promptSuggestions) return;
+  for (const name of Object.keys(suggested)) delete suggested[name];
+  showSuggestion();
+});
 
 $("prompt").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1181,36 +1369,28 @@ $("prompt").addEventListener("submit", async (event) => {
   attached[workspace.name] = (attached[workspace.name] ?? []).filter((f) => f.state === "failed");
   $("prompt-text").value = "";
   fitPrompt();
-  pending.add(workspace.name);
+  dropSuggestion();
+  delete doing[workspace.name];
+  const turn = turnOf(chat);
+  pending.set(workspace.name, turn);
   renderChat();
   // Claude Code reads the files where the upload put them, in the Workspace's folder.
   if (files.length) {
     text = `${text || "See the attached files."}\n\nAttached files:\n${files.map((f) => `- ${f.path}`).join("\n")}`;
   }
-  const args = [
-    "--output-format", "json",
-    ...(chat.conversation ? ["--resume", chat.conversation] : []),
-    ...argsOf(chat),
-  ];
-  const { model } = optionsOf(chat);
-  let message;
-  try {
-    const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/claude`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: text, args }),
-    });
-    const answer = await response.json();
-    message = response.ok
-      ? reply(answer, chat, model)
-      : { role: "error", text: answer.error ?? `refused with ${response.status}` };
-  } catch (e) {
-    message = { role: "error", text: String(e) };
-  }
-  pending.delete(workspace.name);
-  chat.messages.push(message);
-  saveChat(workspace.name, chat);
-  if (still(workspace)) renderChat();
+  // Two processes must not write one conversation.
+  const before = turns.get(chat);
+  const now = (async () => {
+    if (before || (chat.process && chat.conversation)) showDoing(workspace, "Waiting for the last run to end");
+    await before;
+    // Without a conversation to go on with, the prompt starts one of its own.
+    const refused = chat.process && chat.conversation ? await untilEnded(workspace, chat) : null;
+    showDoing(workspace, "");
+    await ask(workspace, chat, text, turn, refused);
+  })();
+  turns.set(chat, now);
+  await now;
+  if (turns.get(chat) === now) turns.delete(chat);
 });
 
 // Another conversation keeps the options of the one before.
@@ -1219,6 +1399,7 @@ function newChat() {
   const before = chatOf(selected.name);
   chats[selected.name] = { conversation: null, messages: [], options: { ...optionsOf(before) }, model: before.model };
   saveChat(selected.name, chats[selected.name]);
+  dropSuggestion();
   renderChat();
   $("prompt-text").focus();
 }
@@ -1547,15 +1728,26 @@ function markSlash(by) {
 }
 
 $("prompt-text").addEventListener("input", showSlash);
+$("prompt-text").addEventListener("input", dropSuggestion);
 $("prompt-text").addEventListener("blur", closeSlash);
 
 // Enter sends; Shift+Enter, or Enter while a word is still composed, adds a line. While the list
 // of commands is open, the arrows move in it, Tab takes the entry marked, and so does Enter where
-// it is not yet what is typed; Escape closes it. Shift+Tab goes to the next mode.
+// it is not yet what is typed; Escape closes it. Shift+Tab goes to the next mode. In an empty
+// prompt, Tab and the right arrow take the suggestion, where there is one.
 $("prompt-text").addEventListener("keydown", (event) => {
   if (event.key === "Tab" && event.shiftKey && !event.isComposing) {
     event.preventDefault();
     cycleMode();
+    return;
+  }
+  const suggestion = suggested[selected?.name];
+  if (suggestion && !$("prompt-text").value && ["Tab", "ArrowRight"].includes(event.key)
+    && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    $("prompt-text").value = suggestion;
+    dropSuggestion();
+    fitPrompt();
     return;
   }
   if (slashShown.length && !event.isComposing) {
@@ -1596,7 +1788,9 @@ $("prompt-text").addEventListener("input", fitPrompt);
 async function fetchSessions(workspace) {
   const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/sessions`);
   const answer = await response.json();
-  if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(answer.error ?? `refused with ${response.status}`), { status: response.status });
+  }
   return answer;
 }
 
@@ -1937,6 +2131,8 @@ $("remove-workspace").addEventListener("click", async () => {
   // Its chat goes with it: a new Workspace of the same name starts without it.
   delete chats[workspace.name];
   delete drafts[workspace.name];
+  delete suggested[workspace.name];
+  withoutSuggestions.delete(workspace.name);
   localStorage.removeItem(chatKey(workspace.name));
   if (!looked || selected) return;
   showMiddle("placeholder");
