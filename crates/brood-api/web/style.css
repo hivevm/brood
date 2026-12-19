@@ -129,6 +129,9 @@ h1 {
   letter-spacing: -0.01em;
 }
 
+#sidebar h1 { display: flex; align-items: center; gap: 0.45rem; }
+#sidebar h1 img { width: 1.6rem; height: 1.6rem; }
+
 .pill {
   font-size: 0.72rem;
   color: var(--muted);
