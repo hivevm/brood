@@ -244,6 +244,7 @@ const phaseNames = {
   "host-network": "On the host's network",
   "host-requirements": "Less than hostRequirements asks",
   "logins-withheld": "Without a login",
+  "logins-trusted": "With a trusted source's logins",
   "logins-replaced": "With the profile's login",
   "logins-missing": "Sign in",
   "selinux-off": "Without SELinux separation",
@@ -422,9 +423,9 @@ function showStartHint() {
   $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
   folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
-  // What holds without a choice: a Git URL never gets a login unasked.
+  // What holds without a choice: a Git URL gets a login only from a trusted source.
   const logins = hostSettings["logins.default"]?.value ?? "host";
-  $("logins-default").textContent = url ? "As usual: none for a Git URL"
+  $("logins-default").textContent = url ? "As usual: what a trusted source gives, else none"
     : `As the settings say: ${{ host: "the host's own", none: "none" }[logins] ?? `profile ${logins}`}`;
   from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");

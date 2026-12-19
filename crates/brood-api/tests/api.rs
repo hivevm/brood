@@ -165,7 +165,8 @@ impl Backend for Fake {
         unreachable!("the API's tests start no Definition with a build")
     }
     async fn link_target(&self, _: &str, _: &str) -> Result<Option<String>, CoreError> {
-        unreachable!("the API's tests start no Definition with a build")
+        // No path in the volume of the clones is a symbolic link.
+        Ok(None)
     }
     async fn pull(&self, _: &str) -> Result<(), CoreError> {
         Ok(())
@@ -1242,6 +1243,10 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
             "start.claude",
         ),
         (r#"{ "start.cloneInto": "/other", "nope": true }"#, "'nope'"),
+        (
+            r#"{ "start.cloneInto": "/other", "logins.trusted": { "github.com/*": "host" } }"#,
+            "logins.trusted",
+        ),
         ("[]", "JSON object"),
     ] {
         let (status, body) = patch(wrong).await;
@@ -3709,6 +3714,25 @@ fn a_new_chat_of_the_web_ui_accepts_edits() {
     ] {
         assert!(app.contains(rule), "no {rule}");
     }
+}
+
+/// The settings dialog asks before it trusts a source, and before one it removes falls to its
+/// owner's entry. It reads the list anew before it changes it. No test here runs the page, so each
+/// rule is looked for in its script.
+/// Verifies: SEC-logins-for-trusted-urls
+#[test]
+fn the_web_ui_asks_before_a_source_gets_more_logins() {
+    let script = include_str!("../web/settings.js");
+    for rule in [
+        r#"if (logins !== "none" && !confirm("#,
+        "if (wider && !confirm(",
+        r#"const { settings: now } = await request("settings");"#,
+        "if (await changeTrusted((now) => ({ ...without(now, source), [source]: logins })))",
+    ] {
+        assert!(script.contains(rule), "no {rule}");
+    }
+    let sends = script.matches(r#"{ "logins.trusted": "#).count();
+    assert_eq!(sends, 1, "each change goes through changeTrusted");
 }
 
 /// The page goes back to a shell by the rules below, which no test here can run: each is looked for

@@ -329,6 +329,9 @@ main {
 #start-hint { margin: 0; }
 .with-button { display: flex; gap: 0.45rem; }
 .with-button input { flex: 1; min-width: 0; }
+#add-trusted { flex-wrap: wrap; }
+#add-trusted input { flex-basis: 100%; }
+#add-trusted select { flex: 1; min-width: 0; }
 
 #folder-chooser {
   width: min(36rem, calc(100vw - 2rem));

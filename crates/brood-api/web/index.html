@@ -383,6 +383,18 @@
               maxlength="32" pattern="[a-z][a-z0-9\-]*" title="a-z, 0-9, and -, starting with a letter">
             <button type="submit">Add profile</button>
           </form>
+          <h4>Trusted Git sources</h4>
+          <p class="muted">A new Workspace from a Git URL gets no login, unless its repository or its owner is listed here. Whoever can write to such a repository can use the login.</p>
+          <ul id="trusted-sources" class="profiles"></ul>
+          <form id="add-trusted" class="with-button">
+            <input id="trusted-source" aria-label="Repository, or an owner's repositories" required
+              placeholder="github.com/me/* or github.com/me/app" spellcheck="false" autocapitalize="none">
+            <select id="trusted-logins" aria-label="Logins it gets" data-login-profiles>
+              <option value="host">The host's own</option>
+              <option value="none">None</option>
+            </select>
+            <button type="submit">Trust</button>
+          </form>
         </section>
         <section id="settings-telemetry" aria-labelledby="settings-telemetry-title" hidden>
           <h3 id="settings-telemetry-title">Telemetry</h3>
