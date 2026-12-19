@@ -1388,6 +1388,42 @@ async fn claude_opens_interactively_in_the_terminal() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let mut socket = served
+        .socket(
+            "/api/v1/workspaces/alpha/terminal?claude=true&remoteControl=true\
+             &resume=0b6c-41&model=sonnet&effort=high&permissionMode=plan",
+        )
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"typed\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "got[typed]").await;
+    assert!(
+        seen.contains(
+            "stub[--remote-control --fork-session --resume 0b6c-41 --model sonnet --effort high \
+             --permission-mode plan]"
+        ),
+        "{seen:?}"
+    );
+    // A value that would read as a flag is refused before the upgrade.
+    for path in [
+        "/api/v1/workspaces/alpha/terminal?claude=true&resume=--dangerously-skip-permissions",
+        "/api/v1/workspaces/alpha/terminal?claude=true&model=",
+        "/api/v1/workspaces/alpha/terminal?claude=true&effort=-x",
+        "/api/v1/workspaces/alpha/terminal?claude=true&permissionMode=",
+    ] {
+        match served.socket(path).await {
+            Err(WsError::Http(response)) => assert_eq!(response.status(), 400, "{path}"),
+            other => panic!("{path}: expected 400, got {:?}", other.map(|_| ())),
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn claude_not_installed_ends_with_127_and_a_bad_request_is_json() {
     let served = Served::start_with(Fake::with(TWO), "brood-no-such-claude").await;
     let (status, body) = served
@@ -1470,6 +1506,69 @@ async fn the_files_of_a_workspace_list_and_open_read_only() {
     ] {
         let (status, head, _) = served.get(path, &auth).await;
         assert_eq!(status, wanted, "{path}: {head}");
+    }
+}
+
+// Verifies: API-uploads-written-into-workspace
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_lands_under_the_uploads_folder_by_a_name_of_its_own() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let uploads = scratch().join("work").join(brood_api::UPLOADS);
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/uploads?name=..%2F..%2F.bashrc%20copy.png",
+            "picture",
+        )
+        .await;
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let path = std::path::PathBuf::from(answer["path"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(), uploads, "{answer}");
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert!(name.ends_with("-bashrc_copy.png"), "{name}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"picture");
+    assert_eq!(answer["size"], 7);
+    // The folder keeps itself out of git.
+    assert_eq!(std::fs::read(uploads.join(".gitignore")).unwrap(), b"*\n");
+
+    let (status, body) = served.post("/api/v1/workspaces/alpha/uploads", "").await;
+    assert_eq!(status, 201);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        answer["path"].as_str().unwrap().ends_with("-upload"),
+        "{answer}"
+    );
+
+    let large = "x".repeat(brood_api::MAX_UPLOAD + 1);
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/uploads?name=big", &large)
+        .await;
+    assert_eq!(status, 413);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(answer["error"].is_string(), "{answer}");
+    let (status, _) = served
+        .post("/api/v1/workspaces/beta/uploads?name=x", "x")
+        .await;
+    assert_eq!(status, 409);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_past_the_limit_is_refused_in_json() {
+    let served = Served::start(Fake::with(TWO)).await;
+    // One byte past axum's limit of 2 MiB. The server reads it all before it refuses; of a larger one
+    // it closes the connection while the rest is still sent.
+    let large = "x".repeat(2 * 1024 * 1024 + 1);
+    for (method, path) in [
+        ("POST", "/api/v1/workspaces/alpha/claude"),
+        ("POST", "/api/v1/workspaces/alpha/run"),
+        ("POST", "/api/v1/workspaces/alpha/sessions/1/kill"),
+        ("POST", "/api/v1/logins"),
+        ("PATCH", "/api/v1/settings"),
+    ] {
+        let (status, body) = served.send_json(method, path, &large).await;
+        assert_eq!(status, 413, "{path}");
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(answer["error"].is_string(), "{path}: {answer}");
     }
 }
 
@@ -3460,4 +3559,50 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     let (status, body) = engine().await;
     assert_eq!(status, 502, "{body}");
     assert!(body["error"].is_string(), "{body}");
+}
+
+/// A name declared twice at the top of a script is a syntax error: the browser runs none of it, and
+/// the page stays at "connecting".
+#[test]
+fn the_web_uis_scripts_declare_no_top_level_name_twice() {
+    for (script, text) in [
+        ("app.js", include_str!("../web/app.js")),
+        ("markdown.js", include_str!("../web/markdown.js")),
+        ("settings.js", include_str!("../web/settings.js")),
+    ] {
+        let mut seen = std::collections::HashSet::new();
+        for line in text.lines() {
+            // `import { a, b as c } from "…"` declares `a` and `c`.
+            if let Some(names) = line
+                .strip_prefix("import {")
+                .and_then(|rest| rest.split_once('}'))
+            {
+                for name in names.0.split(',') {
+                    let name = name.rsplit(" as ").next().unwrap().trim();
+                    assert!(
+                        seen.insert(name.to_string()),
+                        "{script} declares {name} twice"
+                    );
+                }
+                continue;
+            }
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let line = line.strip_prefix("async ").unwrap_or(line);
+            let Some(rest) = ["const ", "let ", "class ", "function "]
+                .iter()
+                .find_map(|word| line.strip_prefix(word))
+            else {
+                continue;
+            };
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+                .collect();
+            assert!(
+                name.is_empty() || seen.insert(name.clone()),
+                "{script} declares {name} twice"
+            );
+        }
+        assert!(!seen.is_empty(), "{script}: no declaration found");
+    }
 }

@@ -194,24 +194,37 @@ $("new").addEventListener("click", () => {
   $("clone-from").focus();
 });
 
+// The badge of the connection to brood serve: its `state` gives the color, `good`, `waiting`, or
+// `bad`, and `why` its tooltip.
+function showConnection(state, text, why = "") {
+  connection.dataset.state = state;
+  // Written only when it changes, since a screen reader says it each time.
+  if (connection.textContent !== text) connection.textContent = text;
+  connection.title = why;
+}
+
 function watch() {
+  let opened = false;
   const socket = new WebSocket(`${wsBase}/api/v1/events`);
-  socket.addEventListener("open", () => { connection.textContent = "live"; });
+  socket.addEventListener("open", () => {
+    opened = true;
+    showConnection("good", "live");
+  });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     if (message.workspaces) {
-      connection.textContent = "live";
-      connection.title = "";
+      showConnection("good", "live");
       workspaces = message.workspaces;
       render();
       openStarted();
     } else if (message.error) {
-      connection.textContent = "engine error";
-      connection.title = message.error;
+      showConnection("bad", "engine error", message.error);
     }
   });
   socket.addEventListener("close", () => {
-    connection.textContent = "reconnecting";
+    // One that broke is tried again; one that did not even open found no server.
+    if (opened) showConnection("waiting", "reconnecting");
+    else showConnection("bad", "offline", "brood serve does not answer. After a restart, open the address it prints: its token is new.");
     setTimeout(watch, 2000);
   });
 }
@@ -549,6 +562,7 @@ function select(workspace) {
     $("run-display").hidden = true;
     runnables = [];
     listed = [];
+    listedOf = null;
     $("content").textContent = "";
     $("entries").replaceChildren();
     $("crumbs").replaceChildren();
@@ -575,7 +589,8 @@ function select(workspace) {
     $("locked-start").hidden = active(workspace.state);
     return;
   }
-  if (detailsWanted) loadSessions();
+  showRemote();
+  loadSessions();
   renderChat();
   fitPrompt();
   // The shell this page opened here before, or a new one. Any other Session is opened from the
@@ -659,21 +674,54 @@ async function openOwn(kind) {
     if (found?.attached && kept.restored) found = null;
   }
   if (found) delete kept.restored;
-  openTerminal({ claude: kind === "claude", session: found?.id ?? null, kind });
+  openTerminal({ claude: kind !== "shell", session: found?.id ?? null, kind });
+}
+
+// The terminal's colors, which follow the page's theme: text and background come from the style
+// sheet, the 16 named colors stand readable on them.
+const darkScheme = matchMedia("(prefers-color-scheme: dark)");
+const namedColors = {
+  light: {
+    black: "#1f1f1e", red: "#b3261e", green: "#2a7a4b", yellow: "#8a5a00",
+    blue: "#2459b8", magenta: "#8a3aa8", cyan: "#1f6f78", white: "#73726c",
+    brightBlack: "#5f5e59", brightRed: "#c9372c", brightGreen: "#2e8b57", brightYellow: "#9a6700",
+    brightBlue: "#3b78d8", brightMagenta: "#a44cc4", brightCyan: "#25808a", brightWhite: "#3a3a37",
+  },
+  dark: {
+    black: "#6b6a65", red: "#f2827a", green: "#5fbf86", yellow: "#e3b341",
+    blue: "#6f9ff0", magenta: "#c792ea", cyan: "#6cc5cf", white: "#d5d4ce",
+    brightBlack: "#8a8983", brightRed: "#ff9e96", brightGreen: "#7ed6a2", brightYellow: "#f0c862",
+    brightBlue: "#92b8f7", brightMagenta: "#d9b0f3", brightCyan: "#8fdae2", brightWhite: "#ffffff",
+  },
+};
+
+function terminalColors() {
+  const dark = settings.theme === "dark" || (settings.theme === "system" && darkScheme.matches);
+  const { color, backgroundColor } = getComputedStyle(pane);
+  return {
+    theme: {
+      ...namedColors[dark ? "dark" : "light"],
+      foreground: color, background: backgroundColor, cursor: color, cursorAccent: backgroundColor,
+      selectionBackground: dark ? "#4a5a78" : "#bcd3f7",
+    },
+    // A program that takes the background for dark writes in pale colors: on the light one each is
+    // darkened until it reads.
+    minimumContrastRatio: dark ? 1 : 4.5,
+  };
 }
 
 // A terminal: the login shell, Claude Code in the Workspace's folder, or a terminal Session that
 // runs. Closing it, or the page, detaches; the Session runs on.
-
 function openTerminal({ claude = false, session: attach = null, watch = false, kind = claude ? "claude" : "shell" } = {}) {
   const workspace = selected;
   asked++;
   session?.close();
   pane.replaceChildren();
-  const what = attach ? `${watch ? "watching " : ""}Session ${attach}` : claude ? "Claude Code" : "shell";
+  const what = attach ? `${watch ? "watching " : ""}Session ${attach}`
+    : claude ? "Claude Code" : "shell";
   status.textContent = `${what} · connecting`;
 
-  const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize });
+  const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize, ...terminalColors() });
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   terminal.open(pane);
@@ -742,6 +790,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
     restyle() {
       terminal.options.cursorBlink = settings.terminalBlink;
       terminal.options.fontSize = settings.terminalSize;
+      Object.assign(terminal.options, terminalColors());
       fit.fit();
     },
     close() {
@@ -754,6 +803,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
 }
 
 onChange(() => session?.restyle());
+darkScheme.addEventListener("change", () => session?.restyle());
 
 // Whether `workspace` is still the one selected, so that a late answer writes nowhere else.
 function still(workspace) {
@@ -769,6 +819,9 @@ const chats = {};
 const pending = new Set();
 // The prompt typed but not sent, by Workspace name.
 const drafts = {};
+// The files attached to the next prompt, by Workspace name: each with its `name`, its `state`
+// (`uploading`, `done`, or `failed`), and its `path` in the Workspace or its `error`.
+const attached = {};
 
 function chatKey(name) {
   return `brood.chat.${name}`;
@@ -797,14 +850,210 @@ function saveChat(name, chat) {
   }
 }
 
+// What each prompt hands Claude Code besides the conversation, by Workspace: `model`, `effort`,
+// and the permission `mode`; empty for Claude Code's own default. The chat keeps them.
+function optionsOf(chat) {
+  chat.options ??= { model: "", effort: "", mode: "" };
+  return chat.options;
+}
+
+// `claude-opus-5-5` as "Opus 5.5"; any other name as it is.
+function modelName(id) {
+  const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(id) ?? [];
+  if (!family) return id;
+  return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
+}
+
+// What the menus offer, each value with its name. `/model` takes any other model as well.
+const offered = {
+  model: ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"].map((id) => [id, modelName(id)]),
+  effort: [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]],
+  mode: [["acceptEdits", "Accept edits"], ["plan", "Plan"], ["auto", "Auto"], ["dontAsk", "Don't ask"],
+    ["bypassPermissions", "Bypass permissions"]],
+};
+
+function nameOf(key, value) {
+  const known = offered[key].find(([v]) => v === value)?.[1] ?? (key === "model" ? modelName(value) : value);
+  return known[0].toUpperCase() + known.slice(1);
+}
+
+// The buttons under the prompt show what is chosen. The default model shows the one Claude Code
+// picked last; the default effort shows nothing.
+function showOptions(chat) {
+  const { model, effort, mode } = optionsOf(chat);
+  const shown = model || chat.model;
+  $("chat-model").replaceChildren(shown ? nameOf("model", shown) : "Default model",
+    ...(effort ? [element("span", { className: "effort", textContent: nameOf("effort", effort) })] : []));
+  $("chat-mode").textContent = mode ? nameOf("mode", mode) : "Default mode";
+  // The style sheet marks the modes that ask for nothing.
+  $("chat-mode").dataset.mode = mode;
+}
+
+function setOption(key, value) {
+  if (!selected) return;
+  const chat = chatOf(selected.name);
+  optionsOf(chat)[key] = value;
+  saveChat(selected.name, chat);
+  showOptions(chat);
+}
+
+// The modes Shift+Tab goes through, in Claude Code's order; from any other it goes to the first.
+// The ones that ask least, `dontAsk` and `bypassPermissions`, are only chosen by name.
+const cycledModes = ["", "acceptEdits", "plan", "auto"];
+
+function cycleMode() {
+  if (!selected) return;
+  const { mode } = optionsOf(chatOf(selected.name));
+  setOption("mode", cycledModes[(cycledModes.indexOf(mode) + 1) % cycledModes.length]);
+}
+
+// The menus of model, effort, and mode. The effort's opens beside its entry in the model's.
+
+function icon(path, className = "") {
+  const holder = element("span");
+  holder.innerHTML = `<svg viewBox="0 0 16 16" class="${className}" aria-hidden="true">${path}</svg>`;
+  return holder.firstChild;
+}
+
+// The entries of one option: each value, the one chosen with a check, the others with the digit
+// that chooses them, and last the default.
+function choicesOf(key, menu) {
+  const chat = chatOf(selected.name);
+  const value = optionsOf(chat)[key];
+  const entries = [...offered[key]];
+  // One given by its command, such as another model.
+  if (value && !entries.some(([v]) => v === value)) entries.push([value, nameOf(key, value)]);
+  entries.push(["", key === "model" && chat.model ? `Default (${nameOf("model", chat.model)})` : "Default"]);
+  return entries.map(([v, name], i) => {
+    const chosen = v === value;
+    const entry = element("button", { type: "button", role: "menuitemradio", ariaChecked: String(chosen) },
+      element("span", { className: "label", textContent: name }),
+      chosen ? icon('<path d="M3 8.5l3.5 3.5L13 4.5"/>', "tick")
+        : element("span", { className: "aside", textContent: String(i + 1) }));
+    entry.dataset.digit = i + 1;
+    entry.addEventListener("click", () => {
+      setOption(key, v);
+      menu.hidePopover();
+      $("prompt-text").focus();
+    });
+    return entry;
+  });
+}
+
+function entriesOf(menu) {
+  return [...menu.children].filter((node) => node.matches("button"));
+}
+
+function focusChosen(menu) {
+  (entriesOf(menu).find((b) => b.ariaChecked === "true") ?? entriesOf(menu)[0]).focus();
+}
+
+// The arrows move in a menu and a digit chooses; Escape closes it by itself, and Tab leaves it.
+function menuKeys(menu, event) {
+  if (event.key === "Tab") {
+    (menu.parentElement.closest("[popover]") ?? menu).hidePopover();
+    return;
+  }
+  const entries = entriesOf(menu);
+  const at = entries.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[event.key];
+  if (to !== undefined) entries.at(to % entries.length).focus();
+  else if (/^[1-9]$/.test(event.key)) entries.find((b) => b.dataset.digit === event.key)?.click();
+  else return;
+  event.preventDefault();
+}
+
+function effortEntry() {
+  const effort = optionsOf(chatOf(selected.name)).effort;
+  const sub = element("div", { id: "effort-menu", className: "choices", role: "menu", ariaLabel: "Effort", popover: "auto" });
+  const row = element("button", { type: "button", id: "effort-entry", role: "menuitem", ariaHasPopup: "menu", ariaExpanded: "false" },
+    element("span", { className: "label", textContent: "Effort" }),
+    element("span", { className: "aside", textContent: effort ? nameOf("effort", effort) : "Default" }),
+    icon('<path d="M6 3.5 10.5 8 6 12.5"/>'));
+  sub.append(...choicesOf("effort", $("model-menu")));
+  const open = (focus) => {
+    sub.togglePopover(true);
+    const at = row.getBoundingClientRect();
+    // At the right of its entry, or at the left where the window ends.
+    const left = at.right + 4 + sub.offsetWidth <= innerWidth ? at.right + 4 : Math.max(4, at.left - sub.offsetWidth - 4);
+    Object.assign(sub.style, { left: `${left}px`, bottom: `${Math.max(4, innerHeight - at.bottom - 6)}px` });
+    if (focus) focusChosen(sub);
+  };
+  sub.addEventListener("toggle", (event) => { row.ariaExpanded = String(event.newState === "open"); });
+  sub.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      sub.hidePopover();
+      row.focus();
+    } else {
+      menuKeys(sub, event);
+    }
+  });
+  row.addEventListener("mouseenter", () => open(false));
+  row.addEventListener("click", () => open(true));
+  row.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight") return;
+    event.preventDefault();
+    open(true);
+  });
+  return [row, sub];
+}
+
+for (const key of ["model", "mode"]) {
+  const menu = $(`${key}-menu`);
+  const button = $(`chat-${key}`);
+  menu.addEventListener("beforetoggle", (event) => {
+    if (event.target !== menu) return;
+    button.classList.toggle("open", event.newState === "open");
+    if (event.newState !== "open" || !selected) return;
+    menu.replaceChildren(...choicesOf(key, menu),
+      ...(key === "model" ? [element("hr"), ...effortEntry()] : []));
+    const at = button.getBoundingClientRect();
+    Object.assign(menu.style, { right: `${innerWidth - at.right}px`, bottom: `${innerHeight - at.top + 6}px` });
+  });
+  menu.addEventListener("toggle", (event) => {
+    if (event.target === menu && event.newState === "open" && !menu.contains(document.activeElement)) focusChosen(menu);
+  });
+  menu.addEventListener("keydown", (event) => menuKeys(menu, event));
+  // The pointer marks as the arrows do, and leaves the effort's menu.
+  menu.addEventListener("mouseover", (event) => {
+    const entry = event.target.closest("button");
+    if (!entry) return;
+    entry.focus();
+    if (entry.parentElement === menu && entry.id !== "effort-entry") $("effort-menu")?.togglePopover(false);
+  });
+}
+
+// Opens the menu that holds an option, for its command without a value.
+function openChoices(key) {
+  $(key === "mode" ? "mode-menu" : "model-menu").togglePopover(true);
+  if (key === "effort") $("effort-entry").click();
+}
+
+function argsOf(chat) {
+  const { model, effort, mode } = optionsOf(chat);
+  return [
+    ...(model ? ["--model", model] : []),
+    ...(effort ? ["--effort", effort] : []),
+    ...(mode ? ["--permission-mode", mode] : []),
+  ];
+}
+
 function renderChat() {
   if (!selected) return;
   const name = selected.name;
   const chat = chatOf(name);
+  showOptions(chat);
+  renderAttachments();
   const nodes = chat.messages.map((m) => {
     if (m.role === "user") {
-      return element("div", { className: "message user" },
-        element("div", { className: "bubble", textContent: m.text }));
+      const parts = [element("div", { className: "bubble", textContent: m.text })];
+      if (m.files?.length) {
+        parts.push(element("ul", { className: "files" },
+          ...m.files.map((f) => element("li", { textContent: f, title: f }))));
+      }
+      return element("div", { className: "message user" }, ...parts);
     }
     const body = element("div", { className: "markdown" });
     body.append(markdown(m.text));
@@ -823,13 +1072,13 @@ function renderChat() {
   }
   $("messages").replaceChildren(...nodes);
   $("chat-empty").hidden = nodes.length > 0;
-  $("prompt").querySelector("button").disabled = pending.has(name);
+  $("prompt").querySelector('button[type="submit"]').disabled = pending.has(name) || uploading(name);
   $("chat").scrollTop = $("chat").scrollHeight;
 }
 
 // What one run of Claude Code answered, as a message of the chat; the conversation's id where
 // it gave one.
-function reply(answer, chat) {
+function reply(answer, chat, model) {
   const how = answer.exit.signal ? `signal ${answer.exit.signal}` : `status ${answer.exit.code}`;
   const stderr = answer.stderr.trim();
   if (answer.exit.code === 127) {
@@ -843,10 +1092,18 @@ function reply(answer, chat) {
   }
   if (result && (typeof result.result === "string" || result.subtype)) {
     if (result.session_id) chat.conversation = result.session_id;
+    const models = Object.keys(result.modelUsage ?? {});
+    // The first model is the one the conversation ran with; others helped, such as for a title.
+    // Without a model asked for, it is the default.
+    if (models.length && !model) chat.model = models[0];
     const meta = [`Session ${answer.session}`];
+    if (models.length) meta.push(models.join(", "));
     if (result.duration_ms != null) meta.push(`${(result.duration_ms / 1000).toFixed(1)} s`);
     if (result.num_turns != null) meta.push(`${result.num_turns} turns`);
     if (result.total_cost_usd != null) meta.push(`$${result.total_cost_usd.toFixed(4)}`);
+    // With a prompt Claude Code cannot ask; the mode decides what it may do unasked.
+    const denied = [...new Set((result.permission_denials ?? []).map((d) => d.tool_name).filter(Boolean))];
+    if (denied.length) meta.push(`denied: ${denied.join(", ")}; the mode allows more`);
     // `subtype` names a failed run as `error_…`; `is_error` says it where Claude Code sets it.
     const failed = result.is_error === true || String(result.subtype ?? "").startsWith("error");
     // A run stopped short, such as by its limit of turns, may give no result.
@@ -857,7 +1114,7 @@ function reply(answer, chat) {
   const ok = answer.exit.code === 0 && !answer.exit.signal;
   const text = answer.stdout.trim()
     || (chat.conversation && !ok
-      ? "Claude Code could not go on with this conversation; New chat starts another."
+      ? "Claude Code could not go on with this conversation; /clear starts another."
       : "Claude Code printed nothing.");
   return {
     role: ok ? "assistant" : "error",
@@ -869,17 +1126,43 @@ function reply(answer, chat) {
 
 $("prompt").addEventListener("submit", async (event) => {
   event.preventDefault();
+  closeSlash();
   const workspace = selected;
-  const text = $("prompt-text").value.trim();
-  if (!workspace || !text || pending.has(workspace.name)) return;
+  if (!workspace) return;
+  let text = $("prompt-text").value.trim();
+  // A command of the page runs at once; all but /clear also while Claude Code works.
+  if (text.startsWith("/")) {
+    const left = command(text);
+    if (left === null) return;
+    if (!left) {
+      $("prompt-text").value = "";
+      fitPrompt();
+      return;
+    }
+    text = left;
+  }
+  if (pending.has(workspace.name) || uploading(workspace.name)) return;
+  const files = (attached[workspace.name] ?? []).filter((f) => f.state === "done");
+  if (!text && !files.length) return;
   const chat = chatOf(workspace.name);
-  chat.messages.push({ role: "user", text });
+  chat.messages.push({ role: "user", text, files: files.map((f) => f.name) });
   saveChat(workspace.name, chat);
+  // One that failed stays, with its error, until the user leaves it out.
+  attached[workspace.name] = (attached[workspace.name] ?? []).filter((f) => f.state === "failed");
   $("prompt-text").value = "";
   fitPrompt();
   pending.add(workspace.name);
   renderChat();
-  const args = ["--output-format", "json", ...(chat.conversation ? ["--resume", chat.conversation] : [])];
+  // Claude Code reads the files where the upload put them, in the Workspace's folder.
+  if (files.length) {
+    text = `${text || "See the attached files."}\n\nAttached files:\n${files.map((f) => `- ${f.path}`).join("\n")}`;
+  }
+  const args = [
+    "--output-format", "json",
+    ...(chat.conversation ? ["--resume", chat.conversation] : []),
+    ...argsOf(chat),
+  ];
+  const { model } = optionsOf(chat);
   let message;
   try {
     const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/claude`, {
@@ -889,7 +1172,7 @@ $("prompt").addEventListener("submit", async (event) => {
     });
     const answer = await response.json();
     message = response.ok
-      ? reply(answer, chat)
+      ? reply(answer, chat, model)
       : { role: "error", text: answer.error ?? `refused with ${response.status}` };
   } catch (e) {
     message = { role: "error", text: String(e) };
@@ -900,16 +1183,370 @@ $("prompt").addEventListener("submit", async (event) => {
   if (still(workspace)) renderChat();
 });
 
-$("new-chat").addEventListener("click", () => {
+// Another conversation keeps the options of the one before.
+function newChat() {
   if (!selected) return;
-  chats[selected.name] = { conversation: null, messages: [] };
+  const before = chatOf(selected.name);
+  chats[selected.name] = { conversation: null, messages: [], options: { ...optionsOf(before) }, model: before.model };
   saveChat(selected.name, chats[selected.name]);
   renderChat();
   $("prompt-text").focus();
+}
+
+// Claude Code with Remote Control, which claude.ai and the Claude app drive. It runs in the
+// background as a Session of the Workspace: the page starts it, detaches, and shows no terminal.
+// The list of Sessions says whether it is on, so a reload or another page shows the same.
+
+// The Workspaces whose Remote Control is being switched.
+const switching = new Set();
+
+function remoteOf(sessions) {
+  return sessions.find((s) => s.kind === "terminal" && !s.exit && s.command.includes("--remote-control"));
+}
+
+function showRemote() {
+  const running = remoteOf(listed);
+  $("remote").ariaPressed = String(Boolean(running));
+  // Until the list of Sessions came, nothing says what a click would do.
+  $("remote").disabled = !selected || listedOf !== selected.name || switching.has(selected.name);
+  $("remote").title = running ? `Remote Control runs in Session ${running.id}; a click ends it` : "Start Remote Control in the background";
+}
+
+// Starts it with the chat's options, going on from the chat's conversation where there is one, in a
+// copy, since the chat may go on too. It answers once Claude Code ran for 3 seconds, and throws
+// where it ended before that.
+function startRemote(workspace) {
+  const chat = chatOf(workspace.name);
+  const query = new URLSearchParams({ rows: 40, cols: 120, claude: true, remoteControl: true });
+  if (chat.conversation) query.set("resume", chat.conversation);
+  const { model, effort, mode } = optionsOf(chat);
+  if (model) query.set("model", model);
+  if (effort) query.set("effort", effort);
+  if (mode) query.set("permissionMode", mode);
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(`${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal?${query}`);
+    socket.binaryType = "arraybuffer";
+    let timer = setTimeout(() => {
+      reject(new Error("The Workspace did not answer within 30 seconds."));
+      socket.close();
+    }, 30000);
+    socket.addEventListener("message", (event) => {
+      if (typeof event.data !== "string") return;
+      const message = JSON.parse(event.data);
+      if (message.session !== undefined) {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          resolve();
+          socket.close();
+        }, 3000);
+      } else if (message.exit) {
+        reject(new Error(message.exit.code === 127
+          ? "Claude Code is not installed in the Workspace."
+          : `Claude Code ended with ${message.exit.signal ? `signal ${message.exit.signal}` : `status ${message.exit.code}`}.`));
+      } else if (message.taken_over) {
+        // Another client opened the Session, so it runs.
+        resolve();
+      } else if (message.error) {
+        reject(new Error(message.error));
+      }
+    });
+    // After an answer above, this changes nothing.
+    socket.addEventListener("close", () => {
+      clearTimeout(timer);
+      reject(new Error("The connection to the Workspace closed."));
+    });
+  });
+}
+
+// Does what the button says: it ends the Session shown, or starts one where none is shown. Where the
+// Sessions changed since, it only shows what is so now.
+async function toggleRemote() {
+  const workspace = selected;
+  if (!workspace || locked || $("remote").disabled) return;
+  const shown = remoteOf(listed);
+  switching.add(workspace.name);
+  showRemote();
+  try {
+    // Asked anew, since the list shown may be some seconds old.
+    const running = remoteOf(await fetchSessions(workspace));
+    if (!shown && !running) {
+      await startRemote(workspace);
+    } else if (shown && running?.id === shown.id && running.started === shown.started) {
+      // One opened in a terminal, here or elsewhere, is ended only after asking.
+      if (!running.attached || confirm(`A terminal shows Session ${running.id}, which runs Remote Control. End it?`)) {
+        await endWith(workspace, running, "TERM");
+      }
+    }
+  } catch (e) {
+    alert(`Remote Control of ${workspace.name}: ${e.message ?? e}`);
+  }
+  switching.delete(workspace.name);
+  if (still(workspace)) {
+    showRemote();
+    await loadSessions();
+  }
+}
+
+$("remote").addEventListener("click", toggleRemote);
+
+// Files for the next prompt: each is uploaded at once into the Workspace's folder, and the prompt
+// names where it lies.
+
+function uploading(name) {
+  return (attached[name] ?? []).some((f) => f.state === "uploading");
+}
+
+function renderAttachments() {
+  if (!selected) return;
+  const name = selected.name;
+  const list = attached[name] ?? [];
+  $("attachments").replaceChildren(...list.map((f) => {
+    const remove = element("button", { type: "button", textContent: "×", title: "Leave it out", ariaLabel: `Leave ${f.name} out` });
+    remove.addEventListener("click", () => {
+      attached[name] = (attached[name] ?? []).filter((other) => other !== f);
+      renderAttachments();
+    });
+    const label = f.state === "uploading" ? `${f.name} · uploading` : f.state === "failed" ? `${f.name} · ${f.error}` : f.name;
+    return element("li", { className: f.state, title: f.path ?? f.error ?? f.name }, label, remove);
+  }));
+  $("attachments").hidden = list.length === 0;
+  $("prompt").querySelector('button[type="submit"]').disabled = pending.has(name) || uploading(name);
+}
+
+async function attach(files) {
+  const workspace = selected;
+  if (!workspace) return;
+  const list = (attached[workspace.name] ??= []);
+  await Promise.all([...files].map(async (file) => {
+    // A pasted screenshot comes as `image.png`; the server puts the time before each name.
+    const item = { name: file.name || "pasted", state: "uploading" };
+    list.push(item);
+    renderAttachments();
+    try {
+      const response = await fetch(
+        `/api/v1/workspaces/${encodeURIComponent(workspace.name)}/uploads?name=${encodeURIComponent(item.name)}`,
+        { method: "POST", body: file },
+      );
+      const answer = await response.json().catch(() => ({}));
+      if (response.status === 413) throw new Error("larger than 20 MiB");
+      if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
+      item.path = answer.path;
+      item.state = "done";
+    } catch (e) {
+      item.state = "failed";
+      item.error = e.message ?? String(e);
+    }
+    if (still(workspace)) renderAttachments();
+  }));
+}
+
+$("attach").addEventListener("click", () => $("attach-input").click());
+$("attach-input").addEventListener("change", () => {
+  attach($("attach-input").files);
+  $("attach-input").value = "";
+});
+// A pasted file, such as a screenshot, is attached. A paste of text goes into the prompt, also where
+// it brings a file, as one from a spreadsheet brings its picture.
+$("prompt-text").addEventListener("paste", (event) => {
+  const files = event.clipboardData?.files;
+  if (!files?.length) return;
+  if (!event.clipboardData.types.includes("text/plain")) event.preventDefault();
+  attach(files);
+});
+$("tab-claude").addEventListener("dragover", (event) => {
+  if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+});
+$("tab-claude").addEventListener("drop", (event) => {
+  if (!event.dataTransfer?.files.length) return;
+  event.preventDefault();
+  attach(event.dataTransfer.files);
 });
 
-// Enter sends; Shift+Enter, or Enter while a word is still composed, adds a line.
+// Commands after a /. Those of the page change the options or start something; every other one
+// goes to Claude Code as the prompt, which runs a skill or a command of the Workspace's.
+
+const choices = {
+  model: ["default", "opus", "sonnet", "haiku", "fable"],
+  effort: ["default", ...offered.effort.map(([v]) => v)],
+  mode: ["default", ...offered.mode.map(([v]) => v)],
+};
+
+const pageCommands = [
+  { name: "clear", what: "start another conversation" },
+  { name: "model", what: `the model: ${choices.model.join(", ")}, or a full name` },
+  { name: "effort", what: `the effort: ${choices.effort.join(", ")}` },
+  { name: "mode", what: `what Claude Code may do unasked: ${choices.mode.join(", ")}` },
+  { name: "plan", what: "plan first, change nothing, with a task to send it; alone again to leave it" },
+  { name: "remote-control", what: "start Remote Control in the background, or end it" },
+];
+
+// Runs `text` where it names a command of the page. It answers what is left to send to Claude Code:
+// all of `text` where it names none, "" where nothing is, and null where the command was refused, so
+// that the prompt keeps it.
+function command(text) {
+  // The rest as it stands, since a task may have lines and indents.
+  const [, word, value] = /^\/(\S*)\s*([\s\S]*)$/.exec(text);
+  const chat = chatOf(selected.name);
+  const options = optionsOf(chat);
+  const set = (key, v) => setOption(key, v === "default" ? "" : v);
+  const refuse = (why) => {
+    alert(`/${word}: ${why}`);
+    return null;
+  };
+  if (value && ["clear", "remote-control"].includes(word)) return refuse("it takes no text, and nothing was sent.");
+  switch (word) {
+    case "clear":
+      if (pending.has(selected.name)) return refuse("Claude Code is working; clear the chat once it answered.");
+      newChat();
+      return "";
+    case "model":
+    case "effort":
+    case "mode":
+      // Claude Code knows more models than the page does, but no other effort or mode.
+      if (value && word !== "model" && !choices[word].includes(value)) return refuse(`it takes ${choices[word].join(", ")}.`);
+      if (value) set(word, value);
+      else openChoices(word);
+      return "";
+    case "plan":
+      set("mode", options.mode === "plan" && !value ? "" : "plan");
+      return value;
+    case "remote-control":
+      if ($("remote").disabled) return refuse("the Sessions are not listed yet, or it is being switched; try again.");
+      toggleRemote();
+      return "";
+    default:
+      return text;
+  }
+}
+
+// The skills and commands in the Workspace's `.claude`, by Workspace name, read once a page.
+// One that could not be read is read again.
+const workspaceCommands = {};
+
+async function folderEntries(workspace, path) {
+  const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/files${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+  if (!response.ok && response.status !== 404) throw new Error(`refused with ${response.status}`);
+  return response.ok ? response.json() : { path, entries: [] };
+}
+
+function loadWorkspaceCommands(workspace) {
+  workspaceCommands[workspace.name] ??= (async () => {
+    const folder = (await folderEntries(workspace, null)).path;
+    if (!folder) return [];
+    const [skills, commands] = await Promise.all([
+      folderEntries(workspace, `${folder}/.claude/skills`),
+      folderEntries(workspace, `${folder}/.claude/commands`),
+    ]);
+    return [
+      ...skills.entries.filter((e) => e.kind !== "file").map((e) => ({ name: e.name, what: "skill of the Workspace" })),
+      ...commands.entries.filter((e) => e.name.endsWith(".md"))
+        .map((e) => ({ name: e.name.slice(0, -3), what: "command of the Workspace" })),
+    ];
+  })().catch(() => {
+    delete workspaceCommands[workspace.name];
+    return [];
+  });
+  return workspaceCommands[workspace.name];
+}
+
+// The entries the list of commands shows, and the one marked.
+let slashShown = [];
+let slashMarked = 0;
+
+function closeSlash() {
+  slashShown = [];
+  $("slash").hidden = true;
+  $("prompt-text").removeAttribute("aria-activedescendant");
+}
+
+async function showSlash() {
+  const workspace = selected;
+  const text = $("prompt-text").value;
+  const match = /^\/(\S*)(\s+(\S*))?$/.exec(text);
+  if (!workspace || !match) return closeSlash();
+  const [, word, space, value = ""] = match;
+  if (space !== undefined) {
+    // After the command, the values it takes.
+    listSlash((choices[word] ?? []).filter((c) => c.startsWith(value)).map((c) => ({ name: `${word} ${c}`, what: "" })));
+    return;
+  }
+  // The page's own at once, and the Workspace's once they are read.
+  const named = (commands) => commands.filter((c) => c.name.startsWith(word));
+  listSlash(named(pageCommands));
+  const more = named(await loadWorkspaceCommands(workspace));
+  if (!more.length || $("prompt-text").value !== text || !still(workspace)) return;
+  // Closed meanwhile, it stays closed.
+  if (document.activeElement !== $("prompt-text") || (!slashShown.length && named(pageCommands).length)) return;
+  const marked = slashMarked;
+  listSlash([...named(pageCommands), ...more]);
+  markSlash(marked);
+}
+
+function listSlash(entries) {
+  slashShown = entries;
+  slashMarked = 0;
+  $("slash").replaceChildren(...entries.map((c, i) => {
+    const item = element("li", { id: `slash-${i}`, role: "option", ariaSelected: String(i === 0) },
+      element("span", { className: "name", textContent: `/${c.name}` }),
+      element("span", { className: "what", textContent: c.what }));
+    item.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      complete(c);
+    });
+    return item;
+  }));
+  $("slash").hidden = entries.length === 0;
+  if (entries.length) $("prompt-text").setAttribute("aria-activedescendant", "slash-0");
+  else $("prompt-text").removeAttribute("aria-activedescendant");
+}
+
+function complete(entry) {
+  $("prompt-text").value = `/${entry.name} `;
+  fitPrompt();
+  $("prompt-text").focus();
+  showSlash();
+}
+
+function markSlash(by) {
+  slashMarked = (slashMarked + by + slashShown.length) % slashShown.length;
+  [...$("slash").children].forEach((item, i) => {
+    item.ariaSelected = String(i === slashMarked);
+    if (i === slashMarked) item.scrollIntoView({ block: "nearest" });
+  });
+  $("prompt-text").setAttribute("aria-activedescendant", `slash-${slashMarked}`);
+}
+
+$("prompt-text").addEventListener("input", showSlash);
+$("prompt-text").addEventListener("blur", closeSlash);
+
+// Enter sends; Shift+Enter, or Enter while a word is still composed, adds a line. While the list
+// of commands is open, the arrows move in it, Tab takes the entry marked, and so does Enter where
+// it is not yet what is typed; Escape closes it. Shift+Tab goes to the next mode.
 $("prompt-text").addEventListener("keydown", (event) => {
+  if (event.key === "Tab" && event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    cycleMode();
+    return;
+  }
+  if (slashShown.length && !event.isComposing) {
+    const marked = slashShown[slashMarked];
+    const typed = $("prompt-text").value.trim() === `/${marked.name}`;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      markSlash(event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !typed)) {
+      event.preventDefault();
+      complete(marked);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeSlash();
+      return;
+    }
+  }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     $("prompt").requestSubmit();
@@ -960,7 +1597,9 @@ async function loadSessions() {
   }
   if (!still(workspace) || locked) return;
   listed = answered;
+  listedOf = workspace.name;
   renderRuns();
+  showRemote();
   $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
   const now = Math.floor(Date.now() / 1000);
   // The list is built again only when it changed, so that a focus or a click stays.
@@ -1063,7 +1702,7 @@ function clearSession(workspace, info) {
 }
 
 setInterval(() => {
-  const seen = !$("details").hidden || (!$("workspace").hidden && current() === "run");
+  const seen = !$("details").hidden || (!$("workspace").hidden && ["run", "claude"].includes(current()));
   if (selected && seen && !document.hidden) loadSessions();
 }, 3000);
 
@@ -1628,6 +2267,8 @@ let runnables = [];
 let runInputs = [];
 // The Sessions of the Workspace selected, as last listed.
 let listed = [];
+// The Workspace they are of, once its list came.
+let listedOf = null;
 // What the list shows, to build it again only when it changes.
 let runsShown = "";
 // By Workspace and key: the request under way, which aborts what runs before the main command; the
