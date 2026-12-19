@@ -1,5 +1,5 @@
 //! The choice of a Workspace's logins, and the profiles Brood keeps for it: folders of the host,
-//! each with a login of Claude Code and of `gh` (SEC-engine-socket-left-out). No function here
+//! each with a login of Claude Code and of `gh` (SEC-logins-for-trusted-urls). No function here
 //! reads a login; it looks for its file alone (§11).
 
 use std::fmt;
@@ -213,7 +213,7 @@ pub async fn remove<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-engine-socket-left-out
+    //! Verifies: SEC-logins-for-trusted-urls
     use super::*;
     use crate::ContainerSummary;
     use crate::fake::FakeBackend;

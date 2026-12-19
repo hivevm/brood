@@ -1,6 +1,6 @@
 //! `/api/v1/workspaces/{name}/conversations`: the conversations with Claude Code of a Workspace's
-//! folder, and their transcripts, passed on as they are (API-conversations-read-from-transcripts).
-//! Claude Code's format is internal, so no line is parsed, kept, or logged here (§5).
+//! folder, and their transcripts, passed on as they are (API-chat-holds-one-claude-open).
+//! Claude Code's format is internal, so no line is parsed, kept, or logged here (§14).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::{Shared, claude_argv, client_error, connection, error};
 
-/// The most bytes of a transcript one answer holds, but for one line that is longer (§3).
+/// The most bytes of a transcript one answer holds, but for one line that is longer (§12).
 const PART: u64 = 1 << 20;
 
 /// The longest line read; a longer one is refused, so that the memory it costs has a limit.
@@ -74,7 +74,7 @@ fn project(folder: &str) -> String {
     folder.chars().map(replaced).collect()
 }
 
-/// Whether `id` is a UUID, as each conversation's id is (§4).
+/// Whether `id` is a UUID, as each conversation's id is (§13).
 fn is_uuid(id: &str) -> bool {
     let parts: Vec<&str> = id.split('-').collect();
     parts.iter().map(|p| p.len()).eq([8, 4, 4, 4, 12])
@@ -132,7 +132,7 @@ async fn transcripts<B: Backend>(
 }
 
 /// The live conversations in the container by their id, each with the Session of Brood that runs
-/// it, as `claude agents --json` names them; or why it does not (§2). It names no process of
+/// it, as `claude agents --json` names them; or why it does not (§11). It names no process of
 /// another container, though both share one configuration folder.
 async fn live<B: Backend>(
     shared: &Shared<B>,
@@ -194,7 +194,7 @@ fn goes_on_with(command: &[String], id: &str) -> bool {
 }
 
 /// `GET /api/v1/workspaces/{name}/conversations`: the conversations of the Workspace's folder, the
-/// latest first, each with its state (§1, §2).
+/// latest first, each with its state (§10, §11).
 pub(crate) async fn list<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -377,7 +377,7 @@ async fn part(
 }
 
 /// `GET /api/v1/workspaces/{name}/conversations/{id}?before=&after=`: whole lines of a transcript,
-/// the last ones where no position is given (§3).
+/// the last ones where no position is given (§12).
 pub(crate) async fn read<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path((name, id)): Path<(String, String)>,
@@ -422,7 +422,7 @@ pub(crate) async fn read<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-conversations-read-from-transcripts
+    //! Verifies: API-chat-holds-one-claude-open
     use super::*;
 
     #[test]

@@ -125,7 +125,7 @@ With `"detach": true`, the server answers `{ "session": 7 }` as soon as the Sess
 then reads it as it comes with `GET /api/v1/workspaces/{name}/process?session=7`, up to its exit. No
 limit cuts the end of the output. A client that attaches late or reads slower than Claude Code
 prints gets its last 1 MiB, and may find its first line cut
-([API-claude-prompt-read-as-stream](adr/API-claude-prompt-read-as-stream.md)).
+([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)).
 
 With `"open": true` and no `prompt`, the server starts `claude -p` with `args`, leaves its input
 open, and answers `{ "session": 7 }` as soon as the Session runs. The client writes to it and reads
@@ -147,7 +147,7 @@ puts it. An exit code of `127` says neither holds it: the Workspace lacks Claude
 ### `GET /api/v1/workspaces/{name}/conversations`
 
 The conversations with Claude Code of the Workspace's folder, the latest first, whoever started them
-([API-conversations-read-from-transcripts](adr/API-conversations-read-from-transcripts.md)):
+([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)):
 
 ```json
 {
@@ -417,7 +417,7 @@ It is `null` where the engine reports none. An engine that fails is answered wit
 ### `GET /api/v1/settings`
 
 The user's settings, which give options of `brood` and of this API their defaults
-([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). The
+([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). The
 [handbook](HANDBOOK.md#settings) tells what each one does.
 
 ```json
@@ -554,7 +554,7 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace
-([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)). Where it is left out or
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)). Where it is left out or
 `null`, a local folder gets what the setting `logins.default` says. A Git URL gets what a trusted
 source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.

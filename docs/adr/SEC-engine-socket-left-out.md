@@ -1,6 +1,6 @@
 # SEC-engine-socket-left-out: A Workspace gets the logins the user chose and never the engine's socket, whose mount Brood leaves out
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by SEC-logins-for-trusted-urls
 - **Date:** 2026-12-18
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code

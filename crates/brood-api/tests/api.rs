@@ -1159,7 +1159,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-engine-socket-left-out
+// Verifies: SEC-logins-for-trusted-urls
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition binds the host's Claude Code
@@ -1214,7 +1214,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
-// Verifies: API-settings-kept-in-one-file
+// Verifies: API-settings-name-trusted-urls
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     let home = scratch().join("home-of-settings");
@@ -1290,7 +1290,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-engine-socket-left-out
+// Verifies: SEC-logins-for-trusted-urls
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
     let home = scratch().join("home-of-logins");
@@ -1376,7 +1376,7 @@ async fn start_over(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
-    //! Verifies: API-claude-prompt-read-as-stream G-8
+    //! Verifies: API-chat-holds-one-claude-open G-8
     let served = Served::start(Fake::with(TWO)).await;
     let (status, body) = served
         .post(
@@ -1428,7 +1428,7 @@ async fn detached(fake: Fake, name: &str, claude: &str) -> (Served, u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_prompt_is_read_while_claude_code_runs() {
-    //! Verifies: API-claude-prompt-read-as-stream G-8
+    //! Verifies: API-chat-holds-one-claude-open G-8
     // It ends only once the test saw its first line, and finds its input at the end at once.
     let seen = scratch().join("detached-seen");
     let _ = std::fs::remove_file(&seen);
@@ -1454,7 +1454,7 @@ async fn a_detached_prompt_is_read_while_claude_code_runs() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
-    //! Verifies: API-claude-prompt-read-as-stream
+    //! Verifies: API-chat-holds-one-claude-open
     // 6 MiB before anybody reads, more than the waiting endpoint and the Session keep.
     let printed = scratch().join("long-printed");
     let _ = std::fs::remove_file(&printed);
@@ -1580,7 +1580,7 @@ async fn claude_opens_interactively_in_the_terminal() {
     assert_eq!(exit["exit"]["code"], 7);
 }
 
-// Verifies: API-conversations-read-from-transcripts
+// Verifies: API-chat-holds-one-claude-open
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -2413,7 +2413,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-claude-prompt-read-as-stream G-30
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-chat-holds-one-claude-open G-30
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let fake = Fake::with(TWO);
@@ -3964,7 +3964,7 @@ const SECOND: &str = "22222222-2222-4222-8222-222222222222";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_conversations_of_the_folder_are_listed_with_their_state() {
-    //! Verifies: API-conversations-read-from-transcripts
+    //! Verifies: API-chat-holds-one-claude-open
     let (home, transcripts, claude) = conversations("list");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     std::fs::write(transcripts.join(format!("{FIRST}.jsonl")), "{}\n").unwrap();
@@ -4050,7 +4050,7 @@ async fn the_conversations_of_the_folder_are_listed_with_their_state() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is() {
-    //! Verifies: API-conversations-read-from-transcripts
+    //! Verifies: API-chat-holds-one-claude-open
     let (home, transcripts, claude) = conversations("read");
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();

@@ -1607,7 +1607,7 @@ struct StartRequest {
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
     /// The logins a new Workspace gets: `host`, `none`, or a profile's name
-    /// (SEC-engine-socket-left-out §2).
+    /// (SEC-logins-for-trusted-urls §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -1805,7 +1805,7 @@ struct ClaudeRequest {
 /// `POST /api/v1/workspaces/{name}/claude`: runs Claude Code headless with a prompt in the
 /// Workspace's folder, through the login shell, and answers with what it printed and how it
 /// ended, once it ended. With `detach`, it answers with the Session's id once that runs
-/// (API-claude-prompt-read-as-stream §1). With `open` in place of a prompt, it starts Claude Code
+/// (API-chat-holds-one-claude-open §2). With `open` in place of a prompt, it starts Claude Code
 /// with its input open, for a client that sends prompts over `.../process`
 /// (API-chat-holds-one-claude-open §1).
 async fn claude<B: Backend>(
@@ -1921,7 +1921,7 @@ async fn claude<B: Backend>(
 
 /// Starts `argv` as a Session that runs on without a client, and returns its id. It gets no input,
 /// but where `open` leaves that to the clients that attach. Where logs are sent, a watcher reads it
-/// from its start (API-claude-prompt-read-as-stream §4).
+/// from its start (API-chat-holds-one-claude-open §4).
 async fn claude_detached<B: Backend>(
     shared: &Shared<B>,
     mut connection: Connection,
@@ -2175,7 +2175,7 @@ fn terminal_claude_args(opening: &Opening) -> Result<Vec<String>, String> {
     }
     // Two that write one conversation lose messages of each other: who drives Claude Code remotely
     // goes on in a copy, unless the client says that nobody else writes
-    // (API-conversations-read-from-transcripts §9).
+    // (API-chat-holds-one-claude-open §18).
     if opening.remote_control == Some(true)
         && opening.resume.is_some()
         && opening.fork != Some(false)

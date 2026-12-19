@@ -360,15 +360,15 @@ telemetry.otlp   -      built-in
 
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. They are
 in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
-([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). A Git URL whose clone is in
-the volume already stays there, whatever `start.cloneInto` says. But for `logins.trusted`, no
+([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). A Git URL whose clone is
+in the volume already stays there, whatever `start.cloneInto` says. But for `logins.trusted`, no
 setting stands in for an option that lets a repository at your host, such as `--allow-host-command`.
 
 ## 5. Git URLs and the host's logins
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md),
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -410,7 +410,7 @@ the host's access from it unless you ask
 
 A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
 account or a GitHub token with few rights
-([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)):
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)):
 
 ```console
 $ brood logins add work
@@ -605,7 +605,7 @@ the phase `not-applied`. `docker` and `podman` in the Workspace then reach no en
 `containerEnv` sets `DOCKER_HOST`. A mount of a folder that holds the socket, such as `/run`, is
 refused, and so is the whole home where the socket lies in it. A `workspaceMount` that reaches the
 socket is refused too
-([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
 
 ## 7. Forwarded ports
 

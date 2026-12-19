@@ -1,6 +1,6 @@
 # API-claude-prompt-read-as-stream: The API starts Claude Code with a prompt as a detached Session on request, and a client reads it as it comes
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by API-chat-holds-one-claude-open
 - **Date:** 2026-12-19
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-client/`, `crates/brood-api/`, the Claude Code endpoint of the API, and the Claude chat of the web UI

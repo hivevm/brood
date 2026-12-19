@@ -734,7 +734,7 @@ impl Process {
     }
 
     /// Leaves the exit of the Session for another client: this one confirms none, so that the
-    /// Session stays listed with its output (API-claude-prompt-read-as-stream §4).
+    /// Session stays listed with its output (API-chat-holds-one-claude-open §4).
     pub fn leave_exit(mut self) -> Self {
         self.leaves_exit = true;
         self

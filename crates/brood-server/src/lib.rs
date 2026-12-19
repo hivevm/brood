@@ -32,7 +32,7 @@ pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const UNSET_VARIABLE: &str = "BROOD_UNSET";
 
 /// The variable that holds the id of the Session a process runs in, so that a program found by its
-/// pid names its Session (API-conversations-read-from-transcripts §2).
+/// pid names its Session (API-chat-holds-one-claude-open §11).
 pub const SESSION_VARIABLE: &str = "BROOD_SESSION";
 
 /// The names in a value of `UNSET_VARIABLE`.

@@ -387,7 +387,8 @@ $("start-open").addEventListener("click", () => {
   if (workspace) select(workspace);
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
-// A login is given only where the user asks for it (SEC-engine-socket-left-out §2), so it asks first.
+// A login is given only where the user asks for it (SEC-logins-for-trusted-urls §2), so it asks
+// first.
 $("start-with-logins").addEventListener("click", () => {
   const { request, source } = shownStart;
   if (!confirm(`Start ${source} with the host's own logins?\n\n`

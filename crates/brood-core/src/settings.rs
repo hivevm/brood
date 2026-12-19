@@ -1,5 +1,5 @@
 //! The user's settings: one JSON file on the host, which gives options their defaults
-//! (API-settings-kept-in-one-file). The file is an object of keys such as `start.claude`.
+//! (API-settings-name-trusted-urls). The file is an object of keys such as `start.claude`.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -236,7 +236,7 @@ impl Kept {
     }
 
     /// The choice of logins for a local folder that names none
-    /// (SEC-engine-socket-left-out §8).
+    /// (SEC-logins-for-trusted-urls §8).
     pub fn logins(&self) -> Logins {
         let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
         Logins::parse(&text).unwrap_or_default()
@@ -511,7 +511,7 @@ pub(crate) fn write_whole(file: &Path, values: &Map<String, Value>) -> std::io::
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-settings-kept-in-one-file
+    //! Verifies: API-settings-name-trusted-urls
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
