@@ -1779,7 +1779,8 @@ async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output() {
     //! Verifies: API-sessions-resume-where-stopped G-10 G-13
-    let served = Served::start(Fake::with(TWO)).await;
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
     let mut socket = served
         .socket("/api/v1/workspaces/alpha/terminal")
         .await
@@ -1823,7 +1824,9 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
     assert_eq!(row["attached"], false);
     assert!(row["exit"].is_null(), "{row}");
 
-    let mut again = served
+    // So does a page of the next `brood serve`, since the Brood Server kept the Session.
+    let next = Served::start(fake).await;
+    let mut again = next
         .socket(&format!("/api/v1/workspaces/alpha/terminal?session={id}"))
         .await
         .unwrap();
@@ -3571,6 +3574,61 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     let (status, body) = engine().await;
     assert_eq!(status, 502, "{body}");
     assert!(body["error"].is_string(), "{body}");
+}
+
+/// The page goes back to a Session by the rules below, which no test here can run: each is looked for
+/// in the page's script. It knows Claude Code by the command that `brood` and the API start.
+/// Verifies: API-sessions-resume-where-stopped
+#[test]
+fn the_web_ui_goes_back_to_its_own_session_or_the_youngest_without_a_client() {
+    let command = brood_client::claude::command(&["--remote-control".into()]);
+    let [program, flag, _, name, argument] = &command[..] else {
+        panic!("{command:?}");
+    };
+    let app = include_str!("../web/app.js");
+    let body = |function: &str| {
+        app.split(&format!("function {function}"))
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .unwrap_or_else(|| panic!("{function} in app.js"))
+    };
+    for (function, rule) in [
+        (
+            "kindOf(",
+            "if (!s.command.length) return \"shell\";".to_string(),
+        ),
+        (
+            "kindOf(",
+            "const [program, flag, , name, ...args] = s.command;".into(),
+        ),
+        (
+            "kindOf(",
+            format!(r#"program !== "{program}" || flag !== "{flag}" || name !== "{name}""#),
+        ),
+        (
+            "kindOf(",
+            format!(r#"arg.startsWith("{argument}")) ? null"#),
+        ),
+        (
+            "sessionToResume(",
+            "if (mine && !mine.attached) return mine;".into(),
+        ),
+        (
+            "sessionToResume(",
+            "kindOf(s) === kind && !s.exit && !s.attached".into(),
+        ),
+        (
+            "sessionToResume(",
+            "b.started - a.started || b.id - a.id)[0] ?? null".into(),
+        ),
+        (
+            "openOwn(",
+            "const found = sessionToResume(sessions, kind, kept);".into(),
+        ),
+    ] {
+        assert!(body(function).contains(&rule), "no {rule} in {function}");
+    }
+    assert!(app.contains(r#"$("new-shell").addEventListener("click", () => openTerminal({}));"#));
 }
 
 /// A name declared twice at the top of a script is a syntax error: the browser runs none of it, and
