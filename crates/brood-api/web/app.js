@@ -594,8 +594,9 @@ function select(workspace) {
   loadSessions();
   renderChat();
   fitPrompt();
-  // The shell this page opened here before, or a new one. Any other Session is opened from the
-  // column of Sessions, so that the page takes over no client's Session unasked.
+  // The shell this page opened here before, one that runs without a client, or a new one. One a
+  // client writes to is opened from the column of Sessions, so that the page takes over no
+  // client's Session unasked.
   if (!session) openOwn("shell");
   if (current() === "files") browse(null);
   if (current() === "run") loadRunnables();
@@ -626,7 +627,7 @@ $("open-shell").addEventListener("click", () => openOwn("shell"));
 $("open-claude").addEventListener("click", () => openOwn("claude"));
 $("new-shell").addEventListener("click", () => openTerminal({}));
 
-// The Sessions this page opened, by Workspace: its `shell` and its `claude`, each with its id and
+// The Sessions this page opened or went back to, by Workspace: its `shell` and its `claude`, each with its id and
 // its start, since the ids begin again with the Brood Server. They outlive a reload of the page.
 // One read back after a reload is `restored` until the page attaches to it again.
 const own = JSON.parse(sessionStorage.getItem("brood.own") ?? "{}");
@@ -653,28 +654,47 @@ async function rememberOwn(workspace, kind, id) {
   saveOwn();
 }
 
-// Goes back to the shell or the Claude Code this page opened in the Workspace, where it still
-// runs, and starts one otherwise: a change between the two leaves no Session behind.
+// The kind of a terminal Session that the page may go back to: "shell" for a login shell, "claude"
+// for Claude Code, and null for any other. `brood` and the API start Claude Code as
+// `sh -c <script> claude <arguments>`. One with Remote Control belongs to who drives it remotely.
+function kindOf(s) {
+  if (s.kind !== "terminal") return null;
+  if (!s.command.length) return "shell";
+  const [program, flag, , name, ...args] = s.command;
+  if (program !== "sh" || flag !== "-c" || name !== "claude") return null;
+  return args.some((arg) => arg.startsWith("--remote-control")) ? null : "claude";
+}
+
+// The Session among `sessions` to go back to for `kind`: the page's own, `kept`, where it still
+// runs, else the youngest that runs without a client that writes, else none.
+function sessionToResume(sessions, kind, kept) {
+  const mine = kept && sessions.find((s) => s.id === kept.id && s.started === kept.started && !s.exit);
+  // After a reload another client may write to it, such as a copy of this page.
+  if (mine && !(mine.attached && kept.restored)) return mine;
+  return sessions
+    .filter((s) => kindOf(s) === kind && !s.exit && !s.attached)
+    .sort((a, b) => b.started - a.started || b.id - a.id)[0] ?? null;
+}
+
+// Goes back to a shell or a Claude Code that runs in the Workspace, and starts one where there is
+// none: neither a change between the two nor a new `brood serve` leaves a Session behind.
 async function openOwn(kind) {
   const workspace = selected;
   // The last choice counts, so that one still looked up opens no more.
   const ask = ++asked;
   if (session?.kind === kind && session.runs()) return session.focus();
-  const kept = own[workspace.name]?.[kind];
-  let found = null;
-  if (kept) {
-    const listed = await fetchSessions(workspace).catch(() => null);
-    if (ask !== asked || !still(workspace)) return;
-    // Another Session now would leave the one kept behind, which may well run.
-    if (!listed) {
-      status.textContent = "the Sessions could not be listed; open it again";
-      return;
-    }
-    found = listed.find((s) => s.id === kept.id && s.started === kept.started && !s.exit);
-    // After a reload another client may write to it, such as a copy of this page.
-    if (found?.attached && kept.restored) found = null;
+  const sessions = await fetchSessions(workspace).catch(() => null);
+  if (ask !== asked || !still(workspace)) return;
+  // A new Session now would leave one behind that may well run.
+  if (!sessions) {
+    status.textContent = "the Sessions could not be listed; open it again";
+    return;
   }
-  if (found) delete kept.restored;
+  const found = sessionToResume(sessions, kind, own[workspace.name]?.[kind]);
+  if (found) {
+    (own[workspace.name] ??= {})[kind] = { id: found.id, started: found.started };
+    saveOwn();
+  }
   openTerminal({ claude: kind !== "shell", session: found?.id ?? null, kind });
 }
 

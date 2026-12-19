@@ -1768,7 +1768,8 @@ async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output() {
     //! Verifies: API-sessions-resume-where-stopped G-10 G-13
-    let served = Served::start(Fake::with(TWO)).await;
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
     let mut socket = served
         .socket("/api/v1/workspaces/alpha/terminal")
         .await
@@ -1812,7 +1813,9 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
     assert_eq!(row["attached"], false);
     assert!(row["exit"].is_null(), "{row}");
 
-    let mut again = served
+    // So does a page of the next `brood serve`, since the Brood Server kept the Session.
+    let next = Served::start(fake).await;
+    let mut again = next
         .socket(&format!("/api/v1/workspaces/alpha/terminal?session={id}"))
         .await
         .unwrap();
@@ -3560,6 +3563,30 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     let (status, body) = engine().await;
     assert_eq!(status, 502, "{body}");
     assert!(body["error"].is_string(), "{body}");
+}
+
+/// The page goes back to a Claude Code that runs by the command of its Session, so it looks for the
+/// command that `brood` and the API start, and leaves alone one with Remote Control.
+#[test]
+fn the_web_ui_knows_claude_code_by_the_command_brood_starts() {
+    //! Verifies: API-sessions-resume-where-stopped
+    let command = brood_client::claude::command(&["--remote-control".into()]);
+    let [program, flag, _, name, argument] = &command[..] else {
+        panic!("{command:?}");
+    };
+    let app = include_str!("../web/app.js");
+    let kind_of = app
+        .split("function kindOf(s) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}\n").next())
+        .expect("kindOf in app.js");
+    for needed in [
+        "const [program, flag, , name, ...args] = s.command;".to_string(),
+        format!(r#"program !== "{program}" || flag !== "{flag}" || name !== "{name}""#),
+        format!(r#"arg.startsWith("{argument}")) ? null"#),
+    ] {
+        assert!(kind_of.contains(&needed), "no {needed} in {kind_of}");
+    }
 }
 
 /// A name declared twice at the top of a script is a syntax error: the browser runs none of it, and
