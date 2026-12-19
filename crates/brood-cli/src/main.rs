@@ -449,7 +449,7 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-chosen-by-profile §12).
+/// `brood logins`: lists the profiles, or makes or removes one (SEC-engine-socket-left-out §12).
 async fn logins(action: Option<LoginsAction>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
@@ -547,7 +547,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     };
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-logins-chosen-by-profile §3, §6).
+    // SEC-engine-socket-left-out §3, §6).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {

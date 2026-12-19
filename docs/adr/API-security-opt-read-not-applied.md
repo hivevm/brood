@@ -1,6 +1,6 @@
 # API-security-opt-read-not-applied: Brood reads the run argument `--security-opt`, applies none of its values, and names each
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-18
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace

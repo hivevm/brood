@@ -365,7 +365,7 @@ that lets a repository at your host, such as `--allow-host-command`.
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md),
+([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -380,7 +380,8 @@ the host's access from it unless you ask
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
-| A mount of the engine's socket | refused | refused |
+| A mount of an engine's socket that exists on the host | left out, and named as not applied | left out, and named as not applied |
+| A mount of a folder that holds the engine's socket, such as `/run`, or a `workspaceMount` that reaches it | refused | refused |
 
 - **The host's logins.** With the choice `host`, Brood mounts the host's login folders: the one
   `CLAUDE_CONFIG_DIR` names, else `~/.claude`; and the one `GH_CONFIG_DIR` names, else
@@ -404,7 +405,7 @@ the host's access from it unless you ask
 
 A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
 account or a GitHub token with few rights
-([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)):
+([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)):
 
 ```console
 $ brood logins add work
@@ -445,7 +446,7 @@ definition with any other property by name, before it calls the engine
 | `remoteUser`, `containerUser` | the user of the processes Brood starts, and of the container |
 | `containerEnv` | the container's environment |
 | `remoteEnv` | the environment of the processes Brood starts; `${containerEnv:NAME}` reads the container's |
-| `mounts` | binds, volumes, and tmpfs, as strings or objects; a relabel option is named and not applied, see below |
+| `mounts` | binds, volumes, and tmpfs, as strings or objects; a relabel option, and a mount of the engine's socket, is named and not applied, see below |
 | `features` | Features from an OCI registry, installed into a derived image |
 | `overrideFeatureInstallOrder` | the order of Features that could install together |
 | `initializeCommand` | runs on the host before the container; for a Git URL only on request |
@@ -453,7 +454,7 @@ definition with any other property by name, before it calls the engine
 | `postStartCommand` | runs at each start |
 | `forwardPorts`, `portsAttributes`, `otherPortsAttributes` | ports forwarded to the host, see [chapter 7](#7-forwarded-ports) |
 | `appPort` | forwarded as `forwardPorts`; `"8080:80"` serves port 80 at the host's 8080 |
-| `runArgs` | eight flags of `docker run`, see below |
+| `runArgs` | eight flags of `docker run`; `--security-opt` is named and not applied, see below |
 | `hostRequirements` | `cpus` and `memory` checked against the engine; `storage` and `gpu` named as not acted on |
 | `shutdownAction` | accepted, named as not acted on |
 | `customizations` | `brood` read: `hostPorts`, see [chapter 7](#7-forwarded-ports), and `display`, see below; the other tools' ignored |
@@ -474,7 +475,8 @@ tagged `brood-build:<hash>` of its inputs, and a later `brood up` with the same 
 nothing
 ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
 
-**`runArgs`.** Eight flags, as `--flag=value` or as two elements; any other is refused by name
+**`runArgs`.** Eight flags, as `--flag=value` or as two elements; any other but `--security-opt` is
+refused by name
 ([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)):
 
 - `--add-host <name>:<address>`, the address an IP address or `host-gateway`;
@@ -491,6 +493,11 @@ nothing
 - `--memory-swap <size>`, memory and swap together, with `--memory`; or `-1` for no limit of
   swap;
 - `--cpus <n>`, such as `1.5`.
+
+`--security-opt <value>` is read and not applied, and `brood up` names each value in the phase
+`not-applied`. Brood sets `label=disable` itself where a container needs it. A value that confines
+more, such as `no-new-privileges`, has no effect either
+([API-security-opt-read-not-applied](adr/API-security-opt-read-not-applied.md)).
 
 **`hostRequirements`.** `brood up` compares `cpus` and `memory`, such as `"8gb"`, with what the
 engine offers, its virtual machine's on macOS. Where it offers less, the phase `host-requirements`
@@ -551,6 +558,14 @@ the option and does not apply it. `brood up` names it with the mount's target in
 `not-applied`, with or without SELinux, and that of a Feature's mount when it creates the container.
 `Z` therefore gives the mount no label of its own
 ([API-relabel-options-read-not-applied](adr/API-relabel-options-read-not-applied.md)).
+
+**The engine's socket.** A definition written for VS Code may mount the socket of Docker or Podman.
+Where that socket exists on the host, Brood starts the Workspace without the mount and names it in
+the phase `not-applied`. `docker` and `podman` in the Workspace then reach no engine, also where
+`containerEnv` sets `DOCKER_HOST`. A mount of a folder that holds the socket, such as `/run`, is
+refused, and so is the whole home where the socket lies in it. A `workspaceMount` that reaches the
+socket is refused too
+([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
 
 ## 7. Forwarded ports
 
@@ -737,12 +752,12 @@ a refusal or a failure.
 | `uses properties brood does not interpret yet` | a property outside [chapter 6](#6-what-brood-reads-of-devcontainerjson) | remove it, or start the container another way |
 | `the variable … is not interpreted by brood` | a variable outside chapter 6 | write the value out |
 | `the key '…' is not interpreted by brood` | a key of `build` other than its four | remove it |
-| `the run argument '…' is not interpreted by brood` | a flag of `runArgs` outside the eight | remove it |
+| `the run argument '…' is not interpreted by brood` | a flag of `runArgs` outside [chapter 6](#6-what-brood-reads-of-devcontainerjson) | remove it |
 | `a Workspace named '<name>' already exists` | another source has that name | rename the folder, or `brood rm` the other |
 | `is no Workspace name` | the folder's or repository's name breaks the rule of chapter 3 | rename the folder |
 | `--logins host` | a definition reaches a login its Workspace does not get | read the definition, then add the option, or change the definition |
 | `--allow-host-command` | a Git URL's `initializeCommand` | read it, then add the option |
-| `container engine's socket` | a mount reaches the engine | remove the mount; no Workspace may reach the engine |
+| `container engine's socket` | a mount of a folder that holds the socket, or a `workspaceMount` that reaches it | mount a folder without the socket; no Workspace may reach the engine |
 | `the container engine failed` | the engine is not reached, or refused a call | check `DOCKER_HOST`, see [chapter 2](#ready-the-engine) |
 | `no Brood Server binary` | `brood-server/` is not beside `brood` | keep the release folder whole, or set `BROOD_SERVER_DIR` |
 | `protocol version mismatch` | a Workspace runs a Brood Server of another protocol | `brood restart-server`, see [chapter 11](#11-upgrading) |
