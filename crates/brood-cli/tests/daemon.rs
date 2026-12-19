@@ -6,14 +6,17 @@
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-/// A private runtime directory for this test's daemon, and an engine that never answers, the
-/// socket `engine.sock` the test listens on in it.
+/// A private runtime directory for this test's daemon, which holds the state too, and an engine that
+/// never answers, the socket `engine.sock` the test listens on in it.
 fn brood(runtime: &std::path::Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_brood"));
-    command.env("XDG_RUNTIME_DIR", runtime).env(
-        "DOCKER_HOST",
-        format!("unix://{}", runtime.join("engine.sock").display()),
-    );
+    command
+        .env("XDG_RUNTIME_DIR", runtime)
+        .env("XDG_STATE_HOME", runtime.join("state"))
+        .env(
+            "DOCKER_HOST",
+            format!("unix://{}", runtime.join("engine.sock").display()),
+        );
     command
 }
 
