@@ -393,7 +393,9 @@ back to its built-in value:
 { "start.cloneInto": "/home/me/src", "start.claude": null }
 ```
 
-An unknown key or a value not allowed gets `400`, and nothing changes. Where the file holds another
+`logins.trusted` is an object of sources and their logins, such as `{ "github.com/me/*": "host" }`,
+and a change replaces it as a whole. An unknown key or a value not allowed gets `400`, and nothing
+changes. Where the file holds another
 wrong value besides, the change is made, and the answer is `500` with the fault that is left.
 
 ### `GET /api/v1/logins`
@@ -417,7 +419,7 @@ Makes an empty profile and answers as `GET` does. A name that breaks the
 
 Removes a profile with its logins, settings, and transcripts, and answers as `GET` does. It gets
 `400` where a Workspace's container names the profile, running or not, where the setting
-`logins.default` does, and where no profile has the name.
+`logins.default` or a trusted source does, and where no profile has the name.
 
 ### `GET /api/v1/host/disks`
 
@@ -504,7 +506,8 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace
 ([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)). Where it is left out or
-`null`, a local folder gets what the setting `logins.default` says, and a Git URL gets none.
+`null`, a local folder gets what the setting `logins.default` says. A Git URL gets what a trusted
+source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
 `display` is optional and false where left out: with it, a new container shows its windows on the
 host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
@@ -521,7 +524,8 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"installing-feature","detail":"<repository>@<digest>, …"}` | Installing the Features, in their order, into the derived image, which the engine lacked. |
 | `{"phase":"host-network","detail":"<sentence>"}` | The Workspace shares the host's network, by `--network host` in `runArgs`. |
 | `{"phase":"host-requirements","detail":"<sentence>"}` | The engine offers fewer CPUs or less memory than `hostRequirements` asks; the Workspace starts all the same. |
-| `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`. |
+| `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`; the sentence says why, where a trusted source matches. |
+| `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | The folder of the login profile lies where the Definition mounts the host's own; one for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; a `--security-opt` of `runArgs`; a mount of the engine's socket; or IDs the remote user keeps. |

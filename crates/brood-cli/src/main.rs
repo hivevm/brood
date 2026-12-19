@@ -55,7 +55,8 @@ enum Command {
         allow_host_command: bool,
         /// The logins of Claude Code and gh a new Workspace gets: host for the host's own, none, or
         /// the name of a profile `brood logins` lists. Without it, a local folder's gets what the
-        /// setting logins.default says, and a Git URL's gets none; read its definition first.
+        /// setting logins.default says, and a Git URL's what a trusted source gives, else none;
+        /// read its definition first.
         #[arg(long, value_name = "CHOICE")]
         logins: Option<String>,
         /// The same as --logins host.
@@ -278,6 +279,20 @@ enum LoginsAction {
         #[arg(long)]
         force: bool,
     },
+    /// Trust a source: each new Workspace from a Git URL that matches gets these logins without
+    /// --logins. Whoever can write to the repository can then use them.
+    Trust {
+        /// One repository, such as github.com/hivevm/brood, or an owner's, such as
+        /// 'github.com/hivevm/*'.
+        source: String,
+        /// host for the host's own, the name of a profile, or none to leave one repository out.
+        choice: String,
+    },
+    /// Take a source off the list of trusted ones. A container that exists keeps its logins.
+    Untrust {
+        /// The source, as the setting logins.trusted lists it.
+        source: String,
+    },
 }
 
 /// What `brood daemon` does with the daemon that runs.
@@ -450,7 +465,8 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: lists the profiles, or makes or removes one (SEC-engine-socket-left-out §12).
+/// `brood logins`: lists the profiles, or makes or removes one (SEC-engine-socket-left-out §12), or
+/// changes the list of trusted sources (SEC-logins-for-trusted-urls §15).
 async fn logins(action: Option<LoginsAction>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
@@ -488,6 +504,18 @@ async fn logins(action: Option<LoginsAction>) -> Done {
             }
             profiles::remove(&DockerBackend::connect()?, &env, &name).await?;
             println!("removed the login profile {name}");
+        }
+        Some(LoginsAction::Trust { source, choice }) => {
+            let logins = Logins::parse(&choice)?;
+            settings::trust(&env, &source, Some(&logins))?;
+            println!(
+                "a new Workspace from a Git URL of {source} gets the logins '{choice}'; \
+                 `brood settings` lists the trusted sources"
+            );
+        }
+        Some(LoginsAction::Untrust { source }) => {
+            settings::trust(&env, &source, None)?;
+            println!("{source} is off the list of trusted sources");
         }
     }
     Ok(())

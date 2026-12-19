@@ -103,7 +103,10 @@ The seven crates and the edges allowed between them are
   the login profiles, and its module `socket` keeps the engine's socket out of every Workspace
   ([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
   Its module `settings` reads and writes the user's settings, which give a start its defaults
-  ([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)).
+  ([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). Its module `trust`
+  matches a Git URL against the trusted sources among them, and its module `clones` records each
+  clone Brood makes, so that no other passes for one
+  ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives
@@ -334,8 +337,9 @@ The files and processes services ride the same tunnel (G-7):
 
 1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer`
    reads its Definition. A property outside the subset ends it here. The call, else the setting
-   `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked. For `host`,
-   the module `claude` adds a bind of the host's Claude Code and `gh` folders for each the
+   `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
+   trusted source's. For `host`, the module `claude` adds a bind of the host's Claude Code and `gh`
+   folders for each the
    Definition does not mount itself. For a profile, the folders of the module `profiles` take their
    place, and that of the Definition's own mounts of them. Another mount at the place of a login
    ends it here. Without the host's logins, a mount of the Definition's own that still reaches a
@@ -551,8 +555,9 @@ places:
   the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
 - the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
   `/tmp/brood-<uid>/`;
-- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, and the login profiles in
-  `$XDG_CONFIG_HOME/brood/logins/`;
+- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, the login profiles in
+  `$XDG_CONFIG_HOME/brood/logins/`, and the record of the clones in
+  `$XDG_CONFIG_HOME/brood/clones.json`;
 - the host's copy of Claude Code in `$XDG_CACHE_HOME/brood/claude/`, which can be deleted.
 
 The host's own logins stay in their folders.

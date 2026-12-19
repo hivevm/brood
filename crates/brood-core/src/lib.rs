@@ -4,6 +4,7 @@
 mod build;
 pub mod claude;
 pub mod claude_copy;
+pub mod clones;
 pub mod display;
 mod docker;
 #[cfg(test)]
@@ -16,6 +17,7 @@ mod place;
 pub mod profiles;
 pub mod settings;
 mod socket;
+pub mod trust;
 pub mod workspace;
 
 pub use brood_devcontainer::{

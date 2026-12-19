@@ -344,6 +344,7 @@ back:
 $ brood settings start.claude false
 KEY              VALUE  FROM
 logins.default   host   built-in
+logins.trusted   {}     built-in
 start.claude     false  file
 start.cloneInto  -      built-in
 telemetry.otlp   -      built-in
@@ -352,6 +353,7 @@ telemetry.otlp   -      built-in
 | Setting | What it does | The option that wins |
 |---|---|---|
 | `logins.default` | the [logins](#login-profiles) of a local folder's Workspace: `host` at first, `none`, or a profile | `--logins` |
+| `logins.trusted` | the [trusted sources](#trusted-sources), whose Git URLs get a login; none at first | `--logins` |
 | `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
 | `telemetry.otlp` | the collector `brood serve` sends to; none at first | `--otlp`, and the `OTEL_*` variables |
@@ -359,8 +361,8 @@ telemetry.otlp   -      built-in
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. They are
 in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
 ([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). A Git URL whose clone is in
-the volume already stays there, whatever `start.cloneInto` says. No setting stands in for an option
-that lets a repository at your host, such as `--allow-host-command`.
+the volume already stays there, whatever `start.cloneInto` says. But for `logins.trusted`, no
+setting stands in for an option that lets a repository at your host, such as `--allow-host-command`.
 
 ## 5. Git URLs and the host's logins
 
@@ -372,7 +374,7 @@ the host's access from it unless you ask
 
 | | Local folder | Git URL |
 |---|---|---|
-| Logins of Claude Code and `gh` | the host's, or what `logins.default` says | none without `--logins` |
+| Logins of Claude Code and `gh` | the host's, or what `logins.default` says | none without `--logins` or a [trusted source](#trusted-sources) |
 | `initializeCommand` on the host | runs | only with `--allow-host-command` |
 | A mount of a login folder, or of one that holds it, such as `source=${localEnv:HOME}` | allowed with the host's logins | refused without `--logins host` |
 | `${localEnv:GH_TOKEN}` and other login variables | read with the host's logins | refused without `--logins host` |
@@ -382,6 +384,8 @@ the host's access from it unless you ask
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
 | A mount of an engine's socket that exists on the host | left out, and named as not applied | left out, and named as not applied |
+| A mount of the volume `dc-projects`, with the clones of other repositories | allowed | refused |
+| A mount that reaches another clone on the host, the folder around its own, or the one `start.cloneInto` names | allowed | refused without the host's logins |
 | A mount of a folder that holds the engine's socket, such as `/run`, or a `workspaceMount` that reaches it | refused | refused |
 
 - **The host's logins.** With the choice `host`, Brood mounts the host's login folders: the one
@@ -422,7 +426,7 @@ $ gh auth login
   choice at each start. Where a start is refused because the definition reaches a login, the web UI
   offers to start it with the host's logins, and asks first.
 - `brood settings logins.default <name>` gives it to each local folder that names no other. A Git
-  URL never gets a login unless you name it at its start.
+  URL gets a login only where you name it at its start or trust its source.
 - A definition's own mount of `~/.claude` or of gh's folder gets the profile's folder in its place,
   which the phase `logins-replaced` names. Any other mount that reaches a login is refused.
 - A profile has settings, plugins, and transcripts of its own, which its Workspaces share. Every
@@ -430,6 +434,40 @@ $ gh auth login
 - `brood logins` lists the profiles, and `brood logins rm <name>` removes one that no Workspace has.
   They are folders under `~/.config/brood/logins`, or under `$XDG_CONFIG_HOME`. A name takes 1 to 32
   characters of `a-z`, `0-9`, and `-`, starts with a letter, and is neither `host` nor `none`.
+
+### Trusted sources
+
+A trusted source gives each new Workspace from its Git URLs a login without `--logins`
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)):
+
+```console
+$ brood logins trust 'github.com/hivevm/*' host
+$ brood logins trust github.com/hivevm/playground none
+$ brood up https://github.com/hivevm/nectar.git
+```
+
+- A source is one repository, `<host>/<path>`. With `/*` at its end it is each repository directly
+  below a path. Quote the `*` for your shell. The source that names the repository itself wins, so
+  `none` leaves one out.
+- It gives the host's logins with `host`, or a [profile's](#login-profiles). The start names the
+  source in the phase `logins-trusted`. `--logins` wins over it.
+- **Whom you trust.** Whoever can write to such a repository, or make one under that owner, can use
+  the login. Only the logins are trusted: the host command, the host's ports, and the display still
+  take their options.
+- A URL matches with `https://`, with `ssh://`, or as `git@<host>:<path>`. One with a port matches
+  no source. Neither does one whose path differs in upper and lower case, or whose user or password
+  holds a character other than a letter, a digit, `.`, `_`, `~`, or `-`.
+- Brood gives the login only to a clone it made and recorded in `~/.config/brood/clones.json`. A
+  clone that an older `brood` made, or that was moved, has no record: the phase `logins-withheld`
+  says so. Name `--logins` at its start, start a clone on the host by its folder, or move the clone
+  away and let Brood clone it anew.
+- Where a clone's `origin` was changed to another repository since, Brood refuses to start it. So
+  it does where you took a password with other characters than those above out of the URL. A change
+  from `https` to `ssh` at the same host and path is none.
+- The record keeps the folder of a clone you deleted. Where you use that folder for something else,
+  take its entry out of `clones.json`, or no Git URL's Workspace can mount it.
+- `brood settings` lists the sources, and `brood logins untrust <source>` removes one. A container
+  that exists keeps its logins. The web UI's *Settings*, *Logins*, does the same.
 
 ## 6. What Brood reads of devcontainer.json
 
@@ -871,6 +909,8 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood logins` | list the login profiles |
 | `brood logins add <name>` | make a login profile |
 | `brood logins rm <name>` | remove a login profile; `--force` |
+| `brood logins trust <source> <choice>` | give the Git URLs of a source a login |
+| `brood logins untrust <source>` | take a source off the list |
 | `brood settings [<key> <value>]` | list the settings, or set one; `--unset` |
 | `brood serve` | serve the web UI and the local API; `--port`, `--otlp` |
 | `brood stats [<name>]` | what the running Workspaces use; one in full with its peaks |
