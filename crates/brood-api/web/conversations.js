@@ -1,0 +1,186 @@
+// The conversations with Claude Code of a Workspace's folder, and what their transcripts say
+// (API-conversations-read-from-transcripts). Claude Code's format is internal and changes between
+// its versions, so a line this page does not know is skipped (§6). Nothing of it is stored (§5).
+
+const at = (workspace) => `/api/v1/workspaces/${encodeURIComponent(workspace)}/conversations`;
+
+async function answer(url) {
+  const response = await fetch(url);
+  const body = await response.json();
+  if (!response.ok) {
+    throw Object.assign(new Error(body.error ?? `refused with ${response.status}`), { status: response.status });
+  }
+  return body;
+}
+
+// The conversations, the latest first, and in `unknown` why nobody knows which of them run.
+export const list = (workspace) => answer(at(workspace));
+
+function parsed(lines) {
+  return lines.split("\n").flatMap((line) => {
+    try {
+      const value = line ? JSON.parse(line) : null;
+      return value && typeof value === "object" ? [value] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+// What Claude Code or an editor puts into a user's message beside what the user wrote.
+const ADDED = /^\s*<(task-notification|system-reminder|local-command-\w+|bash-\w+|ide_\w+)\b/;
+
+// A command of Claude Code's as the user typed it, or the text as it is.
+function typed(text) {
+  if (!/^\s*<command-\w+>/.test(text)) return text;
+  const part = (name) => new RegExp(`<command-${name}>([\\s\\S]*?)</command-${name}>`).exec(text)?.[1].trim() ?? "";
+  return `${part("name")} ${part("args")}`.trim();
+}
+
+// The messages that the lines of a transcript hold, `{role, text}` of the user and the assistant
+// and `{role: "tools", names}`, and how many lines were of a kind known here.
+export function messagesOf(lines) {
+  const messages = [];
+  let known = 0;
+  for (const line of parsed(lines)) {
+    const content = line.message?.content;
+    if (!["user", "assistant"].includes(line.type) || !(typeof content === "string" || Array.isArray(content))) continue;
+    known += 1;
+    // What a subagent said, what Claude Code told itself, and its summary of what came before.
+    if (line.isSidechain || line.isMeta || line.isCompactSummary) continue;
+    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
+    const texts = blocks.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text);
+    const text = (line.type === "user" ? texts.filter((t) => !ADDED.test(t)).map(typed) : texts).join("\n\n").trim();
+    if (text) messages.push({ role: line.type, text });
+    const names = blocks.filter((b) => b?.type === "tool_use" && typeof b.name === "string").map((b) => b.name);
+    if (line.type === "assistant" && names.length) messages.push({ role: "tools", names });
+  }
+  return { messages, known };
+}
+
+// What a part of a transcript calls its conversation: its title, else a prompt; null without one.
+export function titleOf(lines) {
+  let given = null, made = null, prompt = null;
+  for (const line of parsed(lines)) {
+    if (line.type === "custom-title" && line.customTitle) given = String(line.customTitle);
+    if (line.type === "ai-title" && line.aiTitle) made = String(line.aiTitle);
+    if (line.type === "last-prompt" && line.lastPrompt) prompt = String(line.lastPrompt);
+  }
+  const named = given ?? made ?? prompt ?? messagesOf(lines).messages.find((m) => m.role === "user")?.text;
+  return named ? named.replace(/\s+/g, " ").trim().slice(0, 120) : null;
+}
+
+// The titles read in this page, by conversation and size, so that a menu opened again reads none.
+const titles = new Map();
+
+export async function title(workspace, { id, size }) {
+  const key = `${workspace}\n${id}\n${size}`;
+  if (!titles.has(key)) titles.set(key, titleOf((await answer(`${at(workspace)}/${id}`)).lines));
+  return titles.get(key);
+}
+
+// How many messages the first look shows at least, where there are as many, and how many parts it
+// reads for them: a part may hold the results of tools alone.
+const FIRST_MESSAGES = 12;
+const FIRST_PARTS = 5;
+
+// The history of one conversation as far as it was read: its `messages`, and the positions in the
+// transcript where what was read starts and ends.
+export class History {
+  constructor(workspace, id) {
+    Object.assign(this, { workspace, id, messages: [], start: null, end: null, known: 0 });
+    this.reading = Promise.resolve();
+    // What stands there until the first read, and why the last read failed.
+    this.inherited = [];
+    this.error = null;
+  }
+
+  get shown() {
+    return this.end === null ? this.inherited : this.messages;
+  }
+
+  get earlier() {
+    return this.start > 0;
+  }
+
+  // Whether the transcript has lines and this page could read none of those it saw.
+  get unreadable() {
+    return this.end > 0 && this.known === 0;
+  }
+
+  // One read at a time, so that no part is added twice. An error leaves what was read.
+  one(read) {
+    const now = this.reading.then(read);
+    this.reading = now.catch(() => {});
+    return now;
+  }
+
+  part(query = "") {
+    return answer(`${at(this.workspace)}/${this.id}${query}`);
+  }
+
+  // Reads the end of the transcript first, and what came since after that. It answers whether
+  // there was anything new.
+  latest() {
+    return this.one(async () => {
+      if (this.end === null) {
+        const part = await this.part();
+        this.end = part.end;
+        this.start = part.end;
+        this.before(part);
+        for (let n = 1; n < FIRST_PARTS && this.earlier && this.messages.length < FIRST_MESSAGES; n += 1) {
+          this.before(await this.part(`?before=${this.start}`));
+        }
+        return true;
+      }
+      let isNew = false;
+      for (;;) {
+        const part = await this.part(`?after=${this.end}`);
+        // A transcript shorter than before was written anew, and is read from its end again.
+        if (part.size < this.end) {
+          const last = await this.part();
+          Object.assign(this, { messages: [], start: last.end, end: last.end, known: 0 });
+          this.before(last);
+          return true;
+        }
+        if (part.end <= this.end) return isNew;
+        this.end = part.end;
+        const { messages, known } = messagesOf(part.lines);
+        this.known += known;
+        this.messages.push(...messages);
+        isNew ||= messages.length > 0;
+      }
+    });
+  }
+
+  // Reads the part before what was read.
+  more() {
+    return this.one(async () => {
+      if (this.earlier) this.before(await this.part(`?before=${this.start}`));
+    });
+  }
+
+  before(part) {
+    const { messages, known } = messagesOf(part.lines);
+    this.start = part.start;
+    this.known += known;
+    this.messages.unshift(...messages);
+  }
+}
+
+// The messages with the tools used one after the other as one entry, each tool with its count.
+export function grouped(messages) {
+  const shown = [];
+  for (const message of messages) {
+    const last = shown.at(-1);
+    if (message.role === "tools" && last?.role === "tools") last.names.push(...message.names);
+    else shown.push(message.role === "tools" ? { role: "tools", names: [...message.names] } : message);
+  }
+  for (const entry of shown) {
+    if (entry.role !== "tools") continue;
+    const counts = new Map();
+    for (const name of entry.names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    entry.text = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(", ");
+  }
+  return shown;
+}

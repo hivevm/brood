@@ -332,6 +332,11 @@ The files and processes services ride the same tunnel (G-7):
 5. A `start` with `login_shell` runs the command through the login shell, as the terminal does.
    `brood claude -p` runs Claude Code so, and closes its input at once where `brood`'s own is a
    terminal, since Claude Code reads a piped input up to its end.
+6. Each Session finds its id in `BROOD_SESSION`. The module `conversations` of `brood-api` reads it
+   from the process of each conversation that `claude agents --json` names, and so tells which
+   Session runs it
+   ([API-conversations-read-from-transcripts](adr/API-conversations-read-from-transcripts.md)).
+   It reads a transcript in parts with `tail` and `head` in the container, and parses no line.
 
 `brood up <folder>`:
 
