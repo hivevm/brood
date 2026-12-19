@@ -863,6 +863,10 @@ async fn a_terminal_of_a_stopped_or_unknown_workspace_is_refused() {
 fn the_vendored_files_match_their_recorded_checksums() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
     let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    // A font the page does not find falls back unseen, so the style sheet names the file served.
+    let style = include_str!("../web/style.css");
+    assert!(style.contains(r#"src: url("/vendor/figtree.woff2") format("woff2");"#));
+    assert!(style.contains("font-family: Figtree, system-ui,"));
     let mut checked = 0;
     for line in sums.lines() {
         let (sum, file) = line.split_once("  ").expect("a line of sha256sum");

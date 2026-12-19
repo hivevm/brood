@@ -1,4 +1,3 @@
-/* Its Latin letters alone; any other character comes from the next font of the list. */
 @font-face {
   font-family: Figtree;
   src: url("/vendor/figtree.woff2") format("woff2");
