@@ -65,6 +65,7 @@ is the table a session reads.
 
 | ADR | Title | Applies to | Status |
 |-----|-------|------------|--------|
+| [API-chat-holds-one-claude-open](API-chat-holds-one-claude-open.md) | The chat of the web UI holds one Claude Code open for its conversation, and switches Remote Control on in it | `crates/brood-client/`, `crates/brood-api/`, the Claude Code endpoint, the conversations, and the terminal endpoint of the API where it starts Claude Code, the Claude chat and the button *Remote* of the web UI | 🟡 |
 | [API-claude-prompt-read-as-stream](API-claude-prompt-read-as-stream.md) | The API starts Claude Code with a prompt as a detached Session on request, and a client reads it as it comes | `crates/brood-client/`, `crates/brood-api/`, the Claude Code endpoint of the API, and the Claude chat of the web UI | 🟢 |
 | [API-container-env-in-remote-env](API-container-env-in-remote-env.md) | Brood resolves `${containerEnv:...}` in `remoteEnv` from the container's own environment when its server starts | `crates/brood-devcontainer/`, `crates/brood-core/`, every command that starts a process in a Workspace | 🟢 |
 | [API-container-storage-measured-on-demand](API-container-storage-measured-on-demand.md) | The API measures the disk storage of one container on request, and the web UI repeats that while it shows the container | `crates/brood-core/`, `crates/brood-api/`, the storage endpoints of the API, and the web UI | 🟢 |
