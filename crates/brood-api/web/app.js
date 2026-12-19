@@ -555,6 +555,7 @@ function select(workspace) {
     if (selected) drafts[selected.name] = $("prompt-text").value;
     $("prompt-text").value = drafts[workspace.name] ?? "";
     closeTabs();
+    closePreview();
     $("process-out").replaceChildren();
     $("process-status").textContent = "";
     $("run-title").textContent = "";
@@ -2004,6 +2005,272 @@ async function show(path) {
   const bytes = new Uint8Array(await response.arrayBuffer());
   $("content").textContent = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
+
+// The preview beside the chat: the file an answer names, opened by a click on its name.
+
+// The file shown: its `path`, the `name` it is shown by, its `bytes` and their `text`, the `line`
+// or `anchor` asked for, and whether its `source` is shown. While it is read, or where it could not
+// be, a `note` stands in place of its content.
+let preview = null;
+let previewAsked = 0;
+// The link in the chat that opened the preview, which takes the focus back.
+let previewOpener = null;
+
+// The part of an address as a name, where it holds escapes such as `%20`.
+function decoded(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+// What the address of a link names: the path, resolved against the folder `base`, and the line or
+// the heading after it, as in `docs/API.md:12`, `docs/API.md#L12`, and `docs/API.md#errors`. The
+// API takes no `..`.
+function fileOf(address, base) {
+  const [before, ...after] = address.split("#");
+  const colon = /:(\d+)(?:[:-]\d+)?$/.exec(before);
+  const name = decoded(colon ? before.slice(0, colon.index) : before);
+  const fragment = after.join("#");
+  const parts = [];
+  for (const part of (name.startsWith("/") ? name : `${base}/${name}`).split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  const line = colon?.[1] ?? /^L(\d+)/.exec(fragment)?.[1];
+  return { path: `/${parts.join("/")}`, line: line ? Number(line) : null, anchor: line ? "" : fragment };
+}
+
+// Opens what `address` names, relative to the folder `base`, or to the Workspace's own. The preview
+// takes the focus at once, and not when the file comes, since the user may type by then.
+async function openPreview(address, base = null) {
+  const workspace = selected;
+  const asked = ++previewAsked;
+  let file = { path: address, name: address };
+  preview = { ...file, note: "Loading…" };
+  renderPreview();
+  $("preview-body").focus();
+  let shown;
+  try {
+    const folder = (await folderEntries(workspace, null)).path;
+    if (!folder) throw new Error("the Workspace's folder was not found");
+    file = fileOf(address, base ?? folder);
+    file.name = file.path.startsWith(`${folder}/`) ? file.path.slice(folder.length + 1) : file.path;
+    const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/file?path=${encodeURIComponent(file.path)}`);
+    if (!response.ok) {
+      const answer = await response.json().catch(() => ({}));
+      throw new Error(answer.error ?? `refused with ${response.status}`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    // A line is shown in the source, which alone has lines.
+    shown = bytes.includes(0)
+      ? { ...file, bytes, note: "This file is binary; download it to open it." }
+      : { ...file, bytes, text: new TextDecoder().decode(bytes), source: file.line != null };
+  } catch (error) {
+    shown = { path: file.path, name: file.name, note: error.message };
+  }
+  if (asked !== previewAsked || !still(workspace)) return;
+  preview = shown;
+  renderPreview();
+}
+
+function closePreview() {
+  previewAsked += 1;
+  preview = null;
+  $("preview").hidden = true;
+  $("preview-body").replaceChildren();
+  showOutline([]);
+}
+
+// Whether the preview renders the file: Markdown of a size and with lines that a person writes.
+// What a program wrote could hold the page for long.
+function rendersAsMarkdown({ path, text, plain }) {
+  return text != null && !plain && /\.(md|markdown)$/i.test(path) && text.length <= 256 * 1024
+    && !text.split("\n").some((line) => line.length > 5000);
+}
+
+function renderPreview() {
+  const { name, text, bytes, line, anchor, note } = preview;
+  const body = $("preview-body");
+  const page = element("div", { className: "markdown" });
+  let renders = rendersAsMarkdown(preview);
+  if (renders && !preview.source) {
+    try {
+      page.append(markdown(text));
+    } catch {
+      // Such as one nested too deep: its source is there still.
+      preview.plain = true;
+      renders = false;
+    }
+  }
+  const cut = name.lastIndexOf("/") + 1;
+  $("preview").hidden = false;
+  $("preview-name").replaceChildren(element("span", { className: "muted", textContent: name.slice(0, cut) }), name.slice(cut));
+  $("preview-name").title = preview.path;
+  $("preview-views").hidden = !renders;
+  $("preview-views").querySelector(`[value="${preview.source ? "source" : "rendered"}"]`).checked = true;
+  $("preview-download").hidden = !bytes;
+  $("preview-copy").hidden = text == null;
+  body.scrollTo(0, 0);
+  if (text == null) {
+    body.replaceChildren(element("p", { className: "muted", textContent: note }));
+  } else if (renders && !preview.source) {
+    body.replaceChildren(page);
+    // First, since it takes its width from the text.
+    showOutline([...page.querySelectorAll(HEADINGS)]);
+    if (anchor) showHeading(page, anchor);
+    return;
+  } else {
+    showSource(body, text, line);
+  }
+  showOutline([]);
+}
+
+const HEADINGS = "h1, h2, h3, h4, h5, h6";
+// The headings the outline beside a rendered file stands for.
+let outlined = [];
+// The one chosen in it, and how far the file was scrolled then: near the end a heading does not reach
+// the top.
+let chosenHeading = null;
+
+// Draws the outline: a stroke for each heading, which opens to a list of their texts under the
+// pointer or the focus, and goes to the heading on a click. One heading needs none, and more than a
+// thousand find no room.
+function showOutline(headings) {
+  const named = headings.filter((heading) => heading.textContent);
+  outlined = named.length > 1 && named.length <= 1000 ? named : [];
+  chosenHeading = null;
+  $("preview-outline").hidden = !outlined.length;
+  $("preview-outline").classList.remove("closed");
+  $("preview-outline").firstElementChild.replaceChildren(...outlined.map((heading, i) => {
+    const entry = element("button", { type: "button" }, element("span", { textContent: heading.textContent }));
+    entry.dataset.level = heading.tagName.slice(1);
+    entry.addEventListener("click", () => {
+      heading.scrollIntoView();
+      chosenHeading = { i, top: $("preview-body").scrollTop };
+      markOutline();
+      // The list closes: for the pointer until it comes back, for the keyboard without the focus.
+      $("preview-outline").classList.toggle("closed", $("preview-outline").matches(":hover"));
+      $("preview-body").focus();
+    });
+    return entry;
+  }));
+  markOutline();
+}
+
+// Marks the heading read now, and those before it: the one chosen until the file is scrolled on,
+// else the last one at or above the top, and at the end of the file the last. Tab reaches the
+// marked one, and the arrows the others.
+function markOutline() {
+  if (!outlined.length) return;
+  const body = $("preview-body");
+  const top = body.getBoundingClientRect().top + 24;
+  const atEnd = body.scrollTop > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 2;
+  if (chosenHeading?.top !== body.scrollTop) chosenHeading = null;
+  const now = chosenHeading ? chosenHeading.i : atEnd ? outlined.length - 1
+    : Math.max(0, outlined.findLastIndex((heading) => heading.getBoundingClientRect().top <= top));
+  [...$("preview-outline").firstElementChild.children].forEach((entry, i) => {
+    entry.classList.toggle("read", i < now);
+    entry.ariaCurrent = i === now ? "location" : null;
+    entry.tabIndex = i === now ? 0 : -1;
+  });
+}
+$("preview-outline").addEventListener("mouseleave", () => $("preview-outline").classList.remove("closed"));
+// A long list opens at the heading read now.
+$("preview-outline").addEventListener("mouseenter", () => {
+  $("preview-outline").querySelector("[aria-current]").scrollIntoView({ block: "nearest" });
+});
+$("preview-outline").addEventListener("keydown", (event) => {
+  const to = { ArrowDown: "nextElementSibling", ArrowUp: "previousElementSibling" }[event.key];
+  if (!to) return;
+  event.preventDefault();
+  document.activeElement[to]?.focus();
+});
+$("preview-body").addEventListener("scroll", markOutline);
+addEventListener("resize", markOutline);
+
+// Shows `text` with the numbers of its lines, and marks the line `line` where there is one.
+function showSource(body, text, line) {
+  const count = Math.max(1, text.split("\n").length - (text.endsWith("\n") ? 1 : 0));
+  const numbers = Array.from({ length: count }, (_, i) => i + 1).join("\n");
+  const source = element("div", { className: "source" },
+    element("pre", { className: "numbers", ariaHidden: "true", textContent: numbers }),
+    element("pre", { textContent: text }));
+  body.replaceChildren(source);
+  if (line == null || line < 1 || line > count) return;
+  const mark = element("div", { className: "mark" });
+  mark.style.setProperty("--line-at", `${line - 1}lh`);
+  source.prepend(mark);
+  mark.scrollIntoView({ block: "center" });
+}
+
+// Scrolls `page` to the heading an address names, as GitHub makes the names: lower case, without
+// punctuation, with a `-` for each space.
+function showHeading(page, anchor) {
+  const named = (h) => h.textContent.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
+  const wanted = decoded(anchor).toLowerCase();
+  [...page.querySelectorAll(HEADINGS)].find((h) => named(h) === wanted)?.scrollIntoView();
+}
+
+// A click on a file's name. `#errors` is a heading of the text it stands in, and `#L12` a line of
+// the file shown.
+function openFile(event, base) {
+  const link = event.target.closest(".file-link");
+  if (!link) return;
+  event.preventDefault();
+  const address = link.dataset.file;
+  const line = /^#L(\d+)/.exec(address);
+  if (line && base) {
+    Object.assign(preview, { line: Number(line[1]), source: true });
+    renderPreview();
+    $("preview-body").focus();
+  } else if (address.startsWith("#")) {
+    showHeading(link.closest(".markdown"), address.slice(1));
+  } else {
+    if (!base) previewOpener = link;
+    openPreview(address, base);
+  }
+}
+
+// The middle button too, which would open a second page.
+for (const kind of ["click", "auxclick"]) {
+  $("messages").addEventListener(kind, (event) => {
+    if (event.button !== 2) openFile(event, null);
+  });
+  $("preview-body").addEventListener(kind, (event) => {
+    if (event.button !== 2) openFile(event, preview.path.slice(0, preview.path.lastIndexOf("/")) || "/");
+  });
+}
+$("preview-views").addEventListener("change", (event) => {
+  preview.source = event.target.value === "source";
+  renderPreview();
+});
+$("preview-close").addEventListener("click", () => {
+  closePreview();
+  // A new answer draws the chat anew, and its links with it.
+  (previewOpener?.isConnected ? previewOpener : $("prompt-text")).focus();
+});
+$("preview-copy").addEventListener("click", async () => {
+  const button = $("preview-copy");
+  const say = (text, state) => {
+    button.title = text;
+    button.ariaLabel = text;
+    button.dataset.state = state;
+  };
+  try {
+    await navigator.clipboard.writeText(preview.text);
+    say("Copied", "done");
+  } catch {
+    say("Copy failed", "failed");
+  }
+  setTimeout(() => say("Copy", ""), 1500);
+});
+$("preview-download").addEventListener("click", () => {
+  const href = URL.createObjectURL(new Blob([preview.bytes]));
+  element("a", { href, download: preview.path.split("/").pop() }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+});
 
 // What the Workspaces and Brood itself use, asked every 5 seconds while the page is seen.
 
