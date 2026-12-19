@@ -418,7 +418,8 @@ $ gh auth login
   has the login from then on. `brood up` names what is missing in the phase `logins-missing`.
 - `--logins <name>` chooses it for a new Workspace, `--logins host` the host's own, and
   `--logins none` none. `--share-logins` is the same as `--logins host`. The web UI offers the
-  choice at each start.
+  choice at each start. Where a start is refused because the definition reaches a login, the web UI
+  offers to start it with the host's logins, and asks first.
 - `brood settings logins.default <name>` gives it to each local folder that names no other. A Git
   URL never gets a login unless you name it at its start.
 - A definition's own mount of `~/.claude` or of gh's folder gets the profile's folder in its place,
