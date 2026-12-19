@@ -1,6 +1,6 @@
 // The conversations with Claude Code of a Workspace's folder, and what their transcripts say
-// (API-conversations-read-from-transcripts). Claude Code's format is internal and changes between
-// its versions, so a line this page does not know is skipped (§6). Nothing of it is stored (§5).
+// (API-chat-holds-one-claude-open). Claude Code's format is internal and changes between its
+// versions, so a line this page does not know is skipped (§15). Nothing of it is stored (§14).
 
 const at = (workspace) => `/api/v1/workspaces/${encodeURIComponent(workspace)}/conversations`;
 
@@ -37,25 +37,31 @@ function typed(text) {
   return `${part("name")} ${part("args")}`.trim();
 }
 
-// The messages that the lines of a transcript hold, `{role, text}` of the user and the assistant
-// and `{role: "tools", names}`, and how many lines were of a kind known here.
-export function messagesOf(lines) {
+// What one line of a transcript, or of Claude Code's output, says: `{role, text}` of the user and the
+// assistant and `{role: "tools", names}`, each with the `uuid` both give the line. It is null for a
+// line of a kind not known here.
+function said(line) {
+  const content = line.message?.content;
+  if (!["user", "assistant"].includes(line.type) || !(typeof content === "string" || Array.isArray(content))) return null;
+  // What a subagent said, what Claude Code told itself, and its summary of what came before.
+  if (line.isSidechain || line.isMeta || line.isCompactSummary) return [];
+  const { uuid, timestamp } = line;
   const messages = [];
-  let known = 0;
-  for (const line of parsed(lines)) {
-    const content = line.message?.content;
-    if (!["user", "assistant"].includes(line.type) || !(typeof content === "string" || Array.isArray(content))) continue;
-    known += 1;
-    // What a subagent said, what Claude Code told itself, and its summary of what came before.
-    if (line.isSidechain || line.isMeta || line.isCompactSummary) continue;
-    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
-    const texts = blocks.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text);
-    const text = (line.type === "user" ? texts.filter((t) => !ADDED.test(t)).map(typed) : texts).join("\n\n").trim();
-    if (text) messages.push({ role: line.type, text });
-    const names = blocks.filter((b) => b?.type === "tool_use" && typeof b.name === "string").map((b) => b.name);
-    if (line.type === "assistant" && names.length) messages.push({ role: "tools", names });
-  }
-  return { messages, known };
+  const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
+  const texts = blocks.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text);
+  const text = (line.type === "user" ? texts.filter((t) => !ADDED.test(t)).map(typed) : texts).join("\n\n").trim();
+  if (text) messages.push({ role: line.type, text, uuid, at: timestamp });
+  const names = blocks.filter((b) => b?.type === "tool_use" && typeof b.name === "string").map((b) => b.name);
+  if (line.type === "assistant" && names.length) messages.push({ role: "tools", names, uuid, at: timestamp });
+  return messages;
+}
+
+export const spoken = (line) => said(line) ?? [];
+
+// The messages that the lines of a transcript hold, and how many lines were of a kind known here.
+export function messagesOf(lines) {
+  const read = parsed(lines).map(said).filter(Boolean);
+  return { messages: read.flat(), known: read.length };
 }
 
 // What a part of a transcript calls its conversation: its title, else a prompt; null without one.
@@ -97,6 +103,11 @@ export class History {
 
   get shown() {
     return this.end === null ? this.inherited : this.messages;
+  }
+
+  // Whether what Claude Code's output named `uuid` was read here already.
+  has(uuid) {
+    return this.messages.some((m) => m.uuid === uuid);
   }
 
   get earlier() {
