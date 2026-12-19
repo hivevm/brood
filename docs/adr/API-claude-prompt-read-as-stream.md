@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-19
 - **Deciders:** Brood maintainers
-- **Applies to:** `crates/brood-api/`, the Claude Code endpoint of the API, and the Claude chat of the web UI
+- **Applies to:** `crates/brood-client/`, `crates/brood-api/`, the Claude Code endpoint of the API, and the Claude chat of the web UI
 
 ## Context
 
@@ -42,7 +42,8 @@ over the existing process stream.
 3. **Unchanged.** Without `detach`, the endpoint must answer as before, with its limit of 4 MiB per
    stream.
 4. **Telemetry.** Where logs are exported, the API must read a detached Session as a watcher from
-   its start, and send its lines as it does without `detach`.
+   its start, and send its lines as it does without `detach`. This watcher must leave the exit to
+   the client, since a Session goes once a client confirmed its exit.
 5. **Claude Code's lines stay its own.** The API must pass the output on as it is. It must not parse
    it. The client asks for `stream-json` in `args` and reads the lines.
 6. **The chat.** The web UI must show the answer when the line `result` comes, and not wait for the
