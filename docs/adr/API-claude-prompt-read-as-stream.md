@@ -26,13 +26,13 @@ Forces:
   Session as it prints. The tab Run starts tasks detached and reads them that way.
 - **Telemetry reads it from its start**
   ([OPS-serve-exports-telemetry-over-otlp §5](OPS-serve-exports-telemetry-over-otlp.md)).
-- **The flag is new.** A Workspace may hold a Claude Code that refuses it with
+- **The flag is new.** A Workspace may hold a Claude Code that does not know it. It then ends with
   `error: unknown option` and status 1, before it runs the prompt.
 
 ## Decision
 
-We will let a client start Claude Code with a prompt as a detached Session, and read its output over
-the stream of process Sessions that the API has.
+We will start a prompt to Claude Code as a detached Session on request, and let the client read it
+over the existing process stream.
 
 1. **Start.** `POST /api/v1/workspaces/{name}/claude` takes an optional `detach`. With
    `"detach": true`, the API must answer `{ "session": <id> }` as soon as the Session runs. It must
@@ -46,8 +46,8 @@ the stream of process Sessions that the API has.
 5. **Claude Code's lines stay its own.** The API must pass the output on as it is. It must not parse
    it. The client asks for `stream-json` in `args` and reads the lines.
 6. **The chat.** The web UI must show the answer when the line `result` comes, and not wait for the
-   end of the process. It must start the next prompt of a conversation only once the process of the
-   last one ended, so that no two processes write one conversation.
+   end of the process. Two processes must not write one conversation. So the web UI must start its
+   next prompt only once the process of the last one ended.
 7. **Suggestions.** The web UI must ask for suggestions only where its setting allows it. Where
    Claude Code refuses the flag, the web UI must send the same prompt again without it.
 
