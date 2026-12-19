@@ -13,6 +13,7 @@ pub mod telemetry;
 pub mod usage;
 
 mod containers;
+mod conversations;
 mod disks;
 mod engine;
 mod host_display;
@@ -69,6 +70,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../web/markdown.js"),
     ),
     (
+        "/conversations.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/conversations.js"),
+    ),
+    (
         "/settings.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/settings.js"),
@@ -119,6 +125,8 @@ pub struct Settings {
     pub env: Env,
     /// The program that runs Claude Code in a Workspace; `claude` by default.
     pub claude: String,
+    /// The folder of Claude Code's configuration in a Workspace; `None` for the one its user has.
+    pub claude_folder: Option<String>,
     /// The user that owns a clone into a host folder, as `uid:gid`.
     pub host_user: String,
     /// The process id of the brood daemon that runs, where one does (API-workspace-usage §5).
@@ -145,6 +153,7 @@ impl Settings {
             token,
             env: Arc::new(|name| std::env::var(name).ok()),
             claude: "claude".into(),
+            claude_folder: None,
             host_user: brood_core::git::host_user(),
             daemon_pid: Arc::new(|| Box::pin(async { None })),
             telemetry: None,
@@ -170,6 +179,7 @@ struct Shared<B> {
     token: String,
     env: Env,
     claude: String,
+    claude_folder: Option<String>,
     host_user: String,
     daemon_pid: DaemonPid,
     telemetry: Option<Arc<telemetry::Telemetry>>,
@@ -599,6 +609,7 @@ fn router_with<B: Backend + 'static>(
         token: settings.token,
         env: settings.env,
         claude: settings.claude,
+        claude_folder: settings.claude_folder,
         host_user: settings.host_user,
         daemon_pid: settings.daemon_pid,
         telemetry: settings.telemetry,
@@ -640,6 +651,14 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/host/display", get(host_display::offered::<B>))
         .route("/api/v1/host/folders", get(host_folders::list::<B>))
         .route("/api/v1/workspaces/{name}/claude", post(claude::<B>))
+        .route(
+            "/api/v1/workspaces/{name}/conversations",
+            get(conversations::list::<B>),
+        )
+        .route(
+            "/api/v1/workspaces/{name}/conversations/{id}",
+            get(conversations::read::<B>),
+        )
         .route("/api/v1/workspaces/{name}/files", get(files::<B>))
         .route("/api/v1/workspaces/{name}/file", get(read_file::<B>))
         .route(
@@ -1583,7 +1602,7 @@ struct StartRequest {
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
     /// The logins a new Workspace gets: `host`, `none`, or a profile's name
-    /// (SEC-engine-socket-left-out §2).
+    /// (SEC-logins-for-trusted-urls §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -2103,6 +2122,8 @@ struct Opening {
     remote_control: Option<bool>,
     /// With `claude`: the conversation Claude Code goes on with; with Remote Control, in a copy.
     resume: Option<String>,
+    /// `false`: Remote Control goes on with the conversation itself, which no other process writes.
+    fork: Option<bool>,
     /// With `claude`: the model Claude Code runs with.
     model: Option<String>,
     /// With `claude`: the effort Claude Code runs with.
@@ -2120,8 +2141,12 @@ fn terminal_claude_args(opening: &Opening) -> Result<Vec<String>, String> {
         args.push("--remote-control".to_string());
     }
     // Two that write one conversation lose messages of each other: who drives Claude Code remotely
-    // goes on in a copy.
-    if opening.remote_control == Some(true) && opening.resume.is_some() {
+    // goes on in a copy, unless the client says that nobody else writes
+    // (API-conversations-read-from-transcripts §9).
+    if opening.remote_control == Some(true)
+        && opening.resume.is_some()
+        && opening.fork != Some(false)
+    {
         args.push("--fork-session".to_string());
     }
     for (flag, value) in [

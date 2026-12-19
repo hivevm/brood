@@ -191,10 +191,12 @@
         <div class="chat-side">
           <div id="chat" aria-live="polite">
             <p id="chat-empty">No messages yet</p>
+            <div id="history" aria-live="off"></div>
             <div id="messages"></div>
           </div>
           <ul id="slash" class="slash" role="listbox" aria-label="Commands" hidden></ul>
           <ul id="attachments" class="attachments" aria-label="Attached files" hidden></ul>
+          <div id="chat-state" role="status" hidden></div>
           <form id="prompt" class="composer">
             <button type="button" id="attach" class="send attach" title="Add files or screenshots; pasting or dropping them works too" aria-label="Add files">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
@@ -208,10 +210,12 @@
           </form>
           <div class="prompt-foot">
             <button type="button" id="remote" aria-pressed="false">Remote</button>
+            <button type="button" id="conversations" popovertarget="conversations-menu" aria-haspopup="menu" title="The conversations with Claude Code in this folder">Conversations</button>
             <span class="spacer"></span>
             <button type="button" id="chat-model" popovertarget="model-menu" aria-haspopup="menu" title="Model and effort"></button>
             <button type="button" id="chat-mode" popovertarget="mode-menu" aria-haspopup="menu" title="Mode (Shift+Tab)"></button>
           </div>
+          <div id="conversations-menu" class="choices" role="menu" aria-label="Conversations" popover></div>
           <div id="model-menu" class="choices" role="menu" aria-label="Model and effort" popover></div>
           <div id="mode-menu" class="choices" role="menu" aria-label="Mode" popover></div>
         </div>
@@ -382,6 +386,18 @@
             <input id="profile-name" aria-label="Name of a new profile" placeholder="work" required
               maxlength="32" pattern="[a-z][a-z0-9\-]*" title="a-z, 0-9, and -, starting with a letter">
             <button type="submit">Add profile</button>
+          </form>
+          <h4>Trusted Git sources</h4>
+          <p class="muted">A new Workspace from a Git URL gets no login, unless its repository or its owner is listed here. Whoever can write to such a repository can use the login.</p>
+          <ul id="trusted-sources" class="profiles"></ul>
+          <form id="add-trusted" class="with-button">
+            <input id="trusted-source" aria-label="Repository, or an owner's repositories" required
+              placeholder="github.com/me/* or github.com/me/app" spellcheck="false" autocapitalize="none">
+            <select id="trusted-logins" aria-label="Logins it gets" data-login-profiles>
+              <option value="host">The host's own</option>
+              <option value="none">None</option>
+            </select>
+            <button type="submit">Trust</button>
           </form>
         </section>
         <section id="settings-telemetry" aria-labelledby="settings-telemetry-title" hidden>

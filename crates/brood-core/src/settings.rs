@@ -1,5 +1,5 @@
 //! The user's settings: one JSON file on the host, which gives options their defaults
-//! (API-settings-kept-in-one-file). The file is an object of keys such as `start.claude`.
+//! (API-settings-name-trusted-urls). The file is an object of keys such as `start.claude`.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 use crate::profiles::Logins;
+use crate::trust::{self, Trusted};
 use crate::workspace::Request;
 
 pub const LOGINS_DEFAULT: &str = "logins.default";
+pub const LOGINS_TRUSTED: &str = "logins.trusted";
 pub const START_CLAUDE: &str = "start.claude";
 pub const START_CLONE_INTO: &str = "start.cloneInto";
 pub const TELEMETRY_OTLP: &str = "telemetry.otlp";
@@ -23,6 +25,8 @@ pub const TELEMETRY_OTLP: &str = "telemetry.otlp";
 enum Kind {
     /// The choice of logins for a local folder: `host`, `none`, or a profile's name.
     Logins,
+    /// The trusted sources, each with the logins it gives a Git URL's Workspace.
+    Trusted,
     Flag(bool),
     /// An absolute folder of the host, or `null`.
     Folder,
@@ -33,6 +37,7 @@ enum Kind {
 /// Every setting (§2).
 const SETTINGS: &[(&str, Kind)] = &[
     (LOGINS_DEFAULT, Kind::Logins),
+    (LOGINS_TRUSTED, Kind::Trusted),
     (START_CLAUDE, Kind::Flag(true)),
     (START_CLONE_INTO, Kind::Folder),
     (TELEMETRY_OTLP, Kind::Collector),
@@ -42,13 +47,14 @@ impl Kind {
     fn built_in(self) -> Value {
         match self {
             Kind::Logins => Logins::default().to_string().into(),
+            Kind::Trusted => Map::new().into(),
             Kind::Flag(value) => value.into(),
             Kind::Folder | Kind::Collector => Value::Null,
         }
     }
 
     /// What is wrong with `value`, where it is not allowed.
-    fn check(self, value: &Value) -> Result<(), &'static str> {
+    fn check(self, value: &Value) -> Result<(), String> {
         let allowed = match (self, value) {
             (Kind::Logins, value) => value.as_str().is_some_and(|t| Logins::parse(t).is_ok()),
             (Kind::Flag(_), value) => value.is_boolean(),
@@ -57,14 +63,16 @@ impl Kind {
             (Kind::Collector, Value::String(url)) => is_collector(url),
             _ => false,
         };
-        allowed.then_some(()).ok_or(match self {
+        let takes = match self {
+            Kind::Trusted => return trusted(value).map(|_| ()),
             Kind::Logins => "it takes host, none, or the name of a login profile",
             Kind::Flag(_) => "it takes true or false",
             Kind::Folder => "it takes an absolute folder of the host",
             Kind::Collector => {
                 "it takes a base URL such as http://localhost:4318, without a user or a query"
             }
-        })
+        };
+        allowed.then_some(()).ok_or(takes.into())
     }
 }
 
@@ -75,6 +83,32 @@ fn is_collector(url: &str) -> bool {
         && url.len() > 7
         && !url[7..].starts_with('/')
         && !url.contains(|c: char| c.is_whitespace() || c.is_control() || "@?#".contains(c))
+}
+
+/// The trusted sources `value` holds, or what is wrong with it.
+fn trusted(value: &Value) -> Result<Vec<Trusted>, String> {
+    let entries = value.as_object().ok_or(
+        "it takes an object that gives each source, such as github.com/hivevm/brood or \
+         github.com/hivevm/*, host, none, or the name of a login profile",
+    )?;
+    let mut list: Vec<Trusted> = Vec::new();
+    for (source, logins) in entries {
+        trust::check(source).map_err(|e| e.to_string())?;
+        if let Some(twice) = list.iter().find(|t| trust::same(&t.source, source)) {
+            return Err(format!(
+                "'{}' and '{source}' name the same source",
+                twice.source
+            ));
+        }
+        let logins = logins.as_str().ok_or_else(|| {
+            format!("'{source}' takes host, none, or the name of a login profile")
+        })?;
+        list.push(Trusted {
+            source: source.clone(),
+            logins: Logins::parse(logins).map_err(|e| format!("'{source}': {e}"))?,
+        });
+    }
+    Ok(list)
 }
 
 fn kind(key: &str) -> Option<Kind> {
@@ -202,10 +236,16 @@ impl Kept {
     }
 
     /// The choice of logins for a local folder that names none
-    /// (SEC-engine-socket-left-out §8).
+    /// (SEC-logins-for-trusted-urls §8).
     pub fn logins(&self) -> Logins {
         let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
         Logins::parse(&text).unwrap_or_default()
+    }
+
+    /// The trusted sources, which give a Git URL's Workspace its logins
+    /// (SEC-logins-for-trusted-urls §13).
+    pub fn trusted(&self) -> Vec<Trusted> {
+        trusted(&self.value(LOGINS_TRUSTED)).unwrap_or_default()
     }
 
     /// The collector `brood serve` sends to where neither its option nor a variable says (§3).
@@ -217,7 +257,8 @@ impl Kept {
     }
 
     /// The start of `source`: what the call names, and the settings for the rest (§3). They never
-    /// give what protects the host, which `asked.request` alone holds (§4).
+    /// give what protects the host, which `asked.request` alone holds (§4); the trusted sources are
+    /// matched once the clone is known.
     pub fn start(&self, source: &str, asked: Asked) -> Start {
         let Asked {
             into,
@@ -225,6 +266,8 @@ impl Kept {
             mut request,
         } = asked;
         request.default_logins = self.logins();
+        request.trusted = self.trusted();
+        request.clones_in = self.text(START_CLONE_INTO).map(PathBuf::from);
         let into = match into {
             Some(into) => Some(into).filter(|i| !i.is_empty()).map(PathBuf::from),
             None => {
@@ -278,6 +321,7 @@ pub fn parse(key: &str, text: &str) -> Value {
     match (kind(key), text) {
         (Some(Kind::Flag(_)), "true") => true.into(),
         (Some(Kind::Flag(_)), "false") => false.into(),
+        (Some(Kind::Trusted), text) => serde_json::from_str(text).unwrap_or_else(|_| text.into()),
         _ => text.into(),
     }
 }
@@ -299,15 +343,95 @@ pub fn change(
         if let Some(value) = value {
             kind.check(value)
                 .map_err(|why| SettingsError::Refused(format!("{key} cannot be {value}: {why}")))?;
-            // A profile that does not exist would make each start of a local folder refuse.
-            if let Some(Ok(Logins::Profile(name))) =
-                (key == LOGINS_DEFAULT).then(|| Logins::parse(value.as_str().unwrap_or_default()))
-            {
-                crate::profiles::folder(env, &name)
-                    .map_err(|e| SettingsError::Refused(format!("{key}: {e}")))?;
+            // A profile that does not exist would make each start that gets it refuse.
+            let named = match kind {
+                Kind::Logins => Logins::parse(value.as_str().unwrap_or_default())
+                    .into_iter()
+                    .collect(),
+                Kind::Trusted => trusted(value)
+                    .into_iter()
+                    .flatten()
+                    .map(|t| t.logins)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for logins in &named {
+                profile_exists(env, key, logins)?;
             }
         }
     }
+    update(env, |values| {
+        for (key, value) in changes {
+            match value {
+                Some(value) => values.insert(key.clone(), value.clone()),
+                None => values.remove(key),
+            };
+        }
+        Ok(())
+    })
+}
+
+fn profile_exists(
+    env: &dyn Fn(&str) -> Option<String>,
+    key: &str,
+    logins: &Logins,
+) -> Result<(), SettingsError> {
+    match logins {
+        Logins::Profile(name) => crate::profiles::folder(env, name)
+            .map(|_| ())
+            .map_err(|e| SettingsError::Refused(format!("{key}: {e}"))),
+        _ => Ok(()),
+    }
+}
+
+/// Gives the trusted source `source` the choice `logins`, or takes it off the list with `None`,
+/// and leaves every other one as it is (§7).
+pub fn trust(
+    env: &dyn Fn(&str) -> Option<String>,
+    source: &str,
+    logins: Option<&Logins>,
+) -> Result<Kept, SettingsError> {
+    let refused = |e: crate::CoreError| SettingsError::Refused(e.to_string());
+    trust::check(source).map_err(refused)?;
+    if let Some(logins) = logins {
+        profile_exists(env, LOGINS_TRUSTED, logins)?;
+    }
+    update(env, |values| {
+        let list = values
+            .entry(LOGINS_TRUSTED)
+            .or_insert_with(|| Kind::Trusted.built_in());
+        let Some(list) = list.as_object_mut() else {
+            return Err(SettingsError::File(format!(
+                "{LOGINS_TRUSTED} is no object; `brood settings --unset {LOGINS_TRUSTED}` takes it \
+                 back"
+            )));
+        };
+        let before = list.len();
+        list.retain(|entry, _| !trust::same(entry, source));
+        match logins {
+            Some(logins) => {
+                list.insert(source.into(), logins.to_string().into());
+            }
+            None if list.len() == before => {
+                return Err(SettingsError::Refused(format!(
+                    "'{source}' is not on the list of trusted sources"
+                )));
+            }
+            None => {}
+        }
+        if list.is_empty() {
+            values.remove(LOGINS_TRUSTED);
+        }
+        Ok(())
+    })
+}
+
+/// Changes the values of the file by `change`, under the lock (§1). Nothing is written where it
+/// refuses.
+fn update(
+    env: &dyn Fn(&str) -> Option<String>,
+    change: impl FnOnce(&mut Map<String, Value>) -> Result<(), SettingsError>,
+) -> Result<Kept, SettingsError> {
     let named = file(env).ok_or_else(|| {
         SettingsError::File(
             "the host names no folder for settings: neither XDG_CONFIG_HOME nor HOME is set".into(),
@@ -316,27 +440,10 @@ pub fn change(
     let failed =
         |e: std::io::Error| SettingsError::File(format!("cannot change {}: {e}", named.display()));
     let folder = named.parent().expect("the file is in the folder brood");
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)
-        .map_err(failed)?;
-    let lock = File::options()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(folder.join("settings.lock"))
-        .map_err(failed)?;
-    lock.lock().map_err(failed)?;
+    let _lock = lock(folder, "settings.lock").map_err(failed)?;
     let before = read_object(&named)?;
     let mut values = before.clone();
-    for (key, value) in changes {
-        match value {
-            Some(value) => values.insert(key.clone(), value.clone()),
-            None => values.remove(key),
-        };
-    }
+    change(&mut values)?;
     if values != before {
         // A link to a file elsewhere, such as one of a folder of dotfiles, stays a link.
         let target = std::fs::canonicalize(&named).unwrap_or_else(|_| named.clone());
@@ -353,22 +460,39 @@ pub fn change(
     })
 }
 
-fn read_object(file: &Path) -> Result<Map<String, Value>, SettingsError> {
+/// Holds the lock `name` in Brood's `folder`, which it makes where it is missing, until the file is
+/// dropped.
+pub(crate) fn lock(folder: &Path, name: &str) -> std::io::Result<File> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(folder.join(name))?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+pub(crate) fn read_object(file: &Path) -> Result<Map<String, Value>, SettingsError> {
     let fault = |why: String| SettingsError::File(format!("{}: {why}", file.display()));
     let text = match std::fs::read_to_string(file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
-        Err(e) => return Err(fault(format!("the settings cannot be read: {e}"))),
+        Err(e) => return Err(fault(format!("the file cannot be read: {e}"))),
     };
     match serde_json::from_str(&text) {
         Ok(Value::Object(values)) => Ok(values),
-        Ok(_) => Err(fault("the settings are no JSON object".into())),
-        Err(e) => Err(fault(format!("the settings are no valid JSON: {e}"))),
+        Ok(_) => Err(fault("the file holds no JSON object".into())),
+        Err(e) => Err(fault(format!("the file holds no valid JSON: {e}"))),
     }
 }
 
 /// Writes `values` beside `file`, readable by its user alone, and renames it over `file`.
-fn write_whole(file: &Path, values: &Map<String, Value>) -> std::io::Result<()> {
+pub(crate) fn write_whole(file: &Path, values: &Map<String, Value>) -> std::io::Result<()> {
     let part = file.with_extension("json.new");
     match std::fs::remove_file(&part) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
@@ -387,7 +511,7 @@ fn write_whole(file: &Path, values: &Map<String, Value>) -> std::io::Result<()> 
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-settings-kept-in-one-file
+    //! Verifies: API-settings-name-trusted-urls
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
@@ -571,6 +695,7 @@ mod tests {
         );
     }
 
+    // Verifies: API-settings-name-trusted-urls
     #[test]
     fn a_git_url_gets_nothing_that_protects_the_host_from_the_settings() {
         // Every setting there is, set.
@@ -579,6 +704,7 @@ mod tests {
             .map(|(key, kind)| {
                 let value = match kind {
                     Kind::Logins => json!("work"),
+                    Kind::Trusted => json!({ "example.com/team/*": "host" }),
                     Kind::Flag(built_in) => json!(!built_in),
                     Kind::Folder => json!("/src"),
                     Kind::Collector => json!("http://localhost:4318"),
@@ -596,6 +722,8 @@ mod tests {
             Request {
                 into_is_default: true,
                 default_logins: Logins::Profile("work".into()),
+                trusted: kept.trusted(),
+                clones_in: Some("/src".into()),
                 ..Request::default()
             }
         );
@@ -648,6 +776,18 @@ mod tests {
             ("start.unknown", json!(true)),
             (LOGINS_DEFAULT, json!("No Name")),
             (LOGINS_DEFAULT, json!("no-such-profile")),
+            (LOGINS_TRUSTED, json!(["github.com/a/b"])),
+            (LOGINS_TRUSTED, json!({ "github.com/*": "host" })),
+            (LOGINS_TRUSTED, json!({ "github.com/a/b": true })),
+            (LOGINS_TRUSTED, json!({ "github.com/a/b": "No Name" })),
+            (
+                LOGINS_TRUSTED,
+                json!({ "github.com/a/b": "no-such-profile" }),
+            ),
+            (
+                LOGINS_TRUSTED,
+                json!({ "github.com/a/b": "host", "GitHub.com/a/b.git": "none" }),
+            ),
             (START_CLAUDE, json!("false")),
             (START_CLONE_INTO, json!("src")),
             (START_CLONE_INTO, json!(7)),
@@ -666,6 +806,45 @@ mod tests {
             );
             assert!(!home.file().exists(), "{key}");
         }
+    }
+
+    // Verifies: API-settings-name-trusted-urls
+    #[test]
+    fn one_trusted_source_is_set_and_taken_off_beside_the_others() {
+        let home = Home::new("trust");
+        let env = home.env();
+        let listed = || {
+            let kept = Kept::read(&env).unwrap().trusted();
+            let entry = |t: Trusted| format!("{}={}", t.source, t.logins);
+            kept.into_iter().map(entry).collect::<Vec<_>>()
+        };
+        trust(&env, "github.com/hivevm/*", Some(&Logins::Host)).unwrap();
+        trust(&env, "github.com/hivevm/x", Some(&Logins::None)).unwrap();
+        // Another spelling of an entry takes its place.
+        trust(&env, "GitHub.com/hivevm/x.git", Some(&Logins::Host)).unwrap();
+        assert_eq!(
+            listed(),
+            ["GitHub.com/hivevm/x.git=host", "github.com/hivevm/*=host"]
+        );
+        for (source, logins) in [
+            ("github.com/*", Some(Logins::Host)),
+            ("github.com/a/b", Some(Logins::Profile("absent".into()))),
+            ("github.com/a/b", None),
+        ] {
+            let error = trust(&env, source, logins.as_ref()).unwrap_err();
+            assert!(matches!(error, SettingsError::Refused(_)), "{error}");
+        }
+        trust(&env, "github.com/hivevm/x", None).unwrap();
+        assert_eq!(listed(), ["github.com/hivevm/*=host"]);
+        trust(&env, "github.com/hivevm/*", None).unwrap();
+        assert_eq!(std::fs::read_to_string(home.file()).unwrap().trim(), "{}");
+        // The whole list is set as JSON on the command line.
+        let text = r#"{ "github.com/a/b": "none" }"#;
+        assert_eq!(
+            parse(LOGINS_TRUSTED, text),
+            json!({ "github.com/a/b": "none" })
+        );
+        assert_eq!(parse(LOGINS_TRUSTED, "host"), json!("host"));
     }
 
     #[test]

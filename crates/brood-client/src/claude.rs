@@ -276,7 +276,24 @@ impl Connection {
     /// Runs `argv` through the login shell without input, and returns its exit code, its standard
     /// output, and its standard error.
     async fn wait(&mut self, argv: &[String]) -> Result<(i32, String, String), ClientError> {
-        let mut process = self.run_in_login_shell(argv, &[], "").await?;
+        let (code, stdout, stderr) = self.capture(argv, "", true).await?;
+        Ok((code, String::from_utf8_lossy(&stdout).into_owned(), stderr))
+    }
+
+    /// Runs `argv` in `cwd` without input, through the login shell where `login_shell` asks for it,
+    /// and returns its exit code, its standard output, and its standard error. A dropped call hangs
+    /// the command up.
+    pub async fn capture(
+        &mut self,
+        argv: &[String],
+        cwd: &str,
+        login_shell: bool,
+    ) -> Result<(i32, Vec<u8>, String), ClientError> {
+        let mut process = if login_shell {
+            self.run_in_login_shell(argv, &[], cwd).await?
+        } else {
+            self.run(argv, &[], cwd).await?
+        };
         process.control().close_stdin().await?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         loop {
@@ -289,8 +306,8 @@ impl Connection {
                     } else {
                         status.code
                     };
-                    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-                    return Ok((code, text(&stdout), text(&stderr)));
+                    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+                    return Ok((code, stdout, stderr));
                 }
                 // A bound process is no Session, which another client could take over.
                 Some(ProcessEvent::TakenOver) | None => return Err(ClientError::Closed),

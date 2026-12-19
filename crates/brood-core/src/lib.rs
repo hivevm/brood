@@ -4,6 +4,7 @@
 mod build;
 pub mod claude;
 pub mod claude_copy;
+pub mod clones;
 pub mod display;
 mod docker;
 #[cfg(test)]
@@ -16,6 +17,7 @@ mod place;
 pub mod profiles;
 pub mod settings;
 mod socket;
+pub mod trust;
 pub mod workspace;
 
 pub use brood_devcontainer::{
@@ -453,7 +455,7 @@ pub struct ContainerSpec {
 /// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
 /// absolute path; each caller decides what that means for it. The one rule of "a mount from the
 /// host" for SELinux (SEC-selinux-off-for-host-paths §1, §2), the logins
-/// (SEC-engine-socket-left-out §4), and the engine's socket (§6 there).
+/// (SEC-logins-for-trusted-urls §4), and the engine's socket (§6 there).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     let source = std::path::Path::new(mount.source.as_deref()?);
     match mount.kind {
@@ -465,7 +467,7 @@ pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
 }
 
 /// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
-/// these are equal. The one rule for the place of a login (SEC-engine-socket-left-out
+/// these are equal. The one rule for the place of a login (SEC-logins-for-trusted-urls
 /// §3) and for a Feature's mount against the Definition's (API-subset-grown-by-accepted-adrs §11).
 /// A `..` stays as written.
 pub fn mount_target(target: &str) -> PathBuf {
@@ -584,7 +586,7 @@ mod tests {
 
     #[test]
     fn a_bind_and_a_volume_named_by_an_absolute_path_reach_a_host_path_and_a_named_volume_none() {
-        // Verifies: SEC-selinux-off-for-host-paths SEC-engine-socket-left-out
+        // Verifies: SEC-selinux-off-for-host-paths SEC-logins-for-trusted-urls
         let bind = Mount {
             kind: MountKind::Bind,
             ..volume("/home/me/src")

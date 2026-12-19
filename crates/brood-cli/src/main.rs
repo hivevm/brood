@@ -55,7 +55,8 @@ enum Command {
         allow_host_command: bool,
         /// The logins of Claude Code and gh a new Workspace gets: host for the host's own, none, or
         /// the name of a profile `brood logins` lists. Without it, a local folder's gets what the
-        /// setting logins.default says, and a Git URL's gets none; read its definition first.
+        /// setting logins.default says, and a Git URL's what a trusted source gives, else none;
+        /// read its definition first.
         #[arg(long, value_name = "CHOICE")]
         logins: Option<String>,
         /// The same as --logins host.
@@ -278,6 +279,20 @@ enum LoginsAction {
         #[arg(long)]
         force: bool,
     },
+    /// Trust a source: each new Workspace from a Git URL that matches gets these logins without
+    /// --logins. Whoever can write to the repository can then use them.
+    Trust {
+        /// One repository, such as github.com/hivevm/brood, or an owner's, such as
+        /// 'github.com/hivevm/*'.
+        source: String,
+        /// host for the host's own, the name of a profile, or none to leave one repository out.
+        choice: String,
+    },
+    /// Take a source off the list of trusted ones. A container that exists keeps its logins.
+    Untrust {
+        /// The source, as the setting logins.trusted lists it.
+        source: String,
+    },
 }
 
 /// What `brood daemon` does with the daemon that runs.
@@ -441,7 +456,7 @@ async fn main() -> ExitCode {
 type Done = Result<(), Box<dyn std::error::Error>>;
 
 /// Reads the settings, and names the keys of the file Brood does not know, once for each run
-/// (API-settings-kept-in-one-file §6).
+/// (API-settings-name-trusted-urls §6).
 fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     let kept = settings::Kept::read(&|name| std::env::var(name).ok())?;
     for key in &kept.unknown {
@@ -450,7 +465,8 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: lists the profiles, or makes or removes one (SEC-engine-socket-left-out §12).
+/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-for-trusted-urls §12),
+/// or changes the list of trusted sources (SEC-logins-for-trusted-urls §15).
 async fn logins(action: Option<LoginsAction>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
@@ -489,6 +505,18 @@ async fn logins(action: Option<LoginsAction>) -> Done {
             profiles::remove(&DockerBackend::connect()?, &env, &name).await?;
             println!("removed the login profile {name}");
         }
+        Some(LoginsAction::Trust { source, choice }) => {
+            let logins = Logins::parse(&choice)?;
+            settings::trust(&env, &source, Some(&logins))?;
+            println!(
+                "a new Workspace from a Git URL of {source} gets the logins '{choice}'; \
+                 `brood settings` lists the trusted sources"
+            );
+        }
+        Some(LoginsAction::Untrust { source }) => {
+            settings::trust(&env, &source, None)?;
+            println!("{source} is off the list of trusted sources");
+        }
     }
     Ok(())
 }
@@ -504,7 +532,7 @@ async fn confirmed(question: String) -> Result<bool, Box<dyn std::error::Error>>
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
-/// `brood settings`: lists the settings, or changes one first (API-settings-kept-in-one-file §7).
+/// `brood settings`: lists the settings, or changes one first (API-settings-name-trusted-urls §7).
 fn change_settings(key: Option<String>, value: Option<String>, unset: Option<String>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     let change = match (key, value) {
@@ -548,7 +576,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     };
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-engine-socket-left-out §3, §6).
+    // SEC-logins-for-trusted-urls §3, §6).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {

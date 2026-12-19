@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{LOCATIONS, Mount, MountKind};
 
+use crate::clones::{self, Provenance};
 use crate::{Backend, ContainerSpec, CoreError};
 
 /// The volume that holds the clones of Git URLs (ARC-workspace-paths-and-clone-targets §5).
@@ -71,6 +72,8 @@ pub struct Cloned {
     pub name: String,
     /// It was cloned now, not found from before.
     pub fresh: bool,
+    /// Whether Brood's record knows it as a clone of its URL (SEC-logins-for-trusted-urls §16).
+    pub origin: Provenance,
     /// The clone's folder on the host, for a clone into a host folder.
     pub folder: Option<PathBuf>,
 }
@@ -82,6 +85,7 @@ pub async fn clone<B: Backend>(
     url: &str,
     target: &Target,
     host_user: &str,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Cloned, CoreError> {
     let name = repo_name(url)?;
     let (mount, user, config, folder) = match target {
@@ -108,7 +112,10 @@ pub async fn clone<B: Backend>(
             } else {
                 host_user.to_string()
             };
-            let config = std::fs::read_to_string(folder.join(".git/config")).ok();
+            // A link there would show another clone's origin and mark as this one's.
+            let config = folder.join(".git/config");
+            refuse_host_links(&folder, &config)?;
+            let config = std::fs::read_to_string(config).ok();
             (mount, user, config, Some(folder))
         }
     };
@@ -121,6 +128,13 @@ pub async fn clone<B: Backend>(
             Some(origin) if same_repository(&origin, url) => Ok(Cloned {
                 name,
                 fresh: false,
+                origin: clones::origin(
+                    env,
+                    mark_of(&config).as_deref(),
+                    url,
+                    folder.as_deref(),
+                    &place,
+                )?,
                 folder,
             }),
             origin => Err(CoreError::Workspace(format!(
@@ -130,25 +144,69 @@ pub async fn clone<B: Backend>(
             ))),
         };
     }
+    if let Some(folder) = &folder {
+        refuse_taken(folder, url)?;
+    }
+    // Without a record the clone is made all the same, and stays unknown.
+    let (mark, origin) = match clones::record(env, url, folder.as_deref()) {
+        Ok(Some(mark)) => (Some(mark), Provenance::Recorded),
+        Ok(None) => (None, Provenance::Unknown),
+        Err(e) => (None, Provenance::Unwritten(e.to_string())),
+    };
+    let mut command = vec!["git".to_string(), "clone".into()];
+    if let Some(mark) = &mark {
+        let (section, key) = clones::MARK;
+        command.extend(["--config".into(), format!("{section}.{key}={mark}")]);
+    }
     // `--` ends git's options, so that a URL cannot pass as one.
-    let command = ["git", "clone", "--", url, &name]
-        .map(String::from)
-        .to_vec();
-    let (code, output) = helper(backend, mount, Some(user), command).await?;
+    command.extend(["--".into(), url.into(), name.clone()]);
+    let ran = helper(backend, mount, Some(user), command).await;
+    if !matches!(ran, Ok((0, _)))
+        && let Some(mark) = &mark
+    {
+        // What is left names no clone there is.
+        let _ = clones::forget(env, mark);
+    }
+    let (code, output) = ran?;
     if code != 0 {
-        // git removes the folder of a clone that failed; a host folder is checked once more.
-        if let Some(folder) = &folder {
-            let _ = std::fs::remove_dir_all(folder);
-        }
+        // git removes what it made of a clone that failed. Brood removes nothing here: what lies in
+        // a host folder may be the user's. A git that was killed leaves a part, which would pass as
+        // the clone at the next start.
+        let left = folder.filter(|f| refuse_taken(f, url).is_err());
+        let left = left.map_or(String::new(), |folder| {
+            format!(
+                "; {} may hold a part of the clone: remove it before the next start",
+                folder.display()
+            )
+        });
         return Err(CoreError::Workspace(format!(
-            "git could not clone {url}: {}",
+            "git could not clone {url}: {}{left}",
             output.trim()
         )));
     }
     Ok(Cloned {
         name,
         fresh: true,
+        origin,
         folder,
+    })
+}
+
+/// Refuses to clone `url` into `folder` where something other than an empty folder lies there.
+fn refuse_taken(folder: &Path, url: &str) -> Result<(), CoreError> {
+    let free = match std::fs::symlink_metadata(folder) {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(found) if found.is_dir() => {
+            std::fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_none())
+        }
+        Ok(_) => false,
+    };
+    free.then_some(()).ok_or_else(|| {
+        CoreError::Workspace(format!(
+            "{} exists and is no clone of {url} that brood can reuse; move it away, or name \
+             another folder with --into",
+            folder.display()
+        ))
     })
 }
 
@@ -305,9 +363,11 @@ fn volume_mount() -> Mount {
 /// tells a clone from a folder, and names its origin (§3).
 async fn volume_config<B: Backend>(backend: &B, name: &str) -> Result<Option<String>, CoreError> {
     let container = park(backend, volume_mount()).await?;
-    let held = backend
-        .download(&container, &format!("{MOUNTED_AT}/{name}/.git/config"))
-        .await;
+    let held = async {
+        let path = checked(backend, &container, name, ".git/config").await?;
+        backend.download(&container, &path).await
+    }
+    .await;
     let _ = backend.remove(&container).await;
     held?.map(|archive| first_file(&archive)).transpose()
 }
@@ -321,13 +381,25 @@ pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<b
 
 /// The URL of the remote `origin` in the text of a `.git/config`.
 fn origin_of(config: &str) -> Option<String> {
-    let mut in_origin = false;
+    value_of(config, "[remote\"origin\"]", "url")
+}
+
+/// The mark Brood gave the clone, in the text of its `.git/config`.
+fn mark_of(config: &str) -> Option<String> {
+    let (section, key) = clones::MARK;
+    value_of(config, &format!("[{section}]"), key)
+}
+
+/// The first value of `wanted` in `section`, written without spaces, of the text of a
+/// `.git/config`.
+fn value_of(config: &str, section: &str, wanted: &str) -> Option<String> {
+    let mut inside = false;
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') {
-            in_origin = line.replace(' ', "") == "[remote\"origin\"]";
-        } else if in_origin
+            inside = line.replace(' ', "") == section;
+        } else if inside
             && let Some((key, value)) = line.split_once('=')
-            && key.trim() == "url"
+            && key.trim() == wanted
         {
             return Some(value.trim().to_string());
         }
@@ -336,7 +408,7 @@ fn origin_of(config: &str) -> Option<String> {
 }
 
 /// Whether two URLs name the same repository: equal up to a trailing `/` or `.git`.
-fn same_repository(a: &str, b: &str) -> bool {
+pub(crate) fn same_repository(a: &str, b: &str) -> bool {
     let plain = |url: &str| {
         let url = url.trim().trim_end_matches('/');
         url.strip_suffix(".git").unwrap_or(url).to_string()
@@ -465,6 +537,47 @@ mod tests {
             "{error}"
         );
         refuse_host_links(&clone, &clone.join("real/devcontainer.json")).unwrap();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_clone_into_a_host_folder_removes_nothing_that_lies_there() {
+        let root = std::env::temp_dir().join(format!("brood-into-taken-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let url = "https://git.example/team/hello";
+        let folder = root.join("hello");
+        let work = folder.join("work.txt");
+        std::fs::create_dir_all(&folder).unwrap();
+        let into = Target::Host(root.clone());
+
+        // A plain folder, and a worktree or a submodule, whose `.git` is a file.
+        for other in ["notes.txt", ".git"] {
+            std::fs::write(&work, "mine").unwrap();
+            std::fs::write(folder.join(other), "gitdir: ../elsewhere").unwrap();
+            let backend = crate::fake::FakeBackend::default();
+            backend.exits.lock().unwrap().push_back(128);
+            let error = clone(&backend, url, &into, "1000:1000", &|_| None)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("move it away"), "{error}");
+            assert!(backend.created.lock().unwrap().is_empty());
+            assert_eq!(std::fs::read_to_string(&work).unwrap(), "mine");
+            std::fs::remove_file(folder.join(other)).unwrap();
+        }
+
+        // An empty folder is cloned into, and one that fails says git's reason.
+        std::fs::remove_file(&work).unwrap();
+        let backend = crate::fake::FakeBackend::default();
+        backend.exits.lock().unwrap().push_back(128);
+        let error = clone(&backend, url, &into, "1000:1000", &|_| None)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("git could not clone"), "{error}");
+        assert!(
+            !error.to_string().contains("a part of the clone"),
+            "{error}"
+        );
+        assert!(folder.exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

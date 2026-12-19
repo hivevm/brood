@@ -131,6 +131,42 @@ runs each prompt this way, with `--output-format stream-json` and `--verbose`, a
 Claude Code runs from the login shell's `PATH`, or from `~/.local/bin/claude`, where its installer
 puts it. An exit code of `127` says neither holds it: the Workspace lacks Claude Code.
 
+### `GET /api/v1/workspaces/{name}/conversations`
+
+The conversations with Claude Code of the Workspace's folder, the latest first, whoever started them
+([API-conversations-read-from-transcripts](adr/API-conversations-read-from-transcripts.md)):
+
+```json
+{
+  "conversations": [
+    { "id": "fe486e47-…", "changed": 1797697904, "size": 12582912, "state": "running", "session": 4 }
+  ],
+  "unknown": null
+}
+```
+
+`changed` is the time of the last change in seconds since the Unix epoch, and `size` the bytes of
+the transcript. `state` is `running` where `claude agents --json` names the conversation, or a
+Session resumes it, else `ended`. Where that command fails, each is `unknown`, and the field
+`unknown` says why. `session` is the Session that runs it, or `null`. A Claude Code in another
+container that shares the login is not seen. A folder whose converted name has more than 200
+characters gets `501`.
+
+### `GET /api/v1/workspaces/{name}/conversations/{id}?before=<position>&after=<position>`
+
+Whole lines of the transcript of one conversation: at most 1 MiB of them, or one longer line:
+
+```json
+{ "start": 1048211, "end": 2096640, "size": 2096700, "lines": "{\"type\":\"user\",…}\n…" }
+```
+
+Without a position these are the last lines. `before` gives those before a position in bytes, and
+`after` those after it. `start` and `end` say where the lines lie, and `size` how long the file is.
+A line still being written is left out until it is whole. The lines are Claude Code's own, which
+Brood does not parse: their format changes between its versions, and they hold the results of tools,
+such as the content of files. An `id` that is no UUID, or both positions, get `400`. A conversation
+the folder does not have gets `404`.
+
 ### `GET /api/v1/workspaces/{name}/files?path=<path>`
 
 The entries of a folder in the Workspace, sorted by name. Without `path`, the Workspace's own
@@ -368,7 +404,7 @@ It is `null` where the engine reports none. An engine that fails is answered wit
 ### `GET /api/v1/settings`
 
 The user's settings, which give options of `brood` and of this API their defaults
-([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). The
+([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). The
 [handbook](HANDBOOK.md#settings) tells what each one does.
 
 ```json
@@ -393,7 +429,9 @@ back to its built-in value:
 { "start.cloneInto": "/home/me/src", "start.claude": null }
 ```
 
-An unknown key or a value not allowed gets `400`, and nothing changes. Where the file holds another
+`logins.trusted` is an object of sources and their logins, such as `{ "github.com/me/*": "host" }`,
+and a change replaces it as a whole. An unknown key or a value not allowed gets `400`, and nothing
+changes. Where the file holds another
 wrong value besides, the change is made, and the answer is `500` with the fault that is left.
 
 ### `GET /api/v1/logins`
@@ -417,7 +455,7 @@ Makes an empty profile and answers as `GET` does. A name that breaks the
 
 Removes a profile with its logins, settings, and transcripts, and answers as `GET` does. It gets
 `400` where a Workspace's container names the profile, running or not, where the setting
-`logins.default` does, and where no profile has the name.
+`logins.default` or a trusted source does, and where no profile has the name.
 
 ### `GET /api/v1/host/disks`
 
@@ -503,8 +541,9 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace
-([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)). Where it is left out or
-`null`, a local folder gets what the setting `logins.default` says, and a Git URL gets none.
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)). Where it is left out or
+`null`, a local folder gets what the setting `logins.default` says. A Git URL gets what a trusted
+source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
 `display` is optional and false where left out: with it, a new container shows its windows on the
 host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
@@ -521,7 +560,8 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"installing-feature","detail":"<repository>@<digest>, …"}` | Installing the Features, in their order, into the derived image, which the engine lacked. |
 | `{"phase":"host-network","detail":"<sentence>"}` | The Workspace shares the host's network, by `--network host` in `runArgs`. |
 | `{"phase":"host-requirements","detail":"<sentence>"}` | The engine offers fewer CPUs or less memory than `hostRequirements` asks; the Workspace starts all the same. |
-| `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`. |
+| `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`; the sentence says why, where a trusted source matches. |
+| `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | The folder of the login profile lies where the Definition mounts the host's own; one for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; a `--security-opt` of `runArgs`; a mount of the engine's socket; or IDs the remote user keeps. |
@@ -545,14 +585,15 @@ container is left half made. Several starts may run at once, each on a socket of
 Claude Code, and each install, end within 15 minutes; past that, the next way is tried, and without
 one it is `unavailable`.
 
-### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&model=<model>&effort=<effort>&permissionMode=<mode>&session=<id>&watch=<bool>`
+### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&fork=<bool>&model=<model>&effort=<effort>&permissionMode=<mode>&session=<id>&watch=<bool>`
 
 An interactive terminal: the login shell of the Workspace's user in the Workspace's folder, on a
 pseudo-terminal of the size given (24 by 80 where none is given). With `claude=true`, the login
 shell runs Claude Code in place of an interactive shell: with `--remote-control` where
 `remoteControl=true`, and with `--resume <id>` where `resume` names a conversation, such as the
 `session_id` of a headless answer. With both, `--fork-session` is added: Claude Code goes on in a
-copy, since two that write one conversation lose messages. `model`, `effort`, and `permissionMode`
+copy, since two that write one conversation lose messages. `fork=false` leaves that out, for a
+client that knows of no other process on the conversation. `model`, `effort`, and `permissionMode`
 become `--model`, `--effort`, and `--permission-mode`. One of these four values that is empty or
 starts with `-` is refused with `400`; without `claude=true`, or with `session`, they are ignored.
 With `session=<id>`, the socket attaches to that terminal Session instead, takes it over from the

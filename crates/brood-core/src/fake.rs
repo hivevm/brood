@@ -63,6 +63,8 @@ pub(crate) struct FakeBackend {
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
     /// The message `list` fails with, where it fails, as an engine that cannot list does.
     pub list_fails: Option<String>,
+    /// The volumes `volumes` answers, by name and the folder that holds each.
+    pub volumes: Vec<(String, String)>,
 }
 
 impl FakeBackend {
@@ -243,7 +245,15 @@ impl Backend for FakeBackend {
     }
 
     async fn volumes(&self) -> Result<Vec<crate::VolumeEntry>, CoreError> {
-        Ok(Vec::new())
+        let entry = |(name, mountpoint): &(String, String)| crate::VolumeEntry {
+            name: name.clone(),
+            driver: "local".into(),
+            scope: "local".into(),
+            mountpoint: mountpoint.clone(),
+            created: String::new(),
+            labels: HashMap::new(),
+        };
+        Ok(self.volumes.iter().map(entry).collect())
     }
 
     async fn networks(&self) -> Result<Vec<crate::NetworkEntry>, CoreError> {

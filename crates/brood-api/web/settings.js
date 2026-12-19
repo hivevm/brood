@@ -1,7 +1,7 @@
 // The settings dialog. What concerns this browser alone stays in its storage, and no request
 // carries it: each of its controls names its setting in `data-setting`. The host's settings, which
 // the CLI reads too, go through the API: their controls name them in `data-host-setting`
-// (API-settings-kept-in-one-file).
+// (API-settings-name-trusted-urls).
 
 const KEY = "brood.settings";
 const DEFAULTS = { theme: "system", terminalSize: 14, terminalBlink: true, promptSuggestions: true };
@@ -46,6 +46,7 @@ function apply() {
     else if (control.type === "radio") control.checked = control.value === value;
     else control.value = value;
   }
+  showTrusted();
   for (const control of hostControls) applyHost(control, hostSettings[control.dataset.hostSetting]);
   for (const listener of listeners) listener(settings);
 }
@@ -154,6 +155,65 @@ document.getElementById("add-profile").addEventListener("submit", async (event) 
   event.preventDefault();
   const name = document.getElementById("profile-name");
   if (await askHost(() => request("logins", "POST", { name: name.value.trim() }))) name.value = "";
+});
+
+// The trusted sources, each with the logins a Git URL's new Workspace gets from it
+// (SEC-logins-for-trusted-urls §13).
+const loginsNamed = (logins) => ({ host: "the host's own logins", none: "no login" }[logins]
+  ?? `the logins of the profile ${logins}`);
+
+// A source in the one form in which two spellings of it compare, as the API compares them.
+function sameForm(source) {
+  const [, host, path] = /^([^/]*)(.*)$/.exec(source);
+  return host.toLowerCase() + path.replace(/\/$/, "").replace(/\.git$/, "");
+}
+
+// Changes the list of trusted sources. The API takes it as a whole, so it is read anew first: one
+// taken off elsewhere must not come back.
+const changeTrusted = (change) => askHost(async () => {
+  const { settings: now } = await request("settings");
+  const list = change(now.find((s) => s.key === "logins.trusted").value);
+  if (list) await request("settings", "PATCH", { "logins.trusted": list });
+});
+
+const without = (list, source) => Object.fromEntries(
+  Object.entries(list).filter(([other]) => sameForm(other) !== sameForm(source)));
+
+function showTrusted() {
+  const list = hostSettings["logins.trusted"]?.value ?? {};
+  document.getElementById("trusted-sources").replaceChildren(...Object.entries(list).map(([source, logins]) => {
+    const row = document.createElement("li");
+    const text = document.createElement("span");
+    const gets = document.createElement("small");
+    const remove = document.createElement("button");
+    gets.className = "muted";
+    gets.textContent = `gets ${loginsNamed(logins)}`;
+    text.append(`${source} `, gets);
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", () => changeTrusted((now) => {
+      const left = without(now, source);
+      // Its owner's entry holds for it then, which may give it more (§15 there).
+      const owner = sameForm(source).replace(/\/[^/]*$/, "/*");
+      const wider = Object.entries(left).find(([other]) => sameForm(other) === owner);
+      if (wider && !confirm(`Remove ${source}? ${wider[0]} then gives it ${loginsNamed(wider[1])}.`)) return null;
+      return left;
+    }));
+    row.append(text, remove);
+    return row;
+  }));
+}
+
+document.getElementById("add-trusted").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const field = document.getElementById("trusted-source");
+  const source = field.value.trim();
+  const logins = document.getElementById("trusted-logins").value;
+  // Trust is given only where the user confirms it (§15 there).
+  if (logins !== "none" && !confirm(`Give each new Workspace from ${source} ${loginsNamed(logins)}, without asking again?\n\n`
+    + (source.endsWith("/*") ? "This covers every repository there, and each one made later. " : "")
+    + "Whoever can write to such a repository can then use these logins.")) return;
+  if (await changeTrusted((now) => ({ ...without(now, source), [source]: logins }))) field.value = "";
 });
 
 for (const control of hostControls) {

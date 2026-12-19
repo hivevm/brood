@@ -153,8 +153,9 @@ $ brood up https://github.com/team/hello.git
 
 Brood clones the repository with a short-lived helper container, so the host needs no git. The
 clone lies in the volume `dc-projects`, at `dc-projects/<repo>`, and the Workspace sees its own
-clone alone. `--into ~/src` clones into `~/src/<repo>` on the host instead. A clone made before is
-reused as it is, without a fetch. Private repositories, branches, and removing a clone are not
+clone alone. `--into ~/src` clones into `~/src/<repo>` on the host instead. Where something else
+lies there already, Brood refuses to clone and leaves it as it is. A clone made before is reused as
+it is, without a fetch. Private repositories, branches, and removing a clone are not
 supported yet. A Git URL is code nobody on your host may have read, so Brood gives it less: see
 [chapter 5](#5-git-urls-and-the-hosts-logins).
 
@@ -343,6 +344,7 @@ back:
 $ brood settings start.claude false
 KEY              VALUE  FROM
 logins.default   host   built-in
+logins.trusted   {}     built-in
 start.claude     false  file
 start.cloneInto  -      built-in
 telemetry.otlp   -      built-in
@@ -351,27 +353,28 @@ telemetry.otlp   -      built-in
 | Setting | What it does | The option that wins |
 |---|---|---|
 | `logins.default` | the [logins](#login-profiles) of a local folder's Workspace: `host` at first, `none`, or a profile | `--logins` |
+| `logins.trusted` | the [trusted sources](#trusted-sources), whose Git URLs get a login; none at first | `--logins` |
 | `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
 | `telemetry.otlp` | the collector `brood serve` sends to; none at first | `--otlp`, and the `OTEL_*` variables |
 
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. They are
 in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
-([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). A Git URL whose clone is in
-the volume already stays there, whatever `start.cloneInto` says. No setting stands in for an option
-that lets a repository at your host, such as `--allow-host-command`.
+([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). A Git URL whose clone is
+in the volume already stays there, whatever `start.cloneInto` says. But for `logins.trusted`, no
+setting stands in for an option that lets a repository at your host, such as `--allow-host-command`.
 
 ## 5. Git URLs and the host's logins
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md),
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
 | | Local folder | Git URL |
 |---|---|---|
-| Logins of Claude Code and `gh` | the host's, or what `logins.default` says | none without `--logins` |
+| Logins of Claude Code and `gh` | the host's, or what `logins.default` says | none without `--logins` or a [trusted source](#trusted-sources) |
 | `initializeCommand` on the host | runs | only with `--allow-host-command` |
 | A mount of a login folder, or of one that holds it, such as `source=${localEnv:HOME}` | allowed with the host's logins | refused without `--logins host` |
 | `${localEnv:GH_TOKEN}` and other login variables | read with the host's logins | refused without `--logins host` |
@@ -381,6 +384,8 @@ the host's access from it unless you ask
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
 | A mount of an engine's socket that exists on the host | left out, and named as not applied | left out, and named as not applied |
+| A mount of the volume `dc-projects`, with the clones of other repositories | allowed | refused |
+| A mount that reaches another clone on the host, the folder around its own, or the one `start.cloneInto` names | allowed | refused without the host's logins |
 | A mount of a folder that holds the engine's socket, such as `/run`, or a `workspaceMount` that reaches it | refused | refused |
 
 - **The host's logins.** With the choice `host`, Brood mounts the host's login folders: the one
@@ -405,7 +410,7 @@ the host's access from it unless you ask
 
 A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
 account or a GitHub token with few rights
-([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)):
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)):
 
 ```console
 $ brood logins add work
@@ -421,7 +426,7 @@ $ gh auth login
   choice at each start. Where a start is refused because the definition reaches a login, the web UI
   offers to start it with the host's logins, and asks first.
 - `brood settings logins.default <name>` gives it to each local folder that names no other. A Git
-  URL never gets a login unless you name it at its start.
+  URL gets a login only where you name it at its start or trust its source.
 - A definition's own mount of `~/.claude` or of gh's folder gets the profile's folder in its place,
   which the phase `logins-replaced` names. Any other mount that reaches a login is refused.
 - A profile has settings, plugins, and transcripts of its own, which its Workspaces share. Every
@@ -429,6 +434,40 @@ $ gh auth login
 - `brood logins` lists the profiles, and `brood logins rm <name>` removes one that no Workspace has.
   They are folders under `~/.config/brood/logins`, or under `$XDG_CONFIG_HOME`. A name takes 1 to 32
   characters of `a-z`, `0-9`, and `-`, starts with a letter, and is neither `host` nor `none`.
+
+### Trusted sources
+
+A trusted source gives each new Workspace from its Git URLs a login without `--logins`
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)):
+
+```console
+$ brood logins trust 'github.com/hivevm/*' host
+$ brood logins trust github.com/hivevm/playground none
+$ brood up https://github.com/hivevm/nectar.git
+```
+
+- A source is one repository, `<host>/<path>`. With `/*` at its end it is each repository directly
+  below a path. Quote the `*` for your shell. The source that names the repository itself wins, so
+  `none` leaves one out.
+- It gives the host's logins with `host`, or a [profile's](#login-profiles). The start names the
+  source in the phase `logins-trusted`. `--logins` wins over it.
+- **Whom you trust.** Whoever can write to such a repository, or make one under that owner, can use
+  the login. Only the logins are trusted: the host command, the host's ports, and the display still
+  take their options.
+- A URL matches with `https://`, with `ssh://`, or as `git@<host>:<path>`. One with a port matches
+  no source. Neither does one whose path differs in upper and lower case, or whose user or password
+  holds a character other than a letter, a digit, `.`, `_`, `~`, or `-`.
+- Brood gives the login only to a clone it made and recorded in `~/.config/brood/clones.json`. A
+  clone that an older `brood` made, or that was moved, has no record: the phase `logins-withheld`
+  says so. Name `--logins` at its start, start a clone on the host by its folder, or move the clone
+  away and let Brood clone it anew.
+- Where a clone's `origin` was changed to another repository since, Brood refuses to start it. So
+  it does where you took a password with other characters than those above out of the URL. A change
+  from `https` to `ssh` at the same host and path is none.
+- The record keeps the folder of a clone you deleted. Where you use that folder for something else,
+  take its entry out of `clones.json`, or no Git URL's Workspace can mount it.
+- `brood settings` lists the sources, and `brood logins untrust <source>` removes one. A container
+  that exists keeps its logins. The web UI's *Settings*, *Logins*, does the same.
 
 ## 6. What Brood reads of devcontainer.json
 
@@ -566,7 +605,7 @@ the phase `not-applied`. `docker` and `podman` in the Workspace then reach no en
 `containerEnv` sets `DOCKER_HOST`. A mount of a folder that holds the socket, such as `/run`, is
 refused, and so is the whole home where the socket lies in it. A `workspaceMount` that reaches the
 socket is refused too
-([SEC-engine-socket-left-out](adr/SEC-engine-socket-left-out.md)).
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
 
 ## 7. Forwarded ports
 
@@ -688,7 +727,8 @@ soon as it is there, and each next prompt goes on with the same conversation unt
 another. After an answer, Claude Code may suggest the next prompt, grey in the empty field: Tab or
 the right arrow takes it, Enter then sends it, and typing dismisses it. Each suggestion counts
 toward your usage limit; *Settings* turns them off. The browser keeps each Workspace's chat, its
-last 100 messages. A file an answer names, by a link or by a path such as `src/main.rs:12`, opens
+last 100 messages; [*Conversations*](#conversations) finds the older ones. A file an answer names,
+by a link or by a path such as `src/main.rs:12`, opens
 beside the chat on a click: Markdown rendered or as its source, any other text with its line
 numbers. Strokes beside the rendered one stand for its headings: the colored one shows where you
 read, and under the pointer they open to a list that goes to the heading you click. A name without a
@@ -702,15 +742,16 @@ leaving `/plan`, go back to *Accept edits*. A chat your browser kept from before
 until then. *Remote* starts in the chat's mode too. In their menus the arrows move, and a digit
 chooses; `/model` also takes the name of a model the menu lacks. Each answer names the model and the
 tools that were denied, since a prompt cannot ask; another mode allows more. A `/` lists commands:
-`/model`, `/effort`, `/mode`, `/plan`, `/clear`, and `/remote-control` act in the page, and any
-other, such as a skill in the Workspace's `.claude`, goes to Claude Code. A file pasted, dropped, or
-added with *+*, such as a screenshot, goes into `.brood/uploads/` of the Workspace's folder, which
-git ignores, and the prompt names it; the files stay there until you delete them. *Remote*, at the
-left under the prompt, starts Claude Code with Remote Control in the background, to drive it from
-claude.ai or the Claude app; another click ends it. It goes on from a copy of the chat's
-conversation, so neither side sees what the other says afterwards. A green *Remote* says that this
-Claude Code runs, not that claude.ai reached it. It runs as a Session, which the list of Sessions
-opens where Claude Code asks for something first, such as a login or whether to trust the folder.
+`/model`, `/effort`, `/mode`, `/plan`, `/clear`, `/resume`, and `/remote-control` act in the page,
+and any other, such as a skill in the Workspace's `.claude`, goes to Claude Code. A file pasted,
+dropped, or added with *+*, such as a screenshot, goes into `.brood/uploads/` of the Workspace's
+folder, which git ignores, and the prompt names it; the files stay there until you delete them.
+*Remote*, at the left under the prompt, starts Claude Code with Remote Control in the background, to
+drive it from claude.ai or the Claude app; another click ends it. It goes on with the chat's
+conversation, which the chat shows meanwhile and goes on with once Remote Control ended. A green
+*Remote* says that this Claude Code runs, not that claude.ai reached it. It runs as a Session, which
+the list of Sessions opens where Claude Code asks for something first, such as a login or whether to
+trust the folder.
 The column on the right, which the button at the top right shows and hides, holds its state, its
 source, its use and peaks, its storage on the disk, its forwarded ports, and its Sessions, each with
 buttons to open, watch, or end it. The UI ends a login shell with SIGHUP and any other Session with
@@ -718,6 +759,30 @@ SIGTERM, and offers SIGKILL for one that runs on. A port served over TCP is a li
 a new tab. A stopped Workspace shows this column, the menu, and a *Start*, until it runs again. The
 UI starts a Git URL without a login unless you choose one, and always without its host command; use
 `brood up --allow-host-command` for that.
+
+### Conversations
+
+*Conversations*, under the prompt, lists those Claude Code had in the Workspace's folder, whether in
+this chat, a shell, an editor of the same container, or by Remote Control. `/resume` opens the list
+too. The one you choose shows its history in the chat, the latest messages first and earlier ones on
+a click: what you and Claude Code said, and the names of the tools used. The page reads it from
+Claude Code's own record each time and stores none of it.
+
+- **One that runs** is followed every three seconds, and takes no prompt from the chat, since two
+  that write one conversation lose messages. The line above the prompt opens its terminal, where
+  Brood has one, or goes on in a copy.
+- **One that ended** takes your next prompt.
+- **Where nobody knows,** as with a Claude Code too old for `claude agents --json`, each chat goes
+  on in a copy alone, from its second prompt on. The line above the prompt asks you once.
+- **Another container is not seen.** With the host's logins or a profile's, a Claude Code on the
+  host or in another container can have the same conversation open, where its folder has the same
+  path. The chat says so before your first prompt in a conversation you opened.
+
+Claude Code removes a conversation after 30 days by default. A new version of it may write its
+record in a form the page cannot read; the page then says so, and `claude --resume` in the terminal
+shows the history.
+
+### The settings dialog
 
 *Settings*, in the same menu, opens a dialog. It sets the colours, light, dark, or as the system has
 them, the text size and the cursor of the terminals, and whether the chat suggests the next prompt.
@@ -870,6 +935,8 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood logins` | list the login profiles |
 | `brood logins add <name>` | make a login profile |
 | `brood logins rm <name>` | remove a login profile; `--force` |
+| `brood logins trust <source> <choice>` | give the Git URLs of a source a login |
+| `brood logins untrust <source>` | take a source off the list |
 | `brood settings [<key> <value>]` | list the settings, or set one; `--unset` |
 | `brood serve` | serve the web UI and the local API; `--port`, `--otlp` |
 | `brood stats [<name>]` | what the running Workspaces use; one in full with its peaks |
