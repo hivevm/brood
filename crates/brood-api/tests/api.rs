@@ -775,6 +775,8 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
     for asset in [
         "/app.js",
         "/markdown.js",
+        "/claude.js",
+        "/conversations.js",
         "/settings.js",
         "/style.css",
         "/icon.svg",
@@ -1479,6 +1481,78 @@ async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
         tail.push_str(message["stdout"].as_str().unwrap_or_default());
     }
     assert!(tail.ends_with("x\nthe-result\n"), "{} bytes", tail.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_held_open_answers_line_by_line_and_outlives_its_client() {
+    //! Verifies: API-chat-holds-one-claude-open G-8
+    use std::os::unix::fs::PermissionsExt;
+    let path = scratch().join("claude-held");
+    let script = "#!/bin/sh\necho \"held [$*]\"\n\
+                  while read -r line; do echo \"got $line\"; done\necho closed\n";
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let served = Served::start_with(Fake::with(TWO), &path.display().to_string()).await;
+    let at = "/api/v1/workspaces/alpha/claude";
+    for refused in [
+        r#"{ "open": true, "prompt": "x" }"#,
+        r#"{ "args": ["--verbose"] }"#,
+    ] {
+        let (status, body) = served.post(at, refused).await;
+        assert_eq!(status, 400, "{refused}: {}", String::from_utf8_lossy(&body));
+    }
+    let (status, body) = served
+        .post(at, r#"{ "open": true, "args": ["--verbose"] }"#)
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = answer["session"].as_u64().expect("a Session id");
+    let process = format!("/api/v1/workspaces/alpha/process?session={id}");
+
+    // What the client reads up to a line, since the output may come in parts.
+    async fn up_to(socket: &mut Socket, line: &str) -> String {
+        let mut seen = String::new();
+        while !seen.ends_with(line) {
+            let message = next_text(socket).await;
+            assert!(message.get("exit").is_none(), "{seen:?} {message}");
+            seen.push_str(message["stdout"].as_str().unwrap_or_default());
+        }
+        seen
+    }
+    let mut first = served.socket(&process).await.unwrap();
+    assert_eq!(
+        up_to(&mut first, "]\n").await,
+        "held [-p --verbose]\n",
+        "no prompt among the arguments"
+    );
+    for line in ["one", "two"] {
+        let sent = Message::Binary(format!("{line}\n").into_bytes().into());
+        first.send(sent).await.unwrap();
+        up_to(&mut first, &format!("got {line}\n")).await;
+    }
+    drop(first);
+    // It runs on, and the next client finds what was said and goes on.
+    let mut next = served.socket(&process).await.unwrap();
+    let kept = up_to(&mut next, "got two\n").await;
+    assert!(kept.contains("got one\n"), "{kept:?}");
+    next.send(Message::Binary(b"three\n".to_vec().into()))
+        .await
+        .unwrap();
+    up_to(&mut next, "got three\n").await;
+    let (status, _) = served
+        .post(
+            &format!("/api/v1/workspaces/alpha/sessions/{id}/kill"),
+            r#"{ "signal": "TERM" }"#,
+        )
+        .await;
+    assert_eq!(status, 200);
+    loop {
+        let message = next_text(&mut next).await;
+        if let Some(exit) = message.get("exit") {
+            assert_eq!(exit["signal"], 15, "{message}");
+            break;
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3794,6 +3868,8 @@ fn the_web_uis_scripts_declare_no_top_level_name_twice() {
     for (script, text) in [
         ("app.js", include_str!("../web/app.js")),
         ("markdown.js", include_str!("../web/markdown.js")),
+        ("claude.js", include_str!("../web/claude.js")),
+        ("conversations.js", include_str!("../web/conversations.js")),
         ("settings.js", include_str!("../web/settings.js")),
     ] {
         let mut seen = std::collections::HashSet::new();

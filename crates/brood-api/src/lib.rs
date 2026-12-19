@@ -70,6 +70,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../web/markdown.js"),
     ),
     (
+        "/claude.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/claude.js"),
+    ),
+    (
         "/conversations.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/conversations.js"),
@@ -1786,18 +1791,23 @@ async fn run_start_steps<B: Backend>(
 /// The request of `POST /api/v1/workspaces/{name}/claude`.
 #[derive(Deserialize)]
 struct ClaudeRequest {
-    prompt: String,
+    prompt: Option<String>,
     #[serde(default)]
     args: Vec<String>,
     /// Answer with the Session at once, which the client reads over `.../process`.
     #[serde(default)]
     detach: bool,
+    /// Keep Claude Code open without a prompt: the client writes to it over `.../process`.
+    #[serde(default)]
+    open: bool,
 }
 
 /// `POST /api/v1/workspaces/{name}/claude`: runs Claude Code headless with a prompt in the
 /// Workspace's folder, through the login shell, and answers with what it printed and how it
 /// ended, once it ended. With `detach`, it answers with the Session's id once that runs
-/// (API-claude-prompt-read-as-stream §1).
+/// (API-claude-prompt-read-as-stream §1). With `open` in place of a prompt, it starts Claude Code
+/// with its input open, for a client that sends prompts over `.../process`
+/// (API-chat-holds-one-claude-open §1).
 async fn claude<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -1812,6 +1822,23 @@ async fn claude<B: Backend>(
             );
         }
     };
+    let mut args = vec!["-p".to_string()];
+    match (request.prompt, request.open) {
+        (Some(prompt), false) => args.push(prompt),
+        (None, true) => {}
+        (Some(_), true) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "`open` takes no `prompt`; send it over the Session's `process`",
+            );
+        }
+        (None, false) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                "not a prompt request: it needs a `prompt`, or `open`",
+            );
+        }
+    }
     let container = match running(&shared, &name).await {
         Ok(container) => container,
         Err(refused) => return refused.into_response(),
@@ -1828,11 +1855,11 @@ async fn claude<B: Backend>(
         display: false,
         logins: None,
     };
-    let mut args = vec!["-p".to_string(), request.prompt];
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);
-    if request.detach {
-        return match claude_detached(&shared, connection, &argv, &folder, workspace).await {
+    if request.detach || request.open {
+        let started = claude_detached(&shared, connection, &argv, &folder, workspace, request.open);
+        return match started.await {
             Ok(session) => axum::Json(serde_json::json!({ "session": session })).into_response(),
             Err(e) => client_error(e),
         };
@@ -1892,21 +1919,27 @@ async fn claude<B: Backend>(
     }
 }
 
-/// Starts `argv` as a Session without input that runs on without a client, and returns its id.
-/// Where logs are sent, a watcher reads it from its start (API-claude-prompt-read-as-stream §4).
+/// Starts `argv` as a Session that runs on without a client, and returns its id. It gets no input,
+/// but where `open` leaves that to the clients that attach. Where logs are sent, a watcher reads it
+/// from its start (API-claude-prompt-read-as-stream §4).
 async fn claude_detached<B: Backend>(
     shared: &Shared<B>,
     mut connection: Connection,
     argv: &[String],
     folder: &str,
     workspace: workspace::Workspace,
+    open: bool,
 ) -> Result<u64, brood_client::ClientError> {
     let process = connection.run_session(argv, &[], folder, true).await?;
     let id = process.id().ok_or(brood_client::ClientError::Closed)?;
     // Claimed at once, before the look for Sessions finds it, whose watcher would take its exit.
     let telemetry = shared.telemetry.as_ref().filter(|t| t.logs_wanted());
     let claimed = telemetry.filter(|t| t.claim(&workspace.container, id));
-    let closed = process.control().close_stdin().await;
+    let closed = if open {
+        Ok(())
+    } else {
+        process.control().close_stdin().await
+    };
     process.detach().await;
     if let Some(telemetry) = claimed.cloned() {
         tokio::spawn(async move {
