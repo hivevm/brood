@@ -12,7 +12,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{FIRST, Fake, Served, TWO, conversations};
+use super::{FIRST, Fake, SECOND, Served, TWO, conversations};
 
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -425,4 +425,182 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     page.until("!document.getElementById('workspace').hidden")
         .await;
     assert_eq!(held(), "new0");
+}
+
+/// A Claude Code in `home` that speaks the protocol of the chat: it asks to run `ls /srv` for each
+/// prompt, and answers once that is allowed. It writes its arguments to `started` and the answers
+/// it gets to `answered`.
+fn speaking(home: &std::path::Path, claude: &str) {
+    let script = r##"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+if [ "$1" = agents ]; then cat agents.json; exit; fi
+echo "$*" >>started
+id=44444444-4444-4444-8444-444444444444
+last=
+for arg; do [ "$last" = --resume ] && id=$arg; last=$arg; done
+case "$*" in *--fork-session*) id=55555555-5555-4555-8555-555555555555;; esac
+n=0
+say() {
+  n=$((n + 1))
+  printf '{"type":"assistant","uuid":"said-%s","session_id":"%s","message":{"id":"msg-%s","role":"assistant","content":[%s]}}\n' "$n" "$id" "$n" "$1"
+}
+while read -r line; do
+  case "$line" in
+    *'"type":"control_request"'*)
+      asked=$(printf %s "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$asked";;
+    *'"type":"user"'*)
+      printf '%s\n' "$line" | sed "s/\"session_id\":\"\"/\"session_id\":\"$id\",\"isReplay\":true/"
+      say '{"type":"text","text":"I look at the folder first."}'
+      tool=tool-$n
+      input='{"command":"ls /srv","description":"List the folder"}'
+      say '{"type":"tool_use","id":"'$tool'","name":"Bash","input":'"$input"'}'
+      echo '{"type":"control_request","request_id":"may-'$tool'","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"'$tool'","input":'"$input"'}}';;
+    *'"type":"control_response"'*)
+      printf '%s\n' "$line" >>answered
+      printf '{"type":"user","session_id":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"one-file"}]}}\n' "$id" "$tool"
+      say '{"type":"text","text":"The folder holds one file."}'
+      printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"The folder holds one file."}\n' "$id";;
+  esac
+done
+"##;
+    std::fs::write(claude, script).unwrap();
+    std::fs::write(home.join("agents.json"), "[]").unwrap();
+}
+
+/// Sends `text` as a prompt of the chat, once the page lets it.
+async fn prompt(page: &mut Page, text: &str) {
+    page.until("!document.querySelector('#prompt button[type=\"submit\"]').disabled")
+        .await;
+    page.run(&format!(
+        r#"(() => {{
+            const field = document.getElementById("prompt-text");
+            field.value = "{text}";
+            field.dispatchEvent(new Event("input"));
+            document.getElementById("prompt").requestSubmit();
+        }})()"#
+    ))
+    .await;
+}
+
+const QUESTION: &str = "document.querySelector('#questions .question')";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_shows_the_answers_and_the_tools_and_passes_a_permission_on() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let (home, _, claude) = conversations("page-chat");
+    speaking(&home, &claude);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "chat").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    for n in 1..=2 {
+        prompt(&mut page, &format!("What is there, try {n}?")).await;
+        page.until(&format!(
+            "{QUESTION}?.textContent.includes('Claude Code asks to use Bash') && \
+             {QUESTION}.textContent.includes('ls /srv')"
+        ))
+        .await;
+        // The answer comes only once the user allowed the tool.
+        let answers = "[...document.querySelectorAll('#chat .message.assistant')]\
+                       .filter((m) => m.textContent.includes('The folder holds one file.')).length";
+        assert_eq!(page.ask(answers).await, Ok(json!(n - 1)));
+        // Where one question left, the next takes no click for a moment.
+        page.until("!document.getElementById('questions').inert")
+            .await;
+        page.run(&format!(
+            "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+        ))
+        .await;
+        page.until(&format!("{answers} === {n} && {QUESTION} === null"))
+            .await;
+    }
+    let text = page
+        .ask("document.getElementById('chat').textContent")
+        .await
+        .unwrap();
+    let text = text.as_str().unwrap();
+    for shown in [
+        "What is there, try 1?",
+        "I look at the folder first.",
+        "List the folder",
+    ] {
+        assert!(text.contains(shown), "{shown}: {text}");
+    }
+    let answered = std::fs::read_to_string(home.join("answered")).unwrap();
+    let allowed = r#""behavior":"allow""#;
+    assert_eq!(answered.matches(allowed).count(), 2, "{answered}");
+    // Both prompts went to one Claude Code.
+    let started = std::fs::read_to_string(home.join("started")).unwrap();
+    assert_eq!(started.lines().count(), 1, "{started}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
+    //! Verifies: API-conversations-listed-by-transcript G-36
+    let (home, transcripts, claude) = conversations("page-resume");
+    speaking(&home, &claude);
+    for id in [FIRST, SECOND] {
+        let said = line(1, "user", &format!("Said in {id}"));
+        std::fs::write(transcripts.join(format!("{id}.jsonl")), said + "\n").unwrap();
+    }
+    // Another Claude Code runs the second one.
+    std::fs::write(
+        home.join("agents.json"),
+        format!(r#"[{{ "sessionId": "{SECOND}", "pid": 1 }}]"#),
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "resume").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    let started = || std::fs::read_to_string(home.join("started")).unwrap_or_default();
+    let open = async |page: &mut Page, id: &str| {
+        page.run(OPEN_MENU).await;
+        let entry = format!(r#"document.querySelector('#conversations-menu [title="{id}"]')"#);
+        page.until(&format!("{entry} !== null")).await;
+        page.run(&format!("{entry}.click()")).await;
+        page.until(&format!(
+            "document.getElementById('history').textContent.includes('Said in {id}')"
+        ))
+        .await;
+    };
+
+    // A dialog would stop the page; what it says shows in the failure.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`); window.confirm = () => true")
+        .await;
+    open(&mut page, SECOND).await;
+    let copy = "[...document.querySelectorAll('#chat-state button')]\
+                .find((b) => b.textContent === 'Go on in a copy')";
+    page.until(&format!("{copy} !== undefined")).await;
+    // Until the user asks for the copy, the chat takes no prompt for it.
+    assert_eq!(
+        page.ask("document.querySelector('#prompt button[type=\"submit\"]').disabled")
+            .await,
+        Ok(json!(true))
+    );
+    page.run(&format!("{copy}.click()")).await;
+    prompt(&mut page, "And now?").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    let first = started();
+    assert!(
+        first.contains(&format!("--resume {SECOND} --fork-session")),
+        "{first}"
+    );
+
+    open(&mut page, FIRST).await;
+    prompt(&mut page, "And now?").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    let all = started();
+    let second = all.lines().nth(1).unwrap_or_default();
+    assert!(
+        second.contains(&format!("--resume {FIRST}")) && !second.contains("--fork-session"),
+        "{all}"
+    );
 }
