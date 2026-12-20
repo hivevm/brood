@@ -59,6 +59,18 @@ impl Fixture {
         Self::with(names, &[(".devcontainer.json", &definition)])
     }
 
+    /// The one container of the Workspace whose source is the folder `clone`.
+    fn container(&self, clone: &Path) -> String {
+        let source = clone.display().to_string();
+        let found = runtime().block_on(async {
+            workspaces(&Docker::connect_with_defaults().expect("engine")).await
+        });
+        let mut ids = found.into_iter().filter(|(_, s)| *s == source);
+        let (id, _) = ids.next().expect("the Workspace's container");
+        assert!(ids.next().is_none(), "{source} has two containers");
+        id
+    }
+
     /// Makes one repository per name, each holding `files` and a `README`, and serves them.
     fn with(names: &[&str], files: &[(&str, &str)]) -> Self {
         let root = std::env::temp_dir().join(format!("brood-git-{}", names[0]));
@@ -327,7 +339,7 @@ fn volume_holds(name: &str) -> bool {
 
 #[test]
 #[ignore = "needs a container engine"]
-fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
+fn a_git_url_is_cloned_into_the_volume_and_started() {
     let pid = std::process::id();
     let (demo, other) = (format!("demo-{pid}"), format!("other-{pid}"));
     let fixture = Fixture::new(&[&demo, &other]);
@@ -426,18 +438,25 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
     assert!(stderr.contains("git could not clone"), "{stderr}");
     assert!(stderr.contains("fatal"), "{stderr}");
     assert!(!volume_holds(&missing));
+}
 
-    // Into a host folder: the clone belongs to the host's user.
+#[test]
+#[ignore = "needs a container engine"]
+fn a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild() {
+    //! Verifies: SEC-host-access-asked-each-start API-workspace-rebuilt-from-its-definition Q-4
+    let name = format!("into-{}", std::process::id());
+    let fixture = Fixture::new(&[&name]);
+    // The clone belongs to the host's user.
     let into = fixture.root.join("into");
     let (ok, stdout, stderr) = fixture.brood(&[
         "up",
         "--no-claude",
-        &fixture.url(&other),
+        &fixture.url(&name),
         "--into",
         into.to_str().unwrap(),
     ]);
     assert!(ok, "brood up --into failed: {stderr}");
-    let clone = std::fs::canonicalize(into.join(&other)).unwrap();
+    let clone = std::fs::canonicalize(into.join(&name)).unwrap();
     assert!(
         stdout.contains(&format!("source:    {}", clone.display())),
         "{stdout}"
@@ -448,12 +467,14 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
         rustix::process::getuid().as_raw()
     );
 
-    // A rebuild replaces its running container, which holds still meanwhile, and the clone stays a
-    // Git URL's: a start by its folder runs no command of the Definition on the host unasked.
-    let (ok, _, stderr) = fixture.brood(&["rebuild", &other, "--no-claude", "--force"]);
-    assert!(ok, "brood rebuild {other} failed: {stderr}");
-    let (ok, _, stderr) = fixture.brood(&["stop", &other]);
-    assert!(ok, "brood stop {other} failed: {stderr}");
+    // A rebuild removes its running container while that is paused, which each engine must take. The
+    // clone stays a Git URL's: a start by its folder runs no command on the host unasked.
+    let old = fixture.container(&clone);
+    let (ok, _, stderr) = fixture.brood(&["rebuild", &name, "--no-claude", "--force"]);
+    assert!(ok, "brood rebuild {name} failed: {stderr}");
+    assert_ne!(fixture.container(&clone), old);
+    let (ok, _, stderr) = fixture.brood(&["stop", &name]);
+    assert!(ok, "brood stop {name} failed: {stderr}");
     let definition = format!(r#"{{ "image": "{IMAGE}", "initializeCommand": "touch RAN" }}"#);
     std::fs::write(clone.join(".devcontainer.json"), definition).unwrap();
     let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", clone.to_str().unwrap()]);

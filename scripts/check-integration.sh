@@ -23,7 +23,8 @@
 # client (API-sessions-resume-where-stopped); and an image built from a Dockerfile, from a folder
 # and from a clone in the volume (ARC-images-built-from-dockerfile,
 # SEC-url-sources-read-within-clone); and a rebuild of both, with the cache and without
-# (API-workspace-rebuilt-from-its-definition); and a tmpfs whose flags say whether a program runs from it
+# (API-workspace-rebuilt-from-its-definition); and a rebuild of a clone in a host folder, whose old
+# container is removed while it is paused (SEC-host-access-asked-each-start); and a tmpfs whose flags say whether a program runs from it
 # (API-run-args-named-or-refused). Its output shows the checklist's lines. The jobs podman
 # and kiri of checks.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST
 # names (ARC-host-ids-gated-per-engine §8); it needs no server of another protocol version.
@@ -98,6 +99,7 @@ if ((checklist)); then
     a_dockerfile_is_built_once_and_its_workspace_runs_from_it \
     a_rebuild_replaces_the_container_with_the_cache_and_without \
     a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context \
+    a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild \
     the_server_outlives_brood_and_two_pings_reach_the_same_process \
     a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it \
     brood_exec_detaches_on_sigterm_and_brood_attach_collects_the_output_and_exit --nocapture \
