@@ -106,7 +106,7 @@ login takes the place of what the Definition mounts.
    `none`. Brood must make a profile only where the user asks for it. A choice that names no profile
    must be refused by name. A profile stays a pair, also where a choice takes one login of it.
 7. **Default.** The setting `logins.default` names the default choice
-   ([API-settings-name-trusted-urls](API-settings-name-trusted-urls.md)). Unset, it is `host`.
+   ([API-settings-hold-without-restart](API-settings-hold-without-restart.md)). Unset, it is `host`.
 8. **Replaced and named.** The phase `logins-replaced` must name each mount of the Definition that
    Brood leaves out, with its source, its target, and what lies there now. The web UI must show that
    phase as a warning. Brood must not edit the `devcontainer.json`. With a profile, its folders are
