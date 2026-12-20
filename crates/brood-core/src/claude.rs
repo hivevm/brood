@@ -1,5 +1,5 @@
 //! The logins a Workspace gets: the configuration folders of Claude Code and of `gh`, the host's
-//! own or a profile's, or none (SEC-logins-for-trusted-urls). The host's are mounted where the
+//! own or a profile's, or none (SEC-logins-chosen-per-workspace). The host's are mounted where the
 //! Definition does not mount them itself; a profile's take the place of such a mount.
 
 use std::path::{Component, Path, PathBuf};
@@ -34,7 +34,7 @@ impl Login {
         }
     }
 
-    /// The folder a profile keeps it in (§7).
+    /// The folder a profile keeps it in (§6).
     pub(crate) fn folder_of_profile(self) -> &'static str {
         match self {
             Self::Claude => "claude",
@@ -86,13 +86,13 @@ pub struct Shared {
     pub folders: Vec<PathBuf>,
     /// The Workspace gets no login (§4).
     pub withheld: bool,
-    /// Each mount of the Definition that a profile's folder took the place of, as a sentence (§9).
+    /// Each mount of the Definition that a profile's folder took the place of, as a sentence (§8).
     pub replaced: Vec<String>,
 }
 
 /// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
 /// and the rest as written: a folder that does not exist yet still compares by where it would lie.
-/// Paths compare with `..` removed (SEC-logins-for-trusted-urls §4): a `..` with no name
+/// Paths compare with `..` removed (SEC-logins-chosen-per-workspace §4): a `..` with no name
 /// before it is dropped, where `brood_devcontainer::normal` keeps it, since that one cleans paths
 /// that may be relative and must not climb out unseen. For an absolute path the two agree once
 /// links are resolved, as `/..` is `/`; only a relative path, a bind source of `share`, differs.
@@ -150,7 +150,7 @@ pub fn share(
 
 /// Gives the Workspace of `definition` the logins of the profile `name`. Its folders take the place
 /// of each mount of the host's own, in `definition` itself; what remains of it may reach no login
-/// (§9).
+/// (§8).
 pub fn give_profile(
     definition: &mut Definition,
     name: &str,
@@ -274,7 +274,7 @@ fn give(
 
 /// The variables in which `gh` and Claude Code take a login, which a Definition whose logins are
 /// withheld may not read from the host by `${localEnv:...}`
-/// (SEC-logins-for-trusted-urls §4).
+/// (SEC-logins-chosen-per-workspace §4).
 pub const LOGIN_VARIABLES: &[&str] = &[
     "GH_TOKEN",
     "GITHUB_TOKEN",
@@ -308,8 +308,8 @@ fn candidate_folders(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Vec<
 /// What a Workspace of `definition` gets where its logins are withheld: nothing. Refuses, before
 /// any call to the engine, a mount of the Definition's own from the host whose source is a login
 /// folder, lies in one, or holds one, as `$HOME` does; and one whose source is no absolute path, or
-/// any such mount where no login folder can be told (SEC-logins-for-trusted-urls §4). The folder
-/// of Brood's settings and profiles counts too.
+/// any such mount where no login folder can be told (SEC-logins-chosen-per-workspace §4). The
+/// folder of Brood's settings and profiles counts too.
 pub fn withhold(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
@@ -384,9 +384,9 @@ pub fn withhold(
 }
 
 /// Refuses, whatever the choice of logins, a mount of `definition` that reaches the host's copy of
-/// Claude Code, from which every other Workspace is installed (OPS-claude-kept-on-host §5). One that
-/// holds the whole home passes here: with the host's logins a Workspace may bind it, and `withhold`
-/// refuses it otherwise.
+/// Claude Code, from which every other Workspace is installed (OPS-claude-kept-on-host §5). One
+/// that holds the whole home passes here: with the host's logins a Workspace may bind it, and
+/// `withhold` refuses it otherwise.
 pub fn refuse_copy(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
@@ -435,7 +435,7 @@ pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-for-trusted-urls OPS-claude-kept-on-host
+    //! Verifies: SEC-logins-chosen-per-workspace OPS-claude-kept-on-host
     use super::*;
     use std::collections::{BTreeMap, HashMap};
 

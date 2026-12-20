@@ -30,9 +30,9 @@ container (G-14). Other decisions add the operations they need:
   ([ARC-host-ids-gated-per-engine §1](ARC-host-ids-gated-per-engine.md),
   [ARC-host-ids-gated-per-engine §2](ARC-host-ids-gated-per-engine.md));
 - whether the engine enforces SELinux
-  ([SEC-selinux-off-for-host-paths §1](SEC-selinux-off-for-host-paths.md));
+  ([SEC-selinux-off-and-no-relabel §1](SEC-selinux-off-and-no-relabel.md));
 - the engine's capacity
-  ([API-run-args-and-host-requirements](API-run-args-and-host-requirements.md));
+  ([API-host-requirements-checked-not-enforced](API-host-requirements-checked-not-enforced.md));
 - a container's usage ([API-workspace-usage §1](API-workspace-usage.md));
 - a container's logs as it writes them
   ([OPS-serve-exports-telemetry-over-otlp §5](OPS-serve-exports-telemetry-over-otlp.md));

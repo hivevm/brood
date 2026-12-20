@@ -12,7 +12,7 @@ and in the UI:
 
 - it places the Brood Server and opens its Exec Tunnel;
 - it installs Claude Code where the Workspace lacks it
-  ([OPS-claude-installed-by-official-installer](OPS-claude-installed-by-official-installer.md));
+  ([OPS-claude-kept-on-host](OPS-claude-kept-on-host.md));
 - it runs the create commands, marks them done, and runs the start commands
   ([SEC-lifecycle-and-host-commands §3, §6](SEC-lifecycle-and-host-commands.md), G-22).
 

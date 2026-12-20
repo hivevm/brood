@@ -1,5 +1,5 @@
 //! The placement of the Brood Server into a container and the start of its Exec Tunnel
-//! (SEC-server-placed-by-digest, OPS-server-built-static-beside-brood).
+//! (SEC-servers-placed-and-pruned, OPS-server-built-static-beside-brood).
 
 use std::path::{Path, PathBuf};
 
@@ -17,9 +17,9 @@ pub const BROOD_VERSION: &str = env!("CARGO_PKG_VERSION");
 const RELAY_CONNECTED: u8 = 1;
 
 /// Places the Brood Server of this version into `container`, starts it where none answers, and
-/// returns an Exec Tunnel to it through a relay (API-server-relay-and-listen-ports §1, §4). The server
-/// runs as the container's remote user and with its remote environment where its metadata names
-/// them, and outlives the tunnel.
+/// returns an Exec Tunnel to it through a relay (API-server-relay-and-listen-ports §1, §4). The
+/// server runs as the container's remote user and with its remote environment where its metadata
+/// names them, and outlives the tunnel.
 pub async fn open_tunnel<B: Backend>(
     backend: &B,
     container: &str,
@@ -186,8 +186,8 @@ async fn place<B: Backend>(
         _ => CoreError::Io(e),
     })?;
     // The path names the binary's digest, so a binary of its size there is this binary, and it
-    // stays, so that no exec of it meets a rewrite (SEC-server-placed-by-digest §2, §3). An engine
-    // without the stat is asked for the bytes (§4).
+    // stays, so that no exec of it meets a rewrite (SEC-servers-placed-and-pruned §2, §3). An
+    // engine without the stat is asked for the bytes (§4).
     let path = placed_path(BROOD_VERSION, &digest(&bytes));
     let same = match backend.file_size(&info.id, &path).await {
         Ok(size) => size == Some(bytes.len() as u64),
@@ -284,7 +284,7 @@ fn digest(binary: &[u8]) -> String {
 }
 
 /// Where the Brood Server of `version` and `digest` lies in a container
-/// (SEC-server-placed-by-digest §2).
+/// (SEC-servers-placed-and-pruned §2).
 fn placed_path(version: &str, digest: &str) -> String {
     format!("/opt/brood/{version}-{digest}/brood-server")
 }
@@ -347,7 +347,8 @@ fn directory(builder: &mut tar::Builder<Vec<u8>>, path: &str, mode: u32) -> Resu
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-server-placed-by-digest OPS-server-built-static-beside-brood ARC-backends-open-to-new-operations
+    //! Verifies: SEC-servers-placed-and-pruned OPS-server-built-static-beside-brood
+    //! Verifies: ARC-backends-open-to-new-operations
     //! Verifies: API-server-relay-and-listen-ports
     //! Verifies: API-subset-grown-by-accepted-adrs
     use super::*;
@@ -403,7 +404,7 @@ mod tests {
             })
             .collect();
         // The folder names the version and the first 16 hexadecimal digits of the binary's
-        // SHA-256 (SEC-server-placed-by-digest §2).
+        // SHA-256 (SEC-servers-placed-and-pruned §2).
         let digest = "05067a1051ea4cc8";
         assert_eq!(super::digest(b"\x7fELF fake"), digest);
         let folder = format!("opt/brood/{BROOD_VERSION}-{digest}/");
@@ -445,7 +446,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_prune_that_fails_fails_no_tunnel_and_a_placed_running_server_prunes_nothing() {
-        //! Verifies: G-20 SEC-old-servers-pruned-as-root
+        //! Verifies: G-20 SEC-servers-placed-and-pruned
         let failing = backend("amd64", Some("vscode"));
         failing.relay_answers.lock().unwrap().push_back(0);
         // The root of the image is out of reach, as a rootless engine may have it.

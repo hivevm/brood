@@ -8,8 +8,8 @@
 ## Context
 
 The UI shows the containers Brood did not start
-([API-foreign-containers-watched-read-only](API-foreign-containers-watched-read-only.md)). Their
-volumes and networks stay out of it, and a maintainer who asks which volume fills the disk, or
+([API-foreign-containers-started-stopped-removed](API-foreign-containers-started-stopped-removed.md)).
+Their volumes and networks stay out of it, and a maintainer who asks which volume fills the disk, or
 which containers share a network, switches to `docker volume ls`, `docker network ls`, and
 `docker system df`.
 

@@ -92,7 +92,8 @@ pub async fn run(dir: &Path, service: BroodService) -> Result<(), String> {
     }
     let listener = tokio::net::UnixListener::bind(&socket)
         .map_err(|e| format!("cannot listen on {}: {e}", socket.display()))?;
-    // SIGTERM, from `stop`, ends the Sessions with the server (API-server-relay-and-listen-ports §9).
+    // SIGTERM, from `stop`, ends the Sessions with the server
+    // (API-server-relay-and-listen-ports §9).
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .map_err(|e| format!("cannot catch SIGTERM: {e}"))?;
     let sessions = service.sessions();
@@ -375,7 +376,7 @@ fn is_server(pid: i32) -> bool {
 }
 
 /// The folder the Brood Servers are placed in, one folder per version and digest
-/// (SEC-server-placed-by-digest §2).
+/// (SEC-servers-placed-and-pruned §2).
 pub const PLACED_DIR: &str = "/opt/brood";
 
 /// Whether `name` is the name of a placed folder: a version, a dash, and 16 hexadecimal digits.
@@ -583,7 +584,7 @@ mod tests {
 
     #[test]
     fn prune_removes_the_placed_folders_no_process_runs_from() {
-        // Verifies: SEC-old-servers-pruned-as-root
+        // Verifies: SEC-servers-placed-and-pruned
         let base = base("prune");
         let root = base.join("opt-brood");
         let folder = |name: &str| {

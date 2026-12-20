@@ -4,24 +4,22 @@
 - **Date:** 2026-12-19
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the file `brood/settings.json` in the host user's configuration, the settings dialog of the web UI
-- **Supersedes:** [API-settings-kept-in-one-file](API-settings-kept-in-one-file.md)
 
 ## Context
 
+G-37 asks that a setting changed by the CLI or in the UI hold for the next start by either.
 `brood up` and the API's start run the same steps, and a UI has the API alone
-([API-ui-through-local-http-api §1](API-ui-through-local-http-api.md)). So the superseded ADR keeps
-the user's defaults in one file on the host, which the settings dialog of the web UI (G-10) changes
-too. It lets no setting give a login to a Git URL, since a setting made once and forgotten is no
-instruction for a repository started later.
+([API-ui-through-local-http-api §1](API-ui-through-local-http-api.md)). So the user's defaults lie
+in one file on the host that both read and write. A default gives no login to a Git URL, since a
+setting made once and forgotten is no instruction for a repository started later.
 
 On 2026-12-19 the maintainer asked for a list of trusted sources, whose Workspaces get the logins
-that the list names ([SEC-logins-for-trusted-urls](SEC-logins-for-trusted-urls.md)). Such an entry
-is not a default: it names the repository or its owner. A Git URL that no entry names still gets no
-login (*Threats & Forbidden Actions*).
+that the list names ([SEC-logins-given-by-trusted-sources](SEC-logins-given-by-trusted-sources.md)).
+Such an entry is not a default: it names the repository or its owner. A Git URL that no entry names
+still gets no login (*Threats & Forbidden Actions*).
 
 The list needs a place that the CLI and the API share, and that no repository can write. The file of
-the settings is one. All other clauses of the superseded ADR stand here unchanged, under their
-numbers. Clauses 2, 4, 7, and 8 change.
+the settings is one.
 
 ## Decision
 
@@ -46,8 +44,8 @@ the API share.
    file over the built-in value.
 4. **No protection by default.** No setting may stand in for `--allow-host-command`,
    `--allow-host-ports`, or `--display`. No setting but `logins.trusted` may give a login to a Git
-   URL, and it only as
-   [SEC-logins-for-trusted-urls](SEC-logins-for-trusted-urls.md) says in its clauses 13 to 16.
+   URL, and it only as [SEC-logins-given-by-trusted-sources](SEC-logins-given-by-trusted-sources.md)
+   says in its clauses 2 to 5.
 5. **No secret.** No setting holds a token, a password, or a header of the collector.
 6. **Faults.** A command that reads the file must refuse where it is no valid JSON or a value is
    not allowed. It must name the file and the key. Brood must keep a key it does not know, and name
@@ -84,6 +82,8 @@ None.
   and the UI write.
 - **A file for each setting, as for the current Workspace** — no format at all, but no change of
   several settings at once and no one place to look at.
+- **No setting that gives a Git URL a login** — an earlier decision. It did not stand: an entry that
+  names the repository or its owner is an instruction of the user, and no default.
 - **A file of its own for the trusted sources** — the list stands apart from mere defaults. But it
   needs a second lock, a second reader, and a second place to look at.
 - **One setting for each entry** — one entry changes without the others, but a key would hold a

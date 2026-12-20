@@ -259,8 +259,8 @@ declare -A ranged=(
   [scripts/check-fixups.sh]="T0 B0 H0"
 )
 # This project's own run lines: the release inputs always take an option, and the integration check
-# takes those of BROOD_INTEGRATION, which a job of CI sets (OPS-ci-run-per-engine §2).
-# Verifies: OPS-ci-run-per-engine
+# takes those of BROOD_INTEGRATION, which a job of CI sets (OPS-engine-tests-decided-in-ci §9).
+# Verifies: OPS-engine-tests-decided-in-ci
 own_args='^ARGS scripts/build-release\.sh: --check-inputs$'
 unset BROOD_INTEGRATION
 d="$(repo ci)"

@@ -28,9 +28,9 @@ forms:
 Some parts of Brood cost more than one revert when they go wrong:
 
 - the Exec Tunnel and the placement of the Brood Server
-  ([SEC-server-placed-by-digest](SEC-server-placed-by-digest.md));
+  ([SEC-servers-placed-and-pruned](SEC-servers-placed-and-pruned.md));
 - the credentials a Workspace mounts
-  ([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md));
+  ([SEC-logins-chosen-per-workspace](SEC-logins-chosen-per-workspace.md));
 - the protocol between client and server, since a released protocol binds every Brood Server
   already placed (G-2).
 

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
 # Self-test of scripts/check-build.sh.
-# Verifies: OPS-rust-workspace-with-cargo
+# Verifies: OPS-rust-workspace-without-protoc
 #
 # Each case builds an empty directory under a temporary directory and a PATH whose cargo is a fake
 # that records nothing and fails on the one command the case names. It runs the check against the
 # directory and asserts the exit code and the key of the line that says why. The cases stand in
 # scripts/fixtures/check-build.txt, which says its format: the four commands
-# passing, cargo missing, and each of the four commands failing (OPS-rust-workspace-with-cargo §3,
-# §4).
+# passing, cargo missing, and each of the four commands failing
+# (OPS-rust-workspace-without-protoc §3, §4).
 #
 # Inputs: scripts/check-build.sh scripts/lib/ scripts/fixtures/check-build.txt
 #

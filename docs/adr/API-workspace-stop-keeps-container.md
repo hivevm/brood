@@ -8,12 +8,12 @@
 ## Context
 
 A Workspace runs on after `brood serve` ends, by design: its Brood Server holds its Sessions
-(G-12). Until now Brood offered one way to end what runs there. `brood rm` removes the container,
-and with it everything installed in it by hand (G-14). A maintainer who only wants the CPU and
-the memory back used `docker stop`.
+(G-12). `brood rm` removes the container, and with it
+everything installed in it by hand (G-14). A maintainer who only wants the CPU and the memory back
+needs a stop that keeps both (G-33).
 
-On 2026-12-17 the maintainer asked for a command that stops a Workspace, and for a button in the
-web UI. A start already handles a stopped container: `brood up` starts it again.
+On 2026-12-17 the maintainer asked for a command that stops a Workspace, and for a button in the web
+UI. `brood up` starts a stopped container again.
 
 Forces:
 

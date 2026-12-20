@@ -4,23 +4,20 @@
 - **Date:** 2026-12-17
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, the containers endpoints of the API, and the web UI
-- **Supersedes:** [API-foreign-containers-watched-read-only](API-foreign-containers-watched-read-only.md)
 
 ## Context
 
-The UI lists the containers Brood did not start, with their use and their logs
-([API-foreign-containers-watched-read-only](API-foreign-containers-watched-read-only.md)). That
-decision changes none of them, and left starting, stopping, and removing one to a later ADR. A
-maintainer who sees there that a database hangs, or that an old container lies around, still
-switches to `docker stop` and `docker rm`.
+Beside the Workspaces, an engine runs containers Brood did not start, such as a database of a
+Compose stack or a Dev Container that VS Code started. G-31 asks that the UI list them with their
+use and their logs, and start, stop, or remove one when the user confirms it. A maintainer who sees
+there that a database hangs, or that an old container lies around, then needs no `docker stop` and
+no `docker rm`.
 
 Forces:
 
-- **G-31 forbids it today.** It asks that the UI "offer no control that changes" such a container.
-  The specification wins over an ADR, so this decision needs a changed G-31, which only a human
-  lands ([NUC-documents-are-fixed §2](NUC-documents-are-fixed.md)).
-- **The Non-Goals exclude a container runtime or orchestrator.** Brood stays on this side of them
-  while it passes one action on one existing container to the engine the host already runs.
+- **The *Non-Goals* draw a line.** They exclude a container runtime or orchestrator, and taking over
+  such a container as a Workspace. Brood stays on this side of them while it passes one action on
+  one existing container to the engine the host already runs.
 - **These containers belong to something else.** A Compose project or VS Code may have started
   one, and either may start it or create it again.
 - **A removal cannot be undone.** What a container wrote outside its volumes goes with it.
@@ -104,8 +101,19 @@ None.
 
 ## Alternatives considered
 
-- **Watching alone, as before** — it keeps every container of others safe from Brood. The
-  maintainer sees the problem in the UI and has to leave it to act.
+- **Watching alone** — an earlier decision showed these containers and changed none. It keeps every
+  container of others safe from Brood. It did not stand: the maintainer sees the problem in the UI
+  and has to leave it to act.
+- **Running containers alone** — a container that exited is where a maintainer most wants its
+  logs.
+- **A request per view instead of a stream** — the list would stand still until reloaded, unlike
+  the Workspaces beside it.
+- **The count of every container in the first message** — each count waits about a second for the
+  engine's second sample, so the list would wait for the slowest count.
+- **A command `brood containers`** — `docker ps` stands beside the CLI already.
+- **Foreign as lacking `brood.workspace` alone** — a container that clones a Git URL or builds an
+  image would show for a moment and vanish.
+- **Every container, Workspaces included, in one list** — a Workspace would show twice in the UI.
 - **Start and stop without removal** — nothing would be lost for good. Old containers would stay
   until the maintainer removes them on the command line.
 - **Removing a running container by force** — it saves a step. One wrong click could kill a
@@ -164,7 +172,7 @@ Known and not opened again:
 - The quality goals stay as they are. Q-1 concerns what a Workspace reaches, and no Workspace gets
   a new way to the engine. For Q-4, the state is read before a removal because the engines refuse
   it differently.
-- Follow-ups: the new wording of G-31, which must land with the acceptance of this ADR.
+- Follow-ups: none.
 
 ## Enforcement
 

@@ -1,6 +1,6 @@
 // The conversations with Claude Code of a Workspace's folder, and what their transcripts say
-// (API-chat-holds-one-claude-open). Claude Code's format is internal and changes between its
-// versions, so a line this page does not know is skipped (§15). Nothing of it is stored (§14).
+// (API-conversations-listed-by-transcript). Claude Code's format is internal and changes between
+// its versions, so a line this page does not know is skipped (§6). Nothing of it is stored (§5).
 
 import { aboutOf, inputText, isTool, resultText } from "/tools.js";
 
@@ -40,10 +40,10 @@ function within(text, open, close, toLast = false) {
   return start >= open.length && end >= start ? text.slice(start, end).trim() : null;
 }
 
-// What an agent, a command in the background, or another session of Claude Code told this one, which
-// comes as a user's message: what it is `about`, its `text`, and whether it `failed`. Null for what
-// the user wrote. Where Claude Code does not say whose a text is, the user may have pasted a report
-// and asked about it, so there it must hold nothing else.
+// What an agent, a command in the background, or another session of Claude Code told this one,
+// which comes as a user's message: what it is `about`, its `text`, and whether it `failed`. Null
+// for what the user wrote. Where Claude Code does not say whose a text is, the user may have pasted
+// a report and asked about it, so there it must hold nothing else.
 function reportOf(text, origin) {
   const isMarked = ["peer", "task-notification"].includes(origin?.kind);
   if (origin?.kind && !isMarked) return null;
@@ -109,8 +109,8 @@ function said(given, from) {
     if (report) messages.push({ role: "report", ...report, uuid, at: timestamp, isQueued });
     else texts.push(text);
   }
-  // What Claude Code told itself, such as the text of a skill: its transcript says `isMeta`, and its
-  // output `isSynthetic`.
+  // What Claude Code told itself, such as the text of a skill: its transcript says `isMeta`, and
+  // its output `isSynthetic`.
   if (line.isMeta || line.isSynthetic) return messages;
   const took = from ? Math.round((Date.parse(timestamp) - from) / 1000) : null;
   // Claude Code may keep the text of a thought to itself; that it thought still shows.
@@ -133,7 +133,8 @@ export const spoken = (line, from) => said(line, from) ?? [];
 
 // The messages that the lines of a transcript hold, how many lines were of a kind known here, the
 // `first` of these, how many messages `lead` it, and when the `last` came. `from` is when the line
-// before them came. A prompt that waited is neither first nor last, since it has the time it was sent.
+// before them came. A prompt that waited is neither first nor last, since it has the time it was
+// sent.
 export function messagesOf(lines, from = null) {
   let first = null, last = from, lead = 0, known = 0;
   const messages = [];
@@ -182,8 +183,8 @@ export class History {
   constructor(workspace, id) {
     Object.assign(this, { workspace, id, messages: [], start: null, end: null, known: 0 });
     this.reading = Promise.resolve();
-    // The first line known here, and when the last one came: a thought at the edge of a part took the
-    // time since the line in the part beside it. Prompts that waited may `lead` the first line.
+    // The first line known here, and when the last one came: a thought at the edge of a part took
+    // the time since the line in the part beside it. Prompts that waited may `lead` the first line.
     this.first = null;
     this.lead = 0;
     this.lastAt = null;
@@ -284,8 +285,8 @@ export class History {
   }
 }
 
-// The messages with the tools used one after the other as one entry, each tool with its `result` once
-// it is there.
+// The messages with the tools used one after the other as one entry, each tool with its `result`
+// once it is there.
 export function grouped(messages) {
   const results = new Map(messages.flatMap((m) => (m.role === "results" ? m.results.map((r) => [r.id, r]) : [])));
   const shown = [];

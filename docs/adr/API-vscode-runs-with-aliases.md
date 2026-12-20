@@ -33,7 +33,8 @@ Brood refuses a `${` that no `}` closes before anything runs, as it refuses an u
 
 A process Session outlives its call
 ([API-sessions-resume-where-stopped §2](API-sessions-resume-where-stopped.md)), and the host's
-browser opens through [API-daemon-holds-ports-both-ways §13](API-daemon-holds-ports-both-ways.md).
+browser opens through
+[API-host-browser-opened-on-request §1](API-host-browser-opened-on-request.md).
 
 ## Decision
 

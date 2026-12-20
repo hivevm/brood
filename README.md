@@ -82,7 +82,7 @@ several agents side by side, Git URLs and the host's logins, what Brood reads of
 
 All of them run through `scripts/check-build.sh`, and the tests against a real container engine
 through `scripts/check-integration.sh`, which skips where no engine answers, as in the Dev
-Container ([OPS-rust-workspace-with-cargo](docs/adr/OPS-rust-workspace-with-cargo.md)).
+Container ([OPS-rust-workspace-without-protoc](docs/adr/OPS-rust-workspace-without-protoc.md)).
 
 - **Build:** `cargo build --workspace --locked`
 - **Test:** `cargo test --workspace --locked`; with an engine,

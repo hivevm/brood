@@ -108,8 +108,8 @@ enum Command {
     },
     /// Remove a Workspace's container with all it runs. Its clone or host folder stays, so that
     /// `brood up` brings it back. Where Sessions run, brood asks first on a terminal and refuses
-    /// elsewhere. Where they cannot be listed, as in a paused Workspace, it refuses. --force removes
-    /// it all the same.
+    /// elsewhere. Where they cannot be listed, as in a paused Workspace, it refuses. --force
+    /// removes it all the same.
     Rm {
         /// The name of the Workspace.
         name: String,
@@ -271,7 +271,8 @@ enum LoginsAction {
         name: String,
     },
     /// Remove a profile with its logins, its settings, and its transcripts. brood asks first on a
-    /// terminal and refuses elsewhere, unless --force is given, and refuses while a Workspace has it.
+    /// terminal and refuses elsewhere, unless --force is given, and refuses while a Workspace has
+    /// it.
     Rm {
         /// Its name.
         name: String,
@@ -465,8 +466,8 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-for-trusted-urls §12),
-/// or changes the list of trusted sources (SEC-logins-for-trusted-urls §15).
+/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-chosen-per-workspace
+/// §11), or changes the list of trusted sources (SEC-logins-given-by-trusted-sources §4).
 async fn logins(action: Option<LoginsAction>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
@@ -576,7 +577,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     };
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-logins-for-trusted-urls §3, §6).
+    // SEC-logins-chosen-per-workspace §3, SEC-engine-socket-kept-out §3).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {
@@ -635,7 +636,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
 }
 
 /// Starts `brood daemon` where none runs, so that the forwards outlive brood; a daemon that does
-/// not start is named, and fails nothing (API-daemon-holds-ports-both-ways §10).
+/// not start is named, and fails nothing (API-forwards-held-by-one-daemon §10).
 async fn start_daemon() -> Option<daemon::Status> {
     let started = match daemon::dir() {
         Ok(dir) => daemon::ensure(&dir).await,
@@ -658,7 +659,7 @@ async fn start_daemon() -> Option<daemon::Status> {
 }
 
 /// `brood daemon`: holds the forwards in the foreground, or tells of the daemon that runs, or
-/// stops it (API-daemon-holds-ports-both-ways §10, §5).
+/// stops it (API-forwards-held-by-one-daemon §10, §11).
 async fn daemon_command(action: Option<DaemonAction>) -> Done {
     let dir = daemon::dir()?;
     match action {
@@ -810,7 +811,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     settings.telemetry = exported.clone();
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
-    // (API-daemon-holds-ports-both-ways §9, §11).
+    // (API-forwards-held-by-one-daemon §9, §11).
     let held = start_daemon().await.is_some();
     // Caught from before the next line on, so that a Ctrl-C right after it ends serve in order.
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -904,8 +905,8 @@ fn left_lines(workspaces: Option<&[String]>, daemon: Option<u32>) -> Vec<String>
 }
 
 /// Shows the forwards the daemon holds of a Workspace, starting the daemon where none runs. It
-/// holds no forward itself (API-daemon-holds-ports-both-ways §9, §10, §11); with `host_ports`, it holds
-/// those host ports while it runs (SEC-host-ports-refuse-the-engine §3).
+/// holds no forward itself (API-forwards-held-by-one-daemon §9, §10, §11); with `host_ports`, it
+/// holds those host ports while it runs (SEC-host-ports-refuse-the-engine §3).
 async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
@@ -967,7 +968,7 @@ async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
 
 /// Prints the forwards of the Workspace `name` as the daemon holds them, each once, and each found
 /// port that closes, until the Workspace stopped and the daemon closed its ports
-/// (API-daemon-holds-ports-both-ways §11).
+/// (API-forwards-held-by-one-daemon §11).
 async fn show_forwards(
     backend: &DockerBackend,
     name: &str,

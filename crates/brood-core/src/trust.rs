@@ -1,7 +1,7 @@
 //! The trusted sources of the setting `logins.trusted`: which Git URLs get which logins without an
-//! option of the call (SEC-logins-for-trusted-urls §13). An entry is `<host>/<path>`, for one
-//! repository, or `<host>/<path>/*`, for each repository directly below. Only the URL the user gave
-//! is matched, and one Brood cannot read beyond doubt matches nothing.
+//! option of the call (SEC-logins-given-by-trusted-sources §2). An entry is `<host>/<path>`, for
+//! one repository, or `<host>/<path>/*`, for each repository directly below. Only the URL the user
+//! gave is matched, and one Brood cannot read beyond doubt matches nothing.
 
 use crate::CoreError;
 use crate::profiles::Logins;
@@ -55,9 +55,9 @@ impl Place {
     }
 }
 
-/// Whether `user`, what stands before the `@` of a URL, is read the same by every reader: git decodes
-/// a `%` there before it looks for the host, and ends the host at other characters than a browser.
-/// A password follows a `:` where `password` allows one.
+/// Whether `user`, what stands before the `@` of a URL, is read the same by every reader: git
+/// decodes a `%` there before it looks for the host, and ends the host at other characters than a
+/// browser. A password follows a `:` where `password` allows one.
 pub(crate) fn is_plain_user(user: &str, password: bool) -> bool {
     let plain = |part: &str| {
         let allowed = |c: char| c.is_ascii_alphanumeric() || "._~-".contains(c);
@@ -122,7 +122,7 @@ pub(crate) fn matching<'a>(list: &'a [Trusted], url: &str) -> Option<&'a Trusted
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-for-trusted-urls
+    //! Verifies: SEC-logins-given-by-trusted-sources
     use super::*;
 
     #[test]

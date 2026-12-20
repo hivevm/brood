@@ -1,5 +1,5 @@
-// The protocol between the client and the Brood Server (API-server-relay-and-listen-ports). A change
-// that breaks a call an older peer makes raises PROTOCOL_VERSION in this crate (clause 10).
+// The protocol between the client and the Brood Server (API-server-relay-and-listen-ports). A
+// change that breaks a call an older peer makes raises PROTOCOL_VERSION in this crate (clause 10).
 syntax = "proto3";
 
 package brood.v1;
@@ -37,18 +37,18 @@ service Brood {
   // bound to the call, and a dropped call sends it SIGHUP.
   rpc Run(stream ProcessInput) returns (stream ProcessOutput);
 
-  // A forwarded port (API-daemon-holds-ports-both-ways). The client sends `port` first and
+  // A forwarded port (API-forwards-held-by-one-daemon). The client sends `port` first and
   // once, then the bytes of the host's connection, and ends its stream when that connection stops
   // sending. The server connects inside the container, answers with the bytes of the server
   // there, and ends when that server closes. It listens on no port.
   rpc Connect(stream ConnectInput) returns (stream ConnectOutput);
 
   // The ports processes in the container listen on, as they start and stop
-  // (API-daemon-holds-ports-both-ways §3). The server reads them at most once a second; its first
+  // (API-forwards-held-by-one-daemon §3). The server reads them at most once a second; its first
   // messages name each port that listens already.
   rpc WatchPorts(WatchPortsRequest) returns (stream PortEvent);
 
-  // The datagrams of one forwarded UDP port, both ways (API-daemon-holds-ports-both-ways §3, §4).
+  // The datagrams of one forwarded UDP port, both ways (API-forwards-held-by-one-daemon §3, §4).
   // The client sends `port` first and once, then each datagram a host client sent, named by its
   // source. The server sends each to the port inside from a socket of that source's own, and
   // answers with what comes back to it, named by the same source. It listens on no port.
@@ -98,7 +98,8 @@ message TerminalInput {
     // Detaches once everything sent before it reached the terminal; the server answers
     // `detached` and ends the call.
     bool detach = 5;
-    // The client received the exit; the Session is gone then (API-sessions-resume-where-stopped §6).
+    // The client received the exit; the Session is gone then
+    // (API-sessions-resume-where-stopped §6).
     bool exit_received = 6;
   }
 }
@@ -107,7 +108,8 @@ message TerminalInput {
 message TerminalAttach {
   uint64 session = 1;
   TerminalSize size = 2;
-  // Watches in place of writing: no input, no resize, no takeover (API-sessions-resume-where-stopped §3).
+  // Watches in place of writing: no input, no resize, no takeover
+  // (API-sessions-resume-where-stopped §3).
   bool watch = 3;
   // Where in all the Session's output the client's received output ends, as the server's `from`
   // and the bytes since tell it on a reattach: the kept output before it is not sent again

@@ -25,7 +25,7 @@ clone and follows no symbolic link
 [SEC-url-sources-read-within-clone §3](SEC-url-sources-read-within-clone.md)). The helper that
 clones into a host folder binds that folder, so where the engine enforces SELinux it is created
 with `label=disable`
-([SEC-selinux-off-for-host-paths §3](SEC-selinux-off-for-host-paths.md)).
+([SEC-selinux-off-and-no-relabel §3](SEC-selinux-off-and-no-relabel.md)).
 
 ## Decision
 
@@ -53,8 +53,8 @@ subfolder of the volume into the Workspace.
 7. **Owner.** Each new container of a volume clone with the mount of clause 6 gets the clone for
    its remote user: after the start, Brood runs `chown -R -h` as root. The remote user is the
    Definition's, otherwise the image's.
-8. **Record.** The label `brood.source` of a Workspace from a volume clone holds the URL. A clone
-   on the host is a local folder, and its label holds the folder
+8. **Record.** The label `brood.source` of a Workspace from a volume clone holds the URL. A clone on
+   the host is a local folder, and its label holds the folder
    ([ARC-workspaces-recorded-as-container-labels §1](ARC-workspaces-recorded-as-container-labels.md)).
 
 **Out of scope:**

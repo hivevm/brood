@@ -12,11 +12,12 @@ DevTools port on the host's `127.0.0.1`. The container does not reach that addre
 a process in the Workspace reach a port of the host's loopback, which a local folder's Definition
 or the user names, at the same port of the container's loopback, through the Exec Tunnel.
 
-Q-1 asks that a Workspace never reach the host's container engine. A mounted socket is one way.
+Q-1 asks that Brood give no Workspace a way to the host's container engine, and that no host port
+Brood forwards answer as its API. A mounted socket is one way.
 A host port is another: Docker listens on TCP where its user asks, conventionally on port 2375
 without TLS, and Podman's `podman system service tcp:127.0.0.1:<port>` does the same. Such an
 engine answers anybody who reaches the port, with the power to start a privileged container on
-the host. `hostPorts` or `--host-port` can name that port, and nothing refused it. A Definition
+the host. `hostPorts` or `--host-port` can name that port. A Definition
 of a local folder is trusted to name ports, but a mistake or a copied Definition can name the
 engine's, and a Git URL's names it once the user allowed its host ports. The engine can also
 start on a named port after the Workspace reaches it. The maintainer chose on 2026-12-08 to refuse
@@ -30,11 +31,11 @@ Forces:
   to bind.
 - **The other direction exists.** The brood daemon serves a port of the container on the host's
   loopback, through the Exec Tunnel
-  ([API-daemon-holds-ports-both-ways](API-daemon-holds-ports-both-ways.md)). For a forward,
+  ([API-forwards-held-by-one-daemon](API-forwards-held-by-one-daemon.md)). For a forward,
   the Brood Server dials inside the container and listens on no port.
 - **Trust.** A port on the host's loopback is meant for the host alone. A Definition from a Git
   URL is code nobody on the host has read
-  ([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)), and the
+  ([SEC-logins-given-by-trusted-sources](SEC-logins-given-by-trusted-sources.md)), and the
   specification forbids opening a port of the host because such a Definition asks for it,
   without the user's instruction.
 - **The engine's answer.** Docker and Podman both answer `GET /_ping` with the status `200`, the

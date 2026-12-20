@@ -61,21 +61,21 @@ OCI registry included, and refuse every other property.
    - `${containerEnv:<name>}` in a value of `remoteEnv`, by
      [API-container-env-in-remote-env §1](API-container-env-in-remote-env.md);
    - the options `tmpfs-mode` and `tmpfs-size` of a tmpfs mount in `mounts`, by
-     [API-run-args-and-host-requirements §5](API-run-args-and-host-requirements.md);
+     [API-run-args-named-or-refused §5](API-run-args-named-or-refused.md);
    - the options `z`, `Z`, `relabel=shared`, and `relabel=private` of a mount in its string form, by
-     [API-relabel-options-read-not-applied §1](API-relabel-options-read-not-applied.md);
+     [SEC-selinux-off-and-no-relabel §8](SEC-selinux-off-and-no-relabel.md);
    - `build`, by [ARC-images-built-from-dockerfile §1](ARC-images-built-from-dockerfile.md);
    - `initializeCommand`, `onCreateCommand`, `postCreateCommand`, and `postStartCommand`, by
      [SEC-lifecycle-and-host-commands §1](SEC-lifecycle-and-host-commands.md);
    - `forwardPorts`, `portsAttributes`, and `otherPortsAttributes`, by
-     [API-daemon-holds-ports-both-ways §1](API-daemon-holds-ports-both-ways.md);
-   - `appPort`, by [API-daemon-holds-ports-both-ways §15](API-daemon-holds-ports-both-ways.md);
+     [API-forwards-held-by-one-daemon §1](API-forwards-held-by-one-daemon.md);
+   - `appPort`, by [API-forwards-held-by-one-daemon §13](API-forwards-held-by-one-daemon.md);
    - `runArgs`, by
-     [API-run-args-and-host-requirements §1](API-run-args-and-host-requirements.md), its limits of
+     [API-run-args-named-or-refused §1](API-run-args-named-or-refused.md), its limits of
      memory and CPUs by
-     [API-run-args-and-host-requirements §6](API-run-args-and-host-requirements.md);
+     [API-run-args-named-or-refused §6](API-run-args-named-or-refused.md);
    - `hostRequirements`, by
-     [API-run-args-and-host-requirements §7](API-run-args-and-host-requirements.md).
+     [API-host-requirements-checked-not-enforced §1](API-host-requirements-checked-not-enforced.md).
 4. **Variables.** Brood must substitute `${localWorkspaceFolder}`,
    `${localWorkspaceFolderBasename}`, `${containerWorkspaceFolder}`, and `${localEnv:<name>}`,
    with an optional default after a colon. The default runs to the closing brace, colons
@@ -136,7 +136,7 @@ OCI registry included, and refuse every other property.
 14. **Not acted on.** Brood must accept `shutdownAction`. Brood must name it as not acted on in
     the phase `not-applied` of each `brood up`. Brood stops no Workspace when a tool closes.
     `hostRequirements` is in the subset of clause 3. Of it, `storage` and `gpu` are named so, as
-    [API-run-args-and-host-requirements §8](API-run-args-and-host-requirements.md)
+    [API-host-requirements-checked-not-enforced §2](API-host-requirements-checked-not-enforced.md)
     decides. Every other property outside the subset stays refused, such as `postAttachCommand`.
 
 **Out of scope:**
@@ -192,7 +192,7 @@ None.
   Workspace when a tool closes.
 - **Check `hostRequirements` against the host** — the engine's resources bound a container, not
   the host's; on macOS and Windows they are those of the engine's virtual machine.
-  [API-run-args-and-host-requirements §9](API-run-args-and-host-requirements.md)
+  [API-host-requirements-checked-not-enforced §3](API-host-requirements-checked-not-enforced.md)
   checks what the engine offers instead.
 - **Refuse a dependency the definition does not name** — a definition that starts in VS Code
   would fail in Brood.

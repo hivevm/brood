@@ -22,7 +22,7 @@ pub struct Mount {
     /// The folder inside a volume that the mount brings in, in place of the whole volume.
     /// Brood sets it for a clone in a volume; a Definition cannot.
     pub subpath: Option<String>,
-    /// The options of a tmpfs (API-run-args-and-host-requirements §2, §5).
+    /// The options of a tmpfs (API-run-args-named-or-refused §2, §5).
     pub tmpfs: Tmpfs,
 }
 
@@ -65,7 +65,7 @@ impl Mount {
     /// A mount in the string form `type=bind,source=/a,target=/b[,readonly]`. `property` names
     /// where it stands, for the message of a mount that Brood cannot read. Beside the mount stands
     /// the relabel option it carries, which Brood names and does not apply
-    /// (API-relabel-options-read-not-applied §2, §3).
+    /// (SEC-selinux-off-and-no-relabel §9, §10).
     pub(crate) fn parse(
         text: &str,
         property: &str,
@@ -239,7 +239,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-relabel-options-read-not-applied G-11
+    // Verifies: SEC-selinux-off-and-no-relabel G-11
     #[test]
     fn a_relabel_option_is_read_and_returned_beside_the_mount() {
         for kind in ["bind", "volume"] {
@@ -258,7 +258,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-relabel-options-read-not-applied G-11
+    // Verifies: SEC-selinux-off-and-no-relabel G-11
     #[test]
     fn a_relabel_brood_cannot_read_is_refused_by_name() {
         for (text, parts) in [

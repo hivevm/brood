@@ -23,7 +23,7 @@ Forces:
   ([API-server-relay-and-listen-ports](API-server-relay-and-listen-ports.md)), so it reads these
   without a call of its own.
 - **Brood's own processes run on the host.** `brood serve` and the brood daemon
-  ([API-daemon-holds-ports-both-ways](API-daemon-holds-ports-both-ways.md)) run outside every
+  ([API-forwards-held-by-one-daemon](API-forwards-held-by-one-daemon.md)) run outside every
   container; the host's `/proc` counts them.
 - **Every UI uses the local API**
   ([API-ui-through-local-http-api](API-ui-through-local-http-api.md)).

@@ -1,6 +1,6 @@
 //! The protocol is compiled by protox, and the generated service is the one the proto file names.
 //!
-//! Verifies: OPS-protos-compiled-without-protoc
+//! Verifies: OPS-rust-workspace-without-protoc
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{

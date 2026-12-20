@@ -4,7 +4,6 @@
 - **Date:** 2026-12-16
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/`, `.github/dependabot.yml`, the check of action references under `scripts/host/github/`
-- **Supersedes:** [SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md)
 
 ## Context
 
@@ -19,11 +18,8 @@ would run with those rights. The other workflows hold `contents: read`, hold no 
 publish nothing. For them a major tag keeps the actions current at one pull request per major,
 and a moved tag reaches nothing worth guarding.
 
-[SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md) decided these forms. Its
-clause 4 names the check and its sensor by their paths under `scripts/`. Both read `.github/`, so
-the template's release v0.13.3 allows them only in the GitHub adapter
-([NUC-host-is-an-adapter §2](NUC-host-is-an-adapter.md)). This ADR keeps clauses 1 to 3 and
-restates clause 4.
+The check of these forms and its sensor read `.github/`, so the template allows them only in the
+GitHub adapter ([NUC-host-is-an-adapter §2](NUC-host-is-an-adapter.md)).
 
 ## Decision
 
@@ -54,9 +50,9 @@ None.
   publish.
 - **Commit SHAs everywhere** — every workflow's update becomes a pull request per release of each
   action, for workflows that hold no rights worth guarding.
-- **Name the paths in the decision again** — exact, and the next move of a script supersedes the
-  ADR once more.
-- **Keep the old ADR and its old paths** — its clause 4 asks for two files that no longer exist.
+- **Name the check and its sensor by their paths** — an earlier decision did, under `scripts/`. It
+  did not stand: the template moved both into the GitHub adapter, and the next move of a script
+  would supersede the ADR once more.
 
 ## Sources / Prior art
 

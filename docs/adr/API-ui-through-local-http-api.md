@@ -18,7 +18,7 @@ Forces:
   has no build step of the JavaScript ecosystem.
 - **What a UI reaches.** Whoever reaches such a server drives the container engine, which is root
   on the host, and the logins the Workspaces share
-  ([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)).
+  ([SEC-logins-chosen-per-workspace](SEC-logins-chosen-per-workspace.md)).
 - **A browser is the client.** Any page the user opens may send requests to the loopback, and a
   rebound DNS name may point at it.
 

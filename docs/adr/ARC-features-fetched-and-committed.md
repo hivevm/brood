@@ -33,7 +33,7 @@ first `install.sh`
 ([ARC-host-ids-gated-per-engine §4](ARC-host-ids-gated-per-engine.md),
 [ARC-host-ids-gated-per-engine §7](ARC-host-ids-gated-per-engine.md)). The helpers that fetch and
 install bind no host path, so they keep the engine's SELinux separation
-([SEC-selinux-off-for-host-paths §3](SEC-selinux-off-for-host-paths.md)).
+([SEC-selinux-off-and-no-relabel §3](SEC-selinux-off-and-no-relabel.md)).
 
 Installing a Feature takes minutes: the GitHub CLI Feature adds an apt repository and installs a
 package. A second Workspace of an equal definition must not pay that again.

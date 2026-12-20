@@ -128,7 +128,7 @@ These are the documents as known; the links were not opened again for this recor
   release.
 - Negative / trade-offs: the release workflow holds write rights, which the reference to its
   actions has to answer for
-  ([SEC-action-refs-sha-for-release](SEC-action-refs-sha-for-release.md)).
+  ([SEC-release-actions-pinned-by-sha](SEC-release-actions-pinned-by-sha.md)).
 - Follow-ups: builds for aarch64 hosts and macOS.
 
 ## Enforcement

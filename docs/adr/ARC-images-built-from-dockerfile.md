@@ -33,7 +33,7 @@ from changed. For a Git URL, Brood reads the context, the Dockerfile, and the `.
 only within the clone
 ([SEC-url-sources-read-within-clone](SEC-url-sources-read-within-clone.md)). The run arguments
 that G-21 also names are decided apart
-([API-run-args-and-host-requirements](API-run-args-and-host-requirements.md)).
+([API-run-args-named-or-refused](API-run-args-named-or-refused.md)).
 
 ## Decision
 

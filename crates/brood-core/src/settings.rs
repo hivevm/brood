@@ -236,14 +236,14 @@ impl Kept {
     }
 
     /// The choice of logins for a local folder that names none
-    /// (SEC-logins-for-trusted-urls §8).
+    /// (SEC-logins-chosen-per-workspace §7).
     pub fn logins(&self) -> Logins {
         let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
         Logins::parse(&text).unwrap_or_default()
     }
 
     /// The trusted sources, which give a Git URL's Workspace its logins
-    /// (SEC-logins-for-trusted-urls §13).
+    /// (SEC-logins-given-by-trusted-sources §2).
     pub fn trusted(&self) -> Vec<Trusted> {
         trusted(&self.value(LOGINS_TRUSTED)).unwrap_or_default()
     }
@@ -635,6 +635,7 @@ mod tests {
         assert!(text.contains("start.claude"), "{text}");
     }
 
+    // Verifies: G-4 G-37
     #[test]
     fn the_call_wins_over_the_file_and_the_file_over_the_built_in_value() {
         let url = "https://example.com/a.git";

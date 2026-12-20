@@ -39,7 +39,7 @@ loopback, where a browser or another UI drives Brood
 ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). A `brood daemon` on the
 host serves each forwarded port of a Workspace on the host's loopback, and answers its clients on
 a Unix socket of the host's user
-([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)). The engine pulls
+([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)). The engine pulls
 images from their registries, and short-lived helper containers fetch Features from a registry
 and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
 Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
@@ -56,7 +56,7 @@ The seven crates and the edges allowed between them are
 
 - **brood-proto** — the gRPC service `brood.v1.Brood` and `PROTOCOL_VERSION`, compiled by protox
   without a transport
-  ([OPS-protos-compiled-without-protoc](adr/OPS-protos-compiled-without-protoc.md)). It holds no
+  ([OPS-rust-workspace-without-protoc](adr/OPS-rust-workspace-without-protoc.md)). It holds no
   logic.
 - **brood-server** — the Brood Server: a library whose `serve` runs the service on one HTTP/2
   connection over any byte stream, and a binary of five modes. `serve` listens on the user's
@@ -83,7 +83,7 @@ The seven crates and the edges allowed between them are
   Its module `build` reads the Dockerfile's build
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and `run_args`
   the run arguments of the named list
-  ([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)) and, with
+  ([API-run-args-named-or-refused](adr/API-run-args-named-or-refused.md)) and, with
   `host_requirements`, the requirements on the host. Its module `ports` reads `forwardPorts` and
   the ports' attributes, `brood` reads `appPort` and `customizations.brood`, `lifecycle` the
   lifecycle commands, and `vscode` a Workspace's `.vscode`. It knows no engine and no async
@@ -92,28 +92,29 @@ The seven crates and the edges allowed between them are
   ([ARC-backends-open-to-new-operations](adr/ARC-backends-open-to-new-operations.md)), and
   `open_tunnel`, which places the Brood Server, starts it where none runs, and opens a tunnel
   through its relay, and `restart_server`, which ends it
-  ([SEC-server-placed-by-digest](adr/SEC-server-placed-by-digest.md),
+  ([SEC-servers-placed-and-pruned](adr/SEC-servers-placed-and-pruned.md),
   [OPS-server-built-static-beside-brood](adr/OPS-server-built-static-beside-brood.md)). Its module
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
   Its module `build` builds a Definition's Dockerfile
-  ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
-  Its module `claude` gives a Workspace its logins or withholds them, its module `profiles` keeps
-  the login profiles, and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
-  Its module `settings` reads and writes the user's settings, which give a start its defaults
+  ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)). Its module `claude`
+  gives a Workspace its logins or withholds them, its module `profiles` keeps the login profiles,
+  and its module `socket` keeps the engine's socket out of every Workspace
+  ([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md),
+  [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
+  writes the user's settings, which give a start its defaults
   ([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). Its module `trust`
   matches a Git URL against the trusted sources among them, and its module `clones` records each
   clone Brood makes, so that no other passes for one
-  ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
-  Its module `git` clones a Git URL by a helper container
+  ([SEC-logins-given-by-trusted-sources](adr/SEC-logins-given-by-trusted-sources.md)). Its module
+  `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives
   them to it, and writes and removes its X11 cookie
-  ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)), and its module
-  `opener` opens a URL in the host's browser
-  ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)). It speaks no
+  ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)), and its module `opener`
+  opens a URL in the host's browser
+  ([API-host-browser-opened-on-request](adr/API-host-browser-opened-on-request.md)). It speaks no
   gRPC.
 - **brood-client** — `Connection`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
   method per call. A streaming call returns a handle, such as the `Terminal` of
@@ -143,30 +144,30 @@ The seven crates and the edges allowed between them are
   `Holder` holds the forwards of every running Workspace for `brood daemon`, and its `found_rule`
   decides which found port a holder serves. It opens the host's browser where a port's attributes
   ask, and holds the host's ports a Workspace reaches
-  ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
-  Its module `containers` streams the foreign containers with their counts, and the logs of one,
-  and starts, stops, or removes one, through the Backend alone
+  ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). Its module
+  `containers` streams the foreign containers with their counts, and the logs of one, and starts,
+  stops, or removes one, through the Backend alone
   ([API-foreign-containers-started-stopped-removed](adr/API-foreign-containers-started-stopped-removed.md)).
-  Its module `volumes_networks` streams the volumes and networks of the engine with the
-  containers that use each, and the size of each volume, and changes none of them
-  ([API-volumes-networks-watched-read-only](adr/API-volumes-networks-watched-read-only.md)).
-  Its module `storage` measures what one container holds on the disk, only when a client asks
-  ([API-container-storage-measured-on-demand](adr/API-container-storage-measured-on-demand.md)).
-  Its module `engine` answers how many CPUs the engine offers its containers
-  ([API-engine-cpus-shown](adr/API-engine-cpus-shown.md)).
-  Its module `disks` reads the used and the free space of the file systems that hold the engine's
-  data ([API-engine-disk-space-shown-live](adr/API-engine-disk-space-shown-live.md)).
-  Its module `host_display` tells whether the host has a display to give.
-  Its module `host_folders` lists the names of the folders in one folder of the host, for the start
-  of a Workspace ([API-host-folders-listed-by-name](adr/API-host-folders-listed-by-name.md)).
-  Its module `run` runs the tasks and launch configurations of a Workspace's `.vscode`, which the
-  module `vscode` of `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API
-  alike. Its `dispatch` alone expands a compound and starts what runs detached; each part's
-  address opens on its own, `brood launch` waits for them, and the API answers once the parts
-  started. A caller runs only the main command it asked to attach
-  ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)). Its module `lines`
-  cuts a process's standard output and standard error into lines, with a buffer per stream, for
-  `run`, for the log records of `telemetry`, and for the terminal's side of `brood launch`.
+  Its module `volumes_networks` streams the volumes and networks of the engine with the containers
+  that use each, and the size of each volume, and changes none of them
+  ([API-volumes-networks-watched-read-only](adr/API-volumes-networks-watched-read-only.md)). Its
+  module `storage` measures what one container holds on the disk, only when a client asks
+  ([API-container-storage-measured-on-demand](adr/API-container-storage-measured-on-demand.md)). Its
+  module `engine` answers how many CPUs the engine offers its containers
+  ([API-engine-capacity-shown](adr/API-engine-capacity-shown.md)). Its module `disks` reads the used
+  and the free space of the file systems that hold the engine's data
+  ([API-engine-capacity-shown](adr/API-engine-capacity-shown.md)). Its module `host_display` tells
+  whether the host has a display to give. Its module `host_folders` lists the names of the folders
+  in one folder of the host, for the start of a Workspace
+  ([API-host-folders-listed-by-name](adr/API-host-folders-listed-by-name.md)). Its module `run` runs
+  the tasks and launch configurations of a Workspace's `.vscode`, which the module `vscode` of
+  `brood-devcontainer` reads, for `brood task`, `brood launch`, and the API alike. Its `dispatch`
+  alone expands a compound and starts what runs detached; each part's address opens on its own,
+  `brood launch` waits for them, and the API answers once the parts started. A caller runs only the
+  main command it asked to attach
+  ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)). Its module `lines` cuts a
+  process's standard output and standard error into lines, with a buffer per stream, for `run`, for
+  the log records of `telemetry`, and for the terminal's side of `brood launch`.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
@@ -330,39 +331,38 @@ The files and processes services ride the same tunnel (G-7):
    streams, and ends with its status. Ctrl-C sends `SIGINT`; `SIGTERM`, `SIGHUP`, `SIGQUIT`, and a
    lost tunnel detach. The UI's chat holds one Claude Code open as such a Session and writes each
    prompt to its input
-   ([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)).
+   ([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)).
 5. A `start` with `login_shell` runs the command through the login shell, as the terminal does.
    `brood claude -p` runs Claude Code so, and closes its input at once where `brood`'s own is a
    terminal, since Claude Code reads a piped input up to its end.
 6. Each Session finds its id in `BROOD_SESSION`. The module `conversations` of `brood-api` reads it
    from the process of each conversation that `claude agents --json` names, and so tells which
    Session runs it
-   ([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)).
+   ([API-conversations-listed-by-transcript](adr/API-conversations-listed-by-transcript.md)).
    It reads a transcript in parts with `tail` and `head` in the container, and parses no line.
 
 `brood up <folder>`:
 
-1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer`
-   reads its Definition. A property outside the subset ends it here. The call, else the setting
+1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
+   its Definition. A property outside the subset ends it here. The call, else the setting
    `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
    trusted source's. For `host`, the module `claude` adds a bind of the host's Claude Code and `gh`
-   folders for each the
-   Definition does not mount itself. For a profile, the folders of the module `profiles` take their
-   place, and that of the Definition's own mounts of them. Another mount at the place of a login
-   ends it here. Without the host's logins, a mount of the Definition's own that still reaches a
-   login, or a `${localEnv:...}` of a login's variable, ends
-   it. For every source, the module `socket` takes a mount of the engine's socket out of the
-   Definition, and a mount of a folder that holds the socket ends it
-   ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
-   The ports of `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only
-   with `--allow-host-ports`
-   ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
-   The host's display is asked for by `--display`, and for a local folder also by
-   `customizations.brood.display`
-   ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)).
-   Before it creates or starts a container, it compares `hostRequirements` with the CPUs and
-   memory the engine offers, and names a shortfall in a phase
-   ([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)).
+   folders for each the Definition does not mount itself. For a profile, the folders of the module
+   `profiles` take their place, and that of the Definition's own mounts of them. Another mount at
+   the place of a login ends it here. Without the host's logins, a mount of the Definition's own
+   that still reaches a login, or a `${localEnv:...}` of a login's variable, ends it. For every
+   source, the module `socket` takes a mount of the engine's socket out of the Definition, and a
+   mount of a folder that holds the socket ends it
+   ([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md),
+   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). The ports of
+   `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only with
+   `--allow-host-ports`
+   ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). The host's display
+   is asked for by `--display`, and for a local folder also by `customizations.brood.display`
+   ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). Before it creates or
+   starts a container, it compares `hostRequirements` with the CPUs and memory the engine offers,
+   and names a shortfall in a phase
+   ([API-host-requirements-checked-not-enforced](adr/API-host-requirements-checked-not-enforced.md)).
 2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
    and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
@@ -385,7 +385,7 @@ The files and processes services ride the same tunnel (G-7):
    creates a container with
    the Definition's mounts, user, environment, and working directory, the run arguments of the
    named list
-   ([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)), and the labels
+   ([API-run-args-named-or-refused](adr/API-run-args-named-or-refused.md)), and the labels
    `brood.workspace`, `brood.source`, and `devcontainer.metadata`, and where they apply
    `brood.app-ports`, `brood.host-ports`, and `brood.display`. Given the display, the module
    `display` adds the host's Wayland socket, X11 display with a cookie of its own, and GPU. It
@@ -393,7 +393,7 @@ The files and processes services ride the same tunnel (G-7):
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
    Where one of its mounts binds a host path and the engine reports SELinux, the container, and
    a helper that clones into a host folder, get the security option `label=disable`
-   ([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)).
+   ([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)).
    Then it starts it.
 4. The module `after_start` of `brood-api` takes the steps after the start: it places the Brood
    Server as for `brood ping`, and `brood-client` runs the Handshake.
@@ -426,7 +426,7 @@ under a rootless engine, whose root is the host's user. The clone then starts as
 except that no file of it is read through a symbolic link, and a build reads nothing outside it.
 
 `brood daemon`
-([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)):
+([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)):
 
 1. The module `daemon` of `brood-cli` makes its directory, `$XDG_RUNTIME_DIR/brood/` or
    `/tmp/brood-<uid>/`, with the mode `0700`, and refuses one of another owner or mode. It takes
@@ -500,7 +500,7 @@ container's name or id. Given none, it takes the current Workspace's
 `brood stats` alone, given none, shows every running Workspace.
 
 `brood forward [<name>]`
-([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)) takes its argument
+([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)) takes its argument
 so. It refuses a container that is no Workspace, or one that is stopped,
 starts the daemon, and prints the daemon's forwards of the Workspace. It holds no forward itself;
 with `--host-port`, it holds the host's ports it names until it ends
@@ -513,7 +513,7 @@ that fails to open is tried again:
    container's `devcontainer.metadata` label; of several entries, a later one's attributes of a
    port win. The ports of `appPort`, from the label `brood.app-ports`, are named as
    `forwardPorts` are, a pair at its host port
-   ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)).
+   ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)).
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
    port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
    a taken port stays closed, named.

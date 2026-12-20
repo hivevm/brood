@@ -241,7 +241,7 @@ fn a_workspace_folder_that_names_itself_is_refused_as_such() {
 
 #[test]
 fn ports_attributes_are_read_by_port_and_range_and_refuse_an_unknown_key_by_name() {
-    //! Verifies: API-daemon-holds-ports-both-ways G-18
+    //! Verifies: API-forwards-held-by-one-daemon G-18
     let defined = folder(
         "ports",
         &[(
@@ -370,7 +370,7 @@ fn a_build_is_refused_beside_an_image_with_an_unknown_key_or_by_its_older_names(
 
 #[test]
 fn run_args_of_the_list_are_read_in_both_forms_with_variables() {
-    //! Verifies: API-run-args-and-host-requirements G-21
+    //! Verifies: API-run-args-named-or-refused G-21
     let folder = folder(
         "run-args",
         &[(
@@ -401,7 +401,7 @@ fn run_args_of_the_list_are_read_in_both_forms_with_variables() {
 
 #[test]
 fn each_security_opt_is_read_in_both_forms_and_named_as_not_acted_on() {
-    //! Verifies: API-security-opt-read-not-applied G-11
+    //! Verifies: API-run-args-named-or-refused G-11
     let with = |case: &str, args: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -451,7 +451,7 @@ fn each_security_opt_is_read_in_both_forms_and_named_as_not_acted_on() {
 
 #[test]
 fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
-    //! Verifies: API-run-args-and-host-requirements G-11
+    //! Verifies: API-run-args-named-or-refused G-11
     let refused = |case: &str, args: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -484,7 +484,7 @@ fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
 
 #[test]
 fn the_flags_of_a_tmpfs_are_read_as_written_and_a_contradiction_is_refused() {
-    //! Verifies: API-tmpfs-flags-passed-on G-11 G-21
+    //! Verifies: API-run-args-named-or-refused G-11 G-21
     let read_tmpfs = |case: &str, options: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": ["--tmpfs", "/tmp:{options}"] }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -519,7 +519,7 @@ fn the_flags_of_a_tmpfs_are_read_as_written_and_a_contradiction_is_refused() {
 
 #[test]
 fn the_limits_of_memory_and_cpus_are_read_and_a_bad_one_is_refused() {
-    //! Verifies: API-run-args-and-host-requirements G-23 G-21
+    //! Verifies: API-run-args-named-or-refused G-23 G-21
     let read_args = |case: &str, args: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -567,7 +567,7 @@ fn the_limits_of_memory_and_cpus_are_read_and_a_bad_one_is_refused() {
 
 #[test]
 fn a_tmpfs_mount_takes_its_mode_and_size_and_another_mount_refuses_them() {
-    //! Verifies: API-run-args-and-host-requirements G-21
+    //! Verifies: API-run-args-named-or-refused G-21
     let tmpfs = folder(
         "tmpfs-mode",
         &[(

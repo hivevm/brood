@@ -18,11 +18,11 @@ pinned Rust 1.100.1, a tokio program builds this way for both musl targets with 
 involved, and neither result carries a program interpreter.
 
 `brood` places a Brood Server that matches its own version, for the container's architecture
-([SEC-server-placed-by-digest](SEC-server-placed-by-digest.md)). So `brood` carries two binaries
-built for other targets than its own. Cargo cannot build a dependency for another target on
-stable Rust: its artifact dependencies are unstable, and the toolchain is pinned to stable
-([OPS-rust-workspace-with-cargo §1](OPS-rust-workspace-with-cargo.md)). The simplest form that
-works on stable is a directory of binaries next to `brood`, as the release archive ships them
+([SEC-servers-placed-and-pruned](SEC-servers-placed-and-pruned.md)). So `brood` carries two binaries
+built for other targets than its own. Cargo cannot build a dependency for another target on stable
+Rust: its artifact dependencies are unstable, and the toolchain is pinned to stable
+([OPS-rust-workspace-without-protoc §1](OPS-rust-workspace-without-protoc.md)). The simplest form
+that works on stable is a directory of binaries next to `brood`, as the release archive ships them
 ([OPS-releases-on-version-path-tags §4](OPS-releases-on-version-path-tags.md)). A test or a
 developer points `brood` at a build directory instead.
 
@@ -61,7 +61,7 @@ None.
 ## Alternatives considered
 
 - **`cross`** — needs a container engine in the build, which the Dev Container does not have
-  ([OPS-engine-tests-only-in-ci §3](OPS-engine-tests-only-in-ci.md)).
+  ([OPS-engine-tests-decided-in-ci §3](OPS-engine-tests-decided-in-ci.md)).
 - **`cargo-zigbuild`** — brings Zig, a second toolchain to pin, for C code the server has none of.
 - **A GNU C cross toolchain** — a package per architecture on every machine.
 - **Embedding with `include_bytes!` from a build script** — needs the server built first for both

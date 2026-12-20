@@ -1,8 +1,8 @@
-//! `brood claude` and the logins a local folder's Workspace shares, against a real engine, with a stub of
-//! the `claude` command in the Workspace and a host home of the test's own, so that the user's
-//! own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh, which builds the server
-//! binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-logins-for-trusted-urls OPS-claude-kept-on-host
+//! `brood claude` and the logins a local folder's Workspace shares, against a real engine, with a
+//! stub of the `claude` command in the Workspace and a host home of the test's own, so that the
+//! user's own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh,
+//! which builds the server binaries and sets BROOD_SERVER_DIR.
+//! Verifies: G-8 SEC-logins-chosen-per-workspace OPS-claude-kept-on-host
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

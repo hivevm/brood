@@ -1,5 +1,5 @@
 //! The file systems that hold the engine's data, with their size, their used, and their free space,
-//! read from the file systems themselves (API-engine-disk-space-shown-live).
+//! read from the file systems themselves (API-engine-capacity-shown).
 
 use std::collections::HashSet;
 use std::ffi::OsStr;
@@ -18,14 +18,14 @@ use serde::Serialize;
 use crate::host_folders::within;
 use crate::{Shared, error};
 
-/// How long a file system may take to answer, such as one on a network mount (§5).
+/// How long a file system may take to answer, such as one on a network mount (§8).
 const PATIENCE: Duration = Duration::from_secs(2);
 
 /// The folders whose file system is being read. One that hangs stays here, so that a client that
 /// asks every few seconds adds no further thread to the one that waits.
 pub(crate) type Reads = Arc<Mutex<HashSet<PathBuf>>>;
 
-/// A folder of the engine, with the numbers of its file system where they can be read (§4, §5).
+/// A folder of the engine, with the numbers of its file system where they can be read (§7, §8).
 #[derive(Serialize)]
 struct Disk {
     path: PathBuf,
@@ -43,7 +43,7 @@ struct Space {
 }
 
 /// `GET /api/v1/host/disks`: one entry for each file system that holds data of the engine, and one
-/// for each folder that cannot be read (§4, §5).
+/// for each folder that cannot be read (§7, §8).
 pub(crate) async fn list<B: Backend>(State(shared): State<Arc<Shared<B>>>) -> Response {
     let folders = match shared.backend.data_folders().await {
         Ok(folders) => folders,
@@ -100,7 +100,7 @@ impl Drop for Done {
 }
 
 /// The space of the file system that holds `folder`. Where `brood serve` runs in a container that
-/// does not have the folder, the container's root answers for it, if it lies in the folder (§3).
+/// does not have the folder, the container's root answers for it, if it lies in the folder (§6).
 fn space_of(folder: &Path) -> Result<Space, Error> {
     space_by(folder, Path::new("/proc/self/mountinfo"))
 }
@@ -178,7 +178,7 @@ fn unescaped(text: &[u8]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    // Verifies: API-engine-disk-space-shown-live
+    // Verifies: API-engine-capacity-shown
     #[test]
     fn the_root_of_a_container_lies_in_the_engines_folder_only_where_its_overlay_writes_there() {
         let lies_in = |mounts: &str, folder: &str| {
@@ -207,7 +207,7 @@ mod tests {
         assert!(!lies_in("", "/data/docker"));
     }
 
-    // Verifies: API-engine-disk-space-shown-live
+    // Verifies: API-engine-capacity-shown
     #[test]
     fn the_root_answers_for_a_folder_that_is_not_there_only_where_it_lies_in_it() {
         let scratch = std::env::temp_dir().join(format!("brood-disks-{}", std::process::id()));
@@ -224,7 +224,7 @@ mod tests {
         std::fs::remove_dir_all(&scratch).unwrap();
     }
 
-    // Verifies: API-engine-disk-space-shown-live
+    // Verifies: API-engine-capacity-shown
     #[tokio::test]
     async fn a_read_that_hangs_is_given_up_and_not_started_again_until_it_ends() {
         let reads = Reads::default();
