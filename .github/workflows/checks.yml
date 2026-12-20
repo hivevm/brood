@@ -79,8 +79,8 @@ permissions:
   contents: read
 
 env:
-  NUC_VERSION: 0.6.0
-  NUC_SHA256: b2864bb139870132254d7ad9286c29c84f04aa590f75f27ebce288eddc2cdcfa
+  NUC_VERSION: 0.7.0
+  NUC_SHA256: 28835ddba2304d3bd0022f3a8fac67c093fa13506bd51c480f54b0e1d02def59
 
 # Cancel a pull request's superseded runs: a new push makes the previous run's verdict irrelevant,
 # while a queued run keeps a required check pending. Runs on 'main' are never cancelled — every
