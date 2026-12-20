@@ -226,7 +226,8 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
   the definition has a `build`, the running container is paused while Brood reads the files for it.
   The running container of a clone made by `--into` is paused too, while Brood replaces it. Where
   the engine cannot pause one, `brood stop` the Workspace first. A rebuild you interrupt can leave
-  the container paused; run `brood rebuild` again.
+  the container paused. Then run `brood rebuild <name> --force`, since Brood can list no Session of
+  a paused container.
 
 ### Remove a Workspace
 
