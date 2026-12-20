@@ -325,3 +325,53 @@ async fn the_start_dialog_switches_each_login_and_leaves_an_unknown_repository_w
         Ok(json!(false))
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_git_url_shows_what_it_reaches_of_the_host_and_checks_none_of_it() {
+    //! Verifies: SEC-host-access-asked-for-urls
+    let (home, _, claude) = conversations("page-access");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "access").await else {
+        return;
+    };
+    let url = "https://example.com/team/asks.git";
+    let into = super::clone_with(
+        "into-asks",
+        url,
+        r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:EDITOR}" },
+             "mounts": [ "source=/brood-none/cache,target=/c,type=bind" ] }"#,
+    );
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.run(&typed(url)).await;
+    page.run(&format!(
+        "document.getElementById('folder').value = {:?}",
+        into.display().to_string()
+    ))
+    .await;
+    page.run(r#"document.getElementById("start").requestSubmit()"#)
+        .await;
+    const BOXES: &str = "[...document.querySelectorAll('#start-access-entries input')]";
+    page.until(&format!(
+        "!document.getElementById('start-access').hidden && {BOXES}.length === 2"
+    ))
+    .await;
+    let checked = format!("{BOXES}.some((box) => box.checked)");
+    assert_eq!(page.ask(&checked).await, Ok(json!(false)));
+    let text = page
+        .ask("document.getElementById('start-access-entries').textContent")
+        .await
+        .unwrap();
+    let text = text.as_str().unwrap();
+    assert!(
+        text.contains("/brood-none/cache, writable") && text.contains("EDITOR"),
+        "{text}"
+    );
+    // The user checks the path alone: the next refusal names the variable alone.
+    page.run(&format!("{BOXES}[0].click()")).await;
+    page.run("document.getElementById('start-with-access').click()")
+        .await;
+    page.until(&format!("{BOXES}.length === 1 && !{BOXES}[0].checked"))
+        .await;
+}

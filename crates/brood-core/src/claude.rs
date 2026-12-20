@@ -485,6 +485,7 @@ mod tests {
             host_requirements: Default::default(),
             app_ports: Vec::new(),
             brood: Default::default(),
+            host_variables: Vec::new(),
             not_acted_on: Vec::new(),
         }
     }

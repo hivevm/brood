@@ -67,6 +67,14 @@ enum Command {
         /// definition's customizations.brood.hostPorts names; read its definition first.
         #[arg(long)]
         allow_host_ports: bool,
+        /// Let a Git URL's definition mount this path of the host, and none below or above it;
+        /// may be given several times, and holds for this start alone.
+        #[arg(long, value_name = "PATH")]
+        allow_host_path: Vec<std::path::PathBuf>,
+        /// Let a Git URL's definition read this variable of the host; may be given several times,
+        /// and holds for this start alone.
+        #[arg(long, value_name = "NAME")]
+        allow_host_env: Vec<String>,
         /// Show the Workspace's windows on this host's display: its Wayland socket, its X11
         /// display, and its GPU. Any process in the Workspace can then read an X11 screen and
         /// its keys. Linux hosts only; takes effect when the container is created.
@@ -320,6 +328,8 @@ async fn main() -> ExitCode {
             logins,
             share_logins,
             allow_host_ports,
+            allow_host_path,
+            allow_host_env,
             display,
         } => {
             let logins = match logins.map(|text| Logins::parse(&text)).transpose() {
@@ -333,6 +343,10 @@ async fn main() -> ExitCode {
                 allow_host_command,
                 logins,
                 allow_host_ports,
+                allowed: brood_core::host_access::Allowed {
+                    paths: allow_host_path,
+                    env: allow_host_env,
+                },
                 display,
                 ..workspace::Request::default()
             };

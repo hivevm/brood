@@ -301,6 +301,8 @@ function begin({ withRemote = false, ...request }, source) {
     name: null,
     // Whether it was refused for want of the host's logins.
     wantsLogins: false,
+    // The host's paths and variables it was refused for, each with whether the user checked it.
+    access: null,
     // Whether its Workspace opens by itself once it runs, while the user still looks at the start.
     follow: true,
     log: element("ol", { className: "phases" }),
@@ -350,6 +352,7 @@ function begin({ withRemote = false, ...request }, source) {
     } else if (message.error) {
       note(message.error, "error");
       start.wantsLogins = message.error.includes(loginsRefused);
+      start.access = message.hostAccess ? accessAsked(message.hostAccess) : null;
       end("failed");
     }
     if (start === shownStart && atEnd) view.scrollTop = view.scrollHeight;
@@ -383,6 +386,29 @@ function renderStart() {
     || !workspaces.some((w) => startOf(w) === start);
   $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
   $("start-with-logins").hidden = !start.wantsLogins;
+  $("start-access").hidden = !start.access;
+  if (accessShown !== start.access) showAccess(start.access);
+}
+
+let accessShown = null;
+
+// What a refusal names of the host, none of it checked (SEC-host-access-asked-for-urls §6).
+const accessAsked = ({ paths, env }) => [
+  ...paths.map(({ path, writable }) => ({
+    allows: "allowHostPaths", name: path, label: `${path}, ${writable ? "writable" : "read-only"}`, checked: false,
+  })),
+  ...env.map((name) => ({ allows: "allowHostEnv", name, label: `the variable ${name}`, checked: false })),
+];
+
+function showAccess(access) {
+  accessShown = access;
+  $("start-access-entries").replaceChildren(...(access ?? []).map((entry) => {
+    const box = element("input", { type: "checkbox", checked: entry.checked });
+    box.addEventListener("change", () => { entry.checked = box.checked; });
+    const label = element("label", { className: "check" });
+    label.append(box, ` ${entry.label}`);
+    return label;
+  }));
 }
 
 // The Workspace of the start shown opens once the list shows it running.
@@ -416,6 +442,13 @@ $("start-with-logins").addEventListener("click", () => {
     + "lies beside them, such as settings and transcripts. The same holds for the folder the log names. "
     + "Read its devcontainer.json first, and go on only where you trust the repository.")) return;
   begin({ ...request, logins: "host" }, source);
+});
+$("start-with-access").addEventListener("click", () => {
+  const { request, source, access } = shownStart;
+  const checked = (allows) => access.filter((e) => e.checked && e.allows === allows).map((e) => e.name);
+  // The refusal names only what the request did not allow yet.
+  const allowed = (allows) => [...(request[allows] ?? []), ...checked(allows)];
+  begin({ ...request, allowHostPaths: allowed("allowHostPaths"), allowHostEnv: allowed("allowHostEnv") }, source);
 });
 $("start-dismiss").addEventListener("click", () => {
   const workspace = workspaces.find((w) => startOf(w) === shownStart);

@@ -271,16 +271,14 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
   - Every process in a Workspace can read a login the Workspace is given.
   - A web page in the user's browser, or another user of the host, is not trusted with the API of
     `brood serve`.
-  - Known gap: the Definition of a Git URL may still mount a host folder that holds no login, such
-    as `~/.ssh`, and read a variable of the host that is not known to hold one.
 - The system shall never mount the host's container daemon socket into a Workspace (Q-1).
 - The system shall never open a network port for the Brood Server beyond the container's loopback
   ports a client's `Listen` names; it speaks to the host only through the Exec Tunnel (Q-5).
 - The system shall never place a Brood Server binary in a Workspace that does not match the
   version of the client that placed it.
 - The system shall never run a command on the host, open a port of the host, or give the host's
-  display or a login to a Workspace because the `devcontainer.json` of a Git URL asks for it,
-  without the user's instruction.
+  display, a login, a folder of the host, or the value of a variable of the host to a Workspace
+  because the `devcontainer.json` of a Git URL asks for it, without the user's instruction.
 - The system shall never read a file outside the clone of a Git URL because its Definition or a
   symbolic link points there.
 - The system shall never copy, print, log, or send the content of a login's file.

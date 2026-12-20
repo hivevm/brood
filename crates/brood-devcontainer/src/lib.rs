@@ -115,6 +115,10 @@ pub struct Definition {
     /// The CPUs and memory `hostRequirements` asks of the host
     /// (API-host-requirements-checked-not-enforced §1).
     pub host_requirements: HostRequirements,
+    /// The names of the host's variables it reads by `${localEnv:...}`, each once and in order, but
+    /// for one that stands only in the source of a mount of a host path, and one that the host
+    /// command alone reads (SEC-host-access-asked-for-urls §3).
+    pub host_variables: Vec<String>,
     /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14),
     /// then the keys of `hostRequirements` Brood does not check, then the relabel options of its
     /// mounts (SEC-selinux-off-and-no-relabel §10), then each `--security-opt` of `runArgs`
@@ -309,18 +313,45 @@ pub fn resolve_from(
         env,
     };
     let default_folder = format!("/workspaces/{local_basename}");
+    let host_variables = std::cell::RefCell::new(std::collections::BTreeSet::new());
+    let note = |text: &str| {
+        host_variables
+            .borrow_mut()
+            .extend(vars::host_variables(text))
+    };
     let workspace_folder = match string(&object, "workspaceFolder")? {
-        Some(text) => vars.substitute(&text)?,
+        Some(text) => {
+            note(&text);
+            vars.substitute(&text)?
+        }
         None => default_folder.clone(),
     };
     vars.container_folder = Some(&workspace_folder);
-    let sub = |text: &str| vars.substitute(text);
+    let unnoted = |text: &str| vars.substitute(text);
+    let sub = |text: &str| {
+        note(text);
+        unnoted(text)
+    };
+    // The variables of a mount: those of a source that is a host path are seen in it. One whose
+    // value holds a comma may name more than the source.
+    let note_mount = |mount: &Mount, sources: &[&str], rest: &[&str]| {
+        rest.iter().for_each(|text| note(text));
+        for text in sources {
+            let seen = mount.host_path().is_some()
+                && unnoted(text).is_ok_and(|source| !source.contains(','));
+            if !seen {
+                note(text);
+            }
+        }
+    };
 
     // The relabel options of the mounts (SEC-selinux-off-and-no-relabel §10).
     let mut relabels = Vec::new();
     let workspace_mount = match string(&object, "workspaceMount")? {
         Some(text) => {
-            let (mount, relabel) = Mount::parse(&sub(&text)?, "workspaceMount")?;
+            let (mount, relabel) = Mount::parse(&unnoted(&text)?, "workspaceMount")?;
+            let (sources, rest) = Mount::split_source(&text);
+            note_mount(&mount, &sources, &rest);
             relabels.extend(relabel);
             mount
         }
@@ -376,7 +407,10 @@ pub fn resolve_from(
     for (key, value) in object_of(&object, "remoteEnv")? {
         let text = match value {
             Value::Null => None,
-            Value::String(text) => Some(vars.substitute_remote(&text)?),
+            Value::String(text) => {
+                note(&text);
+                Some(vars.substitute_remote(&text)?)
+            }
             _ => {
                 return Err(invalid(
                     "remoteEnv",
@@ -394,11 +428,23 @@ pub fn resolve_from(
         for entry in list {
             mounts.push(match entry {
                 Value::String(text) => {
-                    let (mount, relabel) = Mount::parse(&sub(text)?, "mounts")?;
+                    let (mount, relabel) = Mount::parse(&unnoted(text)?, "mounts")?;
+                    let (sources, rest) = Mount::split_source(text);
+                    note_mount(&mount, &sources, &rest);
                     relabels.extend(relabel);
                     mount
                 }
-                Value::Object(map) => Mount::from_object(map, "mounts", &sub)?,
+                Value::Object(map) => {
+                    let mount = Mount::from_object(map, "mounts", &unnoted)?;
+                    let texts = |source: bool| -> Vec<&str> {
+                        map.iter()
+                            .filter(|(key, _)| (*key == "source") == source)
+                            .filter_map(|(_, value)| value.as_str())
+                            .collect()
+                    };
+                    note_mount(&mount, &texts(true), &texts(false));
+                    mount
+                }
                 _ => {
                     return Err(invalid(
                         "mounts",
@@ -442,7 +488,11 @@ pub fn resolve_from(
     let app_ports = brood::app_ports(object.get("appPort"))?;
     let brood = brood::customizations(&object)?;
     let lifecycle = Lifecycle {
-        initialize: lifecycle::parse("initializeCommand", object.get("initializeCommand"), &sub)?,
+        initialize: lifecycle::parse(
+            "initializeCommand",
+            object.get("initializeCommand"),
+            &unnoted,
+        )?,
         on_create: lifecycle::parse("onCreateCommand", object.get("onCreateCommand"), &sub)?,
         post_create: lifecycle::parse("postCreateCommand", object.get("postCreateCommand"), &sub)?,
         post_start: lifecycle::parse("postStartCommand", object.get("postStartCommand"), &sub)?,
@@ -474,6 +524,7 @@ pub fn resolve_from(
         app_ports,
         brood,
         host_requirements,
+        host_variables: host_variables.take().into_iter().collect(),
         not_acted_on: NOT_ACTED_ON
             .iter()
             .filter(|p| object.contains_key(**p))

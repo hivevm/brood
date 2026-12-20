@@ -94,6 +94,13 @@
         <span id="start-source" class="muted"></span>
       </header>
       <div id="start-log" aria-live="polite"></div>
+      <fieldset id="start-access" hidden>
+        <legend>What the definition reaches of this host</legend>
+        <p class="muted">Read its devcontainer.json first. Nothing is checked, and nothing you check
+          is remembered: it holds for the next start alone.</p>
+        <div id="start-access-entries"></div>
+        <button type="button" id="start-with-access">Start with what is checked</button>
+      </fieldset>
       <div class="start-actions">
         <button type="button" id="start-dismiss">Dismiss</button>
         <button type="button" id="start-again">Start again</button>

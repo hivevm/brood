@@ -1201,7 +1201,11 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
         let error = refused["error"].as_str().unwrap_or_default();
         assert!(error.contains(words), "{refused}");
     }
-    let (phases, done) = start_over(&served, request(true)).await;
+    // With the login, the path takes its own permission.
+    let mut shared = request(true);
+    let (_, refused) = start_over(&served, shared.clone()).await;
+    shared["allowHostPaths"] = serde_json::json!([refused["hostAccess"]["paths"][0]["path"]]);
+    let (phases, done) = start_over(&served, shared).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
@@ -1232,6 +1236,70 @@ async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
     for phase in ["logins-replaced", "logins-withheld"] {
         assert!(phases.iter().any(|p| p == phase), "{phase}: {phases:?}");
     }
+}
+
+/// A clone of `url` in a host folder `case`, made before, with the Definition `text`; the folder to
+/// clone into.
+fn clone_with(case: &str, url: &str, text: &str) -> std::path::PathBuf {
+    let into = scratch().join(case);
+    let name = url.rsplit('/').next().unwrap().trim_end_matches(".git");
+    let clone = into.join(name);
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    let origin = format!("[remote \"origin\"]\n\turl = {url}\n");
+    std::fs::write(clone.join(".git/config"), origin).unwrap();
+    std::fs::write(clone.join(".devcontainer.json"), text).unwrap();
+    into
+}
+
+// Verifies: SEC-host-access-asked-for-urls
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_that_start() {
+    let url = "https://example.com/team/reaches.git";
+    let into = clone_with(
+        "into-reaches",
+        url,
+        r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:EDITOR}" },
+             "mounts": [ "source=/brood-none/cache,target=/c,type=bind,readonly" ] }"#,
+    );
+    let served = Served::start(Fake::default()).await;
+    // A trusted source gives a login, and none of this.
+    let trusted = r#"{ "logins.trusted": { "example.com/team/*": "host" } }"#;
+    let (status, _) = served.send_json("PATCH", "/api/v1/settings", trusted).await;
+    assert_eq!(status, 200);
+    let request = |paths: &[&str], env: &[&str]| {
+        serde_json::json!({
+            "source": url, "into": into.display().to_string(), "claude": false,
+            "allowHostPaths": paths, "allowHostEnv": env,
+        })
+    };
+    let (phases, refused) = start_over(&served, request(&[], &[])).await;
+    assert_eq!(phases, ["cloning"], "{refused}");
+    assert_eq!(
+        refused["hostAccess"],
+        serde_json::json!({
+            "paths": [{ "path": "/brood-none/cache", "writable": false }],
+            "env": ["EDITOR"],
+        })
+    );
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.contains("--allow-host-path /brood-none/cache"),
+        "{error}"
+    );
+    // What is allowed is named no more, and the rest still is.
+    let (_, refused) = start_over(&served, request(&["/brood-none/cache"], &[])).await;
+    assert_eq!(refused["hostAccess"]["paths"], serde_json::json!([]));
+    assert_eq!(refused["hostAccess"]["env"], serde_json::json!(["EDITOR"]));
+    // Both were allowed once, in two starts, and neither start told the other.
+    let (_, refused) = start_over(&served, request(&[], &["EDITOR"])).await;
+    assert_eq!(refused["hostAccess"]["env"], serde_json::json!([]));
+
+    let all = request(&["/brood-none/cache"], &["EDITOR"]);
+    let (_, done) = start_over(&served, all).await;
+    assert_eq!(done["done"]["name"], "reaches", "{done}");
+    // The container that exists keeps its mounts, and asks for nothing.
+    let (_, done) = start_over(&served, request(&[], &[])).await;
+    assert_eq!(done["done"]["name"], "reaches", "{done}");
 }
 
 // Verifies: API-settings-name-trusted-urls G-37

@@ -1,6 +1,6 @@
 # SEC-host-access-asked-for-urls: A Git URL's Definition mounts a host path and reads a host variable only where the user allows each by name
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, every command that creates a Workspace from a Git URL
@@ -34,7 +34,8 @@ by name at that start.
    or into a host folder. A local folder is the user's own.
 2. **Paths.** A path is the source of each mount from the host that the Definition names. Such a
    mount is a bind, or a volume whose source is an absolute path.
-   - The clone's own mount and each mount that Brood adds need no permission.
+   - The clone's own mount and each mount that Brood adds need no permission. Neither does one of
+     what lies in the clone once symbolic links are resolved.
    - A mount that Brood leaves out needs none either, such as one of a login folder or of the
      engine's socket.
 3. **Variables.** A variable is each `${localEnv:<name>}` of the Definition, with or without a

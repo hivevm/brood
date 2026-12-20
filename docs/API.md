@@ -553,7 +553,7 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "logins": null, "display": false }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "logins": null, "display": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
@@ -564,7 +564,10 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host
-([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `logins` is optional:
+([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `allowHostPaths` and
+`allowHostEnv` are optional lists: the paths of the host that a Git URL's Definition may mount, and
+the variables that it may read, for a new container
+([SEC-host-access-asked-for-urls](adr/SEC-host-access-asked-for-urls.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace. With `:claude` or `:gh` behind
 it, as in `host:gh`, only that program gets its login
 ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)). Where it is left out or
@@ -606,6 +609,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"output","detail":"<text>"}` | Output of the build or of the lifecycle command running, as it comes. |
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
+| `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
 runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude

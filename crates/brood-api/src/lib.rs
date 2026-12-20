@@ -1607,6 +1607,12 @@ struct StartRequest {
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
+    /// The host's paths and variables a Git URL's definition may reach, by name
+    /// (SEC-host-access-asked-for-urls §4).
+    #[serde(rename = "allowHostPaths", default)]
+    allow_host_paths: Vec<std::path::PathBuf>,
+    #[serde(rename = "allowHostEnv", default)]
+    allow_host_env: Vec<String>,
     /// The logins a new Workspace gets: `host`, `none`, or a profile's name
     /// (SEC-logins-chosen-per-program §2).
     logins: Option<String>,
@@ -1663,9 +1669,9 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
             Ok(done) => done,
             Err(e) => {
                 if let Some(trace) = &trace {
-                    trace.fail(e.clone());
+                    trace.fail(e.message.clone());
                 }
-                serde_json::json!({ "error": e })
+                e.json()
             }
         };
         let _ = messages.send(last);
@@ -1695,13 +1701,65 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
     Ok(request)
 }
 
+/// Why a start ended: its message, and what a client can allow for another start
+/// (SEC-host-access-asked-for-urls §5).
+struct StartError {
+    message: String,
+    host_access: Option<Box<brood_core::host_access::HostAccess>>,
+}
+
+impl StartError {
+    fn json(&self) -> serde_json::Value {
+        let mut value = serde_json::json!({ "error": self.message });
+        if let Some(access) = &self.host_access {
+            let paths = access.paths.iter();
+            let path = |(path, writable)| serde_json::json!({ "path": path, "writable": writable });
+            value["hostAccess"] = serde_json::json!({
+                "paths": paths.map(path).collect::<Vec<_>>(),
+                "env": access.env,
+            });
+        }
+        value
+    }
+}
+
+impl From<String> for StartError {
+    fn from(message: String) -> Self {
+        let host_access = None;
+        Self {
+            message,
+            host_access,
+        }
+    }
+}
+
+impl From<&str> for StartError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl From<brood_core::CoreError> for StartError {
+    fn from(error: brood_core::CoreError) -> Self {
+        let message = error.to_string();
+        let host_access = match error {
+            brood_core::CoreError::HostAccess(access) => Some(access),
+            _ => None,
+        };
+        Self {
+            message,
+            host_access,
+        }
+    }
+}
+
 /// The steps of a start, each phase sent to `messages` as it begins; the `done` message.
 async fn run_start_steps<B: Backend>(
     shared: &Shared<B>,
     request: StartRequest,
     messages: &tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
     trace: Option<&telemetry::Trace>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, StartError> {
     let phases = messages.clone();
     let progress = move |phase: workspace::Phase| {
         // A phase's detail can carry a command or its output, so the span names its key alone.
@@ -1732,6 +1790,10 @@ async fn run_start_steps<B: Backend>(
             request: workspace::Request {
                 allow_host_command: request.allow_host_command,
                 logins,
+                allowed: brood_core::host_access::Allowed {
+                    paths: request.allow_host_paths,
+                    env: request.allow_host_env,
+                },
                 display: request.display,
                 ..workspace::Request::default()
             },
@@ -1749,8 +1811,7 @@ async fn run_start_steps<B: Backend>(
         start.request,
         &progress,
     )
-    .await
-    .map_err(|e| e.to_string())?;
+    .await?;
     let notices = messages.clone();
     let notice = move |key: &'static str, detail: Option<&str>| {
         if let Some(trace) = trace {

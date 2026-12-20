@@ -11,6 +11,7 @@ use crate::claude::{self, Login, Shared};
 use crate::clones::{self, Provenance};
 use crate::display::DISPLAY_LABEL;
 use crate::git::{self, Target};
+use crate::host_access::{self, Allowed, HostAccess};
 use crate::host_copy::{Copies, Program};
 use crate::ids::HostIds;
 use crate::profiles::{LOGINS_LABEL, Logins, Source};
@@ -129,6 +130,9 @@ pub struct Plan {
     /// Why no new container is made of it: a mount that reaches the clones of other repositories
     /// (SEC-logins-given-by-trusted-sources §5). One made before keeps its mounts.
     pub reaches_clones: Option<String>,
+    /// What its Definition, of a Git URL, reaches of the host beyond what the request allows: no new
+    /// container is made of it then (SEC-host-access-asked-for-urls §5).
+    pub host_access: Option<HostAccess>,
     /// The source is a clone in the volume, which `up` gives to the remote user of each new
     /// container (ARC-git-urls-cloned-by-helper §7).
     pub volume_clone: bool,
@@ -388,6 +392,9 @@ fn plan_folder(
     guard.refuse(&definition).map_err(|e| trust.explain(e))?;
     crate::socket::leave_out_engine_socket(&mut definition, env)?;
     let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
+    let host_access = from_url
+        .then(|| host_access::beyond(&mut definition, Some(&source), &request.allowed))
+        .flatten();
     Ok(Plan {
         name,
         source: source.display().to_string(),
@@ -397,6 +404,7 @@ fn plan_folder(
         trust,
         programs: Programs::default(),
         reaches_clones: None,
+        host_access,
         volume_clone: false,
         from_url,
         request,
@@ -661,6 +669,9 @@ pub struct Request {
     /// Let a Git URL's Definition reach the host's ports it names
     /// (SEC-host-ports-refuse-the-engine §4).
     pub allow_host_ports: bool,
+    /// The host's paths and variables a Git URL's Definition may reach
+    /// (SEC-host-access-asked-for-urls §4).
+    pub allowed: Allowed,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
     /// Install Claude Code where the Workspace lacks it (OPS-claude-kept-on-host §1).
@@ -859,6 +870,7 @@ pub async fn plan_url_with<B: Backend>(
     check_env_names(&definition)?;
     crate::socket::leave_out_engine_socket(&mut definition, env)?;
     let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
+    let host_access = host_access::beyond(&mut definition, None, &request.allowed);
     let own = Own::Volume(&name);
     let reaches_clones = reaches_clones(backend, &definition, own, &choice, &request, env).await?;
     Ok(Plan {
@@ -870,6 +882,7 @@ pub async fn plan_url_with<B: Backend>(
         trust,
         programs: Programs::default(),
         reaches_clones,
+        host_access,
         volume_clone: true,
         from_url: true,
         request,
@@ -1333,6 +1346,9 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
     };
     if let (Step::Create, Some(why)) = (&step, &plan.reaches_clones) {
         return Err(refuse(why.clone()));
+    }
+    if let (Step::Create, Some(access)) = (&step, &plan.host_access) {
+        return Err(CoreError::HostAccess(Box::new(access.clone())));
     }
     let host_command = match step {
         Step::Running(_) => None,
@@ -3520,11 +3536,12 @@ mod tests {
         let command = r#"{ "image": "debian", "initializeCommand": "true" }"#;
         let error = fails(command, None).await.unwrap();
         assert!(error.contains("--allow-host-command"), "{error}");
-        // A Definition that mounts the login itself starts from a recorded clone, and the refusal
-        // of another one says why the entry gave nothing.
+        // With the login, what else a Definition reaches still takes its permission, and the
+        // refusal of another clone says why the entry gave nothing.
         let mounts = r#"{ "image": "debian", "mounts": [
             "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
-        assert_eq!(fails(mounts, None).await, None);
+        let error = fails(mounts, None).await.unwrap();
+        assert!(error.contains("--allow-host-path"), "{error}");
         let error = fails(mounts, Some("ffffffffffffffffffffffffffffffff"))
             .await
             .unwrap();
@@ -3642,8 +3659,7 @@ mod tests {
                 clones_in: Some(home.join("later")),
                 ..Request::default()
             };
-            let started = start(|| Ok(&backend), URL, None, "1:1", &env, request, &|_| {});
-            started.await.err().map(|e| e.to_string())
+            refused_with_all_allowed(&backend, None, &env, request).await
         };
         let volume = "source=dc-projects,target=/all,type=volume";
         for logins in [None, Some(Logins::HOST)] {
@@ -3686,8 +3702,8 @@ mod tests {
             let backend = FakeBackend::default();
             let request = Request::default();
             let into = Some(root.as_path());
-            let started = start(|| Ok(&backend), URL, into, "1:1", &env, request, &|_| {});
-            assert_eq!(started.await.is_ok(), passes, "{source}");
+            let refused = refused_with_all_allowed(&backend, into, &env, request).await;
+            assert_eq!(refused.is_none(), passes, "{source}: {refused:?}");
         }
         // A container made before keeps its mounts and starts.
         let mut plan = plan(&folder("made-before", "alpha", IMAGE), &env).unwrap();
@@ -3748,39 +3764,47 @@ mod tests {
                 ..Request::default()
             };
             let backend = volume_with(&definition);
-            start(
-                || Ok(&backend),
-                URL,
-                None,
-                "1000:1000",
-                &no_env,
-                shared,
-                &|_| {},
-            )
-            .await
-            .unwrap_or_else(|e| panic!("{source} with the host's logins: {e}"));
+            let refused = refused_with_all_allowed(&backend, None, &no_env, shared).await;
+            assert_eq!(refused, None, "{source} with the host's logins");
         }
-        // A bind elsewhere on the host passes without the request.
+        // A bind elsewhere on the host asks for no login.
         let other = format!(
             r#"{{ "image": "debian", "mounts": [ "source={}/elsewhere,target=/h,type=bind" ] }}"#,
             std::path::Path::new(&home).parent().unwrap().display()
         );
         let backend = volume_with(&other);
-        start(
-            || Ok(&backend),
-            URL,
-            None,
-            "1000:1000",
-            &no_env,
-            Request::default(),
-            &|_| {},
-        )
-        .await
-        .unwrap();
+        let request = Request::default();
+        let refused = refused_with_all_allowed(&backend, None, &no_env, request).await;
+        assert_eq!(refused, None);
+    }
+
+    /// Starts `URL` as `request` asks, and once more with every path and variable of the host
+    /// allowed that the first start names; the refusal left, where there is one.
+    async fn refused_with_all_allowed(
+        backend: &FakeBackend,
+        into: Option<&Path>,
+        env: &(dyn Fn(&str) -> Option<String> + Sync),
+        mut request: Request,
+    ) -> Option<String> {
+        for _ in 0..2 {
+            let asked = request.clone();
+            let started = start(|| Ok(backend), URL, into, "1:1", env, asked, &|_| {});
+            match started.await {
+                Ok(_) => return None,
+                Err(CoreError::HostAccess(access)) => {
+                    request.allowed = Allowed {
+                        paths: access.paths.into_keys().collect(),
+                        env: access.env,
+                    };
+                }
+                Err(other) => return Some(other.to_string()),
+            }
+        }
+        panic!("the start names more once it allows what it named");
     }
 
     /// Starts the clone of `definition` in the volume, with `env`, sharing the logins where
-    /// `share` asks for it; the refusal where there is one.
+    /// `share` asks for it, and all else it reaches allowed; the refusal where there is one.
     async fn start_url(
         definition: &str,
         env: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -3791,18 +3815,7 @@ mod tests {
             logins: share.then_some(Logins::HOST),
             ..Request::default()
         };
-        start(
-            || Ok(&backend),
-            URL,
-            None,
-            "1000:1000",
-            env,
-            request,
-            &|_| {},
-        )
-        .await
-        .err()
-        .map(|e| e.to_string())
+        refused_with_all_allowed(&backend, None, env, request).await
     }
 
     // Verifies: SEC-logins-chosen-per-program G-34
@@ -3914,7 +3927,7 @@ mod tests {
             );
             assert!(start_url(&definition, &env, true).await.is_none());
         }
-        // Another variable of the host stays readable.
+        // Another variable of the host asks for no login.
         let other = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:LANG}" } }"#;
         assert!(start_url(other, &env, false).await.is_none());
         // A local folder reads them as before.
@@ -4557,6 +4570,7 @@ mod tests {
             trusted: Vec::new(),
             clones_in: None,
             allow_host_ports: true,
+            allowed: Allowed::default(),
             display: true,
             with_claude: true,
             into_is_default: true,

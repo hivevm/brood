@@ -396,8 +396,10 @@ the host's access from it unless you ask
 | A mount of the login folder of Claude Code or `gh` itself | left out, and named; the login you chose lies in its place | left out, and named |
 | Another mount that reaches a login, such as `source=${localEnv:HOME}` | allowed with the host's logins | refused without `--logins host` |
 | `${localEnv:GH_TOKEN}` and other login variables | read with the host's logins | refused without `--logins host` |
+| Any other mount of a host path outside the clone, such as `source=${localEnv:HOME}/.ssh` | allowed | only with `--allow-host-path`, see [below](#paths-and-variables-of-the-host) |
+| `${localEnv:...}` of any other variable | read | only with `--allow-host-env`, see [below](#paths-and-variables-of-the-host) |
 | A mount of Brood's settings and login profiles | allowed with the host's logins | refused without `--logins host` |
-| A mount of Brood's copy of Claude Code, such as `source=${localEnv:HOME}/.cache` | refused, unless it is the whole home with the host's logins | refused, with the same exception |
+| A mount of Brood's copies of Claude Code and `gh`, such as `source=${localEnv:HOME}/.cache` | refused, unless it is the whole home with the host's logins | refused, with the same exception |
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
@@ -430,6 +432,27 @@ the host's access from it unless you ask
 - A Workspace keeps the mounts it was created with. To change them, `brood rm` it and `brood up`
   it again.
 - A clone made by `--into` and started again by `brood up <folder>` counts as a local folder.
+
+### Paths and variables of the host
+
+The definition of a Git URL may ask for a folder of your host, such as a package cache or `~/.ssh`,
+or for the value of a variable. Brood refuses to start it and names all it asks for, with the
+options that allow each
+([SEC-host-access-asked-for-urls](adr/SEC-host-access-asked-for-urls.md)):
+
+```console
+$ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --allow-host-env EDITOR
+```
+
+- An option allows one path, and none below or above it, or one variable by its name. Each may be
+  given several times. The path that counts is the one a symbolic link leads to.
+- Nothing is remembered, also not for a [trusted source](#trusted-sources): the definition of a
+  clone can change until the next new container. A container that exists starts without the options.
+- A path allows no login, no engine's socket, and no other clone, which have rules of their own.
+- In the web UI, the refused start lists each path and variable with a checkbox, none of them
+  checked. *Start with what is checked* tries again with those.
+- A variable that stands only in the source of a mount needs no option of its own, since the path
+  shows its value. A mount of what lies in the clone needs none either.
 
 ### Login profiles
 
@@ -981,6 +1004,7 @@ a refusal or a failure.
 | `a Workspace named '<name>' already exists` | another source has that name | rename the folder, or `brood rm` the other |
 | `is no Workspace name` | the folder's or repository's name breaks the rule of chapter 3 | rename the folder |
 | `--logins host` | a definition reaches a login its Workspace does not get | read the definition, then add the option, or change the definition |
+| `which a start allows only by name` | a Git URL's definition mounts a path of the host or reads a variable | read the definition, then add the options the message names |
 | `--allow-host-command` | a Git URL's `initializeCommand` | read it, then add the option |
 | `container engine's socket` | a mount of a folder that holds the socket, or a `workspaceMount` that reaches it | mount a folder without the socket; no Workspace may reach the engine |
 | `the container engine failed` | the engine is not reached, or refused a call | check `DOCKER_HOST`, see [chapter 2](#ready-the-engine) |
@@ -1044,7 +1068,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 
 | Command | What it does |
 |---|---|
-| `brood up <folder or url>` | start a Workspace; `--into`, `--claude`, `--no-claude`, `--allow-host-command`, `--logins`, `--share-logins`, `--allow-host-ports`, `--display` |
+| `brood up <folder or url>` | start a Workspace; `--into`, `--claude`, `--no-claude`, `--allow-host-command`, `--allow-host-path`, `--allow-host-env`, `--logins`, `--share-logins`, `--allow-host-ports`, `--display` |
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
 | `brood stop <name>` | stop a Workspace and keep its container; `--force` |

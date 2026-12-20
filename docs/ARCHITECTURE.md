@@ -355,7 +355,10 @@ The files and processes services ride the same tunnel (G-7):
    each source, the module `socket` takes a mount of the engine's socket out of the Definition, and
    a mount of a folder that holds the socket ends it
    ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md),
-   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). The ports of
+   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). For a new container of a Git
+   URL, the module `host_access` then names each path of the host left in its mounts, and each
+   variable of the host it reads, that the start does not allow by name. One such ends it
+   ([SEC-host-access-asked-for-urls](adr/SEC-host-access-asked-for-urls.md)). The ports of
    `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only with
    `--allow-host-ports`
    ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). The host's display

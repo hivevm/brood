@@ -417,6 +417,9 @@ main {
 .phases .warning::marker { content: "⚠ "; }
 .phases .error { color: var(--danger); list-style: none; margin-left: -1.8rem; }
 
+#start-access { margin: 0 1rem 0.75rem; border: 1px solid var(--line); border-radius: 6px; }
+#start-access .check { display: block; overflow-wrap: anywhere; }
+
 #workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #workspace[hidden] { display: none; }
 

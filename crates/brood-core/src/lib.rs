@@ -11,6 +11,7 @@ mod fake;
 pub mod features;
 pub mod gh;
 pub mod git;
+pub mod host_access;
 pub mod host_copy;
 pub mod ids;
 pub mod opener;
@@ -461,13 +462,7 @@ pub struct ContainerSpec {
 /// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the logins
 /// (SEC-logins-chosen-per-program §4), and the engine's socket (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
-    let source = std::path::Path::new(mount.source.as_deref()?);
-    match mount.kind {
-        MountKind::Bind => Some(source),
-        // A volume's name holds no `/`; an absolute source names a host path.
-        MountKind::Volume if source.is_absolute() => Some(source),
-        MountKind::Volume | MountKind::Tmpfs => None,
-    }
+    mount.host_path()
 }
 
 /// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
@@ -527,6 +522,9 @@ pub enum CoreError {
     UnknownArchitecture(String),
     /// Reading a local file failed.
     Io(std::io::Error),
+    /// A Git URL's Definition reaches what its start does not allow of the host
+    /// (SEC-host-access-asked-for-urls §5).
+    HostAccess(Box<host_access::HostAccess>),
     /// A Workspace could not be named, started, or found; the text says why and what to do.
     Workspace(String),
 }
@@ -548,6 +546,7 @@ impl fmt::Display for CoreError {
                 )
             }
             Self::Io(e) => write!(f, "{e}"),
+            Self::HostAccess(access) => write!(f, "{access}"),
             Self::Workspace(message) => write!(f, "{message}"),
         }
     }
