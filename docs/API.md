@@ -209,8 +209,9 @@ the permission bits, `modified` the seconds since the Unix epoch.
 The content of a file, as `application/octet-stream`, up to 20 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
 writes no file but an upload. A file that holds a login gets `403`, whatever link or path leads to
-it ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)). So does each file
-of a Workspace with a login whose Brood Server is too old to tell; start the Workspace again.
+it ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)). A Brood Server older
+than 0.7.0 cannot tell such a file, so each file of its Workspace gets `502` until
+`brood restart-server`.
 
 | Status | Why |
 |--------|-----|

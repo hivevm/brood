@@ -1136,6 +1136,8 @@ Other troubles:
    of 0.2.0 lacks the calls by which a Workspace reaches the
    [ports of the host](#ports-of-the-host). Its Workspace reaches none of them until
    `brood restart-server`, and each shows the error that the server predates the call `Listen`.
+   The web UI opens no file of a Workspace whose server is older than 0.7.0, also until `brood
+   restart-server`.
 
 4. A Workspace keeps the container it was created with. To take up what a new version changes in
    a container, such as its mounts or the logins of
