@@ -17,6 +17,11 @@ pub const XAUTHORITY_TARGET: &str = "/tmp/brood-xauthority";
 /// The label of a container given the host's display (§5).
 pub const DISPLAY_LABEL: &str = "brood.display";
 
+/// Whether `labels`, of a container, say that it was given the display.
+pub(crate) fn has_display(labels: &std::collections::HashMap<String, String>) -> bool {
+    labels.get(DISPLAY_LABEL).is_some_and(|value| value == "1")
+}
+
 /// What a container needs to show its windows on the host.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Display {
@@ -241,11 +246,7 @@ pub async fn start<B: Backend>(
     }
     if let Step::Start(container) | Step::Running(container) = step
         && wanted
-        && !backend
-            .inspect(container)
-            .await?
-            .labels
-            .contains_key(DISPLAY_LABEL)
+        && !has_display(&backend.inspect(container).await?.labels)
     {
         progress(Phase::NotApplied(format!(
             "the display, which a container gets only when it is created; `brood rm {}` and \

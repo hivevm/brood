@@ -192,7 +192,7 @@ beside the Workspace's name asks in each of these cases.
 *Start* there brings a stopped one back. It gives no permission: where a Git URL's definition has an
 `initializeCommand`, the Workspace reaches ports of the host, or its start command reads a variable
 of the host, use `brood up` with `--allow-host-command`, `--allow-host-ports`, or
-`--allow-host-env`. The container stays until then.
+`--allow-host-env`. The web UI offers the variables with a checkbox. The container stays until then.
 
 ### Rebuild a Workspace
 
@@ -203,9 +203,9 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
 `brood stop` does; `--force` rebuilds it all the same.
 
 - **A mistake costs no container.** Brood reads the definition, builds the image, and lets the
-  engine create the new container first. Where one of these fails, such as at a mount of a host
-  folder that is missing, the old container runs on as it was. Only the start of the new one can
-  fail after that. Then put it right and run `brood up`, or *Start again* in the web UI.
+  engine create a container like the new one on trial. Where one of these fails, such as at a mount
+  of a host folder that is missing, the old container runs on as it was. Only the start of the new
+  one can fail after that. Then put it right and run `brood up`, or *Start again* in the web UI.
 - **Conversations.** Without a login of Claude Code from outside, they lie in the container, and go
   with it.
 - **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
@@ -214,7 +214,8 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
   variables; a repository with an `initializeCommand` is rebuilt on the command line.
 - **A container of an older Brood** does not say whether its folder came from a Git URL. Its first
   rebuild treats a folder with a git remote as if it did, and asks for what it reaches of the host.
-  `brood rm` and `brood up <folder>` make it a local folder's again.
+  It carries over no display of a Git URL either, so name `--display` again. `brood rm` and `brood
+  up <folder>` make it a local folder's again.
 - **Newer packages.** An image is used again while its Dockerfile and its files stay the same.
   `--no-cache`, or the checkbox in the web UI, pulls the base image again, and builds and installs
   everything anew. This needs the disk space of both images.

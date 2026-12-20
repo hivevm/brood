@@ -449,7 +449,7 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         .await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
-    assert_eq!(held(), "new1");
+    assert_eq!(held(), "new0");
 
     // Where a rebuild before lost the container, the same button starts the Workspace.
     page.run("document.getElementById('rebuild-workspace').click()")

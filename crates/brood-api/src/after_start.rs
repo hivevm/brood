@@ -105,8 +105,9 @@ fn not_checked(version: &str, why: &str) -> String {
 /// the Workspace has its login, and Claude Code where `with_claude` asks for it. Then it runs the
 /// create commands, marks them done, and runs the start commands
 /// (SEC-lifecycle-and-host-commands §6). `env` names the host's folder of the copies. `notice` gets
-/// the keys `placing`, `loading-claude`, and `installing-claude` with a detail as each begins, `progress` the phases of the lifecycle
-/// commands and of `gh`. Neither program ends it: the Workspace runs either way
+/// the keys `placing`, `loading-claude`, and `installing-claude` with a detail as each begins,
+/// `progress` the phases of the lifecycle commands and of `gh`. Neither program ends it: the
+/// Workspace runs either way
 /// (OPS-claude-kept-on-host §9, OPS-gh-kept-on-host §5).
 pub async fn run<B: Backend>(
     backend: &B,

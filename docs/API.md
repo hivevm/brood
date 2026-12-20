@@ -569,7 +569,7 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `allowHostPaths` and
 `allowHostEnv` are optional lists: the paths of the host that a Git URL's Definition may mount, and
-the variables that it may read, for a new container
+the variables that it may read, for a new container or in the commands of one that exists
 ([SEC-host-access-asked-for-urls](adr/SEC-host-access-asked-for-urls.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace. With `:claude` or `:gh` behind
 it, as in `host:gh`, only that program gets its login

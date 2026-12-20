@@ -453,6 +453,18 @@ fn a_rebuild_replaces_the_container_with_the_cache_and_without() {
         assert!(!ok);
         assert_eq!(built(), anew);
     }
+    // So does a mount that only the engine refuses.
+    std::fs::write(&file, dockerfile).unwrap();
+    let missing = folder.join("missing");
+    let missing = missing.display();
+    let mounts = format!(
+        r#"{{ "build": {{ "dockerfile": "Dockerfile" }},
+              "mounts": ["type=bind,source={missing},target=/missing"] }}"#
+    );
+    std::fs::write(folder.join(".devcontainer/devcontainer.json"), mounts).unwrap();
+    let (ok, _, stderr) = rebuild(&[]);
+    assert!(!ok, "{stderr}");
+    assert_eq!(built(), anew);
     assert_eq!(
         std::fs::read_to_string(folder.join("work")).unwrap(),
         "mine"

@@ -339,7 +339,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       if (rebuild) {
         forgetRuns(start.name);
         // Without a login of Claude Code from outside, its conversations lay in the container.
-        if (!hasClaude((request.logins ?? had?.logins) || "none")) forgetChat(start.name);
+        if (!hasClaude(had?.logins || "none")) forgetChat(start.name);
       }
       // Its container stood still before this start, so that a terminal from then is gone. One
       // opened while the start went on runs, and stays.
@@ -382,7 +382,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       if (shownStart === start && workspace) select(workspace);
       else render();
     } else if (went === "gone") {
-      // A rebuild before removed the container and could not create the new one, so a start does.
+      // The container went meanwhile, or a rebuild before lost it, so a start makes the new one.
       const { noCache, ...rest } = request;
       startOver({ ...rest, source, into: "", logins: request.logins ?? had?.logins, display: request.display || had?.display || false });
     } else closed();

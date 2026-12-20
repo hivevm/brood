@@ -10,7 +10,7 @@ use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 use crate::aside::Aside;
 use crate::claude::{self, Login, Shared};
 use crate::clones::{self, Provenance};
-use crate::display::DISPLAY_LABEL;
+use crate::display::has_display;
 use crate::git::{self, Target};
 use crate::host_access::{self, Allowed, HostAccess};
 use crate::host_copy::{Copies, Program};
@@ -393,7 +393,7 @@ fn plan_folder(
     guard.refuse(&definition).map_err(|e| trust.explain(e))?;
     crate::socket::leave_out_engine_socket(&mut definition, env)?;
     let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
-    if from_url || choice != Logins::HOST {
+    if from_url {
         host_access::refuse_unfollowed(&definition)?;
     }
     let host_access = from_url
@@ -1294,7 +1294,7 @@ pub async fn up_with<B: Backend>(
 }
 
 /// Creates and starts the container of `plan`, its image pulled or built first, and returns its id.
-/// The container `replaced` goes once the engine took the new one. `aside` holds the
+/// The container `replaced` goes once the engine took one like the new one. `aside` holds the
 /// images of a rebuild without the cache.
 async fn create<B: Backend>(
     backend: &B,
@@ -1359,17 +1359,25 @@ async fn create<B: Backend>(
     // The image holds what its Dockerfile and its Features set, which are of the Definition too
     // (OPS-telemetry-of-serve-and-workspaces §7).
     let held = backend.image(&container_spec.image).await?;
-    let held = held.map(|image| image.env).unwrap_or_default();
+    let held = held.unwrap_or_default();
     container_spec.env.retain(|pair| {
         let name = pair.split('=').next().unwrap_or_default();
         let of_brood = plan.request.telemetry.iter().any(|(n, _)| n == name)
             && !definition.container_env.contains_key(name);
-        !of_brood || !held.iter().any(|h| h.split('=').next() == Some(name))
+        !of_brood || !held.env.iter().any(|h| h.split('=').next() == Some(name))
     });
     // The host user is the remote user's UID in the container, where it took the IDs
     // (ARC-host-ids-gated-per-engine §2).
     if keep_id && derived.ids.is_some() {
         container_spec.userns = Some("keep-id".into());
+    }
+    // A container has its image's labels too, and a repository writes its Dockerfile. So each of
+    // Brood's that this container was not given is emptied, and none speaks for Brood.
+    let foreign = held.labels.into_keys().filter(|l| l.starts_with("brood."));
+    let foreign: HashMap<String, String> = foreign.map(|l| (l, String::new())).collect();
+    for (label, empty) in &foreign {
+        let own = &mut container_spec.labels;
+        own.entry(label.clone()).or_insert_with(|| empty.clone());
     }
     display.give(backend, &mut container_spec, progress).await?;
     for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
@@ -1383,25 +1391,27 @@ async fn create<B: Backend>(
     if plan.from_url {
         host_access::refuse_moved(&plan.definition)?;
     }
-    let container = backend.create(container_spec).await?;
-    // The engine took the new container, so nothing of the Definition can fail any more, and the
-    // old one goes only now (API-workspace-rebuilt-from-its-definition §4).
+    // What only the engine's create refuses, such as a mount of a missing folder, shows on a
+    // container that is no Workspace's and never starts. So the old one goes only once nothing of
+    // the Definition can fail, and no two carry one Workspace's labels
+    // (API-workspace-rebuilt-from-its-definition §4).
     if let Some(old) = replaced {
-        if let Err(e) = backend.remove(old).await {
-            let _ = backend.remove(&container).await;
-            return Err(e);
-        }
+        let mut trial = container_spec.clone();
+        trial.labels = foreign;
+        let helper = (git::HELPER_LABEL.to_string(), "rebuild".to_string());
+        trial.labels.extend([helper]);
+        let trial = backend.create(trial).await?;
+        backend.remove(&trial).await?;
+        backend.remove(old).await?;
         if !display.is_given() {
             crate::display::forget(&plan.name);
         }
     }
-    // The engine follows a link when it starts the container. The old one changes none any more.
-    if plan.from_url
-        && let Err(e) = host_access::refuse_moved(&plan.definition)
-    {
-        let _ = backend.remove(&container).await;
-        return Err(e);
+    // The old container ran until now, and changes no link any more.
+    if plan.from_url {
+        host_access::refuse_moved(&plan.definition)?;
     }
+    let container = backend.create(container_spec).await?;
     progress(Phase::Starting);
     backend.start(&container).await?;
     if plan.volume_clone {
@@ -1725,11 +1735,11 @@ pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> 
         .into_iter()
         .filter_map(|c| {
             Some(Workspace {
-                name: c.labels.get(NAME_LABEL)?.clone(),
+                name: c.labels.get(NAME_LABEL).filter(|n| !n.is_empty())?.clone(),
                 source: c.labels.get(SOURCE_LABEL).cloned().unwrap_or_default(),
                 state: c.state,
                 container: c.id,
-                display: c.labels.contains_key(DISPLAY_LABEL),
+                display: has_display(&c.labels),
                 logins: c.labels.get(LOGINS_LABEL).cloned(),
             })
         })
@@ -2658,6 +2668,36 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("neither"), "{error}");
+    }
+
+    // Verifies: SEC-host-ports-refuse-the-engine SEC-host-display-for-workspace
+    #[tokio::test]
+    async fn a_label_of_the_image_speaks_for_no_choice_of_the_user() {
+        let source = folder("labels-of-image", "alpha", IMAGE);
+        let backend = FakeBackend::default();
+        let labels = [
+            (NAME_LABEL, "other"),
+            (HOST_PORTS_LABEL, "5432"),
+            (crate::display::DISPLAY_LABEL, "1"),
+            ("maintainer", "me"),
+        ];
+        let image = crate::ImageInfo {
+            labels: labels.map(|(k, v)| (k.into(), v.into())).into(),
+            ..Default::default()
+        };
+        let images = &backend.images;
+        images
+            .lock()
+            .unwrap()
+            .insert("debian:bookworm-slim".into(), image);
+        up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
+        // The container of the Workspace comes after the one its image is made in.
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(created.labels[NAME_LABEL], "alpha");
+        assert_eq!(created.labels[HOST_PORTS_LABEL], "");
+        assert!(host_ports_of(&created.labels).is_empty());
+        assert!(!has_display(&created.labels));
+        assert!(!created.labels.contains_key("maintainer"));
     }
 
     // Verifies: OPS-telemetry-of-serve-and-workspaces
@@ -3890,7 +3930,7 @@ mod tests {
         assert_eq!(created.labels[LOGINS_LABEL], "host");
         assert!(!created.labels.contains_key(HOST_PORTS_LABEL));
         assert!(
-            !created.labels.contains_key(DISPLAY_LABEL),
+            !created.labels.contains_key(crate::display::DISPLAY_LABEL),
             "{:?}",
             created.labels
         );

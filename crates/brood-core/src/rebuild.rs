@@ -1,7 +1,7 @@
 //! Replacing a Workspace's container with a new one of its source and its Definition as they are now
 //! (API-workspace-rebuilt-from-its-definition).
 
-use crate::display::DISPLAY_LABEL;
+use crate::display::has_display;
 use crate::profiles::{LOGINS_LABEL, Logins};
 use crate::workspace::{FROM_URL_LABEL, Progress, Rebuild, Request, Up, find, start};
 use crate::{Backend, CoreError, clones, git};
@@ -38,7 +38,8 @@ pub async fn rebuild<B: Backend>(
     request.rebuild = Some(Rebuild {
         no_cache,
         from_url,
-        had_display: labels.contains_key(DISPLAY_LABEL),
+        // Before the label of the source, an image could name the display in Brood's place.
+        had_display: has_display(&labels) && (!from_url || labels.contains_key(FROM_URL_LABEL)),
     });
     let connect = || Ok(backend);
     start(
@@ -59,6 +60,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
+    use crate::display::DISPLAY_LABEL;
     use crate::fake::FakeBackend;
     use crate::workspace::Outcome;
 
@@ -139,12 +141,22 @@ mod tests {
         assert_eq!(up.outcome, Outcome::Created);
         assert_eq!(
             calls(&backend),
-            ["pull fedora", "create", "remove new0", "start new1"]
+            [
+                "pull fedora",
+                "create",
+                "remove new1",
+                "remove new0",
+                "create",
+                "start new2"
+            ]
         );
         assert_eq!(std::fs::read_to_string(alpha.join("work")).unwrap(), "mine");
         let held = backend.containers.lock().unwrap();
         assert_eq!(held.len(), 1);
-        assert_eq!(held[0].id, "new1");
+        assert_eq!(held[0].id, "new2");
+        // The trial is no Workspace at any time.
+        let created = backend.created.lock().unwrap();
+        assert!(!created[1].labels.contains_key(crate::workspace::NAME_LABEL));
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition G-38
@@ -256,7 +268,7 @@ mod tests {
     // Verifies: SEC-host-access-asked-for-urls API-workspace-rebuilt-from-its-definition
     #[tokio::test]
     async fn a_link_the_old_container_changes_during_the_rebuild_reaches_nothing() {
-        // While the image is there but nothing is made yet, and once the new container is.
+        // While the image is there but nothing is made yet, and once the trial of the new container is.
         for late in [false, true] {
             let (alpha, env) = source(&format!("swapped-{late}"), IMAGE);
             with_origin(&alpha);
@@ -293,7 +305,7 @@ mod tests {
             assert!(error.contains("since brood checked it"), "{error}");
             let expected: &[&str] = match late {
                 false => &["pull debian"],
-                true => &["pull debian", "create", "remove new0", "remove new1"],
+                true => &["pull debian", "create", "remove new1", "remove new0"],
             };
             assert_eq!(calls(&backend), expected);
         }
@@ -348,6 +360,35 @@ mod tests {
         assert!(notes.iter().any(|n| n.contains("cannot give")), "{notes:?}");
     }
 
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace
+    #[tokio::test]
+    async fn the_display_an_image_names_is_no_display_of_the_old_container() {
+        let (alpha, env) = source("display-of-image", IMAGE);
+        with_origin(&alpha);
+        for (label, from_url, has) in [
+            ("1", Some("true"), true),
+            ("", Some("true"), false),
+            ("1", None, false),
+        ] {
+            let mut backend = started(&alpha, &env).await;
+            let labels = &mut backend.info.labels;
+            labels.insert(DISPLAY_LABEL.into(), label.into());
+            if let Some(from_url) = from_url {
+                labels.insert(FROM_URL_LABEL.into(), from_url.into());
+            }
+            let notes = Mutex::new(Vec::new());
+            let progress = |p| notes.lock().unwrap().push(format!("{p:?}"));
+            let request = Request::default();
+            rebuild(&backend, "alpha", "1:1", &env, request, false, &progress)
+                .await
+                .unwrap();
+            // No display can be given here, so the rebuild names it where it was asked for.
+            let notes = notes.lock().unwrap();
+            let asked = notes.iter().any(|n| n.contains("cannot give"));
+            assert_eq!(asked, has, "{label:?} {from_url:?}: {notes:?}");
+        }
+    }
+
     // Verifies: API-workspace-rebuilt-from-its-definition ARC-images-built-from-dockerfile
     #[tokio::test]
     async fn a_build_without_the_cache_moves_the_tag_and_a_failed_one_moves_it_back() {
@@ -371,8 +412,10 @@ mod tests {
             format!("untag {tag}"),
             format!("build {tag}"),
             "create".into(),
-            "remove new1".into(),
-            "start new2".into(),
+            "remove new3".into(),
+            "remove new2".into(),
+            "create".into(),
+            "start new4".into(),
             format!("tag {tag} {aside}"),
             format!("untag {aside}"),
         ];
