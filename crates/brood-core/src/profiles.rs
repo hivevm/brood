@@ -1,5 +1,5 @@
 //! The choice of a Workspace's logins, and the profiles Brood keeps for it: folders of the host,
-//! each with a login of Claude Code and of `gh` (SEC-logins-chosen-per-workspace). No function here
+//! each with a login of Claude Code and of `gh` (SEC-logins-chosen-per-program). No function here
 //! reads a login; it looks for its file alone (§10).
 
 use std::fmt;
@@ -12,9 +12,9 @@ use crate::{Backend, CoreError};
 /// The label with the choice a container was created with (§5).
 pub const LOGINS_LABEL: &str = "brood.logins";
 
-/// Which logins a new Workspace gets (§2).
+/// Where the logins of a new Workspace come from (§2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Logins {
+pub enum Source {
     /// The host's own.
     #[default]
     Host,
@@ -23,24 +23,75 @@ pub enum Logins {
     Profile(String),
 }
 
+/// Which logins a new Workspace gets: those of both programs from `source`, or that of `only` one
+/// (§2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Logins {
+    pub source: Source,
+    /// Never set where the source is `None`.
+    pub only: Option<Login>,
+}
+
 impl Logins {
-    /// The choice `text` names: `host`, `none`, or a profile's name, which need not exist yet.
+    pub const HOST: Self = Self {
+        source: Source::Host,
+        only: None,
+    };
+    pub const NONE: Self = Self {
+        source: Source::None,
+        only: None,
+    };
+
+    /// The choice `text` names: `host`, `none`, or a profile's name, which need not exist yet. The
+    /// host and a profile may be followed by `:claude` or `:gh`.
     pub fn parse(text: &str) -> Result<Self, CoreError> {
-        match text {
-            "host" => Ok(Self::Host),
-            "none" => Ok(Self::None),
-            name => check_name(name).map(|()| Self::Profile(name.into())),
+        let (source, only) = match text.split_once(':') {
+            Some((source, program)) => {
+                let login = Login::ALL
+                    .into_iter()
+                    .find(|login| login.key() == program)
+                    .filter(|_| source != "none");
+                let refused = || {
+                    CoreError::Workspace(format!(
+                        "'{text}' is no choice of logins: only host or a profile's name takes \
+                         :claude or :gh"
+                    ))
+                };
+                (source, Some(login.ok_or_else(refused)?))
+            }
+            None => (text, None),
+        };
+        let source = match source {
+            "host" => Source::Host,
+            "none" => Source::None,
+            name => check_name(name).map(|()| Source::Profile(name.into()))?,
+        };
+        Ok(Self { source, only })
+    }
+
+    /// Whether the Workspace gets `login`, from wherever.
+    pub fn gives(&self, login: Login) -> bool {
+        self.source != Source::None && self.only.is_none_or(|only| only == login)
+    }
+
+    /// The profile the choice names.
+    pub fn profile(&self) -> Option<&str> {
+        match &self.source {
+            Source::Profile(name) => Some(name),
+            _ => None,
         }
     }
 }
 
 impl fmt::Display for Logins {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::Host => "host",
-            Self::None => "none",
-            Self::Profile(name) => name,
-        })
+        f.write_str(match &self.source {
+            Source::Host => "host",
+            Source::None => "none",
+            Source::Profile(name) => name,
+        })?;
+        self.only
+            .map_or(Ok(()), |login| write!(f, ":{}", login.key()))
     }
 }
 
@@ -105,12 +156,7 @@ pub(crate) fn folder(
 /// The profile `name` as it is now.
 pub(crate) fn read(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Result<Profile, CoreError> {
     let folder = folder(env, name)?;
-    let has = |login: Login| {
-        folder
-            .join(login.folder_of_profile())
-            .join(login.file())
-            .is_file()
-    };
+    let has = |login: Login| folder.join(login.key()).join(login.file()).is_file();
     Ok(Profile {
         name: name.into(),
         claude: has(Login::Claude),
@@ -156,7 +202,7 @@ pub fn make(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Result<(), Core
     }
     for login in Login::ALL {
         private
-            .create(folder.join(login.folder_of_profile()))
+            .create(folder.join(login.key()))
             .map_err(CoreError::Io)?;
     }
     Ok(())
@@ -172,7 +218,7 @@ pub async fn remove<B: Backend>(
 ) -> Result<(), CoreError> {
     let folder = folder(env, name)?;
     let kept = crate::settings::Kept::read(env).map_err(|e| CoreError::Workspace(e.to_string()))?;
-    if kept.logins() == Logins::Profile(name.into()) {
+    if kept.logins().profile() == Some(name) {
         return Err(CoreError::Workspace(format!(
             "the setting {} names the login profile '{name}'; change it first",
             crate::settings::LOGINS_DEFAULT
@@ -181,7 +227,7 @@ pub async fn remove<B: Backend>(
     if let Some(entry) = kept
         .trusted()
         .into_iter()
-        .find(|t| t.logins == Logins::Profile(name.into()))
+        .find(|t| t.logins.profile() == Some(name))
     {
         return Err(CoreError::Workspace(format!(
             "the trusted source {} names the login profile '{name}'; `brood logins untrust` takes \
@@ -193,7 +239,10 @@ pub async fn remove<B: Backend>(
         .list(LOGINS_LABEL)
         .await?
         .into_iter()
-        .filter(|c| c.labels.get(LOGINS_LABEL).is_some_and(|l| l == name))
+        .filter(|c| {
+            let label = c.labels.get(LOGINS_LABEL);
+            label.is_some_and(|l| Logins::parse(l).is_ok_and(|l| l.profile() == Some(name)))
+        })
         .map(|c| {
             let workspace = c.labels.get(crate::workspace::NAME_LABEL);
             workspace.unwrap_or(&c.id).clone()
@@ -213,7 +262,7 @@ pub async fn remove<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-chosen-per-workspace
+    //! Verifies: SEC-logins-chosen-per-program
     use super::*;
     use crate::ContainerSummary;
     use crate::fake::FakeBackend;
@@ -234,16 +283,22 @@ mod tests {
 
     #[test]
     fn a_choice_is_host_none_or_a_profiles_name() {
-        assert_eq!(Logins::parse("host").unwrap(), Logins::Host);
-        assert_eq!(Logins::parse("none").unwrap(), Logins::None);
+        assert_eq!(Logins::parse("host").unwrap(), Logins::HOST);
+        assert_eq!(Logins::parse("none").unwrap(), Logins::NONE);
         let longest = "a".repeat(32);
         for name in ["work", "a", "a-1", longest.as_str()] {
-            assert_eq!(
-                Logins::parse(name).unwrap(),
-                Logins::Profile(name.into()),
-                "{name}"
-            );
+            let source = Source::Profile(name.into());
+            assert_eq!(Logins::parse(name).unwrap(), Logins { source, only: None });
             assert_eq!(Logins::parse(name).unwrap().to_string(), name);
+        }
+        for (text, only) in [("host:gh", Login::Gh), ("work:claude", Login::Claude)] {
+            let logins = Logins::parse(text).unwrap();
+            assert_eq!((logins.only, logins.to_string()), (Some(only), text.into()));
+            assert!(Login::ALL.iter().all(|l| logins.gives(*l) == (*l == only)));
+        }
+        assert!(!Logins::NONE.gives(Login::Gh) && Logins::HOST.gives(Login::Gh));
+        for text in ["none:gh", "host:", "host:npm", "host:gh:claude", ":gh"] {
+            Logins::parse(text).unwrap_err();
         }
         let too_long = "a".repeat(33);
         for name in [
@@ -318,9 +373,9 @@ mod tests {
         crate::settings::change(&env, &default).unwrap();
         let error = remove(&backend, &env, "other").await.unwrap_err();
         assert!(error.to_string().contains("logins.default"), "{error}");
-        // Verifies: SEC-logins-chosen-per-workspace
+        // Verifies: SEC-logins-chosen-per-program
         crate::settings::change(&env, &[(crate::settings::LOGINS_DEFAULT.into(), None)]).unwrap();
-        let work = Logins::Profile("work".into());
+        let work = Logins::parse("work").unwrap();
         crate::settings::trust(&env, "github.com/hivevm/*", Some(&work)).unwrap();
         let error = remove(&backend, &env, "work").await.unwrap_err();
         assert!(error.to_string().contains("github.com/hivevm/*"), "{error}");

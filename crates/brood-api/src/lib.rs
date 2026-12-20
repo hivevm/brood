@@ -651,6 +651,7 @@ fn router_with<B: Backend + 'static>(
             "/api/v1/logins",
             get(logins::list::<B>).post(logins::make::<B>),
         )
+        .route("/api/v1/usual-logins", get(logins::usual::<B>))
         .route("/api/v1/logins/{name}", delete(logins::remove::<B>))
         .route("/api/v1/host/disks", get(disks::list::<B>))
         .route("/api/v1/host/display", get(host_display::offered::<B>))
@@ -1607,7 +1608,7 @@ struct StartRequest {
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
     /// The logins a new Workspace gets: `host`, `none`, or a profile's name
-    /// (SEC-logins-chosen-per-workspace §2).
+    /// (SEC-logins-chosen-per-program §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -1711,9 +1712,9 @@ async fn run_start_steps<B: Backend>(
     };
     let logins = match &request.logins {
         Some(text) => Some(Logins::parse(text).map_err(|e| e.to_string())?),
-        None => request.share_logins.then_some(Logins::Host),
+        None => request.share_logins.then_some(Logins::HOST),
     };
-    if request.share_logins && logins != Some(Logins::Host) {
+    if request.share_logins && logins != Some(Logins::HOST) {
         return Err("shareLogins asks for the host's logins, and logins for others".into());
     }
     let env = shared.env.clone();
@@ -2040,7 +2041,8 @@ async fn read_file<B: Backend>(
     };
     // The file is read up to the limit, and no further: a link to a large file, or a device
     // without end, costs no more than the limit.
-    match connection.read_file_up_to(&path, MAX_FILE).await {
+    // The file of a login is refused there (SEC-logins-chosen-per-program §10).
+    match connection.show_file_up_to(&path, MAX_FILE).await {
         Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,
             format!("{path} is larger than {MAX_FILE} bytes, which the API sends at most"),

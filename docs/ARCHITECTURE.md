@@ -101,7 +101,7 @@ The seven crates and the edges allowed between them are
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)). Its module `claude`
   gives a Workspace its logins or withholds them, its module `profiles` keeps the login profiles,
   and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md),
+  ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md),
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
   ([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). Its module `trust`
@@ -346,14 +346,13 @@ The files and processes services ride the same tunnel (G-7):
 1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
    its Definition. A property outside the subset ends it here. The call, else the setting
    `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
-   trusted source's. For `host`, the module `claude` adds a bind of the host's Claude Code and `gh`
-   folders for each the Definition does not mount itself. For a profile, the folders of the module
-   `profiles` take their place, and that of the Definition's own mounts of them. Another mount at
-   the place of a login ends it here. Without the host's logins, a mount of the Definition's own
-   that still reaches a login, or a `${localEnv:...}` of a login's variable, ends it. For every
-   source, the module `socket` takes a mount of the engine's socket out of the Definition, and a
-   mount of a folder that holds the socket ends it
-   ([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md),
+   trusted source's. For each program whose login is given, the module `claude` adds a bind of the
+   host's folder, or of the profile's that the module `profiles` keeps. It leaves out the
+   Definition's own mounts of a login's folder or at its place, and names them. Where a login is
+   withheld, a mount that still reaches it, or a `${localEnv:...}` of its variable, ends it. For
+   each source, the module `socket` takes a mount of the engine's socket out of the Definition, and
+   a mount of a folder that holds the socket ends it
+   ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md),
    [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). The ports of
    `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only with
    `--allow-host-ports`

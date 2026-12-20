@@ -208,7 +208,9 @@ the permission bits, `modified` the seconds since the Unix epoch.
 
 The content of a file, as `application/octet-stream`, up to 1 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
-writes no file but an upload.
+writes no file but an upload. A file that holds a login gets `403`, whatever link or path leads to
+it ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)). So does each file
+of a Workspace with a login whose Brood Server is too old to tell; start the Workspace again.
 
 | Status | Why |
 |--------|-----|
@@ -456,6 +458,15 @@ The login profiles Brood keeps, by name, and which logins each one holds. No ans
 { "profiles": [ { "name": "work", "claude": true, "gh": false } ] }
 ```
 
+### `GET /api/v1/usual-logins?url=<url>`
+
+The logins a start without a choice gives a new Workspace of the Git URL, or of a local folder where
+`url` is left out. `trusted` names the trusted source that gives them, else it is `null`:
+
+```json
+{ "logins": "host:gh", "trusted": "github.com/me/*" }
+```
+
 ### `POST /api/v1/logins`
 
 Makes an empty profile and answers as `GET` does. A name that breaks the
@@ -554,8 +565,9 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `logins` is optional:
-`host`, `none`, or the name of a login profile, for a new Workspace
-([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md)). Where it is left out or
+`host`, `none`, or the name of a login profile, for a new Workspace. With `:claude` or `:gh` behind
+it, as in `host:gh`, only that program gets its login
+([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)). Where it is left out or
 `null`, a local folder gets what the setting `logins.default` says. A Git URL gets what a trusted
 source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
@@ -576,7 +588,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"host-requirements","detail":"<sentence>"}` | The engine offers fewer CPUs or less memory than `hostRequirements` asks; the Workspace starts all the same. |
 | `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`; the sentence says why, where a trusted source matches. |
 | `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
-| `{"phase":"logins-replaced","detail":"<sentence>"}` | The folder of the login profile lies where the Definition mounts the host's own; one for each such mount. |
+| `{"phase":"logins-replaced","detail":"<sentence>"}` | A mount of the Definition is left out, since it is a login's folder or lies at a login's place; the sentence says what lies there now. One for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; a `--security-opt` of `runArgs`; a mount of the engine's socket; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |

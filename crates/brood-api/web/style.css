@@ -342,6 +342,12 @@ main {
 #folder-chooser .entries { height: min(22rem, 50vh); margin-top: 0.5rem; }
 #folder-chooser p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
 #folder-chooser .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
+#start fieldset { margin: 0.6rem 0 0; padding: 0.3rem 0.8rem 0.6rem; border: 1px solid var(--line); border-radius: 0.6rem; }
+#start legend { padding: 0 0.3rem; font-size: 0.85rem; color: var(--muted); }
+#start .from { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.85rem; color: var(--muted); }
+#start .from select { flex: 1; min-width: 0; }
+#logins-note { margin: 0.4rem 0 0; font-size: 0.8rem; }
+#logins-note:empty { display: none; }
 #start .row { display: flex; justify-content: flex-end; margin-top: 0.5rem; }
 
 /* The settings: the sections on the left, the one chosen on the right. The dialog has no padding, so
@@ -407,6 +413,8 @@ main {
 .phases { margin: 0; padding-left: 1.8rem; font-size: 0.85rem; color: var(--muted); }
 .phases li { margin: 0.15rem 0; }
 .phases .output { margin: 0.25rem 0 0.5rem -1.8rem; max-height: 24rem; font-size: 0.75rem; }
+.phases .warning { color: var(--text); font-weight: 500; }
+.phases .warning::marker { content: "⚠ "; }
 .phases .error { color: var(--danger); list-style: none; margin-left: -1.8rem; }
 
 #workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; }

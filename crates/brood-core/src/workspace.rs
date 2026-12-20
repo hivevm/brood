@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
-use crate::claude::{self, Shared};
+use crate::claude::{self, Login, Shared};
 use crate::clones::{self, Provenance};
 use crate::display::DISPLAY_LABEL;
 use crate::git::{self, Target};
 use crate::ids::HostIds;
-use crate::profiles::{LOGINS_LABEL, Logins};
+use crate::profiles::{LOGINS_LABEL, Logins, Source};
 use crate::trust::{self, Trusted};
 use crate::{Backend, ContainerSpec, CoreError};
 use crate::{build, features};
@@ -169,7 +169,7 @@ impl Trust {
 
 /// The logins a Workspace of the Git URL `url` gets: those the call names, else those of the
 /// trusted source that matches, where Brood knows the clone as one it made from that URL, else none
-/// (SEC-logins-chosen-per-workspace §2, SEC-logins-given-by-trusted-sources §5).
+/// (SEC-logins-chosen-per-program §2, SEC-logins-given-by-trusted-sources §5).
 fn logins_of_url(request: &Request, url: &str, origin: Provenance) -> (Logins, Trust) {
     let entry = match &request.logins {
         Some(named) => return (named.clone(), Trust::Unasked),
@@ -179,17 +179,21 @@ fn logins_of_url(request: &Request, url: &str, origin: Provenance) -> (Logins, T
         return (request.logins_of(true), Trust::Unasked);
     };
     let source = &entry.source;
-    let given = match &entry.logins {
-        Logins::None => {
+    let whose = match &entry.logins.source {
+        Source::None => {
             return (
-                Logins::None,
+                Logins::NONE,
                 Trust::Withheld(format!(
                     "the trusted source {source} gives no login; --logins gives one for this start"
                 )),
             );
         }
-        Logins::Host => "the host's logins".to_string(),
-        Logins::Profile(name) => format!("the logins of the profile '{name}'"),
+        Source::Host => "the host".to_string(),
+        Source::Profile(name) => format!("the profile '{name}'"),
+    };
+    let given = match entry.logins.only {
+        Some(login) => format!("the {} login of {whose}", login.name()),
+        None => format!("the logins of {whose}"),
     };
     match origin {
         Provenance::Recorded => (
@@ -197,14 +201,14 @@ fn logins_of_url(request: &Request, url: &str, origin: Provenance) -> (Logins, T
             Trust::Given(format!("the trusted source {source} gives {given}")),
         ),
         Provenance::Unwritten(why) => (
-            Logins::None,
+            Logins::NONE,
             Trust::Withheld(format!(
                 "the trusted source {source} gives {given} only to a clone on record, and brood \
                  could not write the record: {why}. Read its definition, and name --logins"
             )),
         ),
         Provenance::Unknown => (
-            Logins::None,
+            Logins::NONE,
             Trust::Withheld(format!(
                 "the trusted source {source} gives {given} only to a clone that brood made and \
                  recorded, and it has no record of this one: an older brood made it, it was moved, \
@@ -272,7 +276,7 @@ async fn reaches_clones<B: Backend>(
         .filter_map(|m| Some((m, claude::resolved(crate::host_path(m)?))))
         .filter(|(_, path)| !own.is_some_and(|own| path.starts_with(own)))
         .collect();
-    if *choice == Logins::Host || paths.is_empty() {
+    if *choice == Logins::HOST || paths.is_empty() {
         return Ok(None);
     }
     let volume = backend.volumes().await?.into_iter();
@@ -301,7 +305,7 @@ async fn reaches_clones<B: Backend>(
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
 /// folder, its name keeps the rules, its Definition holds only what Brood interprets, and it
-/// leaves room for the host's logins (SEC-logins-chosen-per-workspace §3). `env` answers
+/// leaves room for the host's logins (SEC-logins-chosen-per-program §3). `env` answers
 /// `${localEnv:...}` and names the host's folders.
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
     let request = Request::default();
@@ -310,7 +314,7 @@ pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan,
 }
 
 /// `plan` for `request`, with the logins of `chosen`; `from_url` tells a clone of a Git URL from a
-/// folder the user named (SEC-logins-chosen-per-workspace §1, §2).
+/// folder the user named (SEC-logins-chosen-per-program §1, §2).
 fn plan_folder(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
@@ -353,24 +357,28 @@ fn plan_folder(
 }
 
 /// The host's environment as a Definition reads it by `${localEnv:...}`, noting each variable of
-/// a login it reads where the host's logins are not given (SEC-logins-chosen-per-workspace §4).
+/// a login it reads where the host's own is not given (SEC-logins-chosen-per-program §4).
 struct LoginVariables<'a> {
     env: &'a dyn Fn(&str) -> Option<String>,
-    share: bool,
+    choice: &'a Logins,
     read: std::sync::Mutex<Vec<String>>,
 }
 
 impl<'a> LoginVariables<'a> {
-    fn new(env: &'a dyn Fn(&str) -> Option<String>, choice: &Logins) -> Self {
+    fn new(env: &'a dyn Fn(&str) -> Option<String>, choice: &'a Logins) -> Self {
         Self {
             env,
-            share: *choice == Logins::Host,
+            choice,
             read: Default::default(),
         }
     }
 
     fn read(&self, name: &str) -> Option<String> {
-        if !self.share && claude::LOGIN_VARIABLES.contains(&name) {
+        let withheld = Login::ALL
+            .into_iter()
+            .filter(|login| self.choice.source != Source::Host || !self.choice.gives(*login))
+            .any(|login| login.token_variables().contains(&name));
+        if withheld {
             self.read.lock().unwrap().push(name.to_string());
         }
         (self.env)(name)
@@ -419,25 +427,26 @@ async fn host_shortfalls<B: Backend>(backend: &B, definition: &Definition) -> Ve
     shortfalls
 }
 
-/// The logins a Workspace of `definition` gets by `choice`; a profile's take the place of its own
-/// mounts of the host's.
+/// The logins a Workspace of `definition` gets by `choice`, in place of its own mounts of them.
 fn logins(
     definition: &mut Definition,
     env: &dyn Fn(&str) -> Option<String>,
     choice: &Logins,
 ) -> Result<Shared, CoreError> {
     claude::refuse_copy(definition, env)?;
-    match choice {
-        Logins::Host => claude::share(definition, env),
-        Logins::None => claude::withhold(definition, env),
-        Logins::Profile(name) => claude::give_profile(definition, name, env),
-    }
+    claude::apply(definition, env, choice)
 }
 
-/// What the profile `name` holds no login of, as a sentence (SEC-logins-chosen-per-workspace §9).
-fn missing_logins(name: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+/// Which login that `choice` gives its profile lacks, as a sentence
+/// (SEC-logins-chosen-per-program §9).
+fn missing_logins(choice: &Logins, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let name = choice.profile()?;
     let profile = crate::profiles::read(env, name).ok()?;
-    let (what, how) = match (profile.claude, profile.gh) {
+    let is_settled = |login: Login, has: bool| has || !choice.gives(login);
+    let (what, how) = match (
+        is_settled(Login::Claude, profile.claude),
+        is_settled(Login::Gh, profile.gh),
+    ) {
         (true, true) => return None,
         (false, true) => ("Claude Code", "`claude`"),
         (true, false) => ("gh", "`gh auth login`"),
@@ -483,16 +492,16 @@ pub enum Phase {
     /// The engine offers less than `hostRequirements` asks, as a sentence; the Workspace starts all
     /// the same (API-host-requirements-checked-not-enforced §3).
     HostRequirements(String),
-    /// A new container gets no login (SEC-logins-chosen-per-workspace §4); why a trusted source
+    /// A new container gets no login (SEC-logins-chosen-per-program §4); why a trusted source
     /// gave none, as a sentence, where one matches.
     LoginsWithheld(Option<String>),
     /// A trusted source gives a new container its logins, as a sentence
     /// (SEC-logins-given-by-trusted-sources §4).
     LoginsTrusted(String),
-    /// A profile's folder took the place of a mount of the Definition, as a sentence
-    /// (SEC-logins-chosen-per-workspace §8).
+    /// A mount of the Definition was left out, and what lies there now, as a sentence
+    /// (SEC-logins-chosen-per-program §8).
     LoginsReplaced(String),
-    /// The container's profile lacks a login, as a sentence (SEC-logins-chosen-per-workspace §9).
+    /// The container's profile lacks a login, as a sentence (SEC-logins-chosen-per-program §9).
     LoginsMissing(String),
     /// Running a lifecycle command, by its property and the entry of an object.
     RunningCommand(String),
@@ -572,7 +581,7 @@ impl Phase {
 pub struct Request {
     /// Run a Git URL's `initializeCommand` on the host (SEC-lifecycle-and-host-commands §4).
     pub allow_host_command: bool,
-    /// The logins the call names (SEC-logins-chosen-per-workspace §2).
+    /// The logins the call names (SEC-logins-chosen-per-program §2).
     pub logins: Option<Logins>,
     /// The logins a local folder gets where the call names none (§7 there).
     pub default_logins: Logins,
@@ -595,11 +604,11 @@ pub struct Request {
 impl Request {
     /// The logins a new Workspace gets: those the call names, else the default for a local folder,
     /// and none for a Git URL that no trusted source matches, whatever the default is
-    /// (SEC-logins-chosen-per-workspace §2).
+    /// (SEC-logins-chosen-per-program §2).
     pub fn logins_of(&self, from_url: bool) -> Logins {
         match &self.logins {
             Some(named) => named.clone(),
-            None if from_url => Logins::None,
+            None if from_url => Logins::NONE,
             None => self.default_logins.clone(),
         }
     }
@@ -612,7 +621,7 @@ pub type Progress<'a> = &'a (dyn Fn(Phase) + Send + Sync);
 /// start do: plans it for `request`, cloning a URL into the volume or into `into`, and brings it
 /// up, reporting each phase to `progress`. It calls `connect` for the engine only after the
 /// checks that need none, so that a refused local folder reaches no engine
-/// (API-subset-grown-by-accepted-adrs §9, SEC-logins-chosen-per-workspace §3,
+/// (API-subset-grown-by-accepted-adrs §9, SEC-logins-chosen-per-program §3,
 /// SEC-engine-socket-kept-out §3).
 pub async fn start<'b, B: Backend + 'b>(
     connect: impl FnOnce() -> Result<&'b B, CoreError>,
@@ -636,9 +645,7 @@ pub async fn start<'b, B: Backend + 'b>(
             label.and_then(|l| Logins::parse(l).ok())
         }
     };
-    if let Some(Logins::Profile(name)) = has
-        && let Some(missing) = missing_logins(&name, env)
-    {
+    if let Some(missing) = has.and_then(|has| missing_logins(&has, env)) {
         progress(Phase::LoginsMissing(missing));
     }
     Ok(up)
@@ -698,7 +705,7 @@ fn refuse_links_to_definition(folder: &Path) -> Result<(), CoreError> {
 /// finds the clone made before, and checks it as `plan` checks a folder (G-4,
 /// ARC-git-urls-cloned-by-helper). A clone on the host starts as a local folder. `host_user`
 /// (`uid:gid`) owns a clone on the host. The host's logins are withheld
-/// (SEC-logins-chosen-per-workspace §2).
+/// (SEC-logins-chosen-per-program §2).
 pub async fn plan_url<B: Backend>(
     backend: &B,
     url: &str,
@@ -719,7 +726,7 @@ pub async fn plan_url<B: Backend>(
 }
 
 /// `plan_url` for `request`, with the logins it names
-/// (SEC-logins-chosen-per-workspace §2), and reporting each phase to `progress`.
+/// (SEC-logins-chosen-per-program §2), and reporting each phase to `progress`.
 pub async fn plan_url_with<B: Backend>(
     backend: &B,
     url: &str,
@@ -1009,7 +1016,7 @@ pub async fn up_with<B: Backend>(
         let labels = backend.inspect(container).await?.labels;
         let has = labels.get(LOGINS_LABEL);
         // An entry speaks up only where the container has no login: one with another was asked for.
-        let bare = has.is_none_or(|has| *has == Logins::None.to_string());
+        let bare = has.is_none_or(|has| *has == Logins::NONE.to_string());
         let given = (bare && matches!(plan.trust, Trust::Given(_))).then_some(&plan.choice);
         if let Some(asked) = plan.request.logins.as_ref().or(given)
             && has != Some(&asked.to_string())
@@ -1187,9 +1194,9 @@ pub async fn up_with<B: Backend>(
 }
 
 /// Makes the login folders the engine needs. A profile removed since the plan is refused, not made
-/// again: only the user makes one (SEC-logins-chosen-per-workspace §6).
+/// again: only the user makes one (SEC-logins-chosen-per-program §6).
 fn make_login_folders(plan: &Plan) -> Result<(), CoreError> {
-    if let Logins::Profile(name) = &plan.choice
+    if let Some(name) = plan.choice.profile()
         && let Some(gone) = plan
             .logins
             .folders
@@ -1640,7 +1647,7 @@ pub async fn resolve<B: Backend>(
 mod tests {
     //! Verifies: ARC-workspace-paths-and-clone-targets API-subset-grown-by-accepted-adrs G-11
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-open-to-new-operations
-    //! Verifies: SEC-logins-chosen-per-workspace ARC-git-urls-cloned-by-helper G-4
+    //! Verifies: SEC-logins-chosen-per-program ARC-git-urls-cloned-by-helper G-4
     //! Verifies: SEC-logins-given-by-trusted-sources
     //! Verifies: API-subset-grown-by-accepted-adrs ARC-features-fetched-and-committed
     //! Verifies: SEC-lifecycle-and-host-commands G-22
@@ -3047,7 +3054,7 @@ mod tests {
         backend
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_urls_workspace_gets_the_logins_only_on_request() {
         let phases = std::sync::Mutex::new(Vec::new());
@@ -3056,7 +3063,7 @@ mod tests {
             phases.lock().unwrap().clear();
             let backend = volume_with_definition(false);
             let request = Request {
-                logins: share_logins.then_some(Logins::Host),
+                logins: share_logins.then_some(Logins::HOST),
                 ..Request::default()
             };
             start(
@@ -3127,14 +3134,14 @@ mod tests {
         phases.into_inner().unwrap()
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_url_named_a_profile_gets_it_in_place_of_its_own_mount_of_the_login() {
         let (home, env) = env_with_profile("profile");
         let definition = r#"{ "image": "debian", "mounts": [
             "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind,readonly" ] }"#;
         let request = Request {
-            logins: Some(Logins::Profile("work".into())),
+            logins: Some(Logins::parse("work").unwrap()),
             ..Request::default()
         };
         let work = home.join(".config/brood/logins/work");
@@ -3185,15 +3192,15 @@ mod tests {
         assert!(error.contains("copy of Claude Code"), "{error}");
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace G-34
+    // Verifies: SEC-logins-chosen-per-program G-34
     #[tokio::test]
     async fn the_default_logins_hold_for_a_local_folder_and_never_for_a_git_url() {
         let (home, env) = env_with_profile("default-logins");
         let local = folder("default-logins", "alpha", IMAGE);
         for (default, label) in [
-            (Logins::Host, "host"),
-            (Logins::None, "none"),
-            (Logins::Profile("work".into()), "work"),
+            (Logins::HOST, "host"),
+            (Logins::NONE, "none"),
+            (Logins::parse("work").unwrap(), "work"),
         ] {
             let request = Request {
                 default_logins: default,
@@ -3214,7 +3221,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_container_keeps_the_logins_it_was_created_with_and_the_start_says_so() {
         let (home, env) = env_with_profile("kept-logins");
@@ -3225,12 +3232,12 @@ mod tests {
             ..Request::default()
         };
         let mut backend = FakeBackend::default();
-        let work = || asked(Logins::Profile("work".into()));
+        let work = || asked(Logins::parse("work").unwrap());
         phases_of(&backend, source, &env, work()).await;
         let count = backend.created.lock().unwrap().len();
         let labels = backend.created.lock().unwrap()[count - 1].labels.clone();
         backend.info.labels = labels;
-        let phases = phases_of(&backend, source, &env, asked(Logins::Host)).await;
+        let phases = phases_of(&backend, source, &env, asked(Logins::HOST)).await;
         assert_eq!(backend.created.lock().unwrap().len(), count);
         assert!(
             phases
@@ -3244,7 +3251,7 @@ mod tests {
         assert!(phases.iter().all(|(k, _)| *k != "not-applied"));
         // One made before the label keeps its logins too, and the start says that as well.
         backend.info.labels.clear();
-        let phases = phases_of(&backend, source, &env, asked(Logins::None)).await;
+        let phases = phases_of(&backend, source, &env, asked(Logins::NONE)).await;
         assert!(
             phases
                 .iter()
@@ -3252,7 +3259,7 @@ mod tests {
             "{phases:?}"
         );
         // A profile removed between the plan and the creation is not made again.
-        let chosen = (Logins::Profile("work".into()), Trust::Unasked);
+        let chosen = (Logins::parse("work").unwrap(), Trust::Unasked);
         let mut planned = plan_folder(&local, &env, false, work(), chosen).unwrap();
         planned.host_ids = None;
         std::fs::remove_dir_all(home.join(".config/brood/logins/work")).unwrap();
@@ -3305,7 +3312,7 @@ mod tests {
         };
         // A new clone.
         let backend = volume_with_definition(false);
-        let request = trusting(Logins::Profile("work".into()));
+        let request = trusting(Logins::parse("work").unwrap());
         let phases = phases_of(&backend, URL, &env, request.clone()).await;
         assert_eq!(label(&backend), "work");
         let given = detail(&phases, "logins-trusted");
@@ -3335,10 +3342,10 @@ mod tests {
         }
         // What the call names wins, and `none` takes a source out.
         let named = Request {
-            logins: Some(Logins::None),
+            logins: Some(Logins::NONE),
             ..request
         };
-        for request in [named, trusting(Logins::None)] {
+        for request in [named, trusting(Logins::NONE)] {
             let backend = volume_with_definition(false);
             phases_of(&backend, URL, &env, request).await;
             assert_eq!(label(&backend), "none");
@@ -3354,13 +3361,13 @@ mod tests {
         let backend = volume_with_definition(false);
         phases_of(&backend, other, &env, Request::default()).await;
         let mark = recorded_mark(&home);
-        for logins in [None, Some(Logins::Host), Some(Logins::None)] {
+        for logins in [None, Some(Logins::HOST), Some(Logins::NONE)] {
             // Its Workspace wrote the trusted URL into its own clone.
             let backend = volume_with_definition(false);
             set_clone(&backend, URL, Some(&mark));
             let request = Request {
                 logins,
-                ..trusting(Logins::Host)
+                ..trusting(Logins::HOST)
             };
             let start = plan_url_with(&backend, URL, None, "1:1", &env, request, &|_| {});
             let error = start.await.unwrap_err().to_string();
@@ -3381,7 +3388,7 @@ mod tests {
             if let Some(mark) = mark {
                 set_clone(&backend, URL, Some(mark));
             }
-            let request = trusting(Logins::Host);
+            let request = trusting(Logins::HOST);
             let started = start(|| Ok(&backend), URL, None, "1:1", &env, request, &|_| {});
             started.await.err().map(|e| e.to_string())
         };
@@ -3391,7 +3398,7 @@ mod tests {
         // A Definition that mounts the login itself starts from a recorded clone, and the refusal
         // of another one says why the entry gave nothing.
         let mounts = r#"{ "image": "debian", "mounts": [
-            "source=${localEnv:HOME}/.claude,target=/c,type=bind" ] }"#;
+            "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
         assert_eq!(fails(mounts, None).await, None);
         let error = fails(mounts, Some("ffffffffffffffffffffffffffffffff"))
             .await
@@ -3412,17 +3419,17 @@ mod tests {
         let mark = clones::record(&env, URL, Some(&clone)).unwrap().unwrap();
         let planned = async || {
             let backend = FakeBackend::default();
-            let request = trusting(Logins::Host);
+            let request = trusting(Logins::HOST);
             let into = Some(root.as_path());
             plan_url_with(&backend, URL, into, "1:1", &env, request, &|_| {})
                 .await
                 .unwrap()
         };
-        assert_eq!(planned().await.choice, Logins::None);
+        assert_eq!(planned().await.choice, Logins::NONE);
         let config = clone.join(".git/config");
         let text = std::fs::read_to_string(&config).unwrap();
         std::fs::write(&config, format!("{text}[brood]\n\tclone = {mark}\n")).unwrap();
-        assert_eq!(planned().await.choice, Logins::Host);
+        assert_eq!(planned().await.choice, Logins::HOST);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -3439,12 +3446,12 @@ mod tests {
         let planned = async || {
             let backend = FakeBackend::default();
             let into = Some(root.as_path());
-            let request = trusting(Logins::Host);
+            let request = trusting(Logins::HOST);
             plan_url_with(&backend, URL, into, "1:1", &env, request, &|_| {}).await
         };
         let git = root.join("hello/.git");
         std::fs::write(git.join("config"), &config).unwrap();
-        assert_eq!(planned().await.unwrap().choice, Logins::None);
+        assert_eq!(planned().await.unwrap().choice, Logins::NONE);
         std::fs::remove_dir_all(&git).unwrap();
         std::os::unix::fs::symlink(trusted.join(".git"), &git).unwrap();
         let error = planned().await.unwrap_err().to_string();
@@ -3452,9 +3459,9 @@ mod tests {
         // In the volume the mark of a clone on the host counts no more than there.
         let backend = volume_with_definition(false);
         set_clone(&backend, URL, Some(&mark));
-        let request = trusting(Logins::Host);
+        let request = trusting(Logins::HOST);
         let plan = plan_url_with(&backend, URL, None, "1:1", &env, request, &|_| {});
-        assert_eq!(plan.await.unwrap().choice, Logins::None);
+        assert_eq!(plan.await.unwrap().choice, Logins::NONE);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -3466,10 +3473,10 @@ mod tests {
             r#"{ "image": "debian",
                  "customizations": { "brood": { "hostPorts": [9222], "display": true } } }"#,
         );
-        let phases = phases_of(&backend, URL, &env, trusting(Logins::Host)).await;
+        let phases = phases_of(&backend, URL, &env, trusting(Logins::HOST)).await;
         let named = |text: &str| phases.iter().any(|(_, d)| d.contains(text));
         assert!(
-            named("--allow-host-ports") && named("the host's logins"),
+            named("--allow-host-ports") && named("the logins of the host"),
             "{phases:?}"
         );
         let created = backend.created.lock().unwrap().last().unwrap().clone();
@@ -3514,7 +3521,7 @@ mod tests {
             started.await.err().map(|e| e.to_string())
         };
         let volume = "source=dc-projects,target=/all,type=volume";
-        for logins in [None, Some(Logins::Host)] {
+        for logins in [None, Some(Logins::HOST)] {
             let error = refused(volume, logins).await.unwrap();
             assert!(error.contains("other repositories' clones"), "{error}");
         }
@@ -3531,7 +3538,7 @@ mod tests {
             let error = refused(&mount, None).await.unwrap();
             assert!(error.contains("other repositories' clones"), "{error}");
             // The host's logins give the whole home already.
-            assert_eq!(refused(&mount, Some(Logins::Host)).await, None);
+            assert_eq!(refused(&mount, Some(Logins::HOST)).await, None);
         }
         let free = format!("source={},target=/f,type=bind", src.join("free").display());
         assert_eq!(refused(&free, None).await, None);
@@ -3584,13 +3591,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_urls_bind_that_reaches_a_login_is_refused_unless_shared() {
         let home = no_env("HOME").unwrap();
         for source in [
             "${localEnv:HOME}".to_string(),
-            "${localEnv:HOME}/.claude".to_string(),
+            "${localEnv:HOME}/.claude/projects".to_string(),
             "${localEnv:HOME}/.config/gh/hosts".to_string(),
         ] {
             let definition = format!(
@@ -3612,7 +3619,7 @@ mod tests {
             assert!(error.contains("--logins host"), "{source}: {error}");
             assert!(error.contains("→ /h"), "{error}");
             let shared = Request {
-                logins: Some(Logins::Host),
+                logins: Some(Logins::HOST),
                 ..Request::default()
             };
             let backend = volume_with(&definition);
@@ -3656,7 +3663,7 @@ mod tests {
     ) -> Option<String> {
         let backend = volume_with(definition);
         let request = Request {
-            logins: share.then_some(Logins::Host),
+            logins: share.then_some(Logins::HOST),
             ..Request::default()
         };
         start(
@@ -3673,7 +3680,40 @@ mod tests {
         .map(|e| e.to_string())
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program G-34
+    #[tokio::test]
+    async fn a_git_urls_own_mount_of_a_login_is_left_out_by_any_form_and_named() {
+        let (home, env) = env_with_profile("left-out");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(home.join(".claude"), home.join("link")).unwrap();
+        for (kind, source) in [
+            ("bind", "${localEnv:HOME}/.claude"),
+            ("bind", "${localEnv:HOME}/nope/../.claude/"),
+            ("bind", "${localEnv:HOME}/link"),
+            ("volume", "${localEnv:HOME}/.claude"),
+            ("bind", "${localEnv:HOME}/.config/gh"),
+        ] {
+            let backend = volume_with(&format!(
+                r#"{{ "image": "debian", "mounts": [ "source={source},target=/h,type={kind}" ] }}"#
+            ));
+            let phases = phases_of(&backend, URL, &env, Request::default()).await;
+            let created = backend.created.lock().unwrap().last().unwrap().clone();
+            assert!(
+                created.mounts.iter().all(|m| m.target != "/h"),
+                "{source}: {:?}",
+                created.mounts
+            );
+            assert!(
+                phases
+                    .iter()
+                    .any(|(k, d)| *k == "logins-replaced" && d.contains("→ /h")),
+                "{source}: {phases:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_urls_mount_reaches_no_login_by_any_form_without_the_request() {
         let home = std::path::PathBuf::from(no_env("HOME").unwrap());
@@ -3690,13 +3730,13 @@ mod tests {
                  "workspaceMount": "source=${localEnv:HOME},target=/w,type=bind" }"#
                 .to_string(),
             r#"{ "image": "debian", "mounts": [
-                 { "type": "bind", "source": "${localEnv:HOME}/.claude", "target": "/c" } ] }"#
+                 { "type": "bind", "source": "${localEnv:HOME}/.claude/x", "target": "/c" } ] }"#
                 .to_string(),
             format!(
                 r#"{{ "image": "debian", "mounts": [ "source={link},target=/l,type=bind" ] }}"#
             ),
             r#"{ "image": "debian", "mounts": [
-                 "source=${localEnv:HOME}/nope/../.claude,target=/n,type=bind" ] }"#
+                 "source=${localEnv:HOME}/nope/../.claude/x,target=/n,type=bind" ] }"#
                 .to_string(),
         ] {
             let error = start_url(&definition, &no_env, false).await;
@@ -3730,7 +3770,7 @@ mod tests {
         assert!(error.contains(".claude"), "{error}");
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_urls_definition_reads_no_login_variable_of_the_host_without_the_request() {
         let env = |name: &str| match name {
@@ -3914,7 +3954,7 @@ mod tests {
         assert_eq!(created.security_opt, ["label=disable"]);
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_clone_into_a_host_folder_has_the_logins_withheld_until_started_as_a_folder() {
         let root = cloned_into("into-logins", IMAGE);
@@ -4387,8 +4427,8 @@ mod tests {
     async fn every_source_carries_the_request_whole_into_its_plan() {
         let request = Request {
             allow_host_command: true,
-            logins: Some(Logins::Host),
-            default_logins: Logins::None,
+            logins: Some(Logins::HOST),
+            default_logins: Logins::NONE,
             trusted: Vec::new(),
             clones_in: None,
             allow_host_ports: true,
@@ -4470,7 +4510,7 @@ mod tests {
     }
 
     // Verifies: API-subset-grown-by-accepted-adrs
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn start_refuses_a_local_folder_before_it_connects_to_the_engine() {
         let outside = folder(

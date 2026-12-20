@@ -2,7 +2,7 @@
 //! stub of the `claude` command in the Workspace and a host home of the test's own, so that the
 //! user's own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh,
 //! which builds the server binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-logins-chosen-per-workspace OPS-claude-kept-on-host
+//! Verifies: G-8 SEC-logins-chosen-per-program OPS-claude-kept-on-host
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -237,7 +237,7 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert_eq!(status, Some(0), "{stderr}");
     assert!(stdout.contains("github.com"), "{stdout}");
 
-    // A definition that mounts ~/.claude itself keeps its mount; brood adds only gh.
+    // A definition that mounts ~/.claude itself gets it at that place from brood.
     let nuc = scratch.definition(&nuc_name, true);
     let (status, _, stderr) = scratch.brood(&["up", nuc.to_str().unwrap()]);
     assert_eq!(status, Some(0), "brood up failed: {stderr}");
@@ -395,13 +395,13 @@ fn up_names_why_claude_code_cannot_be_installed_and_starts_all_the_same() {
 }
 
 #[test]
-fn up_refuses_another_mount_where_a_login_goes_before_the_engine() {
+fn up_refuses_a_login_inside_the_other_before_the_engine() {
     let scratch = Scratch::new("taken");
     let folder = scratch.root.join("src").join("alpha");
     std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
     std::fs::write(
         folder.join(".devcontainer/devcontainer.json"),
-        r#"{ "image": "debian", "mounts": [ "source=/tmp,target=/brood/gh,type=bind" ] }"#,
+        r#"{ "image": "debian", "containerEnv": { "CLAUDE_CONFIG_DIR": "/l", "GH_CONFIG_DIR": "/l/gh" } }"#,
     )
     .unwrap();
     let output = scratch
@@ -410,10 +410,7 @@ fn up_refuses_another_mount_where_a_login_goes_before_the_engine() {
         .output()
         .expect("run brood");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!output.status.success(), "brood up accepted the mount");
-    assert!(
-        stderr.contains("where this Workspace gets the gh login"),
-        "{stderr}"
-    );
+    assert!(!output.status.success(), "brood up accepted the places");
+    assert!(stderr.contains("which overlap"), "{stderr}");
     assert!(!stderr.contains("container engine"), "{stderr}");
 }

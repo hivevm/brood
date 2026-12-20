@@ -247,7 +247,7 @@ const phaseNames = {
   "host-requirements": "Less than hostRequirements asks",
   "logins-withheld": "Without a login",
   "logins-trusted": "With a trusted source's logins",
-  "logins-replaced": "With the profile's login",
+  "logins-replaced": "In place of the definition",
   "logins-missing": "Sign in",
   "selinux-off": "Without SELinux separation",
   "running-command": "Running",
@@ -258,6 +258,9 @@ const phaseNames = {
   "loading-claude": "Loading Claude Code on the host",
   "installing-claude": "Installing Claude Code",
 };
+
+// The phases that say where Brood departs from the definition.
+const warnings = new Set(["logins-replaced"]);
 
 const startStates = { starting: "starting", failed: "start failed", done: "started" };
 
@@ -279,12 +282,15 @@ function forgetStart(start) {
   if (at >= 0) starts.splice(at, 1);
 }
 
-function begin(request, source) {
+function begin({ withRemote = false, ...request }, source) {
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
   const start = {
-    request,
+    // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
+    // runs.
+    request: { ...request, withRemote },
+    withRemote,
     source,
     label: source.split(/[/:]/).pop().replace(/\.git$/, "") || source,
     state: "starting",
@@ -321,7 +327,7 @@ function begin(request, source) {
       if (blockAtEnd) block.scrollTop = block.scrollHeight;
     } else if (message.phase) {
       const text = phaseNames[message.phase] ?? message.phase;
-      note(message.detail ? `${text} · ${message.detail}` : text);
+      note(message.detail ? `${text} · ${message.detail}` : text, warnings.has(message.phase) ? "warning" : "");
     } else if (message.done) {
       start.name = message.done.name;
       // Its container stood still before this start, so that a terminal from then is gone. One
@@ -377,6 +383,16 @@ function renderStart() {
 
 // The Workspace of the start shown opens once the list shows it running.
 function openStarted() {
+  for (const start of starts.filter((s) => s.state === "done" && s.withRemote)) {
+    const workspace = workspaces.find((w) => w.name === start.name && w.state === "running");
+    if (!workspace) continue;
+    start.withRemote = false;
+    if (start === shownStart && start.follow) {
+      select(workspace);
+      document.querySelector('[role="tab"][data-tab="claude"]').click();
+    }
+    remoteOn(workspace);
+  }
   if (shownStart?.state !== "done" || !shownStart.follow) return;
   const workspace = workspaces.find((w) => w.name === shownStart.name && w.state === "running");
   if (workspace) select(workspace);
@@ -387,7 +403,7 @@ $("start-open").addEventListener("click", () => {
   if (workspace) select(workspace);
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
-// A login is given only where the user asks for it (SEC-logins-chosen-per-workspace §2), so it asks
+// A login is given only where the user asks for it (SEC-logins-chosen-per-program §2), so it asks
 // first.
 $("start-with-logins").addEventListener("click", () => {
   const { request, source } = shownStart;
@@ -426,15 +442,71 @@ function showStartHint() {
   $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
   folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
-  // What holds without a choice: a Git URL gets a login only from a trusted source.
-  const logins = hostSettings["logins.default"]?.value ?? "host";
-  $("logins-default").textContent = url ? "As usual: what a trusted source gives, else none"
-    : `As the settings say: ${{ host: "the host's own", none: "none" }[logins] ?? `profile ${logins}`}`;
+  showUsualLogins(url);
   from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
   $("start-hint").textContent = !url ? "Starts the project in this folder."
     : path ? "Clones the repository into a subfolder of this folder, and starts it."
       : "Clones the repository into Brood's volume dc-projects, and starts it.";
+}
+
+// The logins of the start. As long as the user changes nothing, the switches show what Brood gives
+// without a choice, the start names none, and Brood decides: for a Git URL, it gives a login only
+// where a trusted source matches and it knows the clone (SEC-logins-chosen-per-program §2, §11).
+let loginsChosen = false;
+// The URL the switches show the usual for, and the number of the last question, so that a slow
+// answer another overtook is dropped.
+let usualOf = null;
+let usualAsked = 0;
+
+function showLogins(logins, trusted = null) {
+  const [source, only] = logins.split(":");
+  const gives = (program) => source !== "none" && (!only || only === program);
+  $("login-gh").checked = gives("gh");
+  $("login-claude").checked = gives("claude");
+  $("logins").value = source === "none" ? "host" : source;
+  noteLogins(trusted);
+}
+
+function noteLogins(trusted = null) {
+  const isGiven = $("login-gh").checked || $("login-claude").checked;
+  const isUrl = Boolean($("clone-from").value.trim());
+  $("logins").disabled = !isGiven;
+  // Remote Control needs the login of a Claude subscription.
+  $("start-remote").disabled = !$("login-claude").checked;
+  if ($("start-remote").disabled) $("start-remote").checked = false;
+  $("logins-note").textContent = trusted ? `The trusted source ${trusted} gives these.`
+    : isUrl && isGiven ? "Every process in the Workspace can read these logins. Read its devcontainer.json first."
+      : isUrl ? "This repository is no trusted source, so it gets no login unless you switch one on." : "";
+}
+
+async function showUsualLogins(url, isAnew = false) {
+  if (loginsChosen || (url === usualOf && !isAnew)) return;
+  usualOf = url;
+  const asked = ++usualAsked;
+  // Off for a Git URL until Brood says otherwise.
+  showLogins(url ? "none" : hostSettings["logins.default"]?.value ?? "host");
+  if (!url) return;
+  try {
+    const response = await fetch(`/api/v1/usual-logins?url=${encodeURIComponent(url)}`);
+    const { logins, trusted } = await response.json();
+    if (response.ok && asked === usualAsked && !loginsChosen) showLogins(logins, trusted);
+  } catch { /* The switches stay off, and Brood decides at the start. */ }
+}
+
+// What the start names: nothing where the user left the switches as they were.
+function loginsAsked() {
+  if (!loginsChosen) return null;
+  const [gh, claude] = [$("login-gh").checked, $("login-claude").checked];
+  if (!gh && !claude) return "none";
+  return $("logins").value + (gh && claude ? "" : gh ? ":gh" : ":claude");
+}
+
+for (const id of ["login-gh", "login-claude", "logins"]) {
+  $(id).addEventListener("change", () => {
+    loginsChosen = true;
+    noteLogins();
+  });
 }
 
 // The dialog that chooses the folder of a start among the host's folders
@@ -527,7 +599,10 @@ function fillIn() {
 }
 $("clone-from").addEventListener("input", fillIn);
 $("folder").addEventListener("input", showStartHint);
-onChange(fillIn);
+onChange(() => {
+  fillIn();
+  showUsualLogins($("clone-from").value.trim(), true);
+});
 showStartHint();
 
 $("start").addEventListener("submit", (event) => {
@@ -537,14 +612,17 @@ $("start").addEventListener("submit", (event) => {
   const request = {
     source: url || folder,
     into: url && folder !== filledIn ? folder : null,
-    logins: $("logins").value || null,
-    display: $("display").checked,
+    logins: loginsAsked(),
+    withRemote: $("start-remote").checked,
   };
   // As the Workspace will name its source: a clone in a host folder names its folder there.
   const path = folder.replace(/(.)\/+$/, "$1");
   const source = url && path ? `${path}/${url.replace(/\/+$/, "").split(/[/:]/).pop().replace(/\.git$/, "")}` : url || path;
   $("clone-from").value = "";
   $("folder").value = "";
+  loginsChosen = false;
+  usualOf = null;
+  $("start-remote").checked = false;
   fillIn();
   begin(request, source);
 });
@@ -2184,12 +2262,18 @@ async function toggleRemote() {
   if (!workspace || locked || $("remote").disabled) return;
   const { name } = workspace;
   if (held[name]?.remote.state === "on") return held[name].setRemote(false);
+  remoteOn(workspace);
+}
+
+// Switches Remote Control on in the chat of `workspace`, which need not be in view.
+async function remoteOn(workspace) {
+  const { name } = workspace;
   try {
     if (isBlocked(name)) throw new Error("another Claude Code runs this conversation, or may; go on in a copy, or end it first.");
     await (await openClaude(workspace, chatOf(name))).setRemote(true, name);
   } catch (e) {
     alert(`Remote Control of ${name}: ${e.message ?? e}`);
-    lookAtConversation();
+    if (selected?.name === name) lookAtConversation();
   }
 }
 

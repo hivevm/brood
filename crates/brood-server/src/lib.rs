@@ -150,6 +150,17 @@ impl Brood for BroodService {
             .map(Response::new)
     }
 
+    type ShowFileStream = files::ReadFileStream;
+
+    async fn show_file(
+        &self,
+        request: Request<ReadFileRequest>,
+    ) -> Result<Response<Self::ShowFileStream>, Status> {
+        files::show(request.into_inner().path)
+            .await
+            .map(Response::new)
+    }
+
     async fn write_file(
         &self,
         request: Request<Streaming<WriteFileInput>>,

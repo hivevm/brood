@@ -77,6 +77,10 @@ function applyHost(control, setting) {
   control.disabled = !setting || byVariable;
   if (control.type === "checkbox") control.checked = setting?.value ?? false;
   else control.value = setting?.value ?? "";
+  // A choice of logins that the CLI made and the list lacks, such as one program of a profile.
+  if (control.matches("[data-login-profiles]") && setting && control.value !== setting.value) {
+    control.append(new Option(setting.value, setting.value, true, true));
+  }
   control.parentElement.querySelector("small").textContent = byVariable
     ? `The variable ${setting.from} of brood serve sets this.`
     : setting?.waitsForServe ? "A change waits for the next brood serve." : "";
@@ -159,8 +163,12 @@ document.getElementById("add-profile").addEventListener("submit", async (event) 
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
 // (SEC-logins-given-by-trusted-sources §2).
-const loginsNamed = (logins) => ({ host: "the host's own logins", none: "no login" }[logins]
-  ?? `the logins of the profile ${logins}`);
+function loginsNamed(logins) {
+  if (logins === "none") return "no login";
+  const [source, only] = logins.split(":");
+  const whose = source === "host" ? "the host's own" : `the profile ${source}'s`;
+  return only ? `${whose} login of ${only === "gh" ? "gh" : "Claude Code"} alone` : `${whose} logins`;
+}
 
 // A source in the one form in which two spellings of it compare, as the API compares them.
 function sameForm(source) {

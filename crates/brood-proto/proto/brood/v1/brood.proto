@@ -24,6 +24,10 @@ service Brood {
   // Files. A path is absolute and holds no `..`; the server refuses any other.
   // The content of a file, in chunks.
   rpc ReadFile(ReadFileRequest) returns (stream FileChunk);
+  // ReadFile for a file that is shown to a person: the file that holds a login of Claude Code or gh
+  // is refused with PERMISSION_DENIED, by whatever path or link it is named. A server without this
+  // call shows none.
+  rpc ShowFile(ReadFileRequest) returns (stream FileChunk);
   // Writes a file, creating or truncating it. The client sends `open` first and once, then the
   // content in chunks, then ends its stream.
   rpc WriteFile(stream WriteFileInput) returns (WriteFileReply);

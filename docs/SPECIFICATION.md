@@ -161,8 +161,9 @@ Only a normalization renumbers them
 33. **G-33** — When a user runs `brood stop <name>` or stops a Workspace in the UI, the system shall
     stop its container with every Session and keep the container. Where Sessions run, it shall ask
     first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
-34. **G-34** — When a user starts a new Workspace, the system shall give it the host's logins of
-    Claude Code and `gh`, those of a profile, or none, as the user chooses. Without a choice, a
+34. **G-34** — When a user starts a new Workspace, the system shall give it the login of Claude
+    Code, that of `gh`, both, or none, from the host or from a profile, as the user chooses. A mount
+    of the Definition at their place gives way, and the system shall say so. Without a choice, a
     local folder gets the default of the settings. A Git URL gets none, unless the user listed its
     source as trusted and Brood made and recorded the clone.
 35. **G-35** — When a user chats with Claude Code in the UI, the system shall keep one Claude Code
@@ -271,8 +272,6 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
     `brood serve`.
   - Known gap: the Definition of a Git URL may still mount a host folder that holds no login, such
     as `~/.ssh`, and read a variable of the host that is not known to hold one.
-  - Known gap: the API's file endpoint sends any file the Workspace's user may read, so a login's
-    file in the Workspace too.
 - The system shall never mount the host's container daemon socket into a Workspace (Q-1).
 - The system shall never open a network port for the Brood Server beyond the container's loopback
   ports a client's `Listen` names; it speaks to the host only through the Exec Tunnel (Q-5).

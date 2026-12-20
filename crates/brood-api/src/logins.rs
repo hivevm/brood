@@ -1,14 +1,14 @@
 //! `/api/v1/logins`: the login profiles of the host, which a start chooses by name
-//! (SEC-logins-chosen-per-workspace §11). No answer carries a login, only whether there is one
+//! (SEC-logins-chosen-per-program §11). No answer carries a login, only whether there is one
 //! (§10).
 
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use brood_core::{Backend, CoreError, profiles};
+use brood_core::{Backend, CoreError, profiles, settings};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -26,6 +26,29 @@ pub(crate) async fn list<B: Backend + 'static>(State(shared): State<Arc<Shared<B
             Json(json!({ "profiles": profiles })).into_response()
         }
         Ok(Err(e)) => refused(e),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    }
+}
+
+/// The query of `GET /api/v1/usual-logins`.
+#[derive(Deserialize)]
+pub(crate) struct Usual {
+    url: Option<String>,
+}
+
+/// `GET /api/v1/usual-logins?url=`: the logins a start without a choice gives a new Workspace of
+/// the Git URL, or of a local folder without one, and the trusted source that gives them (§2).
+pub(crate) async fn usual<B: Backend + 'static>(
+    State(shared): State<Arc<Shared<B>>>,
+    Query(Usual { url }): Query<Usual>,
+) -> Response {
+    let env = shared.env.clone();
+    match tokio::task::spawn_blocking(move || settings::Kept::read(&|name| env(name))).await {
+        Ok(Ok(kept)) => {
+            let (logins, trusted) = kept.usual_logins(url.as_deref());
+            Json(json!({ "logins": logins.to_string(), "trusted": trusted })).into_response()
+        }
+        Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
 }

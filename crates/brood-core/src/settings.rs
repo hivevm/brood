@@ -65,7 +65,10 @@ impl Kind {
         };
         let takes = match self {
             Kind::Trusted => return trusted(value).map(|_| ()),
-            Kind::Logins => "it takes host, none, or the name of a login profile",
+            Kind::Logins => {
+                "it takes host, none, or the name of a login profile, and :claude or :gh after it \
+                 for that login alone"
+            }
             Kind::Flag(_) => "it takes true or false",
             Kind::Folder => "it takes an absolute folder of the host",
             Kind::Collector => {
@@ -236,7 +239,7 @@ impl Kept {
     }
 
     /// The choice of logins for a local folder that names none
-    /// (SEC-logins-chosen-per-workspace §7).
+    /// (SEC-logins-chosen-per-program §7).
     pub fn logins(&self) -> Logins {
         let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
         Logins::parse(&text).unwrap_or_default()
@@ -246,6 +249,19 @@ impl Kept {
     /// (SEC-logins-given-by-trusted-sources §2).
     pub fn trusted(&self) -> Vec<Trusted> {
         trusted(&self.value(LOGINS_TRUSTED)).unwrap_or_default()
+    }
+
+    /// The logins a new Workspace gets where its start names none, and the trusted source that gives
+    /// them: those of the Git URL `url`, or of a local folder without one
+    /// (SEC-logins-chosen-per-program §2). A clone that Brood does not know gets none all the same.
+    pub fn usual_logins(&self, url: Option<&str>) -> (Logins, Option<String>) {
+        let Some(url) = url else {
+            return (self.logins(), None);
+        };
+        match trust::matching(&self.trusted(), url) {
+            Some(entry) => (entry.logins.clone(), Some(entry.source.clone())),
+            None => (Logins::NONE, None),
+        }
     }
 
     /// The collector `brood serve` sends to where neither its option nor a variable says (§3).
@@ -376,12 +392,12 @@ fn profile_exists(
     key: &str,
     logins: &Logins,
 ) -> Result<(), SettingsError> {
-    match logins {
-        Logins::Profile(name) => crate::profiles::folder(env, name)
-            .map(|_| ())
-            .map_err(|e| SettingsError::Refused(format!("{key}: {e}"))),
-        _ => Ok(()),
-    }
+    let Some(name) = logins.profile() else {
+        return Ok(());
+    };
+    crate::profiles::folder(env, name)
+        .map(|_| ())
+        .map_err(|e| SettingsError::Refused(format!("{key}: {e}")))
 }
 
 /// Gives the trusted source `source` the choice `logins`, or takes it off the list with `None`,
@@ -717,12 +733,12 @@ mod tests {
         let request = kept
             .start("https://example.com/a.git", Asked::default())
             .request;
-        assert_eq!(request.logins_of(true), Logins::None);
+        assert_eq!(request.logins_of(true), Logins::NONE);
         assert_eq!(
             request,
             Request {
                 into_is_default: true,
-                default_logins: Logins::Profile("work".into()),
+                default_logins: Logins::parse("work").unwrap(),
                 trusted: kept.trusted(),
                 clones_in: Some("/src".into()),
                 ..Request::default()
@@ -819,17 +835,17 @@ mod tests {
             let entry = |t: Trusted| format!("{}={}", t.source, t.logins);
             kept.into_iter().map(entry).collect::<Vec<_>>()
         };
-        trust(&env, "github.com/hivevm/*", Some(&Logins::Host)).unwrap();
-        trust(&env, "github.com/hivevm/x", Some(&Logins::None)).unwrap();
+        trust(&env, "github.com/hivevm/*", Some(&Logins::HOST)).unwrap();
+        trust(&env, "github.com/hivevm/x", Some(&Logins::NONE)).unwrap();
         // Another spelling of an entry takes its place.
-        trust(&env, "GitHub.com/hivevm/x.git", Some(&Logins::Host)).unwrap();
+        trust(&env, "GitHub.com/hivevm/x.git", Some(&Logins::HOST)).unwrap();
         assert_eq!(
             listed(),
             ["GitHub.com/hivevm/x.git=host", "github.com/hivevm/*=host"]
         );
         for (source, logins) in [
-            ("github.com/*", Some(Logins::Host)),
-            ("github.com/a/b", Some(Logins::Profile("absent".into()))),
+            ("github.com/*", Some(Logins::HOST)),
+            ("github.com/a/b", Some(Logins::parse("absent").unwrap())),
             ("github.com/a/b", None),
         ] {
             let error = trust(&env, source, logins.as_ref()).unwrap_err();

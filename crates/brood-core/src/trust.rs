@@ -129,7 +129,7 @@ mod tests {
     fn an_owner_whose_name_ends_in_git_is_no_other_owner() {
         let list = [Trusted {
             source: "git.example/a.git/*".into(),
-            logins: Logins::Host,
+            logins: Logins::HOST,
         }];
         assert!(matching(&list, "https://git.example/a/x").is_none());
         assert!(matching(&list, "https://git.example/a.git/x").is_some());

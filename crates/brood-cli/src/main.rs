@@ -54,9 +54,10 @@ enum Command {
         #[arg(long)]
         allow_host_command: bool,
         /// The logins of Claude Code and gh a new Workspace gets: host for the host's own, none, or
-        /// the name of a profile `brood logins` lists. Without it, a local folder's gets what the
-        /// setting logins.default says, and a Git URL's what a trusted source gives, else none;
-        /// read its definition first.
+        /// the name of a profile `brood logins` lists. With :claude or :gh behind it, as in
+        /// host:gh, only that program gets its login. Without the option, a local folder's gets
+        /// what the setting logins.default says, and a Git URL's what a trusted source gives, else
+        /// none; read its definition first.
         #[arg(long, value_name = "CHOICE")]
         logins: Option<String>,
         /// The same as --logins host.
@@ -322,7 +323,7 @@ async fn main() -> ExitCode {
             display,
         } => {
             let logins = match logins.map(|text| Logins::parse(&text)).transpose() {
-                Ok(logins) => logins.or(share_logins.then_some(Logins::Host)),
+                Ok(logins) => logins.or(share_logins.then_some(Logins::HOST)),
                 Err(error) => {
                     eprintln!("brood: {error}");
                     return ExitCode::FAILURE;
@@ -466,7 +467,7 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-chosen-per-workspace
+/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-chosen-per-program
 /// §11), or changes the list of trusted sources (SEC-logins-given-by-trusted-sources §4).
 async fn logins(action: Option<LoginsAction>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
@@ -577,7 +578,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     };
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-logins-chosen-per-workspace §3, SEC-engine-socket-kept-out §3).
+    // SEC-logins-chosen-per-program §3, SEC-engine-socket-kept-out §3).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {

@@ -1151,11 +1151,11 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-chosen-per-workspace
+// Verifies: SEC-logins-chosen-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
-    // A clone made before into a host folder, whose Definition binds the host's Claude Code
-    // folder itself: refused without shareLogins, started with it.
+    // A clone made before into a host folder, whose Definition binds a folder inside the host's
+    // Claude Code folder: refused without shareLogins, started with it.
     let url = "https://example.com/team/shared.git";
     let into = scratch().join("into-logins");
     let clone = into.join("shared");
@@ -1167,7 +1167,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     .unwrap();
     std::fs::write(
         clone.join(".devcontainer.json"),
-        r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude,target=/c,type=bind" ] }"#,
+        r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#,
     )
     .unwrap();
     let served = Served::start(Fake::default()).await;
@@ -1204,6 +1204,34 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     let (phases, done) = start_over(&served, request(true)).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
+}
+
+// Verifies: SEC-logins-chosen-per-program
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
+    let url = "https://example.com/team/mounts.git";
+    let into = scratch().join("into-mounts");
+    let clone = into.join("mounts");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    std::fs::write(
+        clone.join(".git/config"),
+        format!("[remote \"origin\"]\n\turl = {url}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        clone.join(".devcontainer.json"),
+        r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude,target=/c,type=bind" ] }"#,
+    )
+    .unwrap();
+    let served = Served::start(Fake::default()).await;
+    let request = serde_json::json!({
+        "source": url, "into": into.display().to_string(), "claude": false,
+    });
+    let (phases, done) = start_over(&served, request).await;
+    assert_eq!(done["done"]["name"], "mounts", "{done}");
+    for phase in ["logins-replaced", "logins-withheld"] {
+        assert!(phases.iter().any(|p| p == phase), "{phase}: {phases:?}");
+    }
 }
 
 // Verifies: API-settings-name-trusted-urls G-37
@@ -1282,7 +1310,43 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-chosen-per-workspace
+// Verifies: SEC-logins-chosen-per-program SEC-logins-given-by-trusted-sources
+#[tokio::test(flavor = "multi_thread")]
+async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url() {
+    let home = scratch().join("home-of-usual-logins");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "logins.default": "host:claude", "logins.trusted": { "example.com/me/*": "host" } }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::default(), "claude", false, None, &home).await;
+    for (query, logins, trusted) in [
+        ("", "host:claude", None),
+        (
+            "?url=https://example.com/me/app.git",
+            "host",
+            Some("example.com/me/*"),
+        ),
+        ("?url=https://example.com/other/app.git", "none", None),
+        ("?url=https://example.com.evil.test/me/app", "none", None),
+    ] {
+        let (status, body) = served
+            .send("GET", &format!("/api/v1/usual-logins{query}"))
+            .await;
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            (status, answer),
+            (
+                200,
+                serde_json::json!({ "logins": logins, "trusted": trusted })
+            ),
+            "{query}"
+        );
+    }
+}
+
+// Verifies: SEC-logins-chosen-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
     let home = scratch().join("home-of-logins");

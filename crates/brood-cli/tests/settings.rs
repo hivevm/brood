@@ -1,7 +1,7 @@
 //! `brood settings` lists, sets, and takes back the user's settings, and the other commands hold to
 //! them.
 //!
-//! Verifies: API-settings-name-trusted-urls SEC-logins-chosen-per-workspace
+//! Verifies: API-settings-name-trusted-urls SEC-logins-chosen-per-program
 
 use std::path::PathBuf;
 use std::process::Command;

@@ -243,3 +243,85 @@ async fn the_menu_of_the_conversations_goes_to_each_prompt_of_the_chat() {
     )
     .await;
 }
+
+const START: &str = r##"(() => {
+    const on = (id) => document.getElementById(id).checked;
+    return [on("login-gh"), on("login-claude"), on("start-remote")];
+})()"##;
+
+/// Types `url` into the field of the Git URL.
+fn typed(url: &str) -> String {
+    format!(
+        r##"(() => {{
+            const from = document.getElementById("clone-from");
+            from.value = "{url}";
+            from.dispatchEvent(new Event("input"));
+        }})()"##
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_start_dialog_switches_each_login_and_leaves_an_unknown_repository_without() {
+    //! Verifies: SEC-logins-chosen-per-program SEC-logins-given-by-trusted-sources G-34
+    let (home, _, claude) = conversations("page-start");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "logins.trusted": { "example.com/me/*": "host:gh" } }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    // What the page sends to the start is kept, and nothing starts.
+    page.run("window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }")
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.until(&format!("JSON.stringify({START}) === '[true,true,false]'"))
+        .await;
+    assert_eq!(
+        page.ask(r#"document.getElementById("display")"#).await,
+        Ok(Value::Null)
+    );
+    // A trusted source gives what its entry says, and any other repository nothing.
+    page.run(&typed("https://example.com/me/app.git")).await;
+    page.until(&format!(
+        "JSON.stringify({START}) === '[true,false,false]' && \
+         document.getElementById('logins-note').textContent.includes('example.com/me/*')"
+    ))
+    .await;
+    page.run(&typed("https://example.com/other/app.git")).await;
+    page.until(&format!(
+        "JSON.stringify({START}) === '[false,false,false]' && \
+         document.getElementById('start-remote').disabled"
+    ))
+    .await;
+    let submit = r#"document.getElementById("start").requestSubmit()"#;
+    page.run(submit).await;
+    let last = "sent.filter((m) => m.source).at(-1)";
+    page.until(&format!("{last}?.source.includes('other')"))
+        .await;
+    // Left as they were, the switches name no choice, and Brood decides.
+    assert_eq!(page.ask(&format!("{last}.logins")).await, Ok(Value::Null));
+
+    // One switched on is the user's choice, and it outlives a change of the URL.
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.run(&typed("https://example.com/other/lib.git")).await;
+    page.run(r#"document.getElementById("login-gh").click()"#)
+        .await;
+    page.run(&typed("https://example.com/other/lib2.git")).await;
+    page.run(submit).await;
+    page.until(&format!("{last}?.source.includes('lib2')"))
+        .await;
+    assert_eq!(
+        page.ask(&format!("{last}.logins")).await,
+        Ok(json!("host:gh"))
+    );
+    assert_eq!(
+        page.ask(&format!("'withRemote' in {last}")).await,
+        Ok(json!(false))
+    );
+}

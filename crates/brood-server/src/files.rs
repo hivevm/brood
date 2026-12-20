@@ -60,13 +60,86 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| Status::internal(e.to_string()))?
 }
 
+/// The folders of a login that a user's environment names, beneath `home`, and the file in each.
+const IN_HOME: [&str; 2] = [".claude/.credentials.json", ".config/gh/hosts.yml"];
+
+/// Every place in the container where the file of a login may lie: where the environment of the
+/// Workspace's user names it, where Brood mounts it, and at each mount point, since a Definition may
+/// name a place of its own (SEC-logins-chosen-per-program §3, §10).
+fn login_files(env: &dyn Fn(&str) -> Option<String>, mountinfo: &str) -> Vec<PathBuf> {
+    let folder = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let mut files = vec![
+        PathBuf::from("/brood/claude/.credentials.json"),
+        PathBuf::from("/brood/gh/hosts.yml"),
+    ];
+    files.extend(folder("CLAUDE_CONFIG_DIR").map(|f| f.join(".credentials.json")));
+    files.extend(folder("GH_CONFIG_DIR").map(|f| f.join("hosts.yml")));
+    files.extend(folder("XDG_CONFIG_HOME").map(|f| f.join("gh/hosts.yml")));
+    let home = folder("HOME");
+    // The kernel writes a space and the like in a path as `\040`.
+    let points = mountinfo.lines().filter_map(|l| l.split(' ').nth(4));
+    let points = points.map(|p| PathBuf::from(unescaped(p)));
+    for place in home.into_iter().chain(points) {
+        files.extend(IN_HOME.map(|file| place.join(file)));
+        files.extend([".credentials.json", "hosts.yml"].map(|file| place.join(file)));
+    }
+    files
+}
+
+/// `text` with each `\` and three octal digits as the byte they name.
+fn unescaped(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let code = (bytes[at] == b'\\')
+            .then(|| text.get(at + 1..at + 4))
+            .flatten()
+            .and_then(|digits| u8::from_str_radix(digits, 8).ok());
+        out.push(code.unwrap_or(bytes[at]));
+        at += if code.is_some() { 4 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Whether `file` is one of `logins`, by device and inode, so that a link to it counts too.
+fn is_one_of(file: &std::fs::Metadata, logins: &[PathBuf]) -> bool {
+    logins
+        .iter()
+        .filter_map(|login| std::fs::metadata(login).ok())
+        .any(|login| login.dev() == file.dev() && login.ino() == file.ino())
+}
+
+/// `read` for a file that is shown to a person: the file of a login is refused
+/// (SEC-logins-chosen-per-program §10).
+pub(crate) async fn show(path: String) -> Result<ReadFileStream, Status> {
+    let mountinfo = std::fs::read_to_string("/proc/self/mountinfo")
+        .map_err(|e| Status::internal(format!("the mounts cannot be read to tell a login: {e}")))?;
+    open(
+        path,
+        login_files(&|name| std::env::var(name).ok(), &mountinfo),
+    )
+    .await
+}
+
 /// Opens the file at `path` and returns the stream of its content.
 pub(crate) async fn read(path: String) -> Result<ReadFileStream, Status> {
+    open(path, Vec::new()).await
+}
+
+async fn open(path: String, logins: Vec<PathBuf>) -> Result<ReadFileStream, Status> {
     let path = checked(&path)?;
     let opened = path.clone();
     let mut file = blocking(move || {
         let file = std::fs::File::open(&opened).map_err(|e| io_status(&opened, e))?;
-        if file.metadata().map_err(|e| io_status(&opened, e))?.is_dir() {
+        let metadata = file.metadata().map_err(|e| io_status(&opened, e))?;
+        if is_one_of(&metadata, &logins) {
+            return Err(Status::permission_denied(format!(
+                "{} holds a login, which brood shows nobody",
+                opened.display()
+            )));
+        }
+        if metadata.is_dir() {
             return Err(Status::failed_precondition(format!(
                 "{} is a directory; list it instead",
                 opened.display()
@@ -184,6 +257,51 @@ pub(crate) async fn list(path: String) -> Result<Vec<DirEntry>, Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Verifies: SEC-logins-chosen-per-program
+    #[tokio::test]
+    async fn a_logins_file_is_shown_by_no_path_and_by_no_link() {
+        let root = std::env::temp_dir().join(format!("brood-show-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let at = |path: &str| root.join(path);
+        for folder in ["home/.claude", "home/.config/gh", "named", "a mount"] {
+            std::fs::create_dir_all(at(folder)).unwrap();
+        }
+        let secrets = [
+            "home/.claude/.credentials.json",
+            "home/.config/gh/hosts.yml",
+            "named/.credentials.json",
+            "a mount/hosts.yml",
+        ];
+        for secret in secrets {
+            std::fs::write(at(secret), "secret").unwrap();
+        }
+        std::fs::write(at("home/.claude/settings.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(at(secrets[0]), at("soft")).unwrap();
+        std::os::unix::fs::symlink(at("home"), at("folder")).unwrap();
+        std::fs::hard_link(at(secrets[1]), at("hard")).unwrap();
+        let env = |name: &str| match name {
+            "HOME" => Some(at("home").display().to_string()),
+            "CLAUDE_CONFIG_DIR" => Some(at("named").display().to_string()),
+            _ => None,
+        };
+        let point = at("a mount").display().to_string().replace(' ', "\\040");
+        let mountinfo = format!("36 35 98:0 /mnt {point} rw,noatime - ext4 /dev/root rw\n");
+        let logins = || login_files(&env, &mountinfo);
+        let path = |path: &str| at(path).display().to_string();
+        let links = ["soft", "folder/.claude/.credentials.json", "hard"];
+        for refused in secrets.into_iter().chain(links) {
+            let error = open(path(refused), logins()).await.unwrap_err();
+            assert_eq!(error.code(), tonic::Code::PermissionDenied, "{refused}");
+            assert!(!error.message().contains("secret"), "{error}");
+            // Other callers read it, as a process of the Workspace does.
+            read(path(refused)).await.unwrap();
+        }
+        open(path("home/.claude/settings.json"), logins())
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn only_absolute_paths_without_dot_dot_pass() {

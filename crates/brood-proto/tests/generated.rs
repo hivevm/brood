@@ -61,6 +61,15 @@ impl Brood for Every {
         Ok(Response::new(tokio_stream::empty()))
     }
 
+    type ShowFileStream = Empty<Result<FileChunk, Status>>;
+
+    async fn show_file(
+        &self,
+        _: Request<ReadFileRequest>,
+    ) -> Result<Response<Self::ShowFileStream>, Status> {
+        Ok(Response::new(tokio_stream::empty()))
+    }
+
     async fn write_file(
         &self,
         _: Request<Streaming<WriteFileInput>>,
