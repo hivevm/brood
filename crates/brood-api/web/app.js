@@ -8,6 +8,7 @@ import { render as renderMarkdown } from "/markdown.js";
 import { Held, isHeld, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import "/pick.js";
+import { isImage } from "/tools.js";
 import { hostSettings, onChange, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
@@ -1355,6 +1356,55 @@ const thoughtNode = (thought, opened) =>
 const reportNode = (report, opened) =>
   foldNode(report.failed ? "report failed" : "report", report.about, report, opened);
 
+// An image in the chat: a button that shows it as large as it fits. Where it cannot be shown, such
+// as one whose file is gone, `instead` takes its place.
+function pictureNode(src, name, instead) {
+  const image = element("img", { src, alt: name });
+  const button = element("button", { type: "button", className: "picture", title: name, ariaLabel: `Show ${name}` }, image);
+  // It takes its room only now, and the chat stays at its end where it was there.
+  image.addEventListener("load", () => {
+    const box = $("chat");
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 40 + button.offsetHeight) box.scrollTop = box.scrollHeight;
+  });
+  image.addEventListener("error", () => button.replaceWith(instead()));
+  button.addEventListener("click", () => {
+    $("picture").replaceChildren(element("img", { src, alt: name }));
+    $("picture").showModal();
+  });
+  return button;
+}
+
+$("picture").addEventListener("click", () => $("picture").close());
+
+const picturesNode = (images) => element("div", { className: "pictures" },
+  ...images.map((src, i) => pictureNode(src, `image ${i + 1}`, () => element("span", { className: "muted", textContent: "[image]" }))));
+
+const fileAddress = (workspace, path) => `/api/v1/workspaces/${encodeURIComponent(workspace)}/file?path=${encodeURIComponent(path)}`;
+
+// The files of a message by their paths in the Workspace: an image shows, and any other opens in
+// the preview. One of a chat kept from before has its name alone.
+function filesNode(workspace, paths) {
+  return element("ul", { className: "files" }, ...paths.map((path) => {
+    // Without the time that an upload has before its name.
+    const name = path.split("/").pop().replace(path.includes("/.brood/uploads/") ? /^\d+-/ : "", "");
+    const link = () => {
+      const button = element("button", { type: "button", className: "file", textContent: name, title: path });
+      button.addEventListener("click", () => {
+        previewOpener = button;
+        openPreview(path.replace(/[%#:]/g, encodeURIComponent));
+      });
+      return button;
+    };
+    if (!path.includes("/")) return element("li", { textContent: name });
+    return element("li", {}, path.startsWith("/") && isImage(path) ? pictureNode(fileAddress(workspace, path), name, link) : link());
+  }));
+}
+
+const userNode = (workspace, { text, files, images }) => element("div", { className: "message user" },
+  ...(text ? [element("div", { className: "bubble", textContent: text })] : []),
+  ...(images?.length ? [picturesNode(images)] : []),
+  ...(files?.length ? [filesNode(workspace, files)] : []));
+
 // Draws the chat. It stays at its end where it was there, or where `toEnd` asks for it.
 function renderChat(toEnd = true) {
   if (!selected) return;
@@ -1367,14 +1417,7 @@ function renderChat(toEnd = true) {
   showSuggestion();
   renderAttachments();
   const nodes = [...(histories[name]?.end == null ? chat.before ?? [] : []), ...chat.messages].map((m) => {
-    if (m.role === "user") {
-      const parts = [element("div", { className: "bubble", textContent: m.text })];
-      if (m.files?.length) {
-        parts.push(element("ul", { className: "files" },
-          ...m.files.map((f) => element("li", { textContent: f, title: f }))));
-      }
-      return element("div", { className: "message user" }, ...parts);
-    }
+    if (m.role === "user") return userNode(name, m);
     const body = element("div", { className: "markdown" });
     body.append(markdown(m.text));
     const parts = [body];
@@ -1490,9 +1533,13 @@ function stepNode(steps, tool, isRunning) {
 function fillStep({ node, tool }) {
   if (!node.open) return;
   const part = (label, text) => [element("div", { className: "step-label", textContent: label }), element("pre", { textContent: text })];
+  const resultParts = ({ text, images }) => {
+    const [label, pre] = part("Result", text || "(empty)");
+    return [label, ...(text || !images.length ? [pre] : []), ...(images.length ? [picturesNode(images)] : [])];
+  };
   // What stands there stays, since the user may read it.
   if (tool.input && !node.querySelector(".input")) node.append(element("div", { className: "input" }, ...part("Input", tool.input)));
-  if (tool.result && !node.querySelector(".result")) node.append(element("div", { className: "result" }, ...part("Result", tool.result.text || "(empty)")));
+  if (tool.result && !node.querySelector(".result")) node.append(element("div", { className: "result" }, ...resultParts(tool.result)));
 }
 
 function renderHistory() {
@@ -1525,13 +1572,22 @@ function renderHistory() {
       nodes.push(steps.get(key));
       continue;
     }
+    if (message.role === "sent") {
+      const key = `sent ${message.id}`;
+      if (!steps.has(key)) {
+        steps.set(key, element("div", { className: "message sent" },
+          ...(message.caption ? [element("div", { className: "caption", textContent: message.caption })] : []), filesNode(name, message.files)));
+      }
+      nodes.push(steps.get(key));
+      continue;
+    }
     const meta = message.role === "assistant" ? metas?.get(message.uuid) : undefined;
     // Each is built once, since a long history is drawn again with every answer.
     if (!message.node || message.metaShown !== meta || message.repository !== repositories[name]) {
       message.metaShown = meta;
       message.repository = repositories[name];
       message.node = message.role === "user"
-        ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
+        ? userNode(name, message)
         : message.role === "thought" ? thoughtNode(message, history?.opened)
         : message.role === "report" ? reportNode(message, history?.opened)
         : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)),
@@ -2256,7 +2312,7 @@ $("prompt").addEventListener("submit", async (event) => {
   if (!text && !files.length) return;
   const chat = chatOf(name);
   const typedText = text;
-  const message = { role: "user", text, files: files.map((f) => f.name), uuid: newId() };
+  const message = { role: "user", text, files: files.map((f) => f.path), uuid: newId() };
   chat.messages.push(message);
   saveChat(name, chat);
   // One that failed stays, with its error, until the user leaves it out.
@@ -2402,7 +2458,8 @@ function renderAttachments() {
       renderAttachments();
     });
     const label = f.state === "uploading" ? `${f.name} · uploading` : f.state === "failed" ? `${f.name} · ${f.error}` : f.name;
-    return element("li", { className: f.state, title: f.path ?? f.error ?? f.name }, label, remove);
+    return element("li", { className: f.state, title: f.path ?? f.error ?? f.name },
+      f.state === "done" && isImage(f.path) ? element("img", { src: fileAddress(name, f.path), alt: f.name }) : label, remove);
   }));
   $("attachments").hidden = list.length === 0;
   showSend();
@@ -3236,7 +3293,7 @@ async function openPreview(address, base = null) {
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     // A line is shown in the source, which alone has lines.
-    shown = bytes.includes(0)
+    shown = isImage(file.path) ? { ...file, bytes, image: fileAddress(workspace.name, file.path) } : bytes.includes(0)
       ? { ...file, bytes, note: "This file is binary; download it to open it." }
       : { ...file, bytes, text: new TextDecoder().decode(bytes), source: file.line != null };
   } catch (error) {
@@ -3285,7 +3342,9 @@ function renderPreview() {
   $("preview-download").hidden = !bytes;
   $("preview-copy").hidden = text == null;
   body.scrollTo(0, 0);
-  if (text == null) {
+  if (preview.image) {
+    body.replaceChildren(element("img", { src: preview.image, alt: name }));
+  } else if (text == null) {
     body.replaceChildren(element("p", { className: "muted", textContent: note }));
   } else if (renders && !preview.source) {
     body.replaceChildren(page);

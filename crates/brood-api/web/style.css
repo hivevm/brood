@@ -1,3 +1,9 @@
+/* The font of the page, but for code. Its ranges are those of the package it comes from. */
+@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-ext-wght-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Hanken Grotesk"; font-style: italic; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-ext-wght-italic.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-wght-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Hanken Grotesk"; font-style: italic; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-wght-italic.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
 :root {
   color-scheme: light dark;
   --bg: light-dark(#ffffff, #262624);
@@ -22,7 +28,7 @@
   --radius: 0.6rem;
   /* The messages are as wide as the prompt. */
   --chat-width: 48rem;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
 }
 
@@ -129,7 +135,7 @@ pre {
 
 h1 {
   margin: 0;
-  font: 600 1.45rem/1 Georgia, "Times New Roman", serif;
+  font: 600 1.45rem/1 "Hanken Grotesk", system-ui, sans-serif;
   letter-spacing: -0.01em;
 }
 
@@ -321,7 +327,7 @@ main {
   margin: 0 auto;
 }
 
-#start h2 { margin: 0 0 0.8rem; font: 500 1.6rem/1.2 Georgia, "Times New Roman", serif; }
+#start h2 { margin: 0 0 0.8rem; font: 500 1.6rem/1.2 "Hanken Grotesk", system-ui, sans-serif; }
 #start > label { font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem; }
 #start-hint { margin: 0; }
 .with-button { display: flex; gap: 0.45rem; }
@@ -339,7 +345,7 @@ main {
   border-radius: var(--radius);
 }
 #folder-chooser::backdrop, #rebuild::backdrop { background: rgb(0 0 0 / 0.35); }
-#folder-chooser h2, #rebuild h2 { margin: 0 0 0.6rem; font: 500 1.25rem/1.2 Georgia, "Times New Roman", serif; }
+#folder-chooser h2, #rebuild h2 { margin: 0 0 0.6rem; font: 500 1.25rem/1.2 "Hanken Grotesk", system-ui, sans-serif; }
 #folder-chooser .entries { height: min(22rem, 50vh); margin-top: 0.5rem; }
 #folder-chooser p, #rebuild p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
 #folder-chooser .row, #rebuild .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
@@ -820,6 +826,22 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 .choices svg.tick { color: var(--check); }
 .choices hr { margin: 0.35rem 0.6rem; border: none; border-top: 1px solid var(--line); }
 
+/* An image in the chat, which a click shows as large as it fits. */
+button.picture { display: block; max-width: 100%; padding: 0; overflow: hidden; background: var(--sunken); border-radius: 0.8rem; cursor: zoom-in; }
+button.picture img { display: block; max-width: 100%; max-height: 24rem; }
+button.picture:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+.pictures { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; }
+.step .pictures { margin-left: 0.95rem; }
+.message .files button.picture img { max-height: 12rem; }
+.message .files li:has(.picture), .attachments li:has(img) { padding: 0; background: none; border: 0; }
+.attachments li img { max-width: 8rem; max-height: 4rem; border: 1px solid var(--line); border-radius: 0.5rem; }
+button.file { padding: 0; font-size: inherit; background: none; border: 0; overflow-wrap: anywhere; text-align: left; }
+button.file:hover { text-decoration: underline; }
+#picture { max-width: 96vw; max-height: 96vh; padding: 0; background: none; border: 0; cursor: zoom-out; }
+#picture img { display: block; max-width: 96vw; max-height: 96vh; border-radius: 0.5rem; background: var(--panel); }
+#picture::backdrop { background: rgb(0 0 0 / 0.6); }
+#preview-body > img { display: block; max-width: calc(100% - 2rem); margin: 1rem; }
+
 .attachments, .slash {
   list-style: none;
   width: 100%;
@@ -844,8 +866,10 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 .attachments li.uploading { color: var(--muted); }
 .attachments li.failed { color: var(--danger); }
 .attachments li button { padding: 0 0.35rem; font-size: 0.8rem; background: transparent; border-color: transparent; }
-.message .files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; list-style: none; margin: 0.3rem 0 0; padding: 0; }
+.message .files { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 0.3rem; list-style: none; margin: 0.3rem 0 0; padding: 0; }
 .message .files li { padding-right: 0.6rem; color: var(--muted); }
+.message.sent .files { flex-direction: column; justify-content: flex-start; gap: 0.5rem; }
+.message.sent .files button.picture img { max-height: 24rem; }
 .message.user { flex-direction: column; align-items: flex-end; }
 
 .slash {

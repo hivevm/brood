@@ -858,7 +858,9 @@ how long, such as *Reading notes.txt*, what a command is for, or *Running agent*
 does. Each tool it used stays above as a line: green once it is done, red where it failed, and grey
 where nothing is known of its end, as of one that waits for your permission. A command or an agent
 in the background is green once it was started. A click opens its input and its result, the first
-10,000 characters of each; an image in a result shows as *[image]*.
+10,000 characters of each, and the images of the result. Files that Claude Code hands to you stand
+in the chat itself, with what it says of them: an image shows, and any other opens beside the chat.
+A click on an image shows it as large as it fits.
 
 **What an agent reports.** The report of an agent, and that a command in the background ended, reach
 Claude Code as a user's message. The chat shows them as a line, such as *Report of an agent*, that
@@ -921,7 +923,8 @@ Any other, such as a skill in the Workspace's `.claude`, goes to Claude Code.
 
 **Files for a prompt.** A file pasted, dropped, or added with *+*, such as a screenshot, of at most
 20 MiB, goes into `.brood/uploads/` of the Workspace's folder, which git ignores, and the prompt
-names it. The files stay there until you delete them.
+names it. The chat shows an image among them, and any other file by its name. The files stay there
+until you delete them.
 
 ### Files beside the chat
 

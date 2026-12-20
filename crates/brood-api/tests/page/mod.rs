@@ -808,3 +808,128 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         Ok(json!("host"))
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_over() {
+    //! Verifies: API-uploads-written-into-workspace G-35
+    let (home, transcripts, claude) = conversations("page-images");
+    std::fs::write(home.join("agents.json"), "[]").unwrap();
+    const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let uploads = home.join(".brood/uploads");
+    std::fs::create_dir_all(&uploads).unwrap();
+    let image = uploads.join("17-a shot#1.png");
+    let decoded = std::process::Command::new("sh")
+        .args(["-c", r#"printf %s "$1" | base64 -d >"$2""#, "_", DOT])
+        .arg(&image)
+        .status()
+        .unwrap();
+    assert!(decoded.success());
+    let notes = uploads.join("18-notes.txt");
+    std::fs::write(&notes, "Some notes.").unwrap();
+    let [image, notes] = [&image, &notes].map(|p| p.display().to_string());
+    let of = |n: usize, role: &str, content: Value| {
+        json!({
+            "type": role, "uuid": format!("line-{n}"), "timestamp": format!("2026-12-20T00:{n:02}:00.000Z"),
+            "message": { "role": role, "content": content },
+        })
+        .to_string()
+    };
+    let used = |id: &str, name: &str, input: Value| json!([{ "type": "tool_use", "id": id, "name": name, "input": input }]);
+    let gave = |id: &str, content: Value| json!([{ "type": "tool_result", "tool_use_id": id, "content": content }]);
+    let png = |kind: &str| json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": DOT } });
+    let gone = "/brood-none/gone.png";
+    let lines = [
+        line(
+            1,
+            "user",
+            &format!("Look at this.\n\nAttached files:\n- {image}\n- {notes}"),
+        ),
+        of(
+            2,
+            "assistant",
+            used("read", "Read", json!({ "file_path": "/x.png" })),
+        ),
+        of(
+            3,
+            "user",
+            gave("read", json!([png("image/png"), png("image/svg+xml")])),
+        ),
+        of(
+            4,
+            "assistant",
+            used(
+                "send",
+                "SendUserFile",
+                json!({ "files": [image, gone], "caption": "Two shots" }),
+            ),
+        ),
+        of(5, "user", gave("send", json!("2 files delivered"))),
+    ];
+    std::fs::write(
+        transcripts.join(format!("{FIRST}.jsonl")),
+        lines.join("\n") + "\n",
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "images").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    page.run(OPEN_MENU).await;
+    let entry = format!(r#"document.querySelector('#conversations-menu [title="{FIRST}"]')"#);
+    page.until(&format!("{entry} !== null")).await;
+    page.run(&format!("{entry}.click()")).await;
+
+    // The prompt shows its image, its other file by name, and not their paths.
+    let shown =
+        |at: &str| format!("[...document.querySelectorAll('{at} img')].map((i) => i.naturalWidth)");
+    page.until(&format!(
+        "JSON.stringify({}) === '[1]'",
+        shown("#history .message.user")
+    ))
+    .await;
+    assert_eq!(
+        page.ask("document.querySelector('#history .message.user').innerText.split(/\\n+/)")
+            .await,
+        Ok(json!(["Look at this.", "notes.txt"]))
+    );
+    // What was handed over stands in the chat itself, and a file that is gone by its name.
+    page.until(&format!(
+        "JSON.stringify({}) === '[1]' && \
+         document.querySelector('.message.sent').innerText.split(/\\n+/).join() === 'Two shots,gone.png'",
+        shown(".message.sent")
+    ))
+    .await;
+    // The result of a tool shows the image it holds, and no other kind.
+    page.run("document.querySelector('.step summary').click()")
+        .await;
+    page.until(&format!(
+        "JSON.stringify({}) === '[1]' && \
+         document.querySelector('.step .result pre').textContent === '[image]'",
+        shown(".step .result")
+    ))
+    .await;
+    page.run("document.querySelector('.step .picture').click()")
+        .await;
+    page.until("document.getElementById('picture').open && document.querySelector('#picture img').naturalWidth === 1")
+        .await;
+    page.run("document.querySelector('#picture img').click()")
+        .await;
+    page.until("!document.getElementById('picture').open").await;
+    // Any other file opens beside the chat.
+    page.run("document.querySelector('.message.user .file').click()")
+        .await;
+    page.until("document.getElementById('preview-body').textContent.includes('Some notes.')")
+        .await;
+
+    // The page has its own font, also for its headings.
+    page.until("[...document.fonts].some((f) => f.family.includes('Hanken Grotesk') && f.status === 'loaded')")
+        .await;
+    assert_eq!(
+        page.ask("[...document.querySelectorAll('body, h1, h2, button')].every((n) => getComputedStyle(n).fontFamily.includes('Hanken Grotesk'))")
+            .await,
+        Ok(json!(true))
+    );
+}

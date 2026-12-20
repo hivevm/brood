@@ -46,8 +46,27 @@ export function inputText(input) {
   }).join("\n"));
 }
 
+// The images of a message or a result that came with it, each as an address that loads nothing. An
+// SVG is none of them, and one that lies elsewhere is not fetched.
+export function imagesOf(content) {
+  if (!Array.isArray(content)) return [];
+  return content.map((b) => (b?.type === "image" ? b.source : null))
+    .filter((s) => s?.type === "base64" && /^image\/(png|jpeg|gif|webp)$/.test(s.media_type) && /^[\w+/=\s]+$/.test(s.data))
+    .map((s) => `data:${s.media_type};base64,${s.data}`);
+}
+
+// Whether the browser shows the file of this name as an image.
+export const isImage = (path) => /\.(png|jpe?g|gif|webp)$/i.test(path);
+
+// The files that a tool hands to the user, with what it says of them; null for any other tool.
+export function sentBy(name, input) {
+  const files = name === "SendUserFile" && Array.isArray(input?.files) ? input.files.filter((f) => typeof f === "string") : [];
+  return files.length ? { files, caption: typeof input.caption === "string" ? input.caption : "" } : null;
+}
+
 export function resultText(content) {
   if (typeof content === "string") return cut(content);
   if (!Array.isArray(content)) return "";
-  return cut(content.map((b) => (typeof b?.text === "string" ? b.text : `[${b?.type ?? "unknown"}]`)).join("\n"));
+  // An image that shows needs no word for it.
+  return cut(content.filter((b) => !imagesOf([b]).length).map((b) => (typeof b?.text === "string" ? b.text : `[${b?.type ?? "unknown"}]`)).join("\n"));
 }

@@ -901,7 +901,7 @@ fn the_vendored_files_match_their_recorded_checksums() {
         assert_eq!(actual.split(' ').next(), Some(sum), "{file}");
         checked += 1;
     }
-    assert_eq!(checked, 3);
+    assert_eq!(checked, 7);
 }
 
 #[tokio::test(flavor = "multi_thread")]

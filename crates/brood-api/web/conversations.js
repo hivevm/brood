@@ -2,7 +2,7 @@
 // (API-conversations-listed-by-transcript). Claude Code's format is internal and changes between
 // its versions, so a line this page does not know is skipped (§6). Nothing of it is stored (§5).
 
-import { aboutOf, inputText, isTool, resultText } from "/tools.js";
+import { aboutOf, imagesOf, inputText, isTool, resultText, sentBy } from "/tools.js";
 
 const at = (workspace) => `/api/v1/workspaces/${encodeURIComponent(workspace)}/conversations`;
 
@@ -86,8 +86,18 @@ function typed(text) {
   return `${part("name")} ${part("args")}`.trim();
 }
 
+// The files this page named below a prompt, which it uploaded (API-uploads-written-into-workspace),
+// and the prompt without them.
+const ATTACHED = /\n\nAttached files:\n((?:- \/[^\n]*\/\.brood\/uploads\/[^\n/]+(?:\n|$))+)$/;
+
+function withFiles(text) {
+  const named = ATTACHED.exec(text);
+  if (!named) return { text, files: [] };
+  return { text: text.slice(0, named.index), files: named[1].trimEnd().split("\n").map((file) => file.slice(2)) };
+}
+
 // What one line of a transcript, or of Claude Code's output, says: `{role, text}` of the user and
-// the assistant, `{role: "tools", tools}` with the `id`, the `name`, what it is `about`, and the
+// the assistant, with the `images` and the `files` handed over, `{role: "tools", tools}` with the `id`, the `name`, what it is `about`, and the
 // `input` of each, `{role: "results", results}` with the `id` of the tool, its `text`, and whether
 // it `failed`, `{role: "thought", text, seconds}`, and `{role: "report", about, text, failed}`.
 // Each has the `uuid` both give the line. A thought took the time since `from`, when the line
@@ -119,12 +129,13 @@ function said(given, from) {
   const seconds = took >= 1 ? took : null;
   if (line.type === "assistant" && thoughts.length && (thought || seconds)) messages.push({ role: "thought", text: thought, seconds, uuid, at: timestamp });
   const text = (line.type === "user" ? texts.filter((t) => !ADDED.test(t)).map(typed) : texts).join("\n\n").trim();
-  if (text) messages.push({ role: line.type, text, uuid, at: timestamp });
+  const images = line.type === "user" ? imagesOf(content) : [];
+  if (text || images.length) messages.push({ role: line.type, ...(line.type === "user" ? withFiles(text) : { text }), images, uuid, at: timestamp });
   const tools = blocks.filter(isTool)
-    .map((b) => ({ id: b.id, name: b.name, about: aboutOf(b.input), input: inputText(b.input) }));
+    .map((b) => ({ id: b.id, name: b.name, about: aboutOf(b.input), input: inputText(b.input), sent: sentBy(b.name, b.input) }));
   if (line.type === "assistant" && tools.length) messages.push({ role: "tools", tools, uuid, at: timestamp });
   const results = blocks.filter((b) => b?.type === "tool_result")
-    .map((b) => ({ id: b.tool_use_id, text: resultText(b.content), failed: b.is_error === true }));
+    .map((b) => ({ id: b.tool_use_id, text: resultText(b.content), images: imagesOf(b.content), failed: b.is_error === true }));
   if (line.type === "user" && results.length) messages.push({ role: "results", results, uuid, at: timestamp });
   return isQueued ? messages.map((message) => ({ ...message, isQueued })) : messages;
 }
@@ -286,7 +297,7 @@ export class History {
 }
 
 // The messages with the tools used one after the other as one entry, each tool with its `result`
-// once it is there.
+// once it is there. The files one handed to the user stand after it as an entry of their own.
 export function grouped(messages) {
   const results = new Map(messages.flatMap((m) => (m.role === "results" ? m.results.map((r) => [r.id, r]) : [])));
   const shown = [];
@@ -296,8 +307,12 @@ export function grouped(messages) {
       shown.push(message);
       continue;
     }
-    if (shown.at(-1)?.role !== "tools") shown.push({ role: "tools", tools: [] });
-    shown.at(-1).tools.push(...message.tools.map((tool) => ({ ...tool, result: results.get(tool.id) ?? null })));
+    for (const tool of message.tools) {
+      const result = results.get(tool.id) ?? null;
+      if (shown.at(-1)?.role !== "tools") shown.push({ role: "tools", tools: [] });
+      shown.at(-1).tools.push({ ...tool, result });
+      if (tool.sent && result && !result.failed) shown.push({ role: "sent", id: tool.id, ...tool.sent });
+    }
   }
   return shown;
 }

@@ -119,6 +119,26 @@ const FILES: &[(&str, &str, &[u8])] = &[
         "text/javascript; charset=utf-8",
         include_bytes!("../web/vendor/addon-fit.mjs"),
     ),
+    (
+        "/vendor/hanken-grotesk-latin-wght-normal.woff2",
+        "font/woff2",
+        include_bytes!("../web/vendor/hanken-grotesk-latin-wght-normal.woff2"),
+    ),
+    (
+        "/vendor/hanken-grotesk-latin-wght-italic.woff2",
+        "font/woff2",
+        include_bytes!("../web/vendor/hanken-grotesk-latin-wght-italic.woff2"),
+    ),
+    (
+        "/vendor/hanken-grotesk-latin-ext-wght-normal.woff2",
+        "font/woff2",
+        include_bytes!("../web/vendor/hanken-grotesk-latin-ext-wght-normal.woff2"),
+    ),
+    (
+        "/vendor/hanken-grotesk-latin-ext-wght-italic.woff2",
+        "font/woff2",
+        include_bytes!("../web/vendor/hanken-grotesk-latin-ext-wght-italic.woff2"),
+    ),
 ];
 
 /// The variables of the host, as `${localEnv:...}` and the logins read them.
