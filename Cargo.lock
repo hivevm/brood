@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "brood-api"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "axum",
  "bollard",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "brood-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bollard",
  "brood-api",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "brood-client"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "brood-proto",
  "brood-server",
@@ -281,7 +281,7 @@ dependencies = [
 
 [[package]]
 name = "brood-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bollard",
  "brood-devcontainer",
@@ -297,14 +297,14 @@ dependencies = [
 
 [[package]]
 name = "brood-devcontainer"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "brood-proto"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "prost",
  "protox",
@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "brood-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "brood-client",
  "brood-proto",
