@@ -142,14 +142,15 @@ pub(crate) async fn run(
 /// Starts a command as a Session, with the threads that keep its output, feed its input, and
 /// wait for its end.
 fn start_session(start: &ProcessStart, sessions: &Arc<Sessions>) -> Result<Arc<Session>, Status> {
-    let mut child = spawn(start)?;
+    let id = sessions.next_id();
+    let mut child = spawn(start, Some(id))?;
     let group = Pid::from_child(&child);
     let stdout = child.stdout.take().expect("stdout is piped");
     let stderr = child.stderr.take().expect("stderr is piped");
     let stdin = child.stdin.take().expect("stdin is piped");
     let (typed, keys) = sync::channel::<Vec<u8>>();
     std::thread::spawn(move || feed(stdin, keys));
-    let session = sessions.insert(Kind::Process, group, typed, start.argv.clone());
+    let session = sessions.insert(id, Kind::Process, group, typed, start.argv.clone());
     let (pipes, piped) = sync::channel();
     for (pipe, wrap) in [
         (
@@ -210,7 +211,7 @@ fn keep_output(
 /// Runs a command bound to its call: a dropped call sends it `SIGHUP`, as Brood's own steps
 /// after a start want it (API-sessions-resume-where-stopped §2).
 fn bound(mut input: Streaming<ProcessInput>, start: ProcessStart) -> Result<RunStream, Status> {
-    let mut child = spawn(&start)?;
+    let mut child = spawn(&start, None)?;
     let group = Pid::from_child(&child);
     let (output, stream) = mpsc::channel(64);
     let (pipes, piped) = sync::channel();
@@ -280,8 +281,8 @@ fn bound(mut input: Streaming<ProcessInput>, start: ProcessStart) -> Result<RunS
 }
 
 /// Starts the command in a process group of its own, with its three standard streams piped;
-/// through the user's login shell where the client asks for it.
-fn spawn(start: &ProcessStart) -> Result<Child, Status> {
+/// through the user's login shell where the client asks for it. A Session's knows its `id`.
+fn spawn(start: &ProcessStart, id: Option<u64>) -> Result<Child, Status> {
     let Some((program, args)) = start.argv.split_first() else {
         return Err(Status::invalid_argument("`start` names no program"));
     };
@@ -307,6 +308,9 @@ fn spawn(start: &ProcessStart) -> Result<Child, Status> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(id) = id {
+        command.env(crate::SESSION_VARIABLE, id.to_string());
+    }
     // SAFETY: the closure calls only `signal`, which is async-signal-safe, and allocates nothing.
     unsafe {
         command.pre_exec(|| {

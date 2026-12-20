@@ -1,7 +1,7 @@
 {
   // Run it by "Tasks: Run Task" → "brood serve". It builds brood and serves the web UI on a fixed
   // port, so that VS Code forwards the same port from the Dev Container each time; the URL it
-  // prints holds the one-time token, and a click on it opens the UI. The server accepts the Host
+  // prints holds the token of this start, and a click on it opens the UI. The server accepts the Host
   // 127.0.0.1 and localhost on its port, as the forward sends them. Stop it with the trash icon of
   // its terminal. It needs an engine, which the Dev Container reaches only where a local definition
   // mounts one.

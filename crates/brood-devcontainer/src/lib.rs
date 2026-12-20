@@ -117,7 +117,9 @@ pub struct Definition {
     pub host_requirements: HostRequirements,
     /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14),
     /// then the keys of `hostRequirements` Brood does not check, then the relabel options of its
-    /// mounts (API-relabel-options-read-not-applied §3).
+    /// mounts (API-relabel-options-read-not-applied §3), then each `--security-opt` of `runArgs`
+    /// (API-security-opt-read-not-applied §3). `brood-core` adds the mounts of the engine's socket
+    /// it leaves out (SEC-logins-for-trusted-urls §6).
     pub not_acted_on: Vec<String>,
 }
 
@@ -407,7 +409,7 @@ pub fn resolve_from(
         }
     }
 
-    let run_args = run_args::read(object.get("runArgs"), &sub)?;
+    let (run_args, args_not_applied) = run_args::read(object.get("runArgs"), &sub)?;
     let (host_requirements, not_checked) = host_requirements::read(object.get("hostRequirements"))?;
 
     let features = feature::parse_features(object.get("features"))?;
@@ -478,6 +480,7 @@ pub fn resolve_from(
             .map(|p| p.to_string())
             .chain(not_checked)
             .chain(relabels)
+            .chain(args_not_applied)
             .collect(),
     })
 }

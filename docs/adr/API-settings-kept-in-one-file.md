@@ -1,6 +1,6 @@
 # API-settings-kept-in-one-file: Brood keeps the user's settings in one JSON file on the host, which the CLI and the API read and write
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by API-settings-name-trusted-urls
 - **Date:** 2026-12-17
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the file `brood/settings.json` in the host user's configuration, the settings dialog of the web UI

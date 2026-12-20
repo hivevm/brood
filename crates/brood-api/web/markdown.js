@@ -1,12 +1,15 @@
 // Markdown as Claude Code writes it, turned into DOM nodes: headings, paragraphs, emphasis, code
 // spans and fenced blocks, lists, block quotes, tables, rules, and links. It builds nodes and
 // sets their text, and never parses HTML, so that no answer can put markup or script on the page.
-// A link opens only where its address is http, https, or mailto.
+// A link opens only where its address is http, https, or mailto. One to a file keeps
+// its address in `data-file`, and so does a code span that reads as a path; the page that shows the
+// text says what a click on it does. An image is a link to it. Nobody vetted the text, which may
+// be a whole file, so no pattern here may take long on an odd line.
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
 // Whether `line` closes a fence opened by `marker`: the same character, at least as many, alone.
 const closes = (line, marker) => new RegExp(`^\\s{0,3}${marker[0]}{${marker.length},}\\s*$`).test(line);
-const HEADING = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+const HEADING = /^\s{0,3}(#{1,6})\s+([^]*)$/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
@@ -20,6 +23,14 @@ function node(tag, props = {}, ...children) {
 }
 
 const indent = (line) => line.match(/^\s*/)[0].length;
+// The text of a heading without the `#`s that may close it.
+function headingText(text) {
+  const trimmed = text.trimEnd();
+  let end = trimmed.length;
+  while (trimmed[end - 1] === "#") end -= 1;
+  return end === 0 || /\s/.test(trimmed[end - 1]) ? trimmed.slice(0, end).trimEnd() : trimmed;
+}
+
 const blank = (line) => line.trim() === "";
 
 function startsBlock(lines, i) {
@@ -47,7 +58,11 @@ export function render(text) {
   return fragment;
 }
 
-function blocks(lines) {
+// How deep quotes and lists nest before the rest is plain text: a browser cannot lay out thousands.
+const DEEPEST = 50;
+
+function blocks(lines, depth = 0) {
+  if (depth > DEEPEST) return [node("p", { textContent: lines.join("\n") })];
   const out = [];
   let i = 0;
   while (i < lines.length) {
@@ -67,7 +82,7 @@ function blocks(lines) {
     }
     const heading = line.match(HEADING);
     if (heading) {
-      out.push(node(`h${heading[1].length}`, {}, ...inline(heading[2])));
+      out.push(node(`h${heading[1].length}`, {}, ...inline(headingText(heading[2]))));
       i += 1;
       continue;
     }
@@ -79,11 +94,11 @@ function blocks(lines) {
     if (QUOTE.test(line)) {
       const body = [];
       while (i < lines.length && QUOTE.test(lines[i])) body.push(lines[i++].replace(QUOTE, ""));
-      out.push(node("blockquote", {}, ...blocks(body)));
+      out.push(node("blockquote", {}, ...blocks(body, depth + 1)));
       continue;
     }
     if (ITEM.test(line)) {
-      const [list, next] = listAt(lines, i);
+      const [list, next] = listAt(lines, i, depth);
       out.push(list);
       i = next;
       continue;
@@ -94,9 +109,10 @@ function blocks(lines) {
       i = next;
       continue;
     }
-    const body = [line.trim()];
+    // The spaces at the end of a line may mean a break.
+    const body = [line.trimStart()];
     i += 1;
-    while (i < lines.length && !blank(lines[i]) && !startsBlock(lines, i)) body.push(lines[i++].trim());
+    while (i < lines.length && !blank(lines[i]) && !startsBlock(lines, i)) body.push(lines[i++].trimStart());
     out.push(node("p", {}, ...inline(body.join("\n"))));
   }
   return out;
@@ -120,7 +136,7 @@ function codeBlock(code, language) {
 }
 
 // A list from line `start`, with the items of its indent and what is nested deeper in each.
-function listAt(lines, start) {
+function listAt(lines, start, depth) {
   const first = lines[start].match(ITEM);
   const base = first[1].length;
   const ordered = /\d/.test(first[2]);
@@ -145,7 +161,7 @@ function listAt(lines, start) {
       while (j < lines.length && blank(lines[j])) j += 1;
       if (j < lines.length && indent(lines[j]) > base) {
         items[items.length - 1].push("");
-        i += 1;
+        i = j;
       } else if (j < lines.length && ITEM.test(lines[j]) && indent(lines[j]) === base) {
         i = j;
       } else {
@@ -171,7 +187,7 @@ function listAt(lines, start) {
     }
     const cut = Math.min(...nested.map(indent));
     const body = [text, ...rest.map((l) => (blank(l) ? "" : l.slice(Math.min(cut, indent(l)))))];
-    list.append(node("li", {}, ...blocks(body)));
+    list.append(node("li", {}, ...blocks(body, depth + 1)));
   }
   return [list, i];
 }
@@ -192,8 +208,14 @@ function tableAt(lines, start) {
   return [node("div", { className: "table" }, table), i];
 }
 
+// The address of a link or an image, whose parentheses come in pairs, and the title after it. No
+// two alternatives here or below may read one text in two ways: that takes a time exponential in
+// its length.
+const ADDRESS = /\(\s*<?((?:\([^()\s>]*\)|[^()\s>])+)>?(?:\s+"[^"]*")?\s*\)/.source;
+
 // Escaped characters first, then code spans, emphasis, struck text, links, and bare addresses; a line break inside a
-// paragraph stays one.
+// paragraph stays one. One that the text does not ask for, by two spaces before it, is `soft`, and
+// has a space beside it for a page that hides it.
 const INLINE = new RegExp([
   /\\([\\`*_{}[\]()#+\-.!|~>])/.source,
   /(`+)([^`]|[^`][\s\S]*?[^`])\2(?!`)/.source, // \2: the escape is group 1
@@ -202,11 +224,21 @@ const INLINE = new RegExp([
   /~~(?=\S)([\s\S]*?\S)~~/.source,
   /\*(?=[^\s*])([\s\S]*?[^\s*])\*/.source,
   /(?<![\w])_(?=[^\s_])([\s\S]*?[^\s_])_(?!\w)/.source,
-  /\[([^\]\n]+)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/.source,
+  // The text may hold an image, as a badge does.
+  /\[((?:!\[[^[\]\n]*\]\([^()\n]*\)|[^\]\n])+)\]/.source + ADDRESS,
   /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]])/.source,
+  /!\[([^[\]\n]*)\]/.source + ADDRESS,
 ].join("|"), "g");
 
-function inline(text) {
+// A code span that names a file: a path with a folder and an extension, and maybe a line.
+const PATH = /^\.{0,2}\/?(?:[\p{L}\p{N}_@.+-]+\/)+[\p{L}\p{N}_@.+-]*\.[a-z]\w*(?::\d+(?:[:-]\d+)?)?$/iu;
+
+// The longest text whose marks are read; a longer one, which no person writes, stays as it is.
+const LONGEST = 10000;
+
+// `linked` says that the text stands in a link, where a path is no link of its own.
+function inline(text, linked = false) {
+  if (text.length > LONGEST) return lineBreaks(text);
   const out = [];
   let last = 0;
   for (const m of text.matchAll(INLINE)) {
@@ -215,17 +247,22 @@ function inline(text) {
     if (m[1] !== undefined) {
       out.push(m[1]);
     } else if (m[2] !== undefined) {
-      out.push(node("code", { textContent: m[3].replace(/^ (.+) $/, "$1") }));
+      const code = m[3].replace(/^ (.+) $/, "$1");
+      const span = node("code", { textContent: code });
+      out.push(!linked && PATH.test(code) ? fileLink(code, [span]) : span);
     } else if (m[4] !== undefined || m[5] !== undefined) {
-      out.push(node("strong", {}, ...inline(m[4] ?? m[5])));
+      out.push(node("strong", {}, ...inline(m[4] ?? m[5], linked)));
     } else if (m[6] !== undefined) {
-      out.push(node("del", {}, ...inline(m[6])));
+      out.push(node("del", {}, ...inline(m[6], linked)));
     } else if (m[7] !== undefined || m[8] !== undefined) {
-      out.push(node("em", {}, ...inline(m[7] ?? m[8])));
+      out.push(node("em", {}, ...inline(m[7] ?? m[8], linked)));
     } else if (m[9] !== undefined) {
-      out.push(link(m[10], inline(m[9])));
+      out.push(link(m[10], inline(m[9], true)));
+    } else if (m[11] !== undefined) {
+      out.push(linked ? m[11] : link(m[11], [m[11]]));
     } else {
-      out.push(link(m[11], [m[11]]));
+      const name = m[12] || "image";
+      out.push(linked ? name : link(m[13], [name]));
     }
   }
   if (last < text.length) out.push(...lineBreaks(text.slice(last)));
@@ -234,10 +271,22 @@ function inline(text) {
 
 function lineBreaks(text) {
   const parts = text.split("\n");
-  return parts.flatMap((part, k) => (k ? [node("br"), part] : [part]));
+  return parts.flatMap((part, k) => (k
+    ? [node("br", { className: parts[k - 1].endsWith("  ") ? "" : "soft" }), `\n${part}`] : [part]));
 }
 
 function link(href, children) {
-  if (!/^(https?:|mailto:)/i.test(href)) return node("span", {}, ...children);
-  return node("a", { href, target: "_blank", rel: "noopener noreferrer" }, ...children);
+  if (/^(https?:|mailto:)/i.test(href)) {
+    return node("a", { href, target: "_blank", rel: "noopener noreferrer" }, ...children);
+  }
+  // Another scheme opens nothing; `Cargo.toml:12` has none, but a line.
+  if (/^[a-z][a-z0-9+.-]*:(?!\d)/i.test(href)) return node("span", {}, ...children);
+  return fileLink(href, children);
+}
+
+function fileLink(address, children) {
+  // A link and not a button, so that its text can be selected and copied.
+  const a = node("a", { href: "#", className: "file-link", title: address }, ...children);
+  a.dataset.file = address;
+  return a;
 }

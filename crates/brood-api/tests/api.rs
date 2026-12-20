@@ -165,7 +165,8 @@ impl Backend for Fake {
         unreachable!("the API's tests start no Definition with a build")
     }
     async fn link_target(&self, _: &str, _: &str) -> Result<Option<String>, CoreError> {
-        unreachable!("the API's tests start no Definition with a build")
+        // No path in the volume of the clones is a symbolic link.
+        Ok(None)
     }
     async fn pull(&self, _: &str) -> Result<(), CoreError> {
         Ok(())
@@ -461,8 +462,13 @@ impl Served {
         let token = brood_api::new_token().unwrap();
         let mut settings = brood_api::Settings::new(dir.clone(), token.clone());
         let home = home.display().to_string();
-        settings.env = Arc::new(move |name| (name == "HOME").then(|| home.clone()));
+        settings.env = {
+            let home = home.clone();
+            Arc::new(move |name| (name == "HOME").then(|| home.clone()))
+        };
         settings.claude = claude.to_string();
+        // The tests' Brood Server runs as this process does, whose own conversations no test reads.
+        settings.claude_folder = Some(format!("{home}/.claude"));
         settings.telemetry = telemetry;
         // A Brood Server that never answers is named within a second, not ten.
         settings.list_wait = Duration::from_secs(1);
@@ -769,14 +775,25 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
     for asset in [
         "/app.js",
         "/markdown.js",
+        "/claude.js",
+        "/conversations.js",
+        "/tools.js",
         "/settings.js",
         "/style.css",
+        "/icon.svg",
         "/vendor/xterm.mjs",
         "/vendor/xterm.css",
         "/vendor/addon-fit.mjs",
+        "/vendor/figtree.woff2",
     ] {
         let (status, head, _) = served.get(asset, &[("Cookie", &cookie)]).await;
         assert_eq!(status, 200, "{asset}: {head}");
+        assert_eq!(
+            asset.ends_with(".woff2"),
+            head.to_ascii_lowercase()
+                .contains("content-type: font/woff2"),
+            "{asset}: {head}"
+        );
     }
 }
 
@@ -852,9 +869,13 @@ async fn a_terminal_of_a_stopped_or_unknown_workspace_is_refused() {
 }
 
 #[test]
-fn the_vendored_scripts_match_their_recorded_checksums() {
+fn the_vendored_files_match_their_recorded_checksums() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
     let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+    // A font the page does not find falls back unseen, so the style sheet names the file served.
+    let style = include_str!("../web/style.css");
+    assert!(style.contains(r#"src: url("/vendor/figtree.woff2") format("woff2");"#));
+    assert!(style.contains("font-family: Figtree, system-ui,"));
     let mut checked = 0;
     for line in sums.lines() {
         let (sum, file) = line.split_once("  ").expect("a line of sha256sum");
@@ -866,7 +887,7 @@ fn the_vendored_scripts_match_their_recorded_checksums() {
         assert_eq!(actual.split(' ').next(), Some(sum), "{file}");
         checked += 1;
     }
-    assert_eq!(checked, 3);
+    assert_eq!(checked, 4);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1001,7 +1022,7 @@ async fn closing_the_terminal_detaches_and_its_shell_runs_on() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_served_scripts_are_the_vendored_releases() {
+async fn the_served_files_are_the_vendored_releases() {
     let served = Served::start(Fake::default()).await;
     let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
@@ -1139,7 +1160,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-chosen-by-profile
+// Verifies: SEC-logins-for-trusted-urls
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition binds the host's Claude Code
@@ -1173,12 +1194,28 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
             .contains("--logins host"),
         "{refused}"
     );
+    // By these words the web UI knows the refusal, and offers the start with the host's logins.
+    let app = include_str!("../web/app.js");
+    let words = app
+        .split("const loginsRefused = \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("loginsRefused in app.js");
+    let definition = clone.join(".devcontainer.json");
+    let mount = std::fs::read_to_string(&definition).unwrap();
+    let variable = r#"{ "image": "debian", "remoteEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+    for reaches in [variable, &mount] {
+        std::fs::write(&definition, reaches).unwrap();
+        let (_, refused) = start_over(&served, request(false)).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains(words), "{refused}");
+    }
     let (phases, done) = start_over(&served, request(true)).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
-// Verifies: API-settings-kept-in-one-file
+// Verifies: API-settings-name-trusted-urls
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     let home = scratch().join("home-of-settings");
@@ -1214,6 +1251,10 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
             "start.claude",
         ),
         (r#"{ "start.cloneInto": "/other", "nope": true }"#, "'nope'"),
+        (
+            r#"{ "start.cloneInto": "/other", "logins.trusted": { "github.com/*": "host" } }"#,
+            "logins.trusted",
+        ),
         ("[]", "JSON object"),
     ] {
         let (status, body) = patch(wrong).await;
@@ -1250,7 +1291,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-chosen-by-profile
+// Verifies: SEC-logins-for-trusted-urls
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
     let home = scratch().join("home-of-logins");
@@ -1336,6 +1377,7 @@ async fn start_over(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
+    //! Verifies: API-chat-holds-one-claude-open G-8
     let served = Served::start(Fake::with(TWO)).await;
     let (status, body) = served
         .post(
@@ -1362,6 +1404,158 @@ async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
     assert_eq!(status, 409);
 }
 
+/// Starts a detached prompt of `claude`, a script in place of Claude Code, and returns the server
+/// and the Session's id.
+async fn detached(fake: Fake, name: &str, claude: &str) -> (Served, u64) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = scratch().join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{claude}")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let served = Served::start_with(fake, &path.display().to_string()).await;
+    let asked = served.post(
+        "/api/v1/workspaces/alpha/claude",
+        r#"{ "prompt": "say hi", "args": ["--verbose"], "detach": true }"#,
+    );
+    // The bound only fails a run that waits for Claude Code to end.
+    let (status, body) = tokio::time::timeout(Duration::from_secs(20), asked)
+        .await
+        .expect("an answer while Claude Code runs");
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = answer["session"].as_u64().expect("a Session id");
+    assert_eq!(answer, serde_json::json!({ "session": id }));
+    (served, id)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_prompt_is_read_while_claude_code_runs() {
+    //! Verifies: API-chat-holds-one-claude-open G-8
+    // It ends only once the test saw its first line, and finds its input at the end at once.
+    let seen = scratch().join("detached-seen");
+    let _ = std::fs::remove_file(&seen);
+    let script = format!(
+        "read -r line\necho \"first [$*] got[$line]\"\n\
+         until [ -e {} ]; do sleep 0.05; done\necho last\nexit 3\n",
+        seen.display()
+    );
+    let (served, id) = detached(Fake::with(TWO), "claude-detached", &script).await;
+    let mut socket = served
+        .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
+        .await
+        .unwrap();
+    let first = next_text(&mut socket).await;
+    assert_eq!(
+        first["stdout"], "first [-p say hi --verbose] got[]\n",
+        "{first}"
+    );
+    std::fs::write(&seen, "").unwrap();
+    assert_eq!(next_text(&mut socket).await["stdout"], "last\n");
+    assert_eq!(next_text(&mut socket).await["exit"]["code"], 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
+    //! Verifies: API-chat-holds-one-claude-open
+    // 6 MiB before anybody reads, more than the waiting endpoint and the Session keep.
+    let printed = scratch().join("long-printed");
+    let _ = std::fs::remove_file(&printed);
+    let script = format!(
+        "head -c 6291456 /dev/zero | tr '\\0' x\necho\necho the-result\ntouch {}\n",
+        printed.display()
+    );
+    let (served, id) = detached(Fake::with(TWO), "claude-long", &script).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !printed.exists() {
+        assert!(Instant::now() < deadline, "the script did not end");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let mut socket = served
+        .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
+        .await
+        .unwrap();
+    let mut tail = String::new();
+    loop {
+        let message = next_text(&mut socket).await;
+        if message.get("exit").is_some() {
+            break;
+        }
+        tail.push_str(message["stdout"].as_str().unwrap_or_default());
+    }
+    assert!(tail.ends_with("x\nthe-result\n"), "{} bytes", tail.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_held_open_answers_line_by_line_and_outlives_its_client() {
+    //! Verifies: API-chat-holds-one-claude-open G-8
+    use std::os::unix::fs::PermissionsExt;
+    let path = scratch().join("claude-held");
+    let script = "#!/bin/sh\necho \"held [$*]\"\n\
+                  while read -r line; do echo \"got $line\"; done\necho closed\n";
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let served = Served::start_with(Fake::with(TWO), &path.display().to_string()).await;
+    let at = "/api/v1/workspaces/alpha/claude";
+    for refused in [
+        r#"{ "open": true, "prompt": "x" }"#,
+        r#"{ "args": ["--verbose"] }"#,
+    ] {
+        let (status, body) = served.post(at, refused).await;
+        assert_eq!(status, 400, "{refused}: {}", String::from_utf8_lossy(&body));
+    }
+    let (status, body) = served
+        .post(at, r#"{ "open": true, "args": ["--verbose"] }"#)
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = answer["session"].as_u64().expect("a Session id");
+    let process = format!("/api/v1/workspaces/alpha/process?session={id}");
+
+    // What the client reads up to a line, since the output may come in parts.
+    async fn up_to(socket: &mut Socket, line: &str) -> String {
+        let mut seen = String::new();
+        while !seen.ends_with(line) {
+            let message = next_text(socket).await;
+            assert!(message.get("exit").is_none(), "{seen:?} {message}");
+            seen.push_str(message["stdout"].as_str().unwrap_or_default());
+        }
+        seen
+    }
+    let mut first = served.socket(&process).await.unwrap();
+    assert_eq!(
+        up_to(&mut first, "]\n").await,
+        "held [-p --verbose]\n",
+        "no prompt among the arguments"
+    );
+    for line in ["one", "two"] {
+        let sent = Message::Binary(format!("{line}\n").into_bytes().into());
+        first.send(sent).await.unwrap();
+        up_to(&mut first, &format!("got {line}\n")).await;
+    }
+    drop(first);
+    // It runs on, and the next client finds what was said and goes on.
+    let mut next = served.socket(&process).await.unwrap();
+    let kept = up_to(&mut next, "got two\n").await;
+    assert!(kept.contains("got one\n"), "{kept:?}");
+    next.send(Message::Binary(b"three\n".to_vec().into()))
+        .await
+        .unwrap();
+    up_to(&mut next, "got three\n").await;
+    let (status, _) = served
+        .post(
+            &format!("/api/v1/workspaces/alpha/sessions/{id}/kill"),
+            r#"{ "signal": "TERM" }"#,
+        )
+        .await;
+    assert_eq!(status, 200);
+    loop {
+        let message = next_text(&mut next).await;
+        if let Some(exit) = message.get("exit") {
+            assert_eq!(exit["signal"], 15, "{message}");
+            break;
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_opens_interactively_in_the_terminal() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -1385,6 +1579,60 @@ async fn claude_opens_interactively_in_the_terminal() {
         }
     };
     assert_eq!(exit["exit"]["code"], 7);
+}
+
+// Verifies: API-chat-holds-one-claude-open
+#[tokio::test(flavor = "multi_thread")]
+async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let mut socket = served
+        .socket(
+            "/api/v1/workspaces/alpha/terminal?claude=true&remoteControl=true\
+             &resume=0b6c-41&model=sonnet&effort=high&permissionMode=plan",
+        )
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"typed\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "got[typed]").await;
+    assert!(
+        seen.contains(
+            "stub[--remote-control --fork-session --resume 0b6c-41 --model sonnet --effort high \
+             --permission-mode plan]"
+        ),
+        "{seen:?}"
+    );
+    // Only a client that says nobody else writes the conversation goes on with it itself.
+    let mut socket = served
+        .socket(
+            "/api/v1/workspaces/alpha/terminal?claude=true&remoteControl=true&resume=0b6c-41\
+             &fork=false",
+        )
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"typed\n".to_vec().into()))
+        .await
+        .unwrap();
+    let seen = read_until(&mut socket, "got[typed]").await;
+    assert!(
+        seen.contains("stub[--remote-control --resume 0b6c-41]"),
+        "{seen:?}"
+    );
+    // A value that would read as a flag is refused before the upgrade.
+    for path in [
+        "/api/v1/workspaces/alpha/terminal?claude=true&resume=--dangerously-skip-permissions",
+        "/api/v1/workspaces/alpha/terminal?claude=true&model=",
+        "/api/v1/workspaces/alpha/terminal?claude=true&effort=-x",
+        "/api/v1/workspaces/alpha/terminal?claude=true&permissionMode=",
+    ] {
+        match served.socket(path).await {
+            Err(WsError::Http(response)) => assert_eq!(response.status(), 400, "{path}"),
+            other => panic!("{path}: expected 400, got {:?}", other.map(|_| ())),
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1470,6 +1718,69 @@ async fn the_files_of_a_workspace_list_and_open_read_only() {
     ] {
         let (status, head, _) = served.get(path, &auth).await;
         assert_eq!(status, wanted, "{path}: {head}");
+    }
+}
+
+// Verifies: API-uploads-written-into-workspace
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_lands_under_the_uploads_folder_by_a_name_of_its_own() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let uploads = scratch().join("work").join(brood_api::UPLOADS);
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/uploads?name=..%2F..%2F.bashrc%20copy.png",
+            "picture",
+        )
+        .await;
+    assert_eq!(status, 201, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let path = std::path::PathBuf::from(answer["path"].as_str().unwrap());
+    assert_eq!(path.parent().unwrap(), uploads, "{answer}");
+    let name = path.file_name().unwrap().to_str().unwrap();
+    assert!(name.ends_with("-bashrc_copy.png"), "{name}");
+    assert_eq!(std::fs::read(&path).unwrap(), b"picture");
+    assert_eq!(answer["size"], 7);
+    // The folder keeps itself out of git.
+    assert_eq!(std::fs::read(uploads.join(".gitignore")).unwrap(), b"*\n");
+
+    let (status, body) = served.post("/api/v1/workspaces/alpha/uploads", "").await;
+    assert_eq!(status, 201);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        answer["path"].as_str().unwrap().ends_with("-upload"),
+        "{answer}"
+    );
+
+    let large = "x".repeat(brood_api::MAX_UPLOAD + 1);
+    let (status, body) = served
+        .post("/api/v1/workspaces/alpha/uploads?name=big", &large)
+        .await;
+    assert_eq!(status, 413);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(answer["error"].is_string(), "{answer}");
+    let (status, _) = served
+        .post("/api/v1/workspaces/beta/uploads?name=x", "x")
+        .await;
+    assert_eq!(status, 409);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_past_the_limit_is_refused_in_json() {
+    let served = Served::start(Fake::with(TWO)).await;
+    // One byte past axum's limit of 2 MiB. The server reads it all before it refuses; of a larger one
+    // it closes the connection while the rest is still sent.
+    let large = "x".repeat(2 * 1024 * 1024 + 1);
+    for (method, path) in [
+        ("POST", "/api/v1/workspaces/alpha/claude"),
+        ("POST", "/api/v1/workspaces/alpha/run"),
+        ("POST", "/api/v1/workspaces/alpha/sessions/1/kill"),
+        ("POST", "/api/v1/logins"),
+        ("PATCH", "/api/v1/settings"),
+    ] {
+        let (status, body) = served.send_json(method, path, &large).await;
+        assert_eq!(status, 413, "{path}");
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(answer["error"].is_string(), "{path}: {answer}");
     }
 }
 
@@ -1668,7 +1979,8 @@ async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output() {
     //! Verifies: API-sessions-resume-where-stopped G-10 G-13
-    let served = Served::start(Fake::with(TWO)).await;
+    let fake = Fake::with(TWO);
+    let served = Served::start(fake.clone()).await;
     let mut socket = served
         .socket("/api/v1/workspaces/alpha/terminal")
         .await
@@ -1712,7 +2024,9 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
     assert_eq!(row["attached"], false);
     assert!(row["exit"].is_null(), "{row}");
 
-    let mut again = served
+    // So does a page of the next `brood serve`, since the Brood Server kept the Session.
+    let next = Served::start(fake).await;
+    let mut again = next
         .socket(&format!("/api/v1/workspaces/alpha/terminal?session={id}"))
         .await
         .unwrap();
@@ -2100,7 +2414,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp G-30
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-chat-holds-one-claude-open G-30
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let fake = Fake::with(TWO);
@@ -2133,6 +2447,16 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         )
         .await;
     assert_eq!(status, 200);
+    // A detached one ends long before the next look for Sessions, so only its own watcher sends it.
+    let (status, body) = served
+        .post(
+            "/api/v1/workspaces/alpha/claude",
+            r#"{"prompt":"sent-detached","detach":true}"#,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let detached = format!("Session {} ended with 7", answer["session"]);
     let wanted = [
         ("/v1/traces", "GET /api/v1/workspaces"),
         ("/v1/traces", "http.route"),
@@ -2140,6 +2464,8 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         ("/v1/metrics", "process.memory.usage"),
         ("/v1/logs", "hello from the container"),
         ("/v1/logs", "sent-to-the-collector"),
+        ("/v1/logs", "sent-detached"),
+        ("/v1/logs", detached.as_str()),
         ("/v1/logs", "watched-by-serve"),
     ];
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -2161,6 +2487,15 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         );
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
+    // The watcher that sent the detached one left its output and its exit to the client.
+    let path = format!(
+        "/api/v1/workspaces/alpha/process?session={}",
+        answer["session"]
+    );
+    let mut socket = served.socket(&path).await.unwrap();
+    let printed = next_text(&mut socket).await;
+    assert!(printed.to_string().contains("sent-detached"), "{printed}");
+    assert_eq!(next_text(&mut socket).await["exit"]["code"], 7);
     // The token of the API never reaches the collector.
     assert!(
         !["/v1/traces", "/v1/metrics", "/v1/logs"]
@@ -3460,4 +3795,374 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     let (status, body) = engine().await;
     assert_eq!(status, 502, "{body}");
     assert!(body["error"].is_string(), "{body}");
+}
+
+/// The chat shows what Claude Code thinks. No test here can run the page either: what it asks for is
+/// looked for in its scripts.
+#[test]
+fn the_web_ui_asks_for_thoughts_and_goes_on_without_where_claude_code_refuses_the_option() {
+    // Verifies: API-chat-holds-one-claude-open
+    let app = include_str!("../web/app.js");
+    for rule in [
+        r#"["--thinking-display", "summarized"],"#,
+        "].filter(([option]) => !unknownOptions[name]?.has(option));",
+        "if (extras.some(([option]) => option === refused)) {",
+    ] {
+        assert!(app.contains(rule), "no {rule}");
+    }
+    let claude = include_str!("../web/claude.js");
+    for rule in [
+        r#"line.subtype === "thinking_tokens""#,
+        r#"if (this.thinking != null) return { text: "Thinking", at: this.thinking };"#,
+        // What a subagent does shows with the agent it is of, and with no other tool.
+        "this.running.get(line.parent_tool_use_id).inner = text;",
+    ] {
+        assert!(claude.contains(rule), "no {rule}");
+    }
+}
+
+/// A new chat lets Claude Code edit files without asking for each, as the maintainer asked. No test
+/// here can run the page: the mode is looked for in its script.
+#[test]
+fn a_new_chat_of_the_web_ui_accepts_edits() {
+    let app = include_str!("../web/app.js");
+    for rule in [
+        r#"const presetMode = "acceptEdits";"#,
+        r#"chat.options ??= { model: "", effort: "", mode: presetMode };"#,
+        // After `/clear`, and where `/plan` is left.
+        "options.mode ||= presetMode;",
+        r#"options.mode === "plan" && !value ? presetMode : "plan""#,
+        r#"...(mode ? ["--permission-mode", mode] : []),"#,
+    ] {
+        assert!(app.contains(rule), "no {rule}");
+    }
+}
+
+/// The settings dialog asks before it trusts a source, and before one it removes falls to its
+/// owner's entry. It reads the list anew before it changes it. No test here runs the page, so each
+/// rule is looked for in its script.
+/// Verifies: SEC-logins-for-trusted-urls
+#[test]
+fn the_web_ui_asks_before_a_source_gets_more_logins() {
+    let script = include_str!("../web/settings.js");
+    for rule in [
+        r#"if (logins !== "none" && !confirm("#,
+        "if (wider && !confirm(",
+        r#"const { settings: now } = await request("settings");"#,
+        "if (await changeTrusted((now) => ({ ...without(now, source), [source]: logins })))",
+    ] {
+        assert!(script.contains(rule), "no {rule}");
+    }
+    let sends = script.matches(r#"{ "logins.trusted": "#).count();
+    assert_eq!(sends, 1, "each change goes through changeTrusted");
+}
+
+/// The page goes back to a shell by the rules below, which no test here can run: each is looked for
+/// in the page's script. A login shell is a terminal Session without a command.
+/// Verifies: API-sessions-resume-where-stopped
+#[test]
+fn the_web_ui_goes_back_to_its_own_shell_or_the_youngest_without_a_client() {
+    let app = include_str!("../web/app.js");
+    let body = |function: &str| {
+        app.split(&format!("function {function}"))
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .unwrap_or_else(|| panic!("{function} in app.js"))
+    };
+    for (function, rule) in [
+        ("shellToResume(", "if (mine && !mine.attached) return mine;"),
+        (
+            "shellToResume(",
+            r#"s.kind === "terminal" && !s.command.length && !s.exit && !s.attached"#,
+        ),
+        (
+            "shellToResume(",
+            "b.started - a.started || b.id - a.id)[0] ?? null",
+        ),
+        ("openShell(", "const found = shellToResume(sessions, kept);"),
+    ] {
+        assert!(body(function).contains(rule), "no {rule} in {function}");
+    }
+    assert!(app.contains(r#"$("new-shell").addEventListener("click", () => openTerminal({}));"#));
+}
+
+/// A name declared twice at the top of a script is a syntax error: the browser runs none of it, and
+/// the page stays at "connecting".
+#[test]
+fn the_web_uis_scripts_declare_no_top_level_name_twice() {
+    for (script, text) in [
+        ("app.js", include_str!("../web/app.js")),
+        ("markdown.js", include_str!("../web/markdown.js")),
+        ("claude.js", include_str!("../web/claude.js")),
+        ("conversations.js", include_str!("../web/conversations.js")),
+        ("tools.js", include_str!("../web/tools.js")),
+        ("settings.js", include_str!("../web/settings.js")),
+    ] {
+        let mut seen = std::collections::HashSet::new();
+        for line in text.lines() {
+            // `import { a, b as c } from "…"` declares `a` and `c`.
+            if let Some(names) = line
+                .strip_prefix("import {")
+                .and_then(|rest| rest.split_once('}'))
+            {
+                for name in names.0.split(',') {
+                    let name = name.rsplit(" as ").next().unwrap().trim();
+                    assert!(
+                        seen.insert(name.to_string()),
+                        "{script} declares {name} twice"
+                    );
+                }
+                continue;
+            }
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            let line = line.strip_prefix("async ").unwrap_or(line);
+            let Some(rest) = ["const ", "let ", "class ", "function "]
+                .iter()
+                .find_map(|word| line.strip_prefix(word))
+            else {
+                continue;
+            };
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+                .collect();
+            assert!(
+                name.is_empty() || seen.insert(name.clone()),
+                "{script} declares {name} twice"
+            );
+        }
+        assert!(!seen.is_empty(), "{script}: no declaration found");
+    }
+}
+
+/// A home with transcripts of the folder `work`, and a stand-in for `claude` beside it: `agents`
+/// prints what `agents.json` holds, or fails without that file, and any other call names itself
+/// there under the id in `id` and waits for a line.
+fn conversations(case: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let home = scratch().join(format!("conversations-{case}"));
+    let _ = std::fs::remove_dir_all(&home);
+    let folder = scratch().join("work").display().to_string();
+    let name: String = folder
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let transcripts = home.join(".claude/projects").join(name);
+    std::fs::create_dir_all(&transcripts).unwrap();
+    let claude = home.join("claude");
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\ncd \"$(dirname \"$0\")\" || exit 1\n\
+         if [ \"$1\" = agents ]; then cat agents.json; exit; fi\n\
+         printf '[{\"sessionId\":\"%s\",\"pid\":%s}]' \"$(cat id)\" $$ >agents.json\n\
+         echo ready; read -r line\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (home, transcripts, claude.display().to_string())
+}
+
+async fn json_of(served: &Served, path: &str) -> (u16, serde_json::Value) {
+    let bearer = served.bearer();
+    let (status, _, body) = served.get(path, &[("Authorization", &bearer)]).await;
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+/// A file an answer names opens on a click, wherever in the chat the answer stands. No test here can
+/// run the page: what listens, and what it holds, are looked for in its files.
+#[test]
+fn a_click_on_a_file_is_heard_wherever_the_chat_shows_an_answer() {
+    let app = include_str!("../web/app.js");
+    let listens = r#"  $("chat").addEventListener(kind, (event) => {
+    if (event.button !== 2) openFile(event, null);"#;
+    assert!(app.contains(listens), "no {listens}");
+    let page = include_str!("../web/index.html");
+    let (_, chat) = page.split_once(r#"<div id="chat""#).unwrap();
+    let (chat, _) = chat.split_once(r#"<ul id="slash""#).unwrap();
+    for part in ["history", "messages", "questions"] {
+        assert!(chat.contains(&format!(r#"<div id="{part}""#)), "no {part}");
+    }
+}
+
+const CONVERSATIONS: &str = "/api/v1/workspaces/alpha/conversations";
+const FIRST: &str = "11111111-1111-4111-8111-111111111111";
+const SECOND: &str = "22222222-2222-4222-8222-222222222222";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_conversations_of_the_folder_are_listed_with_their_state() {
+    //! Verifies: API-chat-holds-one-claude-open
+    let (home, transcripts, claude) = conversations("list");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    std::fs::write(transcripts.join(format!("{FIRST}.jsonl")), "{}\n").unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    std::fs::File::open(transcripts.join(format!("{FIRST}.jsonl")))
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    std::fs::write(transcripts.join(format!("{SECOND}.jsonl")), "{}\n{}\n").unwrap();
+    // No conversation: another name, and the folder of one's subagents.
+    std::fs::write(transcripts.join("notes.jsonl"), "{}\n").unwrap();
+    std::fs::create_dir_all(transcripts.join(FIRST)).unwrap();
+    // One of another folder is not named.
+    let other = home.join(".claude/projects/-elsewhere");
+    std::fs::create_dir_all(&other).unwrap();
+    let elsewhere = "33333333-3333-4333-8333-333333333333";
+    std::fs::write(other.join(format!("{elsewhere}.jsonl")), "{}\n").unwrap();
+
+    // `claude agents` fails: nobody knows what runs.
+    let (status, answer) = json_of(&served, CONVERSATIONS).await;
+    assert_eq!(status, 200, "{answer}");
+    let listed = answer["conversations"].as_array().unwrap();
+    let ids: Vec<_> = listed.iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, [SECOND, FIRST], "{answer}");
+    assert_eq!(listed[0]["size"], 6);
+    assert!(listed.iter().all(|c| c["state"] == "unknown"), "{answer}");
+    assert!(answer["unknown"].is_string(), "{answer}");
+
+    // Claude Code in a terminal of Brood runs the first: its Session is named.
+    std::fs::write(home.join("id"), FIRST).unwrap();
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal?claude=true")
+        .await
+        .unwrap();
+    let Message::Text(text) = next_message(&mut socket).await else {
+        panic!("expected the Session's id");
+    };
+    let session = serde_json::from_str::<serde_json::Value>(&text).unwrap()["session"].clone();
+    read_until(&mut socket, "ready").await;
+    let (_, answer) = json_of(&served, CONVERSATIONS).await;
+    let listed = answer["conversations"].as_array().unwrap();
+    assert_eq!(listed[1]["state"], "running", "{answer}");
+    assert_eq!(listed[1]["session"], session, "{answer}");
+    assert_eq!(listed[0]["state"], "ended", "{answer}");
+    assert_eq!(answer["unknown"], serde_json::Value::Null);
+    socket
+        .send(Message::Binary(b"end\n".to_vec().into()))
+        .await
+        .unwrap();
+
+    // Until Claude Code names itself, the command of its Session tells; a copy is another one.
+    for (more, state) in [("&fork=false", "running"), ("", "ended")] {
+        let path = format!(
+            "/api/v1/workspaces/alpha/terminal?claude=true&remoteControl=true&resume={FIRST}{more}"
+        );
+        let mut socket = served.socket(&path).await.unwrap();
+        read_until(&mut socket, "ready").await;
+        std::fs::write(home.join("agents.json"), "[]").unwrap();
+        let (_, answer) = json_of(&served, CONVERSATIONS).await;
+        let listed = answer["conversations"].as_array().unwrap();
+        assert_eq!(listed[1]["state"], state, "{answer}");
+        assert_eq!(
+            listed[1]["session"].is_u64(),
+            state == "running",
+            "{answer}"
+        );
+        socket
+            .send(Message::Binary(b"end\n".to_vec().into()))
+            .await
+            .unwrap();
+        while !matches!(next_message(&mut socket).await, Message::Text(t) if t.contains("exit")) {}
+    }
+
+    // One that no Session of Brood runs has none, and noise of a login shell in front is skipped.
+    let pid = std::process::id();
+    let agents = format!("[motd]\n[{{\"sessionId\":\"{SECOND}\",\"pid\":{pid}}}]\n");
+    std::fs::write(home.join("agents.json"), agents).unwrap();
+    let (_, answer) = json_of(&served, CONVERSATIONS).await;
+    let listed = answer["conversations"].as_array().unwrap();
+    assert_eq!(listed[0]["state"], "running", "{answer}");
+    assert_eq!(listed[0]["session"], serde_json::Value::Null, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is() {
+    //! Verifies: API-chat-holds-one-claude-open
+    let (home, transcripts, claude) = conversations("read");
+    let (url, received) = collector().await;
+    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let served = Served::start_at(
+        Fake::with(TWO),
+        &claude,
+        false,
+        Some(telemetry.clone()),
+        &home,
+    )
+    .await;
+    let mut whole = String::new();
+    for n in 0..9000 {
+        whole.push_str(&format!(
+            "{{\"type\":\"never-seen-{n}\",\"text\":\"{}\"}}\n",
+            "ü".repeat(200)
+        ));
+        // One line longer than a part, in the middle and at neither end.
+        if n == 4000 {
+            whole.push_str(&format!("\"{}\"\n", "long".repeat(700_000)));
+        }
+    }
+    let file = transcripts.join(format!("{FIRST}.jsonl"));
+    // The last line is still being written.
+    std::fs::write(&file, format!("{whole}{{\"half")).unwrap();
+    let at = format!("{CONVERSATIONS}/{FIRST}");
+
+    let mut forward = String::new();
+    let mut after = 0;
+    loop {
+        let (status, part) = json_of(&served, &format!("{at}?after={after}")).await;
+        assert_eq!(status, 200, "{part}");
+        assert_eq!(part["start"], after);
+        let lines = part["lines"].as_str().unwrap();
+        after = part["end"].as_u64().unwrap();
+        if lines.is_empty() {
+            break;
+        }
+        assert!(lines.ends_with('\n'));
+        assert!(lines.len() <= 1 << 20 || lines.lines().count() == 1);
+        forward.push_str(lines);
+    }
+    assert!(forward == whole, "{} of {}", forward.len(), whole.len());
+
+    let mut backward = String::new();
+    let mut query = String::new();
+    loop {
+        let (status, part) = json_of(&served, &format!("{at}{query}")).await;
+        assert_eq!(status, 200, "{part}");
+        backward.insert_str(0, part["lines"].as_str().unwrap());
+        let start = part["start"].as_u64().unwrap();
+        if start == 0 {
+            break;
+        }
+        query = format!("?before={start}");
+    }
+    assert!(backward == whole, "{} of {}", backward.len(), whole.len());
+
+    // A first line one byte longer than a part, whose first byte alone is cut off.
+    let first = format!("{}\n", "x".repeat(1 << 20));
+    std::fs::write(transcripts.join(format!("{SECOND}.jsonl")), &first).unwrap();
+    let (_, part) = json_of(&served, &format!("{CONVERSATIONS}/{SECOND}")).await;
+    assert_eq!(part["end"], first.len());
+    assert_eq!(part["lines"].as_str().unwrap().len(), first.len());
+    std::fs::remove_file(transcripts.join(format!("{SECOND}.jsonl"))).unwrap();
+
+    for (path, refused) in [
+        (format!("{CONVERSATIONS}/..%2Fx"), 400),
+        (format!("{CONVERSATIONS}/{FIRST}.jsonl"), 400),
+        (format!("{at}?before=1&after=1"), 400),
+        (format!("{CONVERSATIONS}/{SECOND}"), 404),
+    ] {
+        let (status, answer) = json_of(&served, &path).await;
+        assert_eq!(status, refused, "{path}: {answer}");
+    }
+    // The collector got the calls, and no line of the transcript.
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while !holds(&received, "/v1/traces", "/conversations/{id}") {
+        assert!(std::time::Instant::now() < deadline, "no span arrived");
+        let flushed = telemetry.clone();
+        tokio::task::spawn_blocking(move || flushed.flush())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    for path in ["/v1/traces", "/v1/logs", "/v1/metrics"] {
+        assert!(!holds(&received, path, "never-seen"), "{path}");
+    }
 }

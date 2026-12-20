@@ -5,6 +5,8 @@
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as markdown } from "/markdown.js";
+import { Held, isHeld, start as startHeld } from "/claude.js";
+import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import { hostSettings, onChange, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
@@ -194,24 +196,37 @@ $("new").addEventListener("click", () => {
   $("clone-from").focus();
 });
 
+// The badge of the connection to brood serve: its `state` gives the color, `good`, `waiting`, or
+// `bad`, and `why` its tooltip.
+function showConnection(state, text, why = "") {
+  connection.dataset.state = state;
+  // Written only when it changes, since a screen reader says it each time.
+  if (connection.textContent !== text) connection.textContent = text;
+  connection.title = why;
+}
+
 function watch() {
+  let opened = false;
   const socket = new WebSocket(`${wsBase}/api/v1/events`);
-  socket.addEventListener("open", () => { connection.textContent = "live"; });
+  socket.addEventListener("open", () => {
+    opened = true;
+    showConnection("good", "live");
+  });
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     if (message.workspaces) {
-      connection.textContent = "live";
-      connection.title = "";
+      showConnection("good", "live");
       workspaces = message.workspaces;
       render();
       openStarted();
     } else if (message.error) {
-      connection.textContent = "engine error";
-      connection.title = message.error;
+      showConnection("bad", "engine error", message.error);
     }
   });
   socket.addEventListener("close", () => {
-    connection.textContent = "reconnecting";
+    // One that broke is tried again; one that did not even open found no server.
+    if (opened) showConnection("waiting", "reconnecting");
+    else showConnection("bad", "offline", "brood serve does not answer. After a restart, open the address it prints: its token is new.");
     setTimeout(watch, 2000);
   });
 }
@@ -231,6 +246,7 @@ const phaseNames = {
   "host-network": "On the host's network",
   "host-requirements": "Less than hostRequirements asks",
   "logins-withheld": "Without a login",
+  "logins-trusted": "With a trusted source's logins",
   "logins-replaced": "With the profile's login",
   "logins-missing": "Sign in",
   "selinux-off": "Without SELinux separation",
@@ -248,6 +264,8 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 // Each start: its request, the folder or URL its Workspace will name as its source, its state, the
 // Workspace's name once it runs, and the list of its phases, which fills while it is not shown.
 const starts = [];
+// What Brood says where it refuses a Definition that reaches a login its Workspace does not get.
+const loginsRefused = "names the logins it gets";
 // The start the middle shows.
 let shownStart = null;
 
@@ -271,6 +289,8 @@ function begin(request, source) {
     label: source.split(/[/:]/).pop().replace(/\.git$/, "") || source,
     state: "starting",
     name: null,
+    // Whether it was refused for want of the host's logins.
+    wantsLogins: false,
     // Whether its Workspace opens by itself once it runs, while the user still looks at the start.
     follow: true,
     log: element("ol", { className: "phases" }),
@@ -319,6 +339,7 @@ function begin(request, source) {
       end("done");
     } else if (message.error) {
       note(message.error, "error");
+      start.wantsLogins = message.error.includes(loginsRefused);
       end("failed");
     }
     if (start === shownStart && atEnd) view.scrollTop = view.scrollHeight;
@@ -351,6 +372,7 @@ function renderStart() {
   $("start-open").hidden = start.state === "starting"
     || !workspaces.some((w) => startOf(w) === start);
   $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
+  $("start-with-logins").hidden = !start.wantsLogins;
 }
 
 // The Workspace of the start shown opens once the list shows it running.
@@ -365,6 +387,16 @@ $("start-open").addEventListener("click", () => {
   if (workspace) select(workspace);
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
+// A login is given only where the user asks for it (SEC-logins-for-trusted-urls §2), so it asks
+// first.
+$("start-with-logins").addEventListener("click", () => {
+  const { request, source } = shownStart;
+  if (!confirm(`Start ${source} with the host's own logins?\n\n`
+    + "Every process in the Workspace can then use your logins of Claude Code and gh, and change what "
+    + "lies beside them, such as settings and transcripts. The same holds for the folder the log names. "
+    + "Read its devcontainer.json first, and go on only where you trust the repository.")) return;
+  begin({ ...request, logins: "host" }, source);
+});
 $("start-dismiss").addEventListener("click", () => {
   const workspace = workspaces.find((w) => startOf(w) === shownStart);
   forgetStart(shownStart);
@@ -394,9 +426,9 @@ function showStartHint() {
   $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
   folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
-  // What holds without a choice: a Git URL never gets a login unasked.
+  // What holds without a choice: a Git URL gets a login only from a trusted source.
   const logins = hostSettings["logins.default"]?.value ?? "host";
-  $("logins-default").textContent = url ? "As usual: none for a Git URL"
+  $("logins-default").textContent = url ? "As usual: what a trusted source gives, else none"
     : `As the settings say: ${{ host: "the host's own", none: "none" }[logins] ?? `profile ${logins}`}`;
   from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
@@ -542,6 +574,7 @@ function select(workspace) {
     if (selected) drafts[selected.name] = $("prompt-text").value;
     $("prompt-text").value = drafts[workspace.name] ?? "";
     closeTabs();
+    closePreview();
     $("process-out").replaceChildren();
     $("process-status").textContent = "";
     $("run-title").textContent = "";
@@ -549,6 +582,7 @@ function select(workspace) {
     $("run-display").hidden = true;
     runnables = [];
     listed = [];
+    listedOf = null;
     $("content").textContent = "";
     $("entries").replaceChildren();
     $("crumbs").replaceChildren();
@@ -575,12 +609,14 @@ function select(workspace) {
     $("locked-start").hidden = active(workspace.state);
     return;
   }
-  if (detailsWanted) loadSessions();
+  loadSessions();
   renderChat();
+  lookAtConversation();
   fitPrompt();
-  // The shell this page opened here before, or a new one. Any other Session is opened from the
-  // column of Sessions, so that the page takes over no client's Session unasked.
-  if (!session) openOwn("shell");
+  // The shell this page opened here before, one that runs without a client, or a new one. One a
+  // client writes to is opened from the column of Sessions, so that the page takes over no
+  // client's Session unasked.
+  if (!session) openShell();
   if (current() === "files") browse(null);
   if (current() === "run") loadRunnables();
 }
@@ -602,21 +638,17 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
     if (tab.dataset.tab === "claude") {
       fitPrompt();
       $("chat").scrollTop = $("chat").scrollHeight;
+      lookAtConversation();
     }
   });
 }
 
-$("open-shell").addEventListener("click", () => openOwn("shell"));
-$("open-claude").addEventListener("click", () => openOwn("claude"));
+$("open-shell").addEventListener("click", () => openShell());
 $("new-shell").addEventListener("click", () => openTerminal({}));
 
-// The Sessions this page opened, by Workspace: its `shell` and its `claude`, each with its id and
-// its start, since the ids begin again with the Brood Server. They outlive a reload of the page.
-// One read back after a reload is `restored` until the page attaches to it again.
+// The shell this page opened or went back to, by Workspace: its id and its start, since the ids
+// begin again with the Brood Server. It outlives a reload of the page.
 const own = JSON.parse(sessionStorage.getItem("brood.own") ?? "{}");
-for (const kinds of Object.values(own)) {
-  for (const kept of Object.values(kinds)) kept.restored = true;
-}
 let asked = 0;
 
 function saveOwn() {
@@ -624,63 +656,113 @@ function saveOwn() {
 }
 
 function forgetOwn(workspace, id) {
-  for (const [kind, kept] of Object.entries(own[workspace.name] ?? {})) {
-    if (kept.id === id) delete own[workspace.name][kind];
-  }
+  if (own[workspace.name]?.id === id) delete own[workspace.name];
   saveOwn();
 }
 
-async function rememberOwn(workspace, kind, id) {
+async function rememberOwn(workspace, id) {
   const info = (await fetchSessions(workspace).catch(() => [])).find((s) => s.id === id && !s.exit);
   if (!info) return;
-  (own[workspace.name] ??= {})[kind] = { id, started: info.started };
+  own[workspace.name] = { id, started: info.started };
   saveOwn();
 }
 
-// Goes back to the shell or the Claude Code this page opened in the Workspace, where it still
-// runs, and starts one otherwise: a change between the two leaves no Session behind.
-async function openOwn(kind) {
+// The page's own Session `kept` among `sessions`, where it still runs.
+function ownAmong(sessions, kept) {
+  return sessions?.find((s) => s.id === kept?.id && s.started === kept.started && !s.exit);
+}
+
+// The login shell among `sessions` to go back to: the page's own, `kept`, else the youngest, else
+// none. One that a client writes to is none to go back to, also the page's own.
+function shellToResume(sessions, kept) {
+  const mine = ownAmong(sessions, kept);
+  if (mine && !mine.attached) return mine;
+  return sessions
+    .filter((s) => s.kind === "terminal" && !s.command.length && !s.exit && !s.attached)
+    .sort((a, b) => b.started - a.started || b.id - a.id)[0] ?? null;
+}
+
+// Goes back to a shell that runs in the Workspace, and starts one where there is none, so that a
+// new `brood serve` leaves no Session behind.
+async function openShell() {
   const workspace = selected;
   // The last choice counts, so that one still looked up opens no more.
   const ask = ++asked;
-  if (session?.kind === kind && session.runs()) return session.focus();
-  const kept = own[workspace.name]?.[kind];
-  let found = null;
-  if (kept) {
-    const listed = await fetchSessions(workspace).catch(() => null);
+  if (session?.own && session.runs()) return session.focus();
+  const kept = own[workspace.name];
+  let sessions;
+  // The socket this page just closed, or had before a reload, may count as a client a moment longer.
+  // One that writes on after a second is another client's.
+  for (let tries = 0; tries < 5; tries++) {
+    if (tries) await new Promise((resolve) => setTimeout(resolve, 250));
+    sessions = await fetchSessions(workspace).catch(() => null);
     if (ask !== asked || !still(workspace)) return;
-    // Another Session now would leave the one kept behind, which may well run.
-    if (!listed) {
-      status.textContent = "the Sessions could not be listed; open it again";
-      return;
-    }
-    found = listed.find((s) => s.id === kept.id && s.started === kept.started && !s.exit);
-    // After a reload another client may write to it, such as a copy of this page.
-    if (found?.attached && kept.restored) found = null;
+    if (!ownAmong(sessions, kept)?.attached) break;
   }
-  if (found) delete kept.restored;
-  openTerminal({ claude: kind === "claude", session: found?.id ?? null, kind });
+  // A new Session now would leave one behind that may well run.
+  if (!sessions) {
+    status.textContent = "the Sessions could not be listed; open it again";
+    return;
+  }
+  const found = shellToResume(sessions, kept);
+  if (found) {
+    own[workspace.name] = { id: found.id, started: found.started };
+    saveOwn();
+  }
+  openTerminal({ session: found?.id ?? null });
 }
 
-// A terminal: the login shell, Claude Code in the Workspace's folder, or a terminal Session that
-// runs. Closing it, or the page, detaches; the Session runs on.
+// The terminal's colors, which follow the page's theme: text and background come from the style
+// sheet, the 16 named colors stand readable on them.
+const darkScheme = matchMedia("(prefers-color-scheme: dark)");
+const namedColors = {
+  light: {
+    black: "#1f1f1e", red: "#b3261e", green: "#2a7a4b", yellow: "#8a5a00",
+    blue: "#2459b8", magenta: "#8a3aa8", cyan: "#1f6f78", white: "#73726c",
+    brightBlack: "#5f5e59", brightRed: "#c9372c", brightGreen: "#2e8b57", brightYellow: "#9a6700",
+    brightBlue: "#3b78d8", brightMagenta: "#a44cc4", brightCyan: "#25808a", brightWhite: "#3a3a37",
+  },
+  dark: {
+    black: "#6b6a65", red: "#f2827a", green: "#5fbf86", yellow: "#e3b341",
+    blue: "#6f9ff0", magenta: "#c792ea", cyan: "#6cc5cf", white: "#d5d4ce",
+    brightBlack: "#8a8983", brightRed: "#ff9e96", brightGreen: "#7ed6a2", brightYellow: "#f0c862",
+    brightBlue: "#92b8f7", brightMagenta: "#d9b0f3", brightCyan: "#8fdae2", brightWhite: "#ffffff",
+  },
+};
 
-function openTerminal({ claude = false, session: attach = null, watch = false, kind = claude ? "claude" : "shell" } = {}) {
+function terminalColors() {
+  const dark = settings.theme === "dark" || (settings.theme === "system" && darkScheme.matches);
+  const { color, backgroundColor } = getComputedStyle(pane);
+  return {
+    theme: {
+      ...namedColors[dark ? "dark" : "light"],
+      foreground: color, background: backgroundColor, cursor: color, cursorAccent: backgroundColor,
+      selectionBackground: dark ? "#4a5a78" : "#bcd3f7",
+    },
+    // A program that takes the background for dark writes in pale colors: on the light one each is
+    // darkened until it reads.
+    minimumContrastRatio: dark ? 1 : 4.5,
+  };
+}
+
+// A terminal: a new login shell, or a terminal Session that runs, `isOwn` where it is the page's own
+// shell. Closing it, or the page, detaches; the Session runs on.
+function openTerminal({ session: attach = null, watch = false, isOwn = true } = {}) {
   const workspace = selected;
   asked++;
   session?.close();
   pane.replaceChildren();
-  const what = attach ? `${watch ? "watching " : ""}Session ${attach}` : claude ? "Claude Code" : "shell";
+  const what = attach ? `${watch ? "watching " : ""}Session ${attach}` : "shell";
   status.textContent = `${what} · connecting`;
 
-  const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize });
+  const terminal = new Terminal({ cursorBlink: settings.terminalBlink, fontSize: settings.terminalSize, ...terminalColors() });
   const fit = new FitAddon();
   terminal.loadAddon(fit);
   terminal.open(pane);
   fit.fit();
 
   const url = `${wsBase}/api/v1/workspaces/${encodeURIComponent(workspace.name)}/terminal`
-    + `?rows=${terminal.rows}&cols=${terminal.cols}${claude && !attach ? "&claude=true" : ""}`
+    + `?rows=${terminal.rows}&cols=${terminal.cols}`
     + `${attach ? `&session=${attach}` : ""}${watch ? "&watch=true" : ""}`;
   let id = attach;
   const socket = new WebSocket(url);
@@ -701,7 +783,7 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
     const message = JSON.parse(event.data);
     if (message.session !== undefined) {
       id = message.session;
-      if (!attach) rememberOwn(workspace, kind, id);
+      if (!attach) rememberOwn(workspace, id);
       status.textContent = `${what === `Session ${id}` ? what : `${what}, Session ${id}`} · ${workspace.source}`;
       return;
     }
@@ -736,12 +818,13 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
     if (!watch && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ resize: { rows, cols } }));
   });
   session = {
-    kind: watch ? null : kind,
+    own: isOwn && !watch,
     runs: () => !ended && socket.readyState <= WebSocket.OPEN,
     focus: () => terminal.focus(),
     restyle() {
       terminal.options.cursorBlink = settings.terminalBlink;
       terminal.options.fontSize = settings.terminalSize;
+      Object.assign(terminal.options, terminalColors());
       fit.fit();
     },
     close() {
@@ -754,21 +837,32 @@ function openTerminal({ claude = false, session: attach = null, watch = false, k
 }
 
 onChange(() => session?.restyle());
+darkScheme.addEventListener("change", () => session?.restyle());
 
 // Whether `workspace` is still the one selected, so that a late answer writes nowhere else.
 function still(workspace) {
   return selected?.name === workspace.name;
 }
 
-// Claude Code as a chat: each prompt runs it headless and answers as JSON, and each next prompt
-// resumes the conversation by the id the last answer gave. The browser keeps each Workspace's
-// chat, its last 100 messages, so that a reload or a switch shows it again.
+// Claude Code as a chat: one process stays open for it as a Session, which takes each prompt and, with
+// Remote Control on, those of claude.ai too (API-chat-holds-one-claude-open). The history comes from
+// the transcript of Claude Code. The browser keeps each Workspace's options, its conversation, and
+// the prompts not taken up yet, and nothing of the history.
 
 const chats = {};
-// The Workspaces whose prompt Claude Code works on now.
-const pending = new Set();
+// The Claude Code this page holds open for the chat of each Workspace, by its name.
+const held = {};
+// The Workspaces whose Claude Code this page starts or attaches to right now.
+const opening = new Set();
+// The next prompt Claude Code suggests, by Workspace name.
+const suggested = {};
+// The options that the Claude Code of a Workspace does not know, by Workspace name.
+const unknownOptions = {};
 // The prompt typed but not sent, by Workspace name.
 const drafts = {};
+// The files attached to the next prompt, by Workspace name: each with its `name`, its `state`
+// (`uploading`, `done`, or `failed`), and its `path` in the Workspace or its `error`.
+const attached = {};
 
 function chatKey(name) {
   return `brood.chat.${name}`;
@@ -782,7 +876,14 @@ function chatOf(name) {
     } catch {
       kept = null;
     }
-    chats[name] = kept?.messages ? kept : { conversation: null, messages: [] };
+    const chat = kept?.messages ? kept : { form: 2, conversation: null, messages: [] };
+    // A chat kept by an earlier page held the history itself. It shows until the transcript is read.
+    if (chat.form !== 2) {
+      Object.assign(chat, { form: 2, before: chat.messages, messages: [] });
+      delete chat.opened;
+      delete chat.process;
+    }
+    chats[name] = chat;
   }
   return chats[name];
 }
@@ -797,14 +898,292 @@ function saveChat(name, chat) {
   }
 }
 
-function renderChat() {
+// A chat begins with the mode that accepts edits, as the maintainer asked. In Claude Code's own
+// default, the chat asks for each.
+const presetMode = "acceptEdits";
+
+// What each prompt hands Claude Code besides the conversation, by Workspace: `model`, `effort`,
+// and the permission `mode`; empty for Claude Code's own default. The chat keeps them.
+function optionsOf(chat) {
+  chat.options ??= { model: "", effort: "", mode: presetMode };
+  return chat.options;
+}
+
+// `claude-opus-5-5` as "Opus 5.5"; any other name as it is.
+function modelName(id) {
+  const [, family, major, minor] = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(id) ?? [];
+  if (!family) return id;
+  return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
+}
+
+// What the menus offer, each value with its name. `/model` takes any other model as well.
+const offered = {
+  model: ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"].map((id) => [id, modelName(id)]),
+  effort: [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]],
+  mode: [["acceptEdits", "Accept edits"], ["plan", "Plan"], ["auto", "Auto"], ["dontAsk", "Don't ask"],
+    ["bypassPermissions", "Bypass permissions"]],
+};
+
+function nameOf(key, value) {
+  const known = offered[key].find(([v]) => v === value)?.[1] ?? (key === "model" ? modelName(value) : value);
+  return known[0].toUpperCase() + known.slice(1);
+}
+
+// The buttons under the prompt show what is chosen. The default model shows the one Claude Code
+// picked last; the default effort shows nothing.
+function showOptions(chat) {
+  const { model, effort, mode } = optionsOf(chat);
+  const shown = model || chat.model;
+  $("chat-model").replaceChildren(shown ? nameOf("model", shown) : "Default model",
+    ...(effort ? [element("span", { className: "effort", textContent: nameOf("effort", effort) })] : []));
+  $("chat-mode").textContent = mode ? nameOf("mode", mode) : "Default mode";
+  // The style sheet marks the modes that ask for nothing.
+  $("chat-mode").dataset.mode = mode;
+}
+
+function setOption(key, value) {
+  if (!selected) return;
+  const chat = chatOf(selected.name);
+  optionsOf(chat)[key] = value;
+  saveChat(selected.name, chat);
+  showOptions(chat);
+  if (held[selected.name]) applyOption(selected.name, chat, held[selected.name], key, value);
+}
+
+// Hands an option to the Claude Code that is open. Where it refuses, as it does a mode without
+// limits that it was not started with, the next prompt starts another process with it. One that
+// works or that Remote Control drives keeps the option it has.
+async function applyOption(name, chat, claude, key, value) {
+  const request = {
+    model: { subtype: "set_model", ...(value ? { model: value } : {}) },
+    effort: { subtype: "apply_flag_settings", settings: { effortLevel: value || null } },
+    mode: { subtype: "set_permission_mode", mode: value || "default" },
+  }[key];
+  try {
+    await claude.ask(request);
+    claude.options[key] = value;
+    claude.renew.delete(key);
+  } catch (e) {
+    if (held[name] !== claude || optionsOf(chat)[key] !== value) return;
+    if (!claude.busy && claude.remote.state === "off") {
+      claude.renew.add(key);
+      return;
+    }
+    optionsOf(chat)[key] = claude.options[key];
+    saveChat(name, chat);
+    if (selected?.name === name) showOptions(chat);
+    alert(`/${key}: ${e.message}\nIt can be chosen once Claude Code is idle and Remote Control is off.`);
+  }
+}
+
+// The modes Shift+Tab goes through, in Claude Code's order; from any other it goes to the first.
+// The ones that ask least, `dontAsk` and `bypassPermissions`, are only chosen by name.
+const cycledModes = ["", "acceptEdits", "plan", "auto"];
+
+function cycleMode() {
+  if (!selected) return;
+  const { mode } = optionsOf(chatOf(selected.name));
+  setOption("mode", cycledModes[(cycledModes.indexOf(mode) + 1) % cycledModes.length]);
+}
+
+// The menus of model, effort, and mode. The effort's opens beside its entry in the model's.
+
+function icon(path, className = "") {
+  const holder = element("span");
+  holder.innerHTML = `<svg viewBox="0 0 16 16" class="${className}" aria-hidden="true">${path}</svg>`;
+  return holder.firstChild;
+}
+
+// The entries of one option: each value, the one chosen with a check, the others with the digit
+// that chooses them, and last the default.
+function choicesOf(key, menu) {
+  const chat = chatOf(selected.name);
+  const value = optionsOf(chat)[key];
+  const entries = [...offered[key]];
+  // One given by its command, such as another model.
+  if (value && !entries.some(([v]) => v === value)) entries.push([value, nameOf(key, value)]);
+  entries.push(["", key === "model" && chat.model ? `Default (${nameOf("model", chat.model)})` : "Default"]);
+  return entries.map(([v, name], i) => {
+    const chosen = v === value;
+    const entry = element("button", { type: "button", role: "menuitemradio", ariaChecked: String(chosen) },
+      element("span", { className: "label", textContent: name }),
+      chosen ? icon('<path d="M3 8.5l3.5 3.5L13 4.5"/>', "tick")
+        : element("span", { className: "aside", textContent: String(i + 1) }));
+    entry.dataset.digit = i + 1;
+    entry.addEventListener("click", () => {
+      setOption(key, v);
+      menu.hidePopover();
+      $("prompt-text").focus();
+    });
+    return entry;
+  });
+}
+
+function entriesOf(menu) {
+  return [...menu.children].filter((node) => node.matches("button"));
+}
+
+function focusChosen(menu) {
+  (entriesOf(menu).find((b) => b.ariaChecked === "true") ?? entriesOf(menu)[0]).focus();
+}
+
+// The arrows move in a menu and a digit chooses; Escape closes it by itself, and Tab leaves it.
+function menuKeys(menu, event) {
+  if (event.key === "Tab") {
+    (menu.parentElement.closest("[popover]") ?? menu).hidePopover();
+    return;
+  }
+  const entries = entriesOf(menu);
+  const at = entries.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? -1 : at - 1, Home: 0, End: -1 }[event.key];
+  if (to !== undefined) entries.at(to % entries.length).focus();
+  else if (/^[1-9]$/.test(event.key)) entries.find((b) => b.dataset.digit === event.key)?.click();
+  else return;
+  event.preventDefault();
+}
+
+function effortEntry() {
+  const effort = optionsOf(chatOf(selected.name)).effort;
+  const sub = element("div", { id: "effort-menu", className: "choices", role: "menu", ariaLabel: "Effort", popover: "auto" });
+  const row = element("button", { type: "button", id: "effort-entry", role: "menuitem", ariaHasPopup: "menu", ariaExpanded: "false" },
+    element("span", { className: "label", textContent: "Effort" }),
+    element("span", { className: "aside", textContent: effort ? nameOf("effort", effort) : "Default" }),
+    icon('<path d="M6 3.5 10.5 8 6 12.5"/>'));
+  sub.append(...choicesOf("effort", $("model-menu")));
+  const open = (focus) => {
+    sub.togglePopover(true);
+    const at = row.getBoundingClientRect();
+    // At the right of its entry, or at the left where the window ends.
+    const left = at.right + 4 + sub.offsetWidth <= innerWidth ? at.right + 4 : Math.max(4, at.left - sub.offsetWidth - 4);
+    Object.assign(sub.style, { left: `${left}px`, bottom: `${Math.max(4, innerHeight - at.bottom - 6)}px` });
+    if (focus) focusChosen(sub);
+  };
+  sub.addEventListener("toggle", (event) => { row.ariaExpanded = String(event.newState === "open"); });
+  sub.addEventListener("keydown", (event) => {
+    event.stopPropagation();
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      sub.hidePopover();
+      row.focus();
+    } else {
+      menuKeys(sub, event);
+    }
+  });
+  row.addEventListener("mouseenter", () => open(false));
+  row.addEventListener("click", () => open(true));
+  row.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight") return;
+    event.preventDefault();
+    open(true);
+  });
+  return [row, sub];
+}
+
+for (const key of ["model", "mode"]) {
+  const menu = $(`${key}-menu`);
+  const button = $(`chat-${key}`);
+  menu.addEventListener("beforetoggle", (event) => {
+    if (event.target !== menu) return;
+    button.classList.toggle("open", event.newState === "open");
+    if (event.newState !== "open" || !selected) return;
+    menu.replaceChildren(...choicesOf(key, menu),
+      ...(key === "model" ? [element("hr"), ...effortEntry()] : []));
+    const at = button.getBoundingClientRect();
+    Object.assign(menu.style, { right: `${innerWidth - at.right}px`, bottom: `${innerHeight - at.top + 6}px` });
+  });
+  menu.addEventListener("toggle", (event) => {
+    if (event.target === menu && event.newState === "open" && !menu.contains(document.activeElement)) focusChosen(menu);
+  });
+  menu.addEventListener("keydown", (event) => menuKeys(menu, event));
+  // The pointer marks as the arrows do, and leaves the effort's menu.
+  menu.addEventListener("mouseover", (event) => {
+    const entry = event.target.closest("button");
+    if (!entry) return;
+    entry.focus();
+    if (entry.parentElement === menu && entry.id !== "effort-entry") $("effort-menu")?.togglePopover(false);
+  });
+}
+
+// Opens the menu that holds an option, for its command without a value.
+function openChoices(key) {
+  $(key === "mode" ? "mode-menu" : "model-menu").togglePopover(true);
+  if (key === "effort") $("effort-entry").click();
+}
+
+function argsOf({ model, effort, mode }) {
+  return [
+    ...(model ? ["--model", model] : []),
+    ...(effort ? ["--effort", effort] : []),
+    ...(mode ? ["--permission-mode", mode] : []),
+  ];
+}
+
+// Puts `nodes` into `parent`, and leaves each one that stands there already in its place, so that it
+// keeps its focus and its animation.
+function place(parent, nodes) {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+  nodes.forEach((node, i) => {
+    if (parent.childNodes[i] !== node) parent.insertBefore(node, parent.childNodes[i] ?? null);
+  });
+}
+
+function duration(seconds) {
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+// The line at the end of the chat while Claude Code works: what it does, and for how long. It is built
+// once, since its animation would begin anew with each drawing. What changes in it is not read aloud
+// at each change, as the answer is.
+const working = element("div", { className: "message assistant working" },
+  element("span", { className: "spinner", role: "img", ariaLabel: "Claude Code is working" }, ...Array.from({ length: 4 }, () => element("i"))),
+  element("span", { className: "what", ariaLive: "off" }),
+  element("span", { className: "elapsed", ariaLive: "off" }));
+
+function showWorking() {
+  const { name } = selected;
+  const [, what, elapsed] = working.children;
+  const set = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const { text, at } = opening.has(name) || !held[name] ? { text: "Starting Claude Code", at: null } : held[name].doing;
+  const seconds = at == null ? 0 : Math.floor((Date.now() - at) / 1000);
+  set(what, text);
+  what.title = text;
+  set(elapsed, seconds < 1 ? "" : duration(seconds));
+}
+
+setInterval(() => { if (selected && working.isConnected) showWorking(); }, 1000);
+
+// What Claude Code thought, as a line that opens to the text where it gave one.
+function thoughtNode({ uuid, text, seconds }, opened) {
+  const label = seconds ? `Thought for ${duration(seconds)}` : "Thought";
+  if (!text) return element("div", { className: "message thought", textContent: label });
+  const node = element("details", { className: "message thought", open: Boolean(opened?.has(uuid)) },
+    element("summary", {}, label, icon('<path d="M6 3.5 10.5 8 6 12.5"/>')),
+    element("div", { className: "markdown" }, markdown(text)));
+  // The transcript replaces what this page heard, and an open one stays open.
+  node.addEventListener("toggle", () => (node.open ? opened?.add(uuid) : opened?.delete(uuid)));
+  return node;
+}
+
+// Draws the chat. It stays at its end where it was there, or where `toEnd` asks for it.
+function renderChat(toEnd = true) {
   if (!selected) return;
   const name = selected.name;
   const chat = chatOf(name);
-  const nodes = chat.messages.map((m) => {
+  const claude = held[name];
+  const box = $("chat");
+  const isAtEnd = toEnd || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  showOptions(chat);
+  showSuggestion();
+  renderAttachments();
+  const nodes = [...(histories[name]?.end == null ? chat.before ?? [] : []), ...chat.messages].map((m) => {
     if (m.role === "user") {
-      return element("div", { className: "message user" },
-        element("div", { className: "bubble", textContent: m.text }));
+      const parts = [element("div", { className: "bubble", textContent: m.text })];
+      if (m.files?.length) {
+        parts.push(element("ul", { className: "files" },
+          ...m.files.map((f) => element("li", { textContent: f, title: f }))));
+      }
+      return element("div", { className: "message user" }, ...parts);
     }
     const body = element("div", { className: "markdown" });
     body.append(markdown(m.text));
@@ -817,99 +1196,1217 @@ function renderChat() {
     }
     return element("div", { className: `message ${m.role === "error" ? "error" : "assistant"}` }, ...parts);
   });
-  if (pending.has(name)) {
-    nodes.push(element("div", { className: "message assistant working" },
-      element("span", { className: "dots", textContent: "Claude Code is working" })));
+  if (opening.has(name) || (claude?.busy && !claude.questions.size)) {
+    nodes.push(working);
+    showWorking();
   }
-  $("messages").replaceChildren(...nodes);
-  $("chat-empty").hidden = nodes.length > 0;
-  $("prompt").querySelector("button").disabled = pending.has(name);
-  $("chat").scrollTop = $("chat").scrollHeight;
+  place($("messages"), nodes);
+  renderHistory();
+  renderQuestions();
+  showChatState();
+  showRemote();
+  $("chat-empty").hidden = nodes.length > 0 || $("history").childElementCount > 0;
+  if (isAtEnd) box.scrollTop = box.scrollHeight;
 }
 
-// What one run of Claude Code answered, as a message of the chat; the conversation's id where
-// it gave one.
-function reply(answer, chat) {
-  const how = answer.exit.signal ? `signal ${answer.exit.signal}` : `status ${answer.exit.code}`;
-  const stderr = answer.stderr.trim();
-  if (answer.exit.code === 127) {
-    return { role: "error", text: "Claude Code did not start; is it installed in the Workspace?", stderr };
+// Draws the chat soon, once for all that came meanwhile.
+let drawing = null;
+
+function draw(name) {
+  if (selected?.name !== name) return;
+  drawing ??= setTimeout(() => {
+    drawing = null;
+    renderChat(false);
+  }, 30);
+}
+
+// The history of the chat's conversation, read from its transcript, with what Claude Code said since.
+
+const histories = {};
+// What is known of the chat's conversation while this page does not hold it, by Workspace name: its
+// `id`, its `state`, the `session` of Brood that runs it, whether a chat holds that one (`isHeld`)
+// and a page writes to it (`isAttached`), and `why` nobody knows.
+const conversationStates = {};
+
+function historyOf(name) {
+  const chat = chatOf(name);
+  if (!chat.conversation) return null;
+  if (histories[name]?.id !== chat.conversation) {
+    // A copy shows what the conversation before it said, until its own transcript is read.
+    const before = histories[name]?.shown ?? [];
+    histories[name] = new History(name, chat.conversation);
+    histories[name].inherited = before;
   }
-  let result = null;
+  return histories[name];
+}
+
+// What was said, in order: the transcript as far as it was read, and what this page heard since. A
+// message stands there once, by its `uuid` (§6). One from before what was read is left out.
+function spokenIn(name) {
+  const history = historyOf(name);
+  const shown = [...(history?.shown ?? [])];
+  const [first] = shown;
+  for (const message of held[name]?.live ?? []) {
+    if (history?.has(message.uuid) || (first?.at && message.at && message.at < first.at)) continue;
+    let place = shown.length;
+    while (place > 0 && message.at && shown[place - 1].at > message.at) place -= 1;
+    shown.splice(place, 0, message);
+  }
+  return shown;
+}
+
+function stateShown(name) {
+  const known = conversationStates[name];
+  return known && known.id === chatOf(name).conversation ? known : null;
+}
+
+// Whether a prompt must wait: another process writes the conversation, or may (§16, §17).
+function isBlocked(name) {
+  const known = stateShown(name);
+  return Boolean(known && known.state !== "ended" && !chatOf(name).copy && !held[name]);
+}
+
+function showSend() {
+  const { name } = selected;
+  $("prompt").querySelector('button[type="submit"]').disabled = opening.has(name) || uploading(name) || isBlocked(name);
+}
+
+// A tool Claude Code used, as a line that opens to its input and its result. Both are filled in once
+// it is open, since a long history holds many.
+function stepNode(steps, tool, isRunning) {
+  let step = steps.get(tool.id);
+  if (!step) {
+    const node = element("details", { className: "step" },
+      element("summary", {}, element("span", { className: "step-name", textContent: tool.name }),
+        element("span", { className: "step-about", textContent: tool.about, title: tool.about }),
+        element("span", { className: "step-outcome" })));
+    step = { node, tool };
+    steps.set(tool.id, step);
+    node.addEventListener("toggle", () => fillStep(step));
+  }
+  step.tool = tool;
+  const state = tool.result ? (tool.result.failed ? "failed" : "done") : isRunning ? "running" : "open";
+  if (step.node.dataset.state !== state) {
+    step.node.dataset.state = state;
+    // The color alone says it to nobody who cannot see it.
+    step.node.querySelector(".step-outcome").textContent = { failed: "failed", running: "running" }[state] ?? "";
+    fillStep(step);
+  }
+  return step.node;
+}
+
+function fillStep({ node, tool }) {
+  if (!node.open) return;
+  const part = (label, text) => [element("div", { className: "step-label", textContent: label }), element("pre", { textContent: text })];
+  // What stands there stays, since the user may read it.
+  if (tool.input && !node.querySelector(".input")) node.append(element("div", { className: "input" }, ...part("Input", tool.input)));
+  if (tool.result && !node.querySelector(".result")) node.append(element("div", { className: "result" }, ...part("Result", tool.result.text || "(empty)")));
+}
+
+function renderHistory() {
+  const { name } = selected;
+  const history = historyOf(name);
+  const metas = held[name]?.metas;
+  const nodes = [];
+  if (history?.earlier) {
+    const earlier = element("button", { type: "button", className: "earlier", textContent: "Show earlier messages" });
+    earlier.addEventListener("click", () => showEarlier(earlier, history));
+    nodes.push(earlier);
+  }
+  if (history?.unreadable) {
+    nodes.push(element("div", { className: "message error" },
+      element("div", { className: "markdown", textContent: "This page cannot read the history of this conversation. Claude Code may have changed its form; `claude --resume` in the terminal shows it." }),
+      toTerminal("Open the terminal", null)));
+  }
+  if (history?.error) {
+    const again = element("button", { type: "button", textContent: "Try again" });
+    again.addEventListener("click", lookAtConversation);
+    nodes.push(element("div", { className: "message error" },
+      element("div", { className: "markdown", textContent: `The history could not be read: ${history.error}` }), again));
+  }
+  const steps = history?.steps ?? new Map();
+  for (const message of grouped(spokenIn(name))) {
+    if (message.role === "tools") {
+      const key = `group ${message.tools[0].id}`;
+      if (!steps.has(key)) steps.set(key, element("div", { className: "message steps", ariaLive: "off" }));
+      place(steps.get(key), message.tools.map((tool) => stepNode(steps, tool, Boolean(held[name]?.runs(tool.id)))));
+      nodes.push(steps.get(key));
+      continue;
+    }
+    const meta = message.role === "assistant" ? metas?.get(message.uuid) : undefined;
+    // Each is built once, since a long history is drawn again with every answer.
+    if (!message.node || message.metaShown !== meta) {
+      message.metaShown = meta;
+      message.node = message.role === "user"
+        ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
+        : message.role === "thought" ? thoughtNode(message, history?.opened)
+          : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)),
+            ...(meta ? [element("div", { className: "meta", textContent: meta })] : []));
+    }
+    nodes.push(message.node);
+  }
+  place($("history"), nodes);
+}
+
+// A button that goes to the tab Terminal, and opens the Session there where one is given.
+function toTerminal(label, info) {
+  const button = element("button", { type: "button", textContent: label });
+  button.addEventListener("click", () => {
+    if (info) openSession(info, false);
+    else document.querySelector('[role="tab"][data-tab="terminal"]').click();
+  });
+  return button;
+}
+
+async function showEarlier(button, history) {
+  button.disabled = true;
   try {
-    result = JSON.parse(answer.stdout);
-  } catch {
-    result = null;
+    await history.more();
+  } catch (e) {
+    alert(`The earlier messages: ${e.message ?? e}`);
   }
-  if (result && (typeof result.result === "string" || result.subtype)) {
-    if (result.session_id) chat.conversation = result.session_id;
-    const meta = [`Session ${answer.session}`];
-    if (result.duration_ms != null) meta.push(`${(result.duration_ms / 1000).toFixed(1)} s`);
-    if (result.num_turns != null) meta.push(`${result.num_turns} turns`);
-    if (result.total_cost_usd != null) meta.push(`$${result.total_cost_usd.toFixed(4)}`);
-    // `subtype` names a failed run as `error_…`; `is_error` says it where Claude Code sets it.
-    const failed = result.is_error === true || String(result.subtype ?? "").startsWith("error");
-    // A run stopped short, such as by its limit of turns, may give no result.
-    const text = typeof result.result === "string" && result.result
-      ? result.result : `Claude Code stopped without a result (${result.subtype ?? "no subtype"}).`;
-    return { role: failed ? "error" : "assistant", text, meta: meta.join(" · "), stderr };
+  if (!selected || historyOf(selected.name) !== history) return;
+  // What was in view stays there.
+  const below = $("chat").scrollHeight - $("chat").scrollTop;
+  renderHistory();
+  $("chat").scrollTop = $("chat").scrollHeight - below;
+}
+
+// What Claude Code asks and waits for (§8). Each question is built once, so that an answer typed in
+// part stays while the chat goes on.
+
+const questionNodes = new WeakMap();
+
+function renderQuestions() {
+  const claude = held[selected.name];
+  const nodes = [...(claude?.questions ?? [])].map(([id, request]) => {
+    if (!questionNodes.has(request)) questionNodes.set(request, questionNode(claude, id, request));
+    return questionNodes.get(request);
+  });
+  const shown = [...$("questions").children];
+  if (shown.length === nodes.length && nodes.every((node, i) => node === shown[i])) return;
+  $("questions").replaceChildren(...nodes);
+  // Where one left, the next moves under the pointer; a double click must not answer it unread.
+  if (nodes.length && shown.some((node) => !nodes.includes(node))) {
+    $("questions").inert = true;
+    setTimeout(() => { $("questions").inert = false; }, 600);
   }
-  const ok = answer.exit.code === 0 && !answer.exit.signal;
-  const text = answer.stdout.trim()
-    || (chat.conversation && !ok
-      ? "Claude Code could not go on with this conversation; New chat starts another."
-      : "Claude Code printed nothing.");
+}
+
+function questionNode(claude, id, request) {
+  const input = request.input ?? {};
+  const respond = (response) => {
+    try {
+      claude.answer(id, response);
+    } catch (e) {
+      alert(e.message);
+    }
+  };
+  const button = (textContent, onClick) => {
+    const made = element("button", { type: "button", textContent });
+    made.addEventListener("click", onClick);
+    return made;
+  };
+  const deny = (label) => button(label, () => respond({ behavior: "deny", message: "The user declined it." }));
+  const parts = [];
+  if (request.tool_name === "AskUserQuestion" && Array.isArray(input.questions)) {
+    const asked = input.questions.map((question, n) => choiceOf(question, `${id}-${n}`));
+    parts.push(...asked.map(({ node }) => node), element("div", { className: "answers" },
+      button("Answer", () => {
+        const answers = Object.fromEntries(asked.map(({ question, value }) => [question, value()]));
+        const open = Object.entries(answers).find(([, value]) => !value);
+        if (open) return alert(`No answer is chosen for: ${open[0]}`);
+        respond({ behavior: "allow", updatedInput: { ...input, answers } });
+      }), deny("Decline")));
+  } else {
+    const { tool_name: tool, display_name: title } = request;
+    parts.push(element("strong", { textContent: `Claude Code asks to use ${title && title !== tool ? `${title} (${tool})` : tool}` }));
+    if (request.description) parts.push(element("div", { textContent: request.description }));
+    if (request.decision_reason) parts.push(element("div", { textContent: request.decision_reason }));
+    // All of the input shows, since all of it is allowed. A plan and a command read better as such.
+    const { plan, command: line, ...rest } = input;
+    const isPlan = tool === "ExitPlanMode" && typeof plan === "string";
+    const isCommand = tool === "Bash" && typeof line === "string" && plan === undefined;
+    if (isPlan) parts.push(element("div", { className: "markdown" }, markdown(plan)));
+    if (isCommand) parts.push(element("pre", { textContent: line }));
+    const others = isPlan ? { ...rest, ...(line === undefined ? {} : { command: line }) } : isCommand ? rest : input;
+    if (!(isPlan || isCommand) || Object.keys(others).length) parts.push(element("pre", { textContent: JSON.stringify(others, null, 2) }));
+    parts.push(element("div", { className: "answers" }, button("Allow", () => respond({ behavior: "allow", updatedInput: input })), deny("Deny")));
+  }
+  return element("div", { className: "question", role: "group", ariaLabel: "A question of Claude Code" }, ...parts);
+}
+
+// One question with its options and a field for another answer: its node, and what is chosen.
+function choiceOf({ question, header, options, multiSelect }, group) {
+  const kind = multiSelect ? "checkbox" : "radio";
+  const boxes = (Array.isArray(options) ? options : []).map((option) => {
+    const box = element("input", { type: kind, name: group, value: option.label });
+    return { box, node: element("label", {}, box, element("span", {}, element("strong", { textContent: option.label }),
+      ...(option.description ? [element("span", { className: "about", textContent: option.description })] : []))) };
+  });
+  const other = element("input", { type: "text", placeholder: "Another answer", ariaLabel: `Another answer: ${question}` });
+  // Another answer takes the place of a single choice.
+  other.addEventListener("input", () => { if (!multiSelect && other.value.trim()) for (const { box } of boxes) box.checked = false; });
+  for (const { box } of boxes) box.addEventListener("change", () => { if (!multiSelect && box.checked) other.value = ""; });
   return {
-    role: ok ? "assistant" : "error",
-    text: text + (answer.truncated ? "\n\n[the output was cut at 4 MiB per stream]" : ""),
-    meta: `Session ${answer.session} · ended with ${how}`,
-    stderr,
+    question,
+    value: () => [...boxes.filter(({ box }) => box.checked).map(({ box }) => box.value), other.value.trim()].filter(Boolean).join(", "),
+    node: element("fieldset", {}, element("legend", { textContent: header ? `${header}: ${question}` : question }),
+      ...boxes.map(({ node }) => node), other),
   };
 }
 
+// What the line above the prompt says of Remote Control and of the conversation, and what it offers
+// there (§7, §16, §17).
+function showChatState() {
+  const { name } = selected;
+  const workspace = selected;
+  const chat = chatOf(name);
+  const claude = held[name];
+  const known = stateShown(name);
+  showSend();
+  const info = known?.session == null ? null : listed.find((s) => s.id === known.session && !s.exit);
+  // Built again only when it changed, so that the focus stays on its buttons.
+  const key = JSON.stringify([name, known, info?.kind, chat.copy, chat.foreign, chat.conversation, selected.logins, Boolean(claude), claude?.remote, opening.has(name)]);
+  if ($("chat-state").dataset.key === key) return;
+  $("chat-state").dataset.key = key;
+  const shown = [];
+  const say = (textContent) => shown.push(element("span", { textContent }));
+  const offer = (textContent, onClick) => {
+    const button = element("button", { type: "button", textContent });
+    button.addEventListener("click", onClick);
+    shown.push(button);
+  };
+  const offerCopy = (label = "Go on in a copy") => offer(label, () => {
+    if (chat.copy) delete chat.copy;
+    else chat.copy = true;
+    saveChat(name, chat);
+    showChatState();
+    $("prompt-text").focus();
+  });
+  if (claude) {
+    const { state, url, why } = claude.remote;
+    if (state === "connecting") say("Remote Control is connecting…");
+    else if (state === "on") say(`Remote Control is on: this chat and claude.ai share the conversation.${why ? ` It could not be switched off: ${why}` : ""}`);
+    else if (state === "failed") say(`Remote Control lost its connection: ${why}`);
+    else if (why) say(`Remote Control is off: ${why}`);
+    if (url) shown.push(element("a", { href: url, target: "_blank", rel: "noopener noreferrer", textContent: "Open it on claude.ai" }));
+  } else if (known && !opening.has(name)) {
+    if (chat.copy) {
+      say("The next prompt goes on in a copy of this conversation.");
+      offerCopy("Not in a copy");
+    } else if (known.isHeld) {
+      say(known.isAttached ? "Another page holds this chat, and this one follows it." : "The connection to Claude Code closed.");
+      offer("Go on here", () => regain(workspace, chat, known.session));
+      if (known.isAttached) offerCopy();
+    } else if (known.state === "running") {
+      say(known.session == null ? "Claude Code runs this conversation, and the chat follows it. It takes a prompt here once that ended."
+        : `Session ${known.session} runs this conversation, and the chat follows it. It takes a prompt here once that ended.`);
+      if (info?.kind === "terminal") shown.push(toTerminal("Open its terminal", info));
+      offerCopy();
+    } else if (known.state === "unknown") {
+      say(`Whether Claude Code runs this conversation is not known: ${known.why ?? "no reason given"}. Two that write it lose messages.`);
+      offerCopy();
+    } else if (chat.foreign && selected.logins !== "none") {
+      say("A Claude Code on the host or in another container that shares these logins may have this conversation open, which Brood does not see.");
+      offerCopy();
+    }
+  }
+  $("chat-state").replaceChildren(...shown);
+  $("chat-state").hidden = !shown.length;
+}
+
+// Asks what is known of the chat's conversation now. Where the question fails, nobody knows.
+async function askState(workspace, chat) {
+  const id = chat.conversation;
+  const known = { id, state: "ended", session: null, isHeld: false, isAttached: false, why: null };
+  const answered = () => {
+    if (chats[workspace.name] === chat) conversationStates[workspace.name] = known;
+    return known;
+  };
+  // The process of this chat comes first: it may not have said its conversation yet.
+  let sessions = null;
+  if (chat.process) {
+    try {
+      sessions = await fetchSessions(workspace);
+    } catch (e) {
+      Object.assign(known, { state: "unknown", why: e.message ?? String(e) });
+      return answered();
+    }
+    const own = ownOf(chat.process, sessions);
+    if (own) {
+      Object.assign(known, { state: "running", session: own.id, isHeld: true, isAttached: own.attached });
+      return answered();
+    }
+    // It may have said something after the last page closed, which its transcript then holds.
+    const { named } = chat.process;
+    if (named && named !== id) {
+      try {
+        const { conversations } = await listConversations(workspace.name);
+        if (chat.process?.named === named && conversations.some((c) => c.id === named)) {
+          if (!chat.process.isCopy && chats[workspace.name] === chat) delete histories[workspace.name];
+          chat.conversation = named;
+          delete chat.process.isCopy;
+          delete chat.foreign;
+          return askState(workspace, chat);
+        }
+      } catch (e) {
+        Object.assign(known, { state: "unknown", why: e.message ?? String(e) });
+        return answered();
+      }
+    }
+    known.isGone = true;
+  }
+  try {
+    const { conversations, unknown } = id ? await listConversations(workspace.name) : { conversations: [], unknown: null };
+    const found = conversations.find((c) => c.id === id);
+    // One without a transcript cannot be running here, unless nobody knows what runs.
+    Object.assign(known, { state: found?.state ?? (unknown ? "unknown" : "ended"), session: found?.session ?? null, why: unknown });
+  } catch (e) {
+    Object.assign(known, { state: "unknown", why: e.message ?? String(e) });
+  }
+  if (known.session !== null) {
+    sessions ??= await fetchSessions(workspace).catch(() => []);
+    const session = sessions.find((s) => s.id === known.session);
+    if (session && isHeld(session)) {
+      Object.assign(known, { state: "running", session: session.id, isHeld: true, isAttached: session.attached });
+    }
+  }
+  return answered();
+}
+
+// The Session of a chat's process among those that run. The ids begin again with the Brood Server,
+// so the command and the start say whether it is it.
+function ownOf({ session, started }, sessions) {
+  return sessions.find((s) => s.id === session && isHeld(s) && [null, s.started].includes(started));
+}
+
+// The process of the chat is gone. A copy that never said its id is still to be made.
+function forget(chat) {
+  if (chat.process?.isCopy) chat.copy = true;
+  delete chat.process;
+}
+
+// Looks at the chat's conversation anew: whether it runs, and what its transcript says since. The
+// process of the chat that nobody writes to is attached to again (§6).
+let looking = null;
+async function lookAtConversation() {
+  const workspace = selected;
+  if (!workspace || locked) return;
+  const { name } = workspace;
+  const chat = chatOf(name);
+  // One look at a time; the Workspace selected since gets its own.
+  if (looking === chat || opening.has(name)) return;
+  looking = chat;
+  try {
+    if (!held[name] && (chat.conversation || chat.process)) {
+      const known = await askState(workspace, chat);
+      if (chats[name] !== chat || held[name] || opening.has(name)) return;
+      if (known.isGone && chat.process) {
+        forget(chat);
+        // What the transcript holds was taken up.
+        const isRead = await refresh(workspace, chat);
+        if (chats[name] !== chat || held[name] || opening.has(name)) return;
+        noteLost(chat, () => false, isRead);
+        saveChat(name, chat);
+        draw(name);
+        return;
+      }
+      // One chosen to go on in a copy leaves the original alone.
+      if (known.isHeld && !known.isAttached && !chat.copy) {
+        await regain(workspace, chat, known.session);
+      }
+    }
+    await refresh(workspace, chat);
+  } finally {
+    if (looking === chat) looking = null;
+  }
+}
+
+// Reads what the transcript says since, and takes from the chat what it holds by now. It answers
+// whether the transcript was read to its end, or there is none.
+async function refresh(workspace, chat) {
+  const { name } = workspace;
+  const history = chats[name] === chat ? historyOf(name) : null;
+  let isRead = true;
+  if (history) {
+    try {
+      await history.latest();
+      history.error = null;
+    } catch (e) {
+      isRead = e.status === 404;
+      // Claude Code writes the transcript with the first prompt.
+      history.error = e.status === 404 && (held[name] || chat.process || chat.before) ? null : e.message ?? String(e);
+    }
+    if (chats[name] !== chat) return false;
+    if (history.end !== null && !history.unreadable) delete chat.before;
+  }
+  settle(name, chat);
+  draw(name);
+  return isRead;
+}
+
+// A prompt that Claude Code took up stands in what it said, and leaves the chat's own messages.
+function settle(name, chat) {
+  const history = histories[name]?.id === chat.conversation ? histories[name] : null;
+  const live = held[name]?.live ?? [];
+  const kept = chat.messages.filter((m) => !m.uuid || !(history?.has(m.uuid) || live.some((l) => l.uuid === m.uuid)));
+  if (kept.length !== chat.messages.length) chat.messages = kept;
+  if (held[name] && history) held[name].live = live.filter((m) => !history.has(m.uuid));
+  saveChat(name, chat);
+}
+
+// Says it of each prompt that went lost with its connection or its process; the text stays to be read.
+function noteLost(chat, isKnown, isRead = true) {
+  const lost = chat.messages.filter((m) => m.role === "user" && m.uuid && !m.isLost && !isKnown(m.uuid));
+  if (!lost.length) return;
+  for (const message of lost) message.isLost = true;
+  chat.messages.push({ role: "error", text: isRead
+    ? "Claude Code ended or lost its connection before it took up the prompt above. Send it again."
+    : "Claude Code ended, and the history could not be read. Whether it took up the prompt above is not known." });
+}
+
+// Goes on with the Claude Code that a page held before: this one before a reload, or another.
+async function regain(workspace, chat, session) {
+  const { name } = workspace;
+  if (held[name] || opening.has(name)) return;
+  opening.add(name);
+  draw(name);
+  try {
+    const claude = await attachTo(workspace, chat, session);
+    setTimeout(async () => {
+      if (held[name] !== claude || chats[name] !== chat) return;
+      const isRead = await refresh(workspace, chat);
+      if (!isRead || held[name] !== claude || chats[name] !== chat) return;
+      noteLost(chat, (uuid) => claude.known.has(uuid) || claude.waiting.has(uuid));
+      saveChat(name, chat);
+      draw(name);
+    }, 3000);
+  } catch {
+    // The next look says what is so then.
+  } finally {
+    opening.delete(name);
+  }
+  await refresh(workspace, chat);
+}
+
+function openConversation(workspace, id) {
+  if (!newChat()) return;
+  Object.assign(chatOf(workspace.name), { conversation: id, foreign: true });
+  saveChat(workspace.name, chatOf(workspace.name));
+  renderChat();
+  lookAtConversation();
+}
+
+// What runs elsewhere is followed, while the page and the chat are in view (§16). Where nobody knew
+// what runs, it is asked again now and then, since the reason may have passed.
+let ticks = 0;
+setInterval(() => {
+  ticks += 1;
+  if (!selected || locked || document.hidden || $("workspace").hidden || current() !== "claude" || held[selected.name]) return;
+  const state = stateShown(selected.name)?.state;
+  if (state === "running" || chatOf(selected.name).process || (state === "unknown" && ticks % 5 === 0)) lookAtConversation();
+}, 3000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && selected && !$("workspace").hidden && current() === "claude") lookAtConversation();
+});
+
+// The menu of the conversations: each by its title, or the time of its last change until that is
+// read, and whether it runs.
+const MOST_CONVERSATIONS = 30;
+
+async function fillConversations(menu) {
+  const workspace = selected;
+  const note = (textContent) => element("p", { textContent });
+  menu.replaceChildren(note("Reading the conversations…"));
+  let answer;
+  try {
+    answer = await listConversations(workspace.name);
+  } catch (e) {
+    if (still(workspace)) menu.replaceChildren(note(e.message ?? String(e)));
+    return;
+  }
+  if (!still(workspace) || !menu.matches(":popover-open")) return;
+  const all = answer.conversations;
+  const shown = all.slice(0, MOST_CONVERSATIONS);
+  const now = Date.now() / 1000;
+  const entries = shown.map((c) => {
+    const label = element("span", { className: "label", textContent: new Date(c.changed * 1000).toLocaleString() });
+    const entry = element("button", { type: "button", role: "menuitemradio", ariaChecked: String(c.id === chatOf(workspace.name).conversation), title: c.id },
+      label, element("span", { className: "aside", textContent: c.state === "running" ? "running" : ago(Math.max(0, Math.floor(now - c.changed))) }));
+    entry.addEventListener("click", () => {
+      menu.hidePopover();
+      openConversation(workspace, c.id);
+    });
+    return { c, label, entry };
+  });
+  menu.replaceChildren(...entries.map(({ entry }) => entry),
+    ...(all.length ? [] : [note("Claude Code has no conversation in this folder.")]),
+    ...(all.length > shown.length ? [note(`The latest ${shown.length} of ${all.length}; \`claude --resume\` in the terminal offers all.`)] : []));
+  if (entries.length) focusChosen(menu);
+  for (const { c, label } of entries) {
+    if (!menu.matches(":popover-open") || !still(workspace)) return;
+    const named = await titleOfConversation(workspace.name, c).catch(() => null);
+    if (named) label.textContent = label.title = named;
+  }
+}
+
+{
+  const menu = $("conversations-menu");
+  const button = $("conversations");
+  menu.addEventListener("beforetoggle", (event) => {
+    button.classList.toggle("open", event.newState === "open");
+    if (event.newState !== "open" || !selected) return;
+    const at = button.getBoundingClientRect();
+    Object.assign(menu.style, { left: `${at.left}px`, bottom: `${innerHeight - at.top + 6}px` });
+  });
+  menu.addEventListener("toggle", (event) => { if (event.newState === "open" && selected) fillConversations(menu); });
+  menu.addEventListener("keydown", (event) => { if (entriesOf(menu).length) menuKeys(menu, event); });
+}
+
+// An error with what Claude Code printed to stderr, which the chat shows with it.
+function failure(text, stderr = "") {
+  return Object.assign(new Error(text), { stderr: stderr.trim() });
+}
+
+// Why a Claude Code ended that nobody asked to.
+function endOfHeld(claude) {
+  const { exit, stderr, other, error } = claude;
+  if (!exit) return failure(error ?? "The connection to Claude Code closed.", stderr);
+  if (exit.code === 127) return failure("Claude Code did not start; is it installed in the Workspace?", stderr);
+  const how = exit.signal ? `signal ${exit.signal}` : `status ${exit.code}`;
+  return failure(`${other.trim() ? `${other.trim()}\n\n` : ""}Claude Code ended with ${how}; the next prompt starts it again.`, stderr);
+}
+
+// Attaches to the Session of an open Claude Code, which is the chat's from then on.
+// `given` are the options it was started with, where this page starts it.
+async function attachTo(workspace, chat, session, given = null) {
+  const { name } = workspace;
+  const claude = new Held(name, session, (kind, value) => heard(workspace, chat, claude, kind, value));
+  claude.options = given ?? { ...optionsOf(chat) };
+  // The options it refused, which need another process.
+  claude.renew = new Set();
+  // One that ends while it starts is told by who started it.
+  claude.isStarting = given !== null;
+  // The kept output may lack the link by now.
+  if (chat.process?.session !== session) chat.process = { session, started: null };
+  const { remote } = chat.process;
+  if (remote?.url) claude.remote = { ...remote };
+  held[name] = claude;
+  try {
+    await claude.attach(wsBase);
+  } catch (e) {
+    if (held[name] === claude) delete held[name];
+    throw e;
+  }
+  saveChat(name, chat);
+  // A page opened later tells by its start that the Session is the same one.
+  fetchSessions(workspace).then((sessions) => {
+    if (chat.process?.session !== session) return;
+    chat.process.started = sessions.find((s) => s.id === session)?.started ?? null;
+    saveChat(name, chat);
+  }).catch(() => {});
+  return claude;
+}
+
+// Starts Claude Code for the chat, or goes on with the one that still runs for it. It throws where
+// it does not start, and with `isBlocked` where another process writes the conversation (§17).
+async function openClaude(workspace, chat) {
+  const { name } = workspace;
+  const toCopy = () => chat.copy === true && Boolean(chat.conversation);
+  if (held[name] && !toCopy()) return held[name];
+  opening.add(name);
+  draw(name);
+  try {
+    if ((chat.conversation || chat.process) && !toCopy()) {
+      const known = await askState(workspace, chat);
+      // It may have been a copy that said nothing, which is then made anew.
+      if (known.isGone) forget(chat);
+      if (known.isHeld && !known.isAttached && !toCopy()) return await attachTo(workspace, chat, known.session);
+      if (known.state !== "ended" && !toCopy()) throw Object.assign(new Error("Another Claude Code runs this conversation."), { isBlocked: true });
+    }
+    const isCopy = toCopy();
+    for (;;) {
+      const extras = [
+        ...(settings.promptSuggestions ? [["--prompt-suggestions"]] : []),
+        // Without it, Claude Code says that it thought, and not what.
+        ["--thinking-display", "summarized"],
+      ].filter(([option]) => !unknownOptions[name]?.has(option));
+      // What is chosen from now on goes to it once it answers.
+      const given = { ...optionsOf(chat) };
+      const session = await startHeld(name, [
+        ...extras.flat(),
+        ...(chat.conversation ? ["--resume", chat.conversation, ...(isCopy ? ["--fork-session"] : [])] : []),
+        ...argsOf(given),
+      ]);
+      // Kept before anything else can fail, so that the page finds it again.
+      chat.process = { session, started: null, isCopy };
+      delete chat.copy;
+      saveChat(name, chat);
+      const claude = await attachTo(workspace, chat, session, given);
+      try {
+        await claude.ask({ subtype: "initialize" });
+      } catch (e) {
+        // One that is only slow takes the prompt once it is ready.
+        if (claude.over) {
+          // An older Claude Code refuses an option before it reads anything.
+          const [, refused] = /unknown option.*?(--[\w-]+)/.exec(claude.stderr) ?? [];
+          if (extras.some(([option]) => option === refused)) {
+            (unknownOptions[name] ??= new Set()).add(refused);
+            continue;
+          }
+          throw endOfHeld(claude);
+        }
+        if (!e.late) throw e;
+      } finally {
+        claude.isStarting = false;
+      }
+      const chosen = optionsOf(chat);
+      await Promise.all(["model", "effort", "mode"].filter((key) => chosen[key] !== given[key])
+        .map((key) => applyOption(name, chat, claude, key, chosen[key])));
+      return claude;
+    }
+  } finally {
+    opening.delete(name);
+    draw(name);
+  }
+}
+
+// What the open Claude Code said, for the chat that holds it.
+function heard(workspace, chat, claude, kind, value) {
+  const { name } = workspace;
+  // The chat was left, and its process ends.
+  if (chats[name] !== chat || claude.isLeft) return;
+  const options = optionsOf(chat);
+  switch (kind) {
+    case "conversation":
+      if (chat.conversation !== value) {
+        // Only a copy goes on from what stood there.
+        if (!chat.process?.isCopy) delete histories[name];
+        chat.conversation = value;
+      }
+      if (chat.process) delete chat.process.isCopy;
+      delete chat.foreign;
+      delete conversationStates[name];
+      break;
+    case "named":
+      if (chat.process) chat.process.named = value;
+      break;
+    case "mode":
+      // The remote side may have changed it.
+      if (claude.renew.has("mode")) break;
+      options.mode = claude.options.mode = value === "default" ? "" : value;
+      break;
+    case "suggestion": {
+      // Too late where the user typed or sent the next prompt.
+      const typed = still(workspace) ? $("prompt-text").value : drafts[name];
+      if (typed || claude.busy || !settings.promptSuggestions) return;
+      suggested[name] = value;
+      if (still(workspace)) showSuggestion();
+      return;
+    }
+    case "result":
+      // Without a model asked for, the one it ran with is the default.
+      if (!options.model && claude.model) chat.model = claude.model;
+      // What went wrong before is over once an answer came. A prompt not taken up yet stays.
+      if (!value.failed) {
+        chat.messages = chat.messages.filter((m) => m.role === "user" && !m.isLost
+          && (claude.waiting.has(m.uuid) || !claude.known.has(m.uuid)));
+      }
+      // The kept output says it again to a page that attaches.
+      if (value.text && !(value.id && chat.messages.some((m) => m.result === value.id))) chat.messages.push({ result: value.id, role: value.failed ? "error" : "assistant", text: value.text, meta: value.meta, stderr: claude.stderr.trim() });
+      claude.stderr = "";
+      refresh(workspace, chat);
+      break;
+    case "end":
+      if (held[name] === claude) delete held[name];
+      if (value === "exit") {
+        const { state, why } = claude.remote;
+        forget(chat);
+        conversationStates[name] = { id: chat.conversation, state: "ended", session: null };
+        if (!claude.isStarting && (claude.busy || state !== "off")) {
+          const { message, stderr } = endOfHeld(claude);
+          const remote = state === "off" ? "" : ` Remote Control ended with it${why ? `: ${why}` : ""}.`;
+          for (const prompt of chat.messages) if (prompt.role === "user") prompt.isLost = true;
+          chat.messages.push({ role: "error", text: `${message}${remote}`, stderr });
+        }
+      } else if (value === "taken") {
+        conversationStates[name] = { id: chat.conversation, state: "running", session: claude.session, isHeld: true, isAttached: true };
+      }
+      refresh(workspace, chat);
+      break;
+    case "change":
+      if (chat.process) chat.process.remote = { ...claude.remote };
+      if (claude.busy && suggested[name]) delete suggested[name];
+      settle(name, chat);
+      break;
+  }
+  saveChat(name, chat);
+  draw(name);
+}
+
+// Asks a Session to end. One that is gone needs no asking.
+async function killSession(name, session) {
+  const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(name)}/sessions/${session}/kill`, { method: "POST" });
+  if (response.ok || response.status === 404) return;
+  throw new Error((await response.json().catch(() => ({}))).error ?? `refused with ${response.status}`);
+}
+
+// Ends the process of a chat that this page does not hold, where it still runs.
+async function endUnheld(workspace, process) {
+  const own = ownOf(process, await fetchSessions(workspace));
+  if (own) await killSession(workspace.name, own.id);
+}
+
+// Ends the open Claude Code of a chat, and comes back once it ended. It throws where it runs on.
+async function endHeld(name, claude) {
+  claude.isLeft = true;
+  if (held[name] === claude) delete held[name];
+  try {
+    await killSession(name, claude.session);
+    for (let n = 0; n < 100 && !claude.over; n += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+    if (!claude.over) throw new Error("it did not end within 10 seconds");
+  } finally {
+    claude.leave();
+  }
+}
+
+// The suggestion stands in the empty prompt as its placeholder, so that it goes with the first
+// character typed.
+const promptHint = $("prompt-text").placeholder;
+
+function showSuggestion() {
+  $("prompt-text").placeholder = (selected && suggested[selected.name]) || promptHint;
+}
+
+function dropSuggestion() {
+  if (!selected) return;
+  delete suggested[selected.name];
+  showSuggestion();
+}
+
+onChange(() => {
+  if (settings.promptSuggestions) return;
+  for (const name of Object.keys(suggested)) delete suggested[name];
+  showSuggestion();
+});
+
 $("prompt").addEventListener("submit", async (event) => {
   event.preventDefault();
+  closeSlash();
   const workspace = selected;
-  const text = $("prompt-text").value.trim();
-  if (!workspace || !text || pending.has(workspace.name)) return;
-  const chat = chatOf(workspace.name);
-  chat.messages.push({ role: "user", text });
-  saveChat(workspace.name, chat);
+  if (!workspace) return;
+  const { name } = workspace;
+  let text = $("prompt-text").value.trim();
+  // A command of the page runs at once; every other one goes to Claude Code.
+  if (text.startsWith("/")) {
+    const left = command(text);
+    if (left === null) return;
+    if (!left) {
+      $("prompt-text").value = "";
+      fitPrompt();
+      return;
+    }
+    text = left;
+  }
+  if (opening.has(name) || uploading(name) || isBlocked(name)) return;
+  const files = (attached[name] ?? []).filter((f) => f.state === "done");
+  if (!text && !files.length) return;
+  const chat = chatOf(name);
+  const typedText = text;
+  const message = { role: "user", text, files: files.map((f) => f.name), uuid: newId() };
+  chat.messages.push(message);
+  saveChat(name, chat);
+  // One that failed stays, with its error, until the user leaves it out.
+  attached[name] = (attached[name] ?? []).filter((f) => f.state === "failed");
   $("prompt-text").value = "";
   fitPrompt();
-  pending.add(workspace.name);
+  dropSuggestion();
   renderChat();
-  const args = ["--output-format", "json", ...(chat.conversation ? ["--resume", chat.conversation] : [])];
-  let message;
-  try {
-    const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/claude`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: text, args }),
-    });
-    const answer = await response.json();
-    message = response.ok
-      ? reply(answer, chat)
-      : { role: "error", text: answer.error ?? `refused with ${response.status}` };
-  } catch (e) {
-    message = { role: "error", text: String(e) };
+  // Claude Code reads the files where the upload put them, in the Workspace's folder.
+  if (files.length) {
+    text = `${text || "See the attached files."}\n\nAttached files:\n${files.map((f) => `- ${f.path}`).join("\n")}`;
   }
-  pending.delete(workspace.name);
-  chat.messages.push(message);
-  saveChat(workspace.name, chat);
-  if (still(workspace)) renderChat();
+  try {
+    const before = held[name];
+    // An option it could not take needs another process.
+    if (before?.renew.size && !before.busy && before.remote.state === "off") {
+      opening.add(name);
+      try {
+        await endHeld(name, before);
+        forget(chat);
+      } finally {
+        opening.delete(name);
+      }
+    }
+    const claude = await openClaude(workspace, chat);
+    claude.prompt(text, message.uuid);
+  } catch (e) {
+    if (chats[name] !== chat) return;
+    if (e.isBlocked) {
+      // The prompt goes back, in front of what the user typed since.
+      chat.messages = chat.messages.filter((m) => m !== message);
+      attached[name] = [...files, ...(attached[name] ?? [])];
+      const joined = (since) => [typedText, since].filter(Boolean).join("\n\n");
+      if (still(workspace)) $("prompt-text").value = joined($("prompt-text").value);
+      else drafts[name] = joined(drafts[name]);
+      if (still(workspace)) fitPrompt();
+    } else {
+      message.isLost = true;
+      chat.messages.push({ role: "error", text: e.message ?? String(e), stderr: e.stderr });
+    }
+    saveChat(name, chat);
+    if (still(workspace)) renderChat();
+    if (e.isBlocked) lookAtConversation();
+  }
 });
 
-$("new-chat").addEventListener("click", () => {
-  if (!selected) return;
-  chats[selected.name] = { conversation: null, messages: [] };
-  saveChat(selected.name, chats[selected.name]);
+// The id of a prompt, by which Claude Code's output and its transcript name it. `randomUUID` is
+// missing where the page came over plain HTTP from another host.
+function newId() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
+}
+
+// Begins another chat, whose Claude Code ends with it (§5), and answers whether it did. Another
+// conversation keeps the options of the one before, but for the default mode.
+function newChat() {
+  if (!selected) return false;
+  const { name } = selected;
+  if (opening.has(name)) {
+    alert("Claude Code is starting; try again once it runs.");
+    return false;
+  }
+  const workspace = selected;
+  const claude = held[name];
+  const before = chatOf(name);
+  // One this page does not hold right now, such as after a reload. One that another page took over
+  // stays with that page.
+  const isElsewhere = !claude && Boolean(before.process && stateShown(name)?.isAttached);
+  if (isElsewhere && !confirm("Another page seems to hold the Claude Code of this chat, and it runs on there. Go on?")) return false;
+  const unheld = claude || isElsewhere ? null : before.process;
+  const ends = [
+    unheld ? `The Claude Code of this chat may still run${unheld.remote?.url ? ", with Remote Control on" : ""}.` : "",
+    claude?.busy ? "Claude Code is working." : "",
+    claude && ["on", "connecting", "failed"].includes(claude.remote.state) ? "Remote Control runs in this chat." : "",
+  ].filter(Boolean).join(" ");
+  if (ends && !confirm(`${ends} Another conversation ends it. Go on?`)) return false;
+  const ending = claude ? endHeld(name, claude) : unheld ? endUnheld(workspace, unheld) : null;
+  ending?.catch((e) => alert(`Claude Code of ${name} may run on as Session ${(claude ?? unheld).session}: ${e.message ?? e}\nThe list of Sessions ends it.`));
+  const options = { ...optionsOf(before) };
+  options.mode ||= presetMode;
+  chats[name] = { form: 2, conversation: null, messages: [], options, model: before.model };
+  delete histories[name];
+  delete conversationStates[name];
+  saveChat(name, chats[name]);
+  dropSuggestion();
   renderChat();
   $("prompt-text").focus();
+  return true;
+}
+
+// Remote Control, which claude.ai and the Claude app drive. It runs in the chat's own Claude Code, so
+// both sides write into one conversation (§7).
+
+function showRemote() {
+  const { state, why } = held[selected?.name]?.remote ?? { state: "off" };
+  $("remote").ariaPressed = String(state === "on");
+  $("remote").disabled = !selected || opening.has(selected.name) || state === "connecting";
+  $("remote").title = state === "on" && !why ? "Remote Control is on; a click ends it"
+    : why ? `Remote Control: ${why}` : "Share this chat with claude.ai and the Claude app";
+}
+
+async function toggleRemote() {
+  const workspace = selected;
+  if (!workspace || locked || $("remote").disabled) return;
+  const { name } = workspace;
+  if (held[name]?.remote.state === "on") return held[name].setRemote(false);
+  try {
+    if (isBlocked(name)) throw new Error("another Claude Code runs this conversation, or may; go on in a copy, or end it first.");
+    await (await openClaude(workspace, chatOf(name))).setRemote(true, name);
+  } catch (e) {
+    alert(`Remote Control of ${name}: ${e.message ?? e}`);
+    lookAtConversation();
+  }
+}
+
+$("remote").addEventListener("click", toggleRemote);
+
+// Files for the next prompt: each is uploaded at once into the Workspace's folder, and the prompt
+// names where it lies.
+
+function uploading(name) {
+  return (attached[name] ?? []).some((f) => f.state === "uploading");
+}
+
+function renderAttachments() {
+  if (!selected) return;
+  const name = selected.name;
+  const list = attached[name] ?? [];
+  $("attachments").replaceChildren(...list.map((f) => {
+    const remove = element("button", { type: "button", textContent: "×", title: "Leave it out", ariaLabel: `Leave ${f.name} out` });
+    remove.addEventListener("click", () => {
+      attached[name] = (attached[name] ?? []).filter((other) => other !== f);
+      renderAttachments();
+    });
+    const label = f.state === "uploading" ? `${f.name} · uploading` : f.state === "failed" ? `${f.name} · ${f.error}` : f.name;
+    return element("li", { className: f.state, title: f.path ?? f.error ?? f.name }, label, remove);
+  }));
+  $("attachments").hidden = list.length === 0;
+  showSend();
+}
+
+async function attach(files) {
+  const workspace = selected;
+  if (!workspace) return;
+  const list = (attached[workspace.name] ??= []);
+  await Promise.all([...files].map(async (file) => {
+    // A pasted screenshot comes as `image.png`; the server puts the time before each name.
+    const item = { name: file.name || "pasted", state: "uploading" };
+    list.push(item);
+    renderAttachments();
+    try {
+      const response = await fetch(
+        `/api/v1/workspaces/${encodeURIComponent(workspace.name)}/uploads?name=${encodeURIComponent(item.name)}`,
+        { method: "POST", body: file },
+      );
+      const answer = await response.json().catch(() => ({}));
+      if (response.status === 413) throw new Error("larger than 20 MiB");
+      if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
+      item.path = answer.path;
+      item.state = "done";
+    } catch (e) {
+      item.state = "failed";
+      item.error = e.message ?? String(e);
+    }
+    if (still(workspace)) renderAttachments();
+  }));
+}
+
+$("attach").addEventListener("click", () => $("attach-input").click());
+$("attach-input").addEventListener("change", () => {
+  attach($("attach-input").files);
+  $("attach-input").value = "";
+});
+// A pasted file, such as a screenshot, is attached. A paste of text goes into the prompt, also where
+// it brings a file, as one from a spreadsheet brings its picture.
+$("prompt-text").addEventListener("paste", (event) => {
+  const files = event.clipboardData?.files;
+  if (!files?.length) return;
+  if (!event.clipboardData.types.includes("text/plain")) event.preventDefault();
+  attach(files);
+});
+$("tab-claude").addEventListener("dragover", (event) => {
+  if (event.dataTransfer?.types.includes("Files")) event.preventDefault();
+});
+$("tab-claude").addEventListener("drop", (event) => {
+  if (!event.dataTransfer?.files.length) return;
+  event.preventDefault();
+  attach(event.dataTransfer.files);
 });
 
-// Enter sends; Shift+Enter, or Enter while a word is still composed, adds a line.
+// Commands after a /. Those of the page change the options or start something; every other one
+// goes to Claude Code as the prompt, which runs a skill or a command of the Workspace's.
+
+const choices = {
+  model: ["default", "opus", "sonnet", "haiku", "fable"],
+  effort: ["default", ...offered.effort.map(([v]) => v)],
+  mode: ["default", ...offered.mode.map(([v]) => v)],
+};
+
+const pageCommands = [
+  { name: "clear", what: "start another conversation" },
+  { name: "model", what: `the model: ${choices.model.join(", ")}, or a full name` },
+  { name: "effort", what: `the effort: ${choices.effort.join(", ")}` },
+  { name: "mode", what: `what Claude Code may do unasked: ${choices.mode.join(", ")}` },
+  { name: "plan", what: "plan first, change nothing, with a task to send it; alone again to leave it" },
+  { name: "resume", what: "go on with another conversation of this folder" },
+  { name: "remote-control", what: "share this chat with claude.ai, or end that" },
+];
+
+// Runs `text` where it names a command of the page. It answers what is left to send to Claude Code:
+// all of `text` where it names none, "" where nothing is, and null where the command was refused, so
+// that the prompt keeps it.
+function command(text) {
+  // The rest as it stands, since a task may have lines and indents.
+  const [, word, value] = /^\/(\S*)\s*([\s\S]*)$/.exec(text);
+  const chat = chatOf(selected.name);
+  const options = optionsOf(chat);
+  const set = (key, v) => setOption(key, v === "default" ? "" : v);
+  const refuse = (why) => {
+    alert(`/${word}: ${why}`);
+    return null;
+  };
+  if (value && ["clear", "resume", "remote-control"].includes(word)) return refuse("it takes no text, and nothing was sent.");
+  switch (word) {
+    case "clear":
+      return newChat() ? "" : null;
+    case "model":
+    case "effort":
+    case "mode":
+      // Claude Code knows more models than the page does, but no other effort or mode.
+      if (value && word !== "model" && !choices[word].includes(value)) return refuse(`it takes ${choices[word].join(", ")}.`);
+      if (value) set(word, value);
+      else openChoices(word);
+      return "";
+    case "plan":
+      set("mode", options.mode === "plan" && !value ? presetMode : "plan");
+      return value;
+    case "resume":
+      $("conversations-menu").togglePopover(true);
+      return "";
+    case "remote-control":
+      if ($("remote").disabled) return refuse("Claude Code is starting, or it is being switched; try again.");
+      toggleRemote();
+      return "";
+    default:
+      return text;
+  }
+}
+
+// The skills and commands in the Workspace's `.claude`, by Workspace name, read once a page.
+// One that could not be read is read again.
+const workspaceCommands = {};
+
+async function folderEntries(workspace, path) {
+  const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/files${path ? `?path=${encodeURIComponent(path)}` : ""}`);
+  if (!response.ok && response.status !== 404) throw new Error(`refused with ${response.status}`);
+  return response.ok ? response.json() : { path, entries: [] };
+}
+
+function loadWorkspaceCommands(workspace) {
+  workspaceCommands[workspace.name] ??= (async () => {
+    const folder = (await folderEntries(workspace, null)).path;
+    if (!folder) return [];
+    const [skills, commands] = await Promise.all([
+      folderEntries(workspace, `${folder}/.claude/skills`),
+      folderEntries(workspace, `${folder}/.claude/commands`),
+    ]);
+    return [
+      ...skills.entries.filter((e) => e.kind !== "file").map((e) => ({ name: e.name, what: "skill of the Workspace" })),
+      ...commands.entries.filter((e) => e.name.endsWith(".md"))
+        .map((e) => ({ name: e.name.slice(0, -3), what: "command of the Workspace" })),
+    ];
+  })().catch(() => {
+    delete workspaceCommands[workspace.name];
+    return [];
+  });
+  return workspaceCommands[workspace.name];
+}
+
+// The entries the list of commands shows, and the one marked.
+let slashShown = [];
+let slashMarked = 0;
+
+function closeSlash() {
+  slashShown = [];
+  $("slash").hidden = true;
+  $("prompt-text").removeAttribute("aria-activedescendant");
+}
+
+async function showSlash() {
+  const workspace = selected;
+  const text = $("prompt-text").value;
+  const match = /^\/(\S*)(\s+(\S*))?$/.exec(text);
+  if (!workspace || !match) return closeSlash();
+  const [, word, space, value = ""] = match;
+  if (space !== undefined) {
+    // After the command, the values it takes.
+    listSlash((choices[word] ?? []).filter((c) => c.startsWith(value)).map((c) => ({ name: `${word} ${c}`, what: "" })));
+    return;
+  }
+  // The page's own at once, and the Workspace's once they are read.
+  const named = (commands) => commands.filter((c) => c.name.startsWith(word));
+  listSlash(named(pageCommands));
+  const more = named(await loadWorkspaceCommands(workspace));
+  if (!more.length || $("prompt-text").value !== text || !still(workspace)) return;
+  // Closed meanwhile, it stays closed.
+  if (document.activeElement !== $("prompt-text") || (!slashShown.length && named(pageCommands).length)) return;
+  const marked = slashMarked;
+  listSlash([...named(pageCommands), ...more]);
+  markSlash(marked);
+}
+
+function listSlash(entries) {
+  slashShown = entries;
+  slashMarked = 0;
+  $("slash").replaceChildren(...entries.map((c, i) => {
+    const item = element("li", { id: `slash-${i}`, role: "option", ariaSelected: String(i === 0) },
+      element("span", { className: "name", textContent: `/${c.name}` }),
+      element("span", { className: "what", textContent: c.what }));
+    item.addEventListener("mousedown", (event) => {
+      event.preventDefault();
+      complete(c);
+    });
+    return item;
+  }));
+  $("slash").hidden = entries.length === 0;
+  if (entries.length) $("prompt-text").setAttribute("aria-activedescendant", "slash-0");
+  else $("prompt-text").removeAttribute("aria-activedescendant");
+}
+
+function complete(entry) {
+  $("prompt-text").value = `/${entry.name} `;
+  fitPrompt();
+  $("prompt-text").focus();
+  showSlash();
+}
+
+function markSlash(by) {
+  slashMarked = (slashMarked + by + slashShown.length) % slashShown.length;
+  [...$("slash").children].forEach((item, i) => {
+    item.ariaSelected = String(i === slashMarked);
+    if (i === slashMarked) item.scrollIntoView({ block: "nearest" });
+  });
+  $("prompt-text").setAttribute("aria-activedescendant", `slash-${slashMarked}`);
+}
+
+$("prompt-text").addEventListener("input", showSlash);
+$("prompt-text").addEventListener("input", dropSuggestion);
+$("prompt-text").addEventListener("blur", closeSlash);
+
+// Enter sends; Shift+Enter, or Enter while a word is still composed, adds a line. While the list
+// of commands is open, the arrows move in it, Tab takes the entry marked, and so does Enter where
+// it is not yet what is typed; Escape closes it. Shift+Tab goes to the next mode. In an empty
+// prompt, Tab and the right arrow take the suggestion, where there is one.
 $("prompt-text").addEventListener("keydown", (event) => {
+  if (event.key === "Tab" && event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    cycleMode();
+    return;
+  }
+  const suggestion = suggested[selected?.name];
+  if (suggestion && !$("prompt-text").value && ["Tab", "ArrowRight"].includes(event.key)
+    && !event.isComposing && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    event.preventDefault();
+    $("prompt-text").value = suggestion;
+    dropSuggestion();
+    fitPrompt();
+    return;
+  }
+  if (slashShown.length && !event.isComposing) {
+    const marked = slashShown[slashMarked];
+    const typed = $("prompt-text").value.trim() === `/${marked.name}`;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      markSlash(event.key === "ArrowDown" ? 1 : -1);
+      return;
+    }
+    if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey && !typed)) {
+      event.preventDefault();
+      complete(marked);
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeSlash();
+      return;
+    }
+  }
   if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     $("prompt").requestSubmit();
@@ -929,7 +2426,9 @@ $("prompt-text").addEventListener("input", fitPrompt);
 async function fetchSessions(workspace) {
   const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/sessions`);
   const answer = await response.json();
-  if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(answer.error ?? `refused with ${response.status}`), { status: response.status });
+  }
   return answer;
 }
 
@@ -960,6 +2459,7 @@ async function loadSessions() {
   }
   if (!still(workspace) || locked) return;
   listed = answered;
+  listedOf = workspace.name;
   renderRuns();
   $("no-sessions").textContent = listed.length ? "" : "No Session runs.";
   const now = Math.floor(Date.now() / 1000);
@@ -1063,7 +2563,7 @@ function clearSession(workspace, info) {
 }
 
 setInterval(() => {
-  const seen = !$("details").hidden || (!$("workspace").hidden && current() === "run");
+  const seen = !$("details").hidden || (!$("workspace").hidden && ["run", "claude"].includes(current()));
   if (selected && seen && !document.hidden) loadSessions();
 }, 3000);
 
@@ -1092,9 +2592,7 @@ function forwardText(f) {
 function openSession(info, watch) {
   if (info.kind === "terminal") {
     document.querySelector('[role="tab"][data-tab="terminal"]').click();
-    const kinds = Object.entries(own[selected.name] ?? {});
-    const kind = kinds.find(([, kept]) => kept.id === info.id && kept.started === info.started)?.[0] ?? null;
-    openTerminal({ session: info.id, watch, kind });
+    openTerminal({ session: info.id, watch, isOwn: ownAmong([info], own[selected.name]) !== undefined });
   } else {
     const workspace = selected;
     const entry = runnables.find((e) => sessionsOf(workspace, e, [info]).length);
@@ -1266,8 +2764,14 @@ $("remove-workspace").addEventListener("click", async () => {
   const looked = shown();
   if (!await removeContainer(workspace)) return;
   // Its chat goes with it: a new Workspace of the same name starts without it.
+  held[workspace.name]?.leave();
+  delete held[workspace.name];
   delete chats[workspace.name];
+  delete histories[workspace.name];
+  delete conversationStates[workspace.name];
   delete drafts[workspace.name];
+  delete suggested[workspace.name];
+  delete unknownOptions[workspace.name];
   localStorage.removeItem(chatKey(workspace.name));
   if (!looked || selected) return;
   showMiddle("placeholder");
@@ -1365,6 +2869,273 @@ async function show(path) {
   const bytes = new Uint8Array(await response.arrayBuffer());
   $("content").textContent = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
+
+// The preview beside the chat: the file an answer names, opened by a click on its name.
+
+// The file shown: its `path`, the `name` it is shown by, its `bytes` and their `text`, the `line`
+// or `anchor` asked for, and whether its `source` is shown. While it is read, or where it could not
+// be, a `note` stands in place of its content.
+let preview = null;
+let previewAsked = 0;
+// The link in the chat that opened the preview, which takes the focus back.
+let previewOpener = null;
+
+// The part of an address as a name, where it holds escapes such as `%20`.
+function decoded(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+// What the address of a link names: the path, resolved against the folder `base`, and the line or
+// the heading after it, as in `docs/API.md:12`, `docs/API.md#L12`, and `docs/API.md#errors`. The
+// API takes no `..`.
+function fileOf(address, base) {
+  const [before, ...after] = address.split("#");
+  const colon = /:(\d+)(?:[:-]\d+)?$/.exec(before);
+  const name = decoded(colon ? before.slice(0, colon.index) : before);
+  const fragment = after.join("#");
+  const parts = [];
+  for (const part of (name.startsWith("/") ? name : `${base}/${name}`).split("/")) {
+    if (part === "..") parts.pop();
+    else if (part && part !== ".") parts.push(part);
+  }
+  const line = colon?.[1] ?? /^L(\d+)/.exec(fragment)?.[1];
+  return { path: `/${parts.join("/")}`, line: line ? Number(line) : null, anchor: line ? "" : fragment };
+}
+
+// Opens what `address` names, relative to the folder `base`, or to the Workspace's own. The preview
+// takes the focus at once, and not when the file comes, since the user may type by then.
+async function openPreview(address, base = null) {
+  const workspace = selected;
+  const asked = ++previewAsked;
+  let file = { path: address, name: address };
+  preview = { ...file, note: "Loading…" };
+  renderPreview();
+  $("preview-body").focus();
+  let shown;
+  try {
+    const folder = (await folderEntries(workspace, null)).path;
+    if (!folder) throw new Error("the Workspace's folder was not found");
+    file = fileOf(address, base ?? folder);
+    file.name = file.path.startsWith(`${folder}/`) ? file.path.slice(folder.length + 1) : file.path;
+    const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(workspace.name)}/file?path=${encodeURIComponent(file.path)}`);
+    if (!response.ok) {
+      const answer = await response.json().catch(() => ({}));
+      throw new Error(answer.error ?? `refused with ${response.status}`);
+    }
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    // A line is shown in the source, which alone has lines.
+    shown = bytes.includes(0)
+      ? { ...file, bytes, note: "This file is binary; download it to open it." }
+      : { ...file, bytes, text: new TextDecoder().decode(bytes), source: file.line != null };
+  } catch (error) {
+    shown = { path: file.path, name: file.name, note: error.message };
+  }
+  if (asked !== previewAsked || !still(workspace)) return;
+  preview = shown;
+  renderPreview();
+}
+
+function closePreview() {
+  previewAsked += 1;
+  preview = null;
+  $("preview").hidden = true;
+  $("preview-body").replaceChildren();
+  showOutline([]);
+}
+
+// Whether the preview renders the file: Markdown of a size and with lines that a person writes.
+// What a program wrote could hold the page for long.
+function rendersAsMarkdown({ path, text, plain }) {
+  return text != null && !plain && /\.(md|markdown)$/i.test(path) && text.length <= 256 * 1024
+    && !text.split("\n").some((line) => line.length > 5000);
+}
+
+function renderPreview() {
+  const { name, text, bytes, line, anchor, note } = preview;
+  const body = $("preview-body");
+  const page = element("div", { className: "markdown" });
+  let renders = rendersAsMarkdown(preview);
+  if (renders && !preview.source) {
+    try {
+      page.append(markdown(text));
+    } catch {
+      // Such as one nested too deep: its source is there still.
+      preview.plain = true;
+      renders = false;
+    }
+  }
+  const cut = name.lastIndexOf("/") + 1;
+  $("preview").hidden = false;
+  $("preview-name").replaceChildren(element("span", { className: "muted", textContent: name.slice(0, cut) }), name.slice(cut));
+  $("preview-name").title = preview.path;
+  $("preview-views").hidden = !renders;
+  $("preview-views").querySelector(`[value="${preview.source ? "source" : "rendered"}"]`).checked = true;
+  $("preview-download").hidden = !bytes;
+  $("preview-copy").hidden = text == null;
+  body.scrollTo(0, 0);
+  if (text == null) {
+    body.replaceChildren(element("p", { className: "muted", textContent: note }));
+  } else if (renders && !preview.source) {
+    body.replaceChildren(page);
+    // First, since it takes its width from the text.
+    showOutline([...page.querySelectorAll(HEADINGS)]);
+    if (anchor) showHeading(page, anchor);
+    return;
+  } else {
+    showSource(body, text, line);
+  }
+  showOutline([]);
+}
+
+const HEADINGS = "h1, h2, h3, h4, h5, h6";
+// The headings the outline beside a rendered file stands for.
+let outlined = [];
+// The one chosen in it, and how far the file was scrolled then: near the end a heading does not reach
+// the top.
+let chosenHeading = null;
+
+// Draws the outline: a stroke for each heading, which opens to a list of their texts under the
+// pointer or the focus, and goes to the heading on a click. One heading needs none, and more than a
+// thousand find no room.
+function showOutline(headings) {
+  const named = headings.filter((heading) => heading.textContent);
+  outlined = named.length > 1 && named.length <= 1000 ? named : [];
+  chosenHeading = null;
+  $("preview-outline").hidden = !outlined.length;
+  $("preview-outline").classList.remove("closed");
+  $("preview-outline").firstElementChild.replaceChildren(...outlined.map((heading, i) => {
+    const entry = element("button", { type: "button" }, element("span", { textContent: heading.textContent }));
+    entry.dataset.level = heading.tagName.slice(1);
+    entry.addEventListener("click", () => {
+      heading.scrollIntoView();
+      chosenHeading = { i, top: $("preview-body").scrollTop };
+      markOutline();
+      // The list closes: for the pointer until it comes back, for the keyboard without the focus.
+      $("preview-outline").classList.toggle("closed", $("preview-outline").matches(":hover"));
+      $("preview-body").focus();
+    });
+    return entry;
+  }));
+  markOutline();
+}
+
+// Marks the heading read now, and those before it: the one chosen until the file is scrolled on,
+// else the last one at or above the top, and at the end of the file the last. Tab reaches the
+// marked one, and the arrows the others.
+function markOutline() {
+  if (!outlined.length) return;
+  const body = $("preview-body");
+  const top = body.getBoundingClientRect().top + 24;
+  const atEnd = body.scrollTop > 0 && body.scrollTop + body.clientHeight >= body.scrollHeight - 2;
+  if (chosenHeading?.top !== body.scrollTop) chosenHeading = null;
+  const now = chosenHeading ? chosenHeading.i : atEnd ? outlined.length - 1
+    : Math.max(0, outlined.findLastIndex((heading) => heading.getBoundingClientRect().top <= top));
+  [...$("preview-outline").firstElementChild.children].forEach((entry, i) => {
+    entry.classList.toggle("read", i < now);
+    entry.ariaCurrent = i === now ? "location" : null;
+    entry.tabIndex = i === now ? 0 : -1;
+  });
+}
+$("preview-outline").addEventListener("mouseleave", () => $("preview-outline").classList.remove("closed"));
+// A long list opens at the heading read now.
+$("preview-outline").addEventListener("mouseenter", () => {
+  $("preview-outline").querySelector("[aria-current]").scrollIntoView({ block: "nearest" });
+});
+$("preview-outline").addEventListener("keydown", (event) => {
+  const to = { ArrowDown: "nextElementSibling", ArrowUp: "previousElementSibling" }[event.key];
+  if (!to) return;
+  event.preventDefault();
+  document.activeElement[to]?.focus();
+});
+$("preview-body").addEventListener("scroll", markOutline);
+addEventListener("resize", markOutline);
+
+// Shows `text` with the numbers of its lines, and marks the line `line` where there is one.
+function showSource(body, text, line) {
+  const count = Math.max(1, text.split("\n").length - (text.endsWith("\n") ? 1 : 0));
+  const numbers = Array.from({ length: count }, (_, i) => i + 1).join("\n");
+  const source = element("div", { className: "source" },
+    element("pre", { className: "numbers", ariaHidden: "true", textContent: numbers }),
+    element("pre", { textContent: text }));
+  body.replaceChildren(source);
+  if (line == null || line < 1 || line > count) return;
+  const mark = element("div", { className: "mark" });
+  mark.style.setProperty("--line-at", `${line - 1}lh`);
+  source.prepend(mark);
+  mark.scrollIntoView({ block: "center" });
+}
+
+// Scrolls `page` to the heading an address names, as GitHub makes the names: lower case, without
+// punctuation, with a `-` for each space.
+function showHeading(page, anchor) {
+  const named = (h) => h.textContent.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
+  const wanted = decoded(anchor).toLowerCase();
+  [...page.querySelectorAll(HEADINGS)].find((h) => named(h) === wanted)?.scrollIntoView();
+}
+
+// A click on a file's name. `#errors` is a heading of the text it stands in, and `#L12` a line of
+// the file shown.
+function openFile(event, base) {
+  const link = event.target.closest(".file-link");
+  if (!link) return;
+  event.preventDefault();
+  const address = link.dataset.file;
+  const line = /^#L(\d+)/.exec(address);
+  if (line && base) {
+    Object.assign(preview, { line: Number(line[1]), source: true });
+    renderPreview();
+    $("preview-body").focus();
+  } else if (address.startsWith("#")) {
+    showHeading(link.closest(".markdown"), address.slice(1));
+  } else {
+    if (!base) previewOpener = link;
+    openPreview(address, base);
+  }
+}
+
+// The middle button too, which would open a second page. The whole chat listens, since an answer
+// stands in the history, in a message, or in a question.
+for (const kind of ["click", "auxclick"]) {
+  $("chat").addEventListener(kind, (event) => {
+    if (event.button !== 2) openFile(event, null);
+  });
+  $("preview-body").addEventListener(kind, (event) => {
+    if (event.button !== 2) openFile(event, preview.path.slice(0, preview.path.lastIndexOf("/")) || "/");
+  });
+}
+$("preview-views").addEventListener("change", (event) => {
+  preview.source = event.target.value === "source";
+  renderPreview();
+});
+$("preview-close").addEventListener("click", () => {
+  closePreview();
+  // A new answer draws the chat anew, and its links with it.
+  (previewOpener?.isConnected ? previewOpener : $("prompt-text")).focus();
+});
+$("preview-copy").addEventListener("click", async () => {
+  const button = $("preview-copy");
+  const say = (text, state) => {
+    button.title = text;
+    button.ariaLabel = text;
+    button.dataset.state = state;
+  };
+  try {
+    await navigator.clipboard.writeText(preview.text);
+    say("Copied", "done");
+  } catch {
+    say("Copy failed", "failed");
+  }
+  setTimeout(() => say("Copy", ""), 1500);
+});
+$("preview-download").addEventListener("click", () => {
+  const href = URL.createObjectURL(new Blob([preview.bytes]));
+  element("a", { href, download: preview.path.split("/").pop() }).click();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+});
 
 // What the Workspaces and Brood itself use, asked every 5 seconds while the page is seen.
 
@@ -1628,6 +3399,8 @@ let runnables = [];
 let runInputs = [];
 // The Sessions of the Workspace selected, as last listed.
 let listed = [];
+// The Workspace they are of, once its list came.
+let listedOf = null;
 // What the list shows, to build it again only when it changes.
 let runsShown = "";
 // By Workspace and key: the request under way, which aborts what runs before the main command; the

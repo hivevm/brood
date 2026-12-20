@@ -125,10 +125,11 @@ pub(crate) async fn open(
                     "the container has neither the user's shell nor /bin/sh",
                 )
             })?;
-            let pty = Pty::spawn(shell, &account, &open)
+            let id = sessions.next_id();
+            let pty = Pty::spawn(shell, &account, &open, id)
                 .map_err(|e| Status::internal(format!("the terminal did not start: {e}")))?;
             identity = open.client.clone();
-            (start(pty, open.command.clone(), &sessions)?, None)
+            (start(pty, id, open.command.clone(), &sessions)?, None)
         }
         Some(TerminalInput {
             input: Some(Input::Attach(attach)),
@@ -208,14 +209,19 @@ pub(crate) async fn open(
 
 /// Registers a shell that runs on its pseudo-terminal as a Session, with the threads that read
 /// its output, write its input, and wait for its end.
-fn start(pty: Pty, command: Vec<String>, sessions: &Arc<Sessions>) -> Result<Arc<Session>, Status> {
+fn start(
+    pty: Pty,
+    id: u64,
+    command: Vec<String>,
+    sessions: &Arc<Sessions>,
+) -> Result<Arc<Session>, Status> {
     let master = pty.master;
     let reader = master.try_clone().map_err(io_status)?;
     let writer = master.try_clone().map_err(io_status)?;
     let (keys, typed) = std::sync::mpsc::channel::<Vec<u8>>();
     // The shell leads its own session and process group, whose id is its pid.
     let group = rustix::process::Pid::from_child(&pty.child);
-    let session = sessions.insert(Kind::Terminal(master), group, keys, command);
+    let session = sessions.insert(id, Kind::Terminal(master), group, keys, command);
     let (drained, done) = std::sync::mpsc::channel();
     std::thread::spawn({
         let session = Arc::clone(&session);
@@ -240,7 +246,12 @@ struct Pty {
 }
 
 impl Pty {
-    fn spawn(shell: &Path, account: &Account, open: &TerminalOpen) -> std::io::Result<Self> {
+    fn spawn(
+        shell: &Path,
+        account: &Account,
+        open: &TerminalOpen,
+        id: u64,
+    ) -> std::io::Result<Self> {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
         grantpt(&master)?;
         unlockpt(&master)?;
@@ -280,6 +291,7 @@ impl Pty {
             .env("USER", &account.name)
             .env("LOGNAME", &account.name)
             .env("SHELL", shell)
+            .env(crate::SESSION_VARIABLE, id.to_string())
             .stdin(Stdio::from(subordinate.try_clone()?))
             .stdout(Stdio::from(subordinate.try_clone()?))
             .stderr(Stdio::from(subordinate));

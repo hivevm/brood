@@ -1,5 +1,5 @@
 //! The choice of a Workspace's logins, and the profiles Brood keeps for it: folders of the host,
-//! each with a login of Claude Code and of `gh` (SEC-logins-chosen-by-profile). No function here
+//! each with a login of Claude Code and of `gh` (SEC-logins-for-trusted-urls). No function here
 //! reads a login; it looks for its file alone (§11).
 
 use std::fmt;
@@ -163,7 +163,8 @@ pub fn make(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Result<(), Core
 }
 
 /// Removes the profile `name` with its logins. Refused where a container, running or not, names it
-/// (§12), and where the setting `logins.default` does, which each start of a local folder reads.
+/// (§12), and where a setting does, which a later start reads: `logins.default`, or an entry of
+/// `logins.trusted`.
 pub async fn remove<B: Backend>(
     backend: &B,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -175,6 +176,17 @@ pub async fn remove<B: Backend>(
         return Err(CoreError::Workspace(format!(
             "the setting {} names the login profile '{name}'; change it first",
             crate::settings::LOGINS_DEFAULT
+        )));
+    }
+    if let Some(entry) = kept
+        .trusted()
+        .into_iter()
+        .find(|t| t.logins == Logins::Profile(name.into()))
+    {
+        return Err(CoreError::Workspace(format!(
+            "the trusted source {} names the login profile '{name}'; `brood logins untrust` takes \
+             it off the list",
+            entry.source
         )));
     }
     let mut users: Vec<String> = backend
@@ -201,7 +213,7 @@ pub async fn remove<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-chosen-by-profile
+    //! Verifies: SEC-logins-for-trusted-urls
     use super::*;
     use crate::ContainerSummary;
     use crate::fake::FakeBackend;
@@ -306,6 +318,12 @@ mod tests {
         crate::settings::change(&env, &default).unwrap();
         let error = remove(&backend, &env, "other").await.unwrap_err();
         assert!(error.to_string().contains("logins.default"), "{error}");
+        // Verifies: SEC-logins-for-trusted-urls
+        crate::settings::change(&env, &[(crate::settings::LOGINS_DEFAULT.into(), None)]).unwrap();
+        let work = Logins::Profile("work".into());
+        crate::settings::trust(&env, "github.com/hivevm/*", Some(&work)).unwrap();
+        let error = remove(&backend, &env, "work").await.unwrap_err();
+        assert!(error.to_string().contains("github.com/hivevm/*"), "{error}");
         assert_eq!(list(&env).unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&home);
     }

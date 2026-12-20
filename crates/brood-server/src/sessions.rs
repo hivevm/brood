@@ -306,18 +306,25 @@ impl Sessions {
         self.table.lock().unwrap().sessions.get(&id).cloned()
     }
 
-    /// Holds a new Session of the process group `group`, whose input goes to `keys`.
+    /// The id of the next Session, which its process gets before the Session is held.
+    pub(crate) fn next_id(&self) -> u64 {
+        let mut table = self.table.lock().unwrap();
+        table.next += 1;
+        table.next
+    }
+
+    /// Holds a new Session `id` of the process group `group`, whose input goes to `keys`.
     pub(crate) fn insert(
         &self,
+        id: u64,
         kind: Kind,
         group: Pid,
         keys: std::sync::mpsc::Sender<Vec<u8>>,
         command: Vec<String>,
     ) -> Arc<Session> {
         let mut table = self.table.lock().unwrap();
-        table.next += 1;
         let session = Arc::new(Session {
-            id: table.next,
+            id,
             kind,
             group,
             command,

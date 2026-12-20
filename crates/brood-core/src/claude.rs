@@ -1,5 +1,5 @@
 //! The logins a Workspace gets: the configuration folders of Claude Code and of `gh`, the host's
-//! own or a profile's, or none (SEC-logins-chosen-by-profile). The host's are mounted where the
+//! own or a profile's, or none (SEC-logins-for-trusted-urls). The host's are mounted where the
 //! Definition does not mount them itself; a profile's take the place of such a mount.
 
 use std::path::{Component, Path, PathBuf};
@@ -92,7 +92,7 @@ pub struct Shared {
 
 /// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
 /// and the rest as written: a folder that does not exist yet still compares by where it would lie.
-/// Paths compare with `..` removed (SEC-logins-chosen-by-profile §4): a `..` with no name
+/// Paths compare with `..` removed (SEC-logins-for-trusted-urls §4): a `..` with no name
 /// before it is dropped, where `brood_devcontainer::normal` keeps it, since that one cleans paths
 /// that may be relative and must not climb out unseen. For an absolute path the two agree once
 /// links are resolved, as `/..` is `/`; only a relative path, a bind source of `share`, differs.
@@ -274,7 +274,7 @@ fn give(
 
 /// The variables in which `gh` and Claude Code take a login, which a Definition whose logins are
 /// withheld may not read from the host by `${localEnv:...}`
-/// (SEC-logins-chosen-by-profile §4).
+/// (SEC-logins-for-trusted-urls §4).
 pub const LOGIN_VARIABLES: &[&str] = &[
     "GH_TOKEN",
     "GITHUB_TOKEN",
@@ -308,7 +308,7 @@ fn candidate_folders(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Vec<
 /// What a Workspace of `definition` gets where its logins are withheld: nothing. Refuses, before
 /// any call to the engine, a mount of the Definition's own from the host whose source is a login
 /// folder, lies in one, or holds one, as `$HOME` does; and one whose source is no absolute path, or
-/// any such mount where no login folder can be told (SEC-logins-chosen-by-profile §4). The folder
+/// any such mount where no login folder can be told (SEC-logins-for-trusted-urls §4). The folder
 /// of Brood's settings and profiles counts too.
 pub fn withhold(
     definition: &Definition,
@@ -435,7 +435,7 @@ pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-chosen-by-profile OPS-claude-kept-on-host
+    //! Verifies: SEC-logins-for-trusted-urls OPS-claude-kept-on-host
     use super::*;
     use std::collections::{BTreeMap, HashMap};
 

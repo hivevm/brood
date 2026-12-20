@@ -1,7 +1,7 @@
 //! `brood settings` lists, sets, and takes back the user's settings, and the other commands hold to
 //! them.
 //!
-//! Verifies: API-settings-kept-in-one-file SEC-logins-chosen-by-profile
+//! Verifies: API-settings-name-trusted-urls SEC-logins-for-trusted-urls
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -129,4 +129,26 @@ fn login_profiles_are_added_listed_and_never_removed_unasked() {
     let source = source.to_str().unwrap();
     let (ok, _, stderr) = home.brood(&["up", source, "--logins", "gone"]);
     assert!(!ok && stderr.contains("'gone'"), "{stderr}");
+}
+
+// Verifies: SEC-logins-for-trusted-urls API-settings-name-trusted-urls
+#[test]
+fn a_source_is_trusted_and_taken_off_the_list() {
+    let home = Home::new("trust");
+    let listed = || row(&home.brood(&["settings"]).1, "logins.trusted").join(" ");
+    assert_eq!(listed(), "{} built-in");
+    let (ok, said, stderr) = home.brood(&["logins", "trust", "github.com/hivevm/*", "host"]);
+    assert!(ok && said.contains("github.com/hivevm/*"), "{said}{stderr}");
+    assert_eq!(listed(), r#"{"github.com/hivevm/*":"host"} file"#);
+    for (args, says) in [
+        (["github.com/*", "host"], "no trusted source"),
+        (["github.com/hivevm/x", "absent"], "no login profile"),
+    ] {
+        let (ok, _, stderr) = home.brood(&["logins", "trust", args[0], args[1]]);
+        assert!(!ok && stderr.contains(says), "{stderr}");
+    }
+    let (ok, _, stderr) = home.brood(&["logins", "untrust", "github.com/other"]);
+    assert!(!ok && stderr.contains("not on the list"), "{stderr}");
+    assert!(home.brood(&["logins", "untrust", "github.com/hivevm/*"]).0);
+    assert_eq!(listed(), "{} built-in");
 }

@@ -101,9 +101,12 @@ The seven crates and the edges allowed between them are
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)).
   Its module `claude` gives a Workspace its logins or withholds them, its module `profiles` keeps
   the login profiles, and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)).
+  ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
   Its module `settings` reads and writes the user's settings, which give a start its defaults
-  ([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)).
+  ([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). Its module `trust`
+  matches a Git URL against the trusted sources among them, and its module `clones` records each
+  clone Brood makes, so that no other passes for one
+  ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
   Its module `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives
@@ -325,23 +328,32 @@ The files and processes services ride the same tunnel (G-7):
    command is bound to its call, and a dropped call sends its group `SIGHUP`; Brood's own steps
    after a start run so. `brood exec` starts a Session, joins it to `brood`'s own standard
    streams, and ends with its status. Ctrl-C sends `SIGINT`; `SIGTERM`, `SIGHUP`, `SIGQUIT`, and a
-   lost tunnel detach. The UI's Claude Code with a prompt is a Session too.
+   lost tunnel detach. The UI's chat holds one Claude Code open as such a Session and writes each
+   prompt to its input
+   ([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)).
 5. A `start` with `login_shell` runs the command through the login shell, as the terminal does.
    `brood claude -p` runs Claude Code so, and closes its input at once where `brood`'s own is a
    terminal, since Claude Code reads a piped input up to its end.
+6. Each Session finds its id in `BROOD_SESSION`. The module `conversations` of `brood-api` reads it
+   from the process of each conversation that `claude agents --json` names, and so tells which
+   Session runs it
+   ([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)).
+   It reads a transcript in parts with `tail` and `head` in the container, and parses no line.
 
 `brood up <folder>`:
 
 1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer`
    reads its Definition. A property outside the subset ends it here. The call, else the setting
-   `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked. For `host`,
-   the module `claude` adds a bind of the host's Claude Code and `gh` folders for each the
+   `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
+   trusted source's. For `host`, the module `claude` adds a bind of the host's Claude Code and `gh`
+   folders for each the
    Definition does not mount itself. For a profile, the folders of the module `profiles` take their
    place, and that of the Definition's own mounts of them. Another mount at the place of a login
    ends it here. Without the host's logins, a mount of the Definition's own that still reaches a
    login, or a `${localEnv:...}` of a login's variable, ends
-   it. For every source, a mount that reaches the engine's socket ends it, in the module `socket`
-   ([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)).
+   it. For every source, the module `socket` takes a mount of the engine's socket out of the
+   Definition, and a mount of a folder that holds the socket ends it
+   ([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
    The ports of `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only
    with `--allow-host-ports`
    ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)).
@@ -447,7 +459,7 @@ except that no file of it is read through a symbolic link, and a build reads not
    `claude=true` the terminal runs Claude Code there, as `brood claude` does; with `session=<id>`
    it attaches to a terminal Session, as `brood attach` does, and with `watch=true` too it
    watches one. Its first message names the Session. Selecting a Workspace opens
-   the shell the page opened there before, or a new one; the page keeps the ids of its own Sessions.
+   the shell the page opened there before, or a new one; the page keeps the id of that shell.
    The column of Sessions lists them through `ListSessions`, and opens a terminal there or a
    process Session on a WebSocket of its own, shown in the tab Run. Closing the page detaches.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
@@ -545,12 +557,14 @@ places:
   user kept its own UID or GID in place of the host user's, and the Features fetched into the
   volume `brood-features`;
 - the clones in the volume `dc-projects`;
-- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`, and the X11 cookie of
-  each Workspace given the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
+- the name of the current Workspace in `$XDG_STATE_HOME/brood/current`, the port of the last
+  `brood serve` in `$XDG_STATE_HOME/brood/serve-port`, and the X11 cookie of each Workspace given
+  the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
 - the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
   `/tmp/brood-<uid>/`;
-- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, and the login profiles in
-  `$XDG_CONFIG_HOME/brood/logins/`;
+- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, the login profiles in
+  `$XDG_CONFIG_HOME/brood/logins/`, and the record of the clones in
+  `$XDG_CONFIG_HOME/brood/clones.json`;
 - the host's copy of Claude Code in `$XDG_CACHE_HOME/brood/claude/`, which can be deleted.
 
 The host's own logins stay in their folders.

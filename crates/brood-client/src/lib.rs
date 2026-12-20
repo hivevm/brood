@@ -632,6 +632,7 @@ impl Connection {
             output,
             exit: None,
             received: 0,
+            leaves_exit: false,
         })
     }
 }
@@ -669,6 +670,8 @@ pub struct Process {
     exit: Option<ExitStatus>,
     /// Where in all the Session's output the output received ends, as a reattach names it.
     received: u64,
+    /// Whether an exit received stays for another client.
+    leaves_exit: bool,
 }
 
 /// How long a detach waits for the server to say that everything sent before went in.
@@ -730,15 +733,22 @@ impl Process {
         self.control.clone()
     }
 
+    /// Leaves the exit of the Session for another client: this one confirms none, so that the
+    /// Session stays listed with its output (API-chat-holds-one-claude-open §4).
+    pub fn leave_exit(mut self) -> Self {
+        self.leaves_exit = true;
+        self
+    }
+
     /// The next event, or `None` once the stream ended without one. An exit of a Session is
     /// confirmed to the server, which lets the Session go then (API-sessions-resume-where-stopped
-    /// §6).
+    /// §6), but after [`Process::leave_exit`].
     ///
     /// It is cancel safe: an exit whose receipt a caller stopped waiting for comes from the next
     /// call.
     pub async fn next(&mut self) -> Result<Option<ProcessEvent>, ClientError> {
         if let Some(status) = self.exit {
-            if self.id.is_some() {
+            if self.id.is_some() && !self.leaves_exit {
                 self.confirm_exit().await;
             }
             self.exit = None;
@@ -763,7 +773,7 @@ impl Process {
                         signal: exit.signal,
                     };
                     self.exit = Some(status);
-                    if self.id.is_some() {
+                    if self.id.is_some() && !self.leaves_exit {
                         self.confirm_exit().await;
                     }
                     self.exit = None;

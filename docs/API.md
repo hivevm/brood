@@ -12,7 +12,8 @@ $ brood serve --port 8417
 brood serve: open http://127.0.0.1:8417/?token=3f9c…e21a
 ```
 
-- The server listens on `127.0.0.1` alone. Without `--port`, the system picks a free port.
+- The server listens on `127.0.0.1` alone. Without `--port`, it takes the port of its last start,
+  where that is free, else one the system picks. `--port 0` always asks the system.
 - Each start makes a new token of 128 random bits, as 32 hexadecimal digits.
 - The server runs until it is stopped.
 
@@ -47,6 +48,9 @@ included:
 ```json
 { "error": "no Workspace is named 'gamma'; `brood ls` lists them" }
 ```
+
+A request body of more than 2 MiB is refused with `413`, except where an endpoint names another
+limit.
 
 One exception: a plain `GET` on a stream's path, without a WebSocket upgrade, gets the HTTP
 library's own plain-text refusal.
@@ -100,11 +104,12 @@ Runs Claude Code headless with a prompt, in the Workspace's folder, through the 
 its user, and answers once it ended. Claude Code gets no input.
 
 ```json
-{ "prompt": "Summarise the README", "args": ["--model", "sonnet"] }
+{ "prompt": "Summarise the README", "args": ["--model", "sonnet"], "detach": false }
 ```
 
-`args` is optional and goes to Claude Code after `-p <prompt>`. A body that is no such JSON gets
-`400` with an error. The answer:
+`args` is optional and goes to Claude Code after `-p <prompt>`. Either `prompt` or `open` is needed,
+see below, and both together get `400`. A body that is no such JSON gets
+`400` with an error. `detach` is optional too, see below. The answer:
 
 ```json
 { "session": 7, "stdout": "…", "stderr": "", "truncated": false, "exit": { "code": 0, "signal": 0 } }
@@ -116,8 +121,64 @@ when the page closes, it runs on, and the Workspace's Sessions list it.
 Each of `stdout` and `stderr` keeps the first 4 MiB of what Claude Code printed; `truncated`
 says that more was dropped. The request stays open until Claude Code ends, with no time limit.
 
+With `"detach": true`, the server answers `{ "session": 7 }` as soon as the Session runs. The client
+then reads it as it comes with `GET /api/v1/workspaces/{name}/process?session=7`, up to its exit. No
+limit cuts the end of the output. A client that attaches late or reads slower than Claude Code
+prints gets its last 1 MiB, and may find its first line cut
+([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)).
+
+With `"open": true` and no `prompt`, the server starts `claude -p` with `args`, leaves its input
+open, and answers `{ "session": 7 }` as soon as the Session runs. The client writes to it and reads
+it over the same `.../process`, until it ends the Session
+([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)):
+
+```json
+{ "open": true, "args": ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] }
+```
+
+Claude Code then takes one JSON object per line and answers with such lines, which Brood does not
+read. The web UI's chat holds one open this way. It adds `--replay-user-messages`,
+`--permission-prompt-tool stdio`, and `--thinking-display summarized` for the text of its thoughts.
+Where its setting asks for suggestions, it adds `--prompt-suggestions`.
+
 Claude Code runs from the login shell's `PATH`, or from `~/.local/bin/claude`, where its installer
 puts it. An exit code of `127` says neither holds it: the Workspace lacks Claude Code.
+
+### `GET /api/v1/workspaces/{name}/conversations`
+
+The conversations with Claude Code of the Workspace's folder, the latest first, whoever started them
+([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)):
+
+```json
+{
+  "conversations": [
+    { "id": "fe486e47-…", "changed": 1797697904, "size": 12582912, "state": "running", "session": 4 }
+  ],
+  "unknown": null
+}
+```
+
+`changed` is the time of the last change in seconds since the Unix epoch, and `size` the bytes of
+the transcript. `state` is `running` where `claude agents --json` names the conversation, or a
+Session resumes it, else `ended`. Where that command fails, each is `unknown`, and the field
+`unknown` says why. `session` is the Session that runs it, or `null`. A Claude Code in another
+container that shares the login is not seen. A folder whose converted name has more than 200
+characters gets `501`.
+
+### `GET /api/v1/workspaces/{name}/conversations/{id}?before=<position>&after=<position>`
+
+Whole lines of the transcript of one conversation: at most 1 MiB of them, or one longer line:
+
+```json
+{ "start": 1048211, "end": 2096640, "size": 2096700, "lines": "{\"type\":\"user\",…}\n…" }
+```
+
+Without a position these are the last lines. `before` gives those before a position in bytes, and
+`after` those after it. `start` and `end` say where the lines lie, and `size` how long the file is.
+A line still being written is left out until it is whole. The lines are Claude Code's own, which
+Brood does not parse: their format changes between its versions, and they hold the results of tools,
+such as the content of files. An `id` that is no UUID, or both positions, get `400`. A conversation
+the folder does not have gets `404`.
 
 ### `GET /api/v1/workspaces/{name}/files?path=<path>`
 
@@ -147,7 +208,7 @@ the permission bits, `modified` the seconds since the Unix epoch.
 
 The content of a file, as `application/octet-stream`, up to 1 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
-writes no file.
+writes no file but an upload.
 
 | Status | Why |
 |--------|-----|
@@ -155,6 +216,29 @@ writes no file.
 | `403` | The Workspace's user may not read it. |
 | `404` | No file lies there. |
 | `413` | The file is larger than 1 MiB. |
+
+### `POST /api/v1/workspaces/{name}/uploads?name=<name>`
+
+Writes the body, up to 20 MiB, as a new file under `.brood/uploads/` of the Workspace's folder, such
+as a screenshot for Claude Code to read. The file is named by the milliseconds since the Unix epoch,
+raised where another upload has them, a `-`, and the last part of `name`. Of that, letters, digits,
+`.`, `-`, and `_` stay, every other character becomes `_`, leading dots go, and at most 100
+characters are kept; `upload` stands where nothing is left. Beside the files lies a `.gitignore` of
+`*`, written again on each upload, which keeps the folder out of git. The file and its folders
+belong to the Workspace's user. Brood removes no upload.
+
+```json
+{ "path": "/workspaces/hello/.brood/uploads/1797580800000-screenshot.png", "size": 48213 }
+```
+
+| Status | Why |
+|--------|-----|
+| `201` | The file was written. |
+| `403` | The Workspace's user may not write there. |
+| `404` | No Workspace has the name. |
+| `409` | The Workspace is not running. |
+| `413` | The body is larger than 20 MiB. |
+| `502` | The container engine, or the Brood Server in the Workspace, could not be reached, or failed. |
 
 ### `GET /api/v1/workspaces/{name}/run`
 
@@ -333,7 +417,7 @@ It is `null` where the engine reports none. An engine that fails is answered wit
 ### `GET /api/v1/settings`
 
 The user's settings, which give options of `brood` and of this API their defaults
-([API-settings-kept-in-one-file](adr/API-settings-kept-in-one-file.md)). The
+([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). The
 [handbook](HANDBOOK.md#settings) tells what each one does.
 
 ```json
@@ -358,7 +442,9 @@ back to its built-in value:
 { "start.cloneInto": "/home/me/src", "start.claude": null }
 ```
 
-An unknown key or a value not allowed gets `400`, and nothing changes. Where the file holds another
+`logins.trusted` is an object of sources and their logins, such as `{ "github.com/me/*": "host" }`,
+and a change replaces it as a whole. An unknown key or a value not allowed gets `400`, and nothing
+changes. Where the file holds another
 wrong value besides, the change is made, and the answer is `500` with the fault that is left.
 
 ### `GET /api/v1/logins`
@@ -382,7 +468,7 @@ Makes an empty profile and answers as `GET` does. A name that breaks the
 
 Removes a profile with its logins, settings, and transcripts, and answers as `GET` does. It gets
 `400` where a Workspace's container names the profile, running or not, where the setting
-`logins.default` does, and where no profile has the name.
+`logins.default` or a trusted source does, and where no profile has the name.
 
 ### `GET /api/v1/host/disks`
 
@@ -468,8 +554,9 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace
-([SEC-logins-chosen-by-profile](adr/SEC-logins-chosen-by-profile.md)). Where it is left out or
-`null`, a local folder gets what the setting `logins.default` says, and a Git URL gets none.
+([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)). Where it is left out or
+`null`, a local folder gets what the setting `logins.default` says. A Git URL gets what a trusted
+source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
 `display` is optional and false where left out: with it, a new container shows its windows on the
 host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
@@ -486,10 +573,11 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"installing-feature","detail":"<repository>@<digest>, …"}` | Installing the Features, in their order, into the derived image, which the engine lacked. |
 | `{"phase":"host-network","detail":"<sentence>"}` | The Workspace shares the host's network, by `--network host` in `runArgs`. |
 | `{"phase":"host-requirements","detail":"<sentence>"}` | The engine offers fewer CPUs or less memory than `hostRequirements` asks; the Workspace starts all the same. |
-| `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`. |
+| `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`; the sentence says why, where a trusted source matches. |
+| `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | The folder of the login profile lies where the Definition mounts the host's own; one for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
-| `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; or IDs the remote user keeps. |
+| `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; a `--security-opt` of `runArgs`; a mount of the engine's socket; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"selinux-off","detail":"<sentence>"}` | The new container binds a host path under an engine that confines by SELinux, and runs with `label=disable`, without SELinux separation from the host ([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)). |
 | `{"phase":"starting","detail":null}` | Starting the container. |
@@ -510,20 +598,27 @@ container is left half made. Several starts may run at once, each on a socket of
 Claude Code, and each install, end within 15 minutes; past that, the next way is tried, and without
 one it is `unavailable`.
 
-### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&session=<id>&watch=<bool>`
+### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&fork=<bool>&model=<model>&effort=<effort>&permissionMode=<mode>&session=<id>&watch=<bool>`
 
 An interactive terminal: the login shell of the Workspace's user in the Workspace's folder, on a
 pseudo-terminal of the size given (24 by 80 where none is given). With `claude=true`, the login
-shell runs Claude Code in place of an interactive shell. With `session=<id>`, the socket attaches
-to that terminal Session instead, takes it over from the client that writes to it, and receives
-what it kept first. With `watch=true` as well, it watches the Session: it receives the same
-output, its input and resizes are ignored, and it takes nothing over. A watcher that reads slower
-than the Session writes is closed. The Workspace must be running.
+shell runs Claude Code in place of an interactive shell: with `--remote-control` where
+`remoteControl=true`, and with `--resume <id>` where `resume` names a conversation, such as the
+`session_id` of a headless answer. With both, `--fork-session` is added: Claude Code goes on in a
+copy, since two that write one conversation lose messages. `fork=false` leaves that out, for a
+client that knows of no other process on the conversation. `model`, `effort`, and `permissionMode`
+become `--model`, `--effort`, and `--permission-mode`. One of these four values that is empty or
+starts with `-` is refused with `400`; without `claude=true`, or with `session`, they are ignored.
+With `session=<id>`, the socket attaches to that terminal Session instead, takes it over from the
+client that writes to it, and receives what it kept first. With `watch=true` as well, it watches the
+Session: it receives the same output, its input and resizes are ignored, and it takes nothing over.
+A watcher that reads slower than the Session writes is closed. The Workspace must be running.
 
 Before the upgrade, the server refuses:
 
 | Status | Why |
 |--------|-----|
+| `400` | With `claude=true`, `resume`, `model`, `effort`, or `permissionMode` is empty or starts with `-`. |
 | `404` | No Workspace has the name. |
 | `409` | The Workspace is not running. |
 | `502` | The container engine could not be reached. |
@@ -730,7 +825,7 @@ ends the stream.
 
 ## The web UI
 
-`GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored scripts under
+`GET /` serves the web UI, and with it `/app.js`, `/style.css`, and the vendored files under
 `/vendor/`. It is plain HTML and JavaScript without a build step. It lists the Workspaces, starts
 new ones from a folder it lets the user choose or from a Git URL, and opens a terminal, Claude Code,
 the files, and the Sessions of the one selected. Of a stopped one it shows the details alone. It
