@@ -831,6 +831,11 @@ click: Markdown rendered or as its source, any other text with its line numbers.
 and downloaded. A name without a folder, such as `Cargo.toml`, or without an extension opens only
 where it is a link.
 
+Where the remote `origin` of the Workspace's folder is on GitHub, `#12`, `owner/repo#12`, and the
+hash of a commit in an answer are links to it, as in rendered Markdown. The folder must be the top
+of its repository, and no submodule. Brood does not check that GitHub has what they name, so a color
+such as `#333` is a link too. A hash of twelve digits is none, since it is rather a container's id.
+
 Strokes beside rendered Markdown stand for its headings: the colored one shows where you read, and
 under the pointer they open to a list that goes to the heading you click. Markdown larger than 256
 KiB, or with a line of more than 5,000 characters, shows as its source. A binary file is there only

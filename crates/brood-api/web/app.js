@@ -4,7 +4,7 @@
 
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
-import { render as markdown } from "/markdown.js";
+import { render as renderMarkdown } from "/markdown.js";
 import { Held, isHeld, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import { hostSettings, onChange, settings } from "/settings.js";
@@ -611,6 +611,7 @@ function select(workspace) {
   }
   loadSessions();
   renderChat();
+  loadRepository(workspace);
   lookAtConversation();
   fitPrompt();
   // The shell this page opened here before, one that runs without a client, or a new one. One a
@@ -1335,8 +1336,9 @@ function renderHistory() {
     }
     const meta = message.role === "assistant" ? metas?.get(message.uuid) : undefined;
     // Each is built once, since a long history is drawn again with every answer.
-    if (!message.node || message.metaShown !== meta) {
+    if (!message.node || message.metaShown !== meta || message.repository !== repositories[name]) {
       message.metaShown = meta;
+      message.repository = repositories[name];
       message.node = message.role === "user"
         ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
         : message.role === "thought" ? thoughtNode(message, history?.opened)
@@ -2278,6 +2280,50 @@ async function folderEntries(workspace, path) {
   return response.ok ? response.json() : { path, entries: [] };
 }
 
+// The address on GitHub of the repository in each Workspace's folder, by Workspace name, where
+// its remote `origin` is there.
+const repositories = Object.create(null);
+
+const markdown = (text) => renderMarkdown(text, repositories[selected?.name]);
+
+// The address on GitHub that the text of a `.git/config` gives `origin`, without any login in it.
+function repositoryIn(config) {
+  let isOrigin = false;
+  for (const line of config.split("\n")) {
+    if (/^\s*\[/.test(line)) isOrigin = /^\s*\[remote "origin"\]/.test(line);
+    const url = isOrigin && /^\s*url\s*=\s*(\S+)/.exec(line)?.[1];
+    const named = url && /^(?:(?:https?|ssh|git):\/\/)?(?:[^@/]*@)?(?:www\.|ssh\.)?github\.com(?::\d+(?=\/))?[:/]([\w-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(url);
+    if (url) return named ? `https://github.com/${named[1]}/${named[2]}` : null;
+  }
+  return null;
+}
+
+// Reads it at each look at the Workspace, since it may change, and draws the chat again then.
+async function loadRepository(workspace) {
+  const { name } = workspace;
+  const before = repositories[name];
+  const read = async (path) => {
+    const response = await fetch(`/api/v1/workspaces/${encodeURIComponent(name)}/file?path=${encodeURIComponent(path)}`);
+    return response.ok ? response.text() : "";
+  };
+  try {
+    const folder = (await folderEntries(workspace, null)).path;
+    if (!folder) return;
+    let config = await read(`${folder}/.git/config`);
+    if (!config) {
+      // A worktree has a file there, which names its folder in the repository.
+      const dir = /^gitdir: (\/.*)\/worktrees\/[^/\s]+\s*$/.exec(await read(`${folder}/.git`))?.[1];
+      if (dir) config = await read(`${dir}/config`);
+    }
+    // It may have been removed meanwhile.
+    if (!workspaces.some((w) => w.name === name)) return;
+    repositories[name] = repositoryIn(config) ?? undefined;
+  } catch {
+    return;
+  }
+  if (repositories[name] !== before && still(workspace)) renderChat(false);
+}
+
 function loadWorkspaceCommands(workspace) {
   workspaceCommands[workspace.name] ??= (async () => {
     const folder = (await folderEntries(workspace, null)).path;
@@ -2772,6 +2818,7 @@ $("remove-workspace").addEventListener("click", async () => {
   delete drafts[workspace.name];
   delete suggested[workspace.name];
   delete unknownOptions[workspace.name];
+  delete repositories[workspace.name];
   localStorage.removeItem(chatKey(workspace.name));
   if (!looked || selected) return;
   showMiddle("placeholder");
