@@ -7,6 +7,7 @@
 // does not document them, so what is not known here is skipped, or refused where it wants an answer.
 
 import { spoken } from "/conversations.js";
+import { doingWith, isTool } from "/tools.js";
 
 // How long Claude Code has for an answer to a control request. Remote Control has that long too (§7).
 export const ANSWER_LIMIT = 30000;
@@ -35,17 +36,6 @@ export async function start(workspace, args) {
   const answer = await response.json();
   if (!response.ok) throw new Error(answer.error ?? `refused with ${response.status}`);
   return answer.session;
-}
-
-// A line of Claude Code's as what it does now, or null where it says nothing of that.
-export function doingOf(line) {
-  const block = line.type === "assistant" ? line.message?.content?.at?.(-1) : null;
-  const input = block?.input ?? {};
-  const text = block?.type === "text" ? block.text
-    : block?.type === "tool_use" ? [block.name, input.description ?? input.file_path ?? input.command
-      ?? input.pattern ?? input.query ?? input.url].filter((v) => typeof v === "string" && v).join(" · ")
-      : null;
-  return text ? text.trim().replace(/\s+/g, " ").slice(0, 200) : null;
 }
 
 // What a result says beside the answer: the models, the time, the turns, and the cost.
@@ -79,7 +69,9 @@ export class Held {
     // The prompts Claude Code has not finished, by their `uuid`, and each one it ever named.
     this.waiting = new Set();
     this.known = new Set();
-    this.doing = "";
+    // The tools that run, by their ids: what each does as `text`, since when as `at`, and what the
+    // subagent it runs does as `inner`.
+    this.running = new Map();
     // Since when it works and since when it thinks, in milliseconds; null while it does not.
     this.since = null;
     this.thinking = null;
@@ -107,6 +99,14 @@ export class Held {
 
   get busy() {
     return this.inTurn || this.waiting.size > 0;
+  }
+
+  // What it does now, as `text`, and since when, as `at`: it thinks, a tool runs, or neither is known.
+  get doing() {
+    if (this.thinking != null) return { text: "Thinking", at: this.thinking };
+    const last = [...this.running.values()].at(-1);
+    if (!last) return { text: "Working", at: this.lastAt ?? this.since };
+    return { text: [last.text, last.inner].filter(Boolean).join(" · "), at: last.at };
   }
 
   // Keeps since when it works, after anything that may have changed whether it does.
@@ -202,8 +202,16 @@ export class Held {
     // Each is answered once, also where a click comes before the question is off the page.
     if (!this.questions.has(id)) return;
     this.write({ type: "control_response", response: { subtype: "success", request_id: id, response } });
+    // The tool begins only now.
+    const tool = this.running.get(this.questions.get(id).tool_use_id);
+    if (tool) tool.at = Date.now();
     this.questions.delete(id);
     this.on("change");
+  }
+
+  // Whether a tool runs, and does not wait for the user's permission.
+  runs(id) {
+    return this.running.has(id) && ![...this.questions.values()].some((request) => request.tool_use_id === id);
   }
 
   // Switches Remote Control on or off in this process. It counts as on once Claude Code gave the
@@ -313,12 +321,16 @@ export class Held {
   }
 
   say(line, isOwn) {
-    this.doing = doingOf(line) ?? this.doing;
     const blocks = Array.isArray(line.message?.content) ? line.message.content : [];
-    // The tool before the thought is over.
-    if (isOwn && blocks.at(-1)?.type === "thinking") this.doing = "";
+    for (const { id, name, input } of blocks.filter(isTool)) {
+      const text = doingWith(name, input);
+      if (isOwn) this.running.set(id, { text, at: Date.parse(line.timestamp) || Date.now(), inner: "" });
+      // An agent in the background has its result already, and shows no more.
+      else if (this.running.has(line.parent_tool_use_id)) this.running.get(line.parent_tool_use_id).inner = text;
+    }
     // A question whose tool has its result was answered, here or on the remote side.
     const done = new Set(blocks.filter((b) => b?.type === "tool_result").map((b) => b.tool_use_id));
+    for (const id of done) this.running.delete(id);
     if (done.size) this.withdraw((id, request) => done.has(request.tool_use_id));
     if (isOwn && line.uuid) {
       if (line.isReplay) {
@@ -347,7 +359,7 @@ export class Held {
     this.since = null;
     this.thinking = null;
     this.lastAt = null;
-    this.doing = "";
+    this.running.clear();
     const given = typeof line.result === "string" ? line.result.trim() : "";
     // `subtype` names a failed run as `error_…`; `is_error` says it where Claude Code sets it.
     const failed = line.is_error === true || String(line.subtype ?? "").startsWith("error");

@@ -80,6 +80,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../web/conversations.js"),
     ),
     (
+        "/tools.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/tools.js"),
+    ),
+    (
         "/settings.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/settings.js"),

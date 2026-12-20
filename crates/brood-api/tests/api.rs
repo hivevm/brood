@@ -777,6 +777,7 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
         "/markdown.js",
         "/claude.js",
         "/conversations.js",
+        "/tools.js",
         "/settings.js",
         "/style.css",
         "/icon.svg",
@@ -3806,12 +3807,18 @@ fn the_web_ui_asks_for_thoughts_and_goes_on_without_where_claude_code_refuses_th
         r#"["--thinking-display", "summarized"],"#,
         "].filter(([option]) => !unknownOptions[name]?.has(option));",
         "if (extras.some(([option]) => option === refused)) {",
-        r#"claude?.thinking != null ? "Thinking""#,
     ] {
         assert!(app.contains(rule), "no {rule}");
     }
     let claude = include_str!("../web/claude.js");
-    assert!(claude.contains(r#"line.subtype === "thinking_tokens""#));
+    for rule in [
+        r#"line.subtype === "thinking_tokens""#,
+        r#"if (this.thinking != null) return { text: "Thinking", at: this.thinking };"#,
+        // What a subagent does shows with the agent it is of, and with no other tool.
+        "this.running.get(line.parent_tool_use_id).inner = text;",
+    ] {
+        assert!(claude.contains(rule), "no {rule}");
+    }
 }
 
 /// A new chat lets Claude Code edit files without asking for each, as the maintainer asked. No test
@@ -3888,6 +3895,7 @@ fn the_web_uis_scripts_declare_no_top_level_name_twice() {
         ("markdown.js", include_str!("../web/markdown.js")),
         ("claude.js", include_str!("../web/claude.js")),
         ("conversations.js", include_str!("../web/conversations.js")),
+        ("tools.js", include_str!("../web/tools.js")),
         ("settings.js", include_str!("../web/settings.js")),
     ] {
         let mut seen = std::collections::HashSet::new();

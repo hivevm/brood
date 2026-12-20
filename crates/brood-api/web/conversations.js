@@ -2,6 +2,8 @@
 // (API-chat-holds-one-claude-open). Claude Code's format is internal and changes between its
 // versions, so a line this page does not know is skipped (§15). Nothing of it is stored (§14).
 
+import { aboutOf, inputText, isTool, resultText } from "/tools.js";
+
 const at = (workspace) => `/api/v1/workspaces/${encodeURIComponent(workspace)}/conversations`;
 
 async function answer(url) {
@@ -38,9 +40,11 @@ function typed(text) {
 }
 
 // What one line of a transcript, or of Claude Code's output, says: `{role, text}` of the user and the
-// assistant, `{role: "tools", names}`, and `{role: "thought", text, seconds}`, each with the `uuid` both
-// give the line. A thought took the time since `from`, when the line before came, in milliseconds. It
-// is null for a line of a kind not known here.
+// assistant, `{role: "tools", tools}` with the `id`, the `name`, what it is `about`, and the `input` of
+// each, `{role: "results", results}` with the `id` of the tool, its `text`, and whether it `failed`, and
+// `{role: "thought", text, seconds}`. Each has the `uuid` both give the line. A thought took the time
+// since `from`, when the line before came, in milliseconds. It is null for a line of a kind not known
+// here.
 function said(line, from) {
   const content = line.message?.content;
   if (!["user", "assistant"].includes(line.type) || !(typeof content === "string" || Array.isArray(content))) return null;
@@ -58,8 +62,12 @@ function said(line, from) {
   const texts = blocks.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text);
   const text = (line.type === "user" ? texts.filter((t) => !ADDED.test(t)).map(typed) : texts).join("\n\n").trim();
   if (text) messages.push({ role: line.type, text, uuid, at: timestamp });
-  const names = blocks.filter((b) => b?.type === "tool_use" && typeof b.name === "string").map((b) => b.name);
-  if (line.type === "assistant" && names.length) messages.push({ role: "tools", names, uuid, at: timestamp });
+  const tools = blocks.filter(isTool)
+    .map((b) => ({ id: b.id, name: b.name, about: aboutOf(b.input), input: inputText(b.input) }));
+  if (line.type === "assistant" && tools.length) messages.push({ role: "tools", tools, uuid, at: timestamp });
+  const results = blocks.filter((b) => b?.type === "tool_result")
+    .map((b) => ({ id: b.tool_use_id, text: resultText(b.content), failed: b.is_error === true }));
+  if (line.type === "user" && results.length) messages.push({ role: "results", results, uuid, at: timestamp });
   return messages;
 }
 
@@ -118,6 +126,8 @@ export class History {
     this.lastAt = null;
     // The thoughts opened to be read, by their `uuid`.
     this.opened = new Set();
+    // What the page drew of the tools, by their ids, so that one opened stays open.
+    this.steps = new Map();
     // What stands there until the first read, and why the last read failed.
     this.inherited = [];
     this.error = null;
@@ -161,7 +171,7 @@ export class History {
         this.end = part.end;
         this.start = part.end;
         this.before(part);
-        for (let n = 1; n < FIRST_PARTS && this.earlier && this.messages.filter((m) => m.role !== "thought").length < FIRST_MESSAGES; n += 1) {
+        for (let n = 1; n < FIRST_PARTS && this.earlier && this.messages.filter((m) => !["thought", "results"].includes(m.role)).length < FIRST_MESSAGES; n += 1) {
           this.before(await this.part(`?before=${this.start}`));
         }
         return true;
@@ -209,19 +219,19 @@ export class History {
   }
 }
 
-// The messages with the tools used one after the other as one entry, each tool with its count.
+// The messages with the tools used one after the other as one entry, each tool with its `result` once
+// it is there.
 export function grouped(messages) {
+  const results = new Map(messages.flatMap((m) => (m.role === "results" ? m.results.map((r) => [r.id, r]) : [])));
   const shown = [];
   for (const message of messages) {
-    const last = shown.at(-1);
-    if (message.role === "tools" && last?.role === "tools") last.names.push(...message.names);
-    else shown.push(message.role === "tools" ? { role: "tools", names: [...message.names] } : message);
-  }
-  for (const entry of shown) {
-    if (entry.role !== "tools") continue;
-    const counts = new Map();
-    for (const name of entry.names) counts.set(name, (counts.get(name) ?? 0) + 1);
-    entry.text = [...counts].map(([name, n]) => (n > 1 ? `${name} ×${n}` : name)).join(", ");
+    if (message.role === "results") continue;
+    if (message.role !== "tools") {
+      shown.push(message);
+      continue;
+    }
+    if (shown.at(-1)?.role !== "tools") shown.push({ role: "tools", tools: [] });
+    shown.at(-1).tools.push(...message.tools.map((tool) => ({ ...tool, result: results.get(tool.id) ?? null })));
   }
   return shown;
 }

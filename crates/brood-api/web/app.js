@@ -1132,25 +1132,23 @@ function duration(seconds) {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-// The line at the end of the chat while Claude Code works: whether it thinks, for how long, and what
-// it does. It is built once, since its animation would begin anew with each drawing. The seconds and
-// what it does are not read aloud at each change, as the answer is.
+// The line at the end of the chat while Claude Code works: what it does, and for how long. It is built
+// once, since its animation would begin anew with each drawing. What changes in it is not read aloud
+// at each change, as the answer is.
 const working = element("div", { className: "message assistant working" },
-  element("span", { className: "spinner", ariaHidden: "true" }, ...Array.from({ length: 4 }, () => element("i"))),
-  element("span", { className: "what" }),
-  element("span", { className: "elapsed", ariaLive: "off" }),
-  element("span", { className: "doing", ariaLive: "off" }));
+  element("span", { className: "spinner", role: "img", ariaLabel: "Claude Code is working" }, ...Array.from({ length: 4 }, () => element("i"))),
+  element("span", { className: "what", ariaLive: "off" }),
+  element("span", { className: "elapsed", ariaLive: "off" }));
 
 function showWorking() {
   const { name } = selected;
-  const claude = held[name];
-  const [, what, elapsed, doing] = working.children;
+  const [, what, elapsed] = working.children;
   const set = (node, text) => { if (node.textContent !== text) node.textContent = text; };
-  const since = claude?.thinking ?? claude?.since;
-  const seconds = since == null ? 0 : Math.floor((Date.now() - since) / 1000);
-  set(what, opening.has(name) ? "Claude Code is starting" : claude?.thinking != null ? "Thinking" : "Claude Code is working");
+  const { text, at } = opening.has(name) || !held[name] ? { text: "Starting Claude Code", at: null } : held[name].doing;
+  const seconds = at == null ? 0 : Math.floor((Date.now() - at) / 1000);
+  set(what, text);
+  what.title = text;
   set(elapsed, seconds < 1 ? "" : duration(seconds));
-  set(doing, claude?.thinking != null ? "" : claude?.doing ?? "");
 }
 
 setInterval(() => { if (selected && working.isConnected) showWorking(); }, 1000);
@@ -1273,6 +1271,38 @@ function showSend() {
   $("prompt").querySelector('button[type="submit"]').disabled = opening.has(name) || uploading(name) || isBlocked(name);
 }
 
+// A tool Claude Code used, as a line that opens to its input and its result. Both are filled in once
+// it is open, since a long history holds many.
+function stepNode(steps, tool, isRunning) {
+  let step = steps.get(tool.id);
+  if (!step) {
+    const node = element("details", { className: "step" },
+      element("summary", {}, element("span", { className: "step-name", textContent: tool.name }),
+        element("span", { className: "step-about", textContent: tool.about, title: tool.about }),
+        element("span", { className: "step-outcome" })));
+    step = { node, tool };
+    steps.set(tool.id, step);
+    node.addEventListener("toggle", () => fillStep(step));
+  }
+  step.tool = tool;
+  const state = tool.result ? (tool.result.failed ? "failed" : "done") : isRunning ? "running" : "open";
+  if (step.node.dataset.state !== state) {
+    step.node.dataset.state = state;
+    // The color alone says it to nobody who cannot see it.
+    step.node.querySelector(".step-outcome").textContent = { failed: "failed", running: "running" }[state] ?? "";
+    fillStep(step);
+  }
+  return step.node;
+}
+
+function fillStep({ node, tool }) {
+  if (!node.open) return;
+  const part = (label, text) => [element("div", { className: "step-label", textContent: label }), element("pre", { textContent: text })];
+  // What stands there stays, since the user may read it.
+  if (tool.input && !node.querySelector(".input")) node.append(element("div", { className: "input" }, ...part("Input", tool.input)));
+  if (tool.result && !node.querySelector(".result")) node.append(element("div", { className: "result" }, ...part("Result", tool.result.text || "(empty)")));
+}
+
 function renderHistory() {
   const { name } = selected;
   const history = historyOf(name);
@@ -1294,7 +1324,15 @@ function renderHistory() {
     nodes.push(element("div", { className: "message error" },
       element("div", { className: "markdown", textContent: `The history could not be read: ${history.error}` }), again));
   }
+  const steps = history?.steps ?? new Map();
   for (const message of grouped(spokenIn(name))) {
+    if (message.role === "tools") {
+      const key = `group ${message.tools[0].id}`;
+      if (!steps.has(key)) steps.set(key, element("div", { className: "message steps", ariaLive: "off" }));
+      place(steps.get(key), message.tools.map((tool) => stepNode(steps, tool, Boolean(held[name]?.runs(tool.id)))));
+      nodes.push(steps.get(key));
+      continue;
+    }
     const meta = message.role === "assistant" ? metas?.get(message.uuid) : undefined;
     // Each is built once, since a long history is drawn again with every answer.
     if (!message.node || message.metaShown !== meta) {
@@ -1302,7 +1340,6 @@ function renderHistory() {
       message.node = message.role === "user"
         ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
         : message.role === "thought" ? thoughtNode(message, history?.opened)
-        : message.role === "tools" ? element("div", { className: "message tools", textContent: message.text })
           : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)),
             ...(meta ? [element("div", { className: "meta", textContent: meta })] : []));
     }

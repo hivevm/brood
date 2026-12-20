@@ -755,13 +755,21 @@ has the colors of the page, light or dark.
 
 ### The chat with Claude Code
 
-The tab Claude is a chat with Claude Code. Enter sends a prompt, and Shift+Enter adds a line. While
-Claude Code works, the chat shows what it does and for how long, and each answer shows its Markdown
-as soon as it is there. While it thinks, the chat shows *Thinking* with the seconds. After that a
-line such as *Thought for 46s* stays, and opens to a summary of the thought where Claude Code gives
-one; one too old for that gives none. The time holds the wait for the model too, and a thought of
-less than a second without a summary leaves no line. After a reload of the page, the seconds of what
-runs may count anew.
+The tab Claude is a chat with Claude Code. Enter sends a prompt, and Shift+Enter adds a line. Each
+answer shows its Markdown as soon as it is there.
+
+**What it does.** While Claude Code works, the last line of the chat says what it does now and for
+how long, such as *Reading notes.txt*, what a command is for, or *Running agent* with what that one
+does. Each tool it used stays above as a line: green once it is done, red where it failed, and grey
+where nothing is known of its end, as of one that waits for your permission. A command or an agent
+in the background is green once it was started. A click opens its input and its result, the first
+10,000 characters of each; an image in a result shows as *[image]*.
+
+**What it thinks.** While it thinks, that line says *Thinking* with the seconds. After that a line
+such as *Thought for 46s* stays, and opens to a summary of the thought where Claude Code gives one;
+one too old for that gives none. The time holds the wait for the model too, and a thought of less
+than a second without a summary leaves no line. After a reload of the page, the seconds of what runs
+may count anew.
 
 One Claude Code stays open for the chat and takes each next prompt, also one sent while it works,
 until `/clear` or another conversation ends it. It runs on when the page closes, and a page opened
@@ -842,8 +850,8 @@ question answered on one side goes away on the other.
 *Conversations*, under the prompt, lists those Claude Code had in the Workspace's folder, whether in
 this chat, a shell, an editor of the same container, or by Remote Control. `/resume` opens the list
 too. The one you choose shows its history in the chat, the latest messages first and earlier ones on
-a click: what you and Claude Code said, what it thought, and the names of the tools used. The page
-reads it from Claude Code's own record each time and stores none of it.
+a click: what you and Claude Code said, what it thought, and the tools it used, with their input and
+result. The page reads it from Claude Code's own record each time and stores none of it.
 
 - **One that runs elsewhere,** as in a shell, is followed every three seconds, and takes no prompt
   from the chat, since two that write one conversation lose messages. The line above the prompt
