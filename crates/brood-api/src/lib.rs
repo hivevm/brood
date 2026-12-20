@@ -635,6 +635,7 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
         .route("/api/v1/workspaces/{name}", delete(remove::<B>))
         .route("/api/v1/workspaces/{name}/stop", post(stop::<B>))
+        .route("/api/v1/workspaces/{name}/rebuild", post(rebuild::<B>))
         .route("/api/v1/workspaces/{name}/sessions", get(sessions::<B>))
         .route(
             "/api/v1/workspaces/{name}/sessions/{id}/kill",
@@ -1602,6 +1603,23 @@ async fn send_events<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) 
 struct StartRequest {
     source: String,
     into: Option<String>,
+    #[serde(flatten)]
+    options: StartOptions,
+}
+
+/// The body of `POST /api/v1/workspaces/{name}/rebuild`, each part of it optional.
+#[derive(Deserialize, Default)]
+struct RebuildRequest {
+    /// Build without the engine's cache (API-workspace-rebuilt-from-its-definition §8).
+    #[serde(rename = "noCache", default)]
+    no_cache: bool,
+    #[serde(flatten)]
+    options: StartOptions,
+}
+
+/// What a start and a rebuild ask alike.
+#[derive(Deserialize, Default)]
+struct StartOptions {
     /// Install Claude Code where the Workspace lacks it; as the settings say where left out.
     claude: Option<bool>,
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
@@ -1651,13 +1669,35 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
             return;
         }
     };
-    // The start runs in a task of its own, to its end, whether the client stays or not: a start
-    // cut off between two steps would leave a container half made.
-    let (messages, mut forwarded) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    let mut forwarded = in_own_task(shared, request, None);
+    while let Some(message) = forwarded.recv().await {
+        if socket.send(send(message)).await.is_err() {
+            return;
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+/// The Workspace a rebuild replaces the container of.
+struct Replaced {
+    name: String,
+    no_cache: bool,
+}
+
+/// Runs a start, or a rebuild of `replaced`, in a task of its own, to its end, whether the client
+/// stays or not: a start cut off between two steps would leave a container half made. Returns what
+/// it reports.
+fn in_own_task<B: Backend + 'static>(
+    shared: Arc<Shared<B>>,
+    request: StartRequest,
+    replaced: Option<Replaced>,
+) -> tokio::sync::mpsc::UnboundedReceiver<serde_json::Value> {
+    let (messages, forwarded) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
     tokio::spawn(async move {
+        let span = replaced.as_ref().map_or("brood up", |_| "brood rebuild");
         let trace = shared.telemetry.as_ref().and_then(|t| {
             t.span(
-                "brood up".into(),
+                span.into(),
                 opentelemetry::trace::SpanKind::Internal,
                 vec![opentelemetry::KeyValue::new(
                     "brood.source",
@@ -1665,7 +1705,8 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
                 )],
             )
         });
-        let last = match run_start_steps(&shared, request, &messages, trace.as_ref()).await {
+        let steps = run_start_steps(&shared, request, replaced, &messages, trace.as_ref());
+        let last = match steps.await {
             Ok(done) => done,
             Err(e) => {
                 if let Some(trace) = &trace {
@@ -1676,12 +1717,55 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
         };
         let _ = messages.send(last);
     });
-    while let Some(message) = forwarded.recv().await {
-        if socket.send(send(message)).await.is_err() {
-            return;
+    forwarded
+}
+
+/// `POST /api/v1/workspaces/{name}/rebuild?force=<bool>`: replaces the Workspace's container with a
+/// new one of its source and its Definition as they are now
+/// (API-workspace-rebuilt-from-its-definition). Where Sessions run in it and `force` is not `true`,
+/// it answers `409` with them and changes nothing. Else it answers with what `GET /api/v1/start`
+/// tells, one JSON object a line as each step begins.
+async fn rebuild<B: Backend + 'static>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    Query(ending): Query<Ending>,
+    Body(body): Body,
+) -> Response {
+    let request = if body.is_empty() {
+        Ok(RebuildRequest::default())
+    } else {
+        serde_json::from_slice::<RebuildRequest>(&body)
+    };
+    let request = match request {
+        Ok(request) => request,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("not a rebuild request: {e}"),
+            );
         }
-    }
-    let _ = socket.send(Message::Close(None)).await;
+    };
+    let found = match may_end(&shared, &name, &ending, "rebuilds").await {
+        Ok(found) => found,
+        Err(refused) => return *refused,
+    };
+    let no_cache = request.no_cache;
+    let start = StartRequest {
+        source: found.source,
+        // Its place is known; the settings' folder for clones says nothing of it.
+        into: Some(String::new()),
+        options: request.options,
+    };
+    let forwarded = in_own_task(shared, start, Some(Replaced { name, no_cache }));
+    let lines = futures_util::stream::unfold(forwarded, |mut forwarded| async {
+        let message = forwarded.recv().await?;
+        Some((
+            Ok::<_, std::convert::Infallible>(format!("{message}\n")),
+            forwarded,
+        ))
+    });
+    let headers = [(header::CONTENT_TYPE, "application/x-ndjson")];
+    (headers, axum::body::Body::from_stream(lines)).into_response()
 }
 
 /// A start request whose folders are absolute: the API runs in no folder a client knows.
@@ -1757,6 +1841,7 @@ impl From<brood_core::CoreError> for StartError {
 async fn run_start_steps<B: Backend>(
     shared: &Shared<B>,
     request: StartRequest,
+    replaced: Option<Replaced>,
     messages: &tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
     trace: Option<&telemetry::Trace>,
 ) -> Result<serde_json::Value, StartError> {
@@ -1768,11 +1853,12 @@ async fn run_start_steps<B: Backend>(
         }
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
-    let logins = match &request.logins {
+    let options = request.options;
+    let logins = match &options.logins {
         Some(text) => Some(Logins::parse(text).map_err(|e| e.to_string())?),
-        None => request.share_logins.then_some(Logins::HOST),
+        None => options.share_logins.then_some(Logins::HOST),
     };
-    if request.share_logins && logins != Some(Logins::HOST) {
+    if options.share_logins && logins != Some(Logins::HOST) {
         return Err("shareLogins asks for the host's logins, and logins for others".into());
     }
     let env = shared.env.clone();
@@ -1786,15 +1872,15 @@ async fn run_start_steps<B: Backend>(
         &request.source,
         brood_core::settings::Asked {
             into: request.into.map(Into::into),
-            claude: request.claude,
+            claude: options.claude,
             request: workspace::Request {
-                allow_host_command: request.allow_host_command,
+                allow_host_command: options.allow_host_command,
                 logins,
                 allowed: brood_core::host_access::Allowed {
-                    paths: request.allow_host_paths,
-                    env: request.allow_host_env,
+                    paths: options.allow_host_paths,
+                    env: options.allow_host_env,
                 },
-                display: request.display,
+                display: options.display,
                 ..workspace::Request::default()
             },
         },
@@ -1802,16 +1888,32 @@ async fn run_start_steps<B: Backend>(
     // A program in place of `claude` needs no install.
     start.request.with_claude &= shared.claude == "claude";
     let with_claude = start.request.with_claude;
-    let up = workspace::start(
-        || Ok(&shared.backend),
-        &request.source,
-        start.into.as_deref(),
-        &shared.host_user,
-        &|name| env(name),
-        start.request,
-        &progress,
-    )
-    .await?;
+    let up = match replaced {
+        Some(Replaced { name, no_cache }) => {
+            brood_core::rebuild::rebuild(
+                &shared.backend,
+                &name,
+                &shared.host_user,
+                &|name| env(name),
+                start.request,
+                no_cache,
+                &progress,
+            )
+            .await?
+        }
+        None => {
+            workspace::start(
+                || Ok(&shared.backend),
+                &request.source,
+                start.into.as_deref(),
+                &shared.host_user,
+                &|name| env(name),
+                start.request,
+                &progress,
+            )
+            .await?
+        }
+    };
     let notices = messages.clone();
     let notice = move |key: &'static str, detail: Option<&str>| {
         if let Some(trace) = trace {

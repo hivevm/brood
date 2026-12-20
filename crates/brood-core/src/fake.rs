@@ -139,6 +139,32 @@ impl Backend for FakeBackend {
         Ok(())
     }
 
+    async fn pull_anew(&self, image: &str) -> Result<(), CoreError> {
+        self.call(format!("pull anew {image}"));
+        let held = ImageInfo {
+            id: format!("newer-{image}"),
+            ..Default::default()
+        };
+        self.images.lock().unwrap().insert(image.into(), held);
+        Ok(())
+    }
+
+    async fn tag(&self, image: &str, repo: &str, tag: &str) -> Result<(), CoreError> {
+        self.call(format!("tag {image} {repo}:{tag}"));
+        let mut images = self.images.lock().unwrap();
+        let held = images.get(image).cloned();
+        let held = held.ok_or_else(|| CoreError::Engine(format!("no image {image}")))?;
+        images.insert(format!("{repo}:{tag}"), held);
+        Ok(())
+    }
+
+    async fn untag(&self, name: &str) -> Result<(), CoreError> {
+        self.call(format!("untag {name}"));
+        let gone = self.images.lock().unwrap().remove(name);
+        gone.map(|_| ())
+            .ok_or_else(|| CoreError::Engine(format!("no image {name}")))
+    }
+
     async fn image(&self, image: &str) -> Result<Option<ImageInfo>, CoreError> {
         Ok(self.images.lock().unwrap().get(image).cloned())
     }

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
+use crate::aside::Aside;
 use crate::claude::{self, Login, Shared};
 use crate::clones::{self, Provenance};
 use crate::display::DISPLAY_LABEL;
@@ -676,9 +677,20 @@ pub struct Request {
     pub display: bool,
     /// Install Claude Code where the Workspace lacks it (OPS-claude-kept-on-host §1).
     pub with_claude: bool,
+    /// Replace the container the Workspace has (API-workspace-rebuilt-from-its-definition).
+    pub rebuild: Option<Rebuild>,
     /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
     /// stays there (API-settings-name-trusted-urls §2).
     pub into_is_default: bool,
+}
+
+/// How a rebuild makes the new container (API-workspace-rebuilt-from-its-definition).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rebuild {
+    /// Pull and build each image anew (§8).
+    pub no_cache: bool,
+    /// The old container had the host's display (§5).
+    pub had_display: bool,
 }
 
 impl Request {
@@ -759,11 +771,36 @@ async fn plan_source<'b, B: Backend + 'b>(
         Err(refuse(format!(
             "--into clones a Git URL, and {source} is none"
         )))
+    } else if request.rebuild.is_some() && clones::lies_in(env, Path::new(source))? {
+        // A clone of a Git URL in a host folder: what was allowed it must be allowed again
+        // (API-workspace-rebuilt-from-its-definition §6).
+        let backend = connect()?;
+        git::check_host_clone(Path::new(source), env)?;
+        let chosen = (request.logins_of(true), Trust::Unasked);
+        let plan = plan_clone(backend, Path::new(source), env, request, chosen).await?;
+        Ok((backend, plan))
     } else {
         let chosen = (request.logins_of(false), Trust::Unasked);
         let plan = plan_folder(Path::new(source), env, false, request, chosen)?;
         Ok((connect()?, plan))
     }
+}
+
+/// The plan of the clone of a Git URL in the host folder `folder`, with the logins of `chosen`.
+async fn plan_clone<B: Backend>(
+    backend: &B,
+    folder: &Path,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    request: Request,
+    chosen: (Logins, Trust),
+) -> Result<Plan, CoreError> {
+    refuse_links_to_definition(folder)?;
+    let mut plan = plan_folder(folder, env, true, request, chosen)?;
+    let own = Own::Folder(Path::new(&plan.source));
+    let (definition, choice) = (&plan.definition, &plan.choice);
+    plan.reaches_clones =
+        reaches_clones(backend, definition, own, choice, &plan.request, env).await?;
+    Ok(plan)
 }
 
 /// Refuses a symbolic link on the way to the Definition or its lockfile in `folder`, a clone of a
@@ -823,14 +860,8 @@ pub async fn plan_url_with<B: Backend>(
         )
         .await?;
         let folder = cloned.folder.expect("a clone on the host has a folder");
-        refuse_links_to_definition(&folder)?;
         let chosen = logins_of_url(&request, url, cloned.origin);
-        let mut plan = plan_folder(&folder, env, true, request, chosen)?;
-        let own = Own::Folder(Path::new(&plan.source));
-        let (definition, choice) = (&plan.definition, &plan.choice);
-        plan.reaches_clones =
-            reaches_clones(backend, definition, own, choice, &plan.request, env).await?;
-        return Ok(plan);
+        return plan_clone(backend, &folder, env, request, chosen).await;
     }
     // A name another source holds is refused before anything is cloned or reused.
     if let Some(other) = list(backend).await?.into_iter().find(|w| w.name == name)
@@ -1193,76 +1224,29 @@ pub async fn up_with<B: Backend>(
             (container, Outcome::Started)
         }
         Step::Create => {
-            // The image of the Definition: pulled, or built from its Dockerfile where the engine
-            // lacks it (ARC-images-built-from-dockerfile).
-            let mut definition = plan.definition.clone();
-            if definition.build.is_some() {
-                // A Definition from a Git URL reads nothing outside its clone into the build.
-                let bounds = match (&plan.host_folder, plan.volume_clone, plan.from_url) {
-                    (_, true, _) => build::Bounds::Clone(plan.name.clone()),
-                    (Some(folder), false, true) => build::Bounds::Folder(folder.clone()),
-                    _ => build::Bounds::Host,
-                };
-                definition.image =
-                    build::image(backend, &plan.definition, &bounds, progress).await?;
-            } else {
-                progress(Phase::Pulling(definition.image.clone()));
-                backend.pull(&definition.image).await?;
+            let old = existing.as_ref().map(|w| w.container.as_str());
+            let aside = plan.request.rebuild.filter(|r| r.no_cache);
+            let aside = aside.map(|_| Aside::default());
+            let command = decision.host_command.as_ref();
+            let created = create(
+                backend,
+                &plan,
+                command,
+                &display,
+                old,
+                aside.as_ref(),
+                progress,
+            )
+            .await;
+            if let Some(aside) = &aside
+                && let Err(e) = aside.end(backend, created.is_err()).await
+            {
+                progress(Phase::NotApplied(format!(
+                    "the names of the images the rebuild replaced, which stay as {}: {e}",
+                    crate::aside::REPOSITORY
+                )));
             }
-            // The image with the Definition's Features installed, built where the engine lacks
-            // it (ARC-features-fetched-and-committed).
-            // A bind of a host folder under a rootful engine, or under one that keeps the host
-            // user's ID in the container (ARC-host-ids-gated-per-engine §1).
-            let bound = plan.definition.workspace_mount.kind == crate::MountKind::Bind;
-            let keep_id = bound && plan.host_ids.is_some() && backend.keep_id().await?;
-            let ids = match plan.host_ids {
-                Some(ids) if bound && (keep_id || !backend.rootless().await?) => Some(ids),
-                _ => None,
-            };
-            let brought = plan
-                .programs
-                .brought(backend, &definition, progress)
-                .await?;
-            let derived = features::derive(backend, &definition, ids, &brought, progress).await?;
-            for line in derived.replaced {
-                progress(Phase::FeaturesReplaced(line));
-            }
-            if plan.from_url {
-                let own = plan.volume_clone.then_some(plan.name.as_str());
-                refuse_volume_of_clones(&derived.mounts, own)?;
-            }
-            for line in derived.not_applied {
-                progress(Phase::NotApplied(line));
-            }
-            make_login_folders(&plan)?;
-            if let Some(command) = &decision.host_command {
-                run_on_host(command, plan.host_folder.as_deref(), progress).await?;
-            }
-            progress(Phase::Creating);
-            let mut container_spec = spec(&plan);
-            container_spec.image = derived.image;
-            // The host user is the remote user's UID in the container, where it took the IDs
-            // (ARC-host-ids-gated-per-engine §2).
-            if keep_id && derived.ids.is_some() {
-                container_spec.userns = Some("keep-id".into());
-            }
-            display.give(backend, &mut container_spec, progress).await?;
-            for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
-                progress(Phase::NotApplied(line));
-            }
-            // Every bind is known here: the folder, `mounts`, the logins, and the display
-            // (SEC-selinux-off-and-no-relabel §2).
-            if crate::label_off_for_host_binds(backend, &mut container_spec).await? {
-                progress(Phase::SelinuxOff);
-            }
-            let container = backend.create(container_spec).await?;
-            progress(Phase::Starting);
-            backend.start(&container).await?;
-            if plan.volume_clone {
-                progress(Phase::GivingClone);
-                give_clone(backend, &container, &plan.name, &plan.definition).await?;
-            }
-            (container, Outcome::Created)
+            (created?, Outcome::Created)
         }
     };
     let d = plan.definition;
@@ -1282,6 +1266,101 @@ pub async fn up_with<B: Backend>(
         create_commands,
         start_commands,
     })
+}
+
+/// Creates and starts the container of `plan`, its image pulled or built first, and returns its id.
+/// The container `replaced` goes once nothing but the engine's create can fail. `aside` holds the
+/// images of a rebuild without the cache.
+async fn create<B: Backend>(
+    backend: &B,
+    plan: &Plan,
+    host_command: Option<&Command>,
+    display: &crate::display::Start,
+    replaced: Option<&str>,
+    aside: Option<&Aside>,
+    progress: Progress<'_>,
+) -> Result<String, CoreError> {
+    // The image of the Definition: pulled, or built from its Dockerfile where the engine
+    // lacks it (ARC-images-built-from-dockerfile).
+    let mut definition = plan.definition.clone();
+    if definition.build.is_some() {
+        // A Definition from a Git URL reads nothing outside its clone into the build.
+        let bounds = match (&plan.host_folder, plan.volume_clone, plan.from_url) {
+            (_, true, _) => build::Bounds::Clone(plan.name.clone()),
+            (Some(folder), false, true) => build::Bounds::Folder(folder.clone()),
+            _ => build::Bounds::Host,
+        };
+        definition.image =
+            build::image(backend, &plan.definition, &bounds, aside, progress).await?;
+    } else {
+        progress(Phase::Pulling(definition.image.clone()));
+        match aside {
+            Some(_) => backend.pull_anew(&definition.image).await?,
+            None => backend.pull(&definition.image).await?,
+        }
+    }
+    // The image with the Definition's Features installed, built where the engine lacks
+    // it (ARC-features-fetched-and-committed).
+    // A bind of a host folder under a rootful engine, or under one that keeps the host
+    // user's ID in the container (ARC-host-ids-gated-per-engine §1).
+    let bound = plan.definition.workspace_mount.kind == crate::MountKind::Bind;
+    let keep_id = bound && plan.host_ids.is_some() && backend.keep_id().await?;
+    let ids = match plan.host_ids {
+        Some(ids) if bound && (keep_id || !backend.rootless().await?) => Some(ids),
+        _ => None,
+    };
+    let brought = plan
+        .programs
+        .brought(backend, &definition, progress)
+        .await?;
+    let derived = features::derive(backend, &definition, ids, &brought, aside, progress).await?;
+    for line in derived.replaced {
+        progress(Phase::FeaturesReplaced(line));
+    }
+    if plan.from_url {
+        let own = plan.volume_clone.then_some(plan.name.as_str());
+        refuse_volume_of_clones(&derived.mounts, own)?;
+    }
+    for line in derived.not_applied {
+        progress(Phase::NotApplied(line));
+    }
+    make_login_folders(plan)?;
+    if let Some(command) = host_command {
+        run_on_host(command, plan.host_folder.as_deref(), progress).await?;
+    }
+    progress(Phase::Creating);
+    let mut container_spec = spec(plan);
+    container_spec.image = derived.image;
+    // The host user is the remote user's UID in the container, where it took the IDs
+    // (ARC-host-ids-gated-per-engine §2).
+    if keep_id && derived.ids.is_some() {
+        container_spec.userns = Some("keep-id".into());
+    }
+    display.give(backend, &mut container_spec, progress).await?;
+    for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
+        progress(Phase::NotApplied(line));
+    }
+    // Every bind is known here: the folder, `mounts`, the logins, and the display
+    // (SEC-selinux-off-and-no-relabel §2).
+    if crate::label_off_for_host_binds(backend, &mut container_spec).await? {
+        progress(Phase::SelinuxOff);
+    }
+    // All that can fail for the Definition is done, so the old container goes only now
+    // (API-workspace-rebuilt-from-its-definition §4).
+    if let Some(old) = replaced {
+        backend.remove(old).await?;
+        if !display.is_given() {
+            crate::display::forget(&plan.name);
+        }
+    }
+    let container = backend.create(container_spec).await?;
+    progress(Phase::Starting);
+    backend.start(&container).await?;
+    if plan.volume_clone {
+        progress(Phase::GivingClone);
+        give_clone(backend, &container, &plan.name, &plan.definition).await?;
+    }
+    Ok(container)
 }
 
 /// Makes the login folders the engine needs. A profile removed since the plan is refused, not made
@@ -1329,6 +1408,7 @@ pub struct Decision {
 pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, CoreError> {
     let step = match existing {
         Some(other) if other.source != plan.source => return Err(taken(&plan.name, other)),
+        Some(_) if plan.request.rebuild.is_some() => Step::Create,
         Some(same) if same.state == "running" => Step::Running(same.container.clone()),
         Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
             Step::Start(same.container.clone())
@@ -4573,6 +4653,7 @@ mod tests {
             allowed: Allowed::default(),
             display: true,
             with_claude: true,
+            rebuild: None,
             into_is_default: true,
         };
         let local = folder("request", "hello", IMAGE);

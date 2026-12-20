@@ -1,6 +1,6 @@
 # API-workspace-rebuilt-from-its-definition: Brood rebuilds a Workspace from its Definition, and takes the old container away only once the new one can be created
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the command `brood rebuild`, the Workspace endpoints of the API, the Workspace's menu in the web UI

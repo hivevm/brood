@@ -404,6 +404,63 @@ fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
 
 #[test]
 #[ignore = "needs a container engine"]
+fn a_rebuild_replaces_the_container_with_the_cache_and_without() {
+    //! Verifies: API-workspace-rebuilt-from-its-definition G-38 Q-4
+    let scratch = Scratch::new("rebuild");
+    let name = format!("brood-it-rebuild-{}", std::process::id());
+    let definition = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
+    let folder = scratch.definition_of("a", &name, definition);
+    let file = folder.join(".devcontainer/Dockerfile");
+    let dockerfile = "FROM debian:bookworm-slim\nRUN date +%s%N > /built\n";
+    std::fs::write(&file, dockerfile).unwrap();
+    std::fs::write(folder.join("work"), "mine").unwrap();
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up failed: {stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let built = || {
+        let shown = scratch.shell("echo \"[built=$(cat /built)] [by=$(ls /by-hand)]\"; exit\n");
+        let at = shown.rfind("[built=").unwrap_or_else(|| panic!("{shown}"));
+        let line = shown[at..].lines().next().unwrap().to_string();
+        assert!(!line.contains("$("), "{shown}");
+        line
+    };
+    let first = built();
+    scratch.shell("touch /by-hand; exit\n");
+    assert_ne!(built(), first);
+
+    let rebuild = |options: &[&str]| {
+        let mut args = vec!["rebuild", &name, "--no-claude", "--force"];
+        args.extend(options);
+        scratch.brood(&args)
+    };
+    // The same image in a new container: what was made by hand is gone.
+    let (ok, _, stderr) = rebuild(&[]);
+    assert!(ok, "brood rebuild failed: {stderr}");
+    assert!(!stderr.contains("building"), "{stderr}");
+    assert_eq!(built(), first);
+
+    let (ok, _, stderr) = rebuild(&["--no-cache"]);
+    assert!(ok, "brood rebuild --no-cache failed: {stderr}");
+    let anew = built();
+    assert_ne!(anew, first);
+    assert!(!stderr.contains("brood-replaced"), "{stderr}");
+
+    // A build that fails leaves the container, with the cache and without.
+    std::fs::write(&file, format!("{dockerfile}RUN false\n")).unwrap();
+    for options in [&[] as &[&str], &["--no-cache"]] {
+        let (ok, _, _) = rebuild(options);
+        assert!(!ok);
+        assert_eq!(built(), anew);
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.join("work")).unwrap(),
+        "mine"
+    );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
 fn a_build_takes_its_arguments_its_target_and_its_dockerignore() {
     let scratch = Scratch::new("build-args");
     let name = format!("brood-it-buildargs-{}", std::process::id());

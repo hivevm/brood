@@ -193,6 +193,24 @@ beside the Workspace's name asks in each of these cases.
 `initializeCommand`, or the Workspace reaches ports of the host, use `brood up` with
 `--allow-host-command` or `--allow-host-ports`. The container stays until then.
 
+### Rebuild a Workspace
+
+A change of the `devcontainer.json`, its Dockerfile, or its Features reaches a Workspace only in a
+new container. `brood rebuild <name>` replaces it, as *Rebuild…* does in the menu beside the
+Workspace's name in the web UI. The clone or folder and the volumes stay. Its Sessions end, and what
+you installed in the container by hand goes. Where Sessions run, `brood rebuild` asks and refuses as
+`brood stop` does; `--force` rebuilds it all the same.
+
+- **Nothing is lost by a mistake.** Brood reads the definition and builds the image first. Where it
+  refuses the one or fails at the other, the container runs on as it was.
+- **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
+  rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
+  again, such as `--allow-host-command` or `--allow-host-path`.
+- **Newer packages.** An image is used again while its Dockerfile and its files stay the same.
+  `--no-cache`, or the checkbox in the web UI, pulls the base image again, and builds and installs
+  everything anew. This needs the disk space of both images.
+- **The clone stays as it is.** Brood fetches nothing into it.
+
 ### Remove a Workspace
 
 `brood rm <name>` removes the Workspace's container with all it runs. Its clone in `dc-projects`,
@@ -429,8 +447,8 @@ the host's access from it unless you ask
   Workspace where needed; that login stays in its container and is lost with it.
 - **Read the definition first.** `--logins host` and `--allow-host-command` trust the repository
   with your host: its agents use your accounts, and its host command runs as you.
-- A Workspace keeps the mounts it was created with. To change them, `brood rm` it and `brood up`
-  it again.
+- A Workspace keeps the mounts it was created with. To change them,
+  [rebuild it](#rebuild-a-workspace).
 - A clone made by `--into` and started again by `brood up <folder>` counts as a local folder.
 
 ### Paths and variables of the host
@@ -606,10 +624,9 @@ from `xauth`. It gives `/dev/dri` with its groups too, where the host has a GPU;
 renders in software. `bun tauri dev` in the Workspace then opens its window on your desktop.
 
 - It takes effect when the container is created. A container made without it starts as it is, and
-  `brood up` names `brood rm <name>` and `brood up --display`, which create it anew. In the web UI,
-  *Show its windows on this host* in the Workspace's menu does both after it asks; for a Git URL's
-  Workspace it names the two commands. The tab Run offers the same where a program's output says
-  that it found no display.
+  `brood up` names how to create it anew; `brood rebuild <name> --display` does so in one step. In
+  the web UI, *Show its windows on this host* in the Workspace's menu does it after it asks. The tab
+  Run offers the same where a program's output says that it found no display.
 - The display is the one of the environment `brood up` or `brood serve` runs in. Where it has none,
   as over SSH, `--display` refuses, and a definition's ask is named and the Workspace starts
   without it. The X11 cookie is written again at each start, and `brood rm` removes it.
@@ -696,8 +713,8 @@ port ([SEC-host-ports-refuse-the-engine §6](adr/SEC-host-ports-refuse-the-engin
 that speaks only TLS is not recognised, but it asks for a client certificate the Workspace lacks.
 A container keeps the ports it was created with. Where it reaches a port that the definition and
 the flags no longer allow, a port dropped from `hostPorts` or a Git URL's port without
-`--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rm <name>` and
-`brood up` create it anew, and for a Git URL `brood up --allow-host-ports` starts it as it is.
+`--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rebuild <name>`
+creates it anew, and for a Git URL `brood up --allow-host-ports` starts it as it is.
 The order of `hostPorts` and a port named twice make no difference. A port the definition adds is
 named, and the container reaches it once created anew
 ([SEC-host-ports-refuse-the-engine §4](adr/SEC-host-ports-refuse-the-engine.md)).
@@ -1019,8 +1036,8 @@ Other troubles:
   where [chapter 6](#6-what-brood-reads-of-devcontainerjson) says: not under rootless Docker, not
   for a root user, and not where `brood up` named the IDs as kept in the phase `not-applied`.
 - **`Permission denied` on the bound folder, on a host with SELinux.** A container created
-  before Brood disabled the label keeps SELinux's separation; `brood rm` it and `brood up` it
-  again. `brood up` names the phase `selinux-off` for the new one
+  before Brood disabled the label keeps SELinux's separation; `brood rebuild` it.
+  Brood names the phase `selinux-off` for the new one
   ([chapter 6](#6-what-brood-reads-of-devcontainerjson)).
 - **Claude Code is not installed.** The host has no `curl`, and the image lacks `bash`, or `curl`
   and `wget`; `brood up` named it. Install `curl` on the host, or add them to the image.
@@ -1057,8 +1074,7 @@ Other troubles:
 
 4. A Workspace keeps the container it was created with. To take up what a new version changes in
    a container, such as its mounts or the logins of
-   [chapter 5](#5-git-urls-and-the-hosts-logins), `brood rm` it and `brood up` it again. Its
-   folder or clone stays.
+   [chapter 5](#5-git-urls-and-the-hosts-logins), `brood rebuild` it. Its folder or clone stays.
 
 Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say what changed.
 
@@ -1072,6 +1088,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
 | `brood stop <name>` | stop a Workspace and keep its container; `--force` |
+| `brood rebuild <name>` | replace a Workspace's container with one of its definition as it is now; `--no-cache`, `--force`, and the options of `brood up` but `--into` |
 | `brood rm <name>` | remove a Workspace's container; `--force` |
 | `brood ping [<name>]` | place the Brood Server and print its Handshake |
 | `brood restart-server [<name>]` | start the Brood Server of this `brood` |

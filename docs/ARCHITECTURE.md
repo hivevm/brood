@@ -502,6 +502,15 @@ then stops the container through the Backend, and keeps it and the file of the c
 The API's `POST` on `stop` does the same with `force`
 ([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
+`brood rebuild <name> [--no-cache] [--force]` asks and refuses in the same way. The module
+`rebuild` of `brood-core` then reads the old container's logins and display from its labels, and
+runs `workspace::start` on its source with them. That start treats the Workspace as a new one until
+the image is there, removes the old container, and creates the new one. With `--no-cache`, the
+module `aside` moves the tags of its images to names under `brood-replaced` meanwhile, and back
+where the rebuild fails. The API's `POST` on `rebuild` does the same with `force`, and answers with
+the messages of a start, one a line
+([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
+
 Every command that acts in a Workspace's container finds it through `workspace::resolve` of
 `brood-core`, directly, through `session::connect`, or through `target` of `brood-cli`. Given an
 argument, it takes the container of the Workspace of that name, otherwise the argument as a

@@ -172,9 +172,14 @@ Only a normalization renumbers them
     and pass on each permission it asks for. It shall run on when the page closes.
 36. **G-36** — When a user opens the conversations of a Workspace, the system shall list those of
     its folder with their state, let the user go on with one that ended, and offer a copy of any
-    other.
+    other. In the conversation the chat shows, the user can jump to each of their own prompts.
 37. **G-37** — When a user changes a setting, by the CLI or in the UI, it shall hold for the next
     start by either. An option given at the start shall win over it.
+38. **G-38** — When a user runs `brood rebuild <name>` or rebuilds a Workspace in the UI, the system
+    shall replace its container with a new one of its Definition as it is now, and keep its source.
+    Where the Definition is refused or the build fails, the old container shall stay as it was.
+    Where Sessions run, it shall ask first on a terminal or in the UI, and refuse elsewhere, unless
+    the user passes `--force`.
 
 ## Quality Goals
 

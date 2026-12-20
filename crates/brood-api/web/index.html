@@ -173,6 +173,7 @@
             <button type="button" id="give-display" title="Create its container anew, with this host's display">Show its windows on this host…</button>
             <button type="button" id="start-workspace" title="Start its container again">Start</button>
             <button type="button" id="stop-workspace" title="Stop the container with all it runs; it stays">Stop</button>
+            <button type="button" id="rebuild-workspace" title="Replace the container with one of its devcontainer.json as it is now">Rebuild…</button>
             <button type="button" id="remove-workspace" title="Remove the container; its source stays">Remove</button>
           </div>
         </div>
@@ -303,6 +304,20 @@
     <div class="row">
       <button type="button" id="chooser-cancel">Cancel</button>
       <button type="button" id="chooser-choose" class="primary">Choose this folder</button>
+    </div>
+  </dialog>
+  <dialog id="rebuild" aria-labelledby="rebuild-title">
+    <h2 id="rebuild-title"></h2>
+    <p>The container is replaced with a new one of its devcontainer.json as it is now. Its Sessions
+      end, and what was installed in it by hand goes. <span id="rebuild-source"></span> and the
+      volumes stay.</p>
+    <p class="muted">Where Brood refuses the devcontainer.json or the build fails, the container
+      stays as it is.</p>
+    <label class="check"><input type="checkbox" id="rebuild-anew"> Build without the cache, from a
+      base image pulled again</label>
+    <div class="row">
+      <button type="button" id="rebuild-cancel">Cancel</button>
+      <button type="button" id="rebuild-go" class="primary">Rebuild</button>
     </div>
   </dialog>
   <dialog id="settings" aria-labelledby="settings-title">

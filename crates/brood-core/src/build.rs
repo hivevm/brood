@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Build, Definition};
 use sha2::{Digest, Sha256};
 
+use crate::aside::Aside;
 use crate::workspace::{Phase, Progress};
 use crate::{Backend, BuildRequest, CoreError, git};
 
@@ -397,11 +398,13 @@ async fn dockerfile_outside<B: Backend>(
 }
 
 /// The tag of the image the Definition's Dockerfile builds, built where the engine lacks it,
-/// its output reported to `progress` (§2 to §5). `bounds` says where its files may lie.
+/// its output reported to `progress` (§2 to §5). `bounds` says where its files may lie. With
+/// `aside`, an image built before stands aside there, and it is built anew.
 pub(crate) async fn image<B: Backend>(
     backend: &B,
     definition: &Definition,
     bounds: &Bounds,
+    aside: Option<&Aside>,
     progress: Progress<'_>,
 ) -> Result<String, CoreError> {
     let build = definition
@@ -459,11 +462,15 @@ pub(crate) async fn image<B: Backend>(
         dockerfile,
         args: build.args.clone(),
         target: build.target.clone(),
+        anew: aside.is_some(),
         ..Default::default()
     };
     request.tag = tag(&request, &entries);
     if backend.image(&request.tag).await?.is_some() {
-        return Ok(request.tag);
+        match aside {
+            None => return Ok(request.tag),
+            Some(aside) => aside.set(backend, &request.tag).await?,
+        }
     }
     progress(Phase::Building(build.dockerfile.display().to_string()));
     let output = |text: String| progress(Phase::Output(text));
@@ -562,22 +569,22 @@ mod tests {
         );
         let backend = FakeBackend::default();
         let definition = plan(&folder, &no_env).unwrap().definition;
-        let first = image(&backend, &definition, &Bounds::Host, &|_| {})
+        let first = image(&backend, &definition, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
-        let again = image(&backend, &definition, &Bounds::Host, &|_| {})
+        let again = image(&backend, &definition, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
         assert_eq!(first, again);
         assert_eq!(backend.builds.lock().unwrap().len(), 1);
 
         std::fs::write(folder.join(".devcontainer/Dockerfile"), "FROM alpine\n").unwrap();
-        let changed = image(&backend, &definition, &Bounds::Host, &|_| {})
+        let changed = image(&backend, &definition, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
         assert_ne!(changed, first);
         std::fs::write(folder.join(".devcontainer/extra.sh"), "true\n").unwrap();
-        let added = image(&backend, &definition, &Bounds::Host, &|_| {})
+        let added = image(&backend, &definition, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
         assert_ne!(added, changed);
@@ -610,10 +617,16 @@ mod tests {
     async fn a_missing_dockerfile_is_named_inside_the_context_or_outside() {
         let missing = source("missing", &[("devcontainer.json", BUILD)]);
         let definition = plan(&missing, &no_env).unwrap().definition;
-        let error = image(&FakeBackend::default(), &definition, &Bounds::Host, &|_| {})
-            .await
-            .unwrap_err()
-            .to_string();
+        let error = image(
+            &FakeBackend::default(),
+            &definition,
+            &Bounds::Host,
+            None,
+            &|_| {},
+        )
+        .await
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("no Dockerfile at"), "{error}");
 
         let outside = source(
@@ -624,10 +637,16 @@ mod tests {
             )],
         );
         let definition = plan(&outside, &no_env).unwrap().definition;
-        let error = image(&FakeBackend::default(), &definition, &Bounds::Host, &|_| {})
-            .await
-            .unwrap_err()
-            .to_string();
+        let error = image(
+            &FakeBackend::default(),
+            &definition,
+            &Bounds::Host,
+            None,
+            &|_| {},
+        )
+        .await
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("no Dockerfile at"), "{error}");
     }
 
@@ -645,7 +664,7 @@ mod tests {
         std::fs::write(folder.join("Dockerfile"), "FROM debian AS wanted\n").unwrap();
         let backend = FakeBackend::default();
         let definition = plan(&folder, &no_env).unwrap().definition;
-        let first = image(&backend, &definition, &Bounds::Host, &|_| {})
+        let first = image(&backend, &definition, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
         let (sent, request) = backend.builds.lock().unwrap()[0].clone();
@@ -669,11 +688,11 @@ mod tests {
             .unwrap()
             .args
             .insert("GREETING".into(), "ho".into());
-        let by_arg = image(&backend, &other, &Bounds::Host, &|_| {})
+        let by_arg = image(&backend, &other, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
         other.build.as_mut().unwrap().target = Some("base".into());
-        let by_target = image(&backend, &other, &Bounds::Host, &|_| {})
+        let by_target = image(&backend, &other, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
         assert!(first != by_arg && by_arg != by_target && first != by_target);
@@ -695,7 +714,7 @@ mod tests {
         std::fs::write(folder.join(".devcontainer/cache/blob"), "1").unwrap();
         let backend = FakeBackend::default();
         let definition = plan(&folder, &no_env).unwrap().definition;
-        let first = image(&backend, &definition, &Bounds::Host, &|_| {})
+        let first = image(&backend, &definition, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
         let sent = backend.builds.lock().unwrap()[0].0.clone();
@@ -711,7 +730,7 @@ mod tests {
         // A change in what is left out builds nothing new.
         std::fs::write(folder.join(".devcontainer/cache/blob"), "2").unwrap();
         std::fs::write(folder.join(".devcontainer/noise.log"), "more\n").unwrap();
-        let again = image(&backend, &definition, &Bounds::Host, &|_| {})
+        let again = image(&backend, &definition, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
         assert_eq!(again, first);
@@ -774,7 +793,9 @@ mod tests {
                 .definition
         };
         let alpha = Bounds::Clone("alpha".into());
-        let tag_built = image(&backend, &definition, &alpha, &|_| {}).await.unwrap();
+        let tag_built = image(&backend, &definition, &alpha, None, &|_| {})
+            .await
+            .unwrap();
         let request = BuildRequest {
             dockerfile: "Dockerfile".into(),
             ..Default::default()
@@ -792,7 +813,9 @@ mod tests {
             }),
             ..definition.clone()
         };
-        let error = image(&backend, &above, &alpha, &|_| {}).await.unwrap_err();
+        let error = image(&backend, &above, &alpha, None, &|_| {})
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("outside the clone"), "{error}");
     }
 
@@ -857,7 +880,7 @@ mod tests {
         };
         // Another clone in the volume is refused by its path.
         let other = built("dc-projects/other", "dc-projects/other/Dockerfile");
-        let error = image(&FakeBackend::default(), &other, &alpha, &|_| {})
+        let error = image(&FakeBackend::default(), &other, &alpha, None, &|_| {})
             .await
             .unwrap_err();
         assert!(
@@ -868,7 +891,7 @@ mod tests {
         );
         let prefix = built("dc-projects/alphabet", "dc-projects/alphabet/Dockerfile");
         assert!(
-            image(&FakeBackend::default(), &prefix, &alpha, &|_| {})
+            image(&FakeBackend::default(), &prefix, &alpha, None, &|_| {})
                 .await
                 .is_err()
         );
@@ -881,7 +904,9 @@ mod tests {
             .unwrap()
             .insert("/target/alpha/ctx".into(), "/target/other".into());
         let linked = built("dc-projects/alpha/ctx", "dc-projects/alpha/ctx/Dockerfile");
-        let error = image(&backend, &linked, &alpha, &|_| {}).await.unwrap_err();
+        let error = image(&backend, &linked, &alpha, None, &|_| {})
+            .await
+            .unwrap_err();
         assert!(
             error
                 .to_string()
@@ -905,6 +930,7 @@ mod tests {
             &FakeBackend::default(),
             &definition,
             &Bounds::Folder(folder.clone()),
+            None,
             &|_| {},
         )
         .await
@@ -930,7 +956,7 @@ mod tests {
         std::fs::write(folder.join("Dockerfile"), "FROM debian\n").unwrap();
         let definition = plan(&folder, &no_env).unwrap().definition;
         let bounds = Bounds::Folder(folder.clone());
-        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+        let error = image(&FakeBackend::default(), &definition, &bounds, None, &|_| {})
             .await
             .unwrap_err();
         assert!(
@@ -945,7 +971,7 @@ mod tests {
         std::fs::write(dir.join("real/Dockerfile"), "FROM debian\n").unwrap();
         std::os::unix::fs::symlink(".devcontainer/real/Dockerfile", folder.join("Dockerfile"))
             .unwrap();
-        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+        let error = image(&FakeBackend::default(), &definition, &bounds, None, &|_| {})
             .await
             .unwrap_err();
         assert!(
@@ -953,9 +979,15 @@ mod tests {
             "{error}"
         );
         // The user's own folder may link either.
-        image(&FakeBackend::default(), &definition, &Bounds::Host, &|_| {})
-            .await
-            .unwrap();
+        image(
+            &FakeBackend::default(),
+            &definition,
+            &Bounds::Host,
+            None,
+            &|_| {},
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -971,7 +1003,7 @@ mod tests {
             .unwrap();
         let backend = FakeBackend::default();
         let definition = plan(&folder, &no_env).unwrap().definition;
-        image(&backend, &definition, &Bounds::Host, &|_| {})
+        image(&backend, &definition, &Bounds::Host, None, &|_| {})
             .await
             .unwrap();
         assert_eq!(backend.builds.lock().unwrap()[0].1.dockerfile, "Dockerfile");
@@ -991,9 +1023,15 @@ mod tests {
         );
         std::fs::write(folder.join("Dockerfile"), "FROM debian\n").unwrap();
         let definition = plan(&folder, &no_env).unwrap().definition;
-        let error = image(&FakeBackend::default(), &definition, &Bounds::Host, &|_| {})
-            .await
-            .unwrap_err();
+        let error = image(
+            &FakeBackend::default(),
+            &definition,
+            &Bounds::Host,
+            None,
+            &|_| {},
+        )
+        .await
+        .unwrap_err();
         assert!(error.to_string().contains("rename it"), "{error}");
     }
 
@@ -1066,7 +1104,7 @@ mod tests {
         std::os::unix::fs::symlink("real", dir.join("Dockerfile")).unwrap();
         let definition = plan(&folder, &no_env).unwrap().definition;
         let bounds = Bounds::Folder(folder.clone());
-        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+        let error = image(&FakeBackend::default(), &definition, &bounds, None, &|_| {})
             .await
             .unwrap_err();
         assert!(
@@ -1078,7 +1116,7 @@ mod tests {
         std::fs::remove_file(dir.join("Dockerfile")).unwrap();
         std::fs::write(dir.join("Dockerfile"), "FROM debian\n").unwrap();
         std::os::unix::fs::symlink("/etc/hostname", dir.join(".dockerignore")).unwrap();
-        let error = image(&FakeBackend::default(), &definition, &bounds, &|_| {})
+        let error = image(&FakeBackend::default(), &definition, &bounds, None, &|_| {})
             .await
             .unwrap_err();
         assert!(
@@ -1086,9 +1124,15 @@ mod tests {
             "{error}"
         );
         // The user's own folder may link either.
-        image(&FakeBackend::default(), &definition, &Bounds::Host, &|_| {})
-            .await
-            .unwrap();
+        image(
+            &FakeBackend::default(),
+            &definition,
+            &Bounds::Host,
+            None,
+            &|_| {},
+        )
+        .await
+        .unwrap();
     }
 
     #[test]
@@ -1157,7 +1201,9 @@ mod tests {
                 .definition
         };
         let alpha = Bounds::Clone("alpha".into());
-        image(&backend, &definition, &alpha, &|_| {}).await.unwrap();
+        image(&backend, &definition, &alpha, None, &|_| {})
+            .await
+            .unwrap();
         let sent = backend.builds.lock().unwrap()[0].0.clone();
         assert_eq!(read_archive_flat(&sent), ["Dockerfile"]);
 
@@ -1167,7 +1213,7 @@ mod tests {
             "/target/alpha/ctx/.dockerignore".into(),
             "/target/other/.dockerignore".into(),
         );
-        let error = image(&linked, &definition, &alpha, &|_| {})
+        let error = image(&linked, &definition, &alpha, None, &|_| {})
             .await
             .unwrap_err();
         assert!(error.to_string().contains("is a symbolic link"), "{error}");

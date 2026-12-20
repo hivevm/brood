@@ -141,9 +141,11 @@ pub fn offered(env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
 }
 
 /// Whether the Workspace of `plan` shows its windows on the host's display: as the user asked, or
-/// as a local folder's Definition asks (SEC-host-display-for-workspace §1).
+/// as a local folder's Definition asks (SEC-host-display-for-workspace §1), or as the container a
+/// rebuild replaces had it.
 pub fn wanted(plan: &Plan) -> bool {
-    plan.request.display || (plan.definition.brood.display && !plan.from_url)
+    let had = plan.request.rebuild.is_some_and(|r| r.had_display);
+    plan.request.display || had || (plan.definition.brood.display && !plan.from_url)
 }
 
 /// Gives `spec` the host's `display`: its binds, its variables, its devices with their groups,
@@ -222,7 +224,7 @@ pub async fn start<B: Backend>(
             Err(e) if plan.request.display => return Err(e),
             Err(e) => {
                 progress(Phase::NotApplied(format!(
-                    "customizations.brood.display, which this host cannot give: {e}"
+                    "the host's display, which this host cannot give: {e}"
                 )));
                 None
             }
@@ -230,7 +232,7 @@ pub async fn start<B: Backend>(
     } else {
         None
     };
-    if plan.from_url && !plan.request.display && plan.definition.brood.display {
+    if plan.from_url && !wanted && plan.definition.brood.display {
         progress(Phase::NotApplied(
             "customizations.brood.display of a Git URL's definition, which shows its windows \
              only with --display"
@@ -282,6 +284,11 @@ impl Start {
         {
             let _ = cookie(&display, &file);
         }
+    }
+
+    /// Whether the host's display was read for a new container.
+    pub fn is_given(&self) -> bool {
+        self.display.is_some()
     }
 
     /// Gives the display read to `spec` of the new container, where one was read. Under a rootless

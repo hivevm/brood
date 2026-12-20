@@ -695,6 +695,30 @@ Otherwise it answers once the engine stopped it. `ran` is `false` for one that d
 `404` answers a name no Workspace has, and `502` an engine that failed otherwise
 ([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
+### `POST /api/v1/workspaces/{name}/rebuild?force=<bool>`
+
+Replaces the Workspace's container with a new one of its source and its Definition as they are now,
+as `brood rebuild` does
+([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)). The
+clone or the folder and the volumes stay. Where Sessions run and `force` is not `true`, the server
+answers `409` with them, as the removal does, and changes nothing. The body is optional, and so is
+each part of it:
+
+```json
+{ "noCache": false, "claude": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "logins": null, "display": false }
+```
+
+`noCache` pulls the base image again, and builds and installs everything anew. The others are those
+of [`GET /api/v1/start`](#get-apiv1start). Where `logins` is left out or `null`, the new container
+gets the logins of the old one, and the display it had stays too. What a Git URL was allowed on the
+host is asked for again.
+
+The answer is `200` with `application/x-ndjson`: the messages the server sends to a start, one a
+line as each step begins. The last is `done` or `error`, so a refused Definition answers `200` too.
+The old container goes right before `creating` ends, so each error before that leaves it as it was.
+A client that goes away does not stop the rebuild. `400` answers a body that is no such request,
+`404` a name no Workspace has, and `502` an engine that failed before the first step.
+
 ### `GET /api/v1/workspaces/{name}/sessions`
 
 The Sessions of the running Workspace: its terminals and commands that run on without a client,

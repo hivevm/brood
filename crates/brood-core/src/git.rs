@@ -380,6 +380,22 @@ pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<b
     Ok(config.is_some_and(|c| origin_of(&c).is_some_and(|o| same_repository(&o, url))))
 }
 
+/// Refuses the clone in the host folder `folder` where its `origin` was changed since Brood made it
+/// (SEC-logins-given-by-trusted-sources §5).
+pub(crate) fn check_host_clone(
+    folder: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CoreError> {
+    let config = folder.join(".git/config");
+    refuse_host_links(folder, &config)?;
+    let config = std::fs::read_to_string(config).unwrap_or_default();
+    if let Some(url) = origin_of(&config) {
+        let place = folder.display().to_string();
+        clones::origin(env, mark_of(&config).as_deref(), &url, Some(folder), &place)?;
+    }
+    Ok(())
+}
+
 /// The URL of the remote `origin` in the text of a `.git/config`.
 fn origin_of(config: &str) -> Option<String> {
     value_of(config, "[remote\"origin\"]", "url")

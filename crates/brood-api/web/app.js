@@ -286,17 +286,18 @@ function forgetStart(start) {
   if (at >= 0) starts.splice(at, 1);
 }
 
-function begin({ withRemote = false, ...request }, source) {
+// Begins a start, or with `rebuild`, the name of a Workspace, the replacement of its container.
+function begin({ withRemote = false, rebuild = null, ...request }, source) {
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
   const start = {
     // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
     // runs.
-    request: { ...request, withRemote },
+    request: { ...request, withRemote, rebuild },
     withRemote,
     source,
-    label: source.split(/[/:]/).pop().replace(/\.git$/, "") || source,
+    label: rebuild ?? (source.split(/[/:]/).pop().replace(/\.git$/, "") || source),
     state: "starting",
     name: null,
     // Whether it was refused for want of the host's logins.
@@ -314,10 +315,7 @@ function begin({ withRemote = false, ...request }, source) {
     render();
     openStarted();
   };
-  const socket = new WebSocket(`${wsBase}/api/v1/start`);
-  socket.addEventListener("open", () => socket.send(JSON.stringify(request)));
-  socket.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
+  const told = (message) => {
     // The newest line stays in sight, unless the user scrolled up.
     const view = $("start-log");
     const atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
@@ -336,9 +334,10 @@ function begin({ withRemote = false, ...request }, source) {
       note(message.detail ? `${text} · ${message.detail}` : text, warnings.has(message.phase) ? "warning" : "");
     } else if (message.done) {
       start.name = message.done.name;
+      if (rebuild) forgetRuns(start.name);
       // Its container stood still before this start, so that a terminal from then is gone. One
       // opened while the start went on runs, and stays.
-      if (message.done.outcome !== "running" && selected?.name === start.name && !session?.runs()) {
+      if (message.done.outcome !== "running" && selected?.name === start.name && (rebuild || !session?.runs())) {
         drafts[selected.name] = $("prompt-text").value;
         const looked = !$("workspace").hidden;
         const workspace = { ...selected, state: "running" };
@@ -356,13 +355,55 @@ function begin({ withRemote = false, ...request }, source) {
       end("failed");
     }
     if (start === shownStart && atEnd) view.scrollTop = view.scrollHeight;
-  });
-  socket.addEventListener("close", () => {
+  };
+  const closed = () => {
     if (start.state !== "starting") return;
     note("the connection to the start broke; it may still run to its end", "error");
     end("failed");
-  });
+  };
   showStart(start);
+  if (rebuild) {
+    rebuildOver(rebuild, request, told).then(closed, closed);
+    return;
+  }
+  const socket = new WebSocket(`${wsBase}/api/v1/start`);
+  socket.addEventListener("open", () => socket.send(JSON.stringify(request)));
+  socket.addEventListener("message", (event) => told(JSON.parse(event.data)));
+  socket.addEventListener("close", closed);
+}
+
+// Asks `brood serve` to rebuild the Workspace `name`, and the user where Sessions run in it. Hands
+// each line of the answer to `told`.
+async function rebuildOver(name, request, told) {
+  const path = `/api/v1/workspaces/${encodeURIComponent(name)}/rebuild`;
+  const ask = (query) => fetch(`${path}${query}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  let response = await ask("");
+  if (response.status === 409) {
+    const refusal = await response.json().catch(() => ({}));
+    if (!confirm(`${whyItRuns(name, refusal)}\n\nRebuild it all the same?`)) {
+      told({ error: `${name} keeps its container.` });
+      return;
+    }
+    response = await ask("?force=true");
+  }
+  if (!response.ok) {
+    const refusal = await response.json().catch(() => ({}));
+    told({ error: refusal.error ?? `the request was refused with ${response.status}` });
+    return;
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let kept = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    const lines = (kept + value).split("\n");
+    kept = lines.pop();
+    for (const line of lines) told(JSON.parse(line));
+  }
 }
 
 function showStart(start) {
@@ -2895,6 +2936,26 @@ function showProcess(id, watch = false, entry = null) {
 // The end of a Workspace: a stop keeps its container, a removal takes it. What runs in it goes with
 // either; its source stays.
 
+// What a refusal to end the Workspace `name` says of its Sessions.
+function whyItRuns(name, refusal) {
+  const running = (refusal.sessions ?? [])
+    .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
+    .join("\n");
+  // Without a Session, the answer says why none could be listed.
+  return running ? `Sessions run in ${name}:\n${running}` : `${refusal.error}\n\nWhat runs in ${name} ends.`;
+}
+
+// Forgets what the page kept of the programs in a Workspace's container, which ended with it.
+function forgetRuns(name) {
+  delete own[name];
+  saveOwn();
+  localStorage.removeItem(`brood.runs.${name}`);
+  delete runChosen[name];
+  for (const kept of [runLogs, runErrors, runAnswers, runEnded]) {
+    for (const id of kept.keys()) if (id.startsWith(`${name}\n`)) kept.delete(id);
+  }
+}
+
 // Asks `brood serve` to end a Workspace, and the user where Sessions run in it. Answers whether it
 // did.
 async function endWorkspace(workspace, method, path, question) {
@@ -2902,13 +2963,7 @@ async function endWorkspace(workspace, method, path, question) {
     let response = await fetch(path, { method });
     let answer = await response.json().catch(() => ({}));
     if (response.status === 409) {
-      const running = (answer.sessions ?? [])
-        .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
-        .join("\n");
-      // Without a Session, the answer says why none could be listed.
-      const why = running ? `Sessions run in ${workspace.name}:\n${running}`
-        : `${answer.error}\n\nWhat runs in ${workspace.name} ends.`;
-      if (!confirm(`${why}\n\n${question}`)) return false;
+      if (!confirm(`${whyItRuns(workspace.name, answer)}\n\n${question}`)) return false;
       response = await fetch(`${path}?force=true`, { method });
       answer = await response.json().catch(() => ({}));
     }
@@ -2918,14 +2973,7 @@ async function endWorkspace(workspace, method, path, question) {
     alert(`${workspace.name}: ${e.message}`);
     return false;
   }
-  // What ran in it is gone.
-  delete own[workspace.name];
-  saveOwn();
-  localStorage.removeItem(`brood.runs.${workspace.name}`);
-  delete runChosen[workspace.name];
-  for (const kept of [runLogs, runErrors, runAnswers, runEnded]) {
-    for (const id of kept.keys()) if (id.startsWith(`${workspace.name}\n`)) kept.delete(id);
-  }
+  forgetRuns(workspace.name);
   const start = startOf(workspace);
   if (start && start.state !== "starting") forgetStart(start);
   return true;
@@ -3004,22 +3052,30 @@ $("remove-workspace").addEventListener("click", async () => {
   render();
 });
 
-// Creates the container of the Workspace selected anew with the host's display, which a container
-// gets only when it is created (SEC-host-display-for-workspace §5). It asks first, and keeps the
-// logins the container had. Nothing is removed where the host has no display to give.
+// Replaces the container of a Workspace with one of its definition as it is now
+// (API-workspace-rebuilt-from-its-definition). The question names what goes with the old one.
+$("rebuild-workspace").addEventListener("click", () => {
+  $("menu").hidePopover();
+  const workspace = workspaces.find((w) => w.name === selected?.name);
+  if (!workspace) return;
+  $("rebuild-title").textContent = `Rebuild ${workspace.name}?`;
+  $("rebuild-source").textContent = workspace.source;
+  $("rebuild-anew").checked = false;
+  $("rebuild-go").onclick = () => {
+    $("rebuild").close();
+    begin({ rebuild: workspace.name, noCache: $("rebuild-anew").checked }, workspace.source);
+  };
+  $("rebuild").showModal();
+});
+$("rebuild-cancel").addEventListener("click", () => $("rebuild").close());
+
+// Rebuilds the Workspace selected with the host's display, which a container gets only when it is
+// created (SEC-host-display-for-workspace §5). It asks first, and keeps the logins the container
+// had.
 async function giveDisplay() {
   if ($("menu").matches(":popover-open")) $("menu").hidePopover();
   const workspace = workspaces.find((w) => w.name === selected?.name);
   if (!workspace) return;
-  // What a Git URL's definition needs of this host is allowed on the command line alone, where
-  // the user names it: a start from here could be refused once the container is gone.
-  if (!workspace.source.startsWith("/")) {
-    alert(`${workspace.name} comes from a Git URL. Create its container anew on the command line:\n\n`
-      + `brood rm ${workspace.name}\n`
-      + `brood up --display${workspace.logins ? ` --logins ${workspace.logins}` : ""} ${workspace.source}\n\n`
-      + "Give --allow-host-command and --allow-host-ports again where it was created with them.");
-    return;
-  }
   const host = await answer("/api/v1/host/display");
   if (!host?.available) {
     alert(`This host gives no display: ${host?.reason ?? "brood serve did not answer"}. Start brood serve in your desktop session.`);
@@ -3027,11 +3083,9 @@ async function giveDisplay() {
   }
   if (!confirm(`Create the container of ${workspace.name} anew, with this host's display?\n\n`
     + `What runs in it ends, and what was installed in it by hand goes; ${workspace.source} and the volumes stay. `
-    + "Where the new one cannot be created, such as after a change of the devcontainer.json that Brood refuses, "
-    + "there is none until a start succeeds.\n\n"
+    + "Where Brood refuses its devcontainer.json or the build fails, the container stays as it is.\n\n"
     + "Where the host has X11, any process in the Workspace can then read the screen and the keys typed.")) return;
-  if (!await removeContainer(workspace)) return;
-  begin({ source: workspace.source, into: null, logins: workspace.logins, display: true }, workspace.source);
+  begin({ rebuild: workspace.name, display: true }, workspace.source);
 }
 $("give-display").addEventListener("click", () => giveDisplay());
 

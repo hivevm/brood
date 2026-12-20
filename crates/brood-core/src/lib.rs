@@ -1,6 +1,7 @@
 //! The core of `brood`: the Backends that reach a container platform, the start of a Workspace
 //! from its Definition, the placement of the Brood Server, and the Exec Tunnel to it.
 
+mod aside;
 mod build;
 pub mod claude;
 pub mod clones;
@@ -17,6 +18,7 @@ pub mod ids;
 pub mod opener;
 mod place;
 pub mod profiles;
+pub mod rebuild;
 pub mod settings;
 mod socket;
 pub mod trust;
@@ -61,6 +63,22 @@ pub trait Backend: Send + Sync {
 
     /// Pulls `image` unless the engine already holds it.
     fn pull(&self, image: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Pulls `image` again, also where the engine holds it
+    /// (API-workspace-rebuilt-from-its-definition §8).
+    fn pull_anew(&self, image: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Names the image `image` `repo:tag` too, which then names no other.
+    fn tag(
+        &self,
+        image: &str,
+        repo: &str,
+        tag: &str,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Takes the name `name` from its image, never by force: the engine refuses the last name of
+    /// an image a container uses.
+    fn untag(&self, name: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     /// The id and configuration of `image`; `None` where the engine does not hold it.
     fn image(
@@ -424,6 +442,9 @@ pub struct BuildRequest {
     pub args: std::collections::BTreeMap<String, String>,
     /// The stage the image is; the last where `None`.
     pub target: Option<String>,
+    /// Build without the engine's cache, from a base image pulled again
+    /// (API-workspace-rebuilt-from-its-definition §8).
+    pub anew: bool,
 }
 
 /// What a container is created from.

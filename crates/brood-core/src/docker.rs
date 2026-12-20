@@ -15,7 +15,8 @@ use bollard::query_parameters::{
     ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder, DataUsageOptionsBuilder,
     DownloadFromContainerOptionsBuilder, InspectContainerOptionsBuilder,
     ListContainersOptionsBuilder, ListNetworksOptions, ListVolumesOptions, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder, UploadToContainerOptionsBuilder,
+    RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder, TagImageOptionsBuilder,
+    UploadToContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
@@ -119,6 +120,10 @@ impl Backend for DockerBackend {
         if self.docker.inspect_image(image).await.is_ok() {
             return Ok(());
         }
+        self.pull_anew(image).await
+    }
+
+    async fn pull_anew(&self, image: &str) -> Result<(), CoreError> {
         let (name, tag) = pull_reference(image);
         // A pull whose stream the engine breaks off is tried again, as CI met it once.
         with_retries(PULL_ATTEMPTS, PULL_PAUSE, transient, || async {
@@ -134,6 +139,20 @@ impl Backend for DockerBackend {
         })
         .await
         .map_err(|e| CoreError::Engine(format!("pulling {image}: {e}")))
+    }
+
+    async fn tag(&self, image: &str, repo: &str, tag: &str) -> Result<(), CoreError> {
+        let options = TagImageOptionsBuilder::new().repo(repo).tag(tag).build();
+        let tagged = self.docker.tag_image(image, Some(options)).await;
+        tagged.map_err(|e| CoreError::Engine(format!("naming {image} {repo}:{tag}: {e}")))
+    }
+
+    async fn untag(&self, name: &str) -> Result<(), CoreError> {
+        let options = RemoveImageOptionsBuilder::new().force(false).build();
+        let removed = self.docker.remove_image(name, Some(options), None).await;
+        removed
+            .map(|_| ())
+            .map_err(|e| CoreError::Engine(format!("taking the name {name} away: {e}")))
     }
 
     async fn build(
@@ -159,6 +178,9 @@ impl Backend for DockerBackend {
             .version(BuilderVersion::BuilderV1);
         if let Some(target) = &request.target {
             options = options.target(target);
+        }
+        if request.anew {
+            options = options.nocache(true).pull("true");
         }
         let options = options.build();
         let failed = |message: String| CoreError::Engine(format!("building {tag}: {message}"));

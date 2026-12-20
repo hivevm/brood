@@ -375,3 +375,54 @@ async fn a_refused_git_url_shows_what_it_reaches_of_the_host_and_checks_none_of_
     page.until(&format!("{BOXES}.length === 1 && !{BOXES}[0].checked"))
         .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_not() {
+    //! Verifies: API-workspace-rebuilt-from-its-definition G-38
+    let (home, _, claude) = conversations("page-rebuild");
+    let source = home.join("alpha");
+    let file = source.join(".devcontainer/devcontainer.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, r#"{ "image": "debian", "postAttachCommand": "x" }"#).unwrap();
+    let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "running")]);
+    let served = Served::start_at(fake.clone(), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "rebuild").await else {
+        return;
+    };
+    let held = || fake.containers.lock().unwrap()[0].id.clone();
+    let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    // A shell may run in it by now, and the page asks about that too.
+    page.run("window.confirm = () => true").await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('menu-button').click()")
+        .await;
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.until("document.getElementById('rebuild').open").await;
+    let text = page
+        .ask("document.getElementById('rebuild').textContent")
+        .await
+        .unwrap();
+    let text = text.as_str().unwrap();
+    assert!(
+        text.contains("Sessions") && text.contains("installed in it by hand goes"),
+        "{text}"
+    );
+    assert_eq!(held(), "id-alpha");
+    page.run("document.getElementById('rebuild-go').click()")
+        .await;
+    page.until("document.getElementById('start-log').textContent.includes('postAttachCommand')")
+        .await;
+    assert_eq!(held(), "id-alpha");
+
+    // The definition is put right, and the same rebuild again replaces the container.
+    std::fs::write(&file, r#"{ "image": "debian" }"#).unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    assert_eq!(held(), "new0");
+}

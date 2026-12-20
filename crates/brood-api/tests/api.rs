@@ -302,6 +302,18 @@ impl Backend for Fake {
         }
         Ok(())
     }
+    async fn pull_anew(&self, image: &str) -> Result<(), CoreError> {
+        self.pull(image).await
+    }
+
+    async fn tag(&self, image: &str, _repo: &str, _tag: &str) -> Result<(), CoreError> {
+        Err(CoreError::Engine(format!("no image {image}")))
+    }
+
+    async fn untag(&self, name: &str) -> Result<(), CoreError> {
+        Err(CoreError::Engine(format!("no image {name}")))
+    }
+
     async fn remove_stopped(&self, container: &str) -> Result<(), CoreError> {
         self.change("remove", container);
         Ok(())
@@ -2279,6 +2291,63 @@ async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_con
     assert_eq!(status, 200, "{answer}");
     assert_eq!(answer["ran"], false);
     assert_eq!(stop("gamma", "").await.0, 404);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_refuses_while_sessions_run_and_streams_its_steps() {
+    //! Verifies: API-workspace-rebuilt-from-its-definition G-38
+    let source = scratch().join("rebuilt").join("alpha");
+    let file = source.join(".devcontainer/devcontainer.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, r#"{ "image": "debian", "postAttachCommand": "x" }"#).unwrap();
+    let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "running")]);
+    let served = Served::start(fake.clone()).await;
+    let ids = || {
+        let containers = fake.containers.lock().unwrap();
+        let ids = containers.iter().map(|c| c.id.clone());
+        ids.collect::<Vec<_>>()
+    };
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal")
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"echo ready-$((40+2))\n".to_vec().into()))
+        .await
+        .unwrap();
+    read_until(&mut socket, "ready-42").await;
+    let path = "/api/v1/workspaces/alpha/rebuild";
+    let (status, body) = served.send("POST", path).await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"][0]["kind"], "terminal", "{answer}");
+    assert_eq!(ids(), ["id-alpha"]);
+
+    // A refused Definition leaves the container.
+    let forced = format!("{path}?force=true");
+    let body = r#"{ "claude": false, "noCache": true }"#;
+    let (status, answer) = served.post(&forced, body).await;
+    let answer = String::from_utf8(answer).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains("postAttachCommand"), "{answer}");
+    assert_eq!(ids(), ["id-alpha"]);
+
+    std::fs::write(&file, r#"{ "image": "debian" }"#).unwrap();
+    let (_, answer) = served.post(&forced, body).await;
+    let answer = String::from_utf8(answer).unwrap();
+    for message in [
+        r#""phase":"pulling""#,
+        r#""phase":"creating""#,
+        r#""outcome":"created""#,
+    ] {
+        assert!(answer.contains(message), "{answer}");
+    }
+    assert_eq!(ids(), ["new0"]);
+
+    let (status, _) = served.send("POST", "/api/v1/workspaces/gone/rebuild").await;
+    assert_eq!(status, 404);
+    let (status, _) = served.post(path, "[]").await;
+    assert_eq!(status, 400);
 }
 
 #[tokio::test(flavor = "multi_thread")]
