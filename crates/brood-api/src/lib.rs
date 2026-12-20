@@ -387,14 +387,16 @@ async fn follow_for_export<B: Backend + 'static>(shared: Arc<Shared<B>>, since: 
     loop {
         let quiet = shared.telemetry.quiet();
         if shared.telemetry.logs_wanted() {
-            follow_until_quiet(&shared, quiet, quiet.since.unwrap_or(since)).await;
+            follow_until_quiet(&shared, quiet, since).await;
         }
         tokio::time::sleep(EXPORT_POLL).await;
     }
 }
 
 /// Follows them until the logs are not sent for a while, also one shorter than a look at it:
-/// what the followers read then is lost, so others begin anew. `quiet` is the last such time.
+/// what the followers read then is lost, so others begin anew. `quiet` is the last such time, from
+/// which the logs go on. Lines read before a short one is noticed can arrive twice, so that none is
+/// lost. The Sessions count from `since`: one that runs on and was not found before is sent too.
 async fn follow_until_quiet<B: Backend + 'static>(
     shared: &Arc<Shared<B>>,
     quiet: telemetry::Quiet,
@@ -412,6 +414,7 @@ async fn follow_until_quiet<B: Backend + 'static>(
                         shared.telemetry.clone(),
                         followed.clone(),
                         w,
+                        quiet.since.unwrap_or(since),
                         since,
                     ));
                 }
@@ -422,14 +425,15 @@ async fn follow_until_quiet<B: Backend + 'static>(
     }
 }
 
-/// Follows the Workspace `w` while it runs: its log, from `since` and then from where a stream
-/// ended, and its process Sessions. A stop that ends the log, or an engine that cut it, resumes
+/// Follows the Workspace `w` while it runs: its log, from `from` and then from where a stream
+/// ended, and its process Sessions that started at `since` or later. A stop that ends the log, or an engine that cut it, resumes
 /// it once the container runs again; once it no longer runs, the task ends.
 async fn follow_workspace<B: Backend + 'static>(
     shared: Arc<Shared<B>>,
     telemetry: Arc<telemetry::Telemetry>,
     followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     w: workspace::Workspace,
+    mut from: u64,
     since: u64,
 ) {
     // Ends with this task, also where that is ended from outside.
@@ -440,7 +444,6 @@ async fn follow_workspace<B: Backend + 'static>(
         w.clone(),
         since,
     ));
-    let mut from = since;
     loop {
         follow_log(&shared, &telemetry, &w, from).await;
         from = now();

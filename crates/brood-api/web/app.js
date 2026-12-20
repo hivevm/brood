@@ -277,11 +277,12 @@ const starts = [];
 // What Brood says where it refuses a Definition that reaches a login its Workspace does not get.
 const loginsRefused = "names the logins it gets";
 
-// The section of the settings where a start of `source` gets the login it was refused for: that of
+// The section of the settings where a start of `source` with the choice `logins` gets the login it
+// was refused for: that of
 // the program which does not have the host's. Where neither has it, `error` tells.
-function loginsAt(source, error) {
+function loginsAt(source, logins, error) {
   if (isUrl(source)) return "sources";
-  const { claude, gh } = loginSources(hostSettings["logins.default"]?.value ?? "host");
+  const { claude, gh } = loginSources(logins);
   if (claude === "host") return "github";
   return gh !== "host" && /\bgh login|localEnv:(GH|GITHUB)_/.test(error) ? "github" : "claude";
 }
@@ -374,10 +375,15 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     } else if (message.error) {
       note(message.error, "error");
       if (message.error.includes(loginsRefused)) {
-        start.loginsAt = loginsAt(request.source ?? source, message.error);
+        start.loginsAt = loginsAt(
+          request.source ?? source,
+          (rebuild ? workspaces.find((w) => w.name === rebuild)?.logins : request.logins)
+            ?? hostSettings["logins.default"]?.value ?? "host",
+          message.error,
+        );
         // The settings hold for a new Workspace: a rebuild keeps the choice of the old container.
         if (rebuild) {
-          note(`A rebuild keeps the logins this Workspace has. This one gets others by: brood rebuild ${rebuild} --logins host`);
+          note(`A rebuild keeps the logins this Workspace has. This one gets others by: brood rebuild ${rebuild} --logins <choice>`);
         }
       }
       start.hostCommand = message.hostCommand ?? null;

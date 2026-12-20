@@ -132,6 +132,7 @@ async function showExport() {
     ({ signals, from } = await request("telemetry"));
   } catch { return; /* The next look shows it. */ }
   document.getElementById("export-fixed").hidden = from !== "--otlp";
+  document.getElementById("export-follows").hidden = from === "--otlp";
   document.getElementById("export-status").replaceChildren(...Object.entries(SIGNALS).map(([signal, name]) => {
     const row = document.createElement("li");
     const said = document.createElement("span");

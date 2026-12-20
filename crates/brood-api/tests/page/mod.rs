@@ -857,6 +857,27 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
         .await;
     page.until("/^Logs.*last at .*: .+/.test(document.querySelectorAll('#export-status li')[1].textContent)")
         .await;
+
+    // A collector that `--otlp` names takes no change, and the section says so.
+    let fixed = "document.getElementById('export-fixed').hidden";
+    assert_eq!(page.ask(fixed).await, Ok(json!(true)));
+    let exports = Some(super::exporting(&url));
+    let served = Served::start_at(Fake::with(TWO), &claude, true, exports, &home).await;
+    let Some(mut page) = Page::open(&served, "export-fixed").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run("document.querySelector('[data-settings-section=telemetry]').click()")
+        .await;
+    page.until(&format!(
+        "!{fixed} && document.getElementById('export-follows').hidden"
+    ))
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
