@@ -1154,17 +1154,23 @@ function showWorking() {
 
 setInterval(() => { if (selected && working.isConnected) showWorking(); }, 1000);
 
-// What Claude Code thought, as a line that opens to the text where it gave one.
-function thoughtNode({ uuid, text, seconds }, opened) {
-  const label = seconds ? `Thought for ${duration(seconds)}` : "Thought";
-  if (!text) return element("div", { className: "message thought", textContent: label });
-  const node = element("details", { className: "message thought", open: Boolean(opened?.has(uuid)) },
+// A line that opens to `text` where there is one, as a thought and a report do.
+function foldNode(kind, label, { uuid, text }, opened) {
+  if (!text) return element("div", { className: `message ${kind}`, textContent: label });
+  const node = element("details", { className: `message ${kind}`, open: Boolean(opened?.has(uuid)) },
     element("summary", {}, label, icon('<path d="M6 3.5 10.5 8 6 12.5"/>')),
     element("div", { className: "markdown" }, markdown(text)));
   // The transcript replaces what this page heard, and an open one stays open.
   node.addEventListener("toggle", () => (node.open ? opened?.add(uuid) : opened?.delete(uuid)));
   return node;
 }
+
+const thoughtNode = (thought, opened) =>
+  foldNode("thought", thought.seconds ? `Thought for ${duration(thought.seconds)}` : "Thought", thought, opened);
+
+// What an agent or a command in the background told Claude Code, which the user did not write.
+const reportNode = (report, opened) =>
+  foldNode(report.failed ? "report failed" : "report", report.about, report, opened);
 
 // Draws the chat. It stays at its end where it was there, or where `toEnd` asks for it.
 function renderChat(toEnd = true) {
@@ -1246,7 +1252,7 @@ function historyOf(name) {
 function spokenIn(name) {
   const history = historyOf(name);
   const shown = [...(history?.shown ?? [])];
-  const [first] = shown;
+  const first = shown.find((message) => !message.isQueued);
   for (const message of held[name]?.live ?? []) {
     if (history?.has(message.uuid) || (first?.at && message.at && message.at < first.at)) continue;
     let place = shown.length;
@@ -1342,8 +1348,9 @@ function renderHistory() {
       message.node = message.role === "user"
         ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
         : message.role === "thought" ? thoughtNode(message, history?.opened)
-          : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)),
-            ...(meta ? [element("div", { className: "meta", textContent: meta })] : []));
+        : message.role === "report" ? reportNode(message, history?.opened)
+        : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)),
+          ...(meta ? [element("div", { className: "meta", textContent: meta })] : []));
     }
     nodes.push(message.node);
   }

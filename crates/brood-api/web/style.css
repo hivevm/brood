@@ -18,6 +18,8 @@
   --send: light-dark(#c6613f, #d97757);
   --check: light-dark(#2f7de1, #6f9ff0);
   --radius: 0.6rem;
+  /* The messages are as wide as the prompt. */
+  --chat-width: 48rem;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
 }
@@ -495,7 +497,7 @@ main {
 
 button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 
-#chat { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+#chat { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; display: flex; flex-direction: column; }
 #chat-empty { margin: auto; color: var(--muted); }
 #chat-empty[hidden] { display: none; }
 
@@ -504,7 +506,7 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
   flex-direction: column;
   gap: 1.1rem;
   width: 100%;
-  max-width: 44rem;
+  max-width: var(--chat-width);
   margin: 0 auto;
   padding: 0.5rem 0 1rem;
 }
@@ -549,7 +551,7 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
   align-items: center;
   gap: 0.3rem 0.6rem;
   width: 100%;
-  max-width: 48rem;
+  max-width: var(--chat-width);
   margin: 0 auto;
   font-size: 0.85rem;
   color: var(--muted);
@@ -562,7 +564,7 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 .message.user { display: flex; justify-content: flex-end; }
 
 .message.user .bubble {
-  max-width: 85%;
+  max-width: 100%;
   padding: 0.55rem 0.9rem;
   background: var(--sunken);
   border-radius: 1rem;
@@ -589,13 +591,16 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 @keyframes pulse { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: reduce) { .spinner, .spinner i, .step[data-state="running"] summary::before { animation: none; } }
 
-.thought { font-size: 0.85rem; color: var(--muted); }
-.thought summary { display: flex; align-items: center; gap: 0.3rem; width: fit-content; list-style: none; cursor: pointer; }
-.thought summary::-webkit-details-marker { display: none; }
-.thought summary:hover { color: var(--text); }
-.thought summary svg { width: 0.8rem; height: 0.8rem; }
-.thought[open] summary svg { transform: rotate(90deg); }
-.thought .markdown { margin-top: 0.4rem; padding-left: 0.8rem; border-left: 2px solid var(--line); }
+:is(.thought, .report) { font-size: 0.85rem; color: var(--muted); }
+:is(.thought, .report) summary { display: flex; align-items: center; gap: 0.3rem; width: fit-content; list-style: none; cursor: pointer; }
+:is(.thought, .report) summary::-webkit-details-marker { display: none; }
+:is(.thought, .report) summary:hover { color: var(--text); }
+:is(.thought, .report) summary svg { width: 0.8rem; height: 0.8rem; }
+:is(.thought, .report)[open] summary svg { transform: rotate(90deg); }
+:is(.thought, .report) .markdown { margin-top: 0.4rem; padding-left: 0.8rem; border-left: 2px solid var(--line); }
+.report { overflow-wrap: anywhere; }
+.report .markdown { color: var(--text); }
+.report.failed { color: var(--danger); }
 
 .markdown { line-height: 1.6; overflow-wrap: anywhere; }
 .markdown > :first-child { margin-top: 0; }
@@ -639,7 +644,7 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
   align-items: flex-end;
   gap: 0.5rem;
   width: 100%;
-  max-width: 48rem;
+  max-width: var(--chat-width);
   margin: 0 auto;
   padding: 0.5rem 0.5rem 0.5rem 1rem;
   background: var(--panel);
@@ -688,7 +693,7 @@ button.attach:hover { background: var(--hover); color: var(--text); }
   align-items: center;
   gap: 0.1rem 0.3rem;
   width: 100%;
-  max-width: 48rem;
+  max-width: var(--chat-width);
   margin: 0 auto;
   padding: 0 0.5rem;
   font-size: 0.85rem;
@@ -750,7 +755,7 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 .attachments, .slash {
   list-style: none;
   width: 100%;
-  max-width: 48rem;
+  max-width: var(--chat-width);
   margin: 0 auto 0.4rem;
   padding: 0;
 }

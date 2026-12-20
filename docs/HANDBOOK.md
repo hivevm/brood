@@ -765,6 +765,10 @@ where nothing is known of its end, as of one that waits for your permission. A c
 in the background is green once it was started. A click opens its input and its result, the first
 10,000 characters of each; an image in a result shows as *[image]*.
 
+**What an agent reports.** The report of an agent, and that a command in the background ended, reach
+Claude Code as a user's message. The chat shows them as a line, such as *Report of an agent*, that
+opens to the text. A prompt you send while Claude Code works stands where Claude Code took it up.
+
 **What it thinks.** While it thinks, that line says *Thinking* with the seconds. After that a line
 such as *Thought for 46s* stays, and opens to a summary of the thought where Claude Code gives one;
 one too old for that gives none. The time holds the wait for the model too, and a thought of less
