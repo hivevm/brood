@@ -1608,7 +1608,10 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
         Some(same) => {
             // Without its container, a clone on the host would be a local folder.
             let way = match plan.from_url && !plan.volume_clone {
-                true => format!("replace its container with `brood rebuild {}`", plan.name),
+                true => format!(
+                    "replace its container with `brood rebuild {} --force`, which ends its Sessions",
+                    plan.name
+                ),
                 false => format!("remove its container {}", short(&same.container)),
             };
             return Err(refuse(format!(
@@ -4206,7 +4209,11 @@ mod tests {
             (plan.from_url, plan.volume_clone) = (from_url, volume_clone);
             let said = decide(&plan, Some(&paused)).unwrap_err().to_string();
             let on_host = from_url && !volume_clone;
-            assert_eq!(said.contains("brood rebuild alpha"), on_host, "{said}");
+            assert_eq!(
+                said.contains("brood rebuild alpha --force"),
+                on_host,
+                "{said}"
+            );
             assert_eq!(said.contains("remove its container"), !on_host, "{said}");
         }
     }

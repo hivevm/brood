@@ -226,7 +226,8 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
   the definition has a `build`, the running container is paused while Brood reads the files for it.
   The running container of a clone made by `--into` is paused too, while Brood replaces it. Where
   the engine cannot pause one, `brood stop` the Workspace first. A rebuild you interrupt can leave
-  the container paused; run `brood rebuild` again.
+  the container paused. Then run `brood rebuild <name> --force`, since Brood can list no Session of
+  a paused container.
 
 ### Remove a Workspace
 
@@ -481,6 +482,11 @@ the host's access from it unless you ask
   where *Start* in the web UI or `brood up <folder>` starts it by its folder. Once `brood rm`
   removed that container, `brood up <folder>` starts it as your own local folder, whose definition
   may run commands on your host. Read it first: whoever worked in the Workspace can have changed it.
+- A container made before 0.7.0, or by `brood up <folder>`, does not say that its clone is a Git
+  URL's, so a start by folder takes the clone for your own local folder. Replace it once: `brood rm
+  <name>`, then `brood up <url> --into <parent folder>`, which for the clone `~/src/hello` is
+  `--into ~/src`. Name `--logins` and `--display` again where you want them. Where that start is
+  refused, do not start the folder instead.
 - To give such a clone a new container, [rebuild it](#rebuild-a-workspace): it then stays a Git
   URL's. A start that finds its `origin` changed is refused until you set it back.
 
@@ -1141,7 +1147,7 @@ Other troubles:
 
    Where the old server speaks another protocol, `brood` names both versions and refuses until
    `brood restart-server`. Where it speaks the same protocol, `brood` does not refuse, but the old
-   server lacks what the new version added. From 0.2.0 to 0.7.0 the protocol stayed. The server
+   server lacks what the new version added. From 0.2.0 to 0.7.1 the protocol stayed. The server
    of 0.2.0 lacks the calls by which a Workspace reaches the
    [ports of the host](#ports-of-the-host). Its Workspace reaches none of them until
    `brood restart-server`, and each shows the error that the server predates the call `Listen`.
