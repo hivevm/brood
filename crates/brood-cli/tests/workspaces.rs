@@ -453,7 +453,8 @@ fn a_rebuild_replaces_the_container_with_the_cache_and_without() {
         assert!(!ok);
         assert_eq!(built(), anew);
     }
-    // So does a mount that only the engine refuses.
+    // So does a mount of a missing folder where the engine refuses it, as Docker does. Podman makes
+    // the folder, and the new container runs. Either way a container is there.
     std::fs::write(&file, dockerfile).unwrap();
     let missing = folder.join("missing");
     let missing = missing.display();
@@ -463,8 +464,12 @@ fn a_rebuild_replaces_the_container_with_the_cache_and_without() {
     );
     std::fs::write(folder.join(".devcontainer/devcontainer.json"), mounts).unwrap();
     let (ok, _, stderr) = rebuild(&[]);
-    assert!(!ok, "{stderr}");
-    assert_eq!(built(), anew);
+    if ok {
+        assert!(folder.join("missing").is_dir(), "{stderr}");
+        built();
+    } else {
+        assert_eq!(built(), anew);
+    }
     assert_eq!(
         std::fs::read_to_string(folder.join("work")).unwrap(),
         "mine"
