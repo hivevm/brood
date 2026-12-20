@@ -1,6 +1,6 @@
 # SEC-logins-chosen-per-workspace: A new Workspace gets the host's logins, those of a profile, or none, as the user chooses
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [SEC-logins-chosen-per-program](SEC-logins-chosen-per-program.md)
 - **Date:** 2026-12-19
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code

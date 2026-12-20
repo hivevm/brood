@@ -62,6 +62,42 @@ impl Tmpfs {
 }
 
 impl Mount {
+    /// The host path the mount reaches, where it reaches one: the source of a bind, as written, or
+    /// the source of a volume that is an absolute path, which the engine mounts as it mounts a
+    /// bind.
+    pub fn host_path(&self) -> Option<&std::path::Path> {
+        let source = std::path::Path::new(self.source.as_deref()?);
+        match self.kind {
+            MountKind::Bind => Some(source),
+            // A volume's name holds no `/`; an absolute source names a host path.
+            MountKind::Volume if source.is_absolute() => Some(source),
+            MountKind::Volume | MountKind::Tmpfs => None,
+        }
+    }
+
+    /// The entries of a mount's string form as written, a `${...}` whole: those that name its
+    /// source, and the rest.
+    pub(crate) fn split_source(text: &str) -> (Vec<&str>, Vec<&str>) {
+        let mut entries = Vec::new();
+        let (mut start, mut in_variable) = (0, false);
+        for (at, c) in text.char_indices() {
+            match c {
+                '{' if text[..at].ends_with('$') => in_variable = true,
+                '}' => in_variable = false,
+                ',' if !in_variable => {
+                    entries.push(&text[start..at]);
+                    start = at + 1;
+                }
+                _ => {}
+            }
+        }
+        entries.push(&text[start..]);
+        entries.into_iter().partition(|entry| {
+            let key = entry.split('=').next().unwrap_or_default().trim();
+            matches!(key, "source" | "src")
+        })
+    }
+
     /// A mount in the string form `type=bind,source=/a,target=/b[,readonly]`. `property` names
     /// where it stands, for the message of a mount that Brood cannot read. Beside the mount stands
     /// the relabel option it carries, which Brood names and does not apply

@@ -1,20 +1,24 @@
 //! The core of `brood`: the Backends that reach a container platform, the start of a Workspace
 //! from its Definition, the placement of the Brood Server, and the Exec Tunnel to it.
 
+mod aside;
 mod build;
 pub mod claude;
-pub mod claude_copy;
 pub mod clones;
 pub mod display;
 mod docker;
 #[cfg(test)]
 mod fake;
 pub mod features;
+pub mod gh;
 pub mod git;
+pub mod host_access;
+pub mod host_copy;
 pub mod ids;
 pub mod opener;
 mod place;
 pub mod profiles;
+pub mod rebuild;
 pub mod settings;
 mod socket;
 pub mod trust;
@@ -60,6 +64,22 @@ pub trait Backend: Send + Sync {
     /// Pulls `image` unless the engine already holds it.
     fn pull(&self, image: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    /// Pulls `image` again, also where the engine holds it
+    /// (API-workspace-rebuilt-from-its-definition §8).
+    fn pull_anew(&self, image: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Names the image `image` `repo:tag` too, which then names no other.
+    fn tag(
+        &self,
+        image: &str,
+        repo: &str,
+        tag: &str,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Takes the name `name` from its image, never by force: the engine refuses the last name of
+    /// an image a container uses.
+    fn untag(&self, name: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
     /// The id and configuration of `image`; `None` where the engine does not hold it.
     fn image(
         &self,
@@ -92,6 +112,12 @@ pub trait Backend: Send + Sync {
 
     /// Starts a created or stopped container.
     fn start(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Holds every process of a running container still, until `unpause`.
+    fn pause(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Lets the processes of a paused container go on.
+    fn unpause(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     /// What Brood needs to know of a running container.
     fn inspect(
@@ -149,7 +175,7 @@ pub trait Backend: Send + Sync {
     fn logs(&self, container: &str) -> impl Future<Output = Result<String, CoreError>> + Send;
 
     /// What the container writes to its standard output and error from `since`, in seconds since
-    /// the Unix epoch, as it writes it, until it stops (OPS-serve-exports-telemetry-over-otlp §5).
+    /// the Unix epoch, as it writes it, until it stops (OPS-telemetry-of-serve-and-workspaces §5).
     fn follow_logs(
         &self,
         container: &str,
@@ -320,6 +346,8 @@ pub struct ContainerInfo {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImageInfo {
     pub id: String,
+    /// As the engine names it: `amd64`, `arm64`. A commit leaves it to the engine.
+    pub architecture: String,
     /// The user its containers run as; empty for root.
     pub user: String,
     /// `NAME=value` pairs.
@@ -420,6 +448,9 @@ pub struct BuildRequest {
     pub args: std::collections::BTreeMap<String, String>,
     /// The stage the image is; the last where `None`.
     pub target: Option<String>,
+    /// Build without the engine's cache, from a base image pulled again
+    /// (API-workspace-rebuilt-from-its-definition §8).
+    pub anew: bool,
 }
 
 /// What a container is created from.
@@ -456,19 +487,13 @@ pub struct ContainerSpec {
 /// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
 /// absolute path; each caller decides what that means for it. The one rule of "a mount from the
 /// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the logins
-/// (SEC-logins-chosen-per-workspace §4), and the engine's socket (SEC-engine-socket-kept-out §1).
+/// (SEC-logins-chosen-per-program §4), and the engine's socket (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
-    let source = std::path::Path::new(mount.source.as_deref()?);
-    match mount.kind {
-        MountKind::Bind => Some(source),
-        // A volume's name holds no `/`; an absolute source names a host path.
-        MountKind::Volume if source.is_absolute() => Some(source),
-        MountKind::Volume | MountKind::Tmpfs => None,
-    }
+    mount.host_path()
 }
 
 /// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
-/// these are equal. The one rule for the place of a login (SEC-logins-chosen-per-workspace
+/// these are equal. The one rule for the place of a login (SEC-logins-chosen-per-program
 /// §3) and for a Feature's mount against the Definition's (API-subset-grown-by-accepted-adrs §11).
 /// A `..` stays as written.
 pub fn mount_target(target: &str) -> PathBuf {
@@ -524,6 +549,9 @@ pub enum CoreError {
     UnknownArchitecture(String),
     /// Reading a local file failed.
     Io(std::io::Error),
+    /// A Git URL's Definition reaches what its start does not allow of the host
+    /// (SEC-host-access-asked-for-urls §5).
+    HostAccess(Box<host_access::HostAccess>),
     /// A Workspace could not be named, started, or found; the text says why and what to do.
     Workspace(String),
 }
@@ -545,6 +573,7 @@ impl fmt::Display for CoreError {
                 )
             }
             Self::Io(e) => write!(f, "{e}"),
+            Self::HostAccess(access) => write!(f, "{access}"),
             Self::Workspace(message) => write!(f, "{message}"),
         }
     }
@@ -587,7 +616,7 @@ mod tests {
 
     #[test]
     fn a_bind_and_a_volume_named_by_an_absolute_path_reach_a_host_path_and_a_named_volume_none() {
-        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-chosen-per-workspace
+        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-chosen-per-program
         let bind = Mount {
             kind: MountKind::Bind,
             ..volume("/home/me/src")

@@ -136,8 +136,11 @@ pub struct Settings {
     pub host_user: String,
     /// The process id of the brood daemon that runs, where one does (API-workspace-usage §5).
     pub daemon_pid: DaemonPid,
-    /// The export to a collector, where one is named (OPS-serve-exports-telemetry-over-otlp).
+    /// The export to a collector, where one is named (OPS-telemetry-of-serve-and-workspaces).
     pub telemetry: Option<Arc<telemetry::Telemetry>>,
+    /// `brood serve --otlp` named the collector, so that telemetry is on whatever the settings say
+    /// (OPS-telemetry-of-serve-and-workspaces §7).
+    pub exports: bool,
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
     /// (API-vscode-runs-with-aliases §4, §5).
     pub opener: brood_core::opener::Opener,
@@ -162,6 +165,7 @@ impl Settings {
             host_user: brood_core::git::host_user(),
             daemon_pid: Arc::new(|| Box::pin(async { None })),
             telemetry: None,
+            exports: false,
             opener: brood_core::opener::host(),
             list_wait: brood_client::LIST_WAIT,
         }
@@ -188,6 +192,7 @@ struct Shared<B> {
     host_user: String,
     daemon_pid: DaemonPid,
     telemetry: Option<Arc<telemetry::Telemetry>>,
+    exports: bool,
     opener: brood_core::opener::Opener,
     list_wait: std::time::Duration,
     /// The origins a browser sends from the server's own pages.
@@ -259,7 +264,7 @@ pub async fn serve<B: Backend + 'static>(
 }
 
 /// A span for each request of the API: its method, its route, and its status
-/// (OPS-serve-exports-telemetry-over-otlp §6).
+/// (OPS-telemetry-of-serve-and-workspaces §6).
 async fn traced<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     request: axum::extract::Request,
@@ -297,7 +302,7 @@ async fn traced<B: Backend>(
 }
 
 /// Reads each running Workspace's count, and Brood's own processes, for the export of the metrics
-/// (OPS-serve-exports-telemetry-over-otlp §4). It reads them at least every 10 seconds, so that an
+/// (OPS-telemetry-of-serve-and-workspaces §4). It reads them at least every 10 seconds, so that an
 /// export reads counts no older than that.
 async fn count_for_export<B: Backend>(
     shared: Arc<Shared<B>>,
@@ -338,7 +343,7 @@ fn now() -> u64 {
 }
 
 /// Follows each running Workspace for the export, one task each, from when it is found running
-/// (OPS-serve-exports-telemetry-over-otlp §5). `since` is the start of `brood serve`, in seconds
+/// (OPS-telemetry-of-serve-and-workspaces §5). `since` is the start of `brood serve`, in seconds
 /// since the Unix epoch.
 async fn follow_for_export<B: Backend + 'static>(
     shared: Arc<Shared<B>>,
@@ -511,7 +516,7 @@ async fn send_process(
 }
 
 /// The lines of a process Session's output, sent as records
-/// (OPS-serve-exports-telemetry-over-otlp §5).
+/// (OPS-telemetry-of-serve-and-workspaces §5).
 struct SessionLines<'a> {
     telemetry: &'a telemetry::Telemetry,
     workspace: String,
@@ -618,6 +623,7 @@ fn router_with<B: Backend + 'static>(
         host_user: settings.host_user,
         daemon_pid: settings.daemon_pid,
         telemetry: settings.telemetry,
+        exports: settings.exports,
         opener: settings.opener,
         list_wait: settings.list_wait,
         origins: [
@@ -635,6 +641,7 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
         .route("/api/v1/workspaces/{name}", delete(remove::<B>))
         .route("/api/v1/workspaces/{name}/stop", post(stop::<B>))
+        .route("/api/v1/workspaces/{name}/rebuild", post(rebuild::<B>))
         .route("/api/v1/workspaces/{name}/sessions", get(sessions::<B>))
         .route(
             "/api/v1/workspaces/{name}/sessions/{id}/kill",
@@ -651,6 +658,7 @@ fn router_with<B: Backend + 'static>(
             "/api/v1/logins",
             get(logins::list::<B>).post(logins::make::<B>),
         )
+        .route("/api/v1/usual-logins", get(logins::usual::<B>))
         .route("/api/v1/logins/{name}", delete(logins::remove::<B>))
         .route("/api/v1/host/disks", get(disks::list::<B>))
         .route("/api/v1/host/display", get(host_display::offered::<B>))
@@ -1601,13 +1609,36 @@ async fn send_events<B: Backend>(mut socket: WebSocket, shared: Arc<Shared<B>>) 
 struct StartRequest {
     source: String,
     into: Option<String>,
+    #[serde(flatten)]
+    options: StartOptions,
+}
+
+/// The body of `POST /api/v1/workspaces/{name}/rebuild`, each part of it optional.
+#[derive(Deserialize, Default)]
+struct RebuildRequest {
+    /// Build without the engine's cache (API-workspace-rebuilt-from-its-definition §8).
+    #[serde(rename = "noCache", default)]
+    no_cache: bool,
+    #[serde(flatten)]
+    options: StartOptions,
+}
+
+/// What a start and a rebuild ask alike.
+#[derive(Deserialize, Default)]
+struct StartOptions {
     /// Install Claude Code where the Workspace lacks it; as the settings say where left out.
     claude: Option<bool>,
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
+    /// The host's paths and variables a Git URL's definition may reach, by name
+    /// (SEC-host-access-asked-for-urls §4).
+    #[serde(rename = "allowHostPaths", default)]
+    allow_host_paths: Vec<std::path::PathBuf>,
+    #[serde(rename = "allowHostEnv", default)]
+    allow_host_env: Vec<String>,
     /// The logins a new Workspace gets: `host`, `none`, or a profile's name
-    /// (SEC-logins-chosen-per-workspace §2).
+    /// (SEC-logins-chosen-per-program §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -1644,13 +1675,35 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
             return;
         }
     };
-    // The start runs in a task of its own, to its end, whether the client stays or not: a start
-    // cut off between two steps would leave a container half made.
-    let (messages, mut forwarded) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
+    let mut forwarded = in_own_task(shared, request, None);
+    while let Some(message) = forwarded.recv().await {
+        if socket.send(send(message)).await.is_err() {
+            return;
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+/// The Workspace a rebuild replaces the container of.
+struct Replaced {
+    name: String,
+    no_cache: bool,
+}
+
+/// Runs a start, or a rebuild of `replaced`, in a task of its own, to its end, whether the client
+/// stays or not: a start cut off between two steps would leave a container half made. Returns what
+/// it reports.
+fn in_own_task<B: Backend + 'static>(
+    shared: Arc<Shared<B>>,
+    request: StartRequest,
+    replaced: Option<Replaced>,
+) -> tokio::sync::mpsc::UnboundedReceiver<serde_json::Value> {
+    let (messages, forwarded) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
     tokio::spawn(async move {
+        let span = replaced.as_ref().map_or("brood up", |_| "brood rebuild");
         let trace = shared.telemetry.as_ref().and_then(|t| {
             t.span(
-                "brood up".into(),
+                span.into(),
                 opentelemetry::trace::SpanKind::Internal,
                 vec![opentelemetry::KeyValue::new(
                     "brood.source",
@@ -1658,23 +1711,67 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
                 )],
             )
         });
-        let last = match run_start_steps(&shared, request, &messages, trace.as_ref()).await {
+        let steps = run_start_steps(&shared, request, replaced, &messages, trace.as_ref());
+        let last = match steps.await {
             Ok(done) => done,
             Err(e) => {
                 if let Some(trace) = &trace {
-                    trace.fail(e.clone());
+                    trace.fail(e.message.clone());
                 }
-                serde_json::json!({ "error": e })
+                e.json()
             }
         };
         let _ = messages.send(last);
     });
-    while let Some(message) = forwarded.recv().await {
-        if socket.send(send(message)).await.is_err() {
-            return;
+    forwarded
+}
+
+/// `POST /api/v1/workspaces/{name}/rebuild?force=<bool>`: replaces the Workspace's container with a
+/// new one of its source and its Definition as they are now
+/// (API-workspace-rebuilt-from-its-definition). Where Sessions run in it and `force` is not `true`,
+/// it answers `409` with them and changes nothing. Else it answers with what `GET /api/v1/start`
+/// tells, one JSON object a line as each step begins.
+async fn rebuild<B: Backend + 'static>(
+    State(shared): State<Arc<Shared<B>>>,
+    Path(name): Path<String>,
+    Query(ending): Query<Ending>,
+    Body(body): Body,
+) -> Response {
+    let request = if body.is_empty() {
+        Ok(RebuildRequest::default())
+    } else {
+        serde_json::from_slice::<RebuildRequest>(&body)
+    };
+    let request = match request {
+        Ok(request) => request,
+        Err(e) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("not a rebuild request: {e}"),
+            );
         }
-    }
-    let _ = socket.send(Message::Close(None)).await;
+    };
+    let found = match may_end(&shared, &name, &ending, "rebuilds").await {
+        Ok(found) => found,
+        Err(refused) => return *refused,
+    };
+    let no_cache = request.no_cache;
+    let start = StartRequest {
+        source: found.source,
+        // Its place is known; the settings' folder for clones says nothing of it.
+        into: Some(String::new()),
+        options: request.options,
+    };
+    let forwarded = in_own_task(shared, start, Some(Replaced { name, no_cache }));
+    let lines = futures_util::stream::unfold(forwarded, |mut forwarded| async {
+        let message = forwarded.recv().await?;
+        Some((
+            Ok::<_, std::convert::Infallible>(format!("{message}\n")),
+            forwarded,
+        ))
+    });
+    let headers = [(header::CONTENT_TYPE, "application/x-ndjson")];
+    (headers, axum::body::Body::from_stream(lines)).into_response()
 }
 
 /// A start request whose folders are absolute: the API runs in no folder a client knows.
@@ -1694,13 +1791,66 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
     Ok(request)
 }
 
+/// Why a start ended: its message, and what a client can allow for another start
+/// (SEC-host-access-asked-for-urls §5).
+struct StartError {
+    message: String,
+    host_access: Option<Box<brood_core::host_access::HostAccess>>,
+}
+
+impl StartError {
+    fn json(&self) -> serde_json::Value {
+        let mut value = serde_json::json!({ "error": self.message });
+        if let Some(access) = &self.host_access {
+            let paths = access.paths.iter();
+            let path = |(path, writable)| serde_json::json!({ "path": path, "writable": writable });
+            value["hostAccess"] = serde_json::json!({
+                "paths": paths.map(path).collect::<Vec<_>>(),
+                "env": access.env,
+            });
+        }
+        value
+    }
+}
+
+impl From<String> for StartError {
+    fn from(message: String) -> Self {
+        let host_access = None;
+        Self {
+            message,
+            host_access,
+        }
+    }
+}
+
+impl From<&str> for StartError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
+impl From<brood_core::CoreError> for StartError {
+    fn from(error: brood_core::CoreError) -> Self {
+        let message = error.to_string();
+        let host_access = match error {
+            brood_core::CoreError::HostAccess(access) => Some(access),
+            _ => None,
+        };
+        Self {
+            message,
+            host_access,
+        }
+    }
+}
+
 /// The steps of a start, each phase sent to `messages` as it begins; the `done` message.
 async fn run_start_steps<B: Backend>(
     shared: &Shared<B>,
     request: StartRequest,
+    replaced: Option<Replaced>,
     messages: &tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
     trace: Option<&telemetry::Trace>,
-) -> Result<serde_json::Value, String> {
+) -> Result<serde_json::Value, StartError> {
     let phases = messages.clone();
     let progress = move |phase: workspace::Phase| {
         // A phase's detail can carry a command or its output, so the span names its key alone.
@@ -1709,11 +1859,12 @@ async fn run_start_steps<B: Backend>(
         }
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
-    let logins = match &request.logins {
+    let options = request.options;
+    let logins = match &options.logins {
         Some(text) => Some(Logins::parse(text).map_err(|e| e.to_string())?),
-        None => request.share_logins.then_some(Logins::Host),
+        None => options.share_logins.then_some(Logins::HOST),
     };
-    if request.share_logins && logins != Some(Logins::Host) {
+    if options.share_logins && logins != Some(Logins::HOST) {
         return Err("shareLogins asks for the host's logins, and logins for others".into());
     }
     let env = shared.env.clone();
@@ -1723,30 +1874,54 @@ async fn run_start_steps<B: Backend>(
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-    let start = kept.start(
+    let mut start = kept.start(
         &request.source,
         brood_core::settings::Asked {
             into: request.into.map(Into::into),
-            claude: request.claude,
+            claude: options.claude,
+            exports: shared.exports,
             request: workspace::Request {
-                allow_host_command: request.allow_host_command,
+                allow_host_command: options.allow_host_command,
                 logins,
-                display: request.display,
+                allowed: brood_core::host_access::Allowed {
+                    paths: options.allow_host_paths,
+                    env: options.allow_host_env,
+                },
+                display: options.display,
                 ..workspace::Request::default()
             },
         },
-    );
-    let up = workspace::start(
-        || Ok(&shared.backend),
-        &request.source,
-        start.into.as_deref(),
-        &shared.host_user,
         &|name| env(name),
-        start.request,
-        &progress,
-    )
-    .await
-    .map_err(|e| e.to_string())?;
+    );
+    // A program in place of `claude` needs no install.
+    start.request.with_claude &= shared.claude == "claude";
+    let with_claude = start.request.with_claude;
+    let up = match replaced {
+        Some(Replaced { name, no_cache }) => {
+            brood_core::rebuild::rebuild(
+                &shared.backend,
+                &name,
+                &shared.host_user,
+                &|name| env(name),
+                start.request,
+                no_cache,
+                &progress,
+            )
+            .await?
+        }
+        None => {
+            workspace::start(
+                || Ok(&shared.backend),
+                &request.source,
+                start.into.as_deref(),
+                &shared.host_user,
+                &|name| env(name),
+                start.request,
+                &progress,
+            )
+            .await?
+        }
+    };
     let notices = messages.clone();
     let notice = move |key: &'static str, detail: Option<&str>| {
         if let Some(trace) = trace {
@@ -1754,13 +1929,12 @@ async fn run_start_steps<B: Backend>(
         }
         let _ = notices.send(serde_json::json!({ "phase": key, "detail": detail }));
     };
-    // A program in place of `claude` needs no install.
-    let with_claude = start.claude && shared.claude == "claude";
     let ready = after_start::run(
         &shared.backend,
         &up,
         &shared.server_dir,
-        with_claude.then(|| brood_core::claude_copy::Copies::of_host(&|name| env(name))),
+        with_claude,
+        &|name| env(name),
         &notice,
         &progress,
     )
@@ -1870,7 +2044,7 @@ async fn claude<B: Backend>(
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
         // Its output is sent from here, where it is read, and the watcher of Sessions passes it
-        // by (OPS-serve-exports-telemetry-over-otlp §5).
+        // by (OPS-telemetry-of-serve-and-workspaces §5).
         let telemetry = shared.telemetry.as_ref().filter(|t| t.logs_wanted());
         let mut lines = match (telemetry, session) {
             (Some(telemetry), Some(id)) if telemetry.claim(&container, id) => {
@@ -2040,7 +2214,8 @@ async fn read_file<B: Backend>(
     };
     // The file is read up to the limit, and no further: a link to a large file, or a device
     // without end, costs no more than the limit.
-    match connection.read_file_up_to(&path, MAX_FILE).await {
+    // The file of a login is refused there (SEC-logins-chosen-per-program §10).
+    match connection.show_file_up_to(&path, MAX_FILE).await {
         Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,
             format!("{path} is larger than {MAX_FILE} bytes, which the API sends at most"),

@@ -130,6 +130,14 @@ pub(crate) fn origin(
     }
 }
 
+/// Whether a recorded clone lies in `folder`.
+pub(crate) fn lies_in(
+    env: &dyn Fn(&str) -> Option<String>,
+    folder: &Path,
+) -> Result<bool, CoreError> {
+    Ok(folders(env)?.iter().any(|f| f == folder))
+}
+
 /// The folder of each recorded clone on the host that is still there.
 pub(crate) fn folders(env: &dyn Fn(&str) -> Option<String>) -> Result<Vec<PathBuf>, CoreError> {
     let Some(file) = file(env) else {

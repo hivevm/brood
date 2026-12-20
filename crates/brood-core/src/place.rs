@@ -304,6 +304,24 @@ pub(crate) fn file_in_archive(archive: &[u8]) -> Option<Vec<u8>> {
     Some(content)
 }
 
+/// Adds `binary` at `path`, relative to the root, for root and every user to run.
+pub(crate) fn executable(
+    builder: &mut tar::Builder<Vec<u8>>,
+    path: &str,
+    binary: &[u8],
+) -> std::io::Result<()> {
+    // Every numeric field is set: a header left empty in one, as a new header leaves the owner,
+    // is no number to a strict reader.
+    let mut header = tar::Header::new_gnu();
+    header.set_size(binary.len() as u64);
+    header.set_mode(0o755);
+    header.set_uid(0);
+    header.set_gid(0);
+    header.set_mtime(0);
+    header.set_cksum();
+    builder.append_data(&mut header, path, binary)
+}
+
 /// A tar archive that holds the binary at its placed path, relative to the root, executable, and
 /// the directory of the sockets, owned by root with the mode `1777`.
 fn archive(placed: &str, binary: &[u8]) -> Result<Vec<u8>, CoreError> {
@@ -315,18 +333,7 @@ fn archive(placed: &str, binary: &[u8]) -> Result<Vec<u8>, CoreError> {
     let folder = path.trim_end_matches("brood-server");
     directory(&mut builder, "opt/brood/", 0o755)?;
     directory(&mut builder, folder, 0o755)?;
-    // Every numeric field is set: a header left empty in one, as a new header leaves the owner,
-    // is no number to a strict reader.
-    let mut header = tar::Header::new_gnu();
-    header.set_size(binary.len() as u64);
-    header.set_mode(0o755);
-    header.set_uid(0);
-    header.set_gid(0);
-    header.set_mtime(0);
-    header.set_cksum();
-    builder
-        .append_data(&mut header, path, binary)
-        .map_err(CoreError::Io)?;
+    executable(&mut builder, path, binary).map_err(CoreError::Io)?;
     builder.into_inner().map_err(CoreError::Io)
 }
 

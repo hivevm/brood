@@ -26,7 +26,8 @@ name: Checks
 #
 # Nothing is installed but nuc, the Rust toolchain, and those engines. ShellCheck, which the shell
 # lint needs, ships preinstalled on the GitHub-hosted runner image, and so does rustup, which
-# installs the release rust-toolchain.toml pins. The git hooks hand their work to nuc, and the
+# installs the release rust-toolchain.toml pins. The Chrome that the tests of the web UI's page run
+# in ships with that image too. The git hooks hand their work to nuc, and the
 # runner runs the self-test of the hooks, so each job installs nuc first, from a release no older
 # than nuc.toml requires, verified against its checksum (NUC-hooks-run-nuc §4). The Action of
 # hivevm/nuc-tools is not used: its major tag, the one form SEC-release-actions-pinned-by-sha §1

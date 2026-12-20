@@ -44,6 +44,7 @@ async fn answer<B: Backend + 'static>(
     read: impl FnOnce(&dyn Fn(&str) -> Option<String>) -> Result<Kept, SettingsError> + Send + 'static,
 ) -> Response {
     let env = shared.env.clone();
+    let exports = shared.exports;
     let done = tokio::task::spawn_blocking(move || {
         let env = |name: &str| env(name);
         read(&env).map(|kept| {
@@ -58,7 +59,13 @@ async fn answer<B: Backend + 'static>(
                     })
                 })
                 .collect();
-            json!({ "settings": settings, "unknown": kept.unknown })
+            json!({
+                "settings": settings,
+                "unknown": kept.unknown,
+                // A start gives a container the variables of the telemetry only then
+                // (OPS-telemetry-of-serve-and-workspaces §7).
+                "telemetryIsOn": exports || kept.telemetry_is_on(&env),
+            })
         })
     })
     .await;

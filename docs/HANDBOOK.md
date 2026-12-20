@@ -38,9 +38,9 @@ those of the [glossary](GLOSSARY.md).
 - A Linux host on x86_64. The release ships no binary for macOS or Windows yet.
 - A container engine with a Docker-compatible API: Docker, Podman, or Kiri. Rootless engines work.
 - Containers on x86_64 or aarch64. Each image needs nothing of Brood's.
-- Network access for pulling images, Features, and Claude Code.
-- `curl` on the host, so that Claude Code is loaded once for all Workspaces. Without it, each
-  Workspace loads its own.
+- Network access for pulling images, Features, Claude Code, and `gh`.
+- `curl` on the host, so that Claude Code and `gh` are loaded once for all Workspaces. Without it,
+  each Workspace loads its own Claude Code, and gets no `gh`.
 
 Each pull request tests `brood` on a Linux host on x86_64, against containers on x86_64. The
 tests run on Docker, rootful and rootless Podman, and Kiri. That is what the specification's
@@ -190,8 +190,38 @@ Brood Server is not reached or does not answer within 10 seconds. In the web UI,
 beside the Workspace's name asks in each of these cases.
 
 *Start* there brings a stopped one back. It gives no permission: where a Git URL's definition has an
-`initializeCommand`, or the Workspace reaches ports of the host, use `brood up` with
-`--allow-host-command` or `--allow-host-ports`. The container stays until then.
+`initializeCommand`, the Workspace reaches ports of the host, or its start command reads a variable
+of the host, use `brood up` with `--allow-host-command`, `--allow-host-ports`, or
+`--allow-host-env`. The web UI offers the variables with a checkbox. The container stays until then.
+
+### Rebuild a Workspace
+
+A change of the `devcontainer.json`, its Dockerfile, or its Features reaches a Workspace only in a
+new container. `brood rebuild <name>` replaces it, as *Rebuild…* does in the menu beside the
+Workspace's name in the web UI. The clone or folder and the volumes stay. Its Sessions end, and what
+you installed in the container by hand goes. Where Sessions run, `brood rebuild` asks and refuses as
+`brood stop` does; `--force` rebuilds it all the same.
+
+- **A mistake costs no container.** Brood reads the definition, builds the image, and lets the
+  engine create a container like the new one on trial. Where one of these fails, such as at a mount
+  of a host folder that is missing, the old container runs on as it was. Only the start of the new
+  one can fail after that. Then put it right and run `brood up`, or *Start again* in the web UI.
+- **Conversations.** Without a login of Claude Code from outside, they lie in the container, and go
+  with it.
+- **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
+  rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
+  again, such as `--allow-host-command` or `--allow-host-path`. The web UI offers the paths and the
+  variables; a repository with an `initializeCommand` is rebuilt on the command line.
+- **A container of an older Brood** does not say whether its folder came from a Git URL. Its first
+  rebuild treats a folder with a git remote as if it did, and asks for what it reaches of the host.
+  It carries over no display of a Git URL either, so name `--display` again. `brood rm` and `brood
+  up <folder>` make it a local folder's again.
+- **Newer packages.** An image is used again while its Dockerfile and its files stay the same.
+  `--no-cache`, or the checkbox in the web UI, pulls the base image again, and builds and installs
+  everything anew. This needs the disk space of both images.
+- **The clone stays as it is.** Brood fetches nothing into it. Where it lies in `dc-projects` and
+  the definition has a `build`, the running container is paused while Brood reads the files for it.
+  Where the engine cannot pause one, `brood stop` the Workspace first.
 
 ### Remove a Workspace
 
@@ -230,6 +260,23 @@ go to Claude Code.
 A local folder's Workspace shares your host's login of Claude Code and `gh`: log in once on the
 host with `claude login` and `gh auth login`, and every such Workspace uses it. Chapter 5 says
 what a Git URL's Workspace gets.
+
+### `gh` in a Workspace
+
+Where a Workspace gets the login of `gh`, `brood up` installs `gh` too, unless its login shell finds
+one ([OPS-gh-kept-on-host](adr/OPS-gh-kept-on-host.md)):
+
+- The host's `curl` loads the latest release once, about 15 MB, into `~/.cache/brood/gh`, or under
+  `$XDG_CACHE_HOME`. Brood puts it at `/usr/local/bin/gh` before the create commands run.
+- Without network, the copy serves as it is. Where there is none, the phase `gh-missing` names the
+  reason, and the Workspace starts all the same.
+
+**In place of a Feature.** Where a definition names the Feature
+`ghcr.io/devcontainers/features/github-cli` and Brood brings `gh`, Brood leaves that Feature out. So
+it does with `ghcr.io/anthropics/devcontainer-features/claude-code`, where it installs Claude Code.
+The phase `features-replaced` names each with its options, such as a pinned version, which then
+does not hold. The web UI shows it as a warning. Brood keeps the Feature where another one needs it,
+and where the host has no copy to place.
 
 ### Sessions run on
 
@@ -342,21 +389,32 @@ back:
 
 ```console
 $ brood settings start.claude false
-KEY              VALUE  FROM
-logins.default   host   built-in
-logins.trusted   {}     built-in
-start.claude     false  file
-start.cloneInto  -      built-in
-telemetry.otlp   -      built-in
+KEY                                  VALUE          FROM
+logins.default                       host           built-in
+logins.trusted                       {}             built-in
+start.claude                         false          file
+start.cloneInto                      -              built-in
+telemetry.otlp                       -              built-in
+telemetry.workspaces.endpoint        -              built-in
+telemetry.workspaces.protocol        http/protobuf  built-in
+telemetry.workspaces.metrics         true           built-in
+telemetry.workspaces.logs            true           built-in
+telemetry.workspaces.traces          true           built-in
+telemetry.workspaces.metricInterval  10000          built-in
+claude.telemetry                     true           built-in
+claude.telemetryTraces               true           built-in
+claude.telemetryLogInterval          5000           built-in
+claude.telemetryRepository           true           built-in
 ```
 
 | Setting | What it does | The option that wins |
 |---|---|---|
-| `logins.default` | the [logins](#login-profiles) of a local folder's Workspace: `host` at first, `none`, or a profile | `--logins` |
+| `logins.default` | the [logins](#login-profiles) of a local folder's Workspace: `host` at first, `none`, or a profile, also for one program, as in `host:gh` | `--logins` |
 | `logins.trusted` | the [trusted sources](#trusted-sources), whose Git URLs get a login; none at first | `--logins` |
 | `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
 | `telemetry.otlp` | the collector `brood serve` sends to; none at first | `--otlp`, and the `OTEL_*` variables |
+| `telemetry.workspaces.*`, `claude.*` | what the [software in the Workspaces](#telemetry-of-the-workspaces-own-software) sends | the same variable in `containerEnv` |
 
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. They are
 in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
@@ -368,7 +426,7 @@ setting stands in for an option that lets a repository at your host, such as `--
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md),
+([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -376,10 +434,13 @@ the host's access from it unless you ask
 |---|---|---|
 | Logins of Claude Code and `gh` | the host's, or what `logins.default` says | none without `--logins` or a [trusted source](#trusted-sources) |
 | `initializeCommand` on the host | runs | only with `--allow-host-command` |
-| A mount of a login folder, or of one that holds it, such as `source=${localEnv:HOME}` | allowed with the host's logins | refused without `--logins host` |
+| A mount of the login folder of Claude Code or `gh` itself | left out, and named; the login you chose lies in its place | left out, and named |
+| Another mount that reaches a login, such as `source=${localEnv:HOME}` | allowed with the host's logins | refused without `--logins host` |
 | `${localEnv:GH_TOKEN}` and other login variables | read with the host's logins | refused without `--logins host` |
+| Any other mount of a host path outside the clone, such as `source=${localEnv:HOME}/.ssh` | allowed | only with `--allow-host-path`, see [below](#paths-and-variables-of-the-host) |
+| `${localEnv:...}` of any other variable | read | only with `--allow-host-env`, see [below](#paths-and-variables-of-the-host) |
 | A mount of Brood's settings and login profiles | allowed with the host's logins | refused without `--logins host` |
-| A mount of Brood's copy of Claude Code, such as `source=${localEnv:HOME}/.cache` | refused, unless it is the whole home with the host's logins | refused, with the same exception |
+| A mount of Brood's copies of Claude Code and `gh`, such as `source=${localEnv:HOME}/.cache` | refused, unless it is the whole home with the host's logins | refused, with the same exception |
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
@@ -391,26 +452,59 @@ the host's access from it unless you ask
 - **The host's logins.** With the choice `host`, Brood mounts the host's login folders: the one
   `CLAUDE_CONFIG_DIR` names, else `~/.claude`; and the one `GH_CONFIG_DIR` names, else
   `$XDG_CONFIG_HOME/gh` or `~/.config/gh`. They lie at the place the definition's `containerEnv`
-  gives in `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR`, or at `/brood/claude` and `/brood/gh`. A
-  definition that mounts one of them itself, as a NUC project does with `~/.claude`, keeps its
-  mount. A missing host folder is created. Every agent in such a Workspace can read these
-  credentials.
+  gives in `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR`, else where the definition mounts the host's
+  folder, else at `/brood/claude` and `/brood/gh`. A missing host folder is created. Every agent in
+  such a Workspace can read these credentials.
+- **One program alone.** `--logins host:gh` gives the login of `gh` and withholds that of Claude
+  Code, and `host:claude` the other way round. In the web UI, *Start a Workspace* has a switch for
+  each, and beside them whose login it is. For a Git URL that no trusted source matches, both are
+  off.
+- **The definition's own mounts are replaced.** A definition may mount a login folder itself, as a
+  NUC project does with `~/.claude`. Brood leaves that mount out, and any other at a login's place.
+  The phase `logins-replaced` names each, with what lies there now, and the web UI shows it as a
+  warning. The `devcontainer.json` stays as it is.
 - **Refused with a login.** A `remoteEnv` that sets `CLAUDE_CONFIG_DIR` or `GH_CONFIG_DIR`, since
-  Brood's processes would look elsewhere; another mount at a login's place; and two places that
-  coincide or nest.
+  Brood's processes would look elsewhere; and two places that coincide or nest.
+- **Not shown.** The web UI shows no file that holds a login, whatever link leads to it.
 - **No logins.** `brood up` names it in the phase `logins-withheld`. Log in inside the
   Workspace where needed; that login stays in its container and is lost with it.
 - **Read the definition first.** `--logins host` and `--allow-host-command` trust the repository
   with your host: its agents use your accounts, and its host command runs as you.
-- A Workspace keeps the mounts it was created with. To change them, `brood rm` it and `brood up`
-  it again.
+- A Workspace keeps the mounts it was created with. To change them,
+  [rebuild it](#rebuild-a-workspace).
 - A clone made by `--into` and started again by `brood up <folder>` counts as a local folder.
+
+### Paths and variables of the host
+
+The definition of a Git URL may ask for a folder of your host, such as a package cache or `~/.ssh`,
+or for the value of a variable. Brood refuses to start it and names all it asks for, with the
+options that allow each
+([SEC-host-access-asked-for-urls](adr/SEC-host-access-asked-for-urls.md)):
+
+```console
+$ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --allow-host-env EDITOR
+```
+
+- An option allows one path, and none below or above it, or one variable by its name. Each may be
+  given several times. The path that counts is the one a symbolic link leads to.
+- Nothing is remembered, also not for a [trusted source](#trusted-sources): the definition of a
+  clone can change until the next new container.
+- A container that exists keeps its mounts and its environment, and starts without the options. Its
+  commands are read from the definition as it is now: a variable in the start command, or in the
+  create commands where they did not finish, needs `--allow-host-env` at that start too.
+- A mount whose path Brood cannot follow to its end is refused: a link that leads nowhere, or a
+  folder you may not read yourself.
+- A path allows no login, no engine's socket, and no other clone, which have rules of their own.
+- In the web UI, the refused start lists each path and variable with a checkbox, none of them
+  checked. *Start with what is checked* tries again with those.
+- A variable that stands only in the source of a mount needs no option of its own, since the path
+  shows its value. A mount of what lies in the clone needs none either.
 
 ### Login profiles
 
 A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
 account or a GitHub token with few rights
-([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md)):
+([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)):
 
 ```console
 $ brood logins add work
@@ -422,13 +516,14 @@ $ gh auth login
 - `claude` and `gh auth login` sign in inside a Workspace of the profile, and each of its Workspaces
   has the login from then on. `brood up` names what is missing in the phase `logins-missing`.
 - `--logins <name>` chooses it for a new Workspace, `--logins host` the host's own, and
-  `--logins none` none. `--share-logins` is the same as `--logins host`. The web UI offers the
-  choice at each start. Where a start is refused because the definition reaches a login, the web UI
-  offers to start it with the host's logins, and asks first.
+  `--logins none` none. `--logins <name>:gh` gives the login of `gh` alone. `--share-logins` is the
+  same as `--logins host`. The web UI offers the choice at each start. Where a start is refused
+  because the definition reaches a login, the web UI offers to start it with the host's logins, and
+  asks first.
 - `brood settings logins.default <name>` gives it to each local folder that names no other. A Git
   URL gets a login only where you name it at its start or trust its source.
-- A definition's own mount of `~/.claude` or of gh's folder gets the profile's folder in its place,
-  which the phase `logins-replaced` names. Any other mount that reaches a login is refused.
+- A definition's own mount of `~/.claude` or of gh's folder gives way to the profile's folder. Any
+  other mount that reaches a login is refused.
 - A profile has settings, plugins, and transcripts of its own, which its Workspaces share. Every
   process in them can read its logins.
 - `brood logins` lists the profiles, and `brood logins rm <name>` removes one that no Workspace has.
@@ -557,10 +652,9 @@ from `xauth`. It gives `/dev/dri` with its groups too, where the host has a GPU;
 renders in software. `bun tauri dev` in the Workspace then opens its window on your desktop.
 
 - It takes effect when the container is created. A container made without it starts as it is, and
-  `brood up` names `brood rm <name>` and `brood up --display`, which create it anew. In the web UI,
-  *Show its windows on this host* in the Workspace's menu does both after it asks; for a Git URL's
-  Workspace it names the two commands. The tab Run offers the same where a program's output says
-  that it found no display.
+  `brood up` names how to create it anew; `brood rebuild <name> --display` does so in one step. In
+  the web UI, *Show its windows on this host* in the Workspace's menu does it after it asks. The tab
+  Run offers the same where a program's output says that it found no display.
 - The display is the one of the environment `brood up` or `brood serve` runs in. Where it has none,
   as over SSH, `--display` refuses, and a definition's ask is named and the Workspace starts
   without it. The X11 cookie is written again at each start, and `brood rm` removes it.
@@ -577,7 +671,8 @@ renders in software. `bun tauri dev` in the Workspace then opens its window on y
 with their options. Brood installs them and their dependencies in order into an image derived
 from `image` or the build, kept for the next Workspace of an equal definition. A
 `devcontainer-lock.json` beside the definition pins their digests. A Feature's `capAdd` and
-`securityOpt` are named and not applied, and a Feature's bind of a host path is refused.
+`securityOpt` are named and not applied, and a Feature's bind of a host path is refused. Brood
+leaves out two Features [whose program it brings itself](#gh-in-a-workspace).
 
 On a Linux host, the Workspace's user takes the host user's UID and GID in the derived image, so
 that it writes into the bound folder. That holds for a source bound from a host folder, under a
@@ -646,8 +741,8 @@ port ([SEC-host-ports-refuse-the-engine §6](adr/SEC-host-ports-refuse-the-engin
 that speaks only TLS is not recognised, but it asks for a client certificate the Workspace lacks.
 A container keeps the ports it was created with. Where it reaches a port that the definition and
 the flags no longer allow, a port dropped from `hostPorts` or a Git URL's port without
-`--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rm <name>` and
-`brood up` create it anew, and for a Git URL `brood up --allow-host-ports` starts it as it is.
+`--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rebuild <name>`
+creates it anew, and for a Git URL `brood up --allow-host-ports` starts it as it is.
 The order of `hostPorts` and a port named twice make no difference. A port the definition adds is
 named, and the container reaches it once created anew
 ([SEC-host-ports-refuse-the-engine §4](adr/SEC-host-ports-refuse-the-engine.md)).
@@ -862,6 +957,9 @@ too. The one you choose shows its history in the chat, the latest messages first
 a click: what you and Claude Code said, what it thought, and the tools it used, with their input and
 result. The page reads it from Claude Code's own record each time and stores none of it.
 
+Under the conversation the chat shows, the list names your prompts in it, the first above. Choose
+one to go to its place in the chat. *Show earlier prompts* reads the ones before.
+
 - **One that runs elsewhere,** as in a shell, is followed every three seconds, and takes no prompt
   from the chat, since two that write one conversation lose messages. The line above the prompt
   opens its terminal, where Brood has one, or goes on in a copy.
@@ -933,9 +1031,41 @@ The output of a terminal is never sent, since it echoes what you type. The outpu
 with any secret it prints. A process shorter than about 2 seconds, or one that started before `brood
 serve`, is not sent. To export, `brood serve` keeps a tunnel to each running Workspace, and shows as
 one more watcher of each process it reads. A collector that is down costs nothing but the data of
-that time: nothing is printed, and no request waits for it. Nothing is passed into the Workspaces;
-software in one that sends telemetry of its own is set up in its `devcontainer.json`
-([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)).
+that time: nothing is printed, and no request waits for it
+([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
+
+#### Telemetry of the Workspaces' own software
+
+What Claude Code costs and which tools it calls, it alone knows. It sends that itself, once
+variables of its container say so. Brood sets them in each new container where telemetry is on and
+you name the collector's address as a container reaches it:
+
+```console
+$ brood settings telemetry.otlp http://localhost:4318
+$ brood settings telemetry.workspaces.endpoint http://172.17.0.1:4318
+```
+
+`localhost` is the container itself there. `172.17.0.1` is the host on Docker's usual bridge; the
+collector has to listen on that address too. These settings decide the variables:
+
+| Setting | At first | Variable |
+|---|---|---|
+| `telemetry.workspaces.endpoint` | none | `OTEL_EXPORTER_OTLP_ENDPOINT` |
+| `telemetry.workspaces.protocol` | `http/protobuf` | `OTEL_EXPORTER_OTLP_PROTOCOL`; also `http/json` or `grpc` |
+| `telemetry.workspaces.metrics`, `.logs`, `.traces` | `true` | `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`: `otlp`, or `none` for `false` |
+| `telemetry.workspaces.metricInterval` | `10000` | `OTEL_METRIC_EXPORT_INTERVAL`, in milliseconds |
+| `claude.telemetry` | `true` | `CLAUDE_CODE_ENABLE_TELEMETRY`; with `false`, none of the ones below is set |
+| `claude.telemetryTraces` | `true` | `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, a beta of Claude Code |
+| `claude.telemetryLogInterval` | `5000` | `OTEL_LOGS_EXPORT_INTERVAL`, in milliseconds |
+| `claude.telemetryRepository` | `true` | `OTEL_METRICS_INCLUDE_REPOSITORY` |
+
+- The dialog *Settings* of the web UI has them in its sections *Telemetry* and *Claude Code*.
+- A change holds for the next container; a Workspace that exists takes it up with
+  [`brood rebuild`](#rebuild-a-workspace). A variable that `containerEnv` sets itself wins.
+- Claude Code names the account of its login in what it sends, its e-mail address included. It
+  sends the text of no prompt and no answer, unless a variable such as `OTEL_LOG_USER_PROMPTS`
+  asks for it.
+- Any process in a Workspace can send to that address, also one of a Git URL's repository.
 
 ## 10. When `brood up` refuses
 
@@ -951,6 +1081,7 @@ a refusal or a failure.
 | `a Workspace named '<name>' already exists` | another source has that name | rename the folder, or `brood rm` the other |
 | `is no Workspace name` | the folder's or repository's name breaks the rule of chapter 3 | rename the folder |
 | `--logins host` | a definition reaches a login its Workspace does not get | read the definition, then add the option, or change the definition |
+| `which a start allows only by name` | a Git URL's definition mounts a path of the host or reads a variable | read the definition, then add the options the message names |
 | `--allow-host-command` | a Git URL's `initializeCommand` | read it, then add the option |
 | `container engine's socket` | a mount of a folder that holds the socket, or a `workspaceMount` that reaches it | mount a folder without the socket; no Workspace may reach the engine |
 | `the container engine failed` | the engine is not reached, or refused a call | check `DOCKER_HOST`, see [chapter 2](#ready-the-engine) |
@@ -965,8 +1096,8 @@ Other troubles:
   where [chapter 6](#6-what-brood-reads-of-devcontainerjson) says: not under rootless Docker, not
   for a root user, and not where `brood up` named the IDs as kept in the phase `not-applied`.
 - **`Permission denied` on the bound folder, on a host with SELinux.** A container created
-  before Brood disabled the label keeps SELinux's separation; `brood rm` it and `brood up` it
-  again. `brood up` names the phase `selinux-off` for the new one
+  before Brood disabled the label keeps SELinux's separation; `brood rebuild` it.
+  Brood names the phase `selinux-off` for the new one
   ([chapter 6](#6-what-brood-reads-of-devcontainerjson)).
 - **Claude Code is not installed.** The host has no `curl`, and the image lacks `bash`, or `curl`
   and `wget`; `brood up` named it. Install `curl` on the host, or add them to the image.
@@ -1003,8 +1134,7 @@ Other troubles:
 
 4. A Workspace keeps the container it was created with. To take up what a new version changes in
    a container, such as its mounts or the logins of
-   [chapter 5](#5-git-urls-and-the-hosts-logins), `brood rm` it and `brood up` it again. Its
-   folder or clone stays.
+   [chapter 5](#5-git-urls-and-the-hosts-logins), `brood rebuild` it. Its folder or clone stays.
 
 Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say what changed.
 
@@ -1014,10 +1144,11 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 
 | Command | What it does |
 |---|---|
-| `brood up <folder or url>` | start a Workspace; `--into`, `--claude`, `--no-claude`, `--allow-host-command`, `--logins`, `--share-logins`, `--allow-host-ports`, `--display` |
+| `brood up <folder or url>` | start a Workspace; `--into`, `--claude`, `--no-claude`, `--allow-host-command`, `--allow-host-path`, `--allow-host-env`, `--logins`, `--share-logins`, `--allow-host-ports`, `--display` |
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
 | `brood stop <name>` | stop a Workspace and keep its container; `--force` |
+| `brood rebuild <name>` | replace a Workspace's container with one of its definition as it is now; `--no-cache`, `--force`, and the options of `brood up` but `--into` |
 | `brood rm <name>` | remove a Workspace's container; `--force` |
 | `brood ping [<name>]` | place the Brood Server and print its Handshake |
 | `brood restart-server [<name>]` | start the Brood Server of this `brood` |

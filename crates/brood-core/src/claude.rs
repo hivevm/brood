@@ -1,12 +1,14 @@
 //! The logins a Workspace gets: the configuration folders of Claude Code and of `gh`, the host's
-//! own or a profile's, or none (SEC-logins-chosen-per-workspace). The host's are mounted where the
-//! Definition does not mount them itself; a profile's take the place of such a mount.
+//! own or a profile's, or none (SEC-logins-chosen-per-program). They take the place of what the
+//! Definition mounts for them.
 
 use std::path::{Component, Path, PathBuf};
 
 use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
+use crate::host_copy::{self, Program};
+use crate::profiles::{Logins, Source};
 
 /// A configuration folder that holds a login.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,8 +36,8 @@ impl Login {
         }
     }
 
-    /// The folder a profile keeps it in (§6).
-    pub(crate) fn folder_of_profile(self) -> &'static str {
+    /// Its word in a choice of logins (§2), and the folder a profile keeps it in (§6).
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Gh => "gh",
@@ -86,27 +88,18 @@ pub struct Shared {
     pub folders: Vec<PathBuf>,
     /// The Workspace gets no login (§4).
     pub withheld: bool,
-    /// Each mount of the Definition that a profile's folder took the place of, as a sentence (§8).
+    /// Each mount of the Definition that was left out, and what lies there now, as a sentence (§8).
     pub replaced: Vec<String>,
 }
 
 /// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
 /// and the rest as written: a folder that does not exist yet still compares by where it would lie.
-/// Paths compare with `..` removed (SEC-logins-chosen-per-workspace §4): a `..` with no name
+/// Paths compare with `..` removed (SEC-logins-chosen-per-program §4): a `..` with no name
 /// before it is dropped, where `brood_devcontainer::normal` keeps it, since that one cleans paths
 /// that may be relative and must not climb out unseen. For an absolute path the two agree once
 /// links are resolved, as `/..` is `/`; only a relative path, a bind source of `share`, differs.
 pub(crate) fn resolved(path: &Path) -> PathBuf {
-    let mut lexical = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                lexical.pop();
-            }
-            other => lexical.push(other),
-        }
-    }
+    let lexical = without_dots(path);
     let mut existing = lexical.as_path();
     let mut rest = Vec::new();
     loop {
@@ -123,15 +116,39 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
     }
 }
 
-/// The mounts and variables that give the Workspace of `definition` the host's logins found
-/// through `env` (§3). A Definition that mounts a host folder itself keeps its mount, and
-/// gets none added for it. Refuses, before any call to the engine, what would leave a Workspace
-/// without a login (§1, §3).
-pub fn share(
-    definition: &Definition,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Shared, CoreError> {
-    let folder = |login: Login| match login.host_folder(env) {
+/// Where `resolved` cannot say where `path` ends on the host, and why: at a link that leads
+/// nowhere, or below a folder this user may not read. A part that does not exist yet is none.
+pub(crate) fn unfollowed(path: &Path) -> Option<(PathBuf, std::io::Error)> {
+    for existing in without_dots(path).ancestors() {
+        match std::fs::canonicalize(existing) {
+            Ok(_) => return None,
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound || existing.is_symlink() => {
+                return Some((existing.to_path_buf(), e));
+            }
+            Err(_) => {}
+        }
+    }
+    None
+}
+
+/// `path` without `.` and `..`, its links left as they are.
+fn without_dots(path: &Path) -> PathBuf {
+    let mut lexical = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                lexical.pop();
+            }
+            other => lexical.push(other),
+        }
+    }
+    lexical
+}
+
+/// The host's folder of `login`, or why there is none that the engine can bind (§3).
+fn host_login(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Result<PathBuf, CoreError> {
+    match login.host_folder(env) {
         Some(host) if host.is_absolute() => Ok(host),
         Some(host) => Err(CoreError::Workspace(format!(
             "the host's {} folder '{}' is no absolute path; set {} to one",
@@ -144,48 +161,123 @@ pub fn share(
             login.name(),
             login.variable()
         ))),
-    };
-    give(definition, &folder)
+    }
 }
 
-/// Gives the Workspace of `definition` the logins of the profile `name`. Its folders take the place
-/// of each mount of the host's own, in `definition` itself; what remains of it may reach no login
-/// (§8).
-pub fn give_profile(
+/// Gives the Workspace of `definition` the logins of `choice` (§3), and withholds the others (§4).
+/// It takes each mount out of `definition` that binds a login folder of the host, or that lies
+/// where a login goes, and names it. Refuses, before any call to the engine, what would leave the
+/// Workspace without a login it is given, and what remains that reaches one it is not.
+pub fn apply(
     definition: &mut Definition,
-    name: &str,
     env: &dyn Fn(&str) -> Option<String>,
+    choice: &Logins,
 ) -> Result<Shared, CoreError> {
-    let profile = crate::profiles::folder(env, name)?;
-    let mut remains = definition.clone();
-    remains.mounts.clear();
-    let mut replaced = Vec::new();
-    for mount in &mut definition.mounts {
-        let source = crate::host_path(mount).map(resolved);
-        let login = Login::ALL.into_iter().find(|login| {
-            let hosts = candidate_folders(*login, env);
-            source.is_some() && hosts.iter().any(|h| Some(resolved(h)) == source)
+    let file = definition.file.display().to_string();
+    let refuse = |why: String| CoreError::Workspace(format!("{file}: {why}"));
+    let profile = match choice.profile() {
+        Some(name) => Some(crate::profiles::folder(env, name)?),
+        None => None,
+    };
+    let whose = |login: Login| match choice.profile() {
+        Some(name) => format!("the {} login of the profile '{name}'", login.name()),
+        None => format!("the host's {} login", login.name()),
+    };
+    // The mounts of the host's own folders, each with its login.
+    let mut own: Vec<(Login, Mount)> = Vec::new();
+    for mount in std::mem::take(&mut definition.mounts) {
+        let source = crate::host_path(&mount).map(resolved);
+        let login = source.and_then(|source| {
+            let holds = |login: &Login| {
+                let folders = candidate_folders(*login, env);
+                folders.iter().any(|f| resolved(f) == source)
+            };
+            Login::ALL.into_iter().find(holds)
         });
-        let Some(login) = login else {
-            remains.mounts.push(mount.clone());
-            continue;
-        };
-        let folder = profile.join(login.folder_of_profile());
-        replaced.push(format!(
-            "the mount {} → {} of the definition: the Workspace gets the {} login of the profile \
-             '{name}' there",
-            mount.source.as_deref().unwrap_or_default(),
-            mount.target,
-            login.name()
-        ));
-        *mount = login_mount(&folder, mount.target.clone());
+        match login {
+            Some(login) => own.push((login, mount)),
+            None => definition.mounts.push(mount),
+        }
     }
-    withhold(&remains, env)?;
-    let folder = |login: Login| Ok(profile.join(login.folder_of_profile()));
-    Ok(Shared {
-        replaced,
-        ..give(definition, &folder)?
-    })
+    let left_out = |mount: &Mount, now: String| {
+        format!(
+            "the mount {} → {} of the definition: {now}",
+            mount.source.as_deref().unwrap_or("(none)"),
+            mount.target
+        )
+    };
+    let mut shared = Shared::default();
+    for login in Login::ALL {
+        let own = || own.iter().filter(|(l, _)| *l == login).map(|(_, m)| m);
+        if !choice.gives(login) {
+            let now = || format!("the Workspace gets no login of {}", login.name());
+            shared.replaced.extend(own().map(|m| left_out(m, now())));
+            continue;
+        }
+        if definition.remote_env.contains_key(login.variable()) {
+            return Err(refuse(format!(
+                "remoteEnv: {} would hide the {} login this Workspace gets; \
+                 set it in containerEnv instead",
+                login.variable(),
+                login.name()
+            )));
+        }
+        let folder = match &profile {
+            Some(profile) => profile.join(login.key()),
+            None => host_login(login, env)?,
+        };
+        // Made where it is missing: the engine binds no missing source.
+        shared.folders.push(folder.clone());
+        let named = definition.container_env.get(login.variable());
+        let target = match named.filter(|target| !target.is_empty()) {
+            Some(target) => target.clone(),
+            None => own().next().map_or_else(
+                || {
+                    let target = login.default_target().to_string();
+                    let variable = login.variable().to_string();
+                    shared.env.push((variable, target.clone()));
+                    target
+                },
+                |mount| mount.target.clone(),
+            ),
+        };
+        let lies_there = |m: &Mount| crate::mount_target(&m.target) == crate::mount_target(&target);
+        if lies_there(&definition.workspace_mount) {
+            return Err(refuse(format!(
+                "the Workspace's folder takes the place where it gets the {} login ({target}); \
+                 point {} in containerEnv elsewhere",
+                login.name(),
+                login.variable()
+            )));
+        }
+        if let Some(added) = shared.mounts.iter().find(|m| {
+            let (a, b) = (crate::mount_target(&m.target), crate::mount_target(&target));
+            a.starts_with(&b) || b.starts_with(&a)
+        }) {
+            return Err(refuse(format!(
+                "the logins of Claude Code and gh would lie at {} and {}, which overlap; \
+                 give each a folder of its own in containerEnv",
+                added.target, target
+            )));
+        }
+        let now = || format!("the Workspace gets {} at {target}", whose(login));
+        shared.replaced.extend(own().map(|m| left_out(m, now())));
+        definition.mounts.retain(|mount| {
+            let is_replaced = lies_there(mount);
+            if is_replaced {
+                shared.replaced.push(left_out(mount, now()));
+            }
+            !is_replaced
+        });
+        shared.mounts.push(login_mount(&folder, target));
+    }
+    if *choice != Logins::HOST {
+        let given = |login: &Login| choice.source == Source::Host && choice.gives(*login);
+        let kept_out = Login::ALL.into_iter().filter(|login| !given(login));
+        refuse_ways(definition, env, &kept_out.collect::<Vec<_>>())?;
+    }
+    shared.withheld = choice.source == Source::None;
+    Ok(shared)
 }
 
 /// A writable bind of the login folder `source` at `target`.
@@ -200,90 +292,25 @@ fn login_mount(source: &Path, target: String) -> Mount {
     }
 }
 
-/// The mounts and variables that give the Workspace of `definition` the login folders `folder`
-/// names, each where the Definition does not mount it already (§3).
-fn give(
-    definition: &Definition,
-    folder: &dyn Fn(Login) -> Result<PathBuf, CoreError>,
-) -> Result<Shared, CoreError> {
-    let refuse =
-        |why: String| CoreError::Workspace(format!("{}: {why}", definition.file.display()));
-    let own: Vec<&Mount> = std::iter::once(&definition.workspace_mount)
-        .chain(&definition.mounts)
-        .collect();
-    let mut shared = Shared::default();
-    for login in Login::ALL {
-        if definition.remote_env.contains_key(login.variable()) {
-            return Err(refuse(format!(
-                "remoteEnv: {} would hide the {} login this Workspace gets; \
-                 set it in containerEnv instead",
-                login.variable(),
-                login.name()
-            )));
+impl Login {
+    /// The variables in which its program takes a login, which a Definition may not read from the
+    /// host by `${localEnv:...}` where that login is withheld (SEC-logins-chosen-per-program §4).
+    pub fn token_variables(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &[
+                "ANTHROPIC_API_KEY",
+                "ANTHROPIC_AUTH_TOKEN",
+                "CLAUDE_CODE_OAUTH_TOKEN",
+            ],
+            Self::Gh => &[
+                "GH_TOKEN",
+                "GITHUB_TOKEN",
+                "GH_ENTERPRISE_TOKEN",
+                "GITHUB_ENTERPRISE_TOKEN",
+            ],
         }
-        let host = folder(login)?;
-        // Made where it is missing, whoever mounts it: the engine binds no missing source.
-        shared.folders.push(host.clone());
-        let wanted = resolved(&host);
-        // A mount from the host is a bind, or a volume whose source is an absolute path, by the
-        // one rule of `host_path` (§4), as `withhold` reads it.
-        let mounted = own
-            .iter()
-            .any(|m| crate::host_path(m).is_some_and(|s| resolved(s) == wanted));
-        if mounted {
-            continue;
-        }
-        let target = match definition.container_env.get(login.variable()) {
-            Some(target) if !target.is_empty() => target.clone(),
-            _ => {
-                shared.env.push((
-                    login.variable().to_string(),
-                    login.default_target().to_string(),
-                ));
-                login.default_target().to_string()
-            }
-        };
-        if let Some(other) = own
-            .iter()
-            .find(|m| crate::mount_target(&m.target) == crate::mount_target(&target))
-        {
-            return Err(refuse(format!(
-                "the mount {} → {} takes the place where this Workspace gets the {} login ({}); \
-                 drop that mount, or point {} in containerEnv elsewhere",
-                other.source.as_deref().unwrap_or("(none)"),
-                other.target,
-                login.name(),
-                host.display(),
-                login.variable()
-            )));
-        }
-        if let Some(added) = shared.mounts.iter().find(|m| {
-            let (a, b) = (crate::mount_target(&m.target), crate::mount_target(&target));
-            a.starts_with(&b) || b.starts_with(&a)
-        }) {
-            return Err(refuse(format!(
-                "containerEnv puts the logins of Claude Code and gh at {} and {}, which overlap; \
-                 give each a folder of its own",
-                added.target, target
-            )));
-        }
-        shared.mounts.push(login_mount(&host, target));
     }
-    Ok(shared)
 }
-
-/// The variables in which `gh` and Claude Code take a login, which a Definition whose logins are
-/// withheld may not read from the host by `${localEnv:...}`
-/// (SEC-logins-chosen-per-workspace §4).
-pub const LOGIN_VARIABLES: &[&str] = &[
-    "GH_TOKEN",
-    "GITHUB_TOKEN",
-    "GH_ENTERPRISE_TOKEN",
-    "GITHUB_ENTERPRISE_TOKEN",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "CLAUDE_CODE_OAUTH_TOKEN",
-];
 
 /// Every folder of the host that may hold `login`: the one its variable names, and the default
 /// beside it, since a login may lie in either (§1).
@@ -305,15 +332,15 @@ fn candidate_folders(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Vec<
     folders
 }
 
-/// What a Workspace of `definition` gets where its logins are withheld: nothing. Refuses, before
-/// any call to the engine, a mount of the Definition's own from the host whose source is a login
-/// folder, lies in one, or holds one, as `$HOME` does; and one whose source is no absolute path, or
-/// any such mount where no login folder can be told (SEC-logins-chosen-per-workspace §4). The
-/// folder of Brood's settings and profiles counts too.
-pub fn withhold(
+/// Refuses, before any call to the engine, each way of `definition` to the host's logins of `kept_out`
+/// (SEC-logins-chosen-per-program §4): a mount from the host whose source is a login folder, lies
+/// in one, or holds one, as `$HOME` does; and one whose source is no absolute path, or any such
+/// mount where no login folder can be told. The folder of Brood's settings and profiles counts too.
+fn refuse_ways(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
-) -> Result<Shared, CoreError> {
+    kept_out: &[Login],
+) -> Result<(), CoreError> {
     let refuse = |mount: &Mount, why: String| {
         CoreError::Workspace(format!(
             "{}: the mount {} → {} {why}, which this Workspace does not get; --logins (logins in \
@@ -339,7 +366,7 @@ pub fn withhold(
             ));
         }
         let source = resolved(source);
-        for login in Login::ALL {
+        for login in kept_out.iter().copied() {
             let folders = candidate_folders(login, env);
             if folders.is_empty() {
                 return Err(refuse(
@@ -377,23 +404,22 @@ pub fn withhold(
             ));
         }
     }
-    Ok(Shared {
-        withheld: true,
-        ..Shared::default()
-    })
+    Ok(())
 }
 
 /// Refuses, whatever the choice of logins, a mount of `definition` that reaches the host's copy of
-/// Claude Code, from which every other Workspace is installed (OPS-claude-kept-on-host §5). One
+/// Claude Code or of `gh`, from which every other Workspace is installed
+/// (OPS-claude-kept-on-host §5, OPS-gh-kept-on-host §2). One
 /// that holds the whole home passes here: with the host's logins a Workspace may bind it, and
-/// `withhold` refuses it otherwise.
+/// `apply` refuses it otherwise.
 pub fn refuse_copy(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), CoreError> {
-    let Some(copy) = crate::claude_copy::folder(env).map(|f| resolved(&f)) else {
-        return Ok(());
-    };
+    let copies: Vec<(Program, PathBuf)> = [Program::Claude, Program::Gh]
+        .into_iter()
+        .filter_map(|p| Some((p, resolved(&host_copy::folder(p, env)?))))
+        .collect();
     let home = env("HOME").filter(|h| !h.is_empty());
     let home = home.map(|h| resolved(Path::new(&h)));
     for mount in std::iter::once(&definition.workspace_mount).chain(&definition.mounts) {
@@ -401,13 +427,17 @@ pub fn refuse_copy(
             continue;
         };
         let holds_home = home.as_ref().is_some_and(|h| h.starts_with(&source));
-        if source.starts_with(&copy) || (copy.starts_with(&source) && !holds_home) {
+        let reached = copies.iter().find(|(_, copy)| {
+            source.starts_with(copy) || (copy.starts_with(&source) && !holds_home)
+        });
+        if let Some((program, copy)) = reached {
             return Err(CoreError::Workspace(format!(
-                "{}: the mount {} → {} reaches brood's copy of Claude Code ({}), from which other \
+                "{}: the mount {} → {} reaches brood's copy of {} ({}), from which other \
                  Workspaces are installed; no Workspace may reach it, so drop that mount",
                 definition.file.display(),
                 mount.source.as_deref().unwrap_or_default(),
                 mount.target,
+                program.name(),
                 copy.display()
             )));
         }
@@ -435,7 +465,7 @@ pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-chosen-per-workspace OPS-claude-kept-on-host
+    //! Verifies: SEC-logins-chosen-per-program OPS-claude-kept-on-host
     use super::*;
     use std::collections::{BTreeMap, HashMap};
 
@@ -476,6 +506,8 @@ mod tests {
             host_requirements: Default::default(),
             app_ports: Vec::new(),
             brood: Default::default(),
+            host_variables: Vec::new(),
+            variables_at_start: Default::default(),
             not_acted_on: Vec::new(),
         }
     }
@@ -489,6 +521,18 @@ mod tests {
     }
 
     const HOME: &[(&str, &str)] = &[("HOME", "/nonexistent/home/u")];
+
+    fn choice(text: &str) -> Logins {
+        Logins::parse(text).unwrap()
+    }
+
+    /// `apply` with the host's logins, on a copy of `definition`.
+    fn share(
+        definition: &Definition,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Shared, CoreError> {
+        apply(&mut definition.clone(), env, &Logins::HOST)
+    }
 
     fn shown(mounts: &[Mount]) -> Vec<(&str, &str)> {
         mounts
@@ -546,44 +590,95 @@ mod tests {
     }
 
     #[test]
-    fn a_definition_that_mounts_a_login_keeps_its_mount_and_names_the_place_of_the_other() {
-        let d = definition(
-            vec![bind("/nonexistent/home/u/.claude", "/home/vscode/.claude")],
-            &[
-                ("CLAUDE_CONFIG_DIR", "/home/vscode/.claude"),
-                ("GH_CONFIG_DIR", "/home/vscode/.config/gh"),
-            ],
-        );
-        let shared = share(&d, &host(HOME)).unwrap();
-        assert_eq!(
-            shown(&shared.mounts),
-            [("/nonexistent/home/u/.config/gh", "/home/vscode/.config/gh")]
-        );
-        assert!(shared.env.is_empty());
-        // Both folders are made where missing, the one the definition mounts included.
-        assert_eq!(
-            shared.folders,
-            [
-                PathBuf::from("/nonexistent/home/u/.claude"),
-                PathBuf::from("/nonexistent/home/u/.config/gh")
-            ]
-        );
-    }
-
-    #[test]
-    fn a_login_mounted_by_a_volume_named_by_its_absolute_path_gets_no_second_mount() {
-        let volume = Mount {
+    fn the_hosts_login_takes_the_place_of_the_definitions_mount_and_names_it() {
+        let claude = "/nonexistent/home/u/.claude";
+        let read_only = Mount {
             kind: MountKind::Volume,
-            ..bind("/nonexistent/home/u/.claude", "/home/vscode/.claude")
+            read_only: true,
+            ..bind(claude, "/home/vscode/.claude")
         };
-        let shared = share(&definition(vec![volume], &[]), &host(HOME)).unwrap();
+        // Without a variable, the login lies where the definition mounts it, and nowhere else.
+        let mut d = definition(vec![bind("/data", "/data"), read_only.clone()], &[]);
+        let shared = apply(&mut d, &host(HOME), &Logins::HOST).unwrap();
+        assert_eq!(d.mounts, [bind("/data", "/data")]);
         assert_eq!(
-            shown(&shared.mounts),
-            [("/nonexistent/home/u/.config/gh", "/brood/gh")]
+            shared.mounts,
+            [
+                bind(claude, "/home/vscode/.claude"),
+                bind("/nonexistent/home/u/.config/gh", "/brood/gh"),
+            ]
         );
         assert_eq!(
             shared.env,
             [("GH_CONFIG_DIR".to_string(), "/brood/gh".to_string())]
+        );
+        assert_eq!(shared.replaced.len(), 1);
+        let replaced = &shared.replaced[0];
+        assert!(
+            replaced.contains(&format!("{claude} → /home/vscode/.claude"))
+                && replaced.contains("the host's Claude Code login at /home/vscode/.claude"),
+            "{replaced}"
+        );
+        // The variable names the place before the mount does.
+        let mut d = definition(vec![read_only], &[("CLAUDE_CONFIG_DIR", "/cfg")]);
+        let shared = apply(&mut d, &host(HOME), &Logins::HOST).unwrap();
+        assert_eq!(shown(&shared.mounts)[0], (claude, "/cfg"));
+        assert!(d.mounts.is_empty() && shared.replaced[0].contains("login at /cfg"));
+    }
+
+    #[test]
+    fn a_choice_of_one_program_gives_its_login_and_withholds_the_other() {
+        let mounts = || {
+            vec![
+                bind("/nonexistent/home/u/.claude", "/c"),
+                bind("/nonexistent/home/u/.config/gh", "/g"),
+            ]
+        };
+        for (text, given, withheld) in [
+            ("host:gh", Login::Gh, Login::Claude),
+            ("host:claude", Login::Claude, Login::Gh),
+        ] {
+            let mut d = definition(mounts(), &[]);
+            // The variable of a login that is withheld hides nothing.
+            d.remote_env.insert(withheld.variable().into(), None);
+            let shared = apply(&mut d, &host(HOME), &choice(text)).unwrap();
+            assert!(d.mounts.is_empty() && !shared.withheld, "{text}");
+            let folder = given.host_folder(&host(HOME)).unwrap();
+            assert_eq!(shared.folders, std::slice::from_ref(&folder), "{text}");
+            assert_eq!(shared.mounts.len(), 1, "{text}");
+            assert_eq!(shared.mounts[0].source, Some(folder.display().to_string()));
+            let named = |what: &str| shared.replaced.iter().any(|r| r.contains(what));
+            assert!(named(&format!("gets no login of {}", withheld.name())));
+            assert!(named(&format!("the host's {} login", given.name())));
+            // Every other way to the one withheld is refused, and none to the one given.
+            for login in [given, withheld] {
+                let below = login.host_folder(&host(HOME)).unwrap().join("x");
+                let mut d = definition(vec![bind(below.to_str().unwrap(), "/x")], &[]);
+                let applied = apply(&mut d, &host(HOME), &choice(text));
+                assert_eq!(applied.is_err(), login == withheld, "{text}");
+            }
+            let mut d = definition(vec![bind("/nonexistent/home/u", "/home")], &[]);
+            apply(&mut d, &host(HOME), &choice(text)).unwrap_err();
+        }
+    }
+
+    #[test]
+    fn a_withheld_login_is_left_out_where_the_definition_mounts_its_folder() {
+        let mut d = definition(
+            vec![
+                bind("/nonexistent/home/u/.claude", "/c"),
+                bind("/data", "/data"),
+            ],
+            &[],
+        );
+        let shared = apply(&mut d, &host(HOME), &Logins::NONE).unwrap();
+        assert_eq!(d.mounts, [bind("/data", "/data")]);
+        assert!(shared.withheld && shared.mounts.is_empty() && shared.env.is_empty());
+        assert!(shared.folders.is_empty());
+        assert!(
+            shared.replaced[0].contains("gets no login of Claude Code"),
+            "{:?}",
+            shared.replaced
         );
     }
 
@@ -616,18 +711,23 @@ mod tests {
     }
 
     #[test]
-    fn another_source_where_a_login_must_go_is_refused() {
-        let d = definition(
-            vec![bind("/data/cfg", "/cfg/")],
+    fn another_source_where_a_login_must_go_is_replaced_and_the_workspaces_folder_refused() {
+        let mut d = definition(
+            vec![bind("/data/cfg", "/cfg/"), bind("/data/gh", "/brood/gh")],
             &[("CLAUDE_CONFIG_DIR", "/cfg")],
         );
-        let error = share(&d, &host(HOME)).unwrap_err().to_string();
-        assert!(
-            error.contains("the mount /data/cfg → /cfg/ takes the place"),
-            "{error}"
-        );
-        assert!(error.contains("Claude Code login"), "{error}");
-        let d = definition(vec![bind("/data/gh", "/brood/gh")], &[]);
+        let shared = apply(&mut d, &host(HOME), &Logins::HOST).unwrap();
+        assert!(d.mounts.is_empty());
+        for (named, what) in shared
+            .replaced
+            .iter()
+            .zip(["/data/cfg → /cfg/", "/data/gh"])
+        {
+            assert!(named.contains(what), "{named}");
+        }
+        assert_eq!(shared.replaced.len(), 2);
+        let mut d = definition(vec![], &[]);
+        d.workspace_mount = bind("/src/alpha", "/brood/gh");
         let error = share(&d, &host(HOME)).unwrap_err().to_string();
         assert!(error.contains("gh login"), "{error}");
     }
@@ -642,11 +742,8 @@ mod tests {
         let home = root.join("home").display().to_string();
         let vars = [("HOME", home.as_str())];
         let shared = share(&d, &host(&vars)).unwrap();
-        assert!(
-            shared.mounts.iter().all(|m| m.target != "/brood/claude"),
-            "{:?}",
-            shared.mounts
-        );
+        assert_eq!(shared.mounts[0].target, "/c", "{:?}", shared.mounts);
+        assert_eq!(shared.replaced.len(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -680,21 +777,20 @@ mod tests {
             ],
             &[],
         );
-        let shared = give_profile(&mut d, "work", &env).unwrap();
-        assert_eq!(shared.mounts, []);
+        let shared = apply(&mut d, &env, &choice("work")).unwrap();
         assert_eq!(shared.env, []);
         assert_eq!(shared.replaced.len(), 2, "{:?}", shared.replaced);
+        assert_eq!(d.mounts, [bind("/data", "/data")]);
         assert_eq!(
-            d.mounts,
+            shared.mounts,
             [
-                bind("/data", "/data"),
                 bind(&path(work.join("claude")), "/home/vscode/.claude"),
                 bind(&path(work.join("gh")), "/home/vscode/.config/gh"),
             ]
         );
         // Without such a mount, they lie where the host's would.
         let mut plain = definition(vec![], &[]);
-        let shared = give_profile(&mut plain, "work", &env).unwrap();
+        let shared = apply(&mut plain, &env, &choice("work")).unwrap();
         assert_eq!(
             shown(&shared.mounts),
             [
@@ -748,23 +844,25 @@ mod tests {
         ] {
             let source = source.display().to_string();
             let mut d = definition(vec![bind(&source, "/x")], &[]);
-            let error = give_profile(&mut d, "work", &env).unwrap_err().to_string();
+            let error = apply(&mut d, &env, &choice("work"))
+                .unwrap_err()
+                .to_string();
             assert!(
                 error.contains("→ /x") && error.contains("--logins"),
                 "{error}"
             );
             // Nor may it where the logins are withheld.
-            let d = definition(vec![bind(&source, "/x")], &[]);
-            withhold(&d, &env).unwrap_err();
+            let mut d = definition(vec![bind(&source, "/x")], &[]);
+            apply(&mut d, &env, &Logins::NONE).unwrap_err();
         }
         // The folder of the Workspace itself is replaced by nothing.
         let mut d = definition(vec![], &[]);
         d.workspace_mount = bind(home.join(".claude").to_str().unwrap(), "/w");
-        give_profile(&mut d, "work", &env).unwrap_err();
+        apply(&mut d, &env, &choice("work")).unwrap_err();
         let mut d = definition(vec![], &[]);
         d.remote_env.insert("GH_CONFIG_DIR".into(), None);
-        give_profile(&mut d, "work", &env).unwrap_err();
-        let error = give_profile(&mut definition(vec![], &[]), "gone", &env);
+        apply(&mut d, &env, &choice("work")).unwrap_err();
+        let error = apply(&mut definition(vec![], &[]), &env, &choice("gone"));
         let error = error.unwrap_err().to_string();
         assert!(
             error.contains("no login profile is named 'gone'"),

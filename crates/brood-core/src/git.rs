@@ -345,7 +345,8 @@ async fn checked<B: Backend>(
             )));
         }
     }
-    // Nothing else writes to the clone while `brood up` runs, so the path stays as checked.
+    // Nothing else writes to the clone while `brood up` runs, and a rebuild holds the old container
+    // still while the context is read (`build::image`), so the path stays as checked.
     Ok(path)
 }
 
@@ -378,6 +379,29 @@ pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<b
     backend.create_volume(VOLUME).await?;
     let config = volume_config(backend, &repo_name(url)?).await?;
     Ok(config.is_some_and(|c| origin_of(&c).is_some_and(|o| same_repository(&o, url))))
+}
+
+/// Refuses the clone in the host folder `folder` where its `origin` was changed since Brood made it
+/// (SEC-logins-given-by-trusted-sources §5).
+pub(crate) fn check_host_clone(
+    folder: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CoreError> {
+    let config = folder.join(".git/config");
+    refuse_host_links(folder, &config)?;
+    let config = std::fs::read_to_string(config).unwrap_or_default();
+    if let Some(url) = origin_of(&config) {
+        let place = folder.display().to_string();
+        clones::origin(env, mark_of(&config).as_deref(), &url, Some(folder), &place)?;
+    }
+    Ok(())
+}
+
+/// Whether the folder `folder` on the host carries the mark of a clone Brood made, and whether it
+/// names an `origin` at all.
+pub(crate) fn host_clone_signs(folder: &Path) -> (bool, bool) {
+    let config = std::fs::read_to_string(folder.join(".git/config")).unwrap_or_default();
+    (mark_of(&config).is_some(), origin_of(&config).is_some())
 }
 
 /// The URL of the remote `origin` in the text of a `.git/config`.

@@ -476,6 +476,17 @@ fn a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context() {
     assert!(stdout.starts_with("built-from-clone\n"), "{stdout}");
     assert!(stdout.contains("Dockerfile"), "{stdout}");
     assert!(!stdout.contains("README"), "{stdout}");
+
+    // A rebuild pauses the running container while it reads the clone, and then replaces it.
+    let (ok, _, stderr) = fixture.brood(&["exec", "--", "touch", "/tmp/by-hand"]);
+    assert!(ok, "{stderr}");
+    let (ok, _, stderr) = fixture.brood(&["rebuild", &name, "--no-claude", "--force"]);
+    assert!(ok, "brood rebuild {name} failed: {stderr}");
+    let seen = "cat /built; ls -A /tmp";
+    let (ok, stdout, stderr) = fixture.brood(&["exec", "--", "sh", "-c", seen]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.starts_with("built-from-clone\n"), "{stdout}");
+    assert!(!stdout.contains("by-hand"), "{stdout}");
 }
 
 #[test]

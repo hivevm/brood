@@ -47,6 +47,7 @@ function apply() {
     else control.value = value;
   }
   showTrusted();
+  showTelemetry();
   for (const control of hostControls) applyHost(control, hostSettings[control.dataset.hostSetting]);
   for (const listener of listeners) listener(settings);
 }
@@ -70,6 +71,19 @@ for (const control of controls) {
 
 // The host's settings, by their keys, as the API answered last.
 export const hostSettings = {};
+let telemetryIsOn = false;
+
+// Says where the variables of the telemetry reach no container
+// (OPS-telemetry-of-serve-and-workspaces §7, §9).
+function showTelemetry() {
+  const note = !telemetryIsOn ? "Telemetry is off: without a collector in the section Telemetry, nothing here has an effect."
+    : !hostSettings["telemetry.workspaces.endpoint"]?.value ? "Nothing here has an effect until the section Telemetry names the collector's address as a container reaches it."
+    : "";
+  for (const line of dialog.querySelectorAll("[data-telemetry-note]")) {
+    line.textContent = note;
+    line.hidden = !note;
+  }
+}
 
 // Shows a setting of the host. One the API did not answer, or a variable sets, takes no change.
 function applyHost(control, setting) {
@@ -77,6 +91,10 @@ function applyHost(control, setting) {
   control.disabled = !setting || byVariable;
   if (control.type === "checkbox") control.checked = setting?.value ?? false;
   else control.value = setting?.value ?? "";
+  // A choice of logins that the CLI made and the list lacks, such as one program of a profile.
+  if (control.matches("[data-login-profiles]") && setting && control.value !== setting.value) {
+    control.append(new Option(setting.value, setting.value, true, true));
+  }
   control.parentElement.querySelector("small").textContent = byVariable
     ? `The variable ${setting.from} of brood serve sets this.`
     : setting?.waitsForServe ? "A change waits for the next brood serve." : "";
@@ -106,7 +124,9 @@ function askHost(first = async () => {}) {
     }
     try {
       showProfiles((await request("logins")).profiles);
-      for (const setting of (await request("settings")).settings) hostSettings[setting.key] = setting;
+      const answer = await request("settings");
+      for (const setting of answer.settings) hostSettings[setting.key] = setting;
+      telemetryIsOn = answer.telemetryIsOn;
     } catch (e) {
       error ||= e.message;
     }
@@ -159,8 +179,12 @@ document.getElementById("add-profile").addEventListener("submit", async (event) 
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
 // (SEC-logins-given-by-trusted-sources §2).
-const loginsNamed = (logins) => ({ host: "the host's own logins", none: "no login" }[logins]
-  ?? `the logins of the profile ${logins}`);
+function loginsNamed(logins) {
+  if (logins === "none") return "no login";
+  const [source, only] = logins.split(":");
+  const whose = source === "host" ? "the host's own" : `the profile ${source}'s`;
+  return only ? `${whose} login of ${only === "gh" ? "gh" : "Claude Code"} alone` : `${whose} logins`;
+}
 
 // A source in the one form in which two spellings of it compare, as the API compares them.
 function sameForm(source) {
@@ -220,7 +244,9 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
 for (const control of hostControls) {
   control.addEventListener("change", () => {
     // `null` takes a setting back, and so does an emptied text.
-    const value = control.type === "checkbox" ? control.checked : control.value.trim() || null;
+    const text = control.value.trim();
+    const value = control.type === "checkbox" ? control.checked
+      : control.type === "number" && text ? control.valueAsNumber : text || null;
     changeHost({ [control.dataset.hostSetting]: value });
   });
 }

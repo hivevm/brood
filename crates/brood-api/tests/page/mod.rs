@@ -1,0 +1,703 @@
+//! The page of the web UI in a headless Chromium, driven over the DevTools protocol.
+//!
+//! A test asks the page by a JavaScript expression and waits until it holds. Without a browser the
+//! tests say that they skipped; in CI, where `CI` is set, they fail, so that none is skipped there
+//! unseen.
+
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
+
+use super::{FIRST, Fake, SECOND, Served, TWO, conversations};
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// How long the page may take until an expression holds.
+const WAIT: Duration = Duration::from_secs(20);
+
+/// The browser the tests run, or `None` where there is none.
+fn browser() -> Option<std::path::PathBuf> {
+    let found = std::env::split_paths(&std::env::var_os("PATH")?)
+        .flat_map(|dir| ["chromium", "google-chrome", "chromium-browser"].map(|b| dir.join(b)))
+        .find(|path| path.is_file());
+    assert!(
+        found.is_some() || std::env::var_os("CI").is_none(),
+        "no Chromium on the PATH, which CI needs"
+    );
+    found
+}
+
+/// One tab of a browser of its own, which ends with it.
+struct Page {
+    process: Child,
+    profile: std::path::PathBuf,
+    socket: Socket,
+    session: Value,
+    calls: u64,
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        let _ = std::fs::remove_dir_all(&self.profile);
+    }
+}
+
+impl Page {
+    /// Opens the page of `served` as `brood serve` prints it, or `None` without a browser.
+    async fn open(served: &Served, case: &str) -> Option<Self> {
+        let Some(browser) = browser() else {
+            eprintln!("skipped: no Chromium on the PATH");
+            return None;
+        };
+        let profile =
+            std::env::temp_dir().join(format!("brood-page-{}-{case}", std::process::id()));
+        let mut process = Command::new(browser)
+            // The page is the test's own, and a container lets no sandbox of Chromium's start.
+            .args([
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--disable-dev-shm-usage",
+                "--no-first-run",
+                "--window-size=1200,700",
+                "--remote-debugging-port=0",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg("about:blank")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(process.stderr.take().unwrap()).lines();
+        let address = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find_map(|l| l.strip_prefix("DevTools listening on ").map(str::to_string))
+            .expect("the browser names its address");
+        // What it prints later is read too, or it would wait for a reader.
+        std::thread::spawn(move || lines.for_each(drop));
+        let (socket, _) = tokio_tungstenite::connect_async(&address).await.unwrap();
+        let mut page = Self {
+            process,
+            profile,
+            socket,
+            session: Value::Null,
+            calls: 0,
+        };
+        let url = format!("http://{}/?token={}", served.address, served.token);
+        let target = page
+            .call("Target.createTarget", json!({ "url": url }))
+            .await["targetId"]
+            .clone();
+        let attach = json!({ "targetId": target, "flatten": true });
+        page.session = page.call("Target.attachToTarget", attach).await["sessionId"].clone();
+        Some(page)
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        self.calls += 1;
+        let mut call = json!({ "id": self.calls, "method": method, "params": params });
+        if !self.session.is_null() {
+            call["sessionId"] = self.session.clone();
+        }
+        self.socket
+            .send(Message::text(call.to_string()))
+            .await
+            .unwrap();
+        loop {
+            let message = tokio::time::timeout(WAIT, self.socket.next())
+                .await
+                .unwrap_or_else(|_| panic!("{method} got no answer"))
+                .unwrap()
+                .unwrap();
+            let Ok(text) = message.to_text() else {
+                continue;
+            };
+            let Ok(mut answer) = serde_json::from_str::<Value>(text) else {
+                continue;
+            };
+            if answer["id"] == self.calls {
+                assert!(answer["error"].is_null(), "{method}: {}", answer["error"]);
+                return answer["result"].take();
+            }
+        }
+    }
+
+    /// What `expression` is in the page, or what it threw.
+    async fn ask(&mut self, expression: &str) -> Result<Value, String> {
+        let asked = json!({
+            "expression": expression, "returnByValue": true, "awaitPromise": true, "userGesture": true,
+        });
+        let mut answer = self.call("Runtime.evaluate", asked).await;
+        match answer.get("exceptionDetails") {
+            Some(thrown) => Err(thrown.to_string()),
+            None => Ok(answer["result"]["value"].take()),
+        }
+    }
+
+    /// Runs `script`, which must not throw.
+    async fn run(&mut self, script: &str) {
+        self.ask(script)
+            .await
+            .unwrap_or_else(|e| panic!("{script}: {e}"));
+    }
+
+    /// Waits until `expression` is true. One that throws, as before the page is there, is not.
+    async fn until(&mut self, expression: &str) {
+        let since = Instant::now();
+        loop {
+            let last = self.ask(expression).await;
+            if last == Ok(Value::Bool(true)) {
+                return;
+            }
+            if since.elapsed() > WAIT {
+                let shown = self.ask("document.body.innerText").await;
+                panic!("never true: {expression}\nlast: {last:?}\nshown: {shown:?}");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+/// The line of a transcript for one message, the `n`th of it.
+fn line(n: usize, role: &str, text: &str) -> String {
+    let content = match role {
+        "assistant" => json!([{ "type": "text", "text": text }]),
+        _ => json!(text),
+    };
+    let at = format!("2026-12-20T{:02}:{:02}:00.000Z", n / 60, n % 60);
+    json!({
+        "type": role, "uuid": format!("line-{n}"), "timestamp": at,
+        "message": { "role": role, "content": content },
+    })
+    .to_string()
+}
+
+/// Opens the Workspace `alpha` and, in its chat, the menu of the conversations.
+const OPEN_CHAT: &str = r#"
+    document.querySelector('#workspaces [data-name="alpha"]').click();
+    document.querySelector('[role="tab"][data-tab="claude"]').click()"#;
+const OPEN_MENU: &str = r#"document.getElementById("conversations").click()"#;
+const PROMPTS: &str = r##"[...document.querySelectorAll("#conversations-menu .prompt-entry")].map((b) => b.textContent)"##;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menu_of_the_conversations_goes_to_each_prompt_of_the_chat() {
+    //! Verifies: API-conversations-listed-by-transcript G-36
+    let (home, transcripts, claude) = conversations("page-prompts");
+    // Long enough that the first part of 1 MiB does not hold the first prompts.
+    let long = "A long answer. ".repeat(6000);
+    let lines: Vec<String> = (0..40)
+        .map(|n| match n % 2 {
+            0 => line(n, "user", &format!("Prompt number {}", n / 2)),
+            _ => line(n, "assistant", &long),
+        })
+        .collect();
+    std::fs::write(
+        transcripts.join(format!("{FIRST}.jsonl")),
+        lines.join("\n") + "\n",
+    )
+    .unwrap();
+    std::fs::write(home.join("agents.json"), "[]").unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "prompts").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    page.run(OPEN_MENU).await;
+    let entry = format!(r#"document.querySelector('#conversations-menu [title="{FIRST}"]')"#);
+    page.until(&format!("{entry} !== null")).await;
+    // Of a conversation that is not the chat's, no prompt is listed.
+    assert_eq!(page.ask(PROMPTS).await, Ok(json!([])));
+    page.run(&format!("{entry}.click()")).await;
+    page.until(r##"document.querySelectorAll("#history .message.user").length > 0"##)
+        .await;
+
+    page.run(OPEN_MENU).await;
+    page.until(&format!(
+        r#"{PROMPTS}.at(0) === "Show earlier prompts" && {PROMPTS}.at(-1) === "Prompt number 19""#
+    ))
+    .await;
+    page.run(r##"document.querySelector(".earlier-prompts").click()"##)
+        .await;
+    page.until(&format!(r#"{PROMPTS}[0] === "Prompt number 0""#))
+        .await;
+    assert_eq!(page.ask(&format!("{PROMPTS}.length")).await, Ok(json!(20)));
+
+    page.run(r##"[...document.querySelectorAll(".prompt-entry")].find((b) => b.textContent === "Prompt number 3").click()"##)
+        .await;
+    page.until(
+        r##"(() => {
+            const bubble = [...document.querySelectorAll("#history .bubble")].find((b) => b.textContent === "Prompt number 3");
+            const [at, box] = [bubble, document.getElementById("chat")].map((n) => n.getBoundingClientRect());
+            return at.top >= box.top && at.top < box.top + 100 && !document.querySelector("#conversations-menu:popover-open");
+        })()"##,
+    )
+    .await;
+}
+
+const START: &str = r##"(() => {
+    const on = (id) => document.getElementById(id).checked;
+    return [on("login-gh"), on("login-claude"), on("start-remote")];
+})()"##;
+
+/// Types `url` into the field of the Git URL.
+fn typed(url: &str) -> String {
+    format!(
+        r##"(() => {{
+            const from = document.getElementById("clone-from");
+            from.value = "{url}";
+            from.dispatchEvent(new Event("input"));
+        }})()"##
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_start_dialog_switches_each_login_and_leaves_an_unknown_repository_without() {
+    //! Verifies: SEC-logins-chosen-per-program SEC-logins-given-by-trusted-sources G-34
+    let (home, _, claude) = conversations("page-start");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "logins.trusted": { "example.com/me/*": "host:gh" } }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    // What the page sends to the start is kept, and nothing starts.
+    page.run("window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }")
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.until(&format!("JSON.stringify({START}) === '[true,true,false]'"))
+        .await;
+    assert_eq!(
+        page.ask(r#"document.getElementById("display")"#).await,
+        Ok(Value::Null)
+    );
+    // A trusted source gives what its entry says, and any other repository nothing.
+    page.run(&typed("https://example.com/me/app.git")).await;
+    page.until(&format!(
+        "JSON.stringify({START}) === '[true,false,false]' && \
+         document.getElementById('logins-note').textContent.includes('example.com/me/*')"
+    ))
+    .await;
+    page.run(&typed("https://example.com/other/app.git")).await;
+    page.until(&format!(
+        "JSON.stringify({START}) === '[false,false,false]' && \
+         document.getElementById('start-remote').disabled"
+    ))
+    .await;
+    let submit = r#"document.getElementById("start").requestSubmit()"#;
+    page.run(submit).await;
+    let last = "sent.filter((m) => m.source).at(-1)";
+    page.until(&format!("{last}?.source.includes('other')"))
+        .await;
+    // Left as they were, the switches name no choice, and Brood decides.
+    assert_eq!(page.ask(&format!("{last}.logins")).await, Ok(Value::Null));
+
+    // What was chosen before a repository was named, or for another one, gives it no login.
+    for before in ["", "https://example.com/other/first.git"] {
+        page.run(r#"document.getElementById("new").click()"#).await;
+        page.run(&typed(before)).await;
+        page.run(r#"document.getElementById("login-claude").click()"#)
+            .await;
+        page.run(&typed("https://example.com/other/next.git")).await;
+        page.until(&format!(
+            "JSON.stringify({START}) === '[false,false,false]'"
+        ))
+        .await;
+        page.run(&typed("")).await;
+    }
+
+    // One switched on for the repository is the user's choice.
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.run(&typed("https://example.com/other/lib2.git")).await;
+    page.run(r#"document.getElementById("login-gh").click()"#)
+        .await;
+    page.run(submit).await;
+    page.until(&format!("{last}?.source.includes('lib2')"))
+        .await;
+    assert_eq!(
+        page.ask(&format!("{last}.logins")).await,
+        Ok(json!("host:gh"))
+    );
+    assert_eq!(
+        page.ask(&format!("'withRemote' in {last}")).await,
+        Ok(json!(false))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_git_url_shows_what_it_reaches_of_the_host_and_checks_none_of_it() {
+    //! Verifies: SEC-host-access-asked-for-urls
+    let (home, _, claude) = conversations("page-access");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "access").await else {
+        return;
+    };
+    let url = "https://example.com/team/asks.git";
+    let into = super::clone_with(
+        "into-asks",
+        url,
+        r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:EDITOR}" },
+             "mounts": [ "source=/brood-none/cache,target=/c,type=bind" ] }"#,
+    );
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.run(&typed(url)).await;
+    page.run(&format!(
+        "document.getElementById('folder').value = {:?}",
+        into.display().to_string()
+    ))
+    .await;
+    page.run(r#"document.getElementById("start").requestSubmit()"#)
+        .await;
+    const BOXES: &str = "[...document.querySelectorAll('#start-access-entries input')]";
+    page.until(&format!(
+        "!document.getElementById('start-access').hidden && {BOXES}.length === 2"
+    ))
+    .await;
+    let checked = format!("{BOXES}.some((box) => box.checked)");
+    assert_eq!(page.ask(&checked).await, Ok(json!(false)));
+    let text = page
+        .ask("document.getElementById('start-access-entries').textContent")
+        .await
+        .unwrap();
+    let text = text.as_str().unwrap();
+    assert!(
+        text.contains("/brood-none/cache, writable") && text.contains("EDITOR"),
+        "{text}"
+    );
+    // The user checks the path alone: the next refusal names the variable alone.
+    page.run(&format!("{BOXES}[0].click()")).await;
+    page.run("document.getElementById('start-with-access').click()")
+        .await;
+    page.until(&format!("{BOXES}.length === 1 && !{BOXES}[0].checked"))
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_not() {
+    //! Verifies: API-workspace-rebuilt-from-its-definition G-38
+    let (home, _, claude) = conversations("page-rebuild");
+    let source = home.join("alpha");
+    let file = source.join(".devcontainer/devcontainer.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, r#"{ "image": "debian", "postAttachCommand": "x" }"#).unwrap();
+    let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "running")]);
+    let served = Served::start_at(fake.clone(), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "rebuild").await else {
+        return;
+    };
+    let held = || fake.containers.lock().unwrap()[0].id.clone();
+    let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    // The shell the page opens runs in it, so the page asks about that too.
+    page.run("window.asked = []; window.agrees = false; window.confirm = (text) => { asked.push(text); return agrees; }")
+        .await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('menu-button').click()")
+        .await;
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.until("document.getElementById('rebuild').open").await;
+    let text = page
+        .ask("document.getElementById('rebuild').textContent")
+        .await
+        .unwrap();
+    let text = text.as_str().unwrap();
+    assert!(
+        text.contains("Sessions") && text.contains("installed in it by hand goes"),
+        "{text}"
+    );
+    assert_eq!(held(), "id-alpha");
+    // Declined, the Workspace shows again as it was.
+    let shell = "document.getElementById('status').textContent.includes('Session')";
+    page.until(shell).await;
+    let go = "document.getElementById('rebuild-go').click()";
+    page.run(go).await;
+    page.until("asked.length === 1 && asked[0].includes('login shell')")
+        .await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    assert_eq!(held(), "id-alpha");
+    page.run("agrees = true; document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.run(go).await;
+    page.until("document.getElementById('start-log').textContent.includes('postAttachCommand')")
+        .await;
+    assert_eq!(held(), "id-alpha");
+
+    // The definition is put right, and the same rebuild again replaces the container.
+    std::fs::write(&file, r#"{ "image": "debian" }"#).unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    assert_eq!(held(), "new0");
+
+    // Where a rebuild before lost the container, the same button starts the Workspace.
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.until("document.getElementById('rebuild').open").await;
+    fake.containers.lock().unwrap().clear();
+    page.run(go).await;
+    let since = Instant::now();
+    while fake.containers.lock().unwrap().is_empty() {
+        assert!(since.elapsed() < WAIT, "nothing was started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A Claude Code in `home` that speaks the protocol of the chat: it asks to run `ls /srv` for each
+/// prompt, and answers once that is allowed. It writes its arguments to `started` and the answers
+/// it gets to `answered`.
+fn speaking(home: &std::path::Path, claude: &str) {
+    let script = r##"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+if [ "$1" = agents ]; then cat agents.json; exit; fi
+echo "$*" >>started
+id=44444444-4444-4444-8444-444444444444
+last=
+for arg; do [ "$last" = --resume ] && id=$arg; last=$arg; done
+case "$*" in *--fork-session*) id=55555555-5555-4555-8555-555555555555;; esac
+n=0
+say() {
+  n=$((n + 1))
+  printf '{"type":"assistant","uuid":"said-%s","session_id":"%s","message":{"id":"msg-%s","role":"assistant","content":[%s]}}\n' "$n" "$id" "$n" "$1"
+}
+while read -r line; do
+  case "$line" in
+    *'"type":"control_request"'*)
+      asked=$(printf %s "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$asked";;
+    *'"type":"user"'*)
+      printf '%s\n' "$line" | sed "s/\"session_id\":\"\"/\"session_id\":\"$id\",\"isReplay\":true/"
+      say '{"type":"text","text":"I look at the folder first."}'
+      tool=tool-$n
+      input='{"command":"ls /srv","description":"List the folder"}'
+      say '{"type":"tool_use","id":"'$tool'","name":"Bash","input":'"$input"'}'
+      echo '{"type":"control_request","request_id":"may-'$tool'","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"'$tool'","input":'"$input"'}}';;
+    *'"type":"control_response"'*)
+      printf '%s\n' "$line" >>answered
+      printf '{"type":"user","session_id":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"one-file"}]}}\n' "$id" "$tool"
+      say '{"type":"text","text":"The folder holds one file."}'
+      printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"The folder holds one file."}\n' "$id";;
+  esac
+done
+"##;
+    std::fs::write(claude, script).unwrap();
+    std::fs::write(home.join("agents.json"), "[]").unwrap();
+}
+
+/// Sends `text` as a prompt of the chat, once the page lets it.
+async fn prompt(page: &mut Page, text: &str) {
+    page.until("!document.querySelector('#prompt button[type=\"submit\"]').disabled")
+        .await;
+    page.run(&format!(
+        r#"(() => {{
+            const field = document.getElementById("prompt-text");
+            field.value = "{text}";
+            field.dispatchEvent(new Event("input"));
+            document.getElementById("prompt").requestSubmit();
+        }})()"#
+    ))
+    .await;
+}
+
+const QUESTION: &str = "document.querySelector('#questions .question')";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_shows_the_answers_and_the_tools_and_passes_a_permission_on() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let (home, _, claude) = conversations("page-chat");
+    speaking(&home, &claude);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "chat").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    for n in 1..=2 {
+        prompt(&mut page, &format!("What is there, try {n}?")).await;
+        page.until(&format!(
+            "{QUESTION}?.textContent.includes('Claude Code asks to use Bash') && \
+             {QUESTION}.textContent.includes('ls /srv')"
+        ))
+        .await;
+        // The answer comes only once the user allowed the tool.
+        let answers = "[...document.querySelectorAll('#chat .message.assistant')]\
+                       .filter((m) => m.textContent.includes('The folder holds one file.')).length";
+        assert_eq!(page.ask(answers).await, Ok(json!(n - 1)));
+        // Where one question left, the next takes no click for a moment.
+        page.until("!document.getElementById('questions').inert")
+            .await;
+        page.run(&format!(
+            "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+        ))
+        .await;
+        page.until(&format!("{answers} === {n} && {QUESTION} === null"))
+            .await;
+    }
+    let text = page
+        .ask("document.getElementById('chat').textContent")
+        .await
+        .unwrap();
+    let text = text.as_str().unwrap();
+    for shown in [
+        "What is there, try 1?",
+        "I look at the folder first.",
+        "List the folder",
+    ] {
+        assert!(text.contains(shown), "{shown}: {text}");
+    }
+    let answered = std::fs::read_to_string(home.join("answered")).unwrap();
+    let allowed = r#""behavior":"allow""#;
+    assert_eq!(answered.matches(allowed).count(), 2, "{answered}");
+    // Both prompts went to one Claude Code.
+    let started = std::fs::read_to_string(home.join("started")).unwrap();
+    assert_eq!(started.lines().count(), 1, "{started}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
+    //! Verifies: API-conversations-listed-by-transcript G-36
+    let (home, transcripts, claude) = conversations("page-resume");
+    speaking(&home, &claude);
+    for id in [FIRST, SECOND] {
+        let said = line(1, "user", &format!("Said in {id}"));
+        std::fs::write(transcripts.join(format!("{id}.jsonl")), said + "\n").unwrap();
+    }
+    // Another Claude Code runs the second one.
+    std::fs::write(
+        home.join("agents.json"),
+        format!(r#"[{{ "sessionId": "{SECOND}", "pid": 1 }}]"#),
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "resume").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    let started = || std::fs::read_to_string(home.join("started")).unwrap_or_default();
+    let open = async |page: &mut Page, id: &str| {
+        page.run(OPEN_MENU).await;
+        let entry = format!(r#"document.querySelector('#conversations-menu [title="{id}"]')"#);
+        page.until(&format!("{entry} !== null")).await;
+        page.run(&format!("{entry}.click()")).await;
+        page.until(&format!(
+            "document.getElementById('history').textContent.includes('Said in {id}')"
+        ))
+        .await;
+    };
+
+    // A dialog would stop the page; what it says shows in the failure.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`); window.confirm = () => true")
+        .await;
+    open(&mut page, SECOND).await;
+    let copy = "[...document.querySelectorAll('#chat-state button')]\
+                .find((b) => b.textContent === 'Go on in a copy')";
+    page.until(&format!("{copy} !== undefined")).await;
+    // Until the user asks for the copy, the chat takes no prompt for it.
+    assert_eq!(
+        page.ask("document.querySelector('#prompt button[type=\"submit\"]').disabled")
+            .await,
+        Ok(json!(true))
+    );
+    page.run(&format!("{copy}.click()")).await;
+    prompt(&mut page, "And now?").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    let first = started();
+    assert!(
+        first.contains(&format!("--resume {SECOND} --fork-session")),
+        "{first}"
+    );
+
+    open(&mut page, FIRST).await;
+    prompt(&mut page, "And now?").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    let all = started();
+    let second = all.lines().nth(1).unwrap_or_default();
+    assert!(
+        second.contains(&format!("--resume {FIRST}")) && !second.contains("--fork-session"),
+        "{all}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code() {
+    //! Verifies: OPS-telemetry-of-serve-and-workspaces G-37
+    let (home, _, claude) = conversations("page-telemetry");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "telemetry").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    let keys = |section: &str| {
+        format!(
+            "JSON.stringify([...document.querySelectorAll('#settings-{section} [data-host-setting]')]\
+             .map((c) => c.dataset.hostSetting))"
+        )
+    };
+    let telemetry = page.ask(&keys("telemetry")).await.unwrap();
+    let own = page.ask(&keys("claude")).await.unwrap();
+    assert_eq!(telemetry.as_str().unwrap().matches("telemetry.").count(), 7);
+    assert!(!telemetry.as_str().unwrap().contains("claude."));
+    assert_eq!(own.as_str().unwrap().matches("\"claude.").count(), 4);
+
+    // While it is off, each section says that nothing there has an effect.
+    let note = |section: &str| {
+        format!("document.querySelector('#settings-{section} [data-telemetry-note]')")
+    };
+    for section in ["telemetry", "claude"] {
+        let note = note(section);
+        page.until(&format!("{note}.textContent.includes('Telemetry is off')"))
+            .await;
+    }
+    let file = home.join(".config/brood/settings.json");
+    for (key, value) in [
+        ("telemetry.otlp", "http://localhost:4318"),
+        ("telemetry.workspaces.endpoint", "http://172.17.0.1:4318"),
+        ("claude.telemetryLogInterval", "2000"),
+    ] {
+        page.run(&format!(
+            r#"(() => {{
+                const control = document.querySelector('[data-host-setting="{key}"]');
+                control.value = "{value}";
+                control.dispatchEvent(new Event("change"));
+            }})()"#
+        ))
+        .await;
+    }
+    page.until(&format!("{}.hidden", note("claude"))).await;
+    let since = Instant::now();
+    while !std::fs::read_to_string(&file).is_ok_and(|t| t.contains("2000")) {
+        assert!(since.elapsed() < WAIT, "the last change was not kept");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(kept["claude.telemetryLogInterval"], json!(2000));
+}

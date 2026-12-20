@@ -62,7 +62,7 @@ fn text(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-vscode-runs-with-aliases
+    //! Verifies: OPS-telemetry-of-serve-and-workspaces API-vscode-runs-with-aliases
     use super::*;
 
     #[test]

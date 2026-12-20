@@ -63,6 +63,12 @@ pub(crate) struct FakeBackend {
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
     /// The message `list` fails with, where it fails, as an engine that cannot list does.
     pub list_fails: Option<String>,
+    /// The message `pause` fails with, where it fails.
+    pub pause_fails: Option<String>,
+    /// The message `create` fails with, where it fails.
+    pub create_fails: Option<String>,
+    /// What happens on the host while the engine removes a container.
+    pub on_remove: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The volumes `volumes` answers, by name and the folder that holds each.
     pub volumes: Vec<(String, String)>,
 }
@@ -139,6 +145,32 @@ impl Backend for FakeBackend {
         Ok(())
     }
 
+    async fn pull_anew(&self, image: &str) -> Result<(), CoreError> {
+        self.call(format!("pull anew {image}"));
+        let held = ImageInfo {
+            id: format!("newer-{image}"),
+            ..Default::default()
+        };
+        self.images.lock().unwrap().insert(image.into(), held);
+        Ok(())
+    }
+
+    async fn tag(&self, image: &str, repo: &str, tag: &str) -> Result<(), CoreError> {
+        self.call(format!("tag {image} {repo}:{tag}"));
+        let mut images = self.images.lock().unwrap();
+        let held = images.get(image).cloned();
+        let held = held.ok_or_else(|| CoreError::Engine(format!("no image {image}")))?;
+        images.insert(format!("{repo}:{tag}"), held);
+        Ok(())
+    }
+
+    async fn untag(&self, name: &str) -> Result<(), CoreError> {
+        self.call(format!("untag {name}"));
+        let gone = self.images.lock().unwrap().remove(name);
+        gone.map(|_| ())
+            .ok_or_else(|| CoreError::Engine(format!("no image {name}")))
+    }
+
     async fn image(&self, image: &str) -> Result<Option<ImageInfo>, CoreError> {
         Ok(self.images.lock().unwrap().get(image).cloned())
     }
@@ -162,6 +194,9 @@ impl Backend for FakeBackend {
 
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
         self.call("create".into());
+        if let Some(message) = &self.create_fails {
+            return Err(CoreError::Engine(message.clone()));
+        }
         let mut containers = self.containers.lock().unwrap();
         // Numbered by creation, so that a removed container frees no id.
         let id = format!("new{}", self.created.lock().unwrap().len());
@@ -270,10 +305,26 @@ impl Backend for FakeBackend {
 
     async fn remove(&self, container: &str) -> Result<(), CoreError> {
         self.call(format!("remove {container}"));
+        if let Some(change) = self.on_remove.lock().unwrap().take() {
+            change();
+        }
         self.containers
             .lock()
             .unwrap()
             .retain(|c| c.id != container);
+        Ok(())
+    }
+
+    async fn pause(&self, container: &str) -> Result<(), CoreError> {
+        self.call(format!("pause {container}"));
+        if let Some(message) = &self.pause_fails {
+            return Err(CoreError::Engine(message.clone()));
+        }
+        Ok(())
+    }
+
+    async fn unpause(&self, container: &str) -> Result<(), CoreError> {
+        self.call(format!("unpause {container}"));
         Ok(())
     }
 

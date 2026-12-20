@@ -2,17 +2,20 @@
 //! through the Backend (API-subset-grown-by-accepted-adrs), and their record as container
 //! labels with the current one in a file (ARC-workspaces-recorded-as-container-labels).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
-use crate::claude::{self, Shared};
+use crate::aside::Aside;
+use crate::claude::{self, Login, Shared};
 use crate::clones::{self, Provenance};
-use crate::display::DISPLAY_LABEL;
+use crate::display::has_display;
 use crate::git::{self, Target};
+use crate::host_access::{self, Allowed, HostAccess};
+use crate::host_copy::{Copies, Program};
 use crate::ids::HostIds;
-use crate::profiles::{LOGINS_LABEL, Logins};
+use crate::profiles::{LOGINS_LABEL, Logins, Source};
 use crate::trust::{self, Trusted};
 use crate::{Backend, ContainerSpec, CoreError};
 use crate::{build, features};
@@ -123,9 +126,14 @@ pub struct Plan {
     pub choice: Logins,
     /// What the list of trusted sources did to the choice.
     pub trust: Trust,
+    /// What Brood brings into the Workspace from this host's copies.
+    pub programs: Programs,
     /// Why no new container is made of it: a mount that reaches the clones of other repositories
     /// (SEC-logins-given-by-trusted-sources §5). One made before keeps its mounts.
     pub reaches_clones: Option<String>,
+    /// What its Definition, of a Git URL, reaches of the host beyond what the request allows: no new
+    /// container is made of it then (SEC-host-access-asked-for-urls §5).
+    pub host_access: Option<HostAccess>,
     /// The source is a clone in the volume, which `up` gives to the remote user of each new
     /// container (ARC-git-urls-cloned-by-helper §7).
     pub volume_clone: bool,
@@ -142,6 +150,52 @@ pub struct Plan {
     /// The host user's IDs, which the remote user takes where the source is bound from a host
     /// folder (ARC-host-ids-gated-per-engine §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
+}
+
+/// The host's copies of the programs Brood brings into a Workspace; `None` for one it does not
+/// bring, or that this host can keep no copy of. They decide which of the Definition's Features
+/// are left out (OPS-gh-kept-on-host §6, §7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Programs {
+    pub claude: Option<Copies>,
+    pub gh: Option<Copies>,
+}
+
+impl Programs {
+    /// Those a new container of `definition` gets, of the ones it has a Feature for. `gh` is
+    /// loaded here where the host lacks it, since a failure keeps the Feature.
+    async fn brought<B: Backend>(
+        &self,
+        backend: &B,
+        definition: &Definition,
+        progress: Progress<'_>,
+    ) -> Result<Vec<Program>, CoreError> {
+        let asked = |p: Program| {
+            let mut features = definition.features.iter();
+            features.any(|f| f.reference.key() == p.feature())
+        };
+        let mut brought = Vec::new();
+        if let Some(claude) = &self.claude
+            && asked(Program::Claude)
+            && claude.can_bring().await
+        {
+            brought.push(Program::Claude);
+        }
+        if let Some(gh) = &self.gh
+            && asked(Program::Gh)
+        {
+            let image = backend.image(&definition.image).await?.unwrap_or_default();
+            if let Ok(platform) = crate::gh::platform(&image.architecture)
+                && gh
+                    .get(platform, || progress(Phase::LoadingGh))
+                    .await
+                    .is_ok()
+            {
+                brought.push(Program::Gh);
+            }
+        }
+        Ok(brought)
+    }
 }
 
 /// What the list of trusted sources did to the logins of a Git URL's Workspace, as a sentence
@@ -169,7 +223,7 @@ impl Trust {
 
 /// The logins a Workspace of the Git URL `url` gets: those the call names, else those of the
 /// trusted source that matches, where Brood knows the clone as one it made from that URL, else none
-/// (SEC-logins-chosen-per-workspace §2, SEC-logins-given-by-trusted-sources §5).
+/// (SEC-logins-chosen-per-program §2, SEC-logins-given-by-trusted-sources §5).
 fn logins_of_url(request: &Request, url: &str, origin: Provenance) -> (Logins, Trust) {
     let entry = match &request.logins {
         Some(named) => return (named.clone(), Trust::Unasked),
@@ -179,17 +233,21 @@ fn logins_of_url(request: &Request, url: &str, origin: Provenance) -> (Logins, T
         return (request.logins_of(true), Trust::Unasked);
     };
     let source = &entry.source;
-    let given = match &entry.logins {
-        Logins::None => {
+    let whose = match &entry.logins.source {
+        Source::None => {
             return (
-                Logins::None,
+                Logins::NONE,
                 Trust::Withheld(format!(
                     "the trusted source {source} gives no login; --logins gives one for this start"
                 )),
             );
         }
-        Logins::Host => "the host's logins".to_string(),
-        Logins::Profile(name) => format!("the logins of the profile '{name}'"),
+        Source::Host => "the host".to_string(),
+        Source::Profile(name) => format!("the profile '{name}'"),
+    };
+    let given = match entry.logins.only {
+        Some(login) => format!("the {} login of {whose}", login.name()),
+        None => format!("the logins of {whose}"),
     };
     match origin {
         Provenance::Recorded => (
@@ -197,14 +255,14 @@ fn logins_of_url(request: &Request, url: &str, origin: Provenance) -> (Logins, T
             Trust::Given(format!("the trusted source {source} gives {given}")),
         ),
         Provenance::Unwritten(why) => (
-            Logins::None,
+            Logins::NONE,
             Trust::Withheld(format!(
                 "the trusted source {source} gives {given} only to a clone on record, and brood \
                  could not write the record: {why}. Read its definition, and name --logins"
             )),
         ),
         Provenance::Unknown => (
-            Logins::None,
+            Logins::NONE,
             Trust::Withheld(format!(
                 "the trusted source {source} gives {given} only to a clone that brood made and \
                  recorded, and it has no record of this one: an older brood made it, it was moved, \
@@ -272,7 +330,7 @@ async fn reaches_clones<B: Backend>(
         .filter_map(|m| Some((m, claude::resolved(crate::host_path(m)?))))
         .filter(|(_, path)| !own.is_some_and(|own| path.starts_with(own)))
         .collect();
-    if *choice == Logins::Host || paths.is_empty() {
+    if *choice == Logins::HOST || paths.is_empty() {
         return Ok(None);
     }
     let volume = backend.volumes().await?.into_iter();
@@ -301,7 +359,7 @@ async fn reaches_clones<B: Backend>(
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
 /// folder, its name keeps the rules, its Definition holds only what Brood interprets, and it
-/// leaves room for the host's logins (SEC-logins-chosen-per-workspace §3). `env` answers
+/// leaves room for the host's logins (SEC-logins-chosen-per-program §3). `env` answers
 /// `${localEnv:...}` and names the host's folders.
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
     let request = Request::default();
@@ -310,7 +368,7 @@ pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan,
 }
 
 /// `plan` for `request`, with the logins of `chosen`; `from_url` tells a clone of a Git URL from a
-/// folder the user named (SEC-logins-chosen-per-workspace §1, §2).
+/// folder the user named (SEC-logins-chosen-per-program §1, §2).
 fn plan_folder(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
@@ -335,6 +393,12 @@ fn plan_folder(
     guard.refuse(&definition).map_err(|e| trust.explain(e))?;
     crate::socket::leave_out_engine_socket(&mut definition, env)?;
     let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
+    if from_url {
+        host_access::refuse_unfollowed(&definition)?;
+    }
+    let host_access = from_url
+        .then(|| host_access::beyond(&mut definition, Some(&source), &request.allowed))
+        .flatten();
     Ok(Plan {
         name,
         source: source.display().to_string(),
@@ -342,7 +406,9 @@ fn plan_folder(
         logins,
         choice,
         trust,
+        programs: Programs::default(),
         reaches_clones: None,
+        host_access,
         volume_clone: false,
         from_url,
         request,
@@ -353,24 +419,28 @@ fn plan_folder(
 }
 
 /// The host's environment as a Definition reads it by `${localEnv:...}`, noting each variable of
-/// a login it reads where the host's logins are not given (SEC-logins-chosen-per-workspace §4).
+/// a login it reads where the host's own is not given (SEC-logins-chosen-per-program §4).
 struct LoginVariables<'a> {
     env: &'a dyn Fn(&str) -> Option<String>,
-    share: bool,
+    choice: &'a Logins,
     read: std::sync::Mutex<Vec<String>>,
 }
 
 impl<'a> LoginVariables<'a> {
-    fn new(env: &'a dyn Fn(&str) -> Option<String>, choice: &Logins) -> Self {
+    fn new(env: &'a dyn Fn(&str) -> Option<String>, choice: &'a Logins) -> Self {
         Self {
             env,
-            share: *choice == Logins::Host,
+            choice,
             read: Default::default(),
         }
     }
 
     fn read(&self, name: &str) -> Option<String> {
-        if !self.share && claude::LOGIN_VARIABLES.contains(&name) {
+        let withheld = Login::ALL
+            .into_iter()
+            .filter(|login| self.choice.source != Source::Host || !self.choice.gives(*login))
+            .any(|login| login.token_variables().contains(&name));
+        if withheld {
             self.read.lock().unwrap().push(name.to_string());
         }
         (self.env)(name)
@@ -419,25 +489,26 @@ async fn host_shortfalls<B: Backend>(backend: &B, definition: &Definition) -> Ve
     shortfalls
 }
 
-/// The logins a Workspace of `definition` gets by `choice`; a profile's take the place of its own
-/// mounts of the host's.
+/// The logins a Workspace of `definition` gets by `choice`, in place of its own mounts of them.
 fn logins(
     definition: &mut Definition,
     env: &dyn Fn(&str) -> Option<String>,
     choice: &Logins,
 ) -> Result<Shared, CoreError> {
     claude::refuse_copy(definition, env)?;
-    match choice {
-        Logins::Host => claude::share(definition, env),
-        Logins::None => claude::withhold(definition, env),
-        Logins::Profile(name) => claude::give_profile(definition, name, env),
-    }
+    claude::apply(definition, env, choice)
 }
 
-/// What the profile `name` holds no login of, as a sentence (SEC-logins-chosen-per-workspace §9).
-fn missing_logins(name: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+/// Which login that `choice` gives its profile lacks, as a sentence
+/// (SEC-logins-chosen-per-program §9).
+fn missing_logins(choice: &Logins, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let name = choice.profile()?;
     let profile = crate::profiles::read(env, name).ok()?;
-    let (what, how) = match (profile.claude, profile.gh) {
+    let is_settled = |login: Login, has: bool| has || !choice.gives(login);
+    let (what, how) = match (
+        is_settled(Login::Claude, profile.claude),
+        is_settled(Login::Gh, profile.gh),
+    ) {
         (true, true) => return None,
         (false, true) => ("Claude Code", "`claude`"),
         (true, false) => ("gh", "`gh auth login`"),
@@ -475,6 +546,16 @@ pub enum Phase {
     FetchingFeature(String),
     /// Installing the Features into the derived image, by their digest references.
     InstallingFeature(String),
+    /// A Feature of the Definition was left out, since Brood brings its program itself, as a
+    /// sentence (OPS-gh-kept-on-host §8).
+    FeaturesReplaced(String),
+    /// Loading the latest release of `gh` on the host, which had no copy of it.
+    LoadingGh,
+    /// Placing `gh`, which the Workspace lacked, with a sentence where the host's copy was not
+    /// checked for a newer version (§4 there).
+    InstallingGh(Option<String>),
+    /// The Workspace has the login of `gh` and no `gh`, for the reason given (§5 there).
+    GhMissing(String),
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),
     /// The Workspace shares the host's network, by `--network host`
@@ -483,16 +564,16 @@ pub enum Phase {
     /// The engine offers less than `hostRequirements` asks, as a sentence; the Workspace starts all
     /// the same (API-host-requirements-checked-not-enforced §3).
     HostRequirements(String),
-    /// A new container gets no login (SEC-logins-chosen-per-workspace §4); why a trusted source
+    /// A new container gets no login (SEC-logins-chosen-per-program §4); why a trusted source
     /// gave none, as a sentence, where one matches.
     LoginsWithheld(Option<String>),
     /// A trusted source gives a new container its logins, as a sentence
     /// (SEC-logins-given-by-trusted-sources §4).
     LoginsTrusted(String),
-    /// A profile's folder took the place of a mount of the Definition, as a sentence
-    /// (SEC-logins-chosen-per-workspace §8).
+    /// A mount of the Definition was left out, and what lies there now, as a sentence
+    /// (SEC-logins-chosen-per-program §8).
     LoginsReplaced(String),
-    /// The container's profile lacks a login, as a sentence (SEC-logins-chosen-per-workspace §9).
+    /// The container's profile lacks a login, as a sentence (SEC-logins-chosen-per-program §9).
     LoginsMissing(String),
     /// Running a lifecycle command, by its property and the entry of an object.
     RunningCommand(String),
@@ -519,6 +600,10 @@ impl Phase {
             Self::Building(_) => "building",
             Self::FetchingFeature(_) => "fetching-feature",
             Self::InstallingFeature(_) => "installing-feature",
+            Self::FeaturesReplaced(_) => "features-replaced",
+            Self::LoadingGh => "loading-gh",
+            Self::InstallingGh(_) => "installing-gh",
+            Self::GhMissing(_) => "gh-missing",
             Self::NotApplied(_) => "not-applied",
             Self::HostNetwork => "host-network",
             Self::HostRequirements(_) => "host-requirements",
@@ -543,6 +628,9 @@ impl Phase {
             | Self::Building(what)
             | Self::FetchingFeature(what)
             | Self::InstallingFeature(what)
+            | Self::FeaturesReplaced(what)
+            | Self::InstallingGh(Some(what))
+            | Self::GhMissing(what)
             | Self::NotApplied(what)
             | Self::HostRequirements(what)
             | Self::LoginsWithheld(Some(what))
@@ -572,7 +660,7 @@ impl Phase {
 pub struct Request {
     /// Run a Git URL's `initializeCommand` on the host (SEC-lifecycle-and-host-commands §4).
     pub allow_host_command: bool,
-    /// The logins the call names (SEC-logins-chosen-per-workspace §2).
+    /// The logins the call names (SEC-logins-chosen-per-program §2).
     pub logins: Option<Logins>,
     /// The logins a local folder gets where the call names none (§7 there).
     pub default_logins: Logins,
@@ -585,21 +673,46 @@ pub struct Request {
     /// Let a Git URL's Definition reach the host's ports it names
     /// (SEC-host-ports-refuse-the-engine §4).
     pub allow_host_ports: bool,
+    /// The host's paths and variables a Git URL's Definition may reach
+    /// (SEC-host-access-asked-for-urls §4).
+    pub allowed: Allowed,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
+    /// Install Claude Code where the Workspace lacks it (OPS-claude-kept-on-host §1).
+    pub with_claude: bool,
+    /// The variables by which the Workspace's software sends telemetry, in a new container
+    /// (OPS-telemetry-of-serve-and-workspaces §7).
+    pub telemetry: BTreeMap<String, String>,
+    /// Replace the container the Workspace has (API-workspace-rebuilt-from-its-definition).
+    pub rebuild: Option<Rebuild>,
     /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
     /// stays there (API-settings-name-trusted-urls §2).
     pub into_is_default: bool,
 }
 
+/// The label that tells a Workspace made from a Git URL, `true`, from one of a folder the user
+/// named, `false`; a clone in a host folder has that folder as its source either way.
+pub const FROM_URL_LABEL: &str = "brood.from-url";
+
+/// How a rebuild makes the new container (API-workspace-rebuilt-from-its-definition).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rebuild {
+    /// Pull and build each image anew (§8).
+    pub no_cache: bool,
+    /// The source is a Git URL, or its clone in a host folder (§6).
+    pub from_url: bool,
+    /// The old container had the host's display (§5).
+    pub had_display: bool,
+}
+
 impl Request {
     /// The logins a new Workspace gets: those the call names, else the default for a local folder,
     /// and none for a Git URL that no trusted source matches, whatever the default is
-    /// (SEC-logins-chosen-per-workspace §2).
+    /// (SEC-logins-chosen-per-program §2).
     pub fn logins_of(&self, from_url: bool) -> Logins {
         match &self.logins {
             Some(named) => named.clone(),
-            None if from_url => Logins::None,
+            None if from_url => Logins::NONE,
             None => self.default_logins.clone(),
         }
     }
@@ -612,7 +725,7 @@ pub type Progress<'a> = &'a (dyn Fn(Phase) + Send + Sync);
 /// start do: plans it for `request`, cloning a URL into the volume or into `into`, and brings it
 /// up, reporting each phase to `progress`. It calls `connect` for the engine only after the
 /// checks that need none, so that a refused local folder reaches no engine
-/// (API-subset-grown-by-accepted-adrs §9, SEC-logins-chosen-per-workspace §3,
+/// (API-subset-grown-by-accepted-adrs §9, SEC-logins-chosen-per-program §3,
 /// SEC-engine-socket-kept-out §3).
 pub async fn start<'b, B: Backend + 'b>(
     connect: impl FnOnce() -> Result<&'b B, CoreError>,
@@ -623,22 +736,15 @@ pub async fn start<'b, B: Backend + 'b>(
     request: Request,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
-    let (backend, plan) =
+    let (backend, mut plan) =
         plan_source(connect, source, into, host_user, env, request, progress).await?;
-    let choice = plan.choice.clone();
-    let up = up_with(backend, plan, progress).await?;
-    // A container keeps the profile it was created with, whatever this start asked for.
-    let has = match up.outcome {
-        Outcome::Created => Some(choice),
-        Outcome::Started | Outcome::Running => {
-            let labels = backend.inspect(&up.container).await?.labels;
-            let label = labels.get(LOGINS_LABEL);
-            label.and_then(|l| Logins::parse(l).ok())
-        }
+    let copies = |brings: bool, p| brings.then(|| Copies::of_host(p, env).ok()).flatten();
+    plan.programs = Programs {
+        claude: copies(plan.request.with_claude, Program::Claude),
+        gh: copies(plan.choice.gives(Login::Gh), Program::Gh),
     };
-    if let Some(Logins::Profile(name)) = has
-        && let Some(missing) = missing_logins(&name, env)
-    {
+    let up = up_with(backend, plan, progress).await?;
+    if let Some(missing) = up.logins.as_ref().and_then(|has| missing_logins(has, env)) {
         progress(Phase::LoginsMissing(missing));
     }
     Ok(up)
@@ -677,11 +783,36 @@ async fn plan_source<'b, B: Backend + 'b>(
         Err(refuse(format!(
             "--into clones a Git URL, and {source} is none"
         )))
+    } else if request.rebuild.is_some_and(|r| r.from_url) {
+        // A clone of a Git URL in a host folder: what was allowed it must be allowed again
+        // (API-workspace-rebuilt-from-its-definition §6).
+        let backend = connect()?;
+        git::check_host_clone(Path::new(source), env)?;
+        let chosen = (request.logins_of(true), Trust::Unasked);
+        let plan = plan_clone(backend, Path::new(source), env, request, chosen).await?;
+        Ok((backend, plan))
     } else {
         let chosen = (request.logins_of(false), Trust::Unasked);
         let plan = plan_folder(Path::new(source), env, false, request, chosen)?;
         Ok((connect()?, plan))
     }
+}
+
+/// The plan of the clone of a Git URL in the host folder `folder`, with the logins of `chosen`.
+async fn plan_clone<B: Backend>(
+    backend: &B,
+    folder: &Path,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    request: Request,
+    chosen: (Logins, Trust),
+) -> Result<Plan, CoreError> {
+    refuse_links_to_definition(folder)?;
+    let mut plan = plan_folder(folder, env, true, request, chosen)?;
+    let own = Own::Folder(Path::new(&plan.source));
+    let (definition, choice) = (&plan.definition, &plan.choice);
+    plan.reaches_clones =
+        reaches_clones(backend, definition, own, choice, &plan.request, env).await?;
+    Ok(plan)
 }
 
 /// Refuses a symbolic link on the way to the Definition or its lockfile in `folder`, a clone of a
@@ -698,7 +829,7 @@ fn refuse_links_to_definition(folder: &Path) -> Result<(), CoreError> {
 /// finds the clone made before, and checks it as `plan` checks a folder (G-4,
 /// ARC-git-urls-cloned-by-helper). A clone on the host starts as a local folder. `host_user`
 /// (`uid:gid`) owns a clone on the host. The host's logins are withheld
-/// (SEC-logins-chosen-per-workspace §2).
+/// (SEC-logins-chosen-per-program §2).
 pub async fn plan_url<B: Backend>(
     backend: &B,
     url: &str,
@@ -719,7 +850,7 @@ pub async fn plan_url<B: Backend>(
 }
 
 /// `plan_url` for `request`, with the logins it names
-/// (SEC-logins-chosen-per-workspace §2), and reporting each phase to `progress`.
+/// (SEC-logins-chosen-per-program §2), and reporting each phase to `progress`.
 pub async fn plan_url_with<B: Backend>(
     backend: &B,
     url: &str,
@@ -741,14 +872,8 @@ pub async fn plan_url_with<B: Backend>(
         )
         .await?;
         let folder = cloned.folder.expect("a clone on the host has a folder");
-        refuse_links_to_definition(&folder)?;
         let chosen = logins_of_url(&request, url, cloned.origin);
-        let mut plan = plan_folder(&folder, env, true, request, chosen)?;
-        let own = Own::Folder(Path::new(&plan.source));
-        let (definition, choice) = (&plan.definition, &plan.choice);
-        plan.reaches_clones =
-            reaches_clones(backend, definition, own, choice, &plan.request, env).await?;
-        return Ok(plan);
+        return plan_clone(backend, &folder, env, request, chosen).await;
     }
     // A name another source holds is refused before anything is cloned or reused.
     if let Some(other) = list(backend).await?.into_iter().find(|w| w.name == name)
@@ -788,6 +913,8 @@ pub async fn plan_url_with<B: Backend>(
     check_env_names(&definition)?;
     crate::socket::leave_out_engine_socket(&mut definition, env)?;
     let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
+    host_access::refuse_unfollowed(&definition)?;
+    let host_access = host_access::beyond(&mut definition, None, &request.allowed);
     let own = Own::Volume(&name);
     let reaches_clones = reaches_clones(backend, &definition, own, &choice, &request, env).await?;
     Ok(Plan {
@@ -797,7 +924,9 @@ pub async fn plan_url_with<B: Backend>(
         logins,
         choice,
         trust,
+        programs: Programs::default(),
         reaches_clones,
+        host_access,
         volume_clone: true,
         from_url: true,
         request,
@@ -903,6 +1032,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             serde_json::Value::Array(vec![metadata.into()]).to_string(),
         ),
         (LOGINS_LABEL.to_string(), plan.choice.to_string()),
+        (FROM_URL_LABEL.to_string(), plan.from_url.to_string()),
     ]);
     let reached = host_ports(plan);
     if !reached.is_empty() {
@@ -920,12 +1050,16 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     let mut mounts = vec![d.workspace_mount.clone()];
     mounts.extend(d.mounts.iter().cloned());
     mounts.extend(plan.logins.mounts.iter().cloned());
+    // What the Definition sets itself wins (OPS-telemetry-of-serve-and-workspaces §7).
+    let telemetry = plan.request.telemetry.iter();
+    let telemetry = telemetry.filter(|(name, _)| !d.container_env.contains_key(*name));
     ContainerSpec {
         image: d.image.clone(),
         labels,
         env: d
             .container_env
             .iter()
+            .chain(telemetry)
             .chain(plan.logins.env.iter().map(|(k, v)| (k, v)))
             .map(|(k, v)| format!("{k}={v}"))
             .collect(),
@@ -968,6 +1102,9 @@ pub struct Up {
     /// The user the Brood Server runs as; the image's where `None`.
     pub user: Option<String>,
     pub outcome: Outcome,
+    /// The logins its container was created with, whatever this start asked for; `None` for one
+    /// that names none, of a `brood` before the label.
+    pub logins: Option<Logins>,
     /// The create commands to run in the container, by property, then to mark as done with
     /// `mark_created` (SEC-lifecycle-and-host-commands §3).
     pub create_commands: Vec<(String, Command)>,
@@ -1005,11 +1142,13 @@ pub async fn up_with<B: Backend>(
     // (SEC-host-ports-refuse-the-engine §4). A start refuses a port the label holds and the
     // Definition or the request of this start does not allow, and names a port it allows that the
     // container lacks.
+    let mut logins = Some(plan.choice.clone());
     if let Step::Start(container) | Step::Running(container) = &decision.step {
         let labels = backend.inspect(container).await?.labels;
         let has = labels.get(LOGINS_LABEL);
+        logins = has.and_then(|l| Logins::parse(l).ok());
         // An entry speaks up only where the container has no login: one with another was asked for.
-        let bare = has.is_none_or(|has| *has == Logins::None.to_string());
+        let bare = has.is_none_or(|has| *has == Logins::NONE.to_string());
         let given = (bare && matches!(plan.trust, Trust::Given(_))).then_some(&plan.choice);
         if let Some(asked) = plan.request.logins.as_ref().or(given)
             && has != Some(&asked.to_string())
@@ -1103,77 +1242,44 @@ pub async fn up_with<B: Backend>(
             (container, Outcome::Started)
         }
         Step::Create => {
-            // The image of the Definition: pulled, or built from its Dockerfile where the engine
-            // lacks it (ARC-images-built-from-dockerfile).
-            let mut definition = plan.definition.clone();
-            if definition.build.is_some() {
-                // A Definition from a Git URL reads nothing outside its clone into the build.
-                let bounds = match (&plan.host_folder, plan.volume_clone, plan.from_url) {
-                    (_, true, _) => build::Bounds::Clone(plan.name.clone()),
-                    (Some(folder), false, true) => build::Bounds::Folder(folder.clone()),
-                    _ => build::Bounds::Host,
-                };
-                definition.image =
-                    build::image(backend, &plan.definition, &bounds, progress).await?;
-            } else {
-                progress(Phase::Pulling(definition.image.clone()));
-                backend.pull(&definition.image).await?;
+            let old = existing.as_ref();
+            let aside = plan.request.rebuild.filter(|r| r.no_cache);
+            let aside = aside.map(|_| Aside::default());
+            let command = decision.host_command.as_ref();
+            let created = create(
+                backend,
+                &plan,
+                command,
+                &display,
+                old,
+                aside.as_ref(),
+                progress,
+            )
+            .await;
+            if let Some(aside) = &aside
+                && let Err(e) = aside.end(backend, created.is_err()).await
+            {
+                progress(Phase::NotApplied(format!(
+                    "the names of the images the rebuild replaced, which stay as {}: {e}",
+                    crate::aside::REPOSITORY
+                )));
             }
-            // The image with the Definition's Features installed, built where the engine lacks
-            // it (ARC-features-fetched-and-committed).
-            // A bind of a host folder under a rootful engine, or under one that keeps the host
-            // user's ID in the container (ARC-host-ids-gated-per-engine §1).
-            let bound = plan.definition.workspace_mount.kind == crate::MountKind::Bind;
-            let keep_id = bound && plan.host_ids.is_some() && backend.keep_id().await?;
-            let ids = match plan.host_ids {
-                Some(ids) if bound && (keep_id || !backend.rootless().await?) => Some(ids),
-                _ => None,
-            };
-            let derived = features::derive(backend, &definition, ids, progress).await?;
-            if plan.from_url {
-                let own = plan.volume_clone.then_some(plan.name.as_str());
-                refuse_volume_of_clones(&derived.mounts, own)?;
-            }
-            for line in derived.not_applied {
-                progress(Phase::NotApplied(line));
-            }
-            make_login_folders(&plan)?;
-            if let Some(command) = &decision.host_command {
-                run_on_host(command, plan.host_folder.as_deref(), progress).await?;
-            }
-            progress(Phase::Creating);
-            let mut container_spec = spec(&plan);
-            container_spec.image = derived.image;
-            // The host user is the remote user's UID in the container, where it took the IDs
-            // (ARC-host-ids-gated-per-engine §2).
-            if keep_id && derived.ids.is_some() {
-                container_spec.userns = Some("keep-id".into());
-            }
-            display.give(backend, &mut container_spec, progress).await?;
-            for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
-                progress(Phase::NotApplied(line));
-            }
-            // Every bind is known here: the folder, `mounts`, the logins, and the display
-            // (SEC-selinux-off-and-no-relabel §2).
-            if crate::label_off_for_host_binds(backend, &mut container_spec).await? {
-                progress(Phase::SelinuxOff);
-            }
-            let container = backend.create(container_spec).await?;
-            progress(Phase::Starting);
-            backend.start(&container).await?;
-            if plan.volume_clone {
-                progress(Phase::GivingClone);
-                give_clone(backend, &container, &plan.name, &plan.definition).await?;
-            }
-            (container, Outcome::Created)
+            (created?, Outcome::Created)
         }
     };
     let d = plan.definition;
+    let at_start = d.variables_at_start.clone();
     // The marker is read only where it decides anything.
     let created_before = outcome != Outcome::Created
         && !d.lifecycle.create().is_empty()
         && created_before(backend, &container).await?;
     let (create_commands, start_commands) = commands(&d.lifecycle, outcome, created_before);
+    // Those of a new container were asked for with its mounts. What `decide` could not know yet is
+    // that the create commands run again.
+    if plan.from_url && outcome != Outcome::Created && !create_commands.is_empty() {
+        let run = [&at_start.create, &at_start.start];
+        host_access::refuse_variables(&d, run, &plan.request.allowed)?;
+    }
     Ok(Up {
         name: plan.name,
         source: plan.source,
@@ -1181,15 +1287,149 @@ pub async fn up_with<B: Backend>(
         folder: d.workspace_folder,
         user: d.remote_user.or(d.container_user),
         outcome,
+        logins,
         create_commands,
         start_commands,
     })
 }
 
+/// Creates and starts the container of `plan`, its image pulled or built first, and returns its id.
+/// The container `replaced` goes once the engine took one like the new one. `aside` holds the
+/// images of a rebuild without the cache.
+async fn create<B: Backend>(
+    backend: &B,
+    plan: &Plan,
+    host_command: Option<&Command>,
+    display: &crate::display::Start,
+    replaced: Option<&Workspace>,
+    aside: Option<&Aside>,
+    progress: Progress<'_>,
+) -> Result<String, CoreError> {
+    // The image of the Definition: pulled, or built from its Dockerfile where the engine
+    // lacks it (ARC-images-built-from-dockerfile).
+    let mut definition = plan.definition.clone();
+    let writer = replaced.filter(|old| old.state == "running");
+    let writer = writer.map(|old| old.container.as_str());
+    if definition.build.is_some() {
+        // A Definition from a Git URL reads nothing outside its clone into the build.
+        let bounds = match (&plan.host_folder, plan.volume_clone, plan.from_url) {
+            (_, true, _) => build::Bounds::Clone(plan.name.clone(), writer.map(String::from)),
+            (Some(folder), false, true) => build::Bounds::Folder(folder.clone()),
+            _ => build::Bounds::Host,
+        };
+        definition.image =
+            build::image(backend, &plan.definition, &bounds, aside, progress).await?;
+    } else {
+        progress(Phase::Pulling(definition.image.clone()));
+        match aside {
+            Some(_) => backend.pull_anew(&definition.image).await?,
+            None => backend.pull(&definition.image).await?,
+        }
+    }
+    // The image with the Definition's Features installed, built where the engine lacks
+    // it (ARC-features-fetched-and-committed).
+    // A bind of a host folder under a rootful engine, or under one that keeps the host
+    // user's ID in the container (ARC-host-ids-gated-per-engine §1).
+    let bound = plan.definition.workspace_mount.kind == crate::MountKind::Bind;
+    let keep_id = bound && plan.host_ids.is_some() && backend.keep_id().await?;
+    let ids = match plan.host_ids {
+        Some(ids) if bound && (keep_id || !backend.rootless().await?) => Some(ids),
+        _ => None,
+    };
+    let brought = plan
+        .programs
+        .brought(backend, &definition, progress)
+        .await?;
+    let derived = features::derive(backend, &definition, ids, &brought, aside, progress).await?;
+    for line in derived.replaced {
+        progress(Phase::FeaturesReplaced(line));
+    }
+    if plan.from_url {
+        let own = plan.volume_clone.then_some(plan.name.as_str());
+        refuse_volume_of_clones(&derived.mounts, own)?;
+    }
+    for line in derived.not_applied {
+        progress(Phase::NotApplied(line));
+    }
+    make_login_folders(plan)?;
+    if let Some(command) = host_command {
+        run_on_host(command, plan.host_folder.as_deref(), progress).await?;
+    }
+    progress(Phase::Creating);
+    let mut container_spec = spec(plan);
+    container_spec.image = derived.image;
+    // The image holds what its Dockerfile and its Features set, which are of the Definition too
+    // (OPS-telemetry-of-serve-and-workspaces §7).
+    let held = backend.image(&container_spec.image).await?;
+    let held = held.unwrap_or_default();
+    container_spec.env.retain(|pair| {
+        let name = pair.split('=').next().unwrap_or_default();
+        let of_brood = plan.request.telemetry.iter().any(|(n, _)| n == name)
+            && !definition.container_env.contains_key(name);
+        !of_brood || !held.env.iter().any(|h| h.split('=').next() == Some(name))
+    });
+    // The host user is the remote user's UID in the container, where it took the IDs
+    // (ARC-host-ids-gated-per-engine §2).
+    if keep_id && derived.ids.is_some() {
+        container_spec.userns = Some("keep-id".into());
+    }
+    // A container has its image's labels too, and a repository writes its Dockerfile. So each of
+    // Brood's that this container was not given is emptied, and none speaks for Brood. The two that
+    // Brood writes into the image it derives stay: they tell what it holds, and decide nothing here.
+    let of_image = [features::FEATURES_LABEL, crate::ids::KEPT_LABEL];
+    let foreign = held.labels.into_keys();
+    let foreign = foreign.filter(|l| l.starts_with("brood.") && !of_image.contains(&l.as_str()));
+    let foreign: HashMap<String, String> = foreign.map(|l| (l, String::new())).collect();
+    for (label, empty) in &foreign {
+        let own = &mut container_spec.labels;
+        own.entry(label.clone()).or_insert_with(|| empty.clone());
+    }
+    display.give(backend, &mut container_spec, progress).await?;
+    for line in merge_mounts(&mut container_spec.mounts, derived.mounts) {
+        progress(Phase::NotApplied(line));
+    }
+    // Every bind is known here: the folder, `mounts`, the logins, and the display
+    // (SEC-selinux-off-and-no-relabel §2).
+    if crate::label_off_for_host_binds(backend, &mut container_spec).await? {
+        progress(Phase::SelinuxOff);
+    }
+    if plan.from_url {
+        host_access::refuse_moved(&plan.definition)?;
+    }
+    // What only the engine's create refuses, such as a mount of a missing folder, shows on a
+    // container that is no Workspace's and never starts. So the old one goes only once nothing of
+    // the Definition can fail, and no two carry one Workspace's labels
+    // (API-workspace-rebuilt-from-its-definition §4).
+    if let Some(old) = replaced {
+        let mut trial = container_spec.clone();
+        trial.labels = foreign;
+        let helper = (git::HELPER_LABEL.to_string(), "rebuild".to_string());
+        trial.labels.extend([helper]);
+        let trial = backend.create(trial).await?;
+        backend.remove(&trial).await?;
+        backend.remove(&old.container).await?;
+        if !display.is_given() {
+            crate::display::forget(&plan.name);
+        }
+    }
+    // The old container ran until now, and changes no link any more.
+    if plan.from_url {
+        host_access::refuse_moved(&plan.definition)?;
+    }
+    let container = backend.create(container_spec).await?;
+    progress(Phase::Starting);
+    backend.start(&container).await?;
+    if plan.volume_clone {
+        progress(Phase::GivingClone);
+        give_clone(backend, &container, &plan.name, &plan.definition).await?;
+    }
+    Ok(container)
+}
+
 /// Makes the login folders the engine needs. A profile removed since the plan is refused, not made
-/// again: only the user makes one (SEC-logins-chosen-per-workspace §6).
+/// again: only the user makes one (SEC-logins-chosen-per-program §6).
 fn make_login_folders(plan: &Plan) -> Result<(), CoreError> {
-    if let Logins::Profile(name) = &plan.choice
+    if let Some(name) = plan.choice.profile()
         && let Some(gone) = plan
             .logins
             .folders
@@ -1231,6 +1471,7 @@ pub struct Decision {
 pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, CoreError> {
     let step = match existing {
         Some(other) if other.source != plan.source => return Err(taken(&plan.name, other)),
+        Some(_) if plan.request.rebuild.is_some() => Step::Create,
         Some(same) if same.state == "running" => Step::Running(same.container.clone()),
         Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
             Step::Start(same.container.clone())
@@ -1248,6 +1489,20 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
     };
     if let (Step::Create, Some(why)) = (&step, &plan.reaches_clones) {
         return Err(refuse(why.clone()));
+    }
+    if let (Step::Create, Some(access)) = (&step, &plan.host_access) {
+        return Err(CoreError::HostAccess(Box::new(access.clone())));
+    }
+    // The container keeps its mounts and its environment, but the folder, the user, and the start
+    // command come from the Definition as it is now.
+    if plan.from_url {
+        let at_start = &plan.definition.variables_at_start;
+        let read = match step {
+            Step::Create => vec![],
+            Step::Start(_) => vec![&at_start.always, &at_start.start],
+            Step::Running(_) => vec![&at_start.always],
+        };
+        host_access::refuse_variables(&plan.definition, read, &plan.request.allowed)?;
     }
     let host_command = match step {
         Step::Running(_) => None,
@@ -1485,11 +1740,11 @@ pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> 
         .into_iter()
         .filter_map(|c| {
             Some(Workspace {
-                name: c.labels.get(NAME_LABEL)?.clone(),
+                name: c.labels.get(NAME_LABEL).filter(|n| !n.is_empty())?.clone(),
                 source: c.labels.get(SOURCE_LABEL).cloned().unwrap_or_default(),
                 state: c.state,
                 container: c.id,
-                display: c.labels.contains_key(DISPLAY_LABEL),
+                display: has_display(&c.labels),
                 logins: c.labels.get(LOGINS_LABEL).cloned(),
             })
         })
@@ -1640,7 +1895,7 @@ pub async fn resolve<B: Backend>(
 mod tests {
     //! Verifies: ARC-workspace-paths-and-clone-targets API-subset-grown-by-accepted-adrs G-11
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-open-to-new-operations
-    //! Verifies: SEC-logins-chosen-per-workspace ARC-git-urls-cloned-by-helper G-4
+    //! Verifies: SEC-logins-chosen-per-program ARC-git-urls-cloned-by-helper G-4
     //! Verifies: SEC-logins-given-by-trusted-sources
     //! Verifies: API-subset-grown-by-accepted-adrs ARC-features-fetched-and-committed
     //! Verifies: SEC-lifecycle-and-host-commands G-22
@@ -1855,6 +2110,53 @@ mod tests {
                 "starting"
             ]
         );
+    }
+
+    // Verifies: OPS-gh-kept-on-host G-11
+    #[tokio::test]
+    async fn the_feature_of_gh_is_left_out_only_where_the_host_has_a_copy_to_place() {
+        let root = folder(
+            "gh-copy",
+            "alpha",
+            r#"{ "image": "debian", "features": { "ghcr.io/devcontainers/features/github-cli:1": {} } }"#,
+        );
+        let cache = root.parent().unwrap().join("cache");
+        let env = |name: &str| (name == "XDG_CACHE_HOME").then(|| cache.display().to_string());
+        let started = async || {
+            let backend = FakeBackend {
+                log: format!("sha256:{}\n", "a".repeat(64)),
+                ..FakeBackend::default()
+            };
+            let image = crate::ImageInfo {
+                id: "id-debian".into(),
+                architecture: "amd64".into(),
+                ..Default::default()
+            };
+            backend
+                .images
+                .lock()
+                .unwrap()
+                .insert("debian".into(), image);
+            let mut plan = plan(&root, &no_env).unwrap();
+            plan.programs.gh = Copies::of_host(Program::Gh, &env).ok();
+            let phases = std::sync::Mutex::new(Vec::new());
+            let note = |p: Phase| phases.lock().unwrap().push(p.key());
+            // Without the copy, the fake holds no Feature to install, and the start ends there.
+            let up = up_with(&backend, plan, &note).await;
+            (up.is_ok(), phases.into_inner().unwrap())
+        };
+        // This host has no curl and no copy.
+        let (up, phases) = started().await;
+        assert!(!up && phases.contains(&"fetching-feature"), "{phases:?}");
+        assert!(!phases.contains(&"features-replaced"), "{phases:?}");
+
+        let kept = cache.join("brood/gh/linux_amd64");
+        std::fs::write(kept.join("2.108.0"), "packed").unwrap();
+        let sum = "88cb8a087b6e8cebfc9ae5602f5a2159a6bcf923e7f2c56809bcda6cad1727a7";
+        std::fs::write(kept.join("2.108.0.sha256"), sum).unwrap();
+        let (up, phases) = started().await;
+        assert!(up && phases.contains(&"features-replaced"), "{phases:?}");
+        assert!(!phases.contains(&"fetching-feature"), "{phases:?}");
     }
 
     #[tokio::test]
@@ -2371,6 +2673,79 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("neither"), "{error}");
+    }
+
+    // Verifies: SEC-host-ports-refuse-the-engine SEC-host-display-for-workspace
+    #[tokio::test]
+    async fn a_label_of_the_image_speaks_for_no_choice_of_the_user() {
+        let source = folder("labels-of-image", "alpha", IMAGE);
+        let backend = FakeBackend::default();
+        let labels = [
+            (NAME_LABEL, "other"),
+            (HOST_PORTS_LABEL, "5432"),
+            (crate::display::DISPLAY_LABEL, "1"),
+            (features::FEATURES_LABEL, "[]"),
+            ("maintainer", "me"),
+        ];
+        let image = crate::ImageInfo {
+            labels: labels.map(|(k, v)| (k.into(), v.into())).into(),
+            ..Default::default()
+        };
+        let images = &backend.images;
+        images
+            .lock()
+            .unwrap()
+            .insert("debian:bookworm-slim".into(), image);
+        up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
+        // The container of the Workspace comes after the one its image is made in.
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(created.labels[NAME_LABEL], "alpha");
+        assert_eq!(created.labels[HOST_PORTS_LABEL], "");
+        assert!(host_ports_of(&created.labels).is_empty());
+        assert!(!has_display(&created.labels));
+        // What the image tells of itself stays as the image has it.
+        for kept in [features::FEATURES_LABEL, "maintainer"] {
+            assert!(!created.labels.contains_key(kept), "{kept}");
+        }
+    }
+
+    // Verifies: OPS-telemetry-of-serve-and-workspaces
+    #[tokio::test]
+    async fn a_new_container_gets_the_telemetrys_variables_but_those_its_definition_sets() {
+        let source = folder(
+            "telemetry",
+            "alpha",
+            r#"{ "image": "debian", "containerEnv": { "OTEL_LOGS_EXPORTER": "console" } }"#,
+        );
+        let mut planned = plan(&source, &no_env).unwrap();
+        planned.request.telemetry = BTreeMap::from(
+            [
+                ("OTEL_LOGS_EXPORTER", "otlp"),
+                ("OTEL_X", "1"),
+                ("OTEL_OF_IMAGE", "1"),
+            ]
+            .map(|(k, v)| (k.into(), v.into())),
+        );
+        // What a Dockerfile or a Feature sets is in the image.
+        let backend = FakeBackend::default();
+        let image = crate::ImageInfo {
+            env: vec!["OTEL_OF_IMAGE=own".into()],
+            ..Default::default()
+        };
+        backend
+            .images
+            .lock()
+            .unwrap()
+            .insert("debian".into(), image);
+        up(&backend, planned).await.unwrap();
+        let created = backend.created.lock().unwrap()[0].clone();
+        let named = |name: &str| {
+            let of = |e: &&String| e.starts_with(name);
+            created.env.iter().filter(of).cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(named("OTEL_LOGS_EXPORTER"), ["OTEL_LOGS_EXPORTER=console"]);
+        assert_eq!(named("OTEL_X"), ["OTEL_X=1"]);
+        assert!(named("OTEL_OF_IMAGE").is_empty());
     }
 
     // Verifies: SEC-host-display-for-workspace G-26
@@ -3047,7 +3422,7 @@ mod tests {
         backend
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_urls_workspace_gets_the_logins_only_on_request() {
         let phases = std::sync::Mutex::new(Vec::new());
@@ -3056,7 +3431,7 @@ mod tests {
             phases.lock().unwrap().clear();
             let backend = volume_with_definition(false);
             let request = Request {
-                logins: share_logins.then_some(Logins::Host),
+                logins: share_logins.then_some(Logins::HOST),
                 ..Request::default()
             };
             start(
@@ -3127,14 +3502,14 @@ mod tests {
         phases.into_inner().unwrap()
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_url_named_a_profile_gets_it_in_place_of_its_own_mount_of_the_login() {
         let (home, env) = env_with_profile("profile");
         let definition = r#"{ "image": "debian", "mounts": [
             "source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind,readonly" ] }"#;
         let request = Request {
-            logins: Some(Logins::Profile("work".into())),
+            logins: Some(Logins::parse("work").unwrap()),
             ..Request::default()
         };
         let work = home.join(".config/brood/logins/work");
@@ -3185,15 +3560,15 @@ mod tests {
         assert!(error.contains("copy of Claude Code"), "{error}");
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace G-34
+    // Verifies: SEC-logins-chosen-per-program G-34
     #[tokio::test]
     async fn the_default_logins_hold_for_a_local_folder_and_never_for_a_git_url() {
         let (home, env) = env_with_profile("default-logins");
         let local = folder("default-logins", "alpha", IMAGE);
         for (default, label) in [
-            (Logins::Host, "host"),
-            (Logins::None, "none"),
-            (Logins::Profile("work".into()), "work"),
+            (Logins::HOST, "host"),
+            (Logins::NONE, "none"),
+            (Logins::parse("work").unwrap(), "work"),
         ] {
             let request = Request {
                 default_logins: default,
@@ -3214,7 +3589,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_container_keeps_the_logins_it_was_created_with_and_the_start_says_so() {
         let (home, env) = env_with_profile("kept-logins");
@@ -3225,12 +3600,12 @@ mod tests {
             ..Request::default()
         };
         let mut backend = FakeBackend::default();
-        let work = || asked(Logins::Profile("work".into()));
+        let work = || asked(Logins::parse("work").unwrap());
         phases_of(&backend, source, &env, work()).await;
         let count = backend.created.lock().unwrap().len();
         let labels = backend.created.lock().unwrap()[count - 1].labels.clone();
         backend.info.labels = labels;
-        let phases = phases_of(&backend, source, &env, asked(Logins::Host)).await;
+        let phases = phases_of(&backend, source, &env, asked(Logins::HOST)).await;
         assert_eq!(backend.created.lock().unwrap().len(), count);
         assert!(
             phases
@@ -3244,7 +3619,7 @@ mod tests {
         assert!(phases.iter().all(|(k, _)| *k != "not-applied"));
         // One made before the label keeps its logins too, and the start says that as well.
         backend.info.labels.clear();
-        let phases = phases_of(&backend, source, &env, asked(Logins::None)).await;
+        let phases = phases_of(&backend, source, &env, asked(Logins::NONE)).await;
         assert!(
             phases
                 .iter()
@@ -3252,7 +3627,7 @@ mod tests {
             "{phases:?}"
         );
         // A profile removed between the plan and the creation is not made again.
-        let chosen = (Logins::Profile("work".into()), Trust::Unasked);
+        let chosen = (Logins::parse("work").unwrap(), Trust::Unasked);
         let mut planned = plan_folder(&local, &env, false, work(), chosen).unwrap();
         planned.host_ids = None;
         std::fs::remove_dir_all(home.join(".config/brood/logins/work")).unwrap();
@@ -3305,7 +3680,7 @@ mod tests {
         };
         // A new clone.
         let backend = volume_with_definition(false);
-        let request = trusting(Logins::Profile("work".into()));
+        let request = trusting(Logins::parse("work").unwrap());
         let phases = phases_of(&backend, URL, &env, request.clone()).await;
         assert_eq!(label(&backend), "work");
         let given = detail(&phases, "logins-trusted");
@@ -3335,10 +3710,10 @@ mod tests {
         }
         // What the call names wins, and `none` takes a source out.
         let named = Request {
-            logins: Some(Logins::None),
+            logins: Some(Logins::NONE),
             ..request
         };
-        for request in [named, trusting(Logins::None)] {
+        for request in [named, trusting(Logins::NONE)] {
             let backend = volume_with_definition(false);
             phases_of(&backend, URL, &env, request).await;
             assert_eq!(label(&backend), "none");
@@ -3354,13 +3729,13 @@ mod tests {
         let backend = volume_with_definition(false);
         phases_of(&backend, other, &env, Request::default()).await;
         let mark = recorded_mark(&home);
-        for logins in [None, Some(Logins::Host), Some(Logins::None)] {
+        for logins in [None, Some(Logins::HOST), Some(Logins::NONE)] {
             // Its Workspace wrote the trusted URL into its own clone.
             let backend = volume_with_definition(false);
             set_clone(&backend, URL, Some(&mark));
             let request = Request {
                 logins,
-                ..trusting(Logins::Host)
+                ..trusting(Logins::HOST)
             };
             let start = plan_url_with(&backend, URL, None, "1:1", &env, request, &|_| {});
             let error = start.await.unwrap_err().to_string();
@@ -3381,18 +3756,19 @@ mod tests {
             if let Some(mark) = mark {
                 set_clone(&backend, URL, Some(mark));
             }
-            let request = trusting(Logins::Host);
+            let request = trusting(Logins::HOST);
             let started = start(|| Ok(&backend), URL, None, "1:1", &env, request, &|_| {});
             started.await.err().map(|e| e.to_string())
         };
         let command = r#"{ "image": "debian", "initializeCommand": "true" }"#;
         let error = fails(command, None).await.unwrap();
         assert!(error.contains("--allow-host-command"), "{error}");
-        // A Definition that mounts the login itself starts from a recorded clone, and the refusal
-        // of another one says why the entry gave nothing.
+        // With the login, what else a Definition reaches still takes its permission, and the
+        // refusal of another clone says why the entry gave nothing.
         let mounts = r#"{ "image": "debian", "mounts": [
-            "source=${localEnv:HOME}/.claude,target=/c,type=bind" ] }"#;
-        assert_eq!(fails(mounts, None).await, None);
+            "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+        let error = fails(mounts, None).await.unwrap();
+        assert!(error.contains("--allow-host-path"), "{error}");
         let error = fails(mounts, Some("ffffffffffffffffffffffffffffffff"))
             .await
             .unwrap();
@@ -3400,6 +3776,93 @@ mod tests {
             error.contains("names the logins it gets") && error.contains("no record"),
             "{error}"
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-host-access-asked-for-urls
+    #[tokio::test]
+    async fn neither_a_trusted_source_nor_an_earlier_start_allows_a_path_or_a_variable() {
+        let (home, env) = env_with_profile("not-kept");
+        let definition = r#"{ "image": "debian", "containerEnv": { "E": "${localEnv:EDITOR}" },
+            "mounts": [ "source=/brood-none/data,target=/data,type=bind" ] }"#;
+        let allowing = |allow: bool| {
+            let mut request = trusting(Logins::HOST);
+            if allow {
+                request.allowed.paths.push("/brood-none/data".into());
+                request.allowed.env.push("EDITOR".into());
+            }
+            request
+        };
+        // Each start is of a new container: the first one's is gone.
+        for allow in [false, true, false] {
+            let backend = volume_with(definition);
+            let request = allowing(allow);
+            let started = start(|| Ok(&backend), URL, None, "1:1", &env, request, &|_| {}).await;
+            match started {
+                Ok(_) => assert!(allow),
+                Err(CoreError::HostAccess(asked)) => {
+                    assert!(!allow);
+                    assert_eq!((asked.paths.len(), asked.env.len()), (1, 1));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-host-access-asked-for-urls
+    #[tokio::test]
+    async fn a_variable_a_start_reads_for_an_existing_container_is_asked_for() {
+        let (home, env) = env_with_profile("existing");
+        let start_of = async |property: &str, state: &str, marked: bool, allow: &[&str]| {
+            let backend = volume_with(&format!(r#"{{ "image": "debian", {property} }}"#));
+            backend
+                .containers
+                .lock()
+                .unwrap()
+                .push(crate::ContainerSummary {
+                    id: "old".into(),
+                    labels: HashMap::from([
+                        (NAME_LABEL.to_string(), "hello".to_string()),
+                        (SOURCE_LABEL.to_string(), URL.to_string()),
+                    ]),
+                    state: state.into(),
+                });
+            let code = if marked { 0 } else { 1 };
+            let answer = (CREATED_MARKER.to_string(), code, String::new());
+            backend.run_answers.lock().unwrap().push(answer);
+            let mut request = Request::default();
+            request.allowed.env = allow.iter().map(|n| n.to_string()).collect();
+            match start(|| Ok(&backend), URL, None, "1:1", &env, request, &|_| {}).await {
+                Ok(_) => Vec::new(),
+                Err(CoreError::HostAccess(asked)) => {
+                    assert!(asked.paths.is_empty());
+                    asked.env
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let none = Vec::<String>::new();
+        let post_start = r#""postStartCommand": "echo ${localEnv:SECRET}""#;
+        assert_eq!(start_of(post_start, "exited", true, &[]).await, ["SECRET"]);
+        assert_eq!(
+            start_of(post_start, "exited", true, &["SECRET"]).await,
+            none
+        );
+        assert_eq!(start_of(post_start, "running", true, &[]).await, none);
+        let create = r#""postCreateCommand": { "a": ["echo", "${localEnv:SECRET}"] }"#;
+        for state in ["exited", "running"] {
+            assert_eq!(start_of(create, state, true, &[]).await, none);
+            assert_eq!(start_of(create, state, false, &[]).await, ["SECRET"]);
+            assert_eq!(start_of(create, state, false, &["SECRET"]).await, none);
+        }
+        for property in ["workspaceFolder", "remoteUser", "containerUser"] {
+            let of = format!(r#""{property}": "/${{localEnv:SECRET}}""#);
+            assert_eq!(start_of(&of, "running", true, &[]).await, ["SECRET"]);
+        }
+        // What the container keeps from its creation is not read again.
+        let kept = r#""containerEnv": { "E": "${localEnv:SECRET}" }"#;
+        assert_eq!(start_of(kept, "exited", true, &[]).await, none);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -3412,17 +3875,17 @@ mod tests {
         let mark = clones::record(&env, URL, Some(&clone)).unwrap().unwrap();
         let planned = async || {
             let backend = FakeBackend::default();
-            let request = trusting(Logins::Host);
+            let request = trusting(Logins::HOST);
             let into = Some(root.as_path());
             plan_url_with(&backend, URL, into, "1:1", &env, request, &|_| {})
                 .await
                 .unwrap()
         };
-        assert_eq!(planned().await.choice, Logins::None);
+        assert_eq!(planned().await.choice, Logins::NONE);
         let config = clone.join(".git/config");
         let text = std::fs::read_to_string(&config).unwrap();
         std::fs::write(&config, format!("{text}[brood]\n\tclone = {mark}\n")).unwrap();
-        assert_eq!(planned().await.choice, Logins::Host);
+        assert_eq!(planned().await.choice, Logins::HOST);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -3439,12 +3902,12 @@ mod tests {
         let planned = async || {
             let backend = FakeBackend::default();
             let into = Some(root.as_path());
-            let request = trusting(Logins::Host);
+            let request = trusting(Logins::HOST);
             plan_url_with(&backend, URL, into, "1:1", &env, request, &|_| {}).await
         };
         let git = root.join("hello/.git");
         std::fs::write(git.join("config"), &config).unwrap();
-        assert_eq!(planned().await.unwrap().choice, Logins::None);
+        assert_eq!(planned().await.unwrap().choice, Logins::NONE);
         std::fs::remove_dir_all(&git).unwrap();
         std::os::unix::fs::symlink(trusted.join(".git"), &git).unwrap();
         let error = planned().await.unwrap_err().to_string();
@@ -3452,9 +3915,9 @@ mod tests {
         // In the volume the mark of a clone on the host counts no more than there.
         let backend = volume_with_definition(false);
         set_clone(&backend, URL, Some(&mark));
-        let request = trusting(Logins::Host);
+        let request = trusting(Logins::HOST);
         let plan = plan_url_with(&backend, URL, None, "1:1", &env, request, &|_| {});
-        assert_eq!(plan.await.unwrap().choice, Logins::None);
+        assert_eq!(plan.await.unwrap().choice, Logins::NONE);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -3466,17 +3929,17 @@ mod tests {
             r#"{ "image": "debian",
                  "customizations": { "brood": { "hostPorts": [9222], "display": true } } }"#,
         );
-        let phases = phases_of(&backend, URL, &env, trusting(Logins::Host)).await;
+        let phases = phases_of(&backend, URL, &env, trusting(Logins::HOST)).await;
         let named = |text: &str| phases.iter().any(|(_, d)| d.contains(text));
         assert!(
-            named("--allow-host-ports") && named("the host's logins"),
+            named("--allow-host-ports") && named("the logins of the host"),
             "{phases:?}"
         );
         let created = backend.created.lock().unwrap().last().unwrap().clone();
         assert_eq!(created.labels[LOGINS_LABEL], "host");
         assert!(!created.labels.contains_key(HOST_PORTS_LABEL));
         assert!(
-            !created.labels.contains_key(DISPLAY_LABEL),
+            !created.labels.contains_key(crate::display::DISPLAY_LABEL),
             "{:?}",
             created.labels
         );
@@ -3510,11 +3973,10 @@ mod tests {
                 clones_in: Some(home.join("later")),
                 ..Request::default()
             };
-            let started = start(|| Ok(&backend), URL, None, "1:1", &env, request, &|_| {});
-            started.await.err().map(|e| e.to_string())
+            refused_with_all_allowed(&backend, None, &env, request).await
         };
         let volume = "source=dc-projects,target=/all,type=volume";
-        for logins in [None, Some(Logins::Host)] {
+        for logins in [None, Some(Logins::HOST)] {
             let error = refused(volume, logins).await.unwrap();
             assert!(error.contains("other repositories' clones"), "{error}");
         }
@@ -3531,7 +3993,7 @@ mod tests {
             let error = refused(&mount, None).await.unwrap();
             assert!(error.contains("other repositories' clones"), "{error}");
             // The host's logins give the whole home already.
-            assert_eq!(refused(&mount, Some(Logins::Host)).await, None);
+            assert_eq!(refused(&mount, Some(Logins::HOST)).await, None);
         }
         let free = format!("source={},target=/f,type=bind", src.join("free").display());
         assert_eq!(refused(&free, None).await, None);
@@ -3554,8 +4016,8 @@ mod tests {
             let backend = FakeBackend::default();
             let request = Request::default();
             let into = Some(root.as_path());
-            let started = start(|| Ok(&backend), URL, into, "1:1", &env, request, &|_| {});
-            assert_eq!(started.await.is_ok(), passes, "{source}");
+            let refused = refused_with_all_allowed(&backend, into, &env, request).await;
+            assert_eq!(refused.is_none(), passes, "{source}: {refused:?}");
         }
         // A container made before keeps its mounts and starts.
         let mut plan = plan(&folder("made-before", "alpha", IMAGE), &env).unwrap();
@@ -3584,13 +4046,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_urls_bind_that_reaches_a_login_is_refused_unless_shared() {
         let home = no_env("HOME").unwrap();
         for source in [
             "${localEnv:HOME}".to_string(),
-            "${localEnv:HOME}/.claude".to_string(),
+            "${localEnv:HOME}/.claude/projects".to_string(),
             "${localEnv:HOME}/.config/gh/hosts".to_string(),
         ] {
             let definition = format!(
@@ -3612,43 +4074,51 @@ mod tests {
             assert!(error.contains("--logins host"), "{source}: {error}");
             assert!(error.contains("→ /h"), "{error}");
             let shared = Request {
-                logins: Some(Logins::Host),
+                logins: Some(Logins::HOST),
                 ..Request::default()
             };
             let backend = volume_with(&definition);
-            start(
-                || Ok(&backend),
-                URL,
-                None,
-                "1000:1000",
-                &no_env,
-                shared,
-                &|_| {},
-            )
-            .await
-            .unwrap_or_else(|e| panic!("{source} with the host's logins: {e}"));
+            let refused = refused_with_all_allowed(&backend, None, &no_env, shared).await;
+            assert_eq!(refused, None, "{source} with the host's logins");
         }
-        // A bind elsewhere on the host passes without the request.
+        // A bind elsewhere on the host asks for no login.
         let other = format!(
             r#"{{ "image": "debian", "mounts": [ "source={}/elsewhere,target=/h,type=bind" ] }}"#,
             std::path::Path::new(&home).parent().unwrap().display()
         );
         let backend = volume_with(&other);
-        start(
-            || Ok(&backend),
-            URL,
-            None,
-            "1000:1000",
-            &no_env,
-            Request::default(),
-            &|_| {},
-        )
-        .await
-        .unwrap();
+        let request = Request::default();
+        let refused = refused_with_all_allowed(&backend, None, &no_env, request).await;
+        assert_eq!(refused, None);
+    }
+
+    /// Starts `URL` as `request` asks, and once more with every path and variable of the host
+    /// allowed that the first start names; the refusal left, where there is one.
+    async fn refused_with_all_allowed(
+        backend: &FakeBackend,
+        into: Option<&Path>,
+        env: &(dyn Fn(&str) -> Option<String> + Sync),
+        mut request: Request,
+    ) -> Option<String> {
+        for _ in 0..2 {
+            let asked = request.clone();
+            let started = start(|| Ok(backend), URL, into, "1:1", env, asked, &|_| {});
+            match started.await {
+                Ok(_) => return None,
+                Err(CoreError::HostAccess(access)) => {
+                    request.allowed = Allowed {
+                        paths: access.paths.into_keys().collect(),
+                        env: access.env,
+                    };
+                }
+                Err(other) => return Some(other.to_string()),
+            }
+        }
+        panic!("the start names more once it allows what it named");
     }
 
     /// Starts the clone of `definition` in the volume, with `env`, sharing the logins where
-    /// `share` asks for it; the refusal where there is one.
+    /// `share` asks for it, and all else it reaches allowed; the refusal where there is one.
     async fn start_url(
         definition: &str,
         env: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -3656,24 +4126,46 @@ mod tests {
     ) -> Option<String> {
         let backend = volume_with(definition);
         let request = Request {
-            logins: share.then_some(Logins::Host),
+            logins: share.then_some(Logins::HOST),
             ..Request::default()
         };
-        start(
-            || Ok(&backend),
-            URL,
-            None,
-            "1000:1000",
-            env,
-            request,
-            &|_| {},
-        )
-        .await
-        .err()
-        .map(|e| e.to_string())
+        refused_with_all_allowed(&backend, None, env, request).await
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program G-34
+    #[tokio::test]
+    async fn a_git_urls_own_mount_of_a_login_is_left_out_by_any_form_and_named() {
+        let (home, env) = env_with_profile("left-out");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::os::unix::fs::symlink(home.join(".claude"), home.join("link")).unwrap();
+        for (kind, source) in [
+            ("bind", "${localEnv:HOME}/.claude"),
+            ("bind", "${localEnv:HOME}/nope/../.claude/"),
+            ("bind", "${localEnv:HOME}/link"),
+            ("volume", "${localEnv:HOME}/.claude"),
+            ("bind", "${localEnv:HOME}/.config/gh"),
+        ] {
+            let backend = volume_with(&format!(
+                r#"{{ "image": "debian", "mounts": [ "source={source},target=/h,type={kind}" ] }}"#
+            ));
+            let phases = phases_of(&backend, URL, &env, Request::default()).await;
+            let created = backend.created.lock().unwrap().last().unwrap().clone();
+            assert!(
+                created.mounts.iter().all(|m| m.target != "/h"),
+                "{source}: {:?}",
+                created.mounts
+            );
+            assert!(
+                phases
+                    .iter()
+                    .any(|(k, d)| *k == "logins-replaced" && d.contains("→ /h")),
+                "{source}: {phases:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_urls_mount_reaches_no_login_by_any_form_without_the_request() {
         let home = std::path::PathBuf::from(no_env("HOME").unwrap());
@@ -3690,13 +4182,13 @@ mod tests {
                  "workspaceMount": "source=${localEnv:HOME},target=/w,type=bind" }"#
                 .to_string(),
             r#"{ "image": "debian", "mounts": [
-                 { "type": "bind", "source": "${localEnv:HOME}/.claude", "target": "/c" } ] }"#
+                 { "type": "bind", "source": "${localEnv:HOME}/.claude/x", "target": "/c" } ] }"#
                 .to_string(),
             format!(
                 r#"{{ "image": "debian", "mounts": [ "source={link},target=/l,type=bind" ] }}"#
             ),
             r#"{ "image": "debian", "mounts": [
-                 "source=${localEnv:HOME}/nope/../.claude,target=/n,type=bind" ] }"#
+                 "source=${localEnv:HOME}/nope/../.claude/x,target=/n,type=bind" ] }"#
                 .to_string(),
         ] {
             let error = start_url(&definition, &no_env, false).await;
@@ -3730,7 +4222,7 @@ mod tests {
         assert!(error.contains(".claude"), "{error}");
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_urls_definition_reads_no_login_variable_of_the_host_without_the_request() {
         let env = |name: &str| match name {
@@ -3749,7 +4241,7 @@ mod tests {
             );
             assert!(start_url(&definition, &env, true).await.is_none());
         }
-        // Another variable of the host stays readable.
+        // Another variable of the host asks for no login.
         let other = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:LANG}" } }"#;
         assert!(start_url(other, &env, false).await.is_none());
         // A local folder reads them as before.
@@ -3914,7 +4406,7 @@ mod tests {
         assert_eq!(created.security_opt, ["label=disable"]);
     }
 
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_clone_into_a_host_folder_has_the_logins_withheld_until_started_as_a_folder() {
         let root = cloned_into("into-logins", IMAGE);
@@ -4387,12 +4879,16 @@ mod tests {
     async fn every_source_carries_the_request_whole_into_its_plan() {
         let request = Request {
             allow_host_command: true,
-            logins: Some(Logins::Host),
-            default_logins: Logins::None,
+            logins: Some(Logins::HOST),
+            default_logins: Logins::NONE,
             trusted: Vec::new(),
             clones_in: None,
             allow_host_ports: true,
+            allowed: Allowed::default(),
             display: true,
+            with_claude: true,
+            telemetry: BTreeMap::from([("OTEL_LOGS_EXPORTER".into(), "otlp".into())]),
+            rebuild: None,
             into_is_default: true,
         };
         let local = folder("request", "hello", IMAGE);
@@ -4470,7 +4966,7 @@ mod tests {
     }
 
     // Verifies: API-subset-grown-by-accepted-adrs
-    // Verifies: SEC-logins-chosen-per-workspace
+    // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn start_refuses_a_local_folder_before_it_connects_to_the_engine() {
         let outside = folder(

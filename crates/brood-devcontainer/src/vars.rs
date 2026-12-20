@@ -78,6 +78,17 @@ impl Variables<'_> {
     }
 }
 
+/// The names of the host's variables `text` reads by `${localEnv:<name>[:<default>]}`.
+pub(crate) fn host_variables(text: &str) -> impl Iterator<Item = String> {
+    pieces(text).filter_map(|piece| match piece {
+        Piece::Variable { name, .. } => {
+            let env = name.strip_prefix("localEnv:")?;
+            Some(env.split(':').next().unwrap_or_default().to_string())
+        }
+        _ => None,
+    })
+}
+
 /// The name and default of `${containerEnv:<name>[:<default>]}`, given what stands between the
 /// braces; `None` for another variable. A name left out is refused, as the reference
 /// implementation refuses it.

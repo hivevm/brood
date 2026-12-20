@@ -1,5 +1,5 @@
 //! The export of `brood serve`'s own and its Workspaces' metrics, logs, and traces to a collector
-//! over OTLP/HTTP (OPS-serve-exports-telemetry-over-otlp). Nothing here fails a request: an
+//! over OTLP/HTTP (OPS-telemetry-of-serve-and-workspaces). Nothing here fails a request: an
 //! export that does not arrive is dropped by the SDK's threads, and the SDK is built without its
 //! internal logs, so nothing is printed.
 
@@ -486,7 +486,7 @@ pub fn without_userinfo(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp G-30
+    //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
     use super::*;
 
     fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {

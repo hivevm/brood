@@ -192,6 +192,12 @@ impl Connection {
         Ok(self.ask(HAS).await?.0 == 0)
     }
 
+    /// Whether the login shell of the Workspace's user finds `program`, a plain name.
+    pub async fn has_program(&mut self, program: &str) -> Result<bool, String> {
+        let script = format!("command -v {program} >/dev/null 2>&1");
+        Ok(self.ask(&script).await?.0 == 0)
+    }
+
     /// Installs Claude Code with the installer at `installer`, as the Workspace's user, where it
     /// lacks it (§8). It never fails: a Brood Server that cannot run the install, or an install
     /// past `INSTALL_LIMIT`, is `Unavailable` with its reason (§9). A dropped install is hung up.

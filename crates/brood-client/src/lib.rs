@@ -19,9 +19,10 @@ use brood_proto::v1::terminal_input::Input;
 use brood_proto::v1::terminal_output::Output;
 use brood_proto::v1::write_file_input::Input as WriteIn;
 use brood_proto::v1::{
-    HelloReply, HelloRequest, KillSessionRequest, ListDirRequest, ListSessionsRequest, PingRequest,
-    ProcessAttach, ProcessInput, ProcessOutput, ProcessStart, ReadFileRequest, TerminalAttach,
-    TerminalInput, TerminalOpen, TerminalOutput, TerminalSize, WriteFileInput, WriteFileOpen,
+    FileChunk, HelloReply, HelloRequest, KillSessionRequest, ListDirRequest, ListSessionsRequest,
+    PingRequest, ProcessAttach, ProcessInput, ProcessOutput, ProcessStart, ReadFileRequest,
+    TerminalAttach, TerminalInput, TerminalOpen, TerminalOutput, TerminalSize, WriteFileInput,
+    WriteFileOpen,
 };
 use hyper::body::Incoming;
 use hyper::client::conn::http2::SendRequest;
@@ -361,6 +362,23 @@ pub async fn running_sessions<E: fmt::Display>(
     Ok(sessions)
 }
 
+/// What `chunks` hold, or `None` once that is more than `max` bytes.
+async fn up_to(
+    max: usize,
+    chunks: Result<tonic::Response<tonic::Streaming<FileChunk>>, tonic::Status>,
+) -> Result<Option<Vec<u8>>, ClientError> {
+    let mut chunks = chunks.map_err(ClientError::Call)?.into_inner();
+    let mut content = Vec::new();
+    while let Some(chunk) = chunks.message().await.map_err(ClientError::Call)? {
+        if content.len() + chunk.data.len() > max {
+            // Dropping the stream cancels the call on the server.
+            return Ok(None);
+        }
+        content.extend_from_slice(&chunk.data);
+    }
+    Ok(Some(content))
+}
+
 impl Connection {
     /// The content of the file at `path`, an absolute path in the container.
     pub async fn read_file(&mut self, path: &str) -> Result<Vec<u8>, ClientError> {
@@ -386,23 +404,19 @@ impl Connection {
         path: &str,
         max: usize,
     ) -> Result<Option<Vec<u8>>, ClientError> {
-        let mut chunks = self
-            .client
-            .read_file(ReadFileRequest {
-                path: path.to_string(),
-            })
-            .await
-            .map_err(ClientError::Call)?
-            .into_inner();
-        let mut content = Vec::new();
-        while let Some(chunk) = chunks.message().await.map_err(ClientError::Call)? {
-            if content.len() + chunk.data.len() > max {
-                // Dropping the stream cancels the call on the server.
-                return Ok(None);
-            }
-            content.extend_from_slice(&chunk.data);
-        }
-        Ok(Some(content))
+        let request = ReadFileRequest { path: path.into() };
+        up_to(max, self.client.read_file(request).await).await
+    }
+
+    /// `read_file_up_to` for a file that is shown to a person: the server refuses the file of a
+    /// login, by whatever path or link it is named (SEC-logins-chosen-per-program §10).
+    pub async fn show_file_up_to(
+        &mut self,
+        path: &str,
+        max: usize,
+    ) -> Result<Option<Vec<u8>>, ClientError> {
+        let request = ReadFileRequest { path: path.into() };
+        up_to(max, self.client.show_file(request).await).await
     }
 
     /// Writes `content` to the file at `path`, creating or truncating it. `mode` gives the

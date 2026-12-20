@@ -68,14 +68,19 @@
           <button type="button" id="choose-folder" aria-haspopup="dialog">Choose…</button>
         </div>
         <p id="start-hint" class="muted"></p>
-        <label for="logins">Logins of Claude Code and gh</label>
-        <select id="logins" name="logins" data-login-profiles>
-          <option value="" id="logins-default"></option>
-          <option value="host">The host's own; every process in the Workspace can read them</option>
-          <option value="none">None</option>
-        </select>
-        <label class="check" title="Its windows open on this host's display (Wayland, X11, GPU). Any process in it can read an X11 screen and keys. Linux hosts only; takes effect for a new container.">
-          <input type="checkbox" id="display" name="display"> Show its windows on this display
+        <fieldset id="start-logins">
+          <legend>Logins</legend>
+          <label class="check"><input type="checkbox" id="login-gh"> GitHub CLI (gh) with its login</label>
+          <label class="check"><input type="checkbox" id="login-claude"> Claude Code with its login</label>
+          <label class="from">Login from
+            <select id="logins" data-login-profiles>
+              <option value="host">this host</option>
+            </select>
+          </label>
+          <p id="logins-note" class="muted" aria-live="polite"></p>
+        </fieldset>
+        <label class="check" title="Shares the chat with claude.ai and the Claude app as soon as the Workspace runs">
+          <input type="checkbox" id="start-remote"> Open Claude Code with Remote Control
         </label>
         <div class="row"><button type="submit">Start</button></div>
       </form>
@@ -89,6 +94,13 @@
         <span id="start-source" class="muted"></span>
       </header>
       <div id="start-log" aria-live="polite"></div>
+      <fieldset id="start-access" hidden>
+        <legend>What the definition reaches of this host</legend>
+        <p class="muted">Read its devcontainer.json first. Nothing is checked, and nothing you check
+          is remembered: it holds for the next start alone.</p>
+        <div id="start-access-entries"></div>
+        <button type="button" id="start-with-access">Start with what is checked</button>
+      </fieldset>
       <div class="start-actions">
         <button type="button" id="start-dismiss">Dismiss</button>
         <button type="button" id="start-again">Start again</button>
@@ -161,6 +173,7 @@
             <button type="button" id="give-display" title="Create its container anew, with this host's display">Show its windows on this host…</button>
             <button type="button" id="start-workspace" title="Start its container again">Start</button>
             <button type="button" id="stop-workspace" title="Stop the container with all it runs; it stays">Stop</button>
+            <button type="button" id="rebuild-workspace" title="Replace the container with one of its devcontainer.json as it is now">Rebuild…</button>
             <button type="button" id="remove-workspace" title="Remove the container; its source stays">Remove</button>
           </div>
         </div>
@@ -293,6 +306,22 @@
       <button type="button" id="chooser-choose" class="primary">Choose this folder</button>
     </div>
   </dialog>
+  <dialog id="rebuild" aria-labelledby="rebuild-title">
+    <h2 id="rebuild-title"></h2>
+    <p>The container is replaced with a new one of its devcontainer.json as it is now. Its Sessions
+      end, and what was installed in it by hand goes. <span id="rebuild-source"></span> and the
+      volumes stay.</p>
+    <p id="rebuild-conversations">Its conversations with Claude Code lie in the container and go too, since
+      it has no login of Claude Code from outside.</p>
+    <p class="muted">Where Brood refuses the devcontainer.json or the build fails, the container
+      stays as it is.</p>
+    <label class="check"><input type="checkbox" id="rebuild-anew"> Build without the cache, from a
+      base image pulled again</label>
+    <div class="row">
+      <button type="button" id="rebuild-cancel">Cancel</button>
+      <button type="button" id="rebuild-go" class="primary">Rebuild</button>
+    </div>
+  </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
     <div class="settings">
       <header>
@@ -321,6 +350,10 @@
         <button type="button" class="item" data-settings-section="logins" aria-current="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="2.5"/><path d="M8 8h5.5v2.5M11 8v2"/></svg>
           Logins
+        </button>
+        <button type="button" class="item" data-settings-section="claude" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M3.2 5.2l9.6 5.6M12.8 5.2l-9.6 5.6"/></svg>
+          Claude Code
         </button>
         <button type="button" class="item" data-settings-section="telemetry" aria-current="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3M11.5 11V6"/></svg>
@@ -378,6 +411,8 @@
           <label><span>Logins of a local folder's new Workspace <small></small></span>
             <select data-host-setting="logins.default" data-login-profiles>
               <option value="host">The host's own</option>
+              <option value="host:claude">The host's own of Claude Code alone</option>
+              <option value="host:gh">The host's own of gh alone</option>
               <option value="none">None</option>
             </select>
           </label>
@@ -396,15 +431,60 @@
               placeholder="github.com/me/* or github.com/me/app" spellcheck="false" autocapitalize="none">
             <select id="trusted-logins" aria-label="Logins it gets" data-login-profiles>
               <option value="host">The host's own</option>
+              <option value="host:claude">The host's own of Claude Code alone</option>
+              <option value="host:gh">The host's own of gh alone</option>
               <option value="none">None</option>
             </select>
             <button type="submit">Trust</button>
           </form>
         </section>
+        <section id="settings-claude" aria-labelledby="settings-claude-title" hidden>
+          <h3 id="settings-claude-title">Claude Code</h3>
+          <h4>Telemetry</h4>
+          <p class="muted">What Claude Code in a new container sends to the collector of the section Telemetry: its costs, its tools, and the account of its login, but no prompt and no answer. A Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
+          <p class="muted" data-telemetry-note></p>
+          <label><span>Claude Code sends telemetry <small></small></span>
+            <input type="checkbox" data-host-setting="claude.telemetry">
+          </label>
+          <label><span>It sends traces too, a beta of Claude Code <small></small></span>
+            <input type="checkbox" data-host-setting="claude.telemetryTraces">
+          </label>
+          <label><span>It names the repository <small></small></span>
+            <input type="checkbox" data-host-setting="claude.telemetryRepository">
+          </label>
+          <label><span>Milliseconds between two exports of logs <small></small></span>
+            <input type="number" data-host-setting="claude.telemetryLogInterval" min="1000" step="1000">
+          </label>
+        </section>
         <section id="settings-telemetry" aria-labelledby="settings-telemetry-title" hidden>
           <h3 id="settings-telemetry-title">Telemetry</h3>
           <label><span>OTLP/HTTP collector <small></small></span>
             <input type="text" data-host-setting="telemetry.otlp" placeholder="None, nothing is sent" spellcheck="false">
+          </label>
+          <h4>The Workspaces' own software</h4>
+          <p class="muted">Each new container gets these as <code>OTEL_*</code> variables. A Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
+          <p class="muted" data-telemetry-note></p>
+          <label><span>The collector's address as a container reaches it <small></small></span>
+            <input type="text" data-host-setting="telemetry.workspaces.endpoint" placeholder="http://172.17.0.1:4318" spellcheck="false">
+          </label>
+          <label><span>Protocol <small></small></span>
+            <select data-host-setting="telemetry.workspaces.protocol">
+              <option>http/protobuf</option>
+              <option>http/json</option>
+              <option>grpc</option>
+            </select>
+          </label>
+          <label><span>Send metrics <small></small></span>
+            <input type="checkbox" data-host-setting="telemetry.workspaces.metrics">
+          </label>
+          <label><span>Send logs <small></small></span>
+            <input type="checkbox" data-host-setting="telemetry.workspaces.logs">
+          </label>
+          <label><span>Send traces <small></small></span>
+            <input type="checkbox" data-host-setting="telemetry.workspaces.traces">
+          </label>
+          <label><span>Milliseconds between two exports of metrics <small></small></span>
+            <input type="number" data-host-setting="telemetry.workspaces.metricInterval" min="1000" step="1000">
           </label>
         </section>
         <p id="settings-error" class="error" role="alert"></p>

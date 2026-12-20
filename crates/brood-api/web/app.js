@@ -75,7 +75,8 @@ function render() {
     }),
     ...workspaces.map((w) => {
       const start = startOf(w);
-      const open = start && start.state !== "done" ? start : null;
+      // After a rebuild that failed or was called off, its container runs on as it was.
+      const open = start && start.state !== "done" && !(start.request.rebuild && start.state === "failed") ? start : null;
       const button = element(
         "button",
         { type: "button" },
@@ -247,8 +248,12 @@ const phaseNames = {
   "host-requirements": "Less than hostRequirements asks",
   "logins-withheld": "Without a login",
   "logins-trusted": "With a trusted source's logins",
-  "logins-replaced": "With the profile's login",
+  "logins-replaced": "In place of the definition",
   "logins-missing": "Sign in",
+  "features-replaced": "In place of a Feature",
+  "loading-gh": "Loading gh on the host",
+  "installing-gh": "Installing gh",
+  "gh-missing": "Without gh",
   "selinux-off": "Without SELinux separation",
   "running-command": "Running",
   creating: "Creating the container",
@@ -258,6 +263,9 @@ const phaseNames = {
   "loading-claude": "Loading Claude Code on the host",
   "installing-claude": "Installing Claude Code",
 };
+
+// The phases that say where Brood departs from the definition, or from what the user chose.
+const warnings = new Set(["logins-replaced", "features-replaced", "gh-missing"]);
 
 const startStates = { starting: "starting", failed: "start failed", done: "started" };
 
@@ -279,18 +287,25 @@ function forgetStart(start) {
   if (at >= 0) starts.splice(at, 1);
 }
 
-function begin(request, source) {
+// Begins a start, or with `rebuild`, the name of a Workspace, the replacement of its container.
+// `had` is what that container has of logins and display, for the case that it is gone.
+function begin({ withRemote = false, rebuild = null, had = null, ...request }, source) {
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
   const start = {
-    request,
+    // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
+    // runs.
+    request: { ...request, withRemote, rebuild, had },
+    withRemote,
     source,
-    label: source.split(/[/:]/).pop().replace(/\.git$/, "") || source,
+    label: rebuild ?? (source.split(/[/:]/).pop().replace(/\.git$/, "") || source),
     state: "starting",
     name: null,
     // Whether it was refused for want of the host's logins.
     wantsLogins: false,
+    // The host's paths and variables it was refused for, each with whether the user checked it.
+    access: null,
     // Whether its Workspace opens by itself once it runs, while the user still looks at the start.
     follow: true,
     log: element("ol", { className: "phases" }),
@@ -302,10 +317,7 @@ function begin(request, source) {
     render();
     openStarted();
   };
-  const socket = new WebSocket(`${wsBase}/api/v1/start`);
-  socket.addEventListener("open", () => socket.send(JSON.stringify(request)));
-  socket.addEventListener("message", (event) => {
-    const message = JSON.parse(event.data);
+  const told = (message) => {
     // The newest line stays in sight, unless the user scrolled up.
     const view = $("start-log");
     const atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 40;
@@ -321,12 +333,17 @@ function begin(request, source) {
       if (blockAtEnd) block.scrollTop = block.scrollHeight;
     } else if (message.phase) {
       const text = phaseNames[message.phase] ?? message.phase;
-      note(message.detail ? `${text} · ${message.detail}` : text);
+      note(message.detail ? `${text} · ${message.detail}` : text, warnings.has(message.phase) ? "warning" : "");
     } else if (message.done) {
       start.name = message.done.name;
+      if (rebuild) {
+        forgetRuns(start.name);
+        // Without a login of Claude Code from outside, its conversations lay in the container.
+        if (!hasClaude(had?.logins || "none")) forgetChat(start.name);
+      }
       // Its container stood still before this start, so that a terminal from then is gone. One
       // opened while the start went on runs, and stays.
-      if (message.done.outcome !== "running" && selected?.name === start.name && !session?.runs()) {
+      if (message.done.outcome !== "running" && selected?.name === start.name && (rebuild || !session?.runs())) {
         drafts[selected.name] = $("prompt-text").value;
         const looked = !$("workspace").hidden;
         const workspace = { ...selected, state: "running" };
@@ -340,16 +357,72 @@ function begin(request, source) {
     } else if (message.error) {
       note(message.error, "error");
       start.wantsLogins = message.error.includes(loginsRefused);
+      start.access = message.hostAccess ? accessAsked(message.hostAccess) : null;
       end("failed");
     }
     if (start === shownStart && atEnd) view.scrollTop = view.scrollHeight;
-  });
-  socket.addEventListener("close", () => {
+  };
+  const closed = () => {
     if (start.state !== "starting") return;
     note("the connection to the start broke; it may still run to its end", "error");
     end("failed");
-  });
+  };
   showStart(start);
+  const startOver = (asked) => {
+    const socket = new WebSocket(`${wsBase}/api/v1/start`);
+    socket.addEventListener("open", () => socket.send(JSON.stringify(asked)));
+    socket.addEventListener("message", (event) => told(JSON.parse(event.data)));
+    socket.addEventListener("close", closed);
+  };
+  if (!rebuild) return startOver(request);
+  rebuildOver(rebuild, request, told).then((went) => {
+    if (went === "declined") {
+      forgetStart(start);
+      const workspace = workspaces.find((w) => w.name === rebuild);
+      if (shownStart === start && workspace) select(workspace);
+      else render();
+    } else if (went === "gone") {
+      // The container went meanwhile, or a rebuild before lost it, so a start makes the new one.
+      const { noCache, ...rest } = request;
+      startOver({ ...rest, source, into: "", logins: request.logins ?? had?.logins, display: request.display || had?.display || false });
+    } else closed();
+  }, closed);
+}
+
+// Whether `logins`, as a Workspace names them, give Claude Code its login.
+const hasClaude = (logins) => logins !== "none" && !logins.endsWith(":gh");
+
+// Asks `brood serve` to rebuild the Workspace `name`, and the user where Sessions run in it. Hands
+// each line of the answer to `told`. It ends with `declined` where the user keeps the container, and
+// with `gone` where there is none.
+async function rebuildOver(name, request, told) {
+  const path = `/api/v1/workspaces/${encodeURIComponent(name)}/rebuild`;
+  const ask = (query) => fetch(`${path}${query}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  let response = await ask("");
+  if (response.status === 409) {
+    const refusal = await response.json().catch(() => ({}));
+    if (!confirm(`${whyItRuns(name, refusal)}\n\nRebuild it all the same?`)) return "declined";
+    response = await ask("?force=true");
+  }
+  if (response.status === 404) return "gone";
+  if (!response.ok) {
+    const refusal = await response.json().catch(() => ({}));
+    told({ error: refusal.error ?? `the request was refused with ${response.status}` });
+    return "ended";
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let kept = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return "ended";
+    const lines = (kept + value).split("\n");
+    kept = lines.pop();
+    for (const line of lines) told(JSON.parse(line));
+  }
 }
 
 function showStart(start) {
@@ -373,10 +446,43 @@ function renderStart() {
     || !workspaces.some((w) => startOf(w) === start);
   $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
   $("start-with-logins").hidden = !start.wantsLogins;
+  $("start-access").hidden = !start.access;
+  if (accessShown !== start.access) showAccess(start.access);
+}
+
+let accessShown = null;
+
+// What a refusal names of the host, none of it checked (SEC-host-access-asked-for-urls §6).
+const accessAsked = ({ paths, env }) => [
+  ...paths.map(({ path, writable }) => ({
+    allows: "allowHostPaths", name: path, label: `${path}, ${writable ? "writable" : "read-only"}`, checked: false,
+  })),
+  ...env.map((name) => ({ allows: "allowHostEnv", name, label: `the variable ${name}`, checked: false })),
+];
+
+function showAccess(access) {
+  accessShown = access;
+  $("start-access-entries").replaceChildren(...(access ?? []).map((entry) => {
+    const box = element("input", { type: "checkbox", checked: entry.checked });
+    box.addEventListener("change", () => { entry.checked = box.checked; });
+    const label = element("label", { className: "check" });
+    label.append(box, ` ${entry.label}`);
+    return label;
+  }));
 }
 
 // The Workspace of the start shown opens once the list shows it running.
 function openStarted() {
+  for (const start of starts.filter((s) => s.state === "done" && s.withRemote)) {
+    const workspace = workspaces.find((w) => w.name === start.name && w.state === "running");
+    if (!workspace) continue;
+    start.withRemote = false;
+    if (start === shownStart && start.follow) {
+      select(workspace);
+      document.querySelector('[role="tab"][data-tab="claude"]').click();
+    }
+    remoteOn(workspace);
+  }
   if (shownStart?.state !== "done" || !shownStart.follow) return;
   const workspace = workspaces.find((w) => w.name === shownStart.name && w.state === "running");
   if (workspace) select(workspace);
@@ -387,7 +493,7 @@ $("start-open").addEventListener("click", () => {
   if (workspace) select(workspace);
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
-// A login is given only where the user asks for it (SEC-logins-chosen-per-workspace §2), so it asks
+// A login is given only where the user asks for it (SEC-logins-chosen-per-program §2), so it asks
 // first.
 $("start-with-logins").addEventListener("click", () => {
   const { request, source } = shownStart;
@@ -396,6 +502,13 @@ $("start-with-logins").addEventListener("click", () => {
     + "lies beside them, such as settings and transcripts. The same holds for the folder the log names. "
     + "Read its devcontainer.json first, and go on only where you trust the repository.")) return;
   begin({ ...request, logins: "host" }, source);
+});
+$("start-with-access").addEventListener("click", () => {
+  const { request, source, access } = shownStart;
+  const checked = (allows) => access.filter((e) => e.checked && e.allows === allows).map((e) => e.name);
+  // The refusal names only what the request did not allow yet.
+  const allowed = (allows) => [...(request[allows] ?? []), ...checked(allows)];
+  begin({ ...request, allowHostPaths: allowed("allowHostPaths"), allowHostEnv: allowed("allowHostEnv") }, source);
 });
 $("start-dismiss").addEventListener("click", () => {
   const workspace = workspaces.find((w) => startOf(w) === shownStart);
@@ -426,15 +539,75 @@ function showStartHint() {
   $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
   folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
-  // What holds without a choice: a Git URL gets a login only from a trusted source.
-  const logins = hostSettings["logins.default"]?.value ?? "host";
-  $("logins-default").textContent = url ? "As usual: what a trusted source gives, else none"
-    : `As the settings say: ${{ host: "the host's own", none: "none" }[logins] ?? `profile ${logins}`}`;
+  showUsualLogins(url);
   from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
   $("start-hint").textContent = !url ? "Starts the project in this folder."
     : path ? "Clones the repository into a subfolder of this folder, and starts it."
       : "Clones the repository into Brood's volume dc-projects, and starts it.";
+}
+
+// The logins of the start. As long as the user changes nothing, the switches show what Brood gives
+// without a choice, the start names none, and Brood decides: for a Git URL, it gives a login only
+// where a trusted source matches and it knows the clone (SEC-logins-chosen-per-program §2, §11).
+let loginsChosen = false;
+// The repository or the folder that choice was made for: it holds for no other.
+let chosenFor = "";
+// The URL the switches show the usual for, and the number of the last question, so that a slow
+// answer another overtook is dropped.
+let usualOf = null;
+let usualAsked = 0;
+
+function showLogins(logins, trusted = null) {
+  const [source, only] = logins.split(":");
+  const gives = (program) => source !== "none" && (!only || only === program);
+  $("login-gh").checked = gives("gh");
+  $("login-claude").checked = gives("claude");
+  $("logins").value = source === "none" ? "host" : source;
+  noteLogins(trusted);
+}
+
+function noteLogins(trusted = null) {
+  const isGiven = $("login-gh").checked || $("login-claude").checked;
+  const isUrl = Boolean($("clone-from").value.trim());
+  $("logins").disabled = !isGiven;
+  // Remote Control needs the login of a Claude subscription.
+  $("start-remote").disabled = !$("login-claude").checked;
+  if ($("start-remote").disabled) $("start-remote").checked = false;
+  $("logins-note").textContent = trusted ? `The trusted source ${trusted} gives these.`
+    : isUrl && isGiven ? "Every process in the Workspace can read these logins. Read its devcontainer.json first."
+      : isUrl ? "This repository is no trusted source, so it gets no login unless you switch one on." : "";
+}
+
+async function showUsualLogins(url, isAnew = false) {
+  if (url !== chosenFor) loginsChosen = false;
+  if (loginsChosen || (url === usualOf && !isAnew)) return;
+  usualOf = url;
+  const asked = ++usualAsked;
+  // Off for a Git URL until Brood says otherwise.
+  showLogins(url ? "none" : hostSettings["logins.default"]?.value ?? "host");
+  if (!url) return;
+  try {
+    const response = await fetch(`/api/v1/usual-logins?url=${encodeURIComponent(url)}`);
+    const { logins, trusted } = await response.json();
+    if (response.ok && asked === usualAsked && !loginsChosen) showLogins(logins, trusted);
+  } catch { /* The switches stay off, and Brood decides at the start. */ }
+}
+
+// What the start names: nothing where the user left the switches as they were.
+function loginsAsked() {
+  if (!loginsChosen) return null;
+  const [gh, claude] = [$("login-gh").checked, $("login-claude").checked];
+  if (!gh && !claude) return "none";
+  return $("logins").value + (gh && claude ? "" : gh ? ":gh" : ":claude");
+}
+
+for (const id of ["login-gh", "login-claude", "logins"]) {
+  $(id).addEventListener("change", () => {
+    loginsChosen = true;
+    chosenFor = $("clone-from").value.trim();
+    noteLogins();
+  });
 }
 
 // The dialog that chooses the folder of a start among the host's folders
@@ -527,7 +700,10 @@ function fillIn() {
 }
 $("clone-from").addEventListener("input", fillIn);
 $("folder").addEventListener("input", showStartHint);
-onChange(fillIn);
+onChange(() => {
+  fillIn();
+  showUsualLogins($("clone-from").value.trim(), true);
+});
 showStartHint();
 
 $("start").addEventListener("submit", (event) => {
@@ -537,14 +713,19 @@ $("start").addEventListener("submit", (event) => {
   const request = {
     source: url || folder,
     into: url && folder !== filledIn ? folder : null,
-    logins: $("logins").value || null,
-    display: $("display").checked,
+    logins: loginsAsked(),
+    withRemote: $("start-remote").checked,
+    // Remote Control needs Claude Code, whatever the settings say.
+    ...($("start-remote").checked ? { claude: true } : {}),
   };
   // As the Workspace will name its source: a clone in a host folder names its folder there.
   const path = folder.replace(/(.)\/+$/, "$1");
   const source = url && path ? `${path}/${url.replace(/\/+$/, "").split(/[/:]/).pop().replace(/\.git$/, "")}` : url || path;
   $("clone-from").value = "";
   $("folder").value = "";
+  loginsChosen = false;
+  usualOf = null;
+  $("start-remote").checked = false;
   fillIn();
   begin(request, source);
 });
@@ -1726,8 +1907,52 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // The menu of the conversations: each by its title, or the time of its last change until that is
-// read, and whether it runs.
+// read, and whether it runs. Under the chat's own stand the user's prompts.
 const MOST_CONVERSATIONS = 30;
+
+// The user's prompts in the chat's conversation, as entries that go to their place in the chat, the
+// first above. Where the transcript holds earlier messages, one more entry reads them.
+function promptEntries(menu, workspace) {
+  const { name } = workspace;
+  const history = historyOf(name);
+  const entryOf = (text, onClick) => {
+    const entry = element("button", { type: "button", role: "menuitem", className: "prompt-entry", title: text.slice(0, 500) },
+      element("span", { className: "label", textContent: text.replace(/\s+/g, " ").slice(0, 120) }));
+    entry.addEventListener("click", onClick);
+    return entry;
+  };
+  const entries = spokenIn(name).filter((m) => m.role === "user").map((message) => entryOf(message.text, () => {
+    menu.hidePopover();
+    showMessage(message);
+  }));
+  if (!history?.earlier) return entries;
+  const earlier = entryOf("Show earlier prompts", async () => {
+    earlier.disabled = true;
+    await showEarlier(earlier, history);
+    if (!still(workspace) || historyOf(name) !== history || !menu.matches(":popover-open")) return;
+    const isFocused = menu.contains(document.activeElement) || document.activeElement === document.body;
+    const before = [...menu.querySelectorAll(".prompt-entry")];
+    const anew = promptEntries(menu, workspace);
+    before[0].before(...anew);
+    for (const entry of before) entry.remove();
+    if (isFocused) anew[0]?.focus();
+  });
+  earlier.classList.add("earlier-prompts");
+  return [earlier, ...entries];
+}
+
+// Brings a message of the history into view and marks it for a moment.
+function showMessage(message) {
+  // A history drawn anew may have built the message again.
+  const node = message.node;
+  if (!node?.isConnected) return;
+  node.scrollIntoView({ block: "start" });
+  node.classList.remove("found");
+  // The mark starts again where the same prompt is chosen twice.
+  void node.offsetWidth;
+  node.classList.add("found");
+  node.addEventListener("animationend", () => node.classList.remove("found"), { once: true });
+}
 
 async function fillConversations(menu) {
   const workspace = selected;
@@ -1742,7 +1967,8 @@ async function fillConversations(menu) {
   }
   if (!still(workspace) || !menu.matches(":popover-open")) return;
   const all = answer.conversations;
-  const shown = all.slice(0, MOST_CONVERSATIONS);
+  // The chat's own stays in the list, since its prompts stand below it.
+  const shown = all.filter((c, n) => n < MOST_CONVERSATIONS || c.id === chatOf(workspace.name).conversation);
   const now = Date.now() / 1000;
   const entries = shown.map((c) => {
     const label = element("span", { className: "label", textContent: new Date(c.changed * 1000).toLocaleString() });
@@ -1754,7 +1980,7 @@ async function fillConversations(menu) {
     });
     return { c, label, entry };
   });
-  menu.replaceChildren(...entries.map(({ entry }) => entry),
+  menu.replaceChildren(...entries.flatMap(({ c, entry }) => (c.id === chatOf(workspace.name).conversation ? [entry, ...promptEntries(menu, workspace)] : [entry])),
     ...(all.length ? [] : [note("Claude Code has no conversation in this folder.")]),
     ...(all.length > shown.length ? [note(`The latest ${shown.length} of ${all.length}; \`claude --resume\` in the terminal offers all.`)] : []));
   if (entries.length) focusChosen(menu);
@@ -2140,12 +2366,18 @@ async function toggleRemote() {
   if (!workspace || locked || $("remote").disabled) return;
   const { name } = workspace;
   if (held[name]?.remote.state === "on") return held[name].setRemote(false);
+  remoteOn(workspace);
+}
+
+// Switches Remote Control on in the chat of `workspace`, which need not be in view.
+async function remoteOn(workspace) {
+  const { name } = workspace;
   try {
     if (isBlocked(name)) throw new Error("another Claude Code runs this conversation, or may; go on in a copy, or end it first.");
     await (await openClaude(workspace, chatOf(name))).setRemote(true, name);
   } catch (e) {
     alert(`Remote Control of ${name}: ${e.message ?? e}`);
-    lookAtConversation();
+    if (selected?.name === name) lookAtConversation();
   }
 }
 
@@ -2730,6 +2962,33 @@ function showProcess(id, watch = false, entry = null) {
 // The end of a Workspace: a stop keeps its container, a removal takes it. What runs in it goes with
 // either; its source stays.
 
+// What a refusal to end the Workspace `name` says of its Sessions.
+function whyItRuns(name, refusal) {
+  const running = (refusal.sessions ?? [])
+    .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
+    .join("\n");
+  // Without a Session, the answer says why none could be listed.
+  return running ? `Sessions run in ${name}:\n${running}` : `${refusal.error}\n\nWhat runs in ${name} ends.`;
+}
+
+// Forgets what the page kept of the programs in a Workspace's container, which ended with it.
+function forgetRuns(name) {
+  delete own[name];
+  saveOwn();
+  localStorage.removeItem(`brood.runs.${name}`);
+  delete runChosen[name];
+  for (const kept of [runLogs, runErrors, runAnswers, runEnded]) {
+    for (const id of kept.keys()) if (id.startsWith(`${name}\n`)) kept.delete(id);
+  }
+}
+
+// Forgets the chat of a Workspace, whose conversations went with its container.
+function forgetChat(name) {
+  held[name]?.leave();
+  for (const kept of [held, chats, histories, conversationStates, suggested, unknownOptions]) delete kept[name];
+  localStorage.removeItem(chatKey(name));
+}
+
 // Asks `brood serve` to end a Workspace, and the user where Sessions run in it. Answers whether it
 // did.
 async function endWorkspace(workspace, method, path, question) {
@@ -2737,13 +2996,7 @@ async function endWorkspace(workspace, method, path, question) {
     let response = await fetch(path, { method });
     let answer = await response.json().catch(() => ({}));
     if (response.status === 409) {
-      const running = (answer.sessions ?? [])
-        .map((s) => `  ${s.id}  ${s.kind}  ${s.command.length ? s.command.join(" ") : "(login shell)"}`)
-        .join("\n");
-      // Without a Session, the answer says why none could be listed.
-      const why = running ? `Sessions run in ${workspace.name}:\n${running}`
-        : `${answer.error}\n\nWhat runs in ${workspace.name} ends.`;
-      if (!confirm(`${why}\n\n${question}`)) return false;
+      if (!confirm(`${whyItRuns(workspace.name, answer)}\n\n${question}`)) return false;
       response = await fetch(`${path}?force=true`, { method });
       answer = await response.json().catch(() => ({}));
     }
@@ -2753,14 +3006,7 @@ async function endWorkspace(workspace, method, path, question) {
     alert(`${workspace.name}: ${e.message}`);
     return false;
   }
-  // What ran in it is gone.
-  delete own[workspace.name];
-  saveOwn();
-  localStorage.removeItem(`brood.runs.${workspace.name}`);
-  delete runChosen[workspace.name];
-  for (const kept of [runLogs, runErrors, runAnswers, runEnded]) {
-    for (const id of kept.keys()) if (id.startsWith(`${workspace.name}\n`)) kept.delete(id);
-  }
+  forgetRuns(workspace.name);
   const start = startOf(workspace);
   if (start && start.state !== "starting") forgetStart(start);
   return true;
@@ -2823,38 +3069,41 @@ $("remove-workspace").addEventListener("click", async () => {
   const looked = shown();
   if (!await removeContainer(workspace)) return;
   // Its chat goes with it: a new Workspace of the same name starts without it.
-  held[workspace.name]?.leave();
-  delete held[workspace.name];
-  delete chats[workspace.name];
-  delete histories[workspace.name];
-  delete conversationStates[workspace.name];
+  forgetChat(workspace.name);
   delete drafts[workspace.name];
-  delete suggested[workspace.name];
-  delete unknownOptions[workspace.name];
   delete repositories[workspace.name];
-  localStorage.removeItem(chatKey(workspace.name));
   if (!looked || selected) return;
   showMiddle("placeholder");
   $("placeholder").textContent = `${workspace.name} is removed; \`brood up ${workspace.source}\` brings it back.`;
   render();
 });
 
-// Creates the container of the Workspace selected anew with the host's display, which a container
-// gets only when it is created (SEC-host-display-for-workspace §5). It asks first, and keeps the
-// logins the container had. Nothing is removed where the host has no display to give.
+// Replaces the container of a Workspace with one of its definition as it is now
+// (API-workspace-rebuilt-from-its-definition). The question names what goes with the old one.
+$("rebuild-workspace").addEventListener("click", () => {
+  $("menu").hidePopover();
+  const workspace = workspaces.find((w) => w.name === selected?.name);
+  if (!workspace) return;
+  $("rebuild-title").textContent = `Rebuild ${workspace.name}?`;
+  $("rebuild-source").textContent = workspace.source;
+  $("rebuild-conversations").hidden = hasClaude(workspace.logins || "none");
+  $("rebuild-anew").checked = false;
+  $("rebuild-go").onclick = () => {
+    $("rebuild").close();
+    begin({ rebuild: workspace.name, had: hadBy(workspace), noCache: $("rebuild-anew").checked }, workspace.source);
+  };
+  $("rebuild").showModal();
+});
+const hadBy = ({ logins, display }) => ({ logins, display });
+$("rebuild-cancel").addEventListener("click", () => $("rebuild").close());
+
+// Rebuilds the Workspace selected with the host's display, which a container gets only when it is
+// created (SEC-host-display-for-workspace §5). It asks first, and keeps the logins the container
+// had.
 async function giveDisplay() {
   if ($("menu").matches(":popover-open")) $("menu").hidePopover();
   const workspace = workspaces.find((w) => w.name === selected?.name);
   if (!workspace) return;
-  // What a Git URL's definition needs of this host is allowed on the command line alone, where
-  // the user names it: a start from here could be refused once the container is gone.
-  if (!workspace.source.startsWith("/")) {
-    alert(`${workspace.name} comes from a Git URL. Create its container anew on the command line:\n\n`
-      + `brood rm ${workspace.name}\n`
-      + `brood up --display${workspace.logins ? ` --logins ${workspace.logins}` : ""} ${workspace.source}\n\n`
-      + "Give --allow-host-command and --allow-host-ports again where it was created with them.");
-    return;
-  }
   const host = await answer("/api/v1/host/display");
   if (!host?.available) {
     alert(`This host gives no display: ${host?.reason ?? "brood serve did not answer"}. Start brood serve in your desktop session.`);
@@ -2862,11 +3111,9 @@ async function giveDisplay() {
   }
   if (!confirm(`Create the container of ${workspace.name} anew, with this host's display?\n\n`
     + `What runs in it ends, and what was installed in it by hand goes; ${workspace.source} and the volumes stay. `
-    + "Where the new one cannot be created, such as after a change of the devcontainer.json that Brood refuses, "
-    + "there is none until a start succeeds.\n\n"
+    + "Where Brood refuses its devcontainer.json or the build fails, the container stays as it is.\n\n"
     + "Where the host has X11, any process in the Workspace can then read the screen and the keys typed.")) return;
-  if (!await removeContainer(workspace)) return;
-  begin({ source: workspace.source, into: null, logins: workspace.logins, display: true }, workspace.source);
+  begin({ rebuild: workspace.name, had: hadBy(workspace), display: true }, workspace.source);
 }
 $("give-display").addEventListener("click", () => giveDisplay());
 

@@ -329,7 +329,7 @@ main {
 #add-trusted input { flex-basis: 100%; }
 #add-trusted select { flex: 1; min-width: 0; }
 
-#folder-chooser {
+#folder-chooser, #rebuild {
   width: min(36rem, calc(100vw - 2rem));
   padding: 1.1rem;
   color: var(--text);
@@ -337,11 +337,17 @@ main {
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-#folder-chooser::backdrop { background: rgb(0 0 0 / 0.35); }
-#folder-chooser h2 { margin: 0 0 0.6rem; font: 500 1.25rem/1.2 Georgia, "Times New Roman", serif; }
+#folder-chooser::backdrop, #rebuild::backdrop { background: rgb(0 0 0 / 0.35); }
+#folder-chooser h2, #rebuild h2 { margin: 0 0 0.6rem; font: 500 1.25rem/1.2 Georgia, "Times New Roman", serif; }
 #folder-chooser .entries { height: min(22rem, 50vh); margin-top: 0.5rem; }
-#folder-chooser p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
-#folder-chooser .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
+#folder-chooser p, #rebuild p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
+#folder-chooser .row, #rebuild .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
+#start fieldset { margin: 0.6rem 0 0; padding: 0.3rem 0.8rem 0.6rem; border: 1px solid var(--line); border-radius: 0.6rem; }
+#start legend { padding: 0 0.3rem; font-size: 0.85rem; color: var(--muted); }
+#start .from { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.85rem; color: var(--muted); }
+#start .from select { flex: 1; min-width: 0; }
+#logins-note { margin: 0.4rem 0 0; font-size: 0.8rem; }
+#logins-note:empty { display: none; }
 #start .row { display: flex; justify-content: flex-end; margin-top: 0.5rem; }
 
 /* The settings: the sections on the left, the one chosen on the right. The dialog has no padding, so
@@ -407,7 +413,12 @@ main {
 .phases { margin: 0; padding-left: 1.8rem; font-size: 0.85rem; color: var(--muted); }
 .phases li { margin: 0.15rem 0; }
 .phases .output { margin: 0.25rem 0 0.5rem -1.8rem; max-height: 24rem; font-size: 0.75rem; }
+.phases .warning { color: var(--text); font-weight: 500; }
+.phases .warning::marker { content: "⚠ "; }
 .phases .error { color: var(--danger); list-style: none; margin-left: -1.8rem; }
+
+#start-access { margin: 0 1rem 0.75rem; border: 1px solid var(--line); border-radius: 6px; }
+#start-access .check { display: block; overflow-wrap: anywhere; }
 
 #workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #workspace[hidden] { display: none; }
@@ -573,6 +584,10 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
   overflow-wrap: anywhere;
 }
 
+/* A prompt chosen in the menu of the conversations, marked for a moment. */
+.message.user.found .bubble { animation: found 2s ease-out; }
+@keyframes found { from { box-shadow: 0 0 0 2px var(--send); } to { box-shadow: 0 0 0 2px transparent; } }
+
 .message.error .markdown { color: var(--danger); }
 .message .meta { margin-top: 0.75rem; font-size: 0.75rem; color: var(--muted); }
 .message details.stderr { margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); }
@@ -721,6 +736,9 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 #conversations { color: var(--muted); }
 #conversations-menu { max-width: min(30rem, 90vw); }
 #conversations-menu .label { overflow: hidden; text-overflow: ellipsis; }
+#conversations-menu .prompt-entry { padding: 0.25rem 0.6rem 0.25rem 1.6rem; color: var(--muted); font-size: 0.85rem; }
+#conversations-menu .prompt-entry:focus, #conversations-menu .prompt-entry:hover { color: var(--text); }
+#conversations-menu .earlier-prompts { font-style: italic; }
 #conversations-menu p { margin: 0; padding: 0.4rem 0.6rem; color: var(--muted); font-size: 0.85rem; }
 #remote::before { content: ""; width: 0.5rem; height: 0.5rem; border: 1px solid currentColor; border-radius: 50%; }
 #remote[aria-pressed="true"] { color: var(--text); }

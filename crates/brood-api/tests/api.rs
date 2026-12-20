@@ -7,6 +7,8 @@
 #[path = "../../brood-client/tests/common/mod.rs"]
 mod common;
 
+mod page;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -55,6 +57,8 @@ struct Fake {
     /// The volumes of the engine, and the size of each the engine measured.
     volumes: Arc<Mutex<Vec<brood_core::VolumeEntry>>>,
     sizes: Arc<Mutex<HashMap<String, i64>>>,
+    /// The variables of each container created, in order.
+    created: Arc<Mutex<Vec<Vec<String>>>>,
     /// The networks of the engine.
     networks: Arc<Mutex<Vec<brood_core::NetworkEntry>>>,
     /// The containers whose storage was measured, in order, and whether the engine fails it.
@@ -178,6 +182,7 @@ impl Backend for Fake {
         Ok(())
     }
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
+        self.created.lock().unwrap().push(spec.env.clone());
         let mut containers = self.containers.lock().unwrap();
         let id = format!("new{}", containers.len());
         containers.push(ContainerSummary {
@@ -300,8 +305,27 @@ impl Backend for Fake {
         }
         Ok(())
     }
+    async fn pull_anew(&self, image: &str) -> Result<(), CoreError> {
+        self.change("pull anew", image);
+        self.pull(image).await
+    }
+
+    async fn tag(&self, image: &str, _repo: &str, _tag: &str) -> Result<(), CoreError> {
+        Err(CoreError::Engine(format!("no image {image}")))
+    }
+
+    async fn untag(&self, name: &str) -> Result<(), CoreError> {
+        Err(CoreError::Engine(format!("no image {name}")))
+    }
+
     async fn remove_stopped(&self, container: &str) -> Result<(), CoreError> {
         self.change("remove", container);
+        Ok(())
+    }
+    async fn pause(&self, _container: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn unpause(&self, _container: &str) -> Result<(), CoreError> {
         Ok(())
     }
     async fn removed_once_stopped(&self, container: &str) -> Result<bool, CoreError> {
@@ -1149,11 +1173,11 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-chosen-per-workspace
+// Verifies: SEC-logins-chosen-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
-    // A clone made before into a host folder, whose Definition binds the host's Claude Code
-    // folder itself: refused without shareLogins, started with it.
+    // A clone made before into a host folder, whose Definition binds a folder inside the host's
+    // Claude Code folder: refused without shareLogins, started with it.
     let url = "https://example.com/team/shared.git";
     let into = scratch().join("into-logins");
     let clone = into.join("shared");
@@ -1165,7 +1189,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     .unwrap();
     std::fs::write(
         clone.join(".devcontainer.json"),
-        r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude,target=/c,type=bind" ] }"#,
+        r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#,
     )
     .unwrap();
     let served = Served::start(Fake::default()).await;
@@ -1199,9 +1223,168 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
         let error = refused["error"].as_str().unwrap_or_default();
         assert!(error.contains(words), "{refused}");
     }
-    let (phases, done) = start_over(&served, request(true)).await;
+    // With the login, the path takes its own permission.
+    let mut shared = request(true);
+    let (_, refused) = start_over(&served, shared.clone()).await;
+    shared["allowHostPaths"] = serde_json::json!([refused["hostAccess"]["paths"][0]["path"]]);
+    let (phases, done) = start_over(&served, shared).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
+}
+
+// Verifies: SEC-logins-chosen-per-program
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
+    let url = "https://example.com/team/mounts.git";
+    let into = scratch().join("into-mounts");
+    let clone = into.join("mounts");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    std::fs::write(
+        clone.join(".git/config"),
+        format!("[remote \"origin\"]\n\turl = {url}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        clone.join(".devcontainer.json"),
+        r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude,target=/c,type=bind" ] }"#,
+    )
+    .unwrap();
+    let served = Served::start(Fake::default()).await;
+    let request = serde_json::json!({
+        "source": url, "into": into.display().to_string(), "claude": false,
+    });
+    let (phases, done) = start_over(&served, request).await;
+    assert_eq!(done["done"]["name"], "mounts", "{done}");
+    for phase in ["logins-replaced", "logins-withheld"] {
+        assert!(phases.iter().any(|p| p == phase), "{phase}: {phases:?}");
+    }
+}
+
+/// A clone of `url` in a host folder `case`, made before, with the Definition `text`; the folder to
+/// clone into.
+fn clone_with(case: &str, url: &str, text: &str) -> std::path::PathBuf {
+    let into = scratch().join(case);
+    let name = url.rsplit('/').next().unwrap().trim_end_matches(".git");
+    let clone = into.join(name);
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    let origin = format!("[remote \"origin\"]\n\turl = {url}\n");
+    std::fs::write(clone.join(".git/config"), origin).unwrap();
+    std::fs::write(clone.join(".devcontainer.json"), text).unwrap();
+    into
+}
+
+// Verifies: SEC-host-access-asked-for-urls
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_that_start() {
+    let url = "https://example.com/team/reaches.git";
+    let into = clone_with(
+        "into-reaches",
+        url,
+        r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:EDITOR}" },
+             "mounts": [ "source=/brood-none/cache,target=/c,type=bind,readonly" ] }"#,
+    );
+    let served = Served::start(Fake::default()).await;
+    // A trusted source gives a login, and none of this.
+    let trusted = r#"{ "logins.trusted": { "example.com/team/*": "host" } }"#;
+    let (status, _) = served.send_json("PATCH", "/api/v1/settings", trusted).await;
+    assert_eq!(status, 200);
+    let request = |paths: &[&str], env: &[&str]| {
+        serde_json::json!({
+            "source": url, "into": into.display().to_string(), "claude": false,
+            "allowHostPaths": paths, "allowHostEnv": env,
+        })
+    };
+    let (phases, refused) = start_over(&served, request(&[], &[])).await;
+    assert_eq!(phases, ["cloning"], "{refused}");
+    assert_eq!(
+        refused["hostAccess"],
+        serde_json::json!({
+            "paths": [{ "path": "/brood-none/cache", "writable": false }],
+            "env": ["EDITOR"],
+        })
+    );
+    let error = refused["error"].as_str().unwrap();
+    assert!(
+        error.contains("--allow-host-path /brood-none/cache"),
+        "{error}"
+    );
+    // What is allowed is named no more, and the rest still is.
+    let (_, refused) = start_over(&served, request(&["/brood-none/cache"], &[])).await;
+    assert_eq!(refused["hostAccess"]["paths"], serde_json::json!([]));
+    assert_eq!(refused["hostAccess"]["env"], serde_json::json!(["EDITOR"]));
+    // Both were allowed once, in two starts, and neither start told the other.
+    let (_, refused) = start_over(&served, request(&[], &["EDITOR"])).await;
+    assert_eq!(refused["hostAccess"]["env"], serde_json::json!([]));
+
+    let all = request(&["/brood-none/cache"], &["EDITOR"]);
+    let (_, done) = start_over(&served, all).await;
+    assert_eq!(done["done"]["name"], "reaches", "{done}");
+    // The container that exists keeps its mounts, and asks for nothing.
+    let (_, done) = start_over(&served, request(&[], &[])).await;
+    assert_eq!(done["done"]["name"], "reaches", "{done}");
+}
+
+// Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-name-trusted-urls G-39
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
+    let home = scratch().join("home-of-telemetry");
+    let source = home.join("sends");
+    std::fs::create_dir_all(source.join(".devcontainer")).unwrap();
+    std::fs::write(
+        source.join(".devcontainer/devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let fake = Fake::default();
+    let claude = "claude".to_string();
+    let served = Served::start_at(fake.clone(), &claude, false, None, &home).await;
+    let patch = async |json: &str| {
+        let (status, body) = served.send_json("PATCH", "/api/v1/settings", json).await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 200, "{body}");
+        body["telemetryIsOn"].as_bool().unwrap()
+    };
+    let start = async || {
+        fake.containers.lock().unwrap().clear();
+        let request =
+            serde_json::json!({ "source": source.display().to_string(), "claude": false });
+        let (_, done) = start_over(&served, request).await;
+        assert!(done["done"].is_object(), "{done}");
+        let created = fake.created.lock().unwrap().last().unwrap().clone();
+        let own = created.into_iter().filter(|e| e.contains("TEL"));
+        own.collect::<Vec<_>>()
+    };
+    let address = r#"{ "telemetry.workspaces.endpoint": "http://172.17.0.1:4318" }"#;
+    assert!(!patch(address).await);
+    assert_eq!(start().await, Vec::<String>::new());
+    assert!(patch(r#"{ "telemetry.otlp": "http://localhost:4318" }"#).await);
+    let given = start().await;
+    assert_eq!(given.len(), 10, "{given:?}");
+    let endpoint = "OTEL_EXPORTER_OTLP_ENDPOINT=http://172.17.0.1:4318";
+    assert!(given.iter().any(|e| e == endpoint), "{given:?}");
+    assert!(!patch(r#"{ "telemetry.otlp": null }"#).await);
+    assert_eq!(start().await, Vec::<String>::new());
+}
+
+// Verifies: SEC-logins-chosen-per-program
+#[tokio::test(flavor = "multi_thread")]
+async fn the_file_of_a_login_is_not_sent() {
+    // A login's file at a mount point, as a Definition may place it; every Linux host mounts this one.
+    struct Gone(&'static str);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(self.0);
+        }
+    }
+    // Removed also where the test fails, and one that a killed run left is written over.
+    let file = Gone("/dev/shm/hosts.yml");
+    std::fs::write(file.0, "secret").unwrap();
+    let served = Served::start(Fake::with(TWO)).await;
+    let path = format!("/api/v1/workspaces/alpha/file?path={}", file.0);
+    let (status, body) = served.send("GET", &path).await;
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(status, 403, "{body}");
+    assert!(!body.contains("secret"), "{body}");
 }
 
 // Verifies: API-settings-name-trusted-urls G-37
@@ -1280,7 +1463,43 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-chosen-per-workspace
+// Verifies: SEC-logins-chosen-per-program SEC-logins-given-by-trusted-sources
+#[tokio::test(flavor = "multi_thread")]
+async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url() {
+    let home = scratch().join("home-of-usual-logins");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "logins.default": "host:claude", "logins.trusted": { "example.com/me/*": "host" } }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::default(), "claude", false, None, &home).await;
+    for (query, logins, trusted) in [
+        ("", "host:claude", None),
+        (
+            "?url=https://example.com/me/app.git",
+            "host",
+            Some("example.com/me/*"),
+        ),
+        ("?url=https://example.com/other/app.git", "none", None),
+        ("?url=https://example.com.evil.test/me/app", "none", None),
+    ] {
+        let (status, body) = served
+            .send("GET", &format!("/api/v1/usual-logins{query}"))
+            .await;
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            (status, answer),
+            (
+                200,
+                serde_json::json!({ "logins": logins, "trusted": trusted })
+            ),
+            "{query}"
+        );
+    }
+}
+
+// Verifies: SEC-logins-chosen-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
     let home = scratch().join("home-of-logins");
@@ -2148,6 +2367,65 @@ async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_con
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_refuses_while_sessions_run_and_streams_its_steps() {
+    //! Verifies: API-workspace-rebuilt-from-its-definition G-38
+    let source = scratch().join("rebuilt").join("alpha");
+    let file = source.join(".devcontainer/devcontainer.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, r#"{ "image": "debian", "postAttachCommand": "x" }"#).unwrap();
+    let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "running")]);
+    let served = Served::start(fake.clone()).await;
+    let ids = || {
+        let containers = fake.containers.lock().unwrap();
+        let ids = containers.iter().map(|c| c.id.clone());
+        ids.collect::<Vec<_>>()
+    };
+    let mut socket = served
+        .socket("/api/v1/workspaces/alpha/terminal")
+        .await
+        .unwrap();
+    socket
+        .send(Message::Binary(b"echo ready-$((40+2))\n".to_vec().into()))
+        .await
+        .unwrap();
+    read_until(&mut socket, "ready-42").await;
+    let path = "/api/v1/workspaces/alpha/rebuild";
+    let (status, body) = served.send("POST", path).await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 409, "{answer}");
+    assert_eq!(answer["sessions"][0]["kind"], "terminal", "{answer}");
+    assert_eq!(ids(), ["id-alpha"]);
+
+    // A refused Definition leaves the container.
+    let forced = format!("{path}?force=true");
+    let body = r#"{ "claude": false, "noCache": true }"#;
+    let (status, answer) = served.post(&forced, body).await;
+    let answer = String::from_utf8(answer).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.contains("postAttachCommand"), "{answer}");
+    assert_eq!(ids(), ["id-alpha"]);
+
+    std::fs::write(&file, r#"{ "image": "debian" }"#).unwrap();
+    let (_, answer) = served.post(&forced, body).await;
+    let answer = String::from_utf8(answer).unwrap();
+    for message in [
+        r#""phase":"pulling""#,
+        r#""phase":"creating""#,
+        r#""outcome":"created""#,
+    ] {
+        assert!(answer.contains(message), "{answer}");
+    }
+    assert_eq!(ids(), ["new0"]);
+    let changes = fake.changes.lock().unwrap().clone();
+    assert!(changes.contains(&"pull anew debian".into()), "{changes:?}");
+
+    let (status, _) = served.send("POST", "/api/v1/workspaces/gone/rebuild").await;
+    assert_eq!(status, 404);
+    let (status, _) = served.post(path, "[]").await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
     //! Verifies: G-14
     let fake = Fake::with(TWO);
@@ -2403,7 +2681,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-chat-on-one-open-claude G-30
+    //! Verifies: OPS-telemetry-of-serve-and-workspaces API-chat-on-one-open-claude G-30
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let fake = Fake::with(TWO);
@@ -2496,7 +2774,7 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_collector_out_of_reach_leaves_every_request_answered() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp G-30
+    //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
     let url = format!("http://127.0.0.1:{}", free_port());
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let served = Served::start_exporting(

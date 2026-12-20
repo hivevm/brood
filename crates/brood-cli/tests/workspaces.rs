@@ -309,6 +309,12 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     // The digest of the GitHub CLI Feature 1.0.13, older than what the tag `1` names.
     const OLD: &str = "sha256:13b301a039ce9e0bb07d45ea0c106c946cfff01c3b9844bbec6b0c7bacba8de3";
     let scratch = Scratch::new("feature");
+    // With the login of gh, Brood would bring gh itself and leave the Feature out
+    // (OPS-gh-kept-on-host §7).
+    let up = |folder: &Path| {
+        let folder = folder.to_str().unwrap();
+        scratch.brood(&["up", "--no-claude", "--logins", "none", folder])
+    };
     let pid = std::process::id();
     let definition = format!(
         r#"{{
@@ -323,7 +329,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     let second = scratch.definition_of("b", &second_name, &definition);
 
     // The first Workspace runs with gh on its user's PATH.
-    let (ok, _, stderr) = scratch.up(&first);
+    let (ok, _, stderr) = up(&first);
     assert!(ok, "brood up with the Feature failed: {stderr}");
     let (ok, _, stderr) = scratch.brood(&["use", &first_name]);
     assert!(ok, "brood use failed: {stderr}");
@@ -336,7 +342,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     assert!(installed.contains("github-cli@sha256:"), "{installed}");
 
     // An equal definition starts from the same image and installs nothing again.
-    let (ok, _, stderr) = scratch.up(&second);
+    let (ok, _, stderr) = up(&second);
     assert!(ok, "brood up of the second folder failed: {stderr}");
     assert!(stderr.contains("fetching-feature"), "{stderr}");
     assert!(!stderr.contains("installing-feature"), "{stderr}");
@@ -356,7 +362,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
         ),
     )
     .unwrap();
-    let (ok, _, stderr) = scratch.up(&pinned);
+    let (ok, _, stderr) = up(&pinned);
     assert!(ok, "brood up with the lockfile failed: {stderr}");
     assert_eq!(
         labels_of(&pinned_name)["brood.features"],
@@ -400,6 +406,80 @@ fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
     let (ok, _, stderr) = scratch.up(&second);
     assert!(ok, "brood up of the second folder failed: {stderr}");
     assert!(!stderr.contains("building"), "{stderr}");
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_rebuild_replaces_the_container_with_the_cache_and_without() {
+    //! Verifies: API-workspace-rebuilt-from-its-definition G-38 Q-4
+    let scratch = Scratch::new("rebuild");
+    let name = format!("brood-it-rebuild-{}", std::process::id());
+    let definition = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
+    let folder = scratch.definition_of("a", &name, definition);
+    let file = folder.join(".devcontainer/Dockerfile");
+    let dockerfile = "FROM debian:bookworm-slim\nRUN date +%s%N > /built\n";
+    std::fs::write(&file, dockerfile).unwrap();
+    std::fs::write(folder.join("work"), "mine").unwrap();
+    let (ok, _, stderr) = scratch.up(&folder);
+    assert!(ok, "brood up failed: {stderr}");
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let built = || {
+        let shown = scratch.shell("echo \"[built=$(cat /built)] [by=$(ls /by-hand)]\"; exit\n");
+        let at = shown.rfind("[built=").unwrap_or_else(|| panic!("{shown}"));
+        let line = shown[at..].lines().next().unwrap().to_string();
+        assert!(!line.contains("$("), "{shown}");
+        line
+    };
+    let first = built();
+    scratch.shell("touch /by-hand; exit\n");
+    assert_ne!(built(), first);
+
+    let rebuild = |options: &[&str]| {
+        let mut args = vec!["rebuild", &name, "--no-claude", "--force"];
+        args.extend(options);
+        scratch.brood(&args)
+    };
+    // The same image in a new container: what was made by hand is gone.
+    let (ok, _, stderr) = rebuild(&[]);
+    assert!(ok, "brood rebuild failed: {stderr}");
+    assert!(!stderr.contains("building"), "{stderr}");
+    assert_eq!(built(), first);
+
+    let (ok, _, stderr) = rebuild(&["--no-cache"]);
+    assert!(ok, "brood rebuild --no-cache failed: {stderr}");
+    let anew = built();
+    assert_ne!(anew, first);
+    assert!(!stderr.contains("brood-replaced"), "{stderr}");
+
+    // A build that fails leaves the container, with the cache and without.
+    std::fs::write(&file, format!("{dockerfile}RUN false\n")).unwrap();
+    for options in [&[] as &[&str], &["--no-cache"]] {
+        let (ok, _, _) = rebuild(options);
+        assert!(!ok);
+        assert_eq!(built(), anew);
+    }
+    // So does a mount of a missing folder where the engine refuses it, as Docker does. Podman makes
+    // the folder, and the new container runs. Either way a container is there.
+    std::fs::write(&file, dockerfile).unwrap();
+    let missing = folder.join("missing");
+    let missing = missing.display();
+    let mounts = format!(
+        r#"{{ "build": {{ "dockerfile": "Dockerfile" }},
+              "mounts": ["type=bind,source={missing},target=/missing"] }}"#
+    );
+    std::fs::write(folder.join(".devcontainer/devcontainer.json"), mounts).unwrap();
+    let (ok, _, stderr) = rebuild(&[]);
+    if ok {
+        assert!(folder.join("missing").is_dir(), "{stderr}");
+        built();
+    } else {
+        assert_eq!(built(), anew);
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.join("work")).unwrap(),
+        "mine"
+    );
 }
 
 #[test]
