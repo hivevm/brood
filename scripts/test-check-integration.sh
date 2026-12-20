@@ -27,6 +27,8 @@ set -uo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 CHECK="$ROOT/scripts/check-integration.sh"
 TABLE="$ROOT/scripts/fixtures/check-integration.txt"
+# A job of CI sets it for the check, and this self-test runs in the same job.
+unset BROOD_INTEGRATION
 
 n=0
 while IFS= read -r line; do
@@ -38,7 +40,7 @@ while IFS= read -r line; do
   d="$work/case-$n" bin="$work/bin-$n"
   mkdir -p "$d/scripts" "$bin"
   for t in bash dirname env; do ln -s "$(command -v "$t")" "$bin/$t"; done
-  engine=1 server=0 mismatch=0 tests=0 idle=0 checklist=0 folder=0 options='' podman='' args=()
+  engine=1 server=0 mismatch=0 tests=0 idle=0 checklist=0 folder=0 options='' podman='' env_options='' args=()
   if [[ "$tree" != - ]]; then
     IFS=';' read -r -a steps <<< "$tree"
     for step in "${steps[@]}"; do
@@ -51,6 +53,7 @@ while IFS= read -r line; do
         tests-fail) tests=1 ;;
         idle) idle=1 args+=(--idle) ;;
         checklist) checklist=1 args+=(--checklist) ;;
+        env-checklist) checklist=1 env_options='--require-engine --checklist' ;;
         selinux) options=$'name=seccomp,profile=default\nname=selinux\n' ;;
         other-options) options=$'name=seccomp,profile=default\nname=selinuxish\n' ;;
         podman-selinux) podman=true ;;
@@ -79,10 +82,13 @@ while IFS= read -r line; do
   # shellcheck disable=SC2016 # $1 is the fake script's own argument.
   printf '#!/usr/bin/env bash\n[[ "$1" == --protocol-mismatch ]] && exit %s\nexit %s\n' \
     "$mismatch" "$server" > "$d/scripts/build-server.sh"
-  out="$(PATH="$bin" bash "$CHECK" --root "$d" "${args[@]}" 2>&1)"
+  out="$(BROOD_INTEGRATION="$env_options" PATH="$bin" bash "$CHECK" --root "$d" "${args[@]}" 2>&1)"
   table_case "$name" "$want" "$field" "$?" "$out"
 done < "$TABLE"
 
+# shellcheck disable=SC2016 # $1 expands in the inner bash, not here.
+check "the check refuses a word of BROOD_INTEGRATION it does not read" \
+  bash -c 'BROOD_INTEGRATION=--verbose bash "$1" >/dev/null 2>&1; test "$?" -eq 2' _ "$CHECK"
 # shellcheck disable=SC2016 # $1 expands in the inner bash, not here.
 check "the check refuses an argument it does not read" \
   bash -c '! bash "$1" --verbose >/dev/null 2>&1' _ "$CHECK"
