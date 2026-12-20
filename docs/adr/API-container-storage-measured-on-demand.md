@@ -34,13 +34,13 @@ Forces:
   engine answered a plain inspect within 2 milliseconds meanwhile.
 - **The streams ask every second.** The list of foreign containers is asked every second and the
   counts every 5 seconds
-  ([API-foreign-containers-watched-read-only §3](API-foreign-containers-watched-read-only.md)).
+  ([API-foreign-containers-started-stopped-removed §3](API-foreign-containers-started-stopped-removed.md)).
 - **The numbers mislead when added.** Containers of one image share its layers, so the sum of their
   totals counts the image more than once. Neither number holds volumes, bind mounts, or the logs
   the engine keeps.
 - **Workspaces and foreign containers stay apart.** The endpoints under `/api/v1/containers` answer
   `404` for a Workspace
-  ([API-foreign-containers-watched-read-only §4](API-foreign-containers-watched-read-only.md)).
+  ([API-foreign-containers-started-stopped-removed §4](API-foreign-containers-started-stopped-removed.md)).
 
 On 2026-12-15 the maintainer chose to measure Workspaces and foreign containers alike, in the web UI
 and the API alone. They first chose a measurement on a click. With that built, they asked for a

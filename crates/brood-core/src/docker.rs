@@ -872,7 +872,7 @@ fn is_link(mode: u32, target: &str, path: &str) -> bool {
 }
 
 /// Whether the engine's security options name SELinux, as `name=selinux` with or without options
-/// after a comma; Docker and Podman report it so (SEC-selinux-off-for-host-paths §1).
+/// after a comma; Docker and Podman report it so (SEC-selinux-off-and-no-relabel §1).
 fn selinux_of(options: &[String]) -> bool {
     options
         .iter()
@@ -907,7 +907,7 @@ fn engine_mount(mount: &Mount) -> EngineMount {
 const CONTAINERD_ROOT: &str = "/var/lib/containerd";
 
 /// The folders that hold the engine's data: the one its info reports and, where the images and
-/// containers lie in containerd's store, containerd's (API-engine-disk-space-shown-live §1).
+/// containers lie in containerd's store, containerd's (API-engine-capacity-shown §4).
 fn data_folders_of(info: &bollard::models::SystemInfo) -> Vec<PathBuf> {
     let own = info.docker_root_dir.iter().filter(|dir| !dir.is_empty());
     let containerd = info
@@ -1225,7 +1225,7 @@ mod tests {
         );
     }
 
-    // Verifies: API-engine-disk-space-shown-live
+    // Verifies: API-engine-capacity-shown
     #[tokio::test]
     async fn an_engine_not_reached_through_a_unix_socket_names_no_data_folder() {
         // Nothing listens there, so an engine that is asked fails.
@@ -1241,7 +1241,7 @@ mod tests {
         assert!(folders(None).await.is_err());
     }
 
-    // Verifies: API-engine-disk-space-shown-live
+    // Verifies: API-engine-capacity-shown
     #[test]
     fn the_engines_data_folders_are_its_own_and_containerds_where_it_keeps_the_images() {
         let read = |answer: &str| data_folders_of(&serde_json::from_str(answer).unwrap());
@@ -1375,7 +1375,7 @@ mod tests {
 
     #[test]
     fn a_tmpfs_takes_its_mode_and_size_to_the_engine_and_another_mount_none() {
-        // Verifies: API-run-args-and-host-requirements
+        // Verifies: API-run-args-named-or-refused
         let tmpfs = Mount {
             kind: MountKind::Tmpfs,
             source: None,
@@ -1507,12 +1507,12 @@ mod tests {
 
     #[test]
     fn the_forwarded_ports_are_read_from_the_metadata_label() {
-        //! Verifies: API-daemon-holds-ports-both-ways
+        //! Verifies: API-forwards-held-by-one-daemon
         let label = r#"[{"forwardPorts":[8000,3000]},{"forwardPorts":[3000,"db:5432"]}]"#;
         assert_eq!(forward_ports(label), [8000, 3000]);
         assert!(forward_ports("not json").is_empty());
         // A later entry's attributes of a port win; the other ports' come from the last that
-        // sets them (API-daemon-holds-ports-both-ways §2).
+        // sets them (API-forwards-held-by-one-daemon §2).
         let label = r#"[{"portsAttributes":{"3000":{"label":"base"}},"otherPortsAttributes":{"onAutoForward":"silent"}},{"portsAttributes":{"3000":{"label":"app"}}}]"#;
         let attributes = ports_attributes(label);
         assert_eq!(attributes.of(3000).label.as_deref(), Some("app"));
@@ -1645,7 +1645,7 @@ mod tests {
 
     #[test]
     fn selinux_is_found_by_its_name_among_the_security_options() {
-        // Verifies: SEC-selinux-off-for-host-paths
+        // Verifies: SEC-selinux-off-and-no-relabel
         let options = |list: &[&str]| list.iter().map(|o| o.to_string()).collect::<Vec<_>>();
         assert!(selinux_of(&options(&[
             "name=seccomp,profile=default",

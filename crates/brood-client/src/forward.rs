@@ -1,7 +1,7 @@
 //! Forwarded ports on the host: each listens on `127.0.0.1` at the container's port, or the next
 //! free one, and carries each connection through the Exec Tunnel by the call `Connect`. The ports
 //! a process in the container opens are found by the call `WatchPorts`
-//! (API-daemon-holds-ports-both-ways §3, §5, §6).
+//! (API-forwards-held-by-one-daemon §3, §5, §6).
 
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -44,7 +44,7 @@ pub async fn listen(port: u16) -> Result<TcpListener, PortTaken> {
 }
 
 /// How a holder forwards a port, from `portsAttributes` and `otherPortsAttributes`
-/// (API-daemon-holds-ports-both-ways §5, §6, §7).
+/// (API-forwards-held-by-one-daemon §5, §6, §7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rule {
     pub label: Option<String>,
@@ -54,7 +54,7 @@ pub struct Rule {
     /// The protocol shown with the port, such as `http`.
     pub protocol: Option<String>,
     /// The host port that serves it, where it is not the same number: a pair of `appPort`
-    /// (API-daemon-holds-ports-both-ways §15).
+    /// (API-forwards-held-by-one-daemon §13).
     pub host_port: Option<u16>,
 }
 
@@ -193,9 +193,10 @@ pub async fn serve_datagrams(
 
 /// Holds the forwards of a Workspace through `connection`: the ports `named` at once, UDP where
 /// their rule's protocol is `udp`, and each TCP or UDP port a process in the Workspace starts to
-/// listen on unless its rule ignores it. A found port is served until it no longer listens. `rule` gives each port's rule, and `report` hears of each
-/// change. The tunnel is pinged every `every`; every listener closes when a ping fails, a listener
-/// fails, or the future is dropped (§5, §6, §9).
+/// listen on unless its rule ignores it. A found port is served until it no longer listens. `rule`
+/// gives each port's rule, and `report` hears of each change. The tunnel is pinged every `every`;
+/// every listener closes when a ping fails, a listener fails, or the future is dropped (§5, §6,
+/// §9).
 pub async fn hold(
     connection: &Connection,
     named: &[u16],

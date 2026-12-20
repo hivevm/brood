@@ -4,13 +4,12 @@
 - **Date:** 2026-12-17
 - **Deciders:** Brood maintainers
 - **Applies to:** `brood up`, the start of a Workspace through the API, `brood claude`, the Claude Code endpoints of the API, and the folder `brood/claude` in the host user's cache
-- **Supersedes:** [OPS-claude-installed-by-official-installer](OPS-claude-installed-by-official-installer.md)
 
 ## Context
 
-Claude Code runs in each Workspace (G-8, G-9). `brood up` runs Anthropic's installer,
-`https://claude.ai/install.sh`, in each Workspace that lacks it. Brood keeps no copy, so each new
-Workspace downloads everything again, and the user waits for it.
+Claude Code runs in each Workspace, and `brood up` installs it where it is missing (G-8, G-9). Where
+Anthropic's installer, `https://claude.ai/install.sh`, runs in each Workspace, each one downloads
+everything again, and the user waits for it.
 
 The installer loads more than it installs. It first loads the native binary of the channel `latest`,
 whatever channel it is given. That binary then installs the channel asked for, which is a second
@@ -30,9 +29,9 @@ version and `--force` as well. The same binary put by hand where `install` puts 
 network. Claude Code then takes itself for a native install, and its `update` works.
 
 `brood` speaks no HTTPS, since a TLS library would bring C code into its static build
-([OPS-releases-on-version-path-tags §3](OPS-releases-on-version-path-tags.md)). The superseded ADR
-rejected a download on the host for that reason. The host's own `curl` needs no such library. The
-maintainer chose it on 2026-12-17, and asked for a check of the version at each use of the copy.
+([OPS-releases-on-version-path-tags §3](OPS-releases-on-version-path-tags.md)). The host's own
+`curl` needs no such library. The maintainer chose it on 2026-12-17, and asked for a check of the
+version at each use of the copy.
 
 A coding agent or a cloned repository is trusted with nothing beyond its own Workspace. So no
 Workspace may change the copy from which another one is installed.
@@ -90,8 +89,11 @@ None.
 
 ## Alternatives considered
 
-- **The installer in each Workspace, as before** — nothing to keep, but each new Workspace loads
-  450 MB for a binary the host already had.
+- **The installer in each Workspace** — an earlier decision, on the channel `stable`. Nothing is to
+  keep. It did not stand: each new Workspace loads 450 MB for a binary the host already had.
+- **Anthropic's Dev Container Feature, added by Brood** — it installs Node.js 18 into the image,
+  and Brood would change a Definition the user wrote.
+- **Install only on request** — every new Workspace would need a step before `brood claude` works.
 - **The installer asked for the exact version, or for `latest`** — an exact version still loads
   `latest` first. The channel `latest` saves the second download alone, and gives up the delay
   in which Anthropic skips releases with major regressions.
@@ -129,7 +131,8 @@ None.
 - Negative / trade-offs: the host keeps about 300 MB for each platform in use, and each install
   carries them through the engine's socket.
 - Negative / trade-offs: Brood relies on the layout of Anthropic's release folder, which no document
-  promises. Where it changes, clause 8 falls back to the installer.
+  promises and the specification names as an assumption. Where it changes, clause 8 falls back to
+  the installer.
 - Negative / trade-offs: the same holds for the paths of clause 7. A Workspace installed that way
   follows the channel `latest` with its next update.
 - Negative / trade-offs: two ways to install need tests, where one did.

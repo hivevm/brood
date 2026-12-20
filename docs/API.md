@@ -86,7 +86,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `container` | The id of its container. |
 | `display` | Whether its container was created with the host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). |
 | `logins` | The logins its container was created with: `host`, `none`, or a profile's name; null where it records none. |
-| `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
+| `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
 
 Status `502` with an error says the container engine could not be reached.
 
@@ -125,12 +125,12 @@ With `"detach": true`, the server answers `{ "session": 7 }` as soon as the Sess
 then reads it as it comes with `GET /api/v1/workspaces/{name}/process?session=7`, up to its exit. No
 limit cuts the end of the output. A client that attaches late or reads slower than Claude Code
 prints gets its last 1 MiB, and may find its first line cut
-([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)).
+([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)).
 
 With `"open": true` and no `prompt`, the server starts `claude -p` with `args`, leaves its input
 open, and answers `{ "session": 7 }` as soon as the Session runs. The client writes to it and reads
 it over the same `.../process`, until it ends the Session
-([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)):
+([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)):
 
 ```json
 { "open": true, "args": ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] }
@@ -147,7 +147,7 @@ puts it. An exit code of `127` says neither holds it: the Workspace lacks Claude
 ### `GET /api/v1/workspaces/{name}/conversations`
 
 The conversations with Claude Code of the Workspace's folder, the latest first, whoever started them
-([API-chat-holds-one-claude-open](adr/API-chat-holds-one-claude-open.md)):
+([API-conversations-listed-by-transcript](adr/API-conversations-listed-by-transcript.md)):
 
 ```json
 {
@@ -405,7 +405,8 @@ The client sends nothing; the server ignores what it sends. Closing the socket e
 
 ### `GET /api/v1/engine`
 
-What the engine offers its containers ([API-engine-cpus-shown](adr/API-engine-cpus-shown.md)):
+What the engine offers its containers
+([API-engine-capacity-shown](adr/API-engine-capacity-shown.md)):
 
 ```json
 { "cpus": 24 }
@@ -474,7 +475,7 @@ Removes a profile with its logins, settings, and transcripts, and answers as `GE
 
 The file systems that hold the engine's data, with their size, what is used, and what is available
 to a user without privileges, in bytes
-([API-engine-disk-space-shown-live](adr/API-engine-disk-space-shown-live.md)):
+([API-engine-capacity-shown](adr/API-engine-capacity-shown.md)):
 
 ```json
 [
@@ -554,7 +555,7 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace
-([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)). Where it is left out or
+([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md)). Where it is left out or
 `null`, a local folder gets what the setting `logins.default` says. A Git URL gets what a trusted
 source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
@@ -579,7 +580,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; a `--security-opt` of `runArgs`; a mount of the engine's socket; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
-| `{"phase":"selinux-off","detail":"<sentence>"}` | The new container binds a host path under an engine that confines by SELinux, and runs with `label=disable`, without SELinux separation from the host ([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)). |
+| `{"phase":"selinux-off","detail":"<sentence>"}` | The new container binds a host path under an engine that confines by SELinux, and runs with `label=disable`, without SELinux separation from the host ([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)). |
 | `{"phase":"starting","detail":null}` | Starting the container. |
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
 | `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |

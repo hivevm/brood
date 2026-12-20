@@ -1,6 +1,6 @@
 //! The host's `brood daemon`: one per user, on a Unix socket in a directory of the user's own,
 //! holding the forwards of every running Workspace until it is stopped
-//! (API-daemon-holds-ports-both-ways).
+//! (API-forwards-held-by-one-daemon).
 //!
 //! Its clients send one line, `status` or `stop`, and read one line back: the [`Status`] as JSON,
 //! or the same before the daemon ends.
@@ -16,9 +16,9 @@ use tokio::net::{UnixListener, UnixStream};
 
 use brood_api::{Forwards, Holder};
 
-/// The socket's name in the daemon's directory (§1).
+/// The socket's name in the daemon's directory (§8).
 pub const SOCKET: &str = "daemon.sock";
-/// The lock the one daemon of a user holds while it runs (§1).
+/// The lock the one daemon of a user holds while it runs (§8).
 const LOCK: &str = "daemon.lock";
 /// Where a daemon started on demand writes its lines.
 pub const LOG: &str = "daemon.log";
@@ -27,7 +27,7 @@ pub const LOG: &str = "daemon.log";
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
 /// The daemon's directory: `$XDG_RUNTIME_DIR/brood`, or `/tmp/brood-<uid>` where that variable is
-/// unset or empty (§1).
+/// unset or empty (§8).
 pub fn dir_of(runtime: Option<&std::ffi::OsStr>, uid: u32) -> PathBuf {
     match runtime.filter(|r| !r.is_empty()) {
         Some(runtime) => Path::new(runtime).join("brood"),
@@ -36,7 +36,7 @@ pub fn dir_of(runtime: Option<&std::ffi::OsStr>, uid: u32) -> PathBuf {
 }
 
 /// The daemon's directory of this process's user, created with the mode `0700`, and refused where
-/// it belongs to another user or has another mode, as the Brood Server refuses its own (§1).
+/// it belongs to another user or has another mode, as the Brood Server refuses its own (§8).
 pub fn dir() -> Result<PathBuf, String> {
     let uid = rustix::process::getuid().as_raw();
     let dir = dir_of(std::env::var_os("XDG_RUNTIME_DIR").as_deref(), uid);
@@ -46,7 +46,7 @@ pub fn dir() -> Result<PathBuf, String> {
 
 /// Creates `dir` with the mode `0700` where it is missing, and refuses one that is no directory,
 /// belongs to another user than `uid`, or has another mode, since another user could have made
-/// it to reach the socket (§1).
+/// it to reach the socket (§8).
 pub fn private_dir(dir: &Path, uid: u32) -> Result<(), String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     match std::fs::DirBuilder::new().mode(0o700).create(dir) {
@@ -74,7 +74,7 @@ pub fn private_dir(dir: &Path, uid: u32) -> Result<(), String> {
 }
 
 /// The lock of the daemon in `dir`, or `None` where another process holds it. It lasts as long as
-/// the file stays open (§1).
+/// the file stays open (§8).
 fn lock(dir: &Path) -> std::io::Result<Option<std::fs::File>> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
@@ -90,7 +90,7 @@ fn lock(dir: &Path) -> std::io::Result<Option<std::fs::File>> {
     }
 }
 
-/// What a daemon reports: its process, its version, and the forwards it holds (§5).
+/// What a daemon reports: its process, its version, and the forwards it holds (§11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
     pub pid: u32,
@@ -100,7 +100,7 @@ pub struct Status {
 
 /// Runs the daemon in `dir`: takes its lock, listens on its socket, and holds the forwards of
 /// `holder` until a client sends `stop`. Returns `false` at once where another daemon holds the
-/// lock, so that two starts end with one (§1). Every forward closes when it returns.
+/// lock, so that two starts end with one (§8). Every forward closes when it returns.
 pub async fn run<B: Backend + 'static>(dir: &Path, holder: Arc<Holder<B>>) -> Result<bool, String> {
     let Some(_lock) = lock(dir).map_err(|e| format!("cannot lock {}: {e}", dir.display()))? else {
         return Ok(false);
@@ -192,13 +192,13 @@ async fn ask(dir: &Path, request: &str) -> Option<Status> {
     tokio::time::timeout(ANSWER_WAIT, exchange).await.ok()?
 }
 
-/// The status of the daemon in `dir`, or `None` where none answers (§5).
+/// The status of the daemon in `dir`, or `None` where none answers (§11).
 pub async fn status(dir: &Path) -> Option<Status> {
     ask(dir, "status").await
 }
 
 /// Stops the daemon in `dir`, which closes every forward it holds, and returns the status it had;
-/// `None` where none answers (§5).
+/// `None` where none answers (§11).
 pub async fn stop(dir: &Path) -> Option<Status> {
     ask(dir, "stop").await
 }
@@ -207,7 +207,7 @@ pub async fn stop(dir: &Path) -> Option<Status> {
 const START_WAIT: Duration = Duration::from_secs(10);
 
 /// Starts `brood daemon` as a process of its own, in a session of its own so that it outlives the
-/// terminal, where no daemon of this version answers in `dir`, and waits until one answers (§2).
+/// terminal, where no daemon of this version answers in `dir`, and waits until one answers (§10).
 /// A daemon of another version is stopped first. Returns the status of the daemon that runs, and
 /// whether this call started it.
 pub async fn ensure(dir: &Path) -> Result<(Status, bool), String> {
@@ -301,7 +301,7 @@ mod tests {
 
     #[test]
     fn the_directory_is_made_private_and_another_mode_or_owner_or_a_link_is_refused() {
-        //! Verifies: API-daemon-holds-ports-both-ways G-19
+        //! Verifies: API-forwards-held-by-one-daemon G-19
         use std::os::unix::fs::PermissionsExt;
         let base = base("dir");
         let dir = base.join("brood");
@@ -325,7 +325,7 @@ mod tests {
 
     #[test]
     fn one_daemon_holds_the_lock() {
-        //! Verifies: API-daemon-holds-ports-both-ways G-19
+        //! Verifies: API-forwards-held-by-one-daemon G-19
         let dir = base("lock");
         let first = lock(&dir).unwrap();
         assert!(first.is_some());

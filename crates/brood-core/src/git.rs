@@ -72,7 +72,8 @@ pub struct Cloned {
     pub name: String,
     /// It was cloned now, not found from before.
     pub fresh: bool,
-    /// Whether Brood's record knows it as a clone of its URL (SEC-logins-for-trusted-urls §16).
+    /// Whether Brood's record knows it as a clone of its URL
+    /// (SEC-logins-given-by-trusted-sources §5).
     pub origin: Provenance,
     /// The clone's folder on the host, for a clone into a host folder.
     pub folder: Option<PathBuf>,
@@ -432,7 +433,7 @@ async fn helper<B: Backend>(
 ) -> Result<(i64, String), CoreError> {
     backend.pull(HELPER_IMAGE).await?;
     let mut spec = spec(mount, user, command);
-    // A clone into a host folder binds it (SEC-selinux-off-for-host-paths §3).
+    // A clone into a host folder binds it (SEC-selinux-off-and-no-relabel §3).
     crate::label_off_for_host_binds(backend, &mut spec).await?;
     let container = backend.create(spec).await?;
     let ran = async {

@@ -223,8 +223,8 @@ impl Connection {
     }
 
     /// Watches the terminal Session `id`: its output as an attach receives it, without input,
-    /// resize, or takeover (API-sessions-resume-where-stopped §3). A watcher that falls behind loses its
-    /// attach, and its stream ends.
+    /// resize, or takeover (API-sessions-resume-where-stopped §3). A watcher that falls behind
+    /// loses its attach, and its stream ends.
     pub async fn watch(&mut self, id: u64, size: Size) -> Result<Terminal, ClientError> {
         self.attach_terminal(id, size, (true, false), 0).await
     }
@@ -734,15 +734,15 @@ impl Process {
     }
 
     /// Leaves the exit of the Session for another client: this one confirms none, so that the
-    /// Session stays listed with its output (API-chat-holds-one-claude-open §4).
+    /// Session stays listed with its output (API-chat-on-one-open-claude §4).
     pub fn leave_exit(mut self) -> Self {
         self.leaves_exit = true;
         self
     }
 
     /// The next event, or `None` once the stream ended without one. An exit of a Session is
-    /// confirmed to the server, which lets the Session go then (API-sessions-resume-where-stopped
-    /// §6), but after [`Process::leave_exit`].
+    /// confirmed to the server, which lets the Session go then
+    /// (API-sessions-resume-where-stopped §6), but after [`Process::leave_exit`].
     ///
     /// It is cancel safe: an exit whose receipt a caller stopped waiting for comes from the next
     /// call.

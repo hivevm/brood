@@ -1,4 +1,4 @@
-//! Opens a URL in the host's browser (API-daemon-holds-ports-both-ways §13).
+//! Opens a URL in the host's browser (API-host-browser-opened-on-request §1).
 
 use std::process::{Command, Stdio};
 
@@ -16,7 +16,7 @@ pub fn host() -> Opener {
 
 /// Refuses any URL but one of `http` or `https`: a URL may come from a repository's files or from
 /// what a program in the Workspace prints, and the host's opener reads other schemes and flags
-/// (API-daemon-holds-ports-both-ways §13).
+/// (API-host-browser-opened-on-request §1).
 pub fn checked(url: &str) -> Result<(), String> {
     let lower = url.to_ascii_lowercase();
     let web = (lower.starts_with("http://") || lower.starts_with("https://"))
@@ -78,7 +78,7 @@ fn open_with(program: &str, url: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-daemon-holds-ports-both-ways G-27
+    //! Verifies: API-host-browser-opened-on-request G-27
     use super::*;
 
     #[test]
@@ -126,8 +126,8 @@ mod tests {
             }
             std::fs::read_to_string(&out).unwrap()
         };
-        // `sh` reads the script. Run as a program itself, it fails with "Text file busy" where a child
-        // that another test forks just then still holds the file open for writing.
+        // `sh` reads the script. Run as a program itself, it fails with "Text file busy" where a
+        // child that another test forks just then still holds the file open for writing.
         let path = format!("sh {}", script.display());
         assert_eq!(seen(&path), "http://localhost:1420|");
         assert_eq!(

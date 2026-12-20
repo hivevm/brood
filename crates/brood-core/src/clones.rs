@@ -1,7 +1,7 @@
 //! The record of the clones Brood made: by a random mark in each clone's `.git/config`, the URL it
-//! came from (SEC-logins-for-trusted-urls §16). A Workspace can write its own clone's `origin`, and
-//! it knows no other clone's mark. The record lies beside the settings, which no Workspace without
-//! the host's logins reaches.
+//! came from (SEC-logins-given-by-trusted-sources §5). A Workspace can write its own clone's
+//! `origin`, and it knows no other clone's mark. The record lies beside the settings, which no
+//! Workspace without the host's logins reaches.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -144,7 +144,7 @@ pub(crate) fn folders(env: &dyn Fn(&str) -> Option<String>) -> Result<Vec<PathBu
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-for-trusted-urls
+    //! Verifies: SEC-logins-given-by-trusted-sources
     use super::*;
 
     #[test]

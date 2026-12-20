@@ -1,6 +1,6 @@
 //! The Brood Server: answers the client's calls over HTTP/2 connections on any byte stream, in
-//! production each connection a relay makes on its Unix socket (API-server-relay-and-listen-ports §1,
-//! §5).
+//! production each connection a relay makes on its Unix socket
+//! (API-server-relay-and-listen-ports §1, §5).
 
 use brood_proto::v1::brood_server::{Brood, BroodServer};
 use brood_proto::v1::{
@@ -23,7 +23,7 @@ pub mod sessions;
 mod terminal;
 
 /// The version of this server, the version of the client that placed it
-/// (SEC-server-placed-by-digest §2).
+/// (SEC-servers-placed-and-pruned §2).
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The variable that names, comma-separated, the variables the server removes from its
@@ -32,7 +32,7 @@ pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const UNSET_VARIABLE: &str = "BROOD_UNSET";
 
 /// The variable that holds the id of the Session a process runs in, so that a program found by its
-/// pid names its Session (API-chat-holds-one-claude-open §11).
+/// pid names its Session (API-conversations-listed-by-transcript §2).
 pub const SESSION_VARIABLE: &str = "BROOD_SESSION";
 
 /// The names in a value of `UNSET_VARIABLE`.

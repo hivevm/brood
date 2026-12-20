@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Build, lint, and test of the Cargo workspace (OPS-rust-workspace-with-cargo §3, §4).
+# Build, lint, and test of the Cargo workspace (OPS-rust-workspace-without-protoc §3, §4).
 #
 # Runs the commands the README's "Build, Test & Run" names, in this order, and stops at the first
 # that fails:
@@ -10,9 +10,9 @@
 #   cargo build --workspace --locked
 #   cargo test --workspace --locked
 #
-# The tests that need a container engine are marked #[ignore] and run in scripts/check-integration.sh
-# (OPS-rust-workspace-with-cargo §5). Cargo writes only under target/, which no other check
-# reads, so scripts/check-all.sh may run this beside the others.
+# The tests that need a container engine are marked #[ignore] and run in
+# scripts/check-integration.sh (OPS-rust-workspace-without-protoc §5). Cargo writes only under
+# target/, which no other check reads, so scripts/check-all.sh may run this beside the others.
 #
 # Usage:
 #     scripts/check-build.sh [--root <dir>]

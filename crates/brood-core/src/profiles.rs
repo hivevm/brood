@@ -1,6 +1,6 @@
 //! The choice of a Workspace's logins, and the profiles Brood keeps for it: folders of the host,
-//! each with a login of Claude Code and of `gh` (SEC-logins-for-trusted-urls). No function here
-//! reads a login; it looks for its file alone (§11).
+//! each with a login of Claude Code and of `gh` (SEC-logins-chosen-per-workspace). No function here
+//! reads a login; it looks for its file alone (§10).
 
 use std::fmt;
 use std::os::unix::fs::DirBuilderExt;
@@ -53,7 +53,7 @@ pub struct Profile {
 }
 
 /// Refuses a name outside 1 to 32 characters of `a-z`, `0-9`, and `-` that start with a letter, and
-/// the two names of a choice (§7). It becomes a folder's name.
+/// the two names of a choice (§6). It becomes a folder's name.
 fn check_name(name: &str) -> Result<(), CoreError> {
     let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
     if (1..=32).contains(&name.len())
@@ -71,7 +71,7 @@ fn check_name(name: &str) -> Result<(), CoreError> {
 }
 
 /// The folder of all profiles: `brood/logins` under `$XDG_CONFIG_HOME`, else under `~/.config`
-/// (§7); `None` where the host names neither.
+/// (§6); `None` where the host names neither.
 pub fn root(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     crate::settings::folder(env).map(|brood| brood.join("logins"))
 }
@@ -85,7 +85,7 @@ fn root_or_refusal(env: &dyn Fn(&str) -> Option<String>) -> Result<PathBuf, Core
     })
 }
 
-/// The folder of the profile `name`; refused by its name where there is none (§7).
+/// The folder of the profile `name`; refused by its name where there is none (§6).
 pub(crate) fn folder(
     env: &dyn Fn(&str) -> Option<String>,
     name: &str,
@@ -136,7 +136,7 @@ pub fn list(env: &dyn Fn(&str) -> Option<String>) -> Result<Vec<Profile>, CoreEr
     Ok(profiles)
 }
 
-/// Makes the profile `name` with its two empty folders, for the user alone (§7).
+/// Makes the profile `name` with its two empty folders, for the user alone (§6).
 pub fn make(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Result<(), CoreError> {
     check_name(name)?;
     let folder = root_or_refusal(env)?.join(name);
@@ -163,7 +163,7 @@ pub fn make(env: &dyn Fn(&str) -> Option<String>, name: &str) -> Result<(), Core
 }
 
 /// Removes the profile `name` with its logins. Refused where a container, running or not, names it
-/// (§12), and where a setting does, which a later start reads: `logins.default`, or an entry of
+/// (§11), and where a setting does, which a later start reads: `logins.default`, or an entry of
 /// `logins.trusted`.
 pub async fn remove<B: Backend>(
     backend: &B,
@@ -213,7 +213,7 @@ pub async fn remove<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-for-trusted-urls
+    //! Verifies: SEC-logins-chosen-per-workspace
     use super::*;
     use crate::ContainerSummary;
     use crate::fake::FakeBackend;
@@ -318,7 +318,7 @@ mod tests {
         crate::settings::change(&env, &default).unwrap();
         let error = remove(&backend, &env, "other").await.unwrap_err();
         assert!(error.to_string().contains("logins.default"), "{error}");
-        // Verifies: SEC-logins-for-trusted-urls
+        // Verifies: SEC-logins-chosen-per-workspace
         crate::settings::change(&env, &[(crate::settings::LOGINS_DEFAULT.into(), None)]).unwrap();
         let work = Logins::Profile("work".into());
         crate::settings::trust(&env, "github.com/hivevm/*", Some(&work)).unwrap();

@@ -1,7 +1,7 @@
 //! The run arguments of a named list, each read into what the engine's API takes
-//! (API-run-args-and-host-requirements), its limits of memory and CPUs included
-//! (API-run-args-and-host-requirements §6). `--security-opt` is read and not applied
-//! (API-security-opt-read-not-applied).
+//! (API-run-args-named-or-refused), its limits of memory and CPUs included
+//! (API-run-args-named-or-refused §6). `--security-opt` is read and not applied
+//! (API-run-args-named-or-refused).
 
 use serde_json::Value;
 
@@ -31,7 +31,7 @@ pub struct RunArgs {
     pub nano_cpus: Option<i64>,
 }
 
-/// Read and not applied, whatever its value (API-security-opt-read-not-applied §1, §2).
+/// Read and not applied, whatever its value (API-run-args-named-or-refused §8).
 const SECURITY_OPT: &str = "--security-opt";
 
 /// The flags Brood reads (§2).
@@ -48,7 +48,7 @@ const FLAGS: &[&str] = &[
 ];
 
 /// The flags of a tmpfs Brood passes to the engine, each beside its opposite
-/// (API-tmpfs-flags-passed-on §1, §3).
+/// (API-run-args-named-or-refused §7).
 const TMPFS_PAIRS: [[&str; 2]; 4] = [
     ["rw", "ro"],
     ["exec", "noexec"],
@@ -65,7 +65,7 @@ fn invalid(message: String) -> DefinitionError {
 
 /// Reads `runArgs`, its elements substituted by `substitute`, into what it asks of the container
 /// (§1 to §3), and a line for each argument it does not apply
-/// (API-security-opt-read-not-applied §3).
+/// (API-run-args-named-or-refused §8).
 pub(crate) fn read(
     value: Option<&Value>,
     substitute: &dyn Fn(&str) -> Result<String, DefinitionError>,
@@ -201,7 +201,7 @@ fn memory(text: &str) -> Result<i64, String> {
 
 /// The path and options `<path>[:<options>]` names: `mode` and `size` (§2), and at most one flag of
 /// each pair of `TMPFS_PAIRS`, since the engines disagree on a second one
-/// (API-tmpfs-flags-passed-on §3).
+/// (API-run-args-named-or-refused §7).
 fn tmpfs(value: &str) -> Result<(String, String), String> {
     let (target, options) = value.split_once(':').unwrap_or((value, ""));
     if !target.starts_with('/') {

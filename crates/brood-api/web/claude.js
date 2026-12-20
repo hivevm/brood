@@ -1,15 +1,17 @@
-// One Claude Code that stays open for a chat (API-chat-holds-one-claude-open). It runs as a Session
-// of the Workspace; this page writes prompts and answers to its input and reads its output, both one
-// JSON object per line. The same process serves claude.ai, where Remote Control is on in it, so what
-// comes from there stands in the same output. Nothing here draws.
+// One Claude Code that stays open for a chat (API-chat-on-one-open-claude). It runs as a Session
+// of the Workspace; this page writes prompts and answers to its input and reads its output, both
+// one JSON object per line. The same process serves claude.ai, where Remote Control is on in it, so
+// what comes from there stands in the same output. Nothing here draws.
 //
 // The forms of the control requests are those the VS Code extension of Claude Code sends. Anthropic
-// does not document them, so what is not known here is skipped, or refused where it wants an answer.
+// does not document them, so what is not known here is skipped, or refused where it wants an
+// answer.
 
 import { spoken } from "/conversations.js";
 import { doingWith, isTool } from "/tools.js";
 
-// How long Claude Code has for an answer to a control request. Remote Control has that long too (§7).
+// How long Claude Code has for an answer to a control request. Remote Control has that long too
+// (§7).
 export const ANSWER_LIMIT = 30000;
 
 // What makes the process one that a chat can hold.
@@ -101,7 +103,8 @@ export class Held {
     return this.inTurn || this.waiting.size > 0;
   }
 
-  // What it does now, as `text`, and since when, as `at`: it thinks, a tool runs, or neither is known.
+  // What it does now, as `text`, and since when, as `at`: it thinks, a tool runs, or neither is
+  // known.
   get doing() {
     if (this.thinking != null) return { text: "Thinking", at: this.thinking };
     const last = [...this.running.values()].at(-1);
@@ -268,8 +271,8 @@ export class Held {
       this.named = id;
       this.on("named", id);
     }
-    // Claude Code names a conversation before it has a transcript, which begins with what is said. One
-    // without it cannot be resumed.
+    // Claude Code names a conversation before it has a transcript, which begins with what is said.
+    // One without it cannot be resumed.
     if (id && id !== this.conversation && (line.type === "user" || line.type === "assistant")) {
       this.conversation = id;
       this.live = [];
@@ -381,7 +384,8 @@ export class Held {
       this.on("change");
       return;
     }
-    // Anything else, such as a form of an MCP server, would wait for an answer nobody can give here.
+    // Anything else, such as a form of an MCP server, would wait for an answer nobody can give
+    // here.
     try {
       this.write({ type: "control_response", response: { subtype: "error", request_id: id, error: `The chat of Brood does not know ${request?.subtype}.` } });
     } catch { /* The process is gone. */ }

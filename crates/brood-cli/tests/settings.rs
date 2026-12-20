@@ -1,7 +1,7 @@
 //! `brood settings` lists, sets, and takes back the user's settings, and the other commands hold to
 //! them.
 //!
-//! Verifies: API-settings-name-trusted-urls SEC-logins-for-trusted-urls
+//! Verifies: API-settings-name-trusted-urls SEC-logins-chosen-per-workspace
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -131,7 +131,7 @@ fn login_profiles_are_added_listed_and_never_removed_unasked() {
     assert!(!ok && stderr.contains("'gone'"), "{stderr}");
 }
 
-// Verifies: SEC-logins-for-trusted-urls API-settings-name-trusted-urls
+// Verifies: SEC-logins-given-by-trusted-sources API-settings-name-trusted-urls
 #[test]
 fn a_source_is_trusted_and_taken_off_the_list() {
     let home = Home::new("trust");

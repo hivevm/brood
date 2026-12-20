@@ -2,7 +2,7 @@
 //! along the allowed edges, the Brood Server links no container engine client, and the
 //! Definition model links neither an engine client nor an async runtime.
 //! Verifies: ARC-crates-with-local-api
-//! Verifies: OPS-rust-workspace-with-cargo
+//! Verifies: OPS-rust-workspace-without-protoc
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;

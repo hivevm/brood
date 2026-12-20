@@ -197,9 +197,9 @@ struct Shared<B> {
     /// The name of this server's cookie.
     cookie: String,
     /// The forwards the daemon holds, as `serve` last read them, by Workspace
-    /// (API-daemon-holds-ports-both-ways §11).
+    /// (API-forwards-held-by-one-daemon §11).
     forwards: std::sync::Mutex<Forwards>,
-    /// The folders whose file system is being read (API-engine-disk-space-shown-live §4).
+    /// The folders whose file system is being read (API-engine-capacity-shown §7).
     disk_reads: disks::Reads,
 }
 
@@ -230,7 +230,7 @@ pub type ForwardSource =
 /// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
 /// through `backend` and placing the Brood Server from `server_dir`. It shows the forwards
 /// `source` gives, asked once a second, and none while it gives none. It holds no forward itself:
-/// the daemon alone does (API-daemon-holds-ports-both-ways §9, §11).
+/// the daemon alone does (API-forwards-held-by-one-daemon §9, §11).
 pub async fn serve<B: Backend + 'static>(
     listener: TcpListener,
     backend: B,
@@ -510,8 +510,8 @@ async fn send_process(
     telemetry.release(&w.container, id);
 }
 
-/// The lines of a process Session's output, sent as records (OPS-serve-exports-telemetry-over-otlp
-/// §5).
+/// The lines of a process Session's output, sent as records
+/// (OPS-serve-exports-telemetry-over-otlp §5).
 struct SessionLines<'a> {
     telemetry: &'a telemetry::Telemetry,
     workspace: String,
@@ -820,7 +820,7 @@ pub struct WorkspaceView {
 }
 
 /// A forwarded port as the API shows it: the port in the Workspace, served on the host's
-/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-daemon-holds-ports-both-ways §11).
+/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-forwards-held-by-one-daemon §11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ForwardView {
     pub port: u16,
@@ -912,13 +912,13 @@ async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>
 pub type Forwards = std::collections::HashMap<String, Vec<ForwardView>>;
 
 /// The forwards of every running Workspace, held by `brood daemon`
-/// (API-daemon-holds-ports-both-ways §9).
+/// (API-forwards-held-by-one-daemon §9).
 pub struct Holder<B> {
     backend: B,
     server_dir: std::path::PathBuf,
     forwards: std::sync::Mutex<Forwards>,
-    /// Opens the host's browser where a port's attributes ask (API-daemon-holds-ports-both-ways
-    /// §2).
+    /// Opens the host's browser where a port's attributes ask
+    /// (API-host-browser-opened-on-request §1, §2).
     opener: brood_core::opener::Opener,
     /// The ports whose browser opened, by container: once per port while the container runs,
     /// across the tunnels the holder opens to it.
@@ -958,7 +958,7 @@ impl<B: Backend + 'static> Holder<B> {
 }
 
 /// Holds the forwards of each running Workspace while `brood daemon` runs, and closes a
-/// Workspace's once it stops (API-daemon-holds-ports-both-ways §9, §7).
+/// Workspace's once it stops (API-forwards-held-by-one-daemon §9).
 async fn hold_forwards<B: Backend + 'static>(shared: Arc<Holder<B>>) {
     // The task of each Workspace, aborted with this future, which closes its host ports.
     let mut held: std::collections::HashMap<String, AbortOnDrop> = Default::default();
@@ -996,7 +996,7 @@ impl Drop for AbortOnDrop {
 }
 
 /// Holds the forwards of one running Workspace until its Exec Tunnel ends: the ports its
-/// Definition names, and those its processes open (API-daemon-holds-ports-both-ways §5, §8).
+/// Definition names, and those its processes open (API-forwards-held-by-one-daemon §5, §9).
 async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspace) {
     let Ok(info) = shared.backend.inspect(&w.container).await else {
         return;
@@ -1010,7 +1010,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     };
     let app_ports = workspace::app_ports_of(&info.labels);
     // The ports `appPort` names are forwarded as `forwardPorts` are, a pair at its host port
-    // (API-daemon-holds-ports-both-ways §15).
+    // (API-forwards-held-by-one-daemon §13).
     let mut named = info.forward_ports.clone();
     for pair in &app_ports {
         if !named.contains(&pair.container) {
@@ -1052,7 +1052,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     let attributes = info.ports_attributes.clone();
     let open_attributes = attributes.clone();
     let report = |notice: forward::Notice| {
-        // Once per port while the container runs (API-daemon-holds-ports-both-ways §14).
+        // Once per port while the container runs (API-host-browser-opened-on-request §2).
         if let forward::Notice::Opened { forward, .. } = &notice
             && let Some(url) = browser_url(&open_attributes, forward)
             && shared
@@ -1170,7 +1170,7 @@ async fn reach_host<B: Backend + 'static>(
 
 /// The address the host's browser opens for `forward`, where its attributes ask for one: a TCP
 /// port served on the host whose `onAutoForward` is `openBrowser` or `openPreview`
-/// (API-daemon-holds-ports-both-ways §14).
+/// (API-host-browser-opened-on-request §2).
 pub fn browser_url(
     attributes: &brood_core::PortsAttributes,
     forward: &forward::Forward,
@@ -1203,7 +1203,7 @@ pub fn found_rule(
     rule
 }
 
-/// The rule a holder forwards `port` by, from its attributes (API-daemon-holds-ports-both-ways §5,
+/// The rule a holder forwards `port` by, from its attributes (API-forwards-held-by-one-daemon §5,
 /// §6, §7).
 pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
     use brood_core::OnAutoForward;
@@ -1223,7 +1223,7 @@ pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
 }
 
 /// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-/// the error that keeps it closed (API-daemon-holds-ports-both-ways §11).
+/// the error that keeps it closed (API-forwards-held-by-one-daemon §11).
 pub fn describe(forward: &ForwardView) -> String {
     let port = forward.port;
     if forward.to_host {
@@ -1607,7 +1607,7 @@ struct StartRequest {
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
     /// The logins a new Workspace gets: `host`, `none`, or a profile's name
-    /// (SEC-logins-for-trusted-urls §2).
+    /// (SEC-logins-chosen-per-workspace §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -1805,9 +1805,9 @@ struct ClaudeRequest {
 /// `POST /api/v1/workspaces/{name}/claude`: runs Claude Code headless with a prompt in the
 /// Workspace's folder, through the login shell, and answers with what it printed and how it
 /// ended, once it ended. With `detach`, it answers with the Session's id once that runs
-/// (API-chat-holds-one-claude-open §2). With `open` in place of a prompt, it starts Claude Code
+/// (API-chat-on-one-open-claude §2). With `open` in place of a prompt, it starts Claude Code
 /// with its input open, for a client that sends prompts over `.../process`
-/// (API-chat-holds-one-claude-open §1).
+/// (API-chat-on-one-open-claude §1).
 async fn claude<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -1921,7 +1921,7 @@ async fn claude<B: Backend>(
 
 /// Starts `argv` as a Session that runs on without a client, and returns its id. It gets no input,
 /// but where `open` leaves that to the clients that attach. Where logs are sent, a watcher reads it
-/// from its start (API-chat-holds-one-claude-open §4).
+/// from its start (API-chat-on-one-open-claude §4).
 async fn claude_detached<B: Backend>(
     shared: &Shared<B>,
     mut connection: Connection,
@@ -2175,7 +2175,7 @@ fn terminal_claude_args(opening: &Opening) -> Result<Vec<String>, String> {
     }
     // Two that write one conversation lose messages of each other: who drives Claude Code remotely
     // goes on in a copy, unless the client says that nobody else writes
-    // (API-chat-holds-one-claude-open §18).
+    // (API-chat-on-one-open-claude §11).
     if opening.remote_control == Some(true)
         && opening.resume.is_some()
         && opening.fork != Some(false)
@@ -2212,9 +2212,9 @@ struct Resize {
 /// `GET /api/v1/workspaces/{name}/terminal?rows=&cols=&claude=&session=`: a WebSocket to the
 /// login shell of the running Workspace `name`, to Claude Code in its folder where `claude=true`,
 /// or to the terminal Session `session` (API-sessions-resume-where-stopped §10). Binary messages
-/// carry the terminal's bytes both ways. Text messages carry JSON: `{"resize":{"rows":..,"cols":..}}`
-/// from the client; `{"session":<id>}` first from the server, and last `{"exit":{..}}`,
-/// `{"taken_over":true}`, or `{"error":..}`, after which it closes.
+/// carry the terminal's bytes both ways. Text messages carry JSON:
+/// `{"resize":{"rows":..,"cols":..}}` from the client; `{"session":<id>}` first from the server,
+/// and last `{"exit":{..}}`, `{"taken_over":true}`, or `{"error":..}`, after which it closes.
 async fn terminal<B: Backend + 'static>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -2778,7 +2778,7 @@ mod tests {
 
     #[test]
     fn under_the_hosts_own_network_no_found_port_is_forwarded() {
-        //! Verifies: API-daemon-holds-ports-both-ways G-18
+        //! Verifies: API-forwards-held-by-one-daemon G-18
         let attributes = brood_core::PortsAttributes::default();
         assert_eq!(
             crate::found_rule(&attributes, false, 3000).auto,

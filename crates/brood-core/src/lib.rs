@@ -34,7 +34,8 @@ use std::pin::Pin;
 
 use tokio::io::{AsyncRead, AsyncWrite};
 
-/// One container platform behind the operations Brood needs (ARC-backends-open-to-new-operations §1).
+/// One container platform behind the operations Brood needs
+/// (ARC-backends-open-to-new-operations §1).
 pub trait Backend: Send + Sync {
     /// The containers, running or not, that carry the label `label`.
     fn list(
@@ -109,12 +110,12 @@ pub trait Backend: Send + Sync {
     fn rootless(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
     /// The CPUs and memory the engine offers its containers
-    /// (API-run-args-and-host-requirements §9).
+    /// (API-host-requirements-checked-not-enforced §3).
     fn capacity(&self) -> impl Future<Output = Result<Capacity, CoreError>> + Send;
 
     /// The folders on this host that hold the engine's images, containers, and volumes, as the
     /// engine names them; none where the engine may run on another machine. One may be missing here
-    /// all the same (API-engine-disk-space-shown-live §1).
+    /// all the same (API-engine-capacity-shown §4).
     fn data_folders(
         &self,
     ) -> impl Future<Output = Result<Vec<std::path::PathBuf>, CoreError>> + Send;
@@ -135,7 +136,7 @@ pub trait Backend: Send + Sync {
     fn keep_id(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
     /// Whether the engine confines its containers by SELinux: it reports `name=selinux` among
-    /// its security options (SEC-selinux-off-for-host-paths §1).
+    /// its security options (SEC-selinux-off-and-no-relabel §1).
     fn selinux(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
     /// Creates the volume `name` unless the engine has it.
@@ -303,15 +304,15 @@ pub struct ContainerInfo {
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
     /// The `forwardPorts` of its `devcontainer.metadata` label
-    /// (API-daemon-holds-ports-both-ways §2).
+    /// (API-forwards-held-by-one-daemon §2).
     pub forward_ports: Vec<u16>,
-    /// Its `portsAttributes` and `otherPortsAttributes` (API-daemon-holds-ports-both-ways §2).
+    /// Its `portsAttributes` and `otherPortsAttributes` (API-forwards-held-by-one-daemon §2).
     pub ports_attributes: brood_devcontainer::PortsAttributes,
     /// Whether it shares the host's network, where its ports are the host's already and none is
     /// forwarded as found.
     pub host_network: bool,
     /// Its labels, as the engine names them: Brood's own records of what the holder of its
-    /// forwards reads, such as `appPort` (API-daemon-holds-ports-both-ways §15).
+    /// forwards reads, such as `appPort` (API-forwards-held-by-one-daemon §13).
     pub labels: std::collections::HashMap<String, String>,
 }
 
@@ -438,7 +439,7 @@ pub struct ContainerSpec {
     /// (ARC-host-ids-gated-per-engine); the engine's own where `None`.
     pub userns: Option<String>,
     /// The extra hosts, the host's network, the limit of processes, and the hostname
-    /// (API-run-args-and-host-requirements).
+    /// (API-run-args-named-or-refused).
     pub run_args: brood_devcontainer::RunArgs,
     /// Host paths of devices the container is given, such as the GPU for the host's display
     /// (SEC-host-display-for-workspace §4).
@@ -446,7 +447,7 @@ pub struct ContainerSpec {
     /// Groups the container's user joins, by number, or `keep-groups` under rootless Podman.
     pub group_add: Vec<String>,
     /// The security options of the container, such as `label=disable`
-    /// (SEC-selinux-off-for-host-paths).
+    /// (SEC-selinux-off-and-no-relabel).
     pub security_opt: Vec<String>,
 }
 
@@ -454,8 +455,8 @@ pub struct ContainerSpec {
 /// source of a volume that is an absolute path, which the engine mounts as it mounts a bind. A
 /// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
 /// absolute path; each caller decides what that means for it. The one rule of "a mount from the
-/// host" for SELinux (SEC-selinux-off-for-host-paths §1, §2), the logins
-/// (SEC-logins-for-trusted-urls §4), and the engine's socket (§6 there).
+/// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the logins
+/// (SEC-logins-chosen-per-workspace §4), and the engine's socket (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     let source = std::path::Path::new(mount.source.as_deref()?);
     match mount.kind {
@@ -467,7 +468,7 @@ pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
 }
 
 /// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
-/// these are equal. The one rule for the place of a login (SEC-logins-for-trusted-urls
+/// these are equal. The one rule for the place of a login (SEC-logins-chosen-per-workspace
 /// §3) and for a Feature's mount against the Definition's (API-subset-grown-by-accepted-adrs §11).
 /// A `..` stays as written.
 pub fn mount_target(target: &str) -> PathBuf {
@@ -479,7 +480,7 @@ pub fn mount_target(target: &str) -> PathBuf {
 
 /// Gives `spec` the security option `label=disable` where one of its mounts binds a host path and
 /// the engine confines its containers by SELinux, and returns whether it did
-/// (SEC-selinux-off-for-host-paths §1).
+/// (SEC-selinux-off-and-no-relabel §1).
 pub(crate) async fn label_off_for_host_binds<B: Backend>(
     backend: &B,
     spec: &mut ContainerSpec,
@@ -519,7 +520,7 @@ pub enum CoreError {
     Engine(String),
     /// No Brood Server binary lies where Brood looked (OPS-server-built-static-beside-brood §7).
     NoServerBinary(PathBuf),
-    /// Brood carries no Brood Server for this architecture (SEC-server-placed-by-digest §6).
+    /// Brood carries no Brood Server for this architecture (SEC-servers-placed-and-pruned §6).
     UnknownArchitecture(String),
     /// Reading a local file failed.
     Io(std::io::Error),
@@ -586,7 +587,7 @@ mod tests {
 
     #[test]
     fn a_bind_and_a_volume_named_by_an_absolute_path_reach_a_host_path_and_a_named_volume_none() {
-        // Verifies: SEC-selinux-off-for-host-paths SEC-logins-for-trusted-urls
+        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-chosen-per-workspace
         let bind = Mount {
             kind: MountKind::Bind,
             ..volume("/home/me/src")
@@ -607,7 +608,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_volume_named_by_an_absolute_path_counts_as_a_host_path_and_a_named_one_does_not() {
-        // Verifies: SEC-selinux-off-for-host-paths
+        // Verifies: SEC-selinux-off-and-no-relabel
         let backend = FakeBackend {
             selinux: true,
             ..Default::default()

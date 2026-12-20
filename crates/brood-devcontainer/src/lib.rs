@@ -61,7 +61,7 @@ pub const SUBSET: &[&str] = &[
 ];
 
 /// The properties Brood accepts and names as not acted on (§14); of `hostRequirements`, its
-/// `storage` and `gpu` are named so too (API-run-args-and-host-requirements).
+/// `storage` and `gpu` are named so too (API-host-requirements-checked-not-enforced).
 pub const NOT_ACTED_ON: &[&str] = &["shutdownAction"];
 
 /// The properties for other tools, which Brood ignores (§5).
@@ -93,7 +93,7 @@ pub struct Definition {
     pub remote_env: BTreeMap<String, Option<String>>,
     pub mounts: Vec<Mount>,
     /// What the run arguments of the named list ask of the container
-    /// (API-run-args-and-host-requirements).
+    /// (API-run-args-named-or-refused).
     pub run_args: RunArgs,
     /// The Features to install into the image (API-subset-grown-by-accepted-adrs §8).
     pub features: Vec<Feature>,
@@ -103,23 +103,23 @@ pub struct Definition {
     pub lock: Option<Lock>,
     /// The lifecycle commands (SEC-lifecycle-and-host-commands).
     pub lifecycle: Lifecycle,
-    /// The ports served on the host's loopback (API-daemon-holds-ports-both-ways §1).
+    /// The ports served on the host's loopback (API-forwards-held-by-one-daemon §1).
     pub forward_ports: Vec<u16>,
-    /// How each port is forwarded (API-daemon-holds-ports-both-ways §1).
+    /// How each port is forwarded (API-forwards-held-by-one-daemon §1).
     pub ports_attributes: PortsAttributes,
-    /// The ports of `appPort`, forwarded as `forwardPorts` (API-daemon-holds-ports-both-ways §15).
+    /// The ports of `appPort`, forwarded as `forwardPorts` (API-forwards-held-by-one-daemon §13).
     pub app_ports: Vec<AppPort>,
     /// What `customizations.brood` asks: the host's ports and display
     /// (SEC-host-ports-refuse-the-engine §3, SEC-host-display-for-workspace §1).
     pub brood: BroodCustomizations,
     /// The CPUs and memory `hostRequirements` asks of the host
-    /// (API-run-args-and-host-requirements).
+    /// (API-host-requirements-checked-not-enforced §1).
     pub host_requirements: HostRequirements,
     /// The properties of `NOT_ACTED_ON` the Definition sets, in the order of that list (§14),
     /// then the keys of `hostRequirements` Brood does not check, then the relabel options of its
-    /// mounts (API-relabel-options-read-not-applied §3), then each `--security-opt` of `runArgs`
-    /// (API-security-opt-read-not-applied §3). `brood-core` adds the mounts of the engine's socket
-    /// it leaves out (SEC-logins-for-trusted-urls §6).
+    /// mounts (SEC-selinux-off-and-no-relabel §10), then each `--security-opt` of `runArgs`
+    /// (API-run-args-named-or-refused §8). `brood-core` adds the mounts of the engine's socket
+    /// it leaves out (SEC-engine-socket-kept-out §2).
     pub not_acted_on: Vec<String>,
 }
 
@@ -316,7 +316,7 @@ pub fn resolve_from(
     vars.container_folder = Some(&workspace_folder);
     let sub = |text: &str| vars.substitute(text);
 
-    // The relabel options of the mounts (API-relabel-options-read-not-applied §3).
+    // The relabel options of the mounts (SEC-selinux-off-and-no-relabel §10).
     let mut relabels = Vec::new();
     let workspace_mount = match string(&object, "workspaceMount")? {
         Some(text) => {

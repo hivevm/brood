@@ -16,8 +16,8 @@ Forces:
 - **A browser hides paths.** A page that lets the user choose a folder receives its files or a
   handle, never its absolute path. Brood needs the path to mount the folder.
 - **The API is the only way.** A UI must not reach the host past the API
-  ([API-ui-through-local-http-api §1](API-ui-through-local-http-api.md)), which lists only
-  folders inside a Workspace today.
+  ([API-ui-through-local-http-api §1](API-ui-through-local-http-api.md)), whose other listings show
+  only folders inside a Workspace.
 - **Names reveal something.** A list of folders tells which projects and which users a host holds.
   Whoever holds the token can already start any folder of the host, and read it in the Workspace.
 - **A read may hang.** A folder on a network mount that does not answer blocks whoever reads it.

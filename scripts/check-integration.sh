@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# Integration tests against a real container engine (OPS-rust-workspace-with-cargo §5,
-# OPS-engine-tests-only-in-ci §4).
+# Integration tests against a real container engine (OPS-rust-workspace-without-protoc §5,
+# OPS-engine-tests-decided-in-ci §4).
 #
 # Builds the Brood Server for both musl targets with scripts/build-server.sh, and a server of
 # another protocol version with its --protocol-mismatch. It points the tests at the two builds
-# through BROOD_SERVER_DIR (OPS-server-built-static-beside-brood §6) and BROOD_MISMATCH_SERVER_DIR, and
-# runs the tests marked #[ignore], all but the idle test of the Exec Tunnel:
+# through BROOD_SERVER_DIR (OPS-server-built-static-beside-brood §6) and BROOD_MISMATCH_SERVER_DIR,
+# and runs the tests marked #[ignore], all but the idle test of the Exec Tunnel:
 #
 #   cargo test --workspace --locked --no-fail-fast -- --ignored --skip idle_tunnel
 #
@@ -23,12 +23,12 @@
 # client (API-sessions-resume-where-stopped); and an image built from a Dockerfile, from a folder
 # and from a clone in the volume (ARC-images-built-from-dockerfile,
 # SEC-url-sources-read-within-clone); and a tmpfs whose flags say whether a program runs from it
-# (API-tmpfs-flags-passed-on). Its output shows the checklist's lines. The jobs podman
+# (API-run-args-named-or-refused). Its output shows the checklist's lines. The jobs podman
 # and kiri of checks.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST
 # names (ARC-host-ids-gated-per-engine §8); it needs no server of another protocol version.
 #
 # The checklist's last step reads the security options of 'docker info', as brood-core's Backend
-# reads them (SEC-selinux-off-for-host-paths §1). Docker names them in .SecurityOptions, where one
+# reads them (SEC-selinux-off-and-no-relabel §1). Docker names them in .SecurityOptions, where one
 # is name=selinux, with or without options after a comma. Podman's 'docker' names them in
 # .Host.Security.SELinuxEnabled, as true or false. Each engine's CLI fails the other's template, so
 # the step reads both. Where either names SELinux, the step starts a Workspace from a host folder
@@ -36,7 +36,7 @@
 # fail to write. Where none is, the step says it skipped. No runner of checks.yml enforces SELinux
 # today, so the step runs where the maintainer runs the checklist on such a host.
 #
-# The Dev Container has no engine (OPS-engine-tests-only-in-ci §3). Where `docker info`
+# The Dev Container has no engine (OPS-engine-tests-decided-in-ci §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
 # 'integration' of checks.yml gives it.
 #

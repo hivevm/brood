@@ -368,7 +368,7 @@ setting stands in for an option that lets a repository at your host, such as `--
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md),
+([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -410,7 +410,7 @@ the host's access from it unless you ask
 
 A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
 account or a GitHub token with few rights
-([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)):
+([SEC-logins-chosen-per-workspace](adr/SEC-logins-chosen-per-workspace.md)):
 
 ```console
 $ brood logins add work
@@ -438,7 +438,7 @@ $ gh auth login
 ### Trusted sources
 
 A trusted source gives each new Workspace from its Git URLs a login without `--logins`
-([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)):
+([SEC-logins-given-by-trusted-sources](adr/SEC-logins-given-by-trusted-sources.md)):
 
 ```console
 $ brood logins trust 'github.com/hivevm/*' host
@@ -517,7 +517,7 @@ nothing
 
 **`runArgs`.** Eight flags, as `--flag=value` or as two elements; any other but `--security-opt` is
 refused by name
-([API-run-args-and-host-requirements](adr/API-run-args-and-host-requirements.md)):
+([API-run-args-named-or-refused](adr/API-run-args-named-or-refused.md)):
 
 - `--add-host <name>:<address>`, the address an IP address or `host-gateway`;
 - `--network host`, which `brood up` names in the phase `host-network`;
@@ -525,7 +525,7 @@ refused by name
 - `--hostname <name>`;
 - `--tmpfs <path>[:<options>]`, the options `mode=<octal>`, `size=<size>`, and one each of `rw` or
   `ro`, `exec` or `noexec`, `suid` or `nosuid`, and `dev` or `nodev`
-  ([API-tmpfs-flags-passed-on](adr/API-tmpfs-flags-passed-on.md)). Without them the engine's
+  ([API-run-args-named-or-refused](adr/API-run-args-named-or-refused.md)). Without them the engine's
   defaults hold, and the engines differ: Docker runs no program from a tmpfs, and Podman does. So
   write `exec` or `noexec` where it matters. A tmpfs in `mounts` takes `tmpfs-mode` and
   `tmpfs-size` alone;
@@ -537,7 +537,7 @@ refused by name
 `--security-opt <value>` is read and not applied, and `brood up` names each value in the phase
 `not-applied`. Brood sets `label=disable` itself where a container needs it. A value that confines
 more, such as `no-new-privileges`, has no effect either
-([API-security-opt-read-not-applied](adr/API-security-opt-read-not-applied.md)).
+([API-run-args-named-or-refused](adr/API-run-args-named-or-refused.md)).
 
 **`hostRequirements`.** `brood up` compares `cpus` and `memory`, such as `"8gb"`, with what the
 engine offers, its virtual machine's on macOS. Where it offers less, the phase `host-requirements`
@@ -591,13 +591,13 @@ option `label=disable`. Such a bind is the folder, a bind in `mounts`, the share
 display. `brood up` names it in the phase `selinux-off`. SELinux then does not separate that
 container from the host; its namespaces, capabilities, and seccomp still do. Brood relabels no
 host folder, and a Workspace without host binds keeps SELinux
-([SEC-selinux-off-for-host-paths](adr/SEC-selinux-off-for-host-paths.md)).
+([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)).
 
 A mount written for Podman may carry `z`, `Z`, `relabel=shared`, or `relabel=private`. Brood reads
 the option and does not apply it. `brood up` names it with the mount's target in the phase
 `not-applied`, with or without SELinux, and that of a Feature's mount when it creates the container.
 `Z` therefore gives the mount no label of its own
-([API-relabel-options-read-not-applied](adr/API-relabel-options-read-not-applied.md)).
+([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)).
 
 **The engine's socket.** A definition written for VS Code may mount the socket of Docker or Podman.
 Where that socket exists on the host, Brood starts the Workspace without the mount and names it in
@@ -605,7 +605,7 @@ the phase `not-applied`. `docker` and `podman` in the Workspace then reach no en
 `containerEnv` sets `DOCKER_HOST`. A mount of a folder that holds the socket, such as `/run`, is
 refused, and so is the whole home where the socket lies in it. A `workspaceMount` that reaches the
 socket is refused too
-([SEC-logins-for-trusted-urls](adr/SEC-logins-for-trusted-urls.md)).
+([SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)).
 
 ## 7. Forwarded ports
 
@@ -618,7 +618,7 @@ listen on, within a second or two.
   closed, and `silent` serves it unannounced. `openBrowser` and `openPreview` open
   `http://localhost:<port>` in the host's browser once the port is served, once per port while
   the container runs. The browser is the one `BROWSER` names, else `xdg-open`, or `open` on macOS
-  ([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)).
+  ([API-host-browser-opened-on-request](adr/API-host-browser-opened-on-request.md)).
 - `appPort` is forwarded as `forwardPorts` is. A pair `"<host>:<container>"` serves the port in
   the container at that host port, or not at all.
 - A UDP port a process binds is served as UDP, and so is a port of `forwardPorts` whose
@@ -660,7 +660,7 @@ Workspace until `brood daemon stop` or the host's restart. `brood daemon status`
 Ctrl-C on `brood forward` leaves them held. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
 `/tmp/brood-<uid>/`. Where it cannot start, no port is forwarded, and `brood forward` and
 `brood serve` say so
-([API-daemon-holds-ports-both-ways](adr/API-daemon-holds-ports-both-ways.md)).
+([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)).
 
 ## 8. What a Workspace uses
 

@@ -1,13 +1,13 @@
 //! `brood daemon` on its own: one per user, told of by `status`, ended by `stop`. Its engine is a
-//! socket that never answers, so it holds no forward; the forwards it holds are tested against a real engine in
-//! `crates/brood-cli/tests/workspaces.rs`.
-//! Verifies: API-daemon-holds-ports-both-ways G-19
+//! socket that never answers, so it holds no forward; the forwards it holds are tested against a
+//! real engine in `crates/brood-cli/tests/workspaces.rs`.
+//! Verifies: API-forwards-held-by-one-daemon G-19
 
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-/// A private runtime directory for this test's daemon, which holds the state too, and an engine that
-/// never answers, the socket `engine.sock` the test listens on in it.
+/// A private runtime directory for this test's daemon, which holds the state too, and an engine
+/// that never answers, the socket `engine.sock` the test listens on in it.
 fn brood(runtime: &std::path::Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_brood"));
     command

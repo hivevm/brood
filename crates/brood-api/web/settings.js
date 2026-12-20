@@ -158,7 +158,7 @@ document.getElementById("add-profile").addEventListener("submit", async (event) 
 });
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
-// (SEC-logins-for-trusted-urls §13).
+// (SEC-logins-given-by-trusted-sources §2).
 const loginsNamed = (logins) => ({ host: "the host's own logins", none: "no login" }[logins]
   ?? `the logins of the profile ${logins}`);
 
@@ -193,7 +193,8 @@ function showTrusted() {
     remove.textContent = "Remove";
     remove.addEventListener("click", () => changeTrusted((now) => {
       const left = without(now, source);
-      // Its owner's entry holds for it then, which may give it more (§15 there).
+      // Its owner's entry holds for it then, which may give it more
+      // (SEC-logins-given-by-trusted-sources §4).
       const owner = sameForm(source).replace(/\/[^/]*$/, "/*");
       const wider = Object.entries(left).find(([other]) => sameForm(other) === owner);
       if (wider && !confirm(`Remove ${source}? ${wider[0]} then gives it ${loginsNamed(wider[1])}.`)) return null;
@@ -209,7 +210,7 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
   const field = document.getElementById("trusted-source");
   const source = field.value.trim();
   const logins = document.getElementById("trusted-logins").value;
-  // Trust is given only where the user confirms it (§15 there).
+  // Trust is given only where the user confirms it (SEC-logins-given-by-trusted-sources §4).
   if (logins !== "none" && !confirm(`Give each new Workspace from ${source} ${loginsNamed(logins)}, without asking again?\n\n`
     + (source.endsWith("/*") ? "This covers every repository there, and each one made later. " : "")
     + "Whoever can write to such a repository can then use these logins.")) return;

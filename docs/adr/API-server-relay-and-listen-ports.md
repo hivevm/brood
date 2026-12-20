@@ -27,7 +27,7 @@ Forces:
   stays inside the container: one Unix socket, in a directory only its user enters. A port of the
   container's loopback opens only while a client's `Listen` names it.
 - **Placement.** Brood places the binary at run time under its version
-  ([SEC-server-placed-by-digest](SEC-server-placed-by-digest.md)). A server that outlives its
+  ([SEC-servers-placed-and-pruned](SEC-servers-placed-and-pruned.md)). A server that outlives its
   client can be older than the next client, and G-2 names a version mismatch before any other
   call.
 - **How an exec ends.** A process forked from an exec's session can receive `SIGHUP` when that
@@ -128,7 +128,7 @@ None.
 - **A TCP port on the container's loopback for the rendezvous** — Q-5 allows a port there only
   while a client's `Listen` names it. Every user in the container would reach the rendezvous.
 - **A Unix socket in a shared volume** — needs a mount in the Workspace's Definition, which
-  [SEC-server-placed-by-digest §5](SEC-server-placed-by-digest.md) rules out.
+  [SEC-servers-placed-and-pruned §5](SEC-servers-placed-and-pruned.md) rules out.
 - **An abstract Unix socket** — has no file, so no owner and no mode guard it. Every process in
   the container's network namespace may connect, whatever its user.
 - **JSON-RPC over the standard streams**, as LSP does — no streaming types and no generated
@@ -145,7 +145,7 @@ None.
   solve.
 - **A host daemon of Brood that holds tunnels and Sessions** — a second process on the host for
   what the Workspace holds already. The brood daemon that exists holds forwards and host ports
-  alone ([API-daemon-holds-ports-both-ways](API-daemon-holds-ports-both-ways.md)).
+  alone ([API-forwards-held-by-one-daemon](API-forwards-held-by-one-daemon.md)).
 - **One Brood Server per version, side by side** — the new client would start a new server and
   leave the old one's Sessions out of sight, which G-13 rules out.
 - **A gRPC call that stops the server** — a server of another protocol, the very case of a

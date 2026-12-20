@@ -16,8 +16,9 @@ hooks with `postStartCommand`. `brood up` runs them and reports the output of ea
 (G-22).
 
 `initializeCommand` is code of a repository that runs on the user's machine, outside every
-container. For a local folder the user put that code there. For a Git URL, `brood up` fetched it
-a moment ago from a repository the user may not have read. The specification forbids it: the
+container. A local folder is trusted as the user's own. Whoever writes there, an agent in its
+Workspace included, decides what the next start runs. For a Git URL, `brood up` fetched it a moment
+ago from a repository the user may not have read. The specification forbids it: the
 `devcontainer.json` of a Git URL runs no command on the host without the user's instruction
 (*Threats & Forbidden Actions*).
 

@@ -1,4 +1,4 @@
-# The one Cargo workspace of Brood (OPS-rust-workspace-with-cargo §2). Its crates and the edges
+# The one Cargo workspace of Brood (OPS-rust-workspace-without-protoc §2). Its crates and the edges
 # allowed between them are ARC-crates-with-local-api.
 [workspace]
 resolver = "3"

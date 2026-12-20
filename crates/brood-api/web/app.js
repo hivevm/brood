@@ -119,7 +119,7 @@ function renderDetails() {
   $("env-container").title = w.container ?? "";
   showStorage($("workspace-storage"), w.container, storageUrl("workspaces", w.name));
   // Each forward: one served over TCP is a link to its address on the host, opened in a new tab
-  // (API-daemon-holds-ports-both-ways §16).
+  // (API-forwards-held-by-one-daemon §14).
   const forwards = (w.forwards ?? []).map((f) => {
     const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
     return element("li", {}, served
@@ -387,7 +387,7 @@ $("start-open").addEventListener("click", () => {
   if (workspace) select(workspace);
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
-// A login is given only where the user asks for it (SEC-logins-for-trusted-urls §2), so it asks
+// A login is given only where the user asks for it (SEC-logins-chosen-per-workspace §2), so it asks
 // first.
 $("start-with-logins").addEventListener("click", () => {
   const { request, source } = shownStart;
@@ -510,8 +510,8 @@ $("chooser-choose").addEventListener("click", () => {
 });
 
 // A Git URL fills in the folder the settings clone into, once for each start. As long as the field
-// holds what was filled in, the start names no folder and the settings decide; emptied, it names the
-// volume.
+// holds what was filled in, the start names no folder and the settings decide; emptied, it names
+// the volume.
 let filledIn = "";
 function fillIn() {
   const folder = $("folder");
@@ -692,8 +692,8 @@ async function openShell() {
   if (session?.own && session.runs()) return session.focus();
   const kept = own[workspace.name];
   let sessions;
-  // The socket this page just closed, or had before a reload, may count as a client a moment longer.
-  // One that writes on after a second is another client's.
+  // The socket this page just closed, or had before a reload, may count as a client a moment
+  // longer. One that writes on after a second is another client's.
   for (let tries = 0; tries < 5; tries++) {
     if (tries) await new Promise((resolve) => setTimeout(resolve, 250));
     sessions = await fetchSessions(workspace).catch(() => null);
@@ -746,8 +746,8 @@ function terminalColors() {
   };
 }
 
-// A terminal: a new login shell, or a terminal Session that runs, `isOwn` where it is the page's own
-// shell. Closing it, or the page, detaches; the Session runs on.
+// A terminal: a new login shell, or a terminal Session that runs, `isOwn` where it is the page's
+// own shell. Closing it, or the page, detaches; the Session runs on.
 function openTerminal({ session: attach = null, watch = false, isOwn = true } = {}) {
   const workspace = selected;
   asked++;
@@ -845,10 +845,10 @@ function still(workspace) {
   return selected?.name === workspace.name;
 }
 
-// Claude Code as a chat: one process stays open for it as a Session, which takes each prompt and, with
-// Remote Control on, those of claude.ai too (API-chat-holds-one-claude-open). The history comes from
-// the transcript of Claude Code. The browser keeps each Workspace's options, its conversation, and
-// the prompts not taken up yet, and nothing of the history.
+// Claude Code as a chat: one process stays open for it as a Session, which takes each prompt and,
+// with Remote Control on, those of claude.ai too (API-chat-on-one-open-claude). The history comes
+// from the transcript of Claude Code. The browser keeps each Workspace's options, its conversation,
+// and the prompts not taken up yet, and nothing of the history.
 
 const chats = {};
 // The Claude Code this page holds open for the chat of each Workspace, by its name.
@@ -878,7 +878,8 @@ function chatOf(name) {
       kept = null;
     }
     const chat = kept?.messages ? kept : { form: 2, conversation: null, messages: [] };
-    // A chat kept by an earlier page held the history itself. It shows until the transcript is read.
+    // A chat kept by an earlier page held the history itself. It shows until the transcript is
+    // read.
     if (chat.form !== 2) {
       Object.assign(chat, { form: 2, before: chat.messages, messages: [] });
       delete chat.opened;
@@ -1119,8 +1120,8 @@ function argsOf({ model, effort, mode }) {
   ];
 }
 
-// Puts `nodes` into `parent`, and leaves each one that stands there already in its place, so that it
-// keeps its focus and its animation.
+// Puts `nodes` into `parent`, and leaves each one that stands there already in its place, so that
+// it keeps its focus and its animation.
 function place(parent, nodes) {
   const wanted = new Set(nodes);
   for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
@@ -1133,9 +1134,9 @@ function duration(seconds) {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-// The line at the end of the chat while Claude Code works: what it does, and for how long. It is built
-// once, since its animation would begin anew with each drawing. What changes in it is not read aloud
-// at each change, as the answer is.
+// The line at the end of the chat while Claude Code works: what it does, and for how long. It is
+// built once, since its animation would begin anew with each drawing. What changes in it is not
+// read aloud at each change, as the answer is.
 const working = element("div", { className: "message assistant working" },
   element("span", { className: "spinner", role: "img", ariaLabel: "Claude Code is working" }, ...Array.from({ length: 4 }, () => element("i"))),
   element("span", { className: "what", ariaLive: "off" }),
@@ -1227,7 +1228,8 @@ function draw(name) {
   }, 30);
 }
 
-// The history of the chat's conversation, read from its transcript, with what Claude Code said since.
+// The history of the chat's conversation, read from its transcript, with what Claude Code said
+// since.
 
 const histories = {};
 // What is known of the chat's conversation while this page does not hold it, by Workspace name: its
@@ -1267,7 +1269,8 @@ function stateShown(name) {
   return known && known.id === chatOf(name).conversation ? known : null;
 }
 
-// Whether a prompt must wait: another process writes the conversation, or may (§16, §17).
+// Whether a prompt must wait: another process writes the conversation, or may
+// (API-conversations-listed-by-transcript §7, API-chat-on-one-open-claude §10).
 function isBlocked(name) {
   const known = stateShown(name);
   return Boolean(known && known.state !== "ended" && !chatOf(name).copy && !held[name]);
@@ -1278,8 +1281,8 @@ function showSend() {
   $("prompt").querySelector('button[type="submit"]').disabled = opening.has(name) || uploading(name) || isBlocked(name);
 }
 
-// A tool Claude Code used, as a line that opens to its input and its result. Both are filled in once
-// it is open, since a long history holds many.
+// A tool Claude Code used, as a line that opens to its input and its result. Both are filled in
+// once it is open, since a long history holds many.
 function stepNode(steps, tool, isRunning) {
   let step = steps.get(tool.id);
   if (!step) {
@@ -1466,7 +1469,7 @@ function choiceOf({ question, header, options, multiSelect }, group) {
 }
 
 // What the line above the prompt says of Remote Control and of the conversation, and what it offers
-// there (§7, §16, §17).
+// there (API-chat-on-one-open-claude §7, §10, API-conversations-listed-by-transcript §7).
 function showChatState() {
   const { name } = selected;
   const workspace = selected;
@@ -1665,7 +1668,8 @@ function settle(name, chat) {
   saveChat(name, chat);
 }
 
-// Says it of each prompt that went lost with its connection or its process; the text stays to be read.
+// Says it of each prompt that went lost with its connection or its process; the text stays to be
+// read.
 function noteLost(chat, isKnown, isRead = true) {
   const lost = chat.messages.filter((m) => m.role === "user" && m.uuid && !m.isLost && !isKnown(m.uuid));
   if (!lost.length) return;
@@ -1707,8 +1711,9 @@ function openConversation(workspace, id) {
   lookAtConversation();
 }
 
-// What runs elsewhere is followed, while the page and the chat are in view (§16). Where nobody knew
-// what runs, it is asked again now and then, since the reason may have passed.
+// What runs elsewhere is followed, while the page and the chat are in view
+// (API-conversations-listed-by-transcript §7). Where nobody knew what runs, it is asked again now
+// and then, since the reason may have passed.
 let ticks = 0;
 setInterval(() => {
   ticks += 1;
@@ -1819,7 +1824,8 @@ async function attachTo(workspace, chat, session, given = null) {
 }
 
 // Starts Claude Code for the chat, or goes on with the one that still runs for it. It throws where
-// it does not start, and with `isBlocked` where another process writes the conversation (§17).
+// it does not start, and with `isBlocked` where another process writes the conversation
+// (API-chat-on-one-open-claude §10).
 async function openClaude(workspace, chat) {
   const { name } = workspace;
   const toCopy = () => chat.copy === true && Boolean(chat.conversation);
@@ -2118,8 +2124,8 @@ function newChat() {
   return true;
 }
 
-// Remote Control, which claude.ai and the Claude app drive. It runs in the chat's own Claude Code, so
-// both sides write into one conversation (§7).
+// Remote Control, which claude.ai and the Claude app drive. It runs in the chat's own Claude Code,
+// so both sides write into one conversation (§7).
 
 function showRemote() {
   const { state, why } = held[selected?.name]?.remote ?? { state: "off" };
@@ -2201,8 +2207,8 @@ $("attach-input").addEventListener("change", () => {
   attach($("attach-input").files);
   $("attach-input").value = "";
 });
-// A pasted file, such as a screenshot, is attached. A paste of text goes into the prompt, also where
-// it brings a file, as one from a spreadsheet brings its picture.
+// A pasted file, such as a screenshot, is attached. A paste of text goes into the prompt, also
+// where it brings a file, as one from a spreadsheet brings its picture.
 $("prompt-text").addEventListener("paste", (event) => {
   const files = event.clipboardData?.files;
   if (!files?.length) return;
@@ -2238,8 +2244,8 @@ const pageCommands = [
 ];
 
 // Runs `text` where it names a command of the page. It answers what is left to send to Claude Code:
-// all of `text` where it names none, "" where nothing is, and null where the command was refused, so
-// that the prompt keeps it.
+// all of `text` where it names none, "" where nothing is, and null where the command was refused,
+// so that the prompt keeps it.
 function command(text) {
   // The rest as it stands, since a task may have lines and indents.
   const [, word, value] = /^\/(\S*)\s*([\s\S]*)$/.exec(text);
@@ -2626,7 +2632,7 @@ function forwardUrl(f) {
 }
 
 // A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-// the error that keeps it closed (API-daemon-holds-ports-both-ways §11).
+// the error that keeps it closed (API-forwards-held-by-one-daemon §11).
 function forwardText(f) {
   // A port of the host the Workspace reaches (SEC-host-ports-refuse-the-engine §5).
   if (f.toHost) {
@@ -3048,8 +3054,8 @@ function renderPreview() {
 const HEADINGS = "h1, h2, h3, h4, h5, h6";
 // The headings the outline beside a rendered file stands for.
 let outlined = [];
-// The one chosen in it, and how far the file was scrolled then: near the end a heading does not reach
-// the top.
+// The one chosen in it, and how far the file was scrolled then: near the end a heading does not
+// reach the top.
 let chosenHeading = null;
 
 // Draws the outline: a stroke for each heading, which opens to a list of their texts under the
@@ -3397,8 +3403,8 @@ async function pollUsage() {
   setTimeout(pollUsage, 5000);
 }
 
-// The CPUs the engine offers its containers (API-engine-cpus-shown). They stand still, so the page
-// asks until one answer succeeds. They are logical CPUs, and not cores.
+// The CPUs the engine offers its containers (API-engine-capacity-shown). They stand still, so the
+// page asks until one answer succeeds. They are logical CPUs, and not cores.
 async function askCpus() {
   const engine = await answer("/api/v1/engine");
   if (!engine) return setTimeout(askCpus, 5000);
@@ -3407,7 +3413,7 @@ async function askCpus() {
 }
 
 // The used and the free space of the disks that hold the engine's data, read again 5 seconds after
-// each answer while the page is seen (API-engine-disk-space-shown-live). Where there are no
+// each answer while the page is seen (API-engine-capacity-shown). Where there are no
 // numbers, it says why.
 async function pollDisks() {
   if (document.visibilityState === "visible") {
@@ -3804,7 +3810,8 @@ function shownName(c) {
 
 // The list is built again only when a container comes, goes, or changes its state; a new count
 // is written in place, so that the focus and a click in progress stay. Containers started alone
-// come first, by the name shown; those of a Compose project follow under its name, folded where the user folded it.
+// come first, by the name shown; those of a Compose project follow under its name, folded where the
+// user folded it.
 let containersBuilt = "";
 const foldedProjects = (() => {
   try {

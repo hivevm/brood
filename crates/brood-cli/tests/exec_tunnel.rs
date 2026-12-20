@@ -5,9 +5,10 @@
 //! Container; and the files and processes services with `brood exec`. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR and
 //! BROOD_MISMATCH_SERVER_DIR.
-//! Verifies: G-1 G-2 G-9 Q-1 Q-2 Q-5 API-server-relay-and-listen-ports SEC-server-placed-by-digest
+//! Verifies: G-1 G-2 G-9 Q-1 Q-2 Q-5 API-server-relay-and-listen-ports
+//! Verifies: SEC-servers-placed-and-pruned
 //! Verifies: API-sessions-resume-where-stopped G-12 G-13
-//! Verifies: OPS-server-built-static-beside-brood OPS-engine-tests-only-in-ci G-6 G-7
+//! Verifies: OPS-server-built-static-beside-brood OPS-engine-tests-decided-in-ci G-6 G-7
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -239,7 +240,7 @@ async fn ping_a_dev_container_prints_version_and_user_in_under_two_seconds() {
         .await;
     assert_eq!(dirs.trim(), "1777 root\n700 vscode", "{dirs}");
 
-    // The binary lies at the path of its version and digest (SEC-server-placed-by-digest §2).
+    // The binary lies at the path of its version and digest (SEC-servers-placed-and-pruned §2).
     let target = target_for(std::env::consts::ARCH).expect("a target for this machine");
     let bytes = std::fs::read(
         std::path::Path::new(&env_dir("BROOD_SERVER_DIR"))
@@ -605,7 +606,8 @@ async fn a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it() {
         .unwrap();
     read_until(&mut terminal, &format!("again=[{pid}]")).await;
 
-    // A restart names the Session and ends it with the server (API-server-relay-and-listen-ports §9).
+    // A restart names the Session and ends it with the server
+    // (API-server-relay-and-listen-ports §9).
     drop(terminal);
     let (ok, stdout, stderr, _) = brood(
         &["restart-server", &container.id],
@@ -1100,7 +1102,7 @@ async fn brood_kill_ends_a_detached_session_by_its_id_while_a_client_watches_it(
 #[tokio::test]
 #[ignore = "needs a container engine"]
 async fn a_started_server_prunes_an_old_folder_past_its_grace_and_keeps_its_own() {
-    //! Verifies: G-20 SEC-old-servers-pruned-as-root
+    //! Verifies: G-20 SEC-servers-placed-and-pruned
     let _serial = SERIAL.lock().await;
     let container = Container::sleeping(PLAIN_IMAGE, "prune").await;
     let server_dir = env_dir("BROOD_SERVER_DIR");

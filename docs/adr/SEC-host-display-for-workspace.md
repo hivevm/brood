@@ -21,7 +21,7 @@ software otherwise.
 Brood gives the container the user ids of the host
 ([ARC-host-ids-gated-per-engine](ARC-host-ids-gated-per-engine.md)), so the host's sockets are
 the container user's own. A Definition from a Git URL is code nobody on the host has read
-([SEC-logins-shared-with-local-sources](SEC-logins-shared-with-local-sources.md)). The
+([SEC-logins-chosen-per-workspace](SEC-logins-chosen-per-workspace.md)). The
 specification's *Threats & Forbidden Actions* forbid giving the host's display to a Workspace
 because the `devcontainer.json` of a Git URL asks for it, without the user's instruction.
 

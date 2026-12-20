@@ -1,4 +1,4 @@
-//! What the engine offers its containers, as it reports it (API-engine-cpus-shown).
+//! What the engine offers its containers, as it reports it (API-engine-capacity-shown).
 
 use std::sync::Arc;
 

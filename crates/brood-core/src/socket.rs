@@ -1,6 +1,6 @@
 //! The container engine's socket, which no Workspace may reach (Q-1): for every
 //! source, a mount of the socket is left out of the container, and a mount of a folder that holds
-//! it is refused (SEC-logins-for-trusted-urls §6).
+//! it is refused (SEC-engine-socket-kept-out §2, §3).
 
 use std::path::{Path, PathBuf};
 
@@ -93,7 +93,7 @@ fn leave_out_among(definition: &mut Definition, sockets: &[PathBuf]) -> Result<(
 /// The resolved source of `mount` and the socket it is or holds, where it reaches one.
 fn reached<'s>(mount: &Mount, sockets: &'s [PathBuf]) -> Option<(PathBuf, &'s Path)> {
     // A mount from the host, by the one rule of `host_path`; a source that is no absolute path
-    // reaches no socket the engine would mount (SEC-logins-for-trusted-urls §6).
+    // reaches no socket the engine would mount (SEC-engine-socket-kept-out §1).
     let source = resolved(crate::host_path(mount).filter(|s| s.is_absolute())?);
     let socket = sockets.iter().find(|s| s.starts_with(&source))?;
     Some((source, socket))
@@ -101,7 +101,7 @@ fn reached<'s>(mount: &Mount, sockets: &'s [PathBuf]) -> Option<(PathBuf, &'s Pa
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-for-trusted-urls Q-1
+    //! Verifies: SEC-engine-socket-kept-out Q-1
     use super::*;
 
     fn definition(mounts: &str) -> Definition {

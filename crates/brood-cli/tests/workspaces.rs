@@ -4,9 +4,9 @@
 //! Verifies: G-3 G-5 G-9 G-11 API-subset-grown-by-accepted-adrs
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
 //! Verifies: API-subset-grown-by-accepted-adrs ARC-features-fetched-and-committed
-//! Verifies: SEC-lifecycle-and-host-commands G-22 API-daemon-holds-ports-both-ways
+//! Verifies: SEC-lifecycle-and-host-commands G-22 API-forwards-held-by-one-daemon
 //! Verifies: ARC-host-ids-gated-per-engine Q-4
-//! Verifies: ARC-images-built-from-dockerfile G-21 API-run-args-and-host-requirements
+//! Verifies: ARC-images-built-from-dockerfile G-21 API-run-args-named-or-refused
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -482,8 +482,8 @@ fn the_run_args_reach_the_container() {
     assert!(ok, "brood up with run arguments failed: {stderr}");
     let (ok, _, stderr) = scratch.brood(&["use", &name]);
     assert!(ok, "brood use failed: {stderr}");
-    // The limits read in the container's own cgroup (API-run-args-and-host-requirements).
-    // Verifies: API-run-args-and-host-requirements G-23
+    // The limits read in the container's own cgroup (API-run-args-named-or-refused).
+    // Verifies: API-run-args-named-or-refused G-23
     let shown = scratch.shell(
         "echo \"[$(hostname)] [$(stat -c %a /scratch)] \
          [$(grep -c host.docker.internal /etc/hosts)] \
@@ -516,7 +516,7 @@ fn the_run_args_reach_the_container() {
 #[test]
 #[ignore = "needs a container engine"]
 fn the_remote_user_runs_a_program_from_a_tmpfs_as_its_flags_say() {
-    // Verifies: API-tmpfs-flags-passed-on
+    // Verifies: API-run-args-named-or-refused
     // A step of Q-4's checklist, since the engines take different flags by default: Docker noexec,
     // Podman exec. With both named, one of them decides on each engine.
     let scratch = Scratch::new("tmpfs");
@@ -729,7 +729,7 @@ fn a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_us
 #[test]
 #[ignore = "needs a container engine"]
 fn a_workspace_writes_into_its_host_folder_under_selinux() {
-    // Verifies: SEC-selinux-off-for-host-paths
+    // Verifies: SEC-selinux-off-and-no-relabel
     // The step of Q-4's checklist that scripts/check-integration.sh runs where the engine names
     // SELinux. A container that binds the folder without `label=disable` must fail to write into
     // it, so that the pass proves the engine enforces SELinux, not only reports it.
@@ -926,7 +926,7 @@ fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
 #[test]
 #[ignore = "needs a container engine"]
 fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
-    //! Verifies: API-daemon-holds-ports-both-ways G-19
+    //! Verifies: API-forwards-held-by-one-daemon G-19
     use std::io::{Read, Write};
     const PORT: u16 = 18767;
     let scratch = Scratch::new("daemon");
@@ -987,7 +987,7 @@ fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
 #[test]
 #[ignore = "needs a container engine"]
 fn brood_forward_finds_a_port_a_process_opens_and_serves_it_under_its_label() {
-    //! Verifies: API-daemon-holds-ports-both-ways G-18
+    //! Verifies: API-forwards-held-by-one-daemon G-18
     use std::io::{BufRead, BufReader, Read, Write};
     const PORT: u16 = 18766;
     let scratch = Scratch::new("found");

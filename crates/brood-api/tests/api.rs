@@ -1149,7 +1149,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-for-trusted-urls
+// Verifies: SEC-logins-chosen-per-workspace
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition binds the host's Claude Code
@@ -1280,7 +1280,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-for-trusted-urls
+// Verifies: SEC-logins-chosen-per-workspace
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
     let home = scratch().join("home-of-logins");
@@ -1366,7 +1366,7 @@ async fn start_over(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
-    //! Verifies: API-chat-holds-one-claude-open G-8
+    //! Verifies: API-chat-on-one-open-claude G-8
     let served = Served::start(Fake::with(TWO)).await;
     let (status, body) = served
         .post(
@@ -1418,7 +1418,7 @@ async fn detached(fake: Fake, name: &str, claude: &str) -> (Served, u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_prompt_is_read_while_claude_code_runs() {
-    //! Verifies: API-chat-holds-one-claude-open G-8
+    //! Verifies: API-chat-on-one-open-claude G-8
     // It ends only once the test saw its first line, and finds its input at the end at once.
     let seen = scratch().join("detached-seen");
     let _ = std::fs::remove_file(&seen);
@@ -1444,7 +1444,7 @@ async fn a_detached_prompt_is_read_while_claude_code_runs() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
-    //! Verifies: API-chat-holds-one-claude-open
+    //! Verifies: API-chat-on-one-open-claude
     // 6 MiB before anybody reads, more than the waiting endpoint and the Session keep.
     let printed = scratch().join("long-printed");
     let _ = std::fs::remove_file(&printed);
@@ -1475,7 +1475,7 @@ async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_held_open_answers_line_by_line_and_outlives_its_client() {
-    //! Verifies: API-chat-holds-one-claude-open G-8 G-35
+    //! Verifies: API-chat-on-one-open-claude G-8 G-35
     use std::os::unix::fs::PermissionsExt;
     let path = scratch().join("claude-held");
     let script = "#!/bin/sh\necho \"held [$*]\"\n\
@@ -1570,7 +1570,7 @@ async fn claude_opens_interactively_in_the_terminal() {
     assert_eq!(exit["exit"]["code"], 7);
 }
 
-// Verifies: API-chat-holds-one-claude-open
+// Verifies: API-chat-on-one-open-claude
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -1756,8 +1756,8 @@ async fn an_upload_lands_under_the_uploads_folder_by_a_name_of_its_own() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_body_past_the_limit_is_refused_in_json() {
     let served = Served::start(Fake::with(TWO)).await;
-    // One byte past axum's limit of 2 MiB. The server reads it all before it refuses; of a larger one
-    // it closes the connection while the rest is still sent.
+    // One byte past axum's limit of 2 MiB. The server reads it all before it refuses; of a larger
+    // one it closes the connection while the rest is still sent.
     let large = "x".repeat(2 * 1024 * 1024 + 1);
     for (method, path) in [
         ("POST", "/api/v1/workspaces/alpha/claude"),
@@ -1822,7 +1822,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_frees_them_on_stop() {
-    //! Verifies: API-daemon-holds-ports-both-ways
+    //! Verifies: API-forwards-held-by-one-daemon
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -1910,7 +1910,7 @@ async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
-    //! Verifies: API-daemon-holds-ports-both-ways
+    //! Verifies: API-forwards-held-by-one-daemon
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -1933,7 +1933,7 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
-    //! Verifies: API-daemon-holds-ports-both-ways G-18
+    //! Verifies: API-forwards-held-by-one-daemon G-18
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -2343,7 +2343,7 @@ async fn a_session_ends_through_the_api_by_its_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
-    //! Verifies: API-daemon-holds-ports-both-ways G-19
+    //! Verifies: API-forwards-held-by-one-daemon G-19
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -2403,7 +2403,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-chat-holds-one-claude-open G-30
+    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-chat-on-one-open-claude G-30
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let fake = Fake::with(TWO);
@@ -2533,7 +2533,7 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_port_pair_at_its_host_port()
  {
-    //! Verifies: API-daemon-holds-ports-both-ways G-27
+    //! Verifies: API-host-browser-opened-on-request API-forwards-held-by-one-daemon G-27
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let (browse, notify, inside, host) = (free_port(), free_port(), free_port(), free_port());
     *fake.ports.lock().unwrap() = vec![browse, notify];
@@ -3474,7 +3474,8 @@ async fn the_volumes_and_networks_endpoints_answer_no_method_that_could_change_o
     }
 }
 
-// Verifies: API-foreign-containers-started-stopped-removed API-volumes-networks-watched-read-only G-31 G-32
+// Verifies: API-foreign-containers-started-stopped-removed API-volumes-networks-watched-read-only
+// Verifies: G-31 G-32
 #[tokio::test(flavor = "multi_thread")]
 async fn the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_another_order() {
     let fake = with_volumes_and_networks();
@@ -3719,7 +3720,7 @@ async fn the_host_folders_endpoint_answers_no_method_that_could_change_one() {
     }
 }
 
-// Verifies: API-engine-disk-space-shown-live
+// Verifies: API-engine-capacity-shown
 #[tokio::test(flavor = "multi_thread")]
 async fn the_disks_of_the_engine_are_read_once_each_and_a_folder_that_is_not_there_has_no_numbers()
 {
@@ -3765,7 +3766,7 @@ async fn the_disks_of_the_engine_are_read_once_each_and_a_folder_that_is_not_the
     assert!(body["error"].is_string(), "{body}");
 }
 
-// Verifies: API-engine-cpus-shown
+// Verifies: API-engine-capacity-shown
 #[tokio::test(flavor = "multi_thread")]
 async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     use std::sync::atomic::Ordering::SeqCst;
@@ -3786,11 +3787,11 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     assert!(body["error"].is_string(), "{body}");
 }
 
-/// The chat shows what Claude Code thinks. No test here can run the page either: what it asks for is
-/// looked for in its scripts.
+/// The chat shows what Claude Code thinks. No test here can run the page either: what it asks for
+/// is looked for in its scripts.
 #[test]
 fn the_web_ui_asks_for_thoughts_and_goes_on_without_where_claude_code_refuses_the_option() {
-    // Verifies: API-chat-holds-one-claude-open
+    // Verifies: API-chat-on-one-open-claude
     let app = include_str!("../web/app.js");
     for rule in [
         r#"["--thinking-display", "summarized"],"#,
@@ -3830,7 +3831,7 @@ fn a_new_chat_of_the_web_ui_accepts_edits() {
 /// The settings dialog asks before it trusts a source, and before one it removes falls to its
 /// owner's entry. It reads the list anew before it changes it. No test here runs the page, so each
 /// rule is looked for in its script.
-/// Verifies: SEC-logins-for-trusted-urls
+/// Verifies: SEC-logins-given-by-trusted-sources
 #[test]
 fn the_web_ui_asks_before_a_source_gets_more_logins() {
     let script = include_str!("../web/settings.js");
@@ -3957,8 +3958,8 @@ async fn json_of(served: &Served, path: &str) -> (u16, serde_json::Value) {
     (status, serde_json::from_slice(&body).unwrap())
 }
 
-/// A file an answer names opens on a click, wherever in the chat the answer stands. No test here can
-/// run the page: what listens, and what it holds, are looked for in its files.
+/// A file an answer names opens on a click, wherever in the chat the answer stands. No test here
+/// can run the page: what listens, and what it holds, are looked for in its files.
 #[test]
 fn a_click_on_a_file_is_heard_wherever_the_chat_shows_an_answer() {
     let app = include_str!("../web/app.js");
@@ -3979,7 +3980,7 @@ const SECOND: &str = "22222222-2222-4222-8222-222222222222";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_conversations_of_the_folder_are_listed_with_their_state() {
-    //! Verifies: API-chat-holds-one-claude-open G-36
+    //! Verifies: API-conversations-listed-by-transcript G-36
     let (home, transcripts, claude) = conversations("list");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     std::fs::write(transcripts.join(format!("{FIRST}.jsonl")), "{}\n").unwrap();
@@ -4065,7 +4066,7 @@ async fn the_conversations_of_the_folder_are_listed_with_their_state() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is() {
-    //! Verifies: API-chat-holds-one-claude-open
+    //! Verifies: API-conversations-listed-by-transcript
     let (home, transcripts, claude) = conversations("read");
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();

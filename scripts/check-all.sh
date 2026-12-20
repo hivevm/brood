@@ -4,7 +4,7 @@
 #
 # AGENTS.md §5 requires these checks to pass before pushing. The host's CI runs this script with
 # --ci (NUC-host-is-an-adapter §4), once per engine, each in a job of its own
-# (OPS-ci-run-per-engine); the rule docs/check-lists of check-docs.sh
+# (OPS-engine-tests-decided-in-ci); the rule docs/check-lists of check-docs.sh
 # holds that every script under scripts/ runs here, and the check of the host's adapter holds that
 # each gate job calls it and runs no script itself, and that the required status checks name each
 # job. A script that runs on a human's instruction only is named on an '# On instruction:' line
@@ -53,7 +53,7 @@
 # CHECK_ALL_JOBS=<n> runs at most n checks at once, 1 one after another; the default is the
 # number of processors.
 # BROOD_INTEGRATION=<options> hands its words to scripts/check-integration.sh as options, such as
-# '--require-engine --checklist' (OPS-ci-run-per-engine §2); the default is none.
+# '--require-engine --checklist' (OPS-engine-tests-decided-in-ci §9); the default is none.
 # One run holds a lock while it runs, and another waits for it; CHECK_ALL_LOCK=<dir> names the
 # lock, by default /tmp/check-all-<uid>.lock: one path for every session of the user, whatever
 # its environment.
@@ -367,8 +367,8 @@ run "Hooks pin self-test" scripts/test-check-hooks.sh
 run "Hooks pin" scripts/check-hooks.sh
 run "Shell lint self-test" scripts/test-check-shell.sh
 run "Shell lint" scripts/check-shell.sh
-# The toolchain of OPS-rust-workspace-with-cargo: format, lint, build, and test of the workspace,
-# and the tests against a real engine, which skip where none answers.
+# The toolchain of OPS-rust-workspace-without-protoc: format, lint, build, and test of the
+# workspace, and the tests against a real engine, which skip where none answers.
 run "Build check self-test" scripts/test-check-build.sh
 run "Build" scripts/check-build.sh
 # The integration check builds the Brood Server through this script; a developer runs it to place
@@ -379,13 +379,13 @@ run "Build" scripts/check-build.sh
 # Its publishing job attests and uploads with commands of its own, which no push could run.
 # Not a gate: .github/workflows/release.yml
 # The idle test of the Exec Tunnel takes ten minutes, runs weekly, and gates no pull request
-# (OPS-ci-run-per-engine §4).
+# (OPS-engine-tests-decided-in-ci §11).
 # Not a gate: .github/workflows/idle-tunnel.yml
 run "Build release self-test" scripts/test-build-release.sh
 run "Release inputs" scripts/build-release.sh --check-inputs
 run "Integration check self-test" scripts/test-check-integration.sh
-# BROOD_INTEGRATION holds options for it, which a job of CI sets (OPS-ci-run-per-engine §2).
-# Without it, the tests skip where no engine answers.
+# BROOD_INTEGRATION holds options for it, which a job of CI sets
+# (OPS-engine-tests-decided-in-ci §9). Without it, the tests skip where no engine answers.
 read -r -a integration_options <<< "${BROOD_INTEGRATION-}"
 run "Integration" scripts/check-integration.sh "${integration_options[@]}"
 # The adapter of each host (NUC-host-is-an-adapter §3): every self-test, check, and sensor of a
