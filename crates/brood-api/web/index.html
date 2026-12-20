@@ -349,6 +349,10 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="2.5"/><path d="M8 8h5.5v2.5M11 8v2"/></svg>
           Logins
         </button>
+        <button type="button" class="item" data-settings-section="claude" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M3.2 5.2l9.6 5.6M12.8 5.2l-9.6 5.6"/></svg>
+          Claude Code
+        </button>
         <button type="button" class="item" data-settings-section="telemetry" aria-current="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3M11.5 11V6"/></svg>
           Telemetry
@@ -432,10 +436,53 @@
             <button type="submit">Trust</button>
           </form>
         </section>
+        <section id="settings-claude" aria-labelledby="settings-claude-title" hidden>
+          <h3 id="settings-claude-title">Claude Code</h3>
+          <h4>Telemetry</h4>
+          <p class="muted">What Claude Code in a new container sends to the collector of the section Telemetry: its costs, its tools, and the account of its login, but no prompt and no answer. A Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
+          <p class="muted" data-telemetry-note></p>
+          <label><span>Claude Code sends telemetry <small></small></span>
+            <input type="checkbox" data-host-setting="claude.telemetry">
+          </label>
+          <label><span>It sends traces too, a beta of Claude Code <small></small></span>
+            <input type="checkbox" data-host-setting="claude.telemetryTraces">
+          </label>
+          <label><span>It names the repository <small></small></span>
+            <input type="checkbox" data-host-setting="claude.telemetryRepository">
+          </label>
+          <label><span>Milliseconds between two exports of logs <small></small></span>
+            <input type="number" data-host-setting="claude.telemetryLogInterval" min="1000" step="1000">
+          </label>
+        </section>
         <section id="settings-telemetry" aria-labelledby="settings-telemetry-title" hidden>
           <h3 id="settings-telemetry-title">Telemetry</h3>
           <label><span>OTLP/HTTP collector <small></small></span>
             <input type="text" data-host-setting="telemetry.otlp" placeholder="None, nothing is sent" spellcheck="false">
+          </label>
+          <h4>The Workspaces' own software</h4>
+          <p class="muted">Each new container gets these as <code>OTEL_*</code> variables. A Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
+          <p class="muted" data-telemetry-note></p>
+          <label><span>The collector's address as a container reaches it <small></small></span>
+            <input type="text" data-host-setting="telemetry.workspaces.endpoint" placeholder="http://172.17.0.1:4318" spellcheck="false">
+          </label>
+          <label><span>Protocol <small></small></span>
+            <select data-host-setting="telemetry.workspaces.protocol">
+              <option>http/protobuf</option>
+              <option>http/json</option>
+              <option>grpc</option>
+            </select>
+          </label>
+          <label><span>Send metrics <small></small></span>
+            <input type="checkbox" data-host-setting="telemetry.workspaces.metrics">
+          </label>
+          <label><span>Send logs <small></small></span>
+            <input type="checkbox" data-host-setting="telemetry.workspaces.logs">
+          </label>
+          <label><span>Send traces <small></small></span>
+            <input type="checkbox" data-host-setting="telemetry.workspaces.traces">
+          </label>
+          <label><span>Milliseconds between two exports of metrics <small></small></span>
+            <input type="number" data-host-setting="telemetry.workspaces.metricInterval" min="1000" step="1000">
           </label>
         </section>
         <p id="settings-error" class="error" role="alert"></p>

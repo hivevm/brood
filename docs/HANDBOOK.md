@@ -377,12 +377,22 @@ back:
 
 ```console
 $ brood settings start.claude false
-KEY              VALUE  FROM
-logins.default   host   built-in
-logins.trusted   {}     built-in
-start.claude     false  file
-start.cloneInto  -      built-in
-telemetry.otlp   -      built-in
+KEY                                  VALUE          FROM
+logins.default                       host           built-in
+logins.trusted                       {}             built-in
+start.claude                         false          file
+start.cloneInto                      -              built-in
+telemetry.otlp                       -              built-in
+telemetry.workspaces.endpoint        -              built-in
+telemetry.workspaces.protocol        http/protobuf  built-in
+telemetry.workspaces.metrics         true           built-in
+telemetry.workspaces.logs            true           built-in
+telemetry.workspaces.traces          true           built-in
+telemetry.workspaces.metricInterval  10000          built-in
+claude.telemetry                     true           built-in
+claude.telemetryTraces               true           built-in
+claude.telemetryLogInterval          5000           built-in
+claude.telemetryRepository           true           built-in
 ```
 
 | Setting | What it does | The option that wins |
@@ -392,6 +402,7 @@ telemetry.otlp   -      built-in
 | `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
 | `telemetry.otlp` | the collector `brood serve` sends to; none at first | `--otlp`, and the `OTEL_*` variables |
+| `telemetry.workspaces.*`, `claude.*` | what the [software in the Workspaces](#telemetry-of-the-workspaces-own-software) sends | the same variable in `containerEnv` |
 
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. They are
 in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
@@ -1003,9 +1014,40 @@ The output of a terminal is never sent, since it echoes what you type. The outpu
 with any secret it prints. A process shorter than about 2 seconds, or one that started before `brood
 serve`, is not sent. To export, `brood serve` keeps a tunnel to each running Workspace, and shows as
 one more watcher of each process it reads. A collector that is down costs nothing but the data of
-that time: nothing is printed, and no request waits for it. Nothing is passed into the Workspaces;
-software in one that sends telemetry of its own is set up in its `devcontainer.json`
-([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)).
+that time: nothing is printed, and no request waits for it.
+([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
+
+#### Telemetry of the Workspaces' own software
+
+What Claude Code costs and which tools it calls, it alone knows. It sends that itself, once
+variables of its container say so. Brood sets them in each new container where telemetry is on and
+you name the collector's address as a container reaches it:
+
+```console
+$ brood settings telemetry.otlp http://localhost:4318
+$ brood settings telemetry.workspaces.endpoint http://172.17.0.1:4318
+```
+
+`localhost` is the container itself there. `172.17.0.1` is the host on Docker's usual bridge; the
+collector has to listen on that address too. These settings decide the variables:
+
+| Setting | At first | Variable |
+|---|---|---|
+| `telemetry.workspaces.endpoint` | none | `OTEL_EXPORTER_OTLP_ENDPOINT` |
+| `telemetry.workspaces.protocol` | `http/protobuf` | `OTEL_EXPORTER_OTLP_PROTOCOL`; also `http/json` or `grpc` |
+| `telemetry.workspaces.metrics`, `.logs`, `.traces` | `true` | `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`: `otlp`, or `none` for `false` |
+| `telemetry.workspaces.metricInterval` | `10000` | `OTEL_METRIC_EXPORT_INTERVAL`, in milliseconds |
+| `claude.telemetry` | `true` | `CLAUDE_CODE_ENABLE_TELEMETRY`; with `false`, none of the ones below is set |
+| `claude.telemetryTraces` | `true` | `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, a beta of Claude Code |
+| `claude.telemetryLogInterval` | `5000` | `OTEL_LOGS_EXPORT_INTERVAL`, in milliseconds |
+| `claude.telemetryRepository` | `true` | `OTEL_METRICS_INCLUDE_REPOSITORY` |
+
+- The dialog *Settings* of the web UI has them in its sections *Telemetry* and *Claude Code*.
+- A change holds for the next container; a Workspace that exists takes it up with [`brood
+  rebuild`](#rebuild-a-workspace). A variable that `containerEnv` sets itself wins. - Claude Code
+  names the account of its login in what it sends, its e-mail address included. It sends the text
+  of no prompt and no answer, unless a variable such as `OTEL_LOG_USER_PROMPTS` asks for it.
+- Any process in a Workspace can send to that address, also one of a Git URL's repository.
 
 ## 10. When `brood up` refuses
 

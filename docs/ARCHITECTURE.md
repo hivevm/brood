@@ -142,7 +142,7 @@ The seven crates and the edges allowed between them are
   Backend, and its peaks and the Brood Server's own share through a `Connection`, from the
   container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
   `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
-  ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)). Its
+  ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)). Its
   `Holder` holds the forwards of every running Workspace for `brood daemon`, and its `found_rule`
   decides which found port a holder serves. It opens the host's browser where a port's attributes
   ask, and holds the host's ports a Workspace reaches
@@ -485,9 +485,15 @@ except that no file of it is read through a symbolic link, and a build reads not
    `usage` at least every 10 seconds. Another follows each running Workspace: the engine's log
    stream, resumed after a stop, and each process Session found running through a watcher on a
    tunnel of its own
-   ([OPS-serve-exports-telemetry-over-otlp](adr/OPS-serve-exports-telemetry-over-otlp.md)).
+   ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
    running and paused Workspaces and the daemon, which run on, with the command that ends each.
+
+The software in a Workspace sends telemetry of its own by variables of its container. The module
+`settings` of `brood-core` makes them of the settings for `brood up`, `brood rebuild`, and the API
+alike, where telemetry is on, and `workspace::spec` puts them into a new container beside those of
+the Definition, which win
+([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,

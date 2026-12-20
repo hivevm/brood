@@ -337,6 +337,7 @@ impl StartOptions {
         Ok(settings::Asked {
             into,
             claude: (self.claude || self.no_claude).then_some(self.claude),
+            exports: false,
             request: workspace::Request {
                 allow_host_command: self.allow_host_command,
                 logins: logins.or(self.share_logins.then_some(Logins::HOST)),
@@ -605,7 +606,7 @@ fn change_settings(key: Option<String>, value: Option<String>, unset: Option<Str
 
 async fn up(source: &str, asked: settings::Asked) -> Done {
     let env = |name: &str| std::env::var(name).ok();
-    let settings::Start { into, request } = read_settings()?.start(source, asked);
+    let settings::Start { into, request } = read_settings()?.start(source, asked, &env);
     let with_claude = request.with_claude;
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
@@ -641,7 +642,7 @@ async fn rebuild(name: &str, no_cache: bool, force: bool, asked: settings::Asked
     if !force {
         agreed(&found, "rebuild", "rebuilds", "Rebuild").await?;
     }
-    let settings::Start { request, .. } = read_settings()?.start(&found.source, asked);
+    let settings::Start { request, .. } = read_settings()?.start(&found.source, asked, &env);
     let with_claude = request.with_claude;
     let host_user = brood_core::git::host_user();
     let up = brood_core::rebuild::rebuild(
@@ -836,7 +837,7 @@ async fn listen(
 async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     use brood_api::telemetry::{self, Severity};
     // A collector named wrongly ends serve before it listens; one out of reach never does
-    // (OPS-serve-exports-telemetry-over-otlp §1, §2, §3).
+    // (OPS-telemetry-of-serve-and-workspaces §1, §2, §3).
     let env = |name: &str| std::env::var(name).ok();
     let kept = read_settings()?.otlp(&env);
     let collector =

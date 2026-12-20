@@ -169,7 +169,7 @@ pub trait Backend: Send + Sync {
     fn logs(&self, container: &str) -> impl Future<Output = Result<String, CoreError>> + Send;
 
     /// What the container writes to its standard output and error from `since`, in seconds since
-    /// the Unix epoch, as it writes it, until it stops (OPS-serve-exports-telemetry-over-otlp §5).
+    /// the Unix epoch, as it writes it, until it stops (OPS-telemetry-of-serve-and-workspaces §5).
     fn follow_logs(
         &self,
         container: &str,

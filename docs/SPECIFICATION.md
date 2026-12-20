@@ -180,6 +180,9 @@ Only a normalization renumbers them
     Where the Definition is refused or the build fails, the old container shall stay as it was.
     Where Sessions run, it shall ask first on a terminal or in the UI, and refuse elsewhere, unless
     the user passes `--force`.
+39. **G-39** — When telemetry is on and the settings name the collector's address for containers,
+    each new container shall get the variables by which its software, Claude Code included, sends
+    telemetry of its own. Otherwise it shall get none of them.
 
 ## Quality Goals
 

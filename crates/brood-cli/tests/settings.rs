@@ -69,6 +69,13 @@ fn settings_are_listed_set_and_taken_back() {
     let (ok, listed, _) = home.brood(&["settings", "--unset", "start.claude"]);
     assert!(ok);
     assert_eq!(row(&listed, "start.claude"), ["true", "built-in"]);
+    // Verifies: OPS-telemetry-of-serve-and-workspaces
+    let interval = "claude.telemetryLogInterval";
+    let (ok, listed, _) = home.brood(&["settings", interval, "2000"]);
+    assert!(ok);
+    assert_eq!(row(&listed, interval), ["2000", "file"]);
+    let (ok, _, stderr) = home.brood(&["settings", interval, "soon"]);
+    assert!(!ok && stderr.contains("at least 1000"), "{stderr}");
     let (ok, _, stderr) = home.brood(&["settings", "start.claude", "maybe"]);
     assert!(!ok && stderr.contains("true or false"), "{stderr}");
     let (ok, _, stderr) = home.brood(&["settings", "start.claude"]);

@@ -604,3 +604,63 @@ async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
         "{all}"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code() {
+    //! Verifies: OPS-telemetry-of-serve-and-workspaces G-37
+    let (home, _, claude) = conversations("page-telemetry");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "telemetry").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    let keys = |section: &str| {
+        format!(
+            "JSON.stringify([...document.querySelectorAll('#settings-{section} [data-host-setting]')]\
+             .map((c) => c.dataset.hostSetting))"
+        )
+    };
+    let telemetry = page.ask(&keys("telemetry")).await.unwrap();
+    let own = page.ask(&keys("claude")).await.unwrap();
+    assert_eq!(telemetry.as_str().unwrap().matches("telemetry.").count(), 7);
+    assert!(!telemetry.as_str().unwrap().contains("claude."));
+    assert_eq!(own.as_str().unwrap().matches("\"claude.").count(), 4);
+
+    // While it is off, each section says that nothing there has an effect.
+    let note = |section: &str| {
+        format!("document.querySelector('#settings-{section} [data-telemetry-note]')")
+    };
+    for section in ["telemetry", "claude"] {
+        let note = note(section);
+        page.until(&format!("{note}.textContent.includes('Telemetry is off')"))
+            .await;
+    }
+    let file = home.join(".config/brood/settings.json");
+    for (key, value) in [
+        ("telemetry.otlp", "http://localhost:4318"),
+        ("telemetry.workspaces.endpoint", "http://172.17.0.1:4318"),
+        ("claude.telemetryLogInterval", "2000"),
+    ] {
+        page.run(&format!(
+            r#"(() => {{
+                const control = document.querySelector('[data-host-setting="{key}"]');
+                control.value = "{value}";
+                control.dispatchEvent(new Event("change"));
+            }})()"#
+        ))
+        .await;
+    }
+    page.until(&format!("{}.hidden", note("claude"))).await;
+    let since = Instant::now();
+    while !std::fs::read_to_string(&file).is_ok_and(|t| t.contains("2000")) {
+        assert!(since.elapsed() < WAIT, "the last change was not kept");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(kept["claude.telemetryLogInterval"], json!(2000));
+}

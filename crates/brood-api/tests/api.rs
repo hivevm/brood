@@ -57,6 +57,8 @@ struct Fake {
     /// The volumes of the engine, and the size of each the engine measured.
     volumes: Arc<Mutex<Vec<brood_core::VolumeEntry>>>,
     sizes: Arc<Mutex<HashMap<String, i64>>>,
+    /// The variables of each container created, in order.
+    created: Arc<Mutex<Vec<Vec<String>>>>,
     /// The networks of the engine.
     networks: Arc<Mutex<Vec<brood_core::NetworkEntry>>>,
     /// The containers whose storage was measured, in order, and whether the engine fails it.
@@ -180,6 +182,7 @@ impl Backend for Fake {
         Ok(())
     }
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
+        self.created.lock().unwrap().push(spec.env.clone());
         let mut containers = self.containers.lock().unwrap();
         let id = format!("new{}", containers.len());
         containers.push(ContainerSummary {
@@ -1312,6 +1315,46 @@ async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_
     // The container that exists keeps its mounts, and asks for nothing.
     let (_, done) = start_over(&served, request(&[], &[])).await;
     assert_eq!(done["done"]["name"], "reaches", "{done}");
+}
+
+// Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-name-trusted-urls G-39
+#[tokio::test(flavor = "multi_thread")]
+async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
+    let home = scratch().join("home-of-telemetry");
+    let source = home.join("sends");
+    std::fs::create_dir_all(source.join(".devcontainer")).unwrap();
+    std::fs::write(
+        source.join(".devcontainer/devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let fake = Fake::default();
+    let claude = "claude".to_string();
+    let served = Served::start_at(fake.clone(), &claude, false, None, &home).await;
+    let patch = async |json: &str| {
+        let (status, body) = served.send_json("PATCH", "/api/v1/settings", json).await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 200, "{body}");
+        body["telemetryIsOn"].as_bool().unwrap()
+    };
+    let start = async || {
+        fake.containers.lock().unwrap().clear();
+        let request =
+            serde_json::json!({ "source": source.display().to_string(), "claude": false });
+        let (_, done) = start_over(&served, request).await;
+        assert!(done["done"].is_object(), "{done}");
+        let created = fake.created.lock().unwrap().last().unwrap().clone();
+        let own = created.into_iter().filter(|e| e.contains("TEL"));
+        own.collect::<Vec<_>>()
+    };
+    let address = r#"{ "telemetry.workspaces.endpoint": "http://172.17.0.1:4318" }"#;
+    assert!(!patch(address).await);
+    assert_eq!(start().await, Vec::<String>::new());
+    assert!(patch(r#"{ "telemetry.otlp": "http://localhost:4318" }"#).await);
+    let given = start().await;
+    assert_eq!(given.len(), 10, "{given:?}");
+    let endpoint = "OTEL_EXPORTER_OTLP_ENDPOINT=http://172.17.0.1:4318";
+    assert!(given.iter().any(|e| e == endpoint), "{given:?}");
 }
 
 // Verifies: API-settings-name-trusted-urls G-37
@@ -2606,7 +2649,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp API-chat-on-one-open-claude G-30
+    //! Verifies: OPS-telemetry-of-serve-and-workspaces API-chat-on-one-open-claude G-30
     let (url, received) = collector().await;
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let fake = Fake::with(TWO);
@@ -2699,7 +2742,7 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_collector_out_of_reach_leaves_every_request_answered() {
-    //! Verifies: OPS-serve-exports-telemetry-over-otlp G-30
+    //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
     let url = format!("http://127.0.0.1:{}", free_port());
     let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
     let served = Served::start_exporting(

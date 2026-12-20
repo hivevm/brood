@@ -136,7 +136,7 @@ pub struct Settings {
     pub host_user: String,
     /// The process id of the brood daemon that runs, where one does (API-workspace-usage §5).
     pub daemon_pid: DaemonPid,
-    /// The export to a collector, where one is named (OPS-serve-exports-telemetry-over-otlp).
+    /// The export to a collector, where one is named (OPS-telemetry-of-serve-and-workspaces).
     pub telemetry: Option<Arc<telemetry::Telemetry>>,
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
     /// (API-vscode-runs-with-aliases §4, §5).
@@ -259,7 +259,7 @@ pub async fn serve<B: Backend + 'static>(
 }
 
 /// A span for each request of the API: its method, its route, and its status
-/// (OPS-serve-exports-telemetry-over-otlp §6).
+/// (OPS-telemetry-of-serve-and-workspaces §6).
 async fn traced<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     request: axum::extract::Request,
@@ -297,7 +297,7 @@ async fn traced<B: Backend>(
 }
 
 /// Reads each running Workspace's count, and Brood's own processes, for the export of the metrics
-/// (OPS-serve-exports-telemetry-over-otlp §4). It reads them at least every 10 seconds, so that an
+/// (OPS-telemetry-of-serve-and-workspaces §4). It reads them at least every 10 seconds, so that an
 /// export reads counts no older than that.
 async fn count_for_export<B: Backend>(
     shared: Arc<Shared<B>>,
@@ -338,7 +338,7 @@ fn now() -> u64 {
 }
 
 /// Follows each running Workspace for the export, one task each, from when it is found running
-/// (OPS-serve-exports-telemetry-over-otlp §5). `since` is the start of `brood serve`, in seconds
+/// (OPS-telemetry-of-serve-and-workspaces §5). `since` is the start of `brood serve`, in seconds
 /// since the Unix epoch.
 async fn follow_for_export<B: Backend + 'static>(
     shared: Arc<Shared<B>>,
@@ -511,7 +511,7 @@ async fn send_process(
 }
 
 /// The lines of a process Session's output, sent as records
-/// (OPS-serve-exports-telemetry-over-otlp §5).
+/// (OPS-telemetry-of-serve-and-workspaces §5).
 struct SessionLines<'a> {
     telemetry: &'a telemetry::Telemetry,
     workspace: String,
@@ -1873,6 +1873,7 @@ async fn run_start_steps<B: Backend>(
         brood_core::settings::Asked {
             into: request.into.map(Into::into),
             claude: options.claude,
+            exports: shared.telemetry.is_some(),
             request: workspace::Request {
                 allow_host_command: options.allow_host_command,
                 logins,
@@ -1884,6 +1885,7 @@ async fn run_start_steps<B: Backend>(
                 ..workspace::Request::default()
             },
         },
+        &|name| env(name),
     );
     // A program in place of `claude` needs no install.
     start.request.with_claude &= shared.claude == "claude";
@@ -2036,7 +2038,7 @@ async fn claude<B: Backend>(
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
         // Its output is sent from here, where it is read, and the watcher of Sessions passes it
-        // by (OPS-serve-exports-telemetry-over-otlp §5).
+        // by (OPS-telemetry-of-serve-and-workspaces §5).
         let telemetry = shared.telemetry.as_ref().filter(|t| t.logs_wanted());
         let mut lines = match (telemetry, session) {
             (Some(telemetry), Some(id)) if telemetry.claim(&container, id) => {

@@ -427,14 +427,17 @@ The user's settings, which give options of `brood` and of this API their default
 { "settings": [
     { "key": "start.claude", "value": false, "from": "file", "waitsForServe": false },
     { "key": "telemetry.otlp", "value": null, "from": "built-in", "waitsForServe": true } ],
-  "unknown": [] }
+  "unknown": [], "telemetryIsOn": false }
 ```
 
-`from` is `built-in`, `file`, or the name of the variable of `brood serve` that wins over the file.
-An option of `brood serve`, such as `--otlp`, wins over all and is not in the list. Where
-`waitsForServe` is true, a change waits for the next start of `brood serve`. `unknown` names keys of
-the file this version does not know. A file that cannot be read, or that holds a value not allowed,
-gets `500` with its name and the key.
+`telemetryIsOn` says whether a collector is named, by a setting, a variable, or `--otlp`. Only then
+a new container gets the variables of the settings `telemetry.workspaces.*` and `claude.*`
+([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)). `from` is
+`built-in`, `file`, or the name of the variable of `brood serve` that wins over the file. An option
+of `brood serve`, such as `--otlp`, wins over all and is not in the list. Where `waitsForServe` is
+true, a change waits for the next start of `brood serve`. `unknown` names keys of the file this
+version does not know. A file that cannot be read, or that holds a value not allowed, gets `500`
+with its name and the key.
 
 ### `PATCH /api/v1/settings`
 

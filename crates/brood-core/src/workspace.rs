@@ -2,7 +2,7 @@
 //! through the Backend (API-subset-grown-by-accepted-adrs), and their record as container
 //! labels with the current one in a file (ARC-workspaces-recorded-as-container-labels).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
@@ -677,6 +677,9 @@ pub struct Request {
     pub display: bool,
     /// Install Claude Code where the Workspace lacks it (OPS-claude-kept-on-host §1).
     pub with_claude: bool,
+    /// The variables by which the Workspace's software sends telemetry, in a new container
+    /// (OPS-telemetry-of-serve-and-workspaces §7).
+    pub telemetry: BTreeMap<String, String>,
     /// Replace the container the Workspace has (API-workspace-rebuilt-from-its-definition).
     pub rebuild: Option<Rebuild>,
     /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
@@ -1036,12 +1039,16 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     let mut mounts = vec![d.workspace_mount.clone()];
     mounts.extend(d.mounts.iter().cloned());
     mounts.extend(plan.logins.mounts.iter().cloned());
+    // What the Definition sets itself wins (OPS-telemetry-of-serve-and-workspaces §7).
+    let telemetry = plan.request.telemetry.iter();
+    let telemetry = telemetry.filter(|(name, _)| !d.container_env.contains_key(*name));
     ContainerSpec {
         image: d.image.clone(),
         labels,
         env: d
             .container_env
             .iter()
+            .chain(telemetry)
             .chain(plan.logins.env.iter().map(|(k, v)| (k, v)))
             .map(|(k, v)| format!("{k}={v}"))
             .collect(),
@@ -2599,6 +2606,29 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("neither"), "{error}");
+    }
+
+    // Verifies: OPS-telemetry-of-serve-and-workspaces
+    #[tokio::test]
+    async fn a_new_container_gets_the_telemetrys_variables_but_those_its_definition_sets() {
+        let source = folder(
+            "telemetry",
+            "alpha",
+            r#"{ "image": "debian", "containerEnv": { "OTEL_LOGS_EXPORTER": "console" } }"#,
+        );
+        let mut planned = plan(&source, &no_env).unwrap();
+        planned.request.telemetry = BTreeMap::from(
+            [("OTEL_LOGS_EXPORTER", "otlp"), ("OTEL_X", "1")].map(|(k, v)| (k.into(), v.into())),
+        );
+        let backend = FakeBackend::default();
+        up(&backend, planned).await.unwrap();
+        let created = backend.created.lock().unwrap()[0].clone();
+        let named = |name: &str| {
+            let of = |e: &&String| e.starts_with(name);
+            created.env.iter().filter(of).cloned().collect::<Vec<_>>()
+        };
+        assert_eq!(named("OTEL_LOGS_EXPORTER"), ["OTEL_LOGS_EXPORTER=console"]);
+        assert_eq!(named("OTEL_X"), ["OTEL_X=1"]);
     }
 
     // Verifies: SEC-host-display-for-workspace G-26
@@ -4653,6 +4683,7 @@ mod tests {
             allowed: Allowed::default(),
             display: true,
             with_claude: true,
+            telemetry: BTreeMap::from([("OTEL_LOGS_EXPORTER".into(), "otlp".into())]),
             rebuild: None,
             into_is_default: true,
         };
