@@ -101,14 +101,14 @@ The seven crates and the edges allowed between them are
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)). Its module `claude`
   gives a Workspace its logins or withholds them, its module `profiles` keeps the login profiles,
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
-  second in a Workspace ([OPS-gh-kept-on-host](adr/OPS-gh-kept-on-host.md)),
+  second in a Workspace ([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)),
   and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md),
+  ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md),
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
-  ([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). Its module `trust`
-  matches a Git URL against the trusted sources among them, and its module `clones` records each
-  clone Brood makes, so that no other passes for one
+  ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)). Its module
+  `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
+  each clone Brood makes, so that no other passes for one
   ([SEC-logins-given-by-trusted-sources](adr/SEC-logins-given-by-trusted-sources.md)). Its module
   `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
@@ -142,7 +142,9 @@ The seven crates and the edges allowed between them are
   Backend, and its peaks and the Brood Server's own share through a `Connection`, from the
   container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
   `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
-  ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)). Its
+  ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)), and
+  keeps whether each signal arrived there
+  ([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)). Its
   `Holder` holds the forwards of every running Workspace for `brood daemon`, and its `found_rule`
   decides which found port a holder serves. It opens the host's browser where a port's attributes
   ask, and holds the host's ports a Workspace reaches
@@ -348,13 +350,13 @@ The files and processes services ride the same tunnel (G-7):
 1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
    its Definition. A property outside the subset ends it here. The call, else the setting
    `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
-   trusted source's. For each program whose login is given, the module `claude` adds a bind of the
-   host's folder, or of the profile's that the module `profiles` keeps. It leaves out the
-   Definition's own mounts of a login's folder or at its place, and names them. Where a login is
-   withheld, a mount that still reaches it, or a `${localEnv:...}` of its variable, ends it. For
-   each source, the module `socket` takes a mount of the engine's socket out of the Definition, and
-   a mount of a folder that holds the socket ends it
-   ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md),
+   trusted source's. The choice names a source for each program. Where a login is given, the module
+   `claude` adds a bind of the host's folder, or of the profile's that the module `profiles` keeps.
+   It leaves out the Definition's own mounts of a login's folder or at its place, and names them.
+   Where a login is withheld, a mount that still reaches it, or a `${localEnv:...}` of its variable,
+   ends it. For each source, the module `socket` takes a mount of the engine's socket out of the
+   Definition, and a mount of a folder that holds the socket ends it
+   ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md),
    [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). For a new container of a Git
    URL, the module `host_access` then names each path of the host left in its mounts, and each
    variable of the host it reads, that the start does not allow by name. One such ends it
@@ -406,12 +408,12 @@ The files and processes services ride the same tunnel (G-7):
    Then it starts it.
 4. The module `after_start` of `brood-api` takes the steps after the start: it places the Brood
    Server as for `brood ping`, and `brood-client` runs the Handshake.
-5. Where the Workspace has the login of `gh`, and its login shell finds no `gh`, the module
-   `host_copy` of `brood-core` has the host's `curl` load the latest release into the host's cache,
-   unless it is there, and checks its SHA-256. The module `gh` places the binary as root. Where such
-   a copy is at hand, the module `features` left a Feature for `gh` out of the image, and one for
-   Claude Code alike
-   ([OPS-gh-kept-on-host](adr/OPS-gh-kept-on-host.md)).
+5. Unless `--no-gh` or the setting `start.gh` says otherwise, and where the login shell finds no
+   `gh`, the module `host_copy` of `brood-core` has the host's `curl` load the latest release into
+   the host's cache, unless it is there, and checks its SHA-256. The module `gh` places the binary
+   as root. Where such a copy is at hand, the module `features` left a Feature for `gh` out of the
+   image, and one for Claude Code alike
+   ([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)).
 6. Unless `--no-claude` says otherwise, the module `claude` of `brood-client` asks the login shell
    for `claude`. Where it finds none, the module `host_copy` has the host's `curl`
    load Anthropic's release into the host's cache, unless it is there, and checks its SHA-256.
@@ -485,11 +487,14 @@ nothing outside it.
    `run_in_login_shell`, `list_dir`, and `read_file`.
 6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
    its error, as the daemon reports them. The API holds no forward itself.
-7. Where `--otlp` or the `OTEL_*` variables name a collector, the module `telemetry` of
-   `brood-api` exports over OTLP/HTTP from the SDK's threads. A layer makes a span of each
-   request, and the start stream one with its phases as events. One task reads the counts of
-   `usage` at least every 10 seconds. Another follows each running Workspace: the engine's log
-   stream, resumed after a stop, and each process Session found running through a watcher on a
+7. Where `--otlp`, the `OTEL_*` variables, or the setting `telemetry.otlp` name a collector, the
+   module `telemetry` of `brood-api` exports over OTLP/HTTP from the SDK's threads. Where the
+   setting alone decides, a task reads it every 2 seconds, and a change of it ends the export and
+   begins the next one
+   ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)). A layer makes a
+   span of each request, and the start stream one with its phases as events. One task reads the
+   counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's
+   log stream, resumed after a stop, and each process Session found running through a watcher on a
    tunnel of its own
    ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the

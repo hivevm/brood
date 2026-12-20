@@ -1,6 +1,6 @@
 # OPS-gh-installed-without-login: Brood installs gh from a copy on the host where a start asks for it, whether or not the Workspace gets its login
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, `brood up`, the start of a Workspace through the API, and the folder `brood/gh` in the host user's cache

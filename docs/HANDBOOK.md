@@ -269,8 +269,10 @@ what a Git URL's Workspace gets.
 
 ### `gh` in a Workspace
 
-Where a Workspace gets the login of `gh`, `brood up` installs `gh` too, unless its login shell finds
-one ([OPS-gh-kept-on-host](adr/OPS-gh-kept-on-host.md)):
+`brood up` installs `gh` too, unless the Workspace's login shell finds one
+([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)). It does so whether or not
+the Workspace gets the login of `gh`. `--no-gh` skips it, and `brood settings start.gh false` skips
+it for each start:
 
 - The host's `curl` loads the latest release once, about 15 MB, into `~/.cache/brood/gh`, or under
   `$XDG_CACHE_HOME`. Brood puts it at `/usr/local/bin/gh` before the create commands run.
@@ -399,6 +401,7 @@ KEY                                  VALUE          FROM
 logins.default                       host           built-in
 logins.trusted                       {}             built-in
 start.claude                         false          file
+start.gh                             true           built-in
 start.cloneInto                      -              built-in
 telemetry.otlp                       -              built-in
 telemetry.workspaces.endpoint        -              built-in
@@ -415,24 +418,27 @@ claude.telemetryRepository           true           built-in
 
 | Setting | What it does | The option that wins |
 |---|---|---|
-| `logins.default` | the [logins](#login-profiles) of a local folder's Workspace: `host` at first, `none`, or a profile, also for one program, as in `host:gh` | `--logins` |
+| `logins.default` | the [logins](#login-profiles) of a local folder's Workspace: `host` at first, `none`, or a profile, also one for each program, as in `host:claude,work:gh` | `--logins` |
 | `logins.trusted` | the [trusted sources](#trusted-sources), whose Git URLs get a login; none at first | `--logins` |
 | `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
+| `start.gh` | whether a start installs `gh`; `true` at first | `--gh`, `--no-gh` |
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
 | `telemetry.otlp` | the collector `brood serve` sends to; none at first | `--otlp`, and the `OTEL_*` variables |
 | `telemetry.workspaces.*`, `claude.*` | what the [software in the Workspaces](#telemetry-of-the-workspaces-own-software) sends | the same variable in `containerEnv` |
 
-They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. They are
-in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
-([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). A Git URL whose clone is
-in the volume already stays there, whatever `start.cloneInto` says. But for `logins.trusted`, no
-setting stands in for an option that lets a repository at your host, such as `--allow-host-command`.
+They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. A start
+reads them anew, and a `brood serve` that runs takes up another collector within 10 seconds. They
+are in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
+([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)). A Git URL whose
+clone is in the volume already stays there, whatever `start.cloneInto` says. But for
+`logins.trusted`, no setting stands in for an option that lets a repository at your host, such as
+`--allow-host-command`.
 
 ## 5. Git URLs and the host's logins
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md),
+([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -461,10 +467,13 @@ the host's access from it unless you ask
   gives in `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR`, else where the definition mounts the host's
   folder, else at `/brood/claude` and `/brood/gh`. A missing host folder is created. Every agent in
   such a Workspace can read these credentials.
-- **One program alone.** `--logins host:gh` gives the login of `gh` and withholds that of Claude
-  Code, and `host:claude` the other way round. In the web UI, *Start a Workspace* has a switch for
-  each, and beside them whose login it is. For a Git URL that no trusted source matches, both are
-  off.
+- **Each program by itself.** `--logins host:gh` gives the login of `gh` and withholds that of
+  Claude Code, and `host:claude` the other way round. `host:claude,work:gh` takes each from a source
+  of its own.
+- **In the web UI.** The dialog *Settings* has a section for each program, *Claude Code* and
+  *GitHub*. Each says whether a local folder's new Workspace gets the login, and whose. *Start a
+  Workspace* asks for no login: it says which ones the new Workspace gets, and leads to the
+  settings. Its switches *GitHub CLI (gh)* and *Claude Code* only decide what Brood installs.
 - **The definition's own mounts are replaced.** A definition may mount a login folder itself, as a
   NUC project does with `~/.claude`. Brood leaves that mount out, and any other at a login's place.
   The phase `logins-replaced` names each, with what lies there now, and the web UI shows it as a
@@ -520,7 +529,7 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 
 A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
 account or a GitHub token with few rights
-([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)):
+([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)):
 
 ```console
 $ brood logins add work
@@ -533,10 +542,10 @@ $ gh auth login
   has the login from then on. `brood up` names what is missing in the phase `logins-missing`.
 - `--logins <name>` chooses it for a new Workspace, `--logins host` the host's own, and
   `--logins none` none. `--logins <name>:gh` gives the login of `gh` alone. `--share-logins` is the
-  same as `--logins host`. The web UI offers the choice at each start. Where a start is refused
-  because the definition reaches a login, the web UI offers to start it with the host's logins, and
-  asks first.
-- `brood settings logins.default <name>` gives it to each local folder that names no other. A Git
+  same as `--logins host`. Where a start is refused because the definition reaches a login, the web
+  UI leads to the settings.
+- `brood settings logins.default <name>` gives it to each local folder that names no other. The web
+  UI's *Settings* do so for each program, and make and remove profiles there. A Git
   URL gets a login only where you name it at its start or trust its source.
 - A definition's own mount of `~/.claude` or of gh's folder gives way to the profile's folder. Any
   other mount that reaches a login is refused.
@@ -560,8 +569,9 @@ $ brood up https://github.com/hivevm/nectar.git
 - A source is one repository, `<host>/<path>`. With `/*` at its end it is each repository directly
   below a path. Quote the `*` for your shell. The source that names the repository itself wins, so
   `none` leaves one out.
-- It gives the host's logins with `host`, or a [profile's](#login-profiles). The start names the
-  source in the phase `logins-trusted`. `--logins` wins over it.
+- It gives the host's logins with `host`, or a [profile's](#login-profiles), or each program its own
+  source, as in `host:claude,work:gh`. The start names the trusted source in the phase
+  `logins-trusted`. `--logins` wins over it.
 - **Whom you trust.** Whoever can write to such a repository, or make one under that owner, can use
   the login. Only the logins are trusted: the host command, the host's ports, and the display still
   take their options.
@@ -578,7 +588,7 @@ $ brood up https://github.com/hivevm/nectar.git
 - The record keeps the folder of a clone you deleted. Where you use that folder for something else,
   take its entry out of `clones.json`, or no Git URL's Workspace can mount it.
 - `brood settings` lists the sources, and `brood logins untrust <source>` removes one. A container
-  that exists keeps its logins. The web UI's *Settings*, *Logins*, does the same.
+  that exists keeps its logins. The web UI's *Settings*, *Git sources*, does the same.
 
 ## 6. What Brood reads of devcontainer.json
 
@@ -1000,8 +1010,15 @@ shows the history.
 *Settings*, in the menu at the foot of the sidebar, opens a dialog. It sets the colours, light,
 dark, or as the system has them, the text size and the cursor of the terminals, and whether the chat
 suggests the next prompt. Each such change holds at once, also in a terminal that is open, and stays
-in this browser alone. The sections *Starts*, *Logins*, and *Telemetry* change the
-[settings](#settings) of the host, which `brood` reads too.
+in this browser alone. The sections *Claude Code*, *GitHub*, *Git sources*, and *Telemetry* change
+the [settings](#settings) of the host, which `brood` reads too:
+
+- *Claude Code* and *GitHub*: whether Brood installs the program, whether a local folder's new
+  Workspace gets its login, whose login it is, and the [profiles](#login-profiles).
+- *Git sources*: the folder a Git URL is cloned into, and the [trusted sources](#trusted-sources)
+  with the login of each program.
+- *Telemetry*: the collector, whether each signal [arrives there](#telemetry-to-a-collector), and
+  what the Workspaces' software sends.
 
 ### Ending `brood serve`
 
@@ -1033,11 +1050,12 @@ brood serve: sends telemetry to http://localhost:4318/v1/traces, http://localhos
 ```
 
 Without `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT` names the collector, or
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and its siblings name one signal each. Without either,
-nothing is sent. The other `OTEL_*` variables apply as usual. `OTEL_SERVICE_NAME` defaults to
-`brood`, `OTEL_METRIC_EXPORT_INTERVAL` to 60 seconds, and `OTEL_SDK_DISABLED=true` turns the
-export off. Only `http://` and `http/protobuf` are sent; another scheme, or another protocol
-where the variables name the collector, stops `brood serve` as it starts.
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and its siblings name one signal each. Without either, the
+setting `telemetry.otlp` does, and without that nothing is sent. The other `OTEL_*` variables apply
+as usual. `OTEL_SERVICE_NAME` defaults to `brood`, `OTEL_METRIC_EXPORT_INTERVAL` to 60 seconds, and
+`OTEL_SDK_DISABLED=true` turns the export off. Only `http://` and `http/protobuf` are sent; another
+scheme, or another protocol where the variables name the collector, stops `brood serve` as it
+starts.
 
 What is sent:
 
@@ -1053,6 +1071,17 @@ serve`, is not sent. To export, `brood serve` keeps a tunnel to each running Wor
 one more watcher of each process it reads. A collector that is down costs nothing but the data of
 that time: nothing is printed, and no request waits for it
 ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
+
+**Set it once, or while it runs.** `brood settings telemetry.otlp http://localhost:4318`, or the
+section *Telemetry* of the web UI's *Settings*, names the collector for each `brood serve`. One that
+runs takes up a change within 10 seconds, without a new start. `--otlp` and the variables win over
+the setting: where one names the collector, a change waits until `brood serve` runs without it
+([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)).
+
+**Whether it arrives.** The same section shows a line for the metrics, the logs, and the traces:
+off, nothing sent yet, arrives, or fails with the reason. It tells of the last export alone, which
+for metrics can be a minute old
+([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)).
 
 #### Telemetry of the Workspaces' own software
 
@@ -1166,7 +1195,7 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 
 | Command | What it does |
 |---|---|
-| `brood up <folder or url>` | start a Workspace; `--into`, `--claude`, `--no-claude`, `--allow-host-command`, `--allow-host-path`, `--allow-host-env`, `--logins`, `--share-logins`, `--allow-host-ports`, `--display` |
+| `brood up <folder or url>` | start a Workspace; `--into`, `--claude`, `--no-claude`, `--gh`, `--no-gh`, `--allow-host-command`, `--allow-host-path`, `--allow-host-env`, `--logins`, `--share-logins`, `--allow-host-ports`, `--display` |
 | `brood ls` | list the Workspaces |
 | `brood use <name>` | make a Workspace current |
 | `brood stop <name>` | stop a Workspace and keep its container; `--force` |

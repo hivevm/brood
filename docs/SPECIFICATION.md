@@ -163,10 +163,11 @@ Only a normalization renumbers them
     first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
 34. **G-34** — When a user starts a new Workspace, the system shall give it the login of Claude
     Code, that of `gh`, both, or none, from the host or from a profile, as the user chooses. A mount
-    of the Definition at their place gives way, and the system shall say so. With the login of `gh`
-    it shall install `gh` where the Workspace has none, and start the Workspace also where that
-    fails. Without a choice, a local folder gets the default of the settings. A Git URL gets none,
-    unless the user listed its source as trusted and Brood made and recorded the clone.
+    of the Definition at their place gives way, and the system shall say so. It shall install `gh`
+    and Claude Code where the Workspace has none, unless the user says otherwise, whichever logins
+    it gets. It shall start the Workspace also where that fails. Without a choice, a local folder
+    gets the default of the settings. A Git URL gets none, unless the user listed its source as
+    trusted and Brood made and recorded the clone.
 35. **G-35** — When a user chats with Claude Code in the UI, the system shall keep one Claude Code
     running for the conversation, pass each prompt to it, show its answers and the tools it uses,
     and pass on each permission it asks for. It shall run on when the page closes.

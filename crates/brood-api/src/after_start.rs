@@ -84,7 +84,7 @@ async fn install_copy(
 }
 
 /// Places the host's copy of `gh` in the Workspace where its login shell finds none
-/// (OPS-gh-kept-on-host §1 to §4). The error says why it has none.
+/// (OPS-gh-installed-without-login §1 to §4). The error says why it has none.
 async fn provide_gh<B: Backend>(
     backend: &B,
     container: &str,
@@ -123,7 +123,7 @@ fn not_checked(version: &str, why: &str) -> String {
 /// the keys `placing`, `loading-claude`, and `installing-claude` with a detail as each begins,
 /// `progress` the phases of the lifecycle commands and of `gh`. Neither program ends it: the
 /// Workspace runs either way
-/// (OPS-claude-kept-on-host §9, OPS-gh-kept-on-host §5).
+/// (OPS-claude-kept-on-host §9, OPS-gh-installed-without-login §5).
 pub async fn run<B: Backend>(
     backend: &B,
     up: &Up,

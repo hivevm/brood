@@ -1,6 +1,6 @@
 # OPS-telemetry-export-status-shown: The API and the web UI show whether brood serve's telemetry reaches the collector
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, the telemetry endpoint of the API, and the section *Telemetry* of the settings in the web UI

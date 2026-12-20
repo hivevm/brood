@@ -1695,7 +1695,7 @@ struct StartOptions {
     #[serde(rename = "allowHostEnv", default)]
     allow_host_env: Vec<String>,
     /// The logins a new Workspace gets, such as `host`, `none`, or `host:claude,work:gh`
-    /// (SEC-logins-chosen-per-program §2).
+    /// (SEC-logins-sourced-per-program §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -2277,7 +2277,7 @@ async fn read_file<B: Backend>(
     };
     // The file is read up to the limit, and no further: a link to a large file, or a device
     // without end, costs no more than the limit.
-    // The file of a login is refused there (SEC-logins-chosen-per-program §10).
+    // The file of a login is refused there (SEC-logins-sourced-per-program §10).
     match connection.show_file_up_to(&path, MAX_FILE).await {
         Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,

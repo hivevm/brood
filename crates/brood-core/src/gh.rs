@@ -1,4 +1,5 @@
-//! `gh` placed into a Workspace from the copy this host keeps (OPS-gh-kept-on-host §2, §3).
+//! `gh` placed into a Workspace from the copy this host keeps
+//! (OPS-gh-installed-without-login §2, §3).
 
 use std::io::Read;
 
@@ -62,7 +63,7 @@ fn packed(release: impl Read) -> std::io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-gh-kept-on-host
+    //! Verifies: OPS-gh-installed-without-login
     use super::*;
     use crate::fake::FakeBackend;
     use std::io::{Seek, Write};

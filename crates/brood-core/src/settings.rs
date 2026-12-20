@@ -1,5 +1,5 @@
 //! The user's settings: one JSON file on the host, which gives options their defaults
-//! (API-settings-name-trusted-urls). The file is an object of keys such as `start.claude`.
+//! (API-settings-hold-without-restart). The file is an object of keys such as `start.claude`.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -284,7 +284,7 @@ impl Kept {
     }
 
     /// The choice of logins for a local folder that names none
-    /// (SEC-logins-chosen-per-program §7).
+    /// (SEC-logins-sourced-per-program §7).
     pub fn logins(&self) -> Logins {
         let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
         Logins::parse(&text).unwrap_or_default()
@@ -298,7 +298,7 @@ impl Kept {
 
     /// The logins a new Workspace gets where its start names none, and the trusted source that gives
     /// them: those of the Git URL `url`, or of a local folder without one
-    /// (SEC-logins-chosen-per-program §2). A clone that Brood does not know gets none all the same.
+    /// (SEC-logins-sourced-per-program §2). A clone that Brood does not know gets none all the same.
     pub fn usual_logins(&self, url: Option<&str>) -> (Logins, Option<String>) {
         let Some(url) = url else {
             return (self.logins(), None);
@@ -625,7 +625,7 @@ pub(crate) fn write_whole(file: &Path, values: &Map<String, Value>) -> std::io::
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-settings-name-trusted-urls
+    //! Verifies: API-settings-hold-without-restart
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
@@ -827,7 +827,7 @@ mod tests {
         );
     }
 
-    // Verifies: API-settings-name-trusted-urls
+    // Verifies: API-settings-hold-without-restart
     #[test]
     fn a_git_url_gets_nothing_that_protects_the_host_from_the_settings() {
         // Every setting there is, set.
@@ -945,7 +945,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-settings-name-trusted-urls
+    // Verifies: API-settings-hold-without-restart
     #[test]
     fn one_trusted_source_is_set_and_taken_off_beside_the_others() {
         let home = Home::new("trust");
@@ -1021,7 +1021,7 @@ mod tests {
         });
     }
 
-    // Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-name-trusted-urls
+    // Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-hold-without-restart
     #[test]
     fn a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on() {
         let given = |settings: Value, exports: bool, env: &dyn Fn(&str) -> Option<String>| {

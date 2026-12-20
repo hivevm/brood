@@ -1176,7 +1176,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-chosen-per-program
+// Verifies: SEC-logins-sourced-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition binds a folder inside the host's
@@ -1235,7 +1235,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
-// Verifies: SEC-logins-chosen-per-program
+// Verifies: SEC-logins-sourced-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
     let url = "https://example.com/team/mounts.git";
@@ -1354,7 +1354,7 @@ async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
     assert!(!clone.join("RAN").exists());
 }
 
-// Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-name-trusted-urls G-39
+// Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-hold-without-restart G-39
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     let home = scratch().join("home-of-telemetry");
@@ -1396,7 +1396,7 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     assert_eq!(start().await, Vec::<String>::new());
 }
 
-// Verifies: SEC-logins-chosen-per-program
+// Verifies: SEC-logins-sourced-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_of_a_login_is_not_sent() {
     // A login's file at a mount point, as a Definition may place it; every Linux host mounts this one.
@@ -1417,7 +1417,7 @@ async fn the_file_of_a_login_is_not_sent() {
     assert!(!body.contains("secret"), "{body}");
 }
 
-// Verifies: API-settings-name-trusted-urls G-37
+// Verifies: API-settings-hold-without-restart G-37
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     let home = scratch().join("home-of-settings");
@@ -1492,7 +1492,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-chosen-per-program SEC-logins-given-by-trusted-sources
+// Verifies: SEC-logins-sourced-per-program SEC-logins-given-by-trusted-sources
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url() {
     let home = scratch().join("home-of-usual-logins");
@@ -1528,7 +1528,7 @@ async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_u
     }
 }
 
-// Verifies: SEC-logins-chosen-per-program
+// Verifies: SEC-logins-sourced-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
     let home = scratch().join("home-of-logins");

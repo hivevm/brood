@@ -209,7 +209,7 @@ the permission bits, `modified` the seconds since the Unix epoch.
 The content of a file, as `application/octet-stream`, up to 20 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
 writes no file but an upload. A file that holds a login gets `403`, whatever link or path leads to
-it ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)). A Brood Server older
+it ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). A Brood Server older
 than 0.7.0 cannot tell such a file, so each file of its Workspace gets `502` until
 `brood restart-server`.
 
@@ -421,13 +421,13 @@ It is `null` where the engine reports none. An engine that fails is answered wit
 ### `GET /api/v1/settings`
 
 The user's settings, which give options of `brood` and of this API their defaults
-([API-settings-name-trusted-urls](adr/API-settings-name-trusted-urls.md)). The
+([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)). The
 [handbook](HANDBOOK.md#settings) tells what each one does.
 
 ```json
 { "settings": [
-    { "key": "start.claude", "value": false, "from": "file", "waitsForServe": false },
-    { "key": "telemetry.otlp", "value": null, "from": "built-in", "waitsForServe": true } ],
+    { "key": "start.claude", "value": false, "from": "file" },
+    { "key": "telemetry.otlp", "value": null, "from": "built-in" } ],
   "unknown": [], "telemetryIsOn": false }
 ```
 
@@ -435,10 +435,9 @@ The user's settings, which give options of `brood` and of this API their default
 a new container gets the variables of the settings `telemetry.workspaces.*` and `claude.*`
 ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)). `from` is
 `built-in`, `file`, or the name of the variable of `brood serve` that wins over the file. An option
-of `brood serve`, such as `--otlp`, wins over all and is not in the list. Where `waitsForServe` is
-true, a change waits for the next start of `brood serve`. `unknown` names keys of the file this
-version does not know. A file that cannot be read, or that holds a value not allowed, gets `500`
-with its name and the key.
+of `brood serve`, such as `--otlp`, wins over all and is not in the list. `unknown` names keys of
+the file this version does not know. A file that cannot be read, or that holds a value not allowed,
+gets `500` with its name and the key.
 
 ### `PATCH /api/v1/settings`
 
@@ -452,7 +451,29 @@ back to its built-in value:
 `logins.trusted` is an object of sources and their logins, such as `{ "github.com/me/*": "host" }`,
 and a change replaces it as a whole. An unknown key or a value not allowed gets `400`, and nothing
 changes. Where the file holds another
-wrong value besides, the change is made, and the answer is `500` with the fault that is left.
+wrong value besides, the change is made, and the answer is `500` with the fault that is left. No
+change waits for a new start of `brood serve`: it takes up one of `telemetry.otlp` within 10
+seconds, unless `--otlp` or a variable names the collector.
+
+### `GET /api/v1/telemetry`
+
+Whether the export of `brood serve` to a collector is on, what named the collector, and how the last
+export of each signal went
+([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)):
+
+```json
+{ "isOn": true, "from": "file", "signals": {
+    "metrics": { "state": "arrives", "url": "http://localhost:4318/v1/metrics", "arrived": 1797768000, "failed": null },
+    "logs": { "state": "waiting", "url": "http://localhost:4318/v1/logs", "arrived": null, "failed": null },
+    "traces": { "state": "fails", "url": "http://localhost:4318/v1/traces", "arrived": null,
+      "failed": { "at": 1797768000, "reason": "<sentence>" } } } }
+```
+
+`from` is `--otlp`, the name of a variable, `file`, or `null` where the export is off. `state` is
+`off` where the signal is not sent, `waiting` before its first export, and `arrives` or `fails` by
+the last one. `url` names no user, password, or query. `arrived` and `at` are the seconds since 1970
+of the last export that arrived and of the last one that failed. The status begins anew with each
+collector.
 
 ### `GET /api/v1/logins`
 
@@ -557,7 +578,7 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "logins": null, "display": false }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "logins": null, "display": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
@@ -565,7 +586,10 @@ folder to clone a Git URL into, in place of the volume `dc-projects`. Where it i
 `null`, the setting `start.cloneInto` holds, and an empty text means the volume. `claude` is
 optional, and the setting `start.claude` holds where it is left out: with it, the start installs
 Claude Code where the Workspace's user lacks it, from the host's copy of Anthropic's release
-([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
+([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)). `gh` is the same for `gh`, with the
+setting `start.gh`
+([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)). Neither changes which
+logins the Workspace gets.
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `hostCommand` in its
@@ -575,8 +599,9 @@ another by then, the start is refused with that one. `allowHostPaths` and
 the variables that it may read, for a new container or in the commands of one that exists
 ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace. With `:claude` or `:gh` behind
-it, as in `host:gh`, only that program gets its login
-([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)). Where it is left out or
+it, as in `host:gh`, only that program gets its login. Two such words with a comma, as in
+`host:claude,work:gh`, give each program a source of its own
+([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). Where it is left out or
 `null`, a local folder gets what the setting `logins.default` says. A Git URL gets what a trusted
 source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
@@ -599,10 +624,10 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | A mount of the Definition is left out, since it is a login's folder or lies at a login's place; the sentence says what lies there now. One for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
-| `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-gh-kept-on-host](adr/OPS-gh-kept-on-host.md)). |
+| `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)). |
 | `{"phase":"loading-gh","detail":null}` | Loading the latest release of `gh` on the host, which had no copy of it. |
-| `{"phase":"installing-gh","detail":"<sentence>"}` | Installing `gh`, which a Workspace with its login lacked. `detail` is `null`, or says why the host's copy was not checked for a newer version. |
-| `{"phase":"gh-missing","detail":"<sentence>"}` | The Workspace has the login of `gh` and no `gh`; the sentence says why. The start goes on. |
+| `{"phase":"installing-gh","detail":"<sentence>"}` | Installing `gh`, which the Workspace lacked. `detail` is `null`, or says why the host's copy was not checked for a newer version. |
+| `{"phase":"gh-missing","detail":"<sentence>"}` | The Workspace has no `gh`, though the start was to install it; the sentence says why. The start goes on. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; a `--security-opt` of `runArgs`; a mount of the engine's socket; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"selinux-off","detail":"<sentence>"}` | The new container binds a host path under an engine that confines by SELinux, and runs with `label=disable`, without SELinux separation from the host ([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)). |
@@ -712,7 +737,7 @@ answers `409` with them, as the removal does, and changes nothing. The body is o
 each part of it:
 
 ```json
-{ "noCache": false, "claude": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "logins": null, "display": false }
+{ "noCache": false, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "logins": null, "display": false }
 ```
 
 `noCache` pulls the base image again, and builds and installs everything anew. The others are those

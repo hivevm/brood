@@ -507,7 +507,7 @@ async fn main() -> ExitCode {
 type Done = Result<(), Box<dyn std::error::Error>>;
 
 /// Reads the settings, and names the keys of the file Brood does not know, once for each run
-/// (API-settings-name-trusted-urls §6).
+/// (API-settings-hold-without-restart §6).
 fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     let kept = settings::Kept::read(&|name| std::env::var(name).ok())?;
     for key in &kept.unknown {
@@ -516,7 +516,7 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-chosen-per-program
+/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-sourced-per-program
 /// §11), or changes the list of trusted sources (SEC-logins-given-by-trusted-sources §4).
 async fn logins(action: Option<LoginsAction>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
@@ -583,7 +583,8 @@ async fn confirmed(question: String) -> Result<bool, Box<dyn std::error::Error>>
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
-/// `brood settings`: lists the settings, or changes one first (API-settings-name-trusted-urls §7).
+/// `brood settings`: lists the settings, or changes one first
+/// (API-settings-hold-without-restart §7).
 fn change_settings(key: Option<String>, value: Option<String>, unset: Option<String>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     let change = match (key, value) {
@@ -618,7 +619,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     let wanted = Wanted::of(&request);
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-logins-chosen-per-program §3, SEC-engine-socket-kept-out §3).
+    // SEC-logins-sourced-per-program §3, SEC-engine-socket-kept-out §3).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {

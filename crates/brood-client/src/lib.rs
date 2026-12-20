@@ -409,7 +409,7 @@ impl Connection {
     }
 
     /// `read_file_up_to` for a file that is shown to a person: the server refuses the file of a
-    /// login, by whatever path or link it is named (SEC-logins-chosen-per-program §10).
+    /// login, by whatever path or link it is named (SEC-logins-sourced-per-program §10).
     pub async fn show_file_up_to(
         &mut self,
         path: &str,
