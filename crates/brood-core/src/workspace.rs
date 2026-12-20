@@ -1374,8 +1374,11 @@ async fn create<B: Backend>(
         container_spec.userns = Some("keep-id".into());
     }
     // A container has its image's labels too, and a repository writes its Dockerfile. So each of
-    // Brood's that this container was not given is emptied, and none speaks for Brood.
-    let foreign = held.labels.into_keys().filter(|l| l.starts_with("brood."));
+    // Brood's that this container was not given is emptied, and none speaks for Brood. The two that
+    // Brood writes into the image it derives stay: they tell what it holds, and decide nothing here.
+    let of_image = [features::FEATURES_LABEL, crate::ids::KEPT_LABEL];
+    let foreign = held.labels.into_keys();
+    let foreign = foreign.filter(|l| l.starts_with("brood.") && !of_image.contains(&l.as_str()));
     let foreign: HashMap<String, String> = foreign.map(|l| (l, String::new())).collect();
     for (label, empty) in &foreign {
         let own = &mut container_spec.labels;
@@ -2681,6 +2684,7 @@ mod tests {
             (NAME_LABEL, "other"),
             (HOST_PORTS_LABEL, "5432"),
             (crate::display::DISPLAY_LABEL, "1"),
+            (features::FEATURES_LABEL, "[]"),
             ("maintainer", "me"),
         ];
         let image = crate::ImageInfo {
@@ -2699,7 +2703,10 @@ mod tests {
         assert_eq!(created.labels[HOST_PORTS_LABEL], "");
         assert!(host_ports_of(&created.labels).is_empty());
         assert!(!has_display(&created.labels));
-        assert!(!created.labels.contains_key("maintainer"));
+        // What the image tells of itself stays as the image has it.
+        for kept in [features::FEATURES_LABEL, "maintainer"] {
+            assert!(!created.labels.contains_key(kept), "{kept}");
+        }
     }
 
     // Verifies: OPS-telemetry-of-serve-and-workspaces
