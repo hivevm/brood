@@ -1,0 +1,245 @@
+//! The page of the web UI in a headless Chromium, driven over the DevTools protocol.
+//!
+//! A test asks the page by a JavaScript expression and waits until it holds. Without a browser the
+//! tests say that they skipped; in CI, where `CI` is set, they fail, so that none is skipped there
+//! unseen.
+
+use std::io::{BufRead, BufReader};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
+
+use super::{FIRST, Fake, Served, TWO, conversations};
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// How long the page may take until an expression holds.
+const WAIT: Duration = Duration::from_secs(20);
+
+/// The browser the tests run, or `None` where there is none.
+fn browser() -> Option<std::path::PathBuf> {
+    let found = std::env::split_paths(&std::env::var_os("PATH")?)
+        .flat_map(|dir| ["chromium", "google-chrome", "chromium-browser"].map(|b| dir.join(b)))
+        .find(|path| path.is_file());
+    assert!(
+        found.is_some() || std::env::var_os("CI").is_none(),
+        "no Chromium on the PATH, which CI needs"
+    );
+    found
+}
+
+/// One tab of a browser of its own, which ends with it.
+struct Page {
+    process: Child,
+    profile: std::path::PathBuf,
+    socket: Socket,
+    session: Value,
+    calls: u64,
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+        let _ = std::fs::remove_dir_all(&self.profile);
+    }
+}
+
+impl Page {
+    /// Opens the page of `served` as `brood serve` prints it, or `None` without a browser.
+    async fn open(served: &Served, case: &str) -> Option<Self> {
+        let Some(browser) = browser() else {
+            eprintln!("skipped: no Chromium on the PATH");
+            return None;
+        };
+        let profile =
+            std::env::temp_dir().join(format!("brood-page-{}-{case}", std::process::id()));
+        let mut process = Command::new(browser)
+            // The page is the test's own, and a container lets no sandbox of Chromium's start.
+            .args([
+                "--headless=new",
+                "--no-sandbox",
+                "--disable-gpu",
+                "--disable-dev-shm-usage",
+                "--no-first-run",
+                "--window-size=1200,700",
+                "--remote-debugging-port=0",
+            ])
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .arg("about:blank")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(process.stderr.take().unwrap()).lines();
+        let address = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find_map(|l| l.strip_prefix("DevTools listening on ").map(str::to_string))
+            .expect("the browser names its address");
+        // What it prints later is read too, or it would wait for a reader.
+        std::thread::spawn(move || lines.for_each(drop));
+        let (socket, _) = tokio_tungstenite::connect_async(&address).await.unwrap();
+        let mut page = Self {
+            process,
+            profile,
+            socket,
+            session: Value::Null,
+            calls: 0,
+        };
+        let url = format!("http://{}/?token={}", served.address, served.token);
+        let target = page
+            .call("Target.createTarget", json!({ "url": url }))
+            .await["targetId"]
+            .clone();
+        let attach = json!({ "targetId": target, "flatten": true });
+        page.session = page.call("Target.attachToTarget", attach).await["sessionId"].clone();
+        Some(page)
+    }
+
+    async fn call(&mut self, method: &str, params: Value) -> Value {
+        self.calls += 1;
+        let mut call = json!({ "id": self.calls, "method": method, "params": params });
+        if !self.session.is_null() {
+            call["sessionId"] = self.session.clone();
+        }
+        self.socket
+            .send(Message::text(call.to_string()))
+            .await
+            .unwrap();
+        loop {
+            let message = tokio::time::timeout(WAIT, self.socket.next())
+                .await
+                .unwrap_or_else(|_| panic!("{method} got no answer"))
+                .unwrap()
+                .unwrap();
+            let Ok(text) = message.to_text() else {
+                continue;
+            };
+            let Ok(mut answer) = serde_json::from_str::<Value>(text) else {
+                continue;
+            };
+            if answer["id"] == self.calls {
+                assert!(answer["error"].is_null(), "{method}: {}", answer["error"]);
+                return answer["result"].take();
+            }
+        }
+    }
+
+    /// What `expression` is in the page, or what it threw.
+    async fn ask(&mut self, expression: &str) -> Result<Value, String> {
+        let asked = json!({
+            "expression": expression, "returnByValue": true, "awaitPromise": true, "userGesture": true,
+        });
+        let mut answer = self.call("Runtime.evaluate", asked).await;
+        match answer.get("exceptionDetails") {
+            Some(thrown) => Err(thrown.to_string()),
+            None => Ok(answer["result"]["value"].take()),
+        }
+    }
+
+    /// Runs `script`, which must not throw.
+    async fn run(&mut self, script: &str) {
+        self.ask(script)
+            .await
+            .unwrap_or_else(|e| panic!("{script}: {e}"));
+    }
+
+    /// Waits until `expression` is true. One that throws, as before the page is there, is not.
+    async fn until(&mut self, expression: &str) {
+        let since = Instant::now();
+        loop {
+            let last = self.ask(expression).await;
+            if last == Ok(Value::Bool(true)) {
+                return;
+            }
+            if since.elapsed() > WAIT {
+                let shown = self.ask("document.body.innerText").await;
+                panic!("never true: {expression}\nlast: {last:?}\nshown: {shown:?}");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+/// The line of a transcript for one message, the `n`th of it.
+fn line(n: usize, role: &str, text: &str) -> String {
+    let content = match role {
+        "assistant" => json!([{ "type": "text", "text": text }]),
+        _ => json!(text),
+    };
+    let at = format!("2026-12-20T{:02}:{:02}:00.000Z", n / 60, n % 60);
+    json!({
+        "type": role, "uuid": format!("line-{n}"), "timestamp": at,
+        "message": { "role": role, "content": content },
+    })
+    .to_string()
+}
+
+/// Opens the Workspace `alpha` and, in its chat, the menu of the conversations.
+const OPEN_CHAT: &str = r#"
+    document.querySelector('#workspaces [data-name="alpha"]').click();
+    document.querySelector('[role="tab"][data-tab="claude"]').click()"#;
+const OPEN_MENU: &str = r#"document.getElementById("conversations").click()"#;
+const PROMPTS: &str = r##"[...document.querySelectorAll("#conversations-menu .prompt-entry")].map((b) => b.textContent)"##;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menu_of_the_conversations_goes_to_each_prompt_of_the_chat() {
+    //! Verifies: API-conversations-listed-by-transcript G-36
+    let (home, transcripts, claude) = conversations("page-prompts");
+    // Long enough that the first part of 1 MiB does not hold the first prompts.
+    let long = "A long answer. ".repeat(6000);
+    let lines: Vec<String> = (0..40)
+        .map(|n| match n % 2 {
+            0 => line(n, "user", &format!("Prompt number {}", n / 2)),
+            _ => line(n, "assistant", &long),
+        })
+        .collect();
+    std::fs::write(
+        transcripts.join(format!("{FIRST}.jsonl")),
+        lines.join("\n") + "\n",
+    )
+    .unwrap();
+    std::fs::write(home.join("agents.json"), "[]").unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "prompts").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    page.run(OPEN_MENU).await;
+    let entry = format!(r#"document.querySelector('#conversations-menu [title="{FIRST}"]')"#);
+    page.until(&format!("{entry} !== null")).await;
+    // Of a conversation that is not the chat's, no prompt is listed.
+    assert_eq!(page.ask(PROMPTS).await, Ok(json!([])));
+    page.run(&format!("{entry}.click()")).await;
+    page.until(r##"document.querySelectorAll("#history .message.user").length > 0"##)
+        .await;
+
+    page.run(OPEN_MENU).await;
+    page.until(&format!(
+        r#"{PROMPTS}.at(0) === "Show earlier prompts" && {PROMPTS}.at(-1) === "Prompt number 19""#
+    ))
+    .await;
+    page.run(r##"document.querySelector(".earlier-prompts").click()"##)
+        .await;
+    page.until(&format!(r#"{PROMPTS}[0] === "Prompt number 0""#))
+        .await;
+    assert_eq!(page.ask(&format!("{PROMPTS}.length")).await, Ok(json!(20)));
+
+    page.run(r##"[...document.querySelectorAll(".prompt-entry")].find((b) => b.textContent === "Prompt number 3").click()"##)
+        .await;
+    page.until(
+        r##"(() => {
+            const bubble = [...document.querySelectorAll("#history .bubble")].find((b) => b.textContent === "Prompt number 3");
+            const [at, box] = [bubble, document.getElementById("chat")].map((n) => n.getBoundingClientRect());
+            return at.top >= box.top && at.top < box.top + 100 && !document.querySelector("#conversations-menu:popover-open");
+        })()"##,
+    )
+    .await;
+}

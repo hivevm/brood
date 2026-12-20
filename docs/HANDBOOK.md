@@ -862,6 +862,9 @@ too. The one you choose shows its history in the chat, the latest messages first
 a click: what you and Claude Code said, what it thought, and the tools it used, with their input and
 result. The page reads it from Claude Code's own record each time and stores none of it.
 
+Under the conversation the chat shows, the list names your prompts in it, the first above. Choose
+one to go to its place in the chat. *Show earlier prompts* reads the ones before.
+
 - **One that runs elsewhere,** as in a shell, is followed every three seconds, and takes no prompt
   from the chat, since two that write one conversation lose messages. The line above the prompt
   opens its terminal, where Brood has one, or goes on in a copy.

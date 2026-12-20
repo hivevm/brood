@@ -6,4 +6,5 @@
   counts both as tested. The maintainer keeps the criteria.
 - **Where:** `crates/brood-api/web/claude.js`, `conversations.js`, and `app.js`. The tests with the
   markers are in `crates/brood-api/tests/api.rs`.
-- **Not known:** which runtime is to run the page's scripts in a test. The repository has none.
+- **The runtime:** the tests in `crates/brood-api/tests/page/` run the page in a headless Chromium.
+  The first one decides the list of prompts. Those for the points above are to follow there.

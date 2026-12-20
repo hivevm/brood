@@ -1726,8 +1726,52 @@ document.addEventListener("visibilitychange", () => {
 });
 
 // The menu of the conversations: each by its title, or the time of its last change until that is
-// read, and whether it runs.
+// read, and whether it runs. Under the chat's own stand the user's prompts.
 const MOST_CONVERSATIONS = 30;
+
+// The user's prompts in the chat's conversation, as entries that go to their place in the chat, the
+// first above. Where the transcript holds earlier messages, one more entry reads them.
+function promptEntries(menu, workspace) {
+  const { name } = workspace;
+  const history = historyOf(name);
+  const entryOf = (text, onClick) => {
+    const entry = element("button", { type: "button", role: "menuitem", className: "prompt-entry", title: text.slice(0, 500) },
+      element("span", { className: "label", textContent: text.replace(/\s+/g, " ").slice(0, 120) }));
+    entry.addEventListener("click", onClick);
+    return entry;
+  };
+  const entries = spokenIn(name).filter((m) => m.role === "user").map((message) => entryOf(message.text, () => {
+    menu.hidePopover();
+    showMessage(message);
+  }));
+  if (!history?.earlier) return entries;
+  const earlier = entryOf("Show earlier prompts", async () => {
+    earlier.disabled = true;
+    await showEarlier(earlier, history);
+    if (!still(workspace) || historyOf(name) !== history || !menu.matches(":popover-open")) return;
+    const isFocused = menu.contains(document.activeElement) || document.activeElement === document.body;
+    const before = [...menu.querySelectorAll(".prompt-entry")];
+    const anew = promptEntries(menu, workspace);
+    before[0].before(...anew);
+    for (const entry of before) entry.remove();
+    if (isFocused) anew[0]?.focus();
+  });
+  earlier.classList.add("earlier-prompts");
+  return [earlier, ...entries];
+}
+
+// Brings a message of the history into view and marks it for a moment.
+function showMessage(message) {
+  // A history drawn anew may have built the message again.
+  const node = message.node;
+  if (!node?.isConnected) return;
+  node.scrollIntoView({ block: "start" });
+  node.classList.remove("found");
+  // The mark starts again where the same prompt is chosen twice.
+  void node.offsetWidth;
+  node.classList.add("found");
+  node.addEventListener("animationend", () => node.classList.remove("found"), { once: true });
+}
 
 async function fillConversations(menu) {
   const workspace = selected;
@@ -1754,7 +1798,7 @@ async function fillConversations(menu) {
     });
     return { c, label, entry };
   });
-  menu.replaceChildren(...entries.map(({ entry }) => entry),
+  menu.replaceChildren(...entries.flatMap(({ c, entry }) => (c.id === chatOf(workspace.name).conversation ? [entry, ...promptEntries(menu, workspace)] : [entry])),
     ...(all.length ? [] : [note("Claude Code has no conversation in this folder.")]),
     ...(all.length > shown.length ? [note(`The latest ${shown.length} of ${all.length}; \`claude --resume\` in the terminal offers all.`)] : []));
   if (entries.length) focusChosen(menu);

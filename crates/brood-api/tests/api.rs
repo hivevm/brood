@@ -7,6 +7,8 @@
 #[path = "../../brood-client/tests/common/mod.rs"]
 mod common;
 
+mod page;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

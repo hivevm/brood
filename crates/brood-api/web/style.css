@@ -573,6 +573,10 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
   overflow-wrap: anywhere;
 }
 
+/* A prompt chosen in the menu of the conversations, marked for a moment. */
+.message.user.found .bubble { animation: found 2s ease-out; }
+@keyframes found { from { box-shadow: 0 0 0 2px var(--send); } to { box-shadow: 0 0 0 2px transparent; } }
+
 .message.error .markdown { color: var(--danger); }
 .message .meta { margin-top: 0.75rem; font-size: 0.75rem; color: var(--muted); }
 .message details.stderr { margin-top: 0.4rem; font-size: 0.8rem; color: var(--muted); }
@@ -721,6 +725,9 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 #conversations { color: var(--muted); }
 #conversations-menu { max-width: min(30rem, 90vw); }
 #conversations-menu .label { overflow: hidden; text-overflow: ellipsis; }
+#conversations-menu .prompt-entry { padding: 0.25rem 0.6rem 0.25rem 1.6rem; color: var(--muted); font-size: 0.85rem; }
+#conversations-menu .prompt-entry:focus, #conversations-menu .prompt-entry:hover { color: var(--text); }
+#conversations-menu .earlier-prompts { font-style: italic; }
 #conversations-menu p { margin: 0; padding: 0.4rem 0.6rem; color: var(--muted); font-size: 0.85rem; }
 #remote::before { content: ""; width: 0.5rem; height: 0.5rem; border: 1px solid currentColor; border-radius: 50%; }
 #remote[aria-pressed="true"] { color: var(--text); }
