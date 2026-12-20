@@ -765,6 +765,10 @@ where nothing is known of its end, as of one that waits for your permission. A c
 in the background is green once it was started. A click opens its input and its result, the first
 10,000 characters of each; an image in a result shows as *[image]*.
 
+**What an agent reports.** The report of an agent, and that a command in the background ended, reach
+Claude Code as a user's message. The chat shows them as a line, such as *Report of an agent*, that
+opens to the text. A prompt you send while Claude Code works stands where Claude Code took it up.
+
 **What it thinks.** While it thinks, that line says *Thinking* with the seconds. After that a line
 such as *Thought for 46s* stays, and opens to a summary of the thought where Claude Code gives one;
 one too old for that gives none. The time holds the wait for the model too, and a thought of less
@@ -830,6 +834,11 @@ A file an answer names, by a link or by a path such as `src/main.rs:12`, opens b
 click: Markdown rendered or as its source, any other text with its line numbers. It can be copied
 and downloaded. A name without a folder, such as `Cargo.toml`, or without an extension opens only
 where it is a link.
+
+Where the remote `origin` of the Workspace's folder is on GitHub, `#12`, `owner/repo#12`, and the
+hash of a commit in an answer are links to it, as in rendered Markdown. The folder must be the top
+of its repository, and no submodule. Brood does not check that GitHub has what they name, so a color
+such as `#333` is a link too. A hash of twelve digits is none, since it is rather a container's id.
 
 Strokes beside rendered Markdown stand for its headings: the colored one shows where you read, and
 under the pointer they open to a list that goes to the heading you click. Markdown larger than 256

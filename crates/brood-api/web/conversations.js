@@ -32,6 +32,53 @@ function parsed(lines) {
 // What Claude Code or an editor puts into a user's message beside what the user wrote.
 const ADDED = /^\s*<(task-notification|system-reminder|local-command-\w+|bash-\w+|ide_\w+)\b/;
 
+// What stands in `text` from the first `open` to the first `close` after it, or to the last one;
+// null without both.
+function within(text, open, close, toLast = false) {
+  const start = text.indexOf(open) + open.length;
+  const end = toLast ? text.lastIndexOf(close) : text.indexOf(close, start);
+  return start >= open.length && end >= start ? text.slice(start, end).trim() : null;
+}
+
+// What an agent, a command in the background, or another session of Claude Code told this one, which
+// comes as a user's message: what it is `about`, its `text`, and whether it `failed`. Null for what
+// the user wrote. Where Claude Code does not say whose a text is, the user may have pasted a report
+// and asked about it, so there it must hold nothing else.
+function reportOf(text, origin) {
+  const isMarked = ["peer", "task-notification"].includes(origin?.kind);
+  if (origin?.kind && !isMarked) return null;
+  if (/^\s*<task-notification>/.test(text)) {
+    if (!isMarked && !text.trimEnd().endsWith("</task-notification>")) return null;
+    const result = within(text, "<result>", "</result>", true) ?? within(text, "<event>", "</event>", true) ?? "";
+    // The report itself is a message of its own then.
+    const isElsewhere = result.startsWith("This agent's report was delivered to you as a message");
+    return {
+      about: within(text, "<summary>", "</summary>") || "A task in the background ended",
+      text: isElsewhere ? "" : result,
+      failed: text.includes("<status>failed</status>"),
+    };
+  }
+  const sent = /^\s*(?:Another Claude session sent a message:\s*)?<(agent|cross-session)-message\b[^>]*>([\s\S]*)<\/\1-message>([\s\S]*)$/.exec(text);
+  // After it stands at most a note to Claude, of one paragraph.
+  if (!sent || !(isMarked || /^(?:(?:That "other Claude session" is|This came from another Claude session)[^\n]*)?$/.test(sent[3].trim()))) return null;
+  // One more note stands before the report of an agent, which is indented.
+  const report = /^\s*(?:<artifact-content[^>]*>\s*)?\[Subagent hand-back\][^\n]*\n([\s\S]*)$/.exec(sent[2]);
+  return {
+    about: report ? "Report of an agent" : sent[1] === "agent" ? "Message of an agent" : "Message of another session",
+    text: (report ? report[1].replace(/^ {2}/gm, "") : sent[2]).trim(),
+    failed: false,
+  };
+}
+
+// A prompt that came while Claude Code worked stands in the transcript as an attachment, with the
+// `uuid` its output gives it. This makes it the line of a user's message.
+function unqueued(line) {
+  const queued = line.type === "attachment" && line.attachment?.type === "queued_command" ? line.attachment : null;
+  if (!queued) return line;
+  const { prompt: content, origin, source_uuid: uuid = line.uuid } = queued;
+  return { type: "user", message: { content }, origin, uuid, timestamp: line.timestamp, isSidechain: line.isSidechain, isMeta: queued.isMeta };
+}
+
 // A command of Claude Code's as the user typed it, or the text as it is.
 function typed(text) {
   if (!/^\s*<command-\w+>/.test(text)) return text;
@@ -39,27 +86,38 @@ function typed(text) {
   return `${part("name")} ${part("args")}`.trim();
 }
 
-// What one line of a transcript, or of Claude Code's output, says: `{role, text}` of the user and the
-// assistant, `{role: "tools", tools}` with the `id`, the `name`, what it is `about`, and the `input` of
-// each, `{role: "results", results}` with the `id` of the tool, its `text`, and whether it `failed`, and
-// `{role: "thought", text, seconds}`. Each has the `uuid` both give the line. A thought took the time
-// since `from`, when the line before came, in milliseconds. It is null for a line of a kind not known
-// here.
-function said(line, from) {
+// What one line of a transcript, or of Claude Code's output, says: `{role, text}` of the user and
+// the assistant, `{role: "tools", tools}` with the `id`, the `name`, what it is `about`, and the
+// `input` of each, `{role: "results", results}` with the `id` of the tool, its `text`, and whether
+// it `failed`, `{role: "thought", text, seconds}`, and `{role: "report", about, text, failed}`.
+// Each has the `uuid` both give the line. A thought took the time since `from`, when the line
+// before came, in milliseconds. It is null for a line of a kind not known here.
+function said(given, from) {
+  const line = unqueued(given);
   const content = line.message?.content;
   if (!["user", "assistant"].includes(line.type) || !(typeof content === "string" || Array.isArray(content))) return null;
-  // What a subagent said, what Claude Code told itself, and its summary of what came before.
-  if (line.isSidechain || line.isMeta || line.isCompactSummary) return [];
+  // What a subagent said, and Claude Code's summary of what came before.
+  if (line.isSidechain || line.isCompactSummary) return [];
   const { uuid, timestamp } = line;
-  const messages = [];
-  const took = from ? Math.round((Date.parse(timestamp) - from) / 1000) : null;
   const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
+  const messages = [];
+  // One that waited came before the lines around it.
+  const isQueued = given !== line;
+  const texts = [];
+  for (const { text } of blocks.filter((b) => b?.type === "text" && typeof b.text === "string")) {
+    const report = line.type === "user" ? reportOf(text, line.origin) : null;
+    if (report) messages.push({ role: "report", ...report, uuid, at: timestamp, isQueued });
+    else texts.push(text);
+  }
+  // What Claude Code told itself, such as the text of a skill: its transcript says `isMeta`, and its
+  // output `isSynthetic`.
+  if (line.isMeta || line.isSynthetic) return messages;
+  const took = from ? Math.round((Date.parse(timestamp) - from) / 1000) : null;
   // Claude Code may keep the text of a thought to itself; that it thought still shows.
   const thoughts = blocks.filter((b) => b?.type === "thinking");
   const thought = thoughts.map((b) => b.thinking).filter((t) => typeof t === "string").join("\n\n").trim();
   const seconds = took >= 1 ? took : null;
   if (line.type === "assistant" && thoughts.length && (thought || seconds)) messages.push({ role: "thought", text: thought, seconds, uuid, at: timestamp });
-  const texts = blocks.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text);
   const text = (line.type === "user" ? texts.filter((t) => !ADDED.test(t)).map(typed) : texts).join("\n\n").trim();
   if (text) messages.push({ role: line.type, text, uuid, at: timestamp });
   const tools = blocks.filter(isTool)
@@ -68,24 +126,28 @@ function said(line, from) {
   const results = blocks.filter((b) => b?.type === "tool_result")
     .map((b) => ({ id: b.tool_use_id, text: resultText(b.content), failed: b.is_error === true }));
   if (line.type === "user" && results.length) messages.push({ role: "results", results, uuid, at: timestamp });
-  return messages;
+  return isQueued ? messages.map((message) => ({ ...message, isQueued })) : messages;
 }
 
 export const spoken = (line, from) => said(line, from) ?? [];
 
 // The messages that the lines of a transcript hold, how many lines were of a kind known here, the
-// `first` of these, and when the `last` came. `from` is when the line before them came.
+// `first` of these, how many messages `lead` it, and when the `last` came. `from` is when the line
+// before them came. A prompt that waited is neither first nor last, since it has the time it was sent.
 export function messagesOf(lines, from = null) {
-  let first = null, last = from;
-  const read = parsed(lines).map((line) => {
-    const messages = said(line, last);
-    if (messages && !line.isSidechain) {
-      first ??= line;
+  let first = null, last = from, lead = 0, known = 0;
+  const messages = [];
+  for (const line of parsed(lines)) {
+    const read = said(line, last);
+    if (!read) continue;
+    known += 1;
+    if (!line.isSidechain && line.type !== "attachment") {
+      if (!first) [first, lead] = [line, messages.length];
       last = Date.parse(line.timestamp) || last;
     }
-    return messages;
-  }).filter(Boolean);
-  return { messages: read.flat(), known: read.length, first, last };
+    messages.push(...read);
+  }
+  return { messages, known, first, lead: first ? lead : messages.length, last };
 }
 
 // What a part of a transcript calls its conversation: its title, else a prompt; null without one.
@@ -121,8 +183,9 @@ export class History {
     Object.assign(this, { workspace, id, messages: [], start: null, end: null, known: 0 });
     this.reading = Promise.resolve();
     // The first line known here, and when the last one came: a thought at the edge of a part took the
-    // time since the line in the part beside it.
+    // time since the line in the part beside it. Prompts that waited may `lead` the first line.
     this.first = null;
+    this.lead = 0;
     this.lastAt = null;
     // The thoughts opened to be read, by their `uuid`.
     this.opened = new Set();
@@ -171,7 +234,7 @@ export class History {
         this.end = part.end;
         this.start = part.end;
         this.before(part);
-        for (let n = 1; n < FIRST_PARTS && this.earlier && this.messages.filter((m) => !["thought", "results"].includes(m.role)).length < FIRST_MESSAGES; n += 1) {
+        for (let n = 1; n < FIRST_PARTS && this.earlier && this.messages.filter((m) => !["thought", "results", "report"].includes(m.role)).length < FIRST_MESSAGES; n += 1) {
           this.before(await this.part(`?before=${this.start}`));
         }
         return true;
@@ -182,14 +245,14 @@ export class History {
         // A transcript shorter than before was written anew, and is read from its end again.
         if (part.size < this.end) {
           const last = await this.part();
-          Object.assign(this, { messages: [], start: last.end, end: last.end, known: 0, first: null, lastAt: null });
+          Object.assign(this, { messages: [], start: last.end, end: last.end, known: 0, first: null, lead: 0, lastAt: null });
           this.before(last);
           return true;
         }
         if (part.end <= this.end) return isNew;
         this.end = part.end;
-        const { messages, known, first, last } = messagesOf(part.lines, this.lastAt);
-        this.first ??= first;
+        const { messages, known, first, lead, last } = messagesOf(part.lines, this.lastAt);
+        if (!this.first) Object.assign(this, { first, lead: this.messages.length + lead });
         this.lastAt = last;
         this.known += known;
         this.messages.push(...messages);
@@ -206,11 +269,13 @@ export class History {
   }
 
   before(part) {
-    const { messages, known, first, last } = messagesOf(part.lines);
+    const { messages, known, first, lead, last } = messagesOf(part.lines);
     if (this.first && last) {
       const { uuid } = this.first;
-      this.messages = [...spoken(this.first, last), ...this.messages.filter((m) => m.uuid !== uuid)];
+      this.messages = this.messages.filter((m) => m.uuid !== uuid);
+      this.messages.splice(this.lead, 0, ...spoken(this.first, last));
     }
+    this.lead = first ? lead : this.lead + messages.length;
     this.first = first ?? this.first;
     this.lastAt ??= last;
     this.start = part.start;

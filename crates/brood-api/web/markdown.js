@@ -3,8 +3,9 @@
 // sets their text, and never parses HTML, so that no answer can put markup or script on the page.
 // A link opens only where its address is http, https, or mailto. One to a file keeps
 // its address in `data-file`, and so does a code span that reads as a path; the page that shows the
-// text says what a click on it does. An image is a link to it. Nobody vetted the text, which may
-// be a whole file, so no pattern here may take long on an odd line.
+// text says what a click on it does. Where the page names the repository on GitHub, `#12`,
+// `owner/repo#12`, and the hash of a commit are links to GitHub. An image is a link to it. Nobody
+// vetted the text, which may be a whole file, so no pattern here may take long on an odd line.
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+#.-]*)/;
 // Whether `line` closes a fence opened by `marker`: the same character, at least as many, alone.
@@ -51,8 +52,12 @@ function cells(line) {
   return text.split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll("\\|", "|"));
 }
 
+// The address of the repository that the text rendered now speaks of, or null.
+let repository = null;
+
 // The blocks of `text`, as a fragment.
-export function render(text) {
+export function render(text, repo = null) {
+  repository = repo;
   const fragment = document.createDocumentFragment();
   fragment.append(...blocks(text.replace(/\r\n?/g, "\n").split("\n")));
   return fragment;
@@ -228,10 +233,17 @@ const INLINE = new RegExp([
   /\[((?:!\[[^[\]\n]*\]\([^()\n]*\)|[^\]\n])+)\]/.source + ADDRESS,
   /(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"\]])/.source,
   /!\[([^[\]\n]*)\]/.source + ADDRESS,
+  // A name with a dot, but for `.js`, is rather a file's; six digits are rather a color.
+  /(?<![\w/#&.-])([A-Za-z\d][\w-]*\/[\w-]+(?:\.js)?)?#([1-9]\d{0,4})(?![\w-])/.source,
+  // Twelve digits are rather a container's id, and those after a `:` a digest.
+  /(?<![\w/#.:-])((?=[\da-f]*[a-f])(?=[\da-f]*\d)(?![\da-f]{12}(?![\da-f]))[\da-f]{7,40})(?![\w/-]|\.\w)/.source,
 ].join("|"), "g");
 
 // A code span that names a file: a path with a folder and an extension, and maybe a line.
 const PATH = /^\.{0,2}\/?(?:[\p{L}\p{N}_@.+-]+\/)+[\p{L}\p{N}_@.+-]*\.[a-z]\w*(?::\d+(?:[:-]\d+)?)?$/iu;
+
+// The hash of a commit, alone in a code span.
+const COMMIT = /^(?=[\da-f]*[a-f])(?=[\da-f]*\d)(?![\da-f]{12}$)[\da-f]{7,40}$/;
 
 // The longest text whose marks are read; a longer one, which no person writes, stays as it is.
 const LONGEST = 10000;
@@ -249,7 +261,9 @@ function inline(text, linked = false) {
     } else if (m[2] !== undefined) {
       const code = m[3].replace(/^ (.+) $/, "$1");
       const span = node("code", { textContent: code });
-      out.push(!linked && PATH.test(code) ? fileLink(code, [span]) : span);
+      out.push(linked ? span
+        : PATH.test(code) ? fileLink(code, [span])
+          : repository && COMMIT.test(code) ? link(`${repository}/commit/${code}`, [span]) : span);
     } else if (m[4] !== undefined || m[5] !== undefined) {
       out.push(node("strong", {}, ...inline(m[4] ?? m[5], linked)));
     } else if (m[6] !== undefined) {
@@ -260,6 +274,12 @@ function inline(text, linked = false) {
       out.push(link(m[10], inline(m[9], true)));
     } else if (m[11] !== undefined) {
       out.push(linked ? m[11] : link(m[11], [m[11]]));
+    } else if (m[15] !== undefined) {
+      // GitHub leads from an issue's address to the pull request of that number.
+      const repo = m[14] ? `https://github.com/${m[14]}` : repository;
+      out.push(linked || !repository ? m[0] : link(`${repo}/issues/${m[15]}`, [m[0]]));
+    } else if (m[16] !== undefined) {
+      out.push(linked || !repository ? m[0] : link(`${repository}/commit/${m[16]}`, [m[0]]));
     } else {
       const name = m[12] || "image";
       out.push(linked ? name : link(m[13], [name]));

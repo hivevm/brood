@@ -784,16 +784,9 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
         "/vendor/xterm.mjs",
         "/vendor/xterm.css",
         "/vendor/addon-fit.mjs",
-        "/vendor/figtree.woff2",
     ] {
         let (status, head, _) = served.get(asset, &[("Cookie", &cookie)]).await;
         assert_eq!(status, 200, "{asset}: {head}");
-        assert_eq!(
-            asset.ends_with(".woff2"),
-            head.to_ascii_lowercase()
-                .contains("content-type: font/woff2"),
-            "{asset}: {head}"
-        );
     }
 }
 
@@ -872,10 +865,6 @@ async fn a_terminal_of_a_stopped_or_unknown_workspace_is_refused() {
 fn the_vendored_files_match_their_recorded_checksums() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
     let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
-    // A font the page does not find falls back unseen, so the style sheet names the file served.
-    let style = include_str!("../web/style.css");
-    assert!(style.contains(r#"src: url("/vendor/figtree.woff2") format("woff2");"#));
-    assert!(style.contains("font-family: Figtree, system-ui,"));
     let mut checked = 0;
     for line in sums.lines() {
         let (sum, file) = line.split_once("  ").expect("a line of sha256sum");
@@ -887,7 +876,7 @@ fn the_vendored_files_match_their_recorded_checksums() {
         assert_eq!(actual.split(' ').next(), Some(sum), "{file}");
         checked += 1;
     }
-    assert_eq!(checked, 4);
+    assert_eq!(checked, 3);
 }
 
 #[tokio::test(flavor = "multi_thread")]
