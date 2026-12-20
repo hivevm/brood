@@ -311,6 +311,8 @@
     <p>The container is replaced with a new one of its devcontainer.json as it is now. Its Sessions
       end, and what was installed in it by hand goes. <span id="rebuild-source"></span> and the
       volumes stay.</p>
+    <p id="rebuild-conversations">Its conversations with Claude Code lie in the container and go too, since
+      it has no login of Claude Code from outside.</p>
     <p class="muted">Where Brood refuses the devcontainer.json or the build fails, the container
       stays as it is.</p>
     <label class="check"><input type="checkbox" id="rebuild-anew"> Build without the cache, from a

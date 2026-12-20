@@ -44,7 +44,7 @@ async fn answer<B: Backend + 'static>(
     read: impl FnOnce(&dyn Fn(&str) -> Option<String>) -> Result<Kept, SettingsError> + Send + 'static,
 ) -> Response {
     let env = shared.env.clone();
-    let exports = shared.telemetry.is_some();
+    let exports = shared.exports;
     let done = tokio::task::spawn_blocking(move || {
         let env = |name: &str| env(name);
         read(&env).map(|kept| {

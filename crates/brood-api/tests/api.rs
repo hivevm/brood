@@ -306,6 +306,7 @@ impl Backend for Fake {
         Ok(())
     }
     async fn pull_anew(&self, image: &str) -> Result<(), CoreError> {
+        self.change("pull anew", image);
         self.pull(image).await
     }
 
@@ -1355,6 +1356,24 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     assert_eq!(given.len(), 10, "{given:?}");
     let endpoint = "OTEL_EXPORTER_OTLP_ENDPOINT=http://172.17.0.1:4318";
     assert!(given.iter().any(|e| e == endpoint), "{given:?}");
+    assert!(!patch(r#"{ "telemetry.otlp": null }"#).await);
+    assert_eq!(start().await, Vec::<String>::new());
+}
+
+// Verifies: SEC-logins-chosen-per-program
+#[tokio::test(flavor = "multi_thread")]
+async fn the_file_of_a_login_is_not_sent() {
+    // A login's file at a mount point, as a Definition may place it; every Linux host mounts this one.
+    let file = std::path::Path::new("/dev/shm/hosts.yml");
+    let mut made = std::fs::File::create_new(file).unwrap();
+    std::io::Write::write_all(&mut made, b"secret").unwrap();
+    let served = Served::start(Fake::with(TWO)).await;
+    let path = "/api/v1/workspaces/alpha/file?path=/dev/shm/hosts.yml";
+    let (status, body) = served.send("GET", path).await;
+    std::fs::remove_file(file).unwrap();
+    let body = String::from_utf8(body).unwrap();
+    assert_eq!(status, 403, "{body}");
+    assert!(!body.contains("secret"), "{body}");
 }
 
 // Verifies: API-settings-name-trusted-urls G-37
@@ -2386,6 +2405,8 @@ async fn a_rebuild_refuses_while_sessions_run_and_streams_its_steps() {
         assert!(answer.contains(message), "{answer}");
     }
     assert_eq!(ids(), ["new0"]);
+    let changes = fake.changes.lock().unwrap().clone();
+    assert!(changes.contains(&"pull anew debian".into()), "{changes:?}");
 
     let (status, _) = served.send("POST", "/api/v1/workspaces/gone/rebuild").await;
     assert_eq!(status, 404);

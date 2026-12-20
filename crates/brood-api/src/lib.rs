@@ -138,6 +138,9 @@ pub struct Settings {
     pub daemon_pid: DaemonPid,
     /// The export to a collector, where one is named (OPS-telemetry-of-serve-and-workspaces).
     pub telemetry: Option<Arc<telemetry::Telemetry>>,
+    /// `brood serve --otlp` named the collector, so that telemetry is on whatever the settings say
+    /// (OPS-telemetry-of-serve-and-workspaces §7).
+    pub exports: bool,
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
     /// (API-vscode-runs-with-aliases §4, §5).
     pub opener: brood_core::opener::Opener,
@@ -162,6 +165,7 @@ impl Settings {
             host_user: brood_core::git::host_user(),
             daemon_pid: Arc::new(|| Box::pin(async { None })),
             telemetry: None,
+            exports: false,
             opener: brood_core::opener::host(),
             list_wait: brood_client::LIST_WAIT,
         }
@@ -188,6 +192,7 @@ struct Shared<B> {
     host_user: String,
     daemon_pid: DaemonPid,
     telemetry: Option<Arc<telemetry::Telemetry>>,
+    exports: bool,
     opener: brood_core::opener::Opener,
     list_wait: std::time::Duration,
     /// The origins a browser sends from the server's own pages.
@@ -618,6 +623,7 @@ fn router_with<B: Backend + 'static>(
         host_user: settings.host_user,
         daemon_pid: settings.daemon_pid,
         telemetry: settings.telemetry,
+        exports: settings.exports,
         opener: settings.opener,
         list_wait: settings.list_wait,
         origins: [
@@ -1873,7 +1879,7 @@ async fn run_start_steps<B: Backend>(
         brood_core::settings::Asked {
             into: request.into.map(Into::into),
             claude: options.claude,
-            exports: shared.telemetry.is_some(),
+            exports: shared.exports,
             request: workspace::Request {
                 allow_host_command: options.allow_host_command,
                 logins,

@@ -884,6 +884,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     }
     let mut settings = brood_api::Settings::new(server_dir()?, token);
     settings.telemetry = exported.clone();
+    settings.exports = otlp.is_some() && exported.is_some();
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
     // (API-forwards-held-by-one-daemon §9, §11).

@@ -307,12 +307,25 @@ async fn the_start_dialog_switches_each_login_and_leaves_an_unknown_repository_w
     // Left as they were, the switches name no choice, and Brood decides.
     assert_eq!(page.ask(&format!("{last}.logins")).await, Ok(Value::Null));
 
-    // One switched on is the user's choice, and it outlives a change of the URL.
+    // What was chosen before a repository was named, or for another one, gives it no login.
+    for before in ["", "https://example.com/other/first.git"] {
+        page.run(r#"document.getElementById("new").click()"#).await;
+        page.run(&typed(before)).await;
+        page.run(r#"document.getElementById("login-claude").click()"#)
+            .await;
+        page.run(&typed("https://example.com/other/next.git")).await;
+        page.until(&format!(
+            "JSON.stringify({START}) === '[false,false,false]'"
+        ))
+        .await;
+        page.run(&typed("")).await;
+    }
+
+    // One switched on for the repository is the user's choice.
     page.run(r#"document.getElementById("new").click()"#).await;
-    page.run(&typed("https://example.com/other/lib.git")).await;
+    page.run(&typed("https://example.com/other/lib2.git")).await;
     page.run(r#"document.getElementById("login-gh").click()"#)
         .await;
-    page.run(&typed("https://example.com/other/lib2.git")).await;
     page.run(submit).await;
     page.until(&format!("{last}?.source.includes('lib2')"))
         .await;
@@ -392,8 +405,9 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     let held = || fake.containers.lock().unwrap()[0].id.clone();
     let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
     page.until(&format!("{item} !== null")).await;
-    // A shell may run in it by now, and the page asks about that too.
-    page.run("window.confirm = () => true").await;
+    // The shell the page opens runs in it, so the page asks about that too.
+    page.run("window.asked = []; window.agrees = false; window.confirm = (text) => { asked.push(text); return agrees; }")
+        .await;
     page.run(&format!("{item}.click()")).await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
@@ -412,8 +426,19 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         "{text}"
     );
     assert_eq!(held(), "id-alpha");
-    page.run("document.getElementById('rebuild-go').click()")
+    // Declined, the Workspace shows again as it was.
+    let shell = "document.getElementById('status').textContent.includes('Session')";
+    page.until(shell).await;
+    let go = "document.getElementById('rebuild-go').click()";
+    page.run(go).await;
+    page.until("asked.length === 1 && asked[0].includes('login shell')")
         .await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    assert_eq!(held(), "id-alpha");
+    page.run("agrees = true; document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.run(go).await;
     page.until("document.getElementById('start-log').textContent.includes('postAttachCommand')")
         .await;
     assert_eq!(held(), "id-alpha");
@@ -425,6 +450,18 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     page.until("!document.getElementById('workspace').hidden")
         .await;
     assert_eq!(held(), "new0");
+
+    // Where a rebuild before lost the container, the same button starts the Workspace.
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.until("document.getElementById('rebuild').open").await;
+    fake.containers.lock().unwrap().clear();
+    page.run(go).await;
+    let since = Instant::now();
+    while fake.containers.lock().unwrap().is_empty() {
+        assert!(since.elapsed() < WAIT, "nothing was started");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 /// A Claude Code in `home` that speaks the protocol of the chat: it asks to run `ls /srv` for each

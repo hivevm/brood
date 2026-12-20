@@ -201,11 +201,16 @@ Workspace's name in the web UI. The clone or folder and the volumes stay. Its Se
 you installed in the container by hand goes. Where Sessions run, `brood rebuild` asks and refuses as
 `brood stop` does; `--force` rebuilds it all the same.
 
-- **Nothing is lost by a mistake.** Brood reads the definition and builds the image first. Where it
-  refuses the one or fails at the other, the container runs on as it was.
+- **A mistake costs no container.** Brood reads the definition and builds the image first. Where it
+  refuses the one or fails at the other, the container runs on as it was. Only the engine itself can
+  fail after that, such as at a mount of a host folder that is missing. Then put it right and run
+  `brood up`, or *Start again* in the web UI.
+- **Conversations.** Without a login of Claude Code from outside, they lie in the container, and go
+  with it.
 - **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
   rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
-  again, such as `--allow-host-command` or `--allow-host-path`.
+  again, such as `--allow-host-command` or `--allow-host-path`. The web UI offers the paths and the
+  variables; a repository with an `initializeCommand` is rebuilt on the command line.
 - **Newer packages.** An image is used again while its Dockerfile and its files stay the same.
   `--no-cache`, or the checkbox in the web UI, pulls the base image again, and builds and installs
   everything anew. This needs the disk space of both images.
@@ -1014,7 +1019,7 @@ The output of a terminal is never sent, since it echoes what you type. The outpu
 with any secret it prints. A process shorter than about 2 seconds, or one that started before `brood
 serve`, is not sent. To export, `brood serve` keeps a tunnel to each running Workspace, and shows as
 one more watcher of each process it reads. A collector that is down costs nothing but the data of
-that time: nothing is printed, and no request waits for it.
+that time: nothing is printed, and no request waits for it
 ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
 
 #### Telemetry of the Workspaces' own software
@@ -1043,10 +1048,11 @@ collector has to listen on that address too. These settings decide the variables
 | `claude.telemetryRepository` | `true` | `OTEL_METRICS_INCLUDE_REPOSITORY` |
 
 - The dialog *Settings* of the web UI has them in its sections *Telemetry* and *Claude Code*.
-- A change holds for the next container; a Workspace that exists takes it up with [`brood
-  rebuild`](#rebuild-a-workspace). A variable that `containerEnv` sets itself wins. - Claude Code
-  names the account of its login in what it sends, its e-mail address included. It sends the text
-  of no prompt and no answer, unless a variable such as `OTEL_LOG_USER_PROMPTS` asks for it.
+- A change holds for the next container; a Workspace that exists takes it up with
+  [`brood rebuild`](#rebuild-a-workspace). A variable that `containerEnv` sets itself wins.
+- Claude Code names the account of its login in what it sends, its e-mail address included. It
+  sends the text of no prompt and no answer, unless a variable such as `OTEL_LOG_USER_PROMPTS`
+  asks for it.
 - Any process in a Workspace can send to that address, also one of a Git URL's repository.
 
 ## 10. When `brood up` refuses

@@ -75,7 +75,8 @@ function render() {
     }),
     ...workspaces.map((w) => {
       const start = startOf(w);
-      const open = start && start.state !== "done" ? start : null;
+      // After a rebuild that failed or was called off, its container runs on as it was.
+      const open = start && start.state !== "done" && !(start.request.rebuild && start.state === "failed") ? start : null;
       const button = element(
         "button",
         { type: "button" },
@@ -287,14 +288,15 @@ function forgetStart(start) {
 }
 
 // Begins a start, or with `rebuild`, the name of a Workspace, the replacement of its container.
-function begin({ withRemote = false, rebuild = null, ...request }, source) {
+// `had` is what that container has of logins and display, for the case that it is gone.
+function begin({ withRemote = false, rebuild = null, had = null, ...request }, source) {
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
   const start = {
     // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
     // runs.
-    request: { ...request, withRemote, rebuild },
+    request: { ...request, withRemote, rebuild, had },
     withRemote,
     source,
     label: rebuild ?? (source.split(/[/:]/).pop().replace(/\.git$/, "") || source),
@@ -334,7 +336,11 @@ function begin({ withRemote = false, rebuild = null, ...request }, source) {
       note(message.detail ? `${text} · ${message.detail}` : text, warnings.has(message.phase) ? "warning" : "");
     } else if (message.done) {
       start.name = message.done.name;
-      if (rebuild) forgetRuns(start.name);
+      if (rebuild) {
+        forgetRuns(start.name);
+        // Without a login of Claude Code from outside, its conversations lay in the container.
+        if (!hasClaude((request.logins ?? had?.logins) || "none")) forgetChat(start.name);
+      }
       // Its container stood still before this start, so that a terminal from then is gone. One
       // opened while the start went on runs, and stays.
       if (message.done.outcome !== "running" && selected?.name === start.name && (rebuild || !session?.runs())) {
@@ -362,18 +368,33 @@ function begin({ withRemote = false, rebuild = null, ...request }, source) {
     end("failed");
   };
   showStart(start);
-  if (rebuild) {
-    rebuildOver(rebuild, request, told).then(closed, closed);
-    return;
-  }
-  const socket = new WebSocket(`${wsBase}/api/v1/start`);
-  socket.addEventListener("open", () => socket.send(JSON.stringify(request)));
-  socket.addEventListener("message", (event) => told(JSON.parse(event.data)));
-  socket.addEventListener("close", closed);
+  const startOver = (asked) => {
+    const socket = new WebSocket(`${wsBase}/api/v1/start`);
+    socket.addEventListener("open", () => socket.send(JSON.stringify(asked)));
+    socket.addEventListener("message", (event) => told(JSON.parse(event.data)));
+    socket.addEventListener("close", closed);
+  };
+  if (!rebuild) return startOver(request);
+  rebuildOver(rebuild, request, told).then((went) => {
+    if (went === "declined") {
+      forgetStart(start);
+      const workspace = workspaces.find((w) => w.name === rebuild);
+      if (shownStart === start && workspace) select(workspace);
+      else render();
+    } else if (went === "gone") {
+      // A rebuild before removed the container and could not create the new one, so a start does.
+      const { noCache, ...rest } = request;
+      startOver({ ...rest, source, into: "", logins: request.logins ?? had?.logins, display: request.display || had?.display || false });
+    } else closed();
+  }, closed);
 }
 
+// Whether `logins`, as a Workspace names them, give Claude Code its login.
+const hasClaude = (logins) => logins !== "none" && !logins.endsWith(":gh");
+
 // Asks `brood serve` to rebuild the Workspace `name`, and the user where Sessions run in it. Hands
-// each line of the answer to `told`.
+// each line of the answer to `told`. It ends with `declined` where the user keeps the container, and
+// with `gone` where there is none.
 async function rebuildOver(name, request, told) {
   const path = `/api/v1/workspaces/${encodeURIComponent(name)}/rebuild`;
   const ask = (query) => fetch(`${path}${query}`, {
@@ -384,22 +405,20 @@ async function rebuildOver(name, request, told) {
   let response = await ask("");
   if (response.status === 409) {
     const refusal = await response.json().catch(() => ({}));
-    if (!confirm(`${whyItRuns(name, refusal)}\n\nRebuild it all the same?`)) {
-      told({ error: `${name} keeps its container.` });
-      return;
-    }
+    if (!confirm(`${whyItRuns(name, refusal)}\n\nRebuild it all the same?`)) return "declined";
     response = await ask("?force=true");
   }
+  if (response.status === 404) return "gone";
   if (!response.ok) {
     const refusal = await response.json().catch(() => ({}));
     told({ error: refusal.error ?? `the request was refused with ${response.status}` });
-    return;
+    return "ended";
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let kept = "";
   for (;;) {
     const { done, value } = await reader.read();
-    if (done) return;
+    if (done) return "ended";
     const lines = (kept + value).split("\n");
     kept = lines.pop();
     for (const line of lines) told(JSON.parse(line));
@@ -532,6 +551,8 @@ function showStartHint() {
 // without a choice, the start names none, and Brood decides: for a Git URL, it gives a login only
 // where a trusted source matches and it knows the clone (SEC-logins-chosen-per-program §2, §11).
 let loginsChosen = false;
+// The repository or the folder that choice was made for: it holds for no other.
+let chosenFor = "";
 // The URL the switches show the usual for, and the number of the last question, so that a slow
 // answer another overtook is dropped.
 let usualOf = null;
@@ -559,6 +580,7 @@ function noteLogins(trusted = null) {
 }
 
 async function showUsualLogins(url, isAnew = false) {
+  if (url !== chosenFor) loginsChosen = false;
   if (loginsChosen || (url === usualOf && !isAnew)) return;
   usualOf = url;
   const asked = ++usualAsked;
@@ -583,6 +605,7 @@ function loginsAsked() {
 for (const id of ["login-gh", "login-claude", "logins"]) {
   $(id).addEventListener("change", () => {
     loginsChosen = true;
+    chosenFor = $("clone-from").value.trim();
     noteLogins();
   });
 }
@@ -692,6 +715,8 @@ $("start").addEventListener("submit", (event) => {
     into: url && folder !== filledIn ? folder : null,
     logins: loginsAsked(),
     withRemote: $("start-remote").checked,
+    // Remote Control needs Claude Code, whatever the settings say.
+    ...($("start-remote").checked ? { claude: true } : {}),
   };
   // As the Workspace will name its source: a clone in a host folder names its folder there.
   const path = folder.replace(/(.)\/+$/, "$1");
@@ -1942,7 +1967,8 @@ async function fillConversations(menu) {
   }
   if (!still(workspace) || !menu.matches(":popover-open")) return;
   const all = answer.conversations;
-  const shown = all.slice(0, MOST_CONVERSATIONS);
+  // The chat's own stays in the list, since its prompts stand below it.
+  const shown = all.filter((c, n) => n < MOST_CONVERSATIONS || c.id === chatOf(workspace.name).conversation);
   const now = Date.now() / 1000;
   const entries = shown.map((c) => {
     const label = element("span", { className: "label", textContent: new Date(c.changed * 1000).toLocaleString() });
@@ -2956,6 +2982,13 @@ function forgetRuns(name) {
   }
 }
 
+// Forgets the chat of a Workspace, whose conversations went with its container.
+function forgetChat(name) {
+  held[name]?.leave();
+  for (const kept of [held, chats, histories, conversationStates, suggested, unknownOptions]) delete kept[name];
+  localStorage.removeItem(chatKey(name));
+}
+
 // Asks `brood serve` to end a Workspace, and the user where Sessions run in it. Answers whether it
 // did.
 async function endWorkspace(workspace, method, path, question) {
@@ -3036,16 +3069,9 @@ $("remove-workspace").addEventListener("click", async () => {
   const looked = shown();
   if (!await removeContainer(workspace)) return;
   // Its chat goes with it: a new Workspace of the same name starts without it.
-  held[workspace.name]?.leave();
-  delete held[workspace.name];
-  delete chats[workspace.name];
-  delete histories[workspace.name];
-  delete conversationStates[workspace.name];
+  forgetChat(workspace.name);
   delete drafts[workspace.name];
-  delete suggested[workspace.name];
-  delete unknownOptions[workspace.name];
   delete repositories[workspace.name];
-  localStorage.removeItem(chatKey(workspace.name));
   if (!looked || selected) return;
   showMiddle("placeholder");
   $("placeholder").textContent = `${workspace.name} is removed; \`brood up ${workspace.source}\` brings it back.`;
@@ -3060,13 +3086,15 @@ $("rebuild-workspace").addEventListener("click", () => {
   if (!workspace) return;
   $("rebuild-title").textContent = `Rebuild ${workspace.name}?`;
   $("rebuild-source").textContent = workspace.source;
+  $("rebuild-conversations").hidden = hasClaude(workspace.logins || "none");
   $("rebuild-anew").checked = false;
   $("rebuild-go").onclick = () => {
     $("rebuild").close();
-    begin({ rebuild: workspace.name, noCache: $("rebuild-anew").checked }, workspace.source);
+    begin({ rebuild: workspace.name, had: hadBy(workspace), noCache: $("rebuild-anew").checked }, workspace.source);
   };
   $("rebuild").showModal();
 });
+const hadBy = ({ logins, display }) => ({ logins, display });
 $("rebuild-cancel").addEventListener("click", () => $("rebuild").close());
 
 // Rebuilds the Workspace selected with the host's display, which a container gets only when it is
@@ -3085,7 +3113,7 @@ async function giveDisplay() {
     + `What runs in it ends, and what was installed in it by hand goes; ${workspace.source} and the volumes stay. `
     + "Where Brood refuses its devcontainer.json or the build fails, the container stays as it is.\n\n"
     + "Where the host has X11, any process in the Workspace can then read the screen and the keys typed.")) return;
-  begin({ rebuild: workspace.name, display: true }, workspace.source);
+  begin({ rebuild: workspace.name, had: hadBy(workspace), display: true }, workspace.source);
 }
 $("give-display").addEventListener("click", () => giveDisplay());
 
