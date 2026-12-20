@@ -12,7 +12,7 @@ use crate::{Backend, CoreError};
 /// The label with the choice a container was created with (§5).
 pub const LOGINS_LABEL: &str = "brood.logins";
 
-/// Where the logins of a new Workspace come from (§2).
+/// Where a login of a new Workspace comes from (§2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Source {
     /// The host's own.
@@ -23,75 +23,126 @@ pub enum Source {
     Profile(String),
 }
 
-/// Which logins a new Workspace gets: those of both programs from `source`, or that of `only` one
-/// (§2).
+/// Which logins a new Workspace gets: each program's from a source of its own (§2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Logins {
-    pub source: Source,
-    /// Never set where the source is `None`.
-    pub only: Option<Login>,
+    pub claude: Source,
+    pub gh: Source,
 }
 
 impl Logins {
     pub const HOST: Self = Self {
-        source: Source::Host,
-        only: None,
+        claude: Source::Host,
+        gh: Source::Host,
     };
     pub const NONE: Self = Self {
-        source: Source::None,
-        only: None,
+        claude: Source::None,
+        gh: Source::None,
     };
 
-    /// The choice `text` names: `host`, `none`, or a profile's name, which need not exist yet. The
-    /// host and a profile may be followed by `:claude` or `:gh`.
+    /// The choice `text` names: `host`, `none`, or a profile's name, which need not exist yet, for
+    /// both programs; the host or a profile with `:claude` or `:gh` for that one alone; or two of
+    /// these with a comma between them, as in `host:claude,work:gh`.
     pub fn parse(text: &str) -> Result<Self, CoreError> {
-        let (source, only) = match text.split_once(':') {
-            Some((source, program)) => {
-                let login = Login::ALL
-                    .into_iter()
-                    .find(|login| login.key() == program)
-                    .filter(|_| source != "none");
-                let refused = || {
-                    CoreError::Workspace(format!(
-                        "'{text}' is no choice of logins: only host or a profile's name takes \
-                         :claude or :gh"
-                    ))
-                };
-                (source, Some(login.ok_or_else(refused)?))
+        if !text.contains([':', ',']) {
+            let source = Source::parse(text)?;
+            return Ok(Self {
+                claude: source.clone(),
+                gh: source,
+            });
+        }
+        let refused =
+            |why: &str| CoreError::Workspace(format!("'{text}' is no choice of logins: {why}"));
+        let mut logins = Self::NONE;
+        for part in text.split(',') {
+            let (source, program) = part.split_once(':').ok_or_else(|| {
+                refused("each of several sources names its program, as in host:claude,work:gh")
+            })?;
+            let login = Login::ALL
+                .into_iter()
+                .find(|login| login.key() == program)
+                .filter(|_| source != "none")
+                .ok_or_else(|| refused("only host or a profile's name takes :claude or :gh"))?;
+            if logins.gives(login) {
+                return Err(refused(&format!("it names {program} twice")));
             }
-            None => (text, None),
-        };
-        let source = match source {
-            "host" => Source::Host,
-            "none" => Source::None,
-            name => check_name(name).map(|()| Source::Profile(name.into()))?,
-        };
-        Ok(Self { source, only })
+            *logins.source_mut(login) = Source::parse(source)?;
+        }
+        Ok(logins)
+    }
+
+    /// Where `login` comes from.
+    pub fn source(&self, login: Login) -> &Source {
+        match login {
+            Login::Claude => &self.claude,
+            Login::Gh => &self.gh,
+        }
+    }
+
+    fn source_mut(&mut self, login: Login) -> &mut Source {
+        match login {
+            Login::Claude => &mut self.claude,
+            Login::Gh => &mut self.gh,
+        }
     }
 
     /// Whether the Workspace gets `login`, from wherever.
     pub fn gives(&self, login: Login) -> bool {
-        self.source != Source::None && self.only.is_none_or(|only| only == login)
+        *self.source(login) != Source::None
     }
 
-    /// The profile the choice names.
+    /// Whether a login comes from the profile `name`.
+    pub fn names(&self, name: &str) -> bool {
+        self.profiles().any(|profile| profile == name)
+    }
+
+    /// The profile of each login that comes from one.
+    pub fn profiles(&self) -> impl Iterator<Item = &str> {
+        Login::ALL
+            .into_iter()
+            .filter_map(|login| self.source(login).profile())
+    }
+}
+
+impl Source {
+    fn parse(text: &str) -> Result<Self, CoreError> {
+        match text {
+            "host" => Ok(Self::Host),
+            "none" => Ok(Self::None),
+            name => check_name(name).map(|()| Self::Profile(name.into())),
+        }
+    }
+
+    /// The profile it names.
     pub fn profile(&self) -> Option<&str> {
-        match &self.source {
-            Source::Profile(name) => Some(name),
+        match self {
+            Self::Profile(name) => Some(name),
             _ => None,
         }
     }
 }
 
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Host => "host",
+            Self::None => "none",
+            Self::Profile(name) => name,
+        })
+    }
+}
+
+/// The shortest form: one word where both logins have one source.
 impl fmt::Display for Logins {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match &self.source {
-            Source::Host => "host",
-            Source::None => "none",
-            Source::Profile(name) => name,
-        })?;
-        self.only
-            .map_or(Ok(()), |login| write!(f, ":{}", login.key()))
+        if self.claude == self.gh {
+            return self.claude.fmt(f);
+        }
+        let given = Login::ALL.into_iter().filter(|login| self.gives(*login));
+        let parts: Vec<String> = given
+            .map(|login| format!("{}:{}", self.source(login), login.key()))
+            .collect();
+        f.write_str(&parts.join(","))
     }
 }
 
@@ -218,17 +269,13 @@ pub async fn remove<B: Backend>(
 ) -> Result<(), CoreError> {
     let folder = folder(env, name)?;
     let kept = crate::settings::Kept::read(env).map_err(|e| CoreError::Workspace(e.to_string()))?;
-    if kept.logins().profile() == Some(name) {
+    if kept.logins().names(name) {
         return Err(CoreError::Workspace(format!(
             "the setting {} names the login profile '{name}'; change it first",
             crate::settings::LOGINS_DEFAULT
         )));
     }
-    if let Some(entry) = kept
-        .trusted()
-        .into_iter()
-        .find(|t| t.logins.profile() == Some(name))
-    {
+    if let Some(entry) = kept.trusted().into_iter().find(|t| t.logins.names(name)) {
         return Err(CoreError::Workspace(format!(
             "the trusted source {} names the login profile '{name}'; `brood logins untrust` takes \
              it off the list",
@@ -241,7 +288,7 @@ pub async fn remove<B: Backend>(
         .into_iter()
         .filter(|c| {
             let label = c.labels.get(LOGINS_LABEL);
-            label.is_some_and(|l| Logins::parse(l).is_ok_and(|l| l.profile() == Some(name)))
+            label.is_some_and(|l| Logins::parse(l).is_ok_and(|l| l.names(name)))
         })
         .map(|c| {
             let workspace = c.labels.get(crate::workspace::NAME_LABEL);
@@ -288,17 +335,45 @@ mod tests {
         let longest = "a".repeat(32);
         for name in ["work", "a", "a-1", longest.as_str()] {
             let source = Source::Profile(name.into());
-            assert_eq!(Logins::parse(name).unwrap(), Logins { source, only: None });
+            let both = Logins {
+                claude: source.clone(),
+                gh: source,
+            };
+            assert_eq!(Logins::parse(name).unwrap(), both);
             assert_eq!(Logins::parse(name).unwrap().to_string(), name);
         }
         for (text, only) in [("host:gh", Login::Gh), ("work:claude", Login::Claude)] {
             let logins = Logins::parse(text).unwrap();
-            assert_eq!((logins.only, logins.to_string()), (Some(only), text.into()));
+            assert_eq!(logins.to_string(), text);
             assert!(Login::ALL.iter().all(|l| logins.gives(*l) == (*l == only)));
         }
         assert!(!Logins::NONE.gives(Login::Gh) && Logins::HOST.gives(Login::Gh));
         for text in ["none:gh", "host:", "host:npm", "host:gh:claude", ":gh"] {
             Logins::parse(text).unwrap_err();
+        }
+        // Each program with a source of its own, written in the shortest form.
+        for (text, claude, gh, written) in [
+            ("host:claude,work:gh", "host", "work", "host:claude,work:gh"),
+            ("work:gh,host:claude", "host", "work", "host:claude,work:gh"),
+            ("host:gh,host:claude", "host", "host", "host"),
+            ("a:claude,a:gh", "a", "a", "a"),
+        ] {
+            let logins = Logins::parse(text).unwrap();
+            assert_eq!(logins.claude.to_string(), claude);
+            assert_eq!(logins.gh.to_string(), gh);
+            assert_eq!(logins.to_string(), written);
+            assert_eq!(Logins::parse(written).unwrap(), logins);
+        }
+        for text in [
+            "host:gh,work:gh",
+            "host,work",
+            "host,work:gh",
+            "host:claude,",
+            "host:claude,none:gh",
+            "host:claude,work:gh,a:gh",
+        ] {
+            let error = Logins::parse(text).unwrap_err().to_string();
+            assert!(error.contains("no choice of logins"), "{text}: {error}");
         }
         let too_long = "a".repeat(33);
         for name in [
@@ -356,7 +431,7 @@ mod tests {
             containers: vec![ContainerSummary {
                 id: "1".into(),
                 labels: HashMap::from([
-                    (LOGINS_LABEL.to_string(), "work".to_string()),
+                    (LOGINS_LABEL.to_string(), "host:claude,work:gh".to_string()),
                     (crate::workspace::NAME_LABEL.into(), "alpha".into()),
                 ]),
                 state: "exited".into(),
@@ -368,7 +443,7 @@ mod tests {
         assert!(error.to_string().contains("in use by alpha"), "{error}");
         let default = [(
             crate::settings::LOGINS_DEFAULT.to_string(),
-            Some("other".into()),
+            Some("other:claude".into()),
         )];
         crate::settings::change(&env, &default).unwrap();
         let error = remove(&backend, &env, "other").await.unwrap_err();

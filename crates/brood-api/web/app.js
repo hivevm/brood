@@ -9,7 +9,7 @@ import { Held, isHeld, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import "/pick.js";
 import { isImage } from "/tools.js";
-import { hostSettings, onChange, settings } from "/settings.js";
+import { hostSettings, loginSources, onChange, openSettings, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
 const list = $("workspaces");
@@ -276,6 +276,8 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 const starts = [];
 // What Brood says where it refuses a Definition that reaches a login its Workspace does not get.
 const loginsRefused = "names the logins it gets";
+// Whether `source` is a Git URL, as Brood tells one from a folder.
+const isUrl = (source) => !/^[/~.]/.test(source);
 // The start the middle shows.
 let shownStart = null;
 
@@ -306,8 +308,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     label: rebuild ?? (source.split(/[/:]/).pop().replace(/\.git$/, "") || source),
     state: "starting",
     name: null,
-    // Whether it was refused for want of the host's logins.
-    wantsLogins: false,
+    // The section of the settings that gives the login it was refused for.
+    loginsAt: null,
     // The command on the host it was refused for.
     hostCommand: null,
     // The host's paths and variables it was refused for, each with whether the user checked it.
@@ -362,7 +364,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       end("done");
     } else if (message.error) {
       note(message.error, "error");
-      start.wantsLogins = message.error.includes(loginsRefused);
+      start.loginsAt = !message.error.includes(loginsRefused) ? null
+        : isUrl(start.source) ? "sources" : message.error.includes("gh login") ? "github" : "claude";
       start.hostCommand = message.hostCommand ?? null;
       // Another one than the user allowed: a click meant for the first must not allow it.
       start.isOtherCommand = Boolean(hostCommand && start.hostCommand);
@@ -403,7 +406,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
 }
 
 // Whether `logins`, as a Workspace names them, give Claude Code its login.
-const hasClaude = (logins) => logins !== "none" && !logins.endsWith(":gh");
+const hasClaude = (logins) => loginSources(logins).claude !== "none";
 
 // Asks `brood serve` to rebuild the Workspace `name`, and the user where Sessions run in it. Hands
 // each line of the answer to `told`. It ends with `declined` where the user keeps the container, and
@@ -458,7 +461,7 @@ function renderStart() {
   $("start-open").hidden = start.state === "starting"
     || !workspaces.some((w) => startOf(w) === start);
   $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
-  $("start-with-logins").hidden = !start.wantsLogins;
+  $("start-settings").hidden = !start.loginsAt;
   $("start-command").hidden = !start.hostCommand;
   $("start-command-text").textContent = start.hostCommand ?? "";
   $("start-command-changed").hidden = !start.isOtherCommand;
@@ -509,16 +512,9 @@ $("start-open").addEventListener("click", () => {
   if (workspace) select(workspace);
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
-// A login is given only where the user asks for it (SEC-logins-chosen-per-program §2), so it asks
-// first.
-$("start-with-logins").addEventListener("click", () => {
-  const { request, source } = shownStart;
-  if (!confirm(`Start ${source} with the host's own logins?\n\n`
-    + "Every process in the Workspace can then use your logins of Claude Code and gh, and change what "
-    + "lies beside them, such as settings and transcripts. The same holds for the folder the log names. "
-    + "Read its devcontainer.json first, and go on only where you trust the repository.")) return;
-  begin({ ...request, logins: "host" }, source);
-});
+// A start gives no login of its own: the settings do, and *Start again* takes them up
+// (SEC-logins-sourced-per-program §12).
+$("start-settings").addEventListener("click", () => openSettings(shownStart.loginsAt));
 // The command runs on the host only where the user asks for it, and only the one shown: where the
 // definition changed meanwhile, the start is refused with the new one (SEC-lifecycle-and-host-commands §4).
 $("start-with-command").addEventListener("click", () => {
@@ -569,68 +565,62 @@ function showStartHint() {
       : "Clones the repository into Brood's volume dc-projects, and starts it.";
 }
 
-// The logins of the start. As long as the user changes nothing, the switches show what Brood gives
-// without a choice, the start names none, and Brood decides: for a Git URL, it gives a login only
-// where a trusted source matches and it knows the clone (SEC-logins-chosen-per-program §2, §11).
-let loginsChosen = false;
-// The repository or the folder that choice was made for: it holds for no other.
-let chosenFor = "";
-// The URL the switches show the usual for, and the number of the last question, so that a slow
-// answer another overtook is dropped.
+// The programs the start installs. Until the user changes one, its switch stands as its setting,
+// and the start names none, so that Brood decides (OPS-gh-installed-without-login §1).
+const installs = { gh: $("install-gh"), claude: $("install-claude") };
+let installsChosen = {};
+
+function showInstalls() {
+  for (const [program, shown] of Object.entries(installs)) {
+    shown.checked = installsChosen[program] ?? hostSettings[`start.${program}`]?.value ?? true;
+  }
+}
+
+for (const [program, shown] of Object.entries(installs)) {
+  shown.addEventListener("change", () => { installsChosen[program] = shown.checked; });
+}
+// Remote Control needs Claude Code in the Workspace.
+$("start-remote").addEventListener("change", () => {
+  if ($("start-remote").checked) installs.claude.checked = installsChosen.claude = true;
+});
+installs.claude.addEventListener("change", () => {
+  if (!installs.claude.checked) $("start-remote").checked = false;
+});
+
+// The logins Brood gives the Workspace, which the start shows and does not choose: for a Git URL,
+// those of a trusted source whose clone it knows (SEC-logins-sourced-per-program §2, §12). The URL
+// they are shown for, and the number of the last question, so that a slow answer another overtook
+// is dropped.
 let usualOf = null;
 let usualAsked = 0;
 
-function showLogins(logins, trusted = null) {
-  const [source, only] = logins.split(":");
-  const gives = (program) => source !== "none" && (!only || only === program);
-  $("login-gh").checked = gives("gh");
-  $("login-claude").checked = gives("claude");
-  $("logins").value = source === "none" ? "host" : source;
-  noteLogins(trusted);
-}
-
-function noteLogins(trusted = null) {
-  const isGiven = $("login-gh").checked || $("login-claude").checked;
-  const isUrl = Boolean($("clone-from").value.trim());
-  $("logins").disabled = !isGiven;
+function showLogins(logins, url, trusted = null) {
+  const { claude, gh } = loginSources(logins);
+  const from = (name, source) => `${name} ${source === "none" ? "gets no login"
+    : `gets the login of ${source === "host" ? "this host" : `the profile ${source}`}`}`;
   // Remote Control needs the login of a Claude subscription.
-  $("start-remote").disabled = !$("login-claude").checked;
-  if ($("start-remote").disabled) $("start-remote").checked = false;
-  $("logins-note").textContent = trusted ? `The trusted source ${trusted} gives these.`
-    : isUrl && isGiven ? "Every process in the Workspace can read these logins. Read its devcontainer.json first."
-      : isUrl ? "This repository is no trusted source, so it gets no login unless you switch one on." : "";
+  $("start-remote").disabled = claude === "none";
+  if (claude === "none") $("start-remote").checked = false;
+  $("logins-note").textContent = `${from("Claude Code", claude)}, and ${from("GitHub", gh)}.`
+    + (trusted ? ` The trusted source ${trusted} says so.`
+      : url ? " This repository is no trusted source." : "");
 }
 
 async function showUsualLogins(url, isAnew = false) {
-  if (url !== chosenFor) loginsChosen = false;
-  if (loginsChosen || (url === usualOf && !isAnew)) return;
+  if (url === usualOf && !isAnew) return;
   usualOf = url;
   const asked = ++usualAsked;
-  // Off for a Git URL until Brood says otherwise.
-  showLogins(url ? "none" : hostSettings["logins.default"]?.value ?? "host");
+  // None for a Git URL until Brood says otherwise.
+  showLogins(url ? "none" : hostSettings["logins.default"]?.value ?? "host", url);
   if (!url) return;
   try {
     const response = await fetch(`/api/v1/usual-logins?url=${encodeURIComponent(url)}`);
     const { logins, trusted } = await response.json();
-    if (response.ok && asked === usualAsked && !loginsChosen) showLogins(logins, trusted);
-  } catch { /* The switches stay off, and Brood decides at the start. */ }
+    if (response.ok && asked === usualAsked) showLogins(logins, url, trusted);
+  } catch { /* The note stays, and Brood decides at the start. */ }
 }
 
-// What the start names: nothing where the user left the switches as they were.
-function loginsAsked() {
-  if (!loginsChosen) return null;
-  const [gh, claude] = [$("login-gh").checked, $("login-claude").checked];
-  if (!gh && !claude) return "none";
-  return $("logins").value + (gh && claude ? "" : gh ? ":gh" : ":claude");
-}
-
-for (const id of ["login-gh", "login-claude", "logins"]) {
-  $(id).addEventListener("change", () => {
-    loginsChosen = true;
-    chosenFor = $("clone-from").value.trim();
-    noteLogins();
-  });
-}
+$("change-logins").addEventListener("click", () => openSettings($("clone-from").value.trim() ? "sources" : "claude"));
 
 // The dialog that chooses the folder of a start among the host's folders
 // (API-host-folders-listed-by-name).
@@ -724,8 +714,10 @@ $("clone-from").addEventListener("input", fillIn);
 $("folder").addEventListener("input", showStartHint);
 onChange(() => {
   fillIn();
+  showInstalls();
   showUsualLogins($("clone-from").value.trim(), true);
 });
+showInstalls();
 showStartHint();
 
 $("start").addEventListener("submit", (event) => {
@@ -735,17 +727,16 @@ $("start").addEventListener("submit", (event) => {
   const request = {
     source: url || folder,
     into: url && folder !== filledIn ? folder : null,
-    logins: loginsAsked(),
+    ...installsChosen,
     withRemote: $("start-remote").checked,
-    // Remote Control needs Claude Code, whatever the settings say.
-    ...($("start-remote").checked ? { claude: true } : {}),
   };
   // As the Workspace will name its source: a clone in a host folder names its folder there.
   const path = folder.replace(/(.)\/+$/, "$1");
   const source = url && path ? `${path}/${url.replace(/\/+$/, "").split(/[/:]/).pop().replace(/\.git$/, "")}` : url || path;
   $("clone-from").value = "";
   $("folder").value = "";
-  loginsChosen = false;
+  installsChosen = {};
+  showInstalls();
   usualOf = null;
   $("start-remote").checked = false;
   fillIn();

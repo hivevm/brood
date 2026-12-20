@@ -3,6 +3,7 @@
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use brood_api::after_start::Wanted;
 use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Connection, Size};
 use brood_core::profiles::{self, Logins};
@@ -277,7 +278,8 @@ enum LoginsAction {
         /// One repository, such as github.com/hivevm/brood, or an owner's, such as
         /// 'github.com/hivevm/*'.
         source: String,
-        /// host for the host's own, the name of a profile, or none to leave one repository out.
+        /// host for the host's own, the name of a profile, none to leave one repository out, or a
+        /// source for each program, as in host:claude,work:gh.
         choice: String,
     },
     /// Take a source off the list of trusted ones. A container that exists keeps its logins.
@@ -296,14 +298,20 @@ struct StartOptions {
     /// Install no Claude Code where the Workspace lacks it.
     #[arg(long)]
     no_claude: bool,
+    /// Install gh where the Workspace lacks it, as without a setting.
+    #[arg(long, conflicts_with = "no_gh")]
+    gh: bool,
+    /// Install no gh where the Workspace lacks it.
+    #[arg(long)]
+    no_gh: bool,
     /// Run the initializeCommand of a Git URL's definition on this host; read it first.
     #[arg(long)]
     allow_host_command: bool,
     /// The logins of Claude Code and gh a new Workspace gets: host for the host's own, none, or
     /// the name of a profile `brood logins` lists. With :claude or :gh behind it, as in
-    /// host:gh, only that program gets its login. Without the option, a local folder's gets
-    /// what the setting logins.default says, and a Git URL's what a trusted source gives, else
-    /// none; read its definition first.
+    /// host:gh, only that program gets its login; host:claude,work:gh gives each its own source.
+    /// Without the option, a local folder's gets what the setting logins.default says, and a Git
+    /// URL's what a trusted source gives, else none; read its definition first.
     #[arg(long, value_name = "CHOICE")]
     logins: Option<String>,
     /// The same as --logins host.
@@ -336,6 +344,7 @@ impl StartOptions {
         Ok(settings::Asked {
             into,
             claude: (self.claude || self.no_claude).then_some(self.claude),
+            gh: (self.gh || self.no_gh).then_some(self.gh),
             exports: false,
             request: workspace::Request {
                 allow_host_command: self.allow_host_command,
@@ -606,7 +615,7 @@ fn change_settings(key: Option<String>, value: Option<String>, unset: Option<Str
 async fn up(source: &str, asked: settings::Asked) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     let settings::Start { into, request } = read_settings()?.start(source, asked, &env);
-    let with_claude = request.with_claude;
+    let wanted = Wanted::of(&request);
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
     // SEC-logins-chosen-per-program §3, SEC-engine-socket-kept-out §3).
@@ -629,7 +638,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     )
     .await?;
     let backend = connected.expect("a started Workspace has connected to the engine");
-    ready(&backend, &up, with_claude).await
+    ready(&backend, &up, wanted).await
 }
 
 /// Replaces the container of the Workspace `name`, after asking where Sessions run in it
@@ -642,7 +651,7 @@ async fn rebuild(name: &str, no_cache: bool, force: bool, asked: settings::Asked
         agreed(&found, "rebuild", "rebuilds", "Rebuild").await?;
     }
     let settings::Start { request, .. } = read_settings()?.start(&found.source, asked, &env);
-    let with_claude = request.with_claude;
+    let wanted = Wanted::of(&request);
     let host_user = brood_core::git::host_user();
     let up = brood_core::rebuild::rebuild(
         &backend,
@@ -654,7 +663,7 @@ async fn rebuild(name: &str, no_cache: bool, force: bool, asked: settings::Asked
         &show_phase,
     )
     .await?;
-    ready(&backend, &up, with_claude).await
+    ready(&backend, &up, wanted).await
 }
 
 /// Prints a phase of a start as it begins.
@@ -668,7 +677,7 @@ fn show_phase(phase: workspace::Phase) {
 }
 
 /// Makes the Workspace that `up` started ready, and prints what it is.
-async fn ready(backend: &DockerBackend, up: &workspace::Up, with_claude: bool) -> Done {
+async fn ready(backend: &DockerBackend, up: &workspace::Up, wanted: Wanted) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     let notice = |key: &'static str, detail: Option<&str>| match detail {
         Some(detail) => eprintln!("brood: {key} {detail}"),
@@ -678,7 +687,7 @@ async fn ready(backend: &DockerBackend, up: &workspace::Up, with_claude: bool) -
         backend,
         up,
         &server_dir()?,
-        with_claude,
+        wanted,
         &env,
         &notice,
         &show_phase,

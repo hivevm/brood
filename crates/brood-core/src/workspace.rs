@@ -233,22 +233,15 @@ fn logins_of_url(request: &Request, url: &str, origin: Provenance) -> (Logins, T
         return (request.logins_of(true), Trust::Unasked);
     };
     let source = &entry.source;
-    let whose = match &entry.logins.source {
-        Source::None => {
-            return (
-                Logins::NONE,
-                Trust::Withheld(format!(
-                    "the trusted source {source} gives no login; --logins gives one for this start"
-                )),
-            );
-        }
-        Source::Host => "the host".to_string(),
-        Source::Profile(name) => format!("the profile '{name}'"),
-    };
-    let given = match entry.logins.only {
-        Some(login) => format!("the {} login of {whose}", login.name()),
-        None => format!("the logins of {whose}"),
-    };
+    if entry.logins == Logins::NONE {
+        return (
+            Logins::NONE,
+            Trust::Withheld(format!(
+                "the trusted source {source} gives no login; --logins gives one for this start"
+            )),
+        );
+    }
+    let given = said(&entry.logins);
     match origin {
         Provenance::Recorded => (
             entry.logins.clone(),
@@ -271,6 +264,28 @@ fn logins_of_url(request: &Request, url: &str, origin: Provenance) -> (Logins, T
             )),
         ),
     }
+}
+
+/// The logins of `choice`, which gives one at least, as a part of a sentence.
+fn said(choice: &Logins) -> String {
+    let whose = |source: &Source| match source {
+        Source::Profile(name) => format!("the profile '{name}'"),
+        _ => "the host".to_string(),
+    };
+    if choice.claude == choice.gh {
+        return format!("the logins of {}", whose(&choice.claude));
+    }
+    let given = Login::ALL.into_iter().filter(|login| choice.gives(*login));
+    let each: Vec<String> = given
+        .map(|login| {
+            format!(
+                "the {} login of {}",
+                login.name(),
+                whose(choice.source(login))
+            )
+        })
+        .collect();
+    each.join(" and ")
 }
 
 /// Where the clone of a Git URL's Workspace lies.
@@ -438,7 +453,7 @@ impl<'a> LoginVariables<'a> {
     fn read(&self, name: &str) -> Option<String> {
         let withheld = Login::ALL
             .into_iter()
-            .filter(|login| self.choice.source != Source::Host || !self.choice.gives(*login))
+            .filter(|login| *self.choice.source(*login) != Source::Host)
             .any(|login| login.token_variables().contains(&name));
         if withheld {
             self.read.lock().unwrap().push(name.to_string());
@@ -499,25 +514,40 @@ fn logins(
     claude::apply(definition, env, choice)
 }
 
-/// Which login that `choice` gives its profile lacks, as a sentence
-/// (SEC-logins-chosen-per-program §9).
+/// Which logins that `choice` takes from a profile are missing there, as a sentence
+/// (SEC-logins-sourced-per-program §9).
 fn missing_logins(choice: &Logins, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    let name = choice.profile()?;
-    let profile = crate::profiles::read(env, name).ok()?;
-    let is_settled = |login: Login, has: bool| has || !choice.gives(login);
-    let (what, how) = match (
-        is_settled(Login::Claude, profile.claude),
-        is_settled(Login::Gh, profile.gh),
-    ) {
-        (true, true) => return None,
-        (false, true) => ("Claude Code", "`claude`"),
-        (true, false) => ("gh", "`gh auth login`"),
-        (false, false) => ("Claude Code or gh", "`claude` and `gh auth login`"),
+    let lacks = |login: Login| {
+        let name = choice.source(login).profile()?;
+        let profile = crate::profiles::read(env, name).ok()?;
+        let has = match login {
+            Login::Claude => profile.claude,
+            Login::Gh => profile.gh,
+        };
+        (!has).then_some(name)
     };
-    Some(format!(
-        "the profile '{name}' holds no login of {what}; sign in with {how} in the Workspace, and \
-         each Workspace of the profile has it"
-    ))
+    let sentence = |name: &str, what: &str, how: &str| {
+        format!(
+            "the profile '{name}' holds no login of {what}; sign in with {how} in the Workspace, \
+             and each Workspace of the profile has it"
+        )
+    };
+    let (claude, gh) = ("`claude`", "`gh auth login`");
+    match (lacks(Login::Claude), lacks(Login::Gh)) {
+        (None, None) => None,
+        (Some(name), None) => Some(sentence(name, "Claude Code", claude)),
+        (None, Some(name)) => Some(sentence(name, "gh", gh)),
+        (Some(a), Some(b)) if a == b => Some(sentence(
+            a,
+            "Claude Code or gh",
+            &format!("{claude} and {gh}"),
+        )),
+        (Some(a), Some(b)) => Some(format!(
+            "{}; {}",
+            sentence(a, "Claude Code", claude),
+            sentence(b, "gh", gh)
+        )),
+    }
 }
 
 /// The refusal of a Definition read from `file`.
@@ -682,6 +712,8 @@ pub struct Request {
     pub display: bool,
     /// Install Claude Code where the Workspace lacks it (OPS-claude-kept-on-host §1).
     pub with_claude: bool,
+    /// Install `gh` where the Workspace lacks it (OPS-gh-installed-without-login §1).
+    pub with_gh: bool,
     /// The variables by which the Workspace's software sends telemetry, in a new container
     /// (OPS-telemetry-of-serve-and-workspaces §7).
     pub telemetry: BTreeMap<String, String>,
@@ -744,7 +776,7 @@ pub async fn start<'b, B: Backend + 'b>(
     let copies = |brings: bool, p| brings.then(|| Copies::of_host(p, env).ok()).flatten();
     plan.programs = Programs {
         claude: copies(plan.request.with_claude, Program::Claude),
-        gh: copies(plan.choice.gives(Login::Gh), Program::Gh),
+        gh: copies(plan.request.with_gh, Program::Gh),
     };
     let up = up_with(backend, plan, progress).await?;
     if let Some(missing) = up.logins.as_ref().and_then(|has| missing_logins(has, env)) {
@@ -1558,17 +1590,18 @@ async fn create<B: Backend>(
 /// Makes the login folders the engine needs. A profile removed since the plan is refused, not made
 /// again: only the user makes one (SEC-logins-chosen-per-program §6).
 fn make_login_folders(plan: &Plan) -> Result<(), CoreError> {
-    if let Some(name) = plan.choice.profile()
-        && let Some(gone) = plan
-            .logins
-            .folders
-            .iter()
-            .find(|f| !f.parent().is_some_and(Path::is_dir))
-    {
-        return Err(refuse(format!(
-            "the login profile '{name}' was removed meanwhile: {} is gone",
-            gone.display()
-        )));
+    let given = Login::ALL
+        .into_iter()
+        .filter(|login| plan.choice.gives(*login));
+    for (login, folder) in given.zip(&plan.logins.folders) {
+        if let Some(name) = plan.choice.source(login).profile()
+            && !folder.parent().is_some_and(Path::is_dir)
+        {
+            return Err(refuse(format!(
+                "the login profile '{name}' was removed meanwhile: {} is gone",
+                folder.display()
+            )));
+        }
     }
     claude::create_missing(&plan.logins.folders)
 }
@@ -3658,6 +3691,46 @@ mod tests {
         phases.into_inner().unwrap()
     }
 
+    // Verifies: SEC-logins-sourced-per-program
+    #[tokio::test]
+    async fn two_sources_of_logins_are_labelled_and_each_one_missing_is_named() {
+        let (home, env) = env_with_profile("sources");
+        crate::profiles::make(&env, "other").unwrap();
+        let backend = volume_with(r#"{ "image": "debian" }"#);
+        let request = Request {
+            logins: Some(Logins::parse("other:gh,work:claude").unwrap()),
+            ..Request::default()
+        };
+        let phases = phases_of(&backend, URL, &env, request).await;
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(created.labels[LOGINS_LABEL], "work:claude,other:gh");
+        let missing = &phases
+            .iter()
+            .find(|(k, _)| *k == "logins-missing")
+            .unwrap()
+            .1;
+        assert!(
+            missing.contains("'work' holds no login of Claude Code"),
+            "{missing}"
+        );
+        assert!(
+            missing.contains("'other' holds no login of gh"),
+            "{missing}"
+        );
+        // One from the host is no one's profile to sign in to.
+        let mixed = Logins::parse("host:claude,work:gh").unwrap();
+        let missing = missing_logins(&mixed, &env).unwrap();
+        assert!(
+            missing.contains("of gh;") && !missing.contains("Claude Code"),
+            "{missing}"
+        );
+        assert_eq!(
+            said(&mixed),
+            "the Claude Code login of the host and the gh login of the profile 'work'"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     // Verifies: SEC-logins-chosen-per-program
     #[tokio::test]
     async fn a_git_url_named_a_profile_gets_it_in_place_of_its_own_mount_of_the_login() {
@@ -5313,6 +5386,7 @@ mod tests {
             allowed: Allowed::default(),
             display: true,
             with_claude: true,
+            with_gh: true,
             telemetry: BTreeMap::from([("OTEL_LOGS_EXPORTER".into(), "otlp".into())]),
             rebuild: None,
             into_is_default: true,

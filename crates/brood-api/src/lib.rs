@@ -1653,6 +1653,8 @@ struct RebuildRequest {
 struct StartOptions {
     /// Install Claude Code where the Workspace lacks it; as the settings say where left out.
     claude: Option<bool>,
+    /// Install `gh` where the Workspace lacks it; as the settings say where left out.
+    gh: Option<bool>,
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
@@ -1665,7 +1667,7 @@ struct StartOptions {
     allow_host_paths: Vec<std::path::PathBuf>,
     #[serde(rename = "allowHostEnv", default)]
     allow_host_env: Vec<String>,
-    /// The logins a new Workspace gets: `host`, `none`, or a profile's name
+    /// The logins a new Workspace gets, such as `host`, `none`, or `host:claude,work:gh`
     /// (SEC-logins-chosen-per-program §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
@@ -1913,6 +1915,7 @@ async fn run_start_steps<B: Backend>(
         brood_core::settings::Asked {
             into: request.into.map(Into::into),
             claude: options.claude,
+            gh: options.gh,
             exports: shared.exports,
             request: workspace::Request {
                 allow_host_command: options.allow_host_command,
@@ -1930,7 +1933,7 @@ async fn run_start_steps<B: Backend>(
     );
     // A program in place of `claude` needs no install.
     start.request.with_claude &= shared.claude == "claude";
-    let with_claude = start.request.with_claude;
+    let wanted = after_start::Wanted::of(&start.request);
     let up = match replaced {
         Some(Replaced { name, no_cache }) => {
             brood_core::rebuild::rebuild(
@@ -1968,7 +1971,7 @@ async fn run_start_steps<B: Backend>(
         &shared.backend,
         &up,
         &shared.server_dir,
-        with_claude,
+        wanted,
         &|name| env(name),
         &notice,
         &progress,

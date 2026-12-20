@@ -18,6 +18,7 @@ use crate::workspace::Request;
 pub const LOGINS_DEFAULT: &str = "logins.default";
 pub const LOGINS_TRUSTED: &str = "logins.trusted";
 pub const START_CLAUDE: &str = "start.claude";
+pub const START_GH: &str = "start.gh";
 pub const START_CLONE_INTO: &str = "start.cloneInto";
 pub const TELEMETRY_OTLP: &str = "telemetry.otlp";
 pub const WORKSPACES_ENDPOINT: &str = "telemetry.workspaces.endpoint";
@@ -58,6 +59,7 @@ const SETTINGS: &[(&str, Kind)] = &[
     (LOGINS_DEFAULT, Kind::Logins),
     (LOGINS_TRUSTED, Kind::Trusted),
     (START_CLAUDE, Kind::Flag(true)),
+    (START_GH, Kind::Flag(true)),
     (START_CLONE_INTO, Kind::Folder),
     (TELEMETRY_OTLP, Kind::Collector),
     (WORKSPACES_ENDPOINT, Kind::Address),
@@ -100,8 +102,8 @@ impl Kind {
         let takes = match self {
             Kind::Trusted => return trusted(value).map(|_| ()),
             Kind::Logins => {
-                "it takes host, none, or the name of a login profile, and :claude or :gh after it \
-                 for that login alone"
+                "it takes host, none, or the name of a login profile, with :claude or :gh after it \
+                 for that login alone, or one of each as in host:claude,work:gh"
             }
             Kind::Flag(_) => "it takes true or false",
             Kind::Folder => "it takes an absolute folder of the host",
@@ -193,6 +195,7 @@ pub struct Asked {
     /// The folder to clone into; an empty one means the volume.
     pub into: Option<OsString>,
     pub claude: Option<bool>,
+    pub gh: Option<bool>,
     /// Telemetry is on whatever the settings say, as for `brood serve --otlp`.
     pub exports: bool,
     pub request: Request,
@@ -370,6 +373,7 @@ impl Kept {
         let Asked {
             into,
             claude,
+            gh,
             exports,
             mut request,
         } = asked;
@@ -391,6 +395,7 @@ impl Kept {
         };
         request.with_claude =
             claude.unwrap_or_else(|| self.value(START_CLAUDE) == Value::Bool(true));
+        request.with_gh = gh.unwrap_or_else(|| self.value(START_GH) == Value::Bool(true));
         Start { into, request }
     }
 }
@@ -486,12 +491,11 @@ fn profile_exists(
     key: &str,
     logins: &Logins,
 ) -> Result<(), SettingsError> {
-    let Some(name) = logins.profile() else {
-        return Ok(());
-    };
-    crate::profiles::folder(env, name)
-        .map(|_| ())
-        .map_err(|e| SettingsError::Refused(format!("{key}: {e}")))
+    for name in logins.profiles() {
+        crate::profiles::folder(env, name)
+            .map_err(|e| SettingsError::Refused(format!("{key}: {e}")))?;
+    }
+    Ok(())
 }
 
 /// Gives the trusted source `source` the choice `logins`, or takes it off the list with `None`,
@@ -758,6 +762,17 @@ mod tests {
         let kept = all.start(url, Asked::default(), &|_| None);
         assert!(!kept.request.with_claude && kept.request.into_is_default);
         assert_eq!(kept.into.as_deref(), Some(Path::new("/src")));
+        // Verifies: OPS-gh-installed-without-login
+        let gh = |kept: &Kept, gh| {
+            let asked = Asked {
+                gh,
+                ..Asked::default()
+            };
+            kept.start(url, asked, &|_| None).request.with_gh
+        };
+        let off = with(json!({ "start.gh": false }));
+        assert!(gh(&none, None) && !gh(&none, Some(false)));
+        assert!(!gh(&off, None) && gh(&off, Some(true)));
         let asked = |into: &str| Asked {
             into: Some(into.into()),
             claude: Some(true),
@@ -896,6 +911,8 @@ mod tests {
             ("start.unknown", json!(true)),
             (LOGINS_DEFAULT, json!("No Name")),
             (LOGINS_DEFAULT, json!("no-such-profile")),
+            (LOGINS_DEFAULT, json!("host:claude,no-such-profile:gh")),
+            (LOGINS_DEFAULT, json!("host:gh,host:gh")),
             (LOGINS_TRUSTED, json!(["github.com/a/b"])),
             (LOGINS_TRUSTED, json!({ "github.com/*": "host" })),
             (LOGINS_TRUSTED, json!({ "github.com/a/b": true })),

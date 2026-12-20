@@ -350,7 +350,7 @@ fn a_git_url_is_cloned_into_the_volume_and_started() {
     let url = fixture.url(&demo);
 
     // Into the volume: the clone in dc-projects/<name>, a Workspace at /workspaces/<name>.
-    let (ok, stdout, stderr) = fixture.brood(&["up", "--no-claude", &url]);
+    let (ok, stdout, stderr) = fixture.brood(&["up", "--no-claude", "--no-gh", &url]);
     assert!(ok, "brood up {url} failed: {stderr}");
     assert!(stdout.contains(&format!("workspace: {demo}")), "{stdout}");
     assert!(stdout.contains(&format!("source:    {url}")), "{stdout}");
@@ -422,7 +422,7 @@ fn a_git_url_is_cloned_into_the_volume_and_started() {
 
     // Again, after its container is gone and the repository moved on: the clone is reused.
     fixture.commit(&demo, "LATER");
-    let (ok, stdout, stderr) = fixture.brood(&["up", "--no-claude", &url]);
+    let (ok, stdout, stderr) = fixture.brood(&["up", "--no-claude", "--no-gh", &url]);
     assert!(ok, "brood up {url} again failed: {stderr}");
     assert!(stdout.contains("(created)"), "{stdout}");
     // The removal left no Workspace current.
@@ -437,7 +437,7 @@ fn a_git_url_is_cloned_into_the_volume_and_started() {
 
     // A URL that does not clone fails with git's reason and leaves no subfolder.
     let missing = format!("missing-{demo}");
-    let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", &fixture.url(&missing)]);
+    let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", "--no-gh", &fixture.url(&missing)]);
     assert!(!ok, "brood up cloned a repository that does not exist");
     assert!(stderr.contains("git could not clone"), "{stderr}");
     assert!(stderr.contains("fatal"), "{stderr}");
@@ -481,7 +481,7 @@ fn a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild() {
     assert!(ok, "brood stop {name} failed: {stderr}");
     let definition = format!(r#"{{ "image": "{IMAGE}", "initializeCommand": "touch RAN" }}"#);
     std::fs::write(clone.join(".devcontainer.json"), definition).unwrap();
-    let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", clone.to_str().unwrap()]);
+    let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", "--no-gh", clone.to_str().unwrap()]);
     assert!(!ok && stderr.contains("--allow-host-command"), "{stderr}");
     assert!(!clone.join("RAN").exists());
 }
@@ -503,7 +503,7 @@ fn a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context() {
         ],
     );
     let url = fixture.url(&name);
-    let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", &url]);
+    let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", "--no-gh", &url]);
     assert!(ok, "brood up {url} with a Dockerfile failed: {stderr}");
     assert!(stderr.contains("building"), "{stderr}");
     let (ok, _, stderr) = fixture.brood(&["use", &name]);

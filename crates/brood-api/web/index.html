@@ -68,17 +68,15 @@
           <button type="button" id="choose-folder" aria-haspopup="dialog">Choose…</button>
         </div>
         <p id="start-hint" class="muted"></p>
-        <fieldset id="start-logins">
-          <legend>Logins</legend>
-          <label class="toggle">GitHub CLI (gh) with its login <input type="checkbox" role="switch" id="login-gh"></label>
-          <label class="toggle">Claude Code with its login <input type="checkbox" role="switch" id="login-claude"></label>
-          <div class="from"><span>Login from</span>
-            <select id="logins" aria-label="Login from" data-login-profiles data-segments>
-              <option value="host">This host</option>
-            </select>
-          </div>
-          <p id="logins-note" class="muted" aria-live="polite"></p>
+        <fieldset id="start-programs">
+          <legend>Install where the Workspace lacks it</legend>
+          <label class="toggle">GitHub CLI (gh) <input type="checkbox" role="switch" id="install-gh"></label>
+          <label class="toggle">Claude Code <input type="checkbox" role="switch" id="install-claude"></label>
         </fieldset>
+        <div id="start-logins">
+          <p id="logins-note" class="muted" aria-live="polite"></p>
+          <button type="button" id="change-logins" class="small" aria-haspopup="dialog">Change in the settings…</button>
+        </div>
         <label class="toggle" title="Shares the chat with claude.ai and the Claude app as soon as the Workspace runs">
           Open Claude Code with Remote Control <input type="checkbox" role="switch" id="start-remote">
         </label>
@@ -114,7 +112,7 @@
       <div class="start-actions">
         <button type="button" id="start-dismiss">Dismiss</button>
         <button type="button" id="start-again">Start again</button>
-        <button type="button" id="start-with-logins">Start with the host's logins…</button>
+        <button type="button" id="start-settings" aria-haspopup="dialog">Change the logins in the settings…</button>
         <button type="button" id="start-open" class="primary">Open the Workspace</button>
       </div>
     </section>
@@ -353,17 +351,17 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
           Chat
         </button>
-        <button type="button" class="item" data-settings-section="starts" aria-current="false">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5v9l7-4.5z"/></svg>
-          Starts
-        </button>
-        <button type="button" class="item" data-settings-section="logins" aria-current="false">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="2.5"/><path d="M8 8h5.5v2.5M11 8v2"/></svg>
-          Logins
-        </button>
         <button type="button" class="item" data-settings-section="claude" aria-current="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M3.2 5.2l9.6 5.6M12.8 5.2l-9.6 5.6"/></svg>
           Claude Code
+        </button>
+        <button type="button" class="item" data-settings-section="github" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="3.8" r="1.6"/><circle cx="4.5" cy="12.2" r="1.6"/><circle cx="11.5" cy="12.2" r="1.6"/><path d="M4.5 5.4v5.2M8 3.8h2a1.5 1.5 0 0 1 1.5 1.5v5.3"/></svg>
+          GitHub
+        </button>
+        <button type="button" class="item" data-settings-section="sources" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7M5.2 6.8 8 9.6l2.8-2.8M2.5 10.5v3h11v-3"/></svg>
+          Git sources
         </button>
         <button type="button" class="item" data-settings-section="telemetry" aria-current="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3M11.5 11V6"/></svg>
@@ -407,49 +405,29 @@
           </label>
           <p class="muted">Claude Code asks its model once more after an answer, which counts toward your usage limit.</p>
         </section>
-        <section id="settings-starts" aria-labelledby="settings-starts-title" hidden>
-          <h3 id="settings-starts-title">Starts</h3>
+        <section id="settings-claude" aria-labelledby="settings-claude-title" hidden>
+          <h3 id="settings-claude-title">Claude Code</h3>
           <label><span>Install Claude Code where a Workspace lacks it <small></small></span>
             <input type="checkbox" role="switch" data-host-setting="start.claude">
           </label>
-          <label><span>Clone Git URLs into this folder of the host <small></small></span>
-            <input type="text" data-host-setting="start.cloneInto" placeholder="Brood's volume" spellcheck="false">
+          <h4>Login</h4>
+          <p class="muted">Every process in a Workspace can use the login it gets. A new Workspace from a Git URL gets one only as the section <em>Git sources</em> says. One that exists keeps what it has.</p>
+          <label><span>Pass the login on to a local folder's new Workspace</span>
+            <input type="checkbox" role="switch" data-login-switch="claude">
           </label>
-        </section>
-        <section id="settings-logins" aria-labelledby="settings-logins-title" hidden>
-          <h3 id="settings-logins-title">Logins</h3>
-          <div class="setting"><span>Logins of a local folder's new Workspace <small></small></span>
-            <select aria-label="Logins of a local folder's new Workspace" data-host-setting="logins.default" data-login-profiles>
-              <option value="host">The host's own</option>
-              <option value="host:claude">The host's own of Claude Code alone</option>
-              <option value="host:gh">The host's own of gh alone</option>
-              <option value="none">None</option>
+          <div class="setting"><span>Login from</span>
+            <select aria-label="Login of Claude Code from" data-login-source="claude" data-login-profiles data-segments>
+              <option value="host">This host</option>
             </select>
           </div>
-          <p class="muted">A profile keeps logins of Claude Code and gh apart from the host's own. Start a Workspace with it and sign in there; each Workspace of the profile then has the login.</p>
-          <ul id="login-profiles" class="profiles"></ul>
-          <form id="add-profile" class="with-button">
-            <input id="profile-name" aria-label="Name of a new profile" placeholder="work" required
+          <h4>Profiles</h4>
+          <p class="muted">A profile keeps a login of Claude Code apart from the host's own. Choose it above, start a Workspace, and sign in there with <code>claude</code>; each Workspace of the profile then has the login. A profile has a place for Claude Code and for GitHub.</p>
+          <ul class="profiles" data-profiles="claude"></ul>
+          <form class="with-button" data-add-profile>
+            <input aria-label="Name of a new profile" placeholder="work" required
               maxlength="32" pattern="[a-z][a-z0-9\-]*" title="a-z, 0-9, and -, starting with a letter">
             <button type="submit">Add profile</button>
           </form>
-          <h4>Trusted Git sources</h4>
-          <p class="muted">A new Workspace from a Git URL gets no login, unless its repository or its owner is listed here. Whoever can write to such a repository can use the login.</p>
-          <ul id="trusted-sources" class="profiles"></ul>
-          <form id="add-trusted" class="with-button">
-            <input id="trusted-source" aria-label="Repository, or an owner's repositories" required
-              placeholder="github.com/me/* or github.com/me/app" spellcheck="false" autocapitalize="none">
-            <select id="trusted-logins" aria-label="Logins it gets" data-login-profiles>
-              <option value="host">The host's own</option>
-              <option value="host:claude">The host's own of Claude Code alone</option>
-              <option value="host:gh">The host's own of gh alone</option>
-              <option value="none">None</option>
-            </select>
-            <button type="submit">Trust</button>
-          </form>
-        </section>
-        <section id="settings-claude" aria-labelledby="settings-claude-title" hidden>
-          <h3 id="settings-claude-title">Claude Code</h3>
           <h4>Telemetry</h4>
           <p class="muted">What Claude Code in a new container sends to the collector of the section Telemetry: its costs, its tools, and the account of its login, but no prompt and no answer. A Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
           <p class="muted" data-telemetry-note></p>
@@ -465,6 +443,58 @@
           <label><span>Milliseconds between two exports of logs <small></small></span>
             <input type="number" data-host-setting="claude.telemetryLogInterval" min="1000" step="1000">
           </label>
+        </section>
+        <section id="settings-github" aria-labelledby="settings-github-title" hidden>
+          <h3 id="settings-github-title">GitHub</h3>
+          <label><span>Install gh where a Workspace lacks it <small></small></span>
+            <input type="checkbox" role="switch" data-host-setting="start.gh">
+          </label>
+          <h4>Login</h4>
+          <p class="muted">Every process in a Workspace can use the login it gets. A new Workspace from a Git URL gets one only as the section <em>Git sources</em> says. One that exists keeps what it has.</p>
+          <label><span>Pass the login on to a local folder's new Workspace</span>
+            <input type="checkbox" role="switch" data-login-switch="gh">
+          </label>
+          <div class="setting"><span>Login from</span>
+            <select aria-label="Login of gh from" data-login-source="gh" data-login-profiles data-segments>
+              <option value="host">This host</option>
+            </select>
+          </div>
+          <h4>Profiles</h4>
+          <p class="muted">A profile keeps a login of gh apart from the host's own. Choose it above, start a Workspace, and sign in there with <code>gh auth login</code>; each Workspace of the profile then has the login. A profile has a place for Claude Code and for GitHub.</p>
+          <ul class="profiles" data-profiles="gh"></ul>
+          <form class="with-button" data-add-profile>
+            <input aria-label="Name of a new profile" placeholder="work" required
+              maxlength="32" pattern="[a-z][a-z0-9\-]*" title="a-z, 0-9, and -, starting with a letter">
+            <button type="submit">Add profile</button>
+          </form>
+        </section>
+        <section id="settings-sources" aria-labelledby="settings-sources-title" hidden>
+          <h3 id="settings-sources-title">Git sources</h3>
+          <label><span>Clone Git URLs into this folder of the host <small></small></span>
+            <input type="text" data-host-setting="start.cloneInto" placeholder="Brood's volume" spellcheck="false">
+          </label>
+          <h4>Trusted sources</h4>
+          <p class="muted">A new Workspace from a Git URL gets no login, unless its repository or its owner is listed here. Whoever can write to such a repository can use the login.</p>
+          <ul id="trusted-sources" class="profiles"></ul>
+          <form id="add-trusted">
+            <div class="with-button">
+              <input id="trusted-source" aria-label="Repository, or an owner's repositories" required
+                placeholder="github.com/me/* or github.com/me/app" spellcheck="false" autocapitalize="none">
+              <button type="submit">Trust</button>
+            </div>
+            <div class="setting"><span>Login of Claude Code</span>
+              <select id="trusted-claude" aria-label="Login of Claude Code it gets" data-login-profiles data-segments>
+                <option value="host">This host</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+            <div class="setting"><span>Login of GitHub</span>
+              <select id="trusted-gh" aria-label="Login of GitHub it gets" data-login-profiles data-segments>
+                <option value="host">This host</option>
+                <option value="none">None</option>
+              </select>
+            </div>
+          </form>
         </section>
         <section id="settings-telemetry" aria-labelledby="settings-telemetry-title" hidden>
           <h3 id="settings-telemetry-title">Telemetry</h3>

@@ -361,7 +361,7 @@ const NO_NETWORK: &str = "#!/bin/sh\necho 'curl: (6) no host' >&2; exit 6\n";
 
 #[test]
 #[ignore = "needs a container engine"]
-fn a_workspace_with_the_login_of_gh_gets_gh_from_the_hosts_copy() {
+fn gh_comes_from_the_hosts_copy_without_its_login_and_its_login_without_gh() {
     let scratch = Scratch::new("gh");
     let bin = scratch.root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -400,7 +400,7 @@ fn a_workspace_with_the_login_of_gh_gets_gh_from_the_hosts_copy() {
     )
     .unwrap();
     let source = folder.to_str().unwrap();
-    let up = ["up", source, "--no-claude", "--logins", "host:gh"];
+    let up = ["up", source, "--no-claude", "--logins", "none"];
     let (status, _, stderr) = scratch.brood_with_path(&up, &path);
     assert_eq!(status, Some(0), "brood up failed: {stderr}");
     for said in [
@@ -415,6 +415,32 @@ fn a_workspace_with_the_login_of_gh_gets_gh_from_the_hosts_copy() {
     let (status, stdout, stderr) = scratch.brood(&["exec", "--", "gh", "--version"]);
     assert_eq!(status, Some(0), "{stderr}");
     assert!(stdout.contains("gh version 2.108.0"), "{stdout}");
+    let (status, stdout, stderr) =
+        scratch.brood(&["exec", "--", "sh", "-c", "echo \"[$GH_CONFIG_DIR]\""]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains("[]"), "no login: {stdout}");
+    // The login without the program: the one does not bring the other.
+    let definition = r#"{ "image": "debian:bookworm-slim" }"#;
+    std::fs::write(folder.join(".devcontainer/devcontainer.json"), definition).unwrap();
+    let again = [
+        "rebuild",
+        &name,
+        "--force",
+        "--no-claude",
+        "--no-gh",
+        "--logins",
+        "host:gh",
+    ];
+    let (status, _, stderr) = scratch.brood_with_path(&again, &path);
+    assert_eq!(status, Some(0), "brood rebuild failed: {stderr}");
+    assert!(!stderr.contains("gh-missing"), "{stderr}");
+    let look = "echo \"[$GH_CONFIG_DIR]\"; command -v gh || echo no gh";
+    let (status, stdout, stderr) = scratch.brood(&["exec", "--", "sh", "-c", look]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(
+        stdout.contains("[/brood/gh]") && stdout.contains("no gh"),
+        "{stdout}"
+    );
 }
 
 #[test]

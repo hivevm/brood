@@ -20,6 +20,24 @@ const hostControls = [...dialog.querySelectorAll("[data-host-setting]")];
 const sections = [...dialog.querySelectorAll("[data-settings-section]")];
 const listeners = [];
 
+// The programs whose logins a Workspace can get, as a choice of logins names them.
+const PROGRAMS = { claude: "Claude Code", gh: "GitHub" };
+
+// The source of each program's login in a choice such as `work` or `host:claude,work:gh`
+// (SEC-logins-sourced-per-program §2).
+export function loginSources(logins) {
+  if (!logins.includes(":")) return { claude: logins, gh: logins };
+  const named = logins.split(",").map((part) => part.split(":").reverse());
+  return { claude: "none", gh: "none", ...Object.fromEntries(named) };
+}
+
+// The choice that names these sources, in its shortest form.
+function loginsOf({ claude, gh }) {
+  if (claude === gh) return claude;
+  return Object.entries({ claude, gh }).filter(([, source]) => source !== "none")
+    .map(([program, source]) => `${source}:${program}`).join(",");
+}
+
 function read() {
   let kept = {};
   try {
@@ -47,6 +65,7 @@ function apply() {
     else control.value = value;
   }
   showTrusted();
+  showLogins();
   showTelemetry();
   for (const control of hostControls) applyHost(control, hostSettings[control.dataset.hostSetting]);
   for (const listener of listeners) listener(settings);
@@ -91,10 +110,6 @@ function applyHost(control, setting) {
   control.disabled = !setting || byVariable;
   if (control.type === "checkbox") control.checked = setting?.value ?? false;
   else control.value = setting?.value ?? "";
-  // A choice of logins that the CLI made and the list lacks, such as one program of a profile.
-  if (control.matches("[data-login-profiles]") && setting && control.value !== setting.value) {
-    control.append(new Option(setting.value, setting.value, true, true));
-  }
   control.parentElement.querySelector("small").textContent = byVariable
     ? `The variable ${setting.from} of brood serve sets this.`
     : setting?.waitsForServe ? "A change waits for the next brood serve." : "";
@@ -151,39 +166,79 @@ function showProfiles(profiles) {
     }
     select.value = [...select.options].some((o) => o.value === chosen) ? chosen : select.options[0].value;
   }
-  document.getElementById("login-profiles").replaceChildren(...profiles.map((profile) => {
-    const row = document.createElement("li");
-    const text = document.createElement("span");
-    const state = document.createElement("small");
-    const remove = document.createElement("button");
-    const signed = (what, has) => `${what}: ${has ? "signed in" : "no login"}`;
-    state.className = "muted";
-    state.textContent = `${signed("Claude Code", profile.claude)}, ${signed("gh", profile.gh)}`;
-    text.append(`${profile.name} `, state);
-    remove.type = "button";
-    remove.textContent = "Remove";
-    remove.addEventListener("click", () => {
-      if (!confirm(`Remove the profile ${profile.name} with its logins and transcripts?`)) return;
-      askHost(() => request(`logins/${encodeURIComponent(profile.name)}`, "DELETE"));
-    });
-    row.append(text, remove);
-    return row;
-  }));
+  for (const list of dialog.querySelectorAll("[data-profiles]")) {
+    const program = list.dataset.profiles;
+    list.replaceChildren(...profiles.map((profile) => {
+      const row = document.createElement("li");
+      const text = document.createElement("span");
+      const state = document.createElement("small");
+      const remove = document.createElement("button");
+      state.className = "muted";
+      state.textContent = profile[program] ? "signed in" : "no login";
+      text.append(`${profile.name} `, state);
+      remove.type = "button";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", () => {
+        if (!confirm(`Remove the profile ${profile.name}, with its logins of both Claude Code and GitHub and its transcripts?`)) return;
+        askHost(() => request(`logins/${encodeURIComponent(profile.name)}`, "DELETE"));
+      });
+      row.append(text, remove);
+      return row;
+    }));
+  }
 }
 
-document.getElementById("add-profile").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const name = document.getElementById("profile-name");
-  if (await askHost(() => request("logins", "POST", { name: name.value.trim() }))) name.value = "";
+for (const form of dialog.querySelectorAll("[data-add-profile]")) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = form.querySelector("input");
+    if (await askHost(() => request("logins", "POST", { name: name.value.trim() }))) name.value = "";
+  });
+}
+
+// The login of each program by default: a switch, and the source beside it. Both are halves of one
+// setting, so a change reads it anew and leaves the other program's half as it is
+// (SEC-logins-sourced-per-program §12).
+const loginSwitch = (program) => dialog.querySelector(`[data-login-switch="${program}"]`);
+const loginSource = (program) => dialog.querySelector(`[data-login-source="${program}"]`);
+
+function showLogins() {
+  const setting = hostSettings["logins.default"];
+  const sources = loginSources(setting?.value ?? "host");
+  for (const program of Object.keys(PROGRAMS)) {
+    const [isOn, from] = [loginSwitch(program), loginSource(program)];
+    const source = sources[program];
+    isOn.checked = source !== "none";
+    isOn.disabled = !setting;
+    from.disabled = !setting || source === "none";
+    if (source === "none") continue;
+    from.value = source;
+    // A profile that is gone since.
+    if (from.value !== source) from.append(new Option(`Profile ${source}`, source, true, true));
+  }
+}
+
+const changeLogins = (changed) => askHost(async () => {
+  const { settings: now } = await request("settings");
+  const sources = loginSources(now.find((s) => s.key === "logins.default").value);
+  await request("settings", "PATCH", { "logins.default": loginsOf({ ...sources, ...changed }) });
 });
+
+for (const program of Object.keys(PROGRAMS)) {
+  const [isOn, from] = [loginSwitch(program), loginSource(program)];
+  isOn.addEventListener("change", () => changeLogins({ [program]: isOn.checked ? from.value : "none" }));
+  from.addEventListener("change", () => changeLogins({ [program]: from.value }));
+}
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
 // (SEC-logins-given-by-trusted-sources §2).
 function loginsNamed(logins) {
   if (logins === "none") return "no login";
-  const [source, only] = logins.split(":");
-  const whose = source === "host" ? "the host's own" : `the profile ${source}'s`;
-  return only ? `${whose} login of ${only === "gh" ? "gh" : "Claude Code"} alone` : `${whose} logins`;
+  const { claude, gh } = loginSources(logins);
+  const whose = (source) => (source === "host" ? "the host's own" : `the profile ${source}'s`);
+  if (claude === gh) return `${whose(claude)} logins`;
+  return Object.entries({ claude, gh }).filter(([, source]) => source !== "none")
+    .map(([program, source]) => `${whose(source)} login of ${PROGRAMS[program]}`).join(" and ");
 }
 
 // A source in the one form in which two spellings of it compare, as the API compares them.
@@ -233,7 +288,8 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
   event.preventDefault();
   const field = document.getElementById("trusted-source");
   const source = field.value.trim();
-  const logins = document.getElementById("trusted-logins").value;
+  const from = (program) => document.getElementById(`trusted-${program}`).value;
+  const logins = loginsOf({ claude: from("claude"), gh: from("gh") });
   // Trust is given only where the user confirms it (SEC-logins-given-by-trusted-sources §4).
   if (logins !== "none" && !confirm(`Give each new Workspace from ${source} ${loginsNamed(logins)}, without asking again?\n\n`
     + (source.endsWith("/*") ? "This covers every repository there, and each one made later. " : "")
@@ -273,16 +329,21 @@ function resetSection() {
   if (own.length) change(Object.fromEntries(own.map((name) => [name, DEFAULTS[name]])));
   const host = shownOf(hostControls).map((control) => control.dataset.hostSetting);
   if (host.length) changeHost(Object.fromEntries(host.map((key) => [key, null])));
+  const logins = shownOf([...dialog.querySelectorAll("[data-login-switch]")]);
+  if (logins.length) changeLogins(Object.fromEntries(logins.map((s) => [s.dataset.loginSwitch, "host"])));
 }
 
 for (const button of sections) {
   button.addEventListener("click", () => showSection(button.dataset.settingsSection));
 }
 
-document.getElementById("open-settings").addEventListener("click", () => {
+// Opens the dialog, at the section `name` where one is given.
+export function openSettings(name) {
+  if (name) showSection(name);
   askHost();
   dialog.showModal();
-});
+}
+document.getElementById("open-settings").addEventListener("click", () => openSettings());
 document.getElementById("close-settings").addEventListener("click", () => dialog.close());
 document.getElementById("reset-settings").addEventListener("click", resetSection);
 // A click beside the dialog closes it: only the backdrop has the dialog itself as its target.

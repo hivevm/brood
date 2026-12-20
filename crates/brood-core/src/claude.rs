@@ -175,11 +175,11 @@ pub fn apply(
 ) -> Result<Shared, CoreError> {
     let file = definition.file.display().to_string();
     let refuse = |why: String| CoreError::Workspace(format!("{file}: {why}"));
-    let profile = match choice.profile() {
-        Some(name) => Some(crate::profiles::folder(env, name)?),
-        None => None,
-    };
-    let whose = |login: Login| match choice.profile() {
+    // A profile that does not exist is refused before anything else.
+    for name in choice.profiles() {
+        crate::profiles::folder(env, name)?;
+    }
+    let whose = |login: Login| match choice.source(login).profile() {
         Some(name) => format!("the {} login of the profile '{name}'", login.name()),
         None => format!("the host's {} login", login.name()),
     };
@@ -222,8 +222,8 @@ pub fn apply(
                 login.name()
             )));
         }
-        let folder = match &profile {
-            Some(profile) => profile.join(login.key()),
+        let folder = match choice.source(login).profile() {
+            Some(name) => crate::profiles::folder(env, name)?.join(login.key()),
             None => host_login(login, env)?,
         };
         // Made where it is missing: the engine binds no missing source.
@@ -272,11 +272,12 @@ pub fn apply(
         shared.mounts.push(login_mount(&folder, target));
     }
     if *choice != Logins::HOST {
-        let given = |login: &Login| choice.source == Source::Host && choice.gives(*login);
-        let kept_out = Login::ALL.into_iter().filter(|login| !given(login));
+        let kept_out = Login::ALL
+            .into_iter()
+            .filter(|login| *choice.source(*login) != Source::Host);
         refuse_ways(definition, env, &kept_out.collect::<Vec<_>>())?;
     }
-    shared.withheld = choice.source == Source::None;
+    shared.withheld = *choice == Logins::NONE;
     Ok(shared)
 }
 
@@ -756,6 +757,40 @@ mod tests {
         crate::profiles::make(&env, "work").unwrap();
         let work = home.join(".config/brood/logins/work");
         (home, env, work)
+    }
+
+    // Verifies: SEC-logins-sourced-per-program
+    #[test]
+    fn each_login_comes_from_its_own_source() {
+        let (home, env, work) = with_profile("sources");
+        let path = |p: PathBuf| p.display().to_string();
+        let claude = path(home.join(".claude"));
+        let mut d = definition(vec![bind(&claude, "/home/vscode/.claude")], &[]);
+        let shared = apply(&mut d, &env, &choice("host:claude,work:gh")).unwrap();
+        assert_eq!(
+            shown(&shared.mounts),
+            [
+                (claude.as_str(), "/home/vscode/.claude"),
+                (path(work.join("gh")).as_str(), "/brood/gh"),
+            ]
+        );
+        assert!(!shared.withheld);
+        // The host's login that the choice does not take stays out of reach.
+        let gh = path(home.join(".config/gh/x"));
+        let error = apply(
+            &mut definition(vec![bind(&gh, "/x")], &[]),
+            &env,
+            &choice("host:claude,work:gh"),
+        );
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("the host's gh login"), "{error}");
+        let absent = apply(
+            &mut definition(vec![], &[]),
+            &env,
+            &choice("host:claude,no:gh"),
+        );
+        assert!(absent.unwrap_err().to_string().contains("'no'"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
