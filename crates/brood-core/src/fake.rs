@@ -63,6 +63,10 @@ pub(crate) struct FakeBackend {
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
     /// The message `list` fails with, where it fails, as an engine that cannot list does.
     pub list_fails: Option<String>,
+    /// The message `create` fails with, where it fails.
+    pub create_fails: Option<String>,
+    /// What happens on the host while the engine removes a container.
+    pub on_remove: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The volumes `volumes` answers, by name and the folder that holds each.
     pub volumes: Vec<(String, String)>,
 }
@@ -188,6 +192,9 @@ impl Backend for FakeBackend {
 
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
         self.call("create".into());
+        if let Some(message) = &self.create_fails {
+            return Err(CoreError::Engine(message.clone()));
+        }
         let mut containers = self.containers.lock().unwrap();
         // Numbered by creation, so that a removed container frees no id.
         let id = format!("new{}", self.created.lock().unwrap().len());
@@ -296,6 +303,9 @@ impl Backend for FakeBackend {
 
     async fn remove(&self, container: &str) -> Result<(), CoreError> {
         self.call(format!("remove {container}"));
+        if let Some(change) = self.on_remove.lock().unwrap().take() {
+            change();
+        }
         self.containers
             .lock()
             .unwrap()

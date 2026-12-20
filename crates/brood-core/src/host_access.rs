@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 
 use brood_devcontainer::Definition;
 
-use crate::claude::resolved;
+use crate::CoreError;
+use crate::claude::{resolved, unfollowed};
 
 /// What a start allows by name, for this start alone (§4, §7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -29,7 +30,8 @@ pub struct HostAccess {
 
 /// What `definition`, of a Git URL whose clone lies at `clone` on this host, or in the volume
 /// without one, asks of the host beyond `allowed`. Each mount of a host path gets the resolved path
-/// that was compared as its source (§4), and what lies in the clone asks for nothing. To be asked once Brood left out the mounts it replaces.
+/// that was compared as its source (§4), and what lies in the clone asks for nothing. To be asked
+/// once Brood left out the mounts it replaces, and `refuse_unfollowed` let the others pass.
 pub fn beyond(
     definition: &mut Definition,
     clone: Option<&Path>,
@@ -47,10 +49,88 @@ pub fn beyond(
             *paths.entry(path).or_default() |= !mount.read_only;
         }
     }
-    let mut env = definition.host_variables.clone();
-    env.retain(|name| !allowed.env.contains(name));
+    let env = beyond_env([&definition.host_variables], allowed);
     let file = definition.file.clone();
     (!paths.is_empty() || !env.is_empty()).then_some(HostAccess { file, paths, env })
+}
+
+/// The variables of `lists` that `allowed` does not name, each once and in order.
+fn beyond_env<'a>(
+    lists: impl IntoIterator<Item = &'a Vec<String>>,
+    allowed: &Allowed,
+) -> Vec<String> {
+    let mut env: Vec<String> = lists.into_iter().flatten().cloned().collect();
+    env.retain(|name| !allowed.env.contains(name));
+    env.sort();
+    env.dedup();
+    env
+}
+
+/// Refuses the variables of `lists`, which a start would fill into what it runs in a container
+/// that exists already, where `allowed` does not name them.
+pub(crate) fn refuse_variables<'a>(
+    definition: &Definition,
+    lists: impl IntoIterator<Item = &'a Vec<String>>,
+    allowed: &Allowed,
+) -> Result<(), CoreError> {
+    let env = beyond_env(lists, allowed);
+    if env.is_empty() {
+        return Ok(());
+    }
+    Err(CoreError::HostAccess(Box::new(HostAccess {
+        file: definition.file.clone(),
+        paths: BTreeMap::new(),
+        env,
+    })))
+}
+
+/// The mounts of `definition` from the host, each with its source.
+fn from_host(definition: &Definition) -> impl Iterator<Item = (&brood_devcontainer::Mount, &Path)> {
+    std::iter::once(&definition.workspace_mount)
+        .chain(&definition.mounts)
+        .filter_map(|mount| Some((mount, crate::host_path(mount)?)))
+}
+
+fn refusal(definition: &Definition, mount: &brood_devcontainer::Mount, why: String) -> CoreError {
+    CoreError::Workspace(format!(
+        "{}: the mount {} → {} {why}",
+        definition.file.display(),
+        mount.source.as_deref().unwrap_or_default(),
+        mount.target
+    ))
+}
+
+/// Refuses a mount of `definition` whose path Brood cannot follow to its end: it could neither be
+/// compared nor named (§4).
+pub(crate) fn refuse_unfollowed(definition: &Definition) -> Result<(), CoreError> {
+    for (mount, source) in from_host(definition) {
+        if let Some((at, e)) = unfollowed(source) {
+            let why = format!(
+                "passes {}, which brood cannot follow ({e}), so it cannot tell what of the host \
+                 the mount reaches",
+                at.display()
+            );
+            return Err(refusal(definition, mount, why));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a mount of `definition`, which `beyond` read, whose path leads elsewhere by now: the old
+/// container of a rebuild still runs while the image is built, and it can write to the clone.
+pub(crate) fn refuse_moved(definition: &Definition) -> Result<(), CoreError> {
+    refuse_unfollowed(definition)?;
+    for (mount, source) in from_host(definition) {
+        let now = resolved(source);
+        if now != source {
+            let why = format!(
+                "leads to {} since brood checked it; something changed a link meanwhile",
+                now.display()
+            );
+            return Err(refusal(definition, mount, why));
+        }
+    }
+    Ok(())
 }
 
 /// `text` as one word of a POSIX shell: a repository wrote it, and a user copies it.
@@ -232,6 +312,30 @@ mod tests {
         let source = linked.mounts[0].source.clone().unwrap();
         assert_eq!(Path::new(&source), root.join("real"));
         assert_eq!(asked(&mount("link"), &of("real")), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_link_that_leads_nowhere_is_refused_and_a_missing_folder_is_not() {
+        let root = std::env::temp_dir().join(format!("brood-nowhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("file"), "").unwrap();
+        let link = |to: &str, at: &str| std::os::unix::fs::symlink(to, root.join(at)).unwrap();
+        link("/brood-none/later", "dangling");
+        link("round", "round");
+        let refused = |path: &str| {
+            let source = root.join(path);
+            let source = source.display();
+            let mount = format!(r#""mounts": ["type=bind,source={source},target=/m"]"#);
+            refuse_unfollowed(&definition(&mount)).is_err()
+        };
+        for path in ["dangling", "dangling/below", "round", "file/below"] {
+            assert!(refused(path), "{path}");
+        }
+        for path in ["missing", "missing/below", "file", "dangling/../missing"] {
+            assert!(!refused(path), "{path}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

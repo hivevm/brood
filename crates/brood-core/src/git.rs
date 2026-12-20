@@ -396,6 +396,13 @@ pub(crate) fn check_host_clone(
     Ok(())
 }
 
+/// Whether the folder `folder` on the host carries the mark of a clone Brood made, and whether it
+/// names an `origin` at all.
+pub(crate) fn host_clone_signs(folder: &Path) -> (bool, bool) {
+    let config = std::fs::read_to_string(folder.join(".git/config")).unwrap_or_default();
+    (mark_of(&config).is_some(), origin_of(&config).is_some())
+}
+
 /// The URL of the remote `origin` in the text of a `.git/config`.
 fn origin_of(config: &str) -> Option<String> {
     value_of(config, "[remote\"origin\"]", "url")

@@ -3,8 +3,8 @@
 
 use crate::display::DISPLAY_LABEL;
 use crate::profiles::{LOGINS_LABEL, Logins};
-use crate::workspace::{Progress, Rebuild, Request, Up, find, start};
-use crate::{Backend, CoreError};
+use crate::workspace::{FROM_URL_LABEL, Progress, Rebuild, Request, Up, find, start};
+use crate::{Backend, CoreError, clones, git};
 
 /// Replaces the container of the Workspace `name` with a new one of its source and its Definition
 /// as they are now, as `request` asks, and with the logins and the display the old one had where
@@ -26,8 +26,18 @@ pub async fn rebuild<B: Backend>(
         .transpose()
         .map_err(|e| CoreError::Workspace(e.to_string()))?;
     request.logins = request.logins.or(had);
+    let folder = std::path::Path::new(&found.source);
+    let (marked, has_origin) = git::host_clone_signs(folder);
+    // Its container says where a source came from. One of a brood before that label does not, and
+    // a repository of it counts as a Git URL's: the record may lack its clone.
+    let from_url = match labels.get(FROM_URL_LABEL).map(String::as_str) {
+        Some("true") => true,
+        Some(_) => marked || clones::lies_in(env, folder)?,
+        None => has_origin || marked || clones::lies_in(env, folder)?,
+    };
     request.rebuild = Some(Rebuild {
         no_cache,
+        from_url,
         had_display: labels.contains_key(DISPLAY_LABEL),
     });
     let connect = || Ok(backend);
@@ -51,14 +61,16 @@ mod tests {
     use super::*;
     use crate::fake::FakeBackend;
     use crate::workspace::Outcome;
-    use crate::{clones, git};
 
     const IMAGE: &str = r#"{ "image": "debian" }"#;
     const BUILD: &str = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
 
     /// A home of its own and a source folder `alpha` in it that holds `definition`, with the
     /// environment that names the home.
-    fn source(case: &str, definition: &str) -> (PathBuf, impl Fn(&str) -> Option<String> + Sync) {
+    fn source(
+        case: &str,
+        definition: &str,
+    ) -> (PathBuf, impl Fn(&str) -> Option<String> + Sync + use<>) {
         let home =
             std::env::temp_dir().join(format!("brood-rebuild-{case}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
@@ -127,7 +139,7 @@ mod tests {
         assert_eq!(up.outcome, Outcome::Created);
         assert_eq!(
             calls(&backend),
-            ["pull fedora", "remove new0", "create", "start new1"]
+            ["pull fedora", "create", "remove new0", "start new1"]
         );
         assert_eq!(std::fs::read_to_string(alpha.join("work")).unwrap(), "mine");
         let held = backend.containers.lock().unwrap();
@@ -186,6 +198,105 @@ mod tests {
         config("https://example.com/other.git");
         let error = again(&backend, &env, request, false).await.unwrap_err();
         assert!(error.to_string().contains("other.git"), "{error}");
+    }
+
+    // Verifies: API-workspace-rebuilt-from-its-definition G-38
+    #[tokio::test]
+    async fn what_the_engine_takes_no_container_for_leaves_the_old_one() {
+        let (alpha, env) = source("no-create", IMAGE);
+        let mut backend = started(&alpha, &env).await;
+        backend.create_fails = Some("bind source path does not exist".into());
+        again(&backend, &env, Request::default(), false)
+            .await
+            .unwrap_err();
+        assert_eq!(calls(&backend), ["pull debian", "create"]);
+        assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
+    }
+
+    /// Makes `folder` a repository with an `origin`, and no mark of Brood's.
+    fn with_origin(folder: &std::path::Path) {
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        let text = "[remote \"origin\"]\n\turl = https://example.com/alpha.git\n";
+        std::fs::write(folder.join(".git/config"), text).unwrap();
+    }
+
+    const DATA: &str = r#"{ "image": "debian",
+        "mounts": [ "source=/brood-none/data,target=/data,type=bind" ] }"#;
+
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-for-urls G-38
+    #[tokio::test]
+    async fn a_clone_the_record_lacks_is_a_git_urls_by_its_containers_label() {
+        for (case, label, refused) in [
+            ("url", Some("true"), true),
+            ("folder", Some("false"), false),
+            ("before-the-label", None, true),
+        ] {
+            let (alpha, env) = source(&format!("unrecorded-{case}"), IMAGE);
+            with_origin(&alpha);
+            let mut backend = started(&alpha, &env).await;
+            let made = backend.created.lock().unwrap()[0].labels[FROM_URL_LABEL].clone();
+            assert_eq!(made, "false");
+            if let Some(label) = label {
+                let labels = &mut backend.info.labels;
+                labels.insert(FROM_URL_LABEL.into(), label.into());
+            }
+            define(&alpha, DATA);
+            let result = again(&backend, &env, Request::default(), false).await;
+            let asked = matches!(result, Err(CoreError::HostAccess(_)));
+            assert_eq!(asked, refused, "{case}: {result:?}");
+            let mut request = Request::default();
+            request.allowed.paths.push("/brood-none/data".into());
+            again(&backend, &env, request, false).await.unwrap();
+            let created = backend.created.lock().unwrap();
+            let label = &created.last().unwrap().labels[FROM_URL_LABEL];
+            assert_eq!(label == "true", refused, "{case}");
+        }
+    }
+
+    // Verifies: SEC-host-access-asked-for-urls API-workspace-rebuilt-from-its-definition
+    #[tokio::test]
+    async fn a_link_the_old_container_changes_during_the_rebuild_reaches_nothing() {
+        // While the image is there but nothing is made yet, and once the new container is.
+        for late in [false, true] {
+            let (alpha, env) = source(&format!("swapped-{late}"), IMAGE);
+            with_origin(&alpha);
+            let mut backend = started(&alpha, &env).await;
+            let labels = &mut backend.info.labels;
+            labels.insert(FROM_URL_LABEL.into(), "true".into());
+            let data = alpha.join("data");
+            std::fs::create_dir(&data).unwrap();
+            let mount = "source=${localWorkspaceFolder}/data,target=/data,type=bind";
+            define(
+                &alpha,
+                &format!(r#"{{ "image": "debian", "mounts": ["{mount}"] }}"#),
+            );
+            let home = alpha.parent().unwrap().to_path_buf();
+            let swap = move || {
+                if data.is_dir() && !data.is_symlink() {
+                    std::fs::remove_dir(&data).unwrap();
+                    std::os::unix::fs::symlink(&home, &data).unwrap();
+                }
+            };
+            let progress = |p| {
+                if !late && matches!(p, crate::workspace::Phase::Pulling(_)) {
+                    swap();
+                }
+            };
+            if late {
+                *backend.on_remove.lock().unwrap() = Some(Box::new(swap.clone()));
+            }
+            let request = Request::default();
+            let error = rebuild(&backend, "alpha", "1:1", &env, request, false, &progress)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("since brood checked it"), "{error}");
+            let expected: &[&str] = match late {
+                false => &["pull debian"],
+                true => &["pull debian", "create", "remove new0", "remove new1"],
+            };
+            assert_eq!(calls(&backend), expected);
+        }
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition
@@ -259,8 +370,8 @@ mod tests {
             format!("tag {tag} {aside}"),
             format!("untag {tag}"),
             format!("build {tag}"),
-            "remove new1".into(),
             "create".into(),
+            "remove new1".into(),
             "start new2".into(),
             format!("tag {tag} {aside}"),
             format!("untag {aside}"),

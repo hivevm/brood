@@ -393,6 +393,9 @@ fn plan_folder(
     guard.refuse(&definition).map_err(|e| trust.explain(e))?;
     crate::socket::leave_out_engine_socket(&mut definition, env)?;
     let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
+    if from_url || choice != Logins::HOST {
+        host_access::refuse_unfollowed(&definition)?;
+    }
     let host_access = from_url
         .then(|| host_access::beyond(&mut definition, Some(&source), &request.allowed))
         .flatten();
@@ -687,11 +690,17 @@ pub struct Request {
     pub into_is_default: bool,
 }
 
+/// The label that tells a Workspace made from a Git URL, `true`, from one of a folder the user
+/// named, `false`; a clone in a host folder has that folder as its source either way.
+pub const FROM_URL_LABEL: &str = "brood.from-url";
+
 /// How a rebuild makes the new container (API-workspace-rebuilt-from-its-definition).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rebuild {
     /// Pull and build each image anew (§8).
     pub no_cache: bool,
+    /// The source is a Git URL, or its clone in a host folder (§6).
+    pub from_url: bool,
     /// The old container had the host's display (§5).
     pub had_display: bool,
 }
@@ -774,7 +783,7 @@ async fn plan_source<'b, B: Backend + 'b>(
         Err(refuse(format!(
             "--into clones a Git URL, and {source} is none"
         )))
-    } else if request.rebuild.is_some() && clones::lies_in(env, Path::new(source))? {
+    } else if request.rebuild.is_some_and(|r| r.from_url) {
         // A clone of a Git URL in a host folder: what was allowed it must be allowed again
         // (API-workspace-rebuilt-from-its-definition §6).
         let backend = connect()?;
@@ -904,6 +913,7 @@ pub async fn plan_url_with<B: Backend>(
     check_env_names(&definition)?;
     crate::socket::leave_out_engine_socket(&mut definition, env)?;
     let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
+    host_access::refuse_unfollowed(&definition)?;
     let host_access = host_access::beyond(&mut definition, None, &request.allowed);
     let own = Own::Volume(&name);
     let reaches_clones = reaches_clones(backend, &definition, own, &choice, &request, env).await?;
@@ -1022,6 +1032,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             serde_json::Value::Array(vec![metadata.into()]).to_string(),
         ),
         (LOGINS_LABEL.to_string(), plan.choice.to_string()),
+        (FROM_URL_LABEL.to_string(), plan.from_url.to_string()),
     ]);
     let reached = host_ports(plan);
     if !reached.is_empty() {
@@ -1257,11 +1268,18 @@ pub async fn up_with<B: Backend>(
         }
     };
     let d = plan.definition;
+    let at_start = d.variables_at_start.clone();
     // The marker is read only where it decides anything.
     let created_before = outcome != Outcome::Created
         && !d.lifecycle.create().is_empty()
         && created_before(backend, &container).await?;
     let (create_commands, start_commands) = commands(&d.lifecycle, outcome, created_before);
+    // Those of a new container were asked for with its mounts. What `decide` could not know yet is
+    // that the create commands run again.
+    if plan.from_url && outcome != Outcome::Created && !create_commands.is_empty() {
+        let run = [&at_start.create, &at_start.start];
+        host_access::refuse_variables(&d, run, &plan.request.allowed)?;
+    }
     Ok(Up {
         name: plan.name,
         source: plan.source,
@@ -1276,7 +1294,7 @@ pub async fn up_with<B: Backend>(
 }
 
 /// Creates and starts the container of `plan`, its image pulled or built first, and returns its id.
-/// The container `replaced` goes once nothing but the engine's create can fail. `aside` holds the
+/// The container `replaced` goes once the engine took the new one. `aside` holds the
 /// images of a rebuild without the cache.
 async fn create<B: Backend>(
     backend: &B,
@@ -1338,6 +1356,16 @@ async fn create<B: Backend>(
     progress(Phase::Creating);
     let mut container_spec = spec(plan);
     container_spec.image = derived.image;
+    // The image holds what its Dockerfile and its Features set, which are of the Definition too
+    // (OPS-telemetry-of-serve-and-workspaces §7).
+    let held = backend.image(&container_spec.image).await?;
+    let held = held.map(|image| image.env).unwrap_or_default();
+    container_spec.env.retain(|pair| {
+        let name = pair.split('=').next().unwrap_or_default();
+        let of_brood = plan.request.telemetry.iter().any(|(n, _)| n == name)
+            && !definition.container_env.contains_key(name);
+        !of_brood || !held.iter().any(|h| h.split('=').next() == Some(name))
+    });
     // The host user is the remote user's UID in the container, where it took the IDs
     // (ARC-host-ids-gated-per-engine §2).
     if keep_id && derived.ids.is_some() {
@@ -1352,15 +1380,28 @@ async fn create<B: Backend>(
     if crate::label_off_for_host_binds(backend, &mut container_spec).await? {
         progress(Phase::SelinuxOff);
     }
-    // All that can fail for the Definition is done, so the old container goes only now
-    // (API-workspace-rebuilt-from-its-definition §4).
+    if plan.from_url {
+        host_access::refuse_moved(&plan.definition)?;
+    }
+    let container = backend.create(container_spec).await?;
+    // The engine took the new container, so nothing of the Definition can fail any more, and the
+    // old one goes only now (API-workspace-rebuilt-from-its-definition §4).
     if let Some(old) = replaced {
-        backend.remove(old).await?;
+        if let Err(e) = backend.remove(old).await {
+            let _ = backend.remove(&container).await;
+            return Err(e);
+        }
         if !display.is_given() {
             crate::display::forget(&plan.name);
         }
     }
-    let container = backend.create(container_spec).await?;
+    // The engine follows a link when it starts the container. The old one changes none any more.
+    if plan.from_url
+        && let Err(e) = host_access::refuse_moved(&plan.definition)
+    {
+        let _ = backend.remove(&container).await;
+        return Err(e);
+    }
     progress(Phase::Starting);
     backend.start(&container).await?;
     if plan.volume_clone {
@@ -1436,6 +1477,17 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
     }
     if let (Step::Create, Some(access)) = (&step, &plan.host_access) {
         return Err(CoreError::HostAccess(Box::new(access.clone())));
+    }
+    // The container keeps its mounts and its environment, but the folder, the user, and the start
+    // command come from the Definition as it is now.
+    if plan.from_url {
+        let at_start = &plan.definition.variables_at_start;
+        let read = match step {
+            Step::Create => vec![],
+            Step::Start(_) => vec![&at_start.always, &at_start.start],
+            Step::Running(_) => vec![&at_start.always],
+        };
+        host_access::refuse_variables(&plan.definition, read, &plan.request.allowed)?;
     }
     let host_command = match step {
         Step::Running(_) => None,
@@ -2618,9 +2670,24 @@ mod tests {
         );
         let mut planned = plan(&source, &no_env).unwrap();
         planned.request.telemetry = BTreeMap::from(
-            [("OTEL_LOGS_EXPORTER", "otlp"), ("OTEL_X", "1")].map(|(k, v)| (k.into(), v.into())),
+            [
+                ("OTEL_LOGS_EXPORTER", "otlp"),
+                ("OTEL_X", "1"),
+                ("OTEL_OF_IMAGE", "1"),
+            ]
+            .map(|(k, v)| (k.into(), v.into())),
         );
+        // What a Dockerfile or a Feature sets is in the image.
         let backend = FakeBackend::default();
+        let image = crate::ImageInfo {
+            env: vec!["OTEL_OF_IMAGE=own".into()],
+            ..Default::default()
+        };
+        backend
+            .images
+            .lock()
+            .unwrap()
+            .insert("debian".into(), image);
         up(&backend, planned).await.unwrap();
         let created = backend.created.lock().unwrap()[0].clone();
         let named = |name: &str| {
@@ -2629,6 +2696,7 @@ mod tests {
         };
         assert_eq!(named("OTEL_LOGS_EXPORTER"), ["OTEL_LOGS_EXPORTER=console"]);
         assert_eq!(named("OTEL_X"), ["OTEL_X=1"]);
+        assert!(named("OTEL_OF_IMAGE").is_empty());
     }
 
     // Verifies: SEC-host-display-for-workspace G-26
@@ -3659,6 +3727,93 @@ mod tests {
             error.contains("names the logins it gets") && error.contains("no record"),
             "{error}"
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-host-access-asked-for-urls
+    #[tokio::test]
+    async fn neither_a_trusted_source_nor_an_earlier_start_allows_a_path_or_a_variable() {
+        let (home, env) = env_with_profile("not-kept");
+        let definition = r#"{ "image": "debian", "containerEnv": { "E": "${localEnv:EDITOR}" },
+            "mounts": [ "source=/brood-none/data,target=/data,type=bind" ] }"#;
+        let allowing = |allow: bool| {
+            let mut request = trusting(Logins::HOST);
+            if allow {
+                request.allowed.paths.push("/brood-none/data".into());
+                request.allowed.env.push("EDITOR".into());
+            }
+            request
+        };
+        // Each start is of a new container: the first one's is gone.
+        for allow in [false, true, false] {
+            let backend = volume_with(definition);
+            let request = allowing(allow);
+            let started = start(|| Ok(&backend), URL, None, "1:1", &env, request, &|_| {}).await;
+            match started {
+                Ok(_) => assert!(allow),
+                Err(CoreError::HostAccess(asked)) => {
+                    assert!(!allow);
+                    assert_eq!((asked.paths.len(), asked.env.len()), (1, 1));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-host-access-asked-for-urls
+    #[tokio::test]
+    async fn a_variable_a_start_reads_for_an_existing_container_is_asked_for() {
+        let (home, env) = env_with_profile("existing");
+        let start_of = async |property: &str, state: &str, marked: bool, allow: &[&str]| {
+            let backend = volume_with(&format!(r#"{{ "image": "debian", {property} }}"#));
+            backend
+                .containers
+                .lock()
+                .unwrap()
+                .push(crate::ContainerSummary {
+                    id: "old".into(),
+                    labels: HashMap::from([
+                        (NAME_LABEL.to_string(), "hello".to_string()),
+                        (SOURCE_LABEL.to_string(), URL.to_string()),
+                    ]),
+                    state: state.into(),
+                });
+            let code = if marked { 0 } else { 1 };
+            let answer = (CREATED_MARKER.to_string(), code, String::new());
+            backend.run_answers.lock().unwrap().push(answer);
+            let mut request = Request::default();
+            request.allowed.env = allow.iter().map(|n| n.to_string()).collect();
+            match start(|| Ok(&backend), URL, None, "1:1", &env, request, &|_| {}).await {
+                Ok(_) => Vec::new(),
+                Err(CoreError::HostAccess(asked)) => {
+                    assert!(asked.paths.is_empty());
+                    asked.env
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        let none = Vec::<String>::new();
+        let post_start = r#""postStartCommand": "echo ${localEnv:SECRET}""#;
+        assert_eq!(start_of(post_start, "exited", true, &[]).await, ["SECRET"]);
+        assert_eq!(
+            start_of(post_start, "exited", true, &["SECRET"]).await,
+            none
+        );
+        assert_eq!(start_of(post_start, "running", true, &[]).await, none);
+        let create = r#""postCreateCommand": { "a": ["echo", "${localEnv:SECRET}"] }"#;
+        for state in ["exited", "running"] {
+            assert_eq!(start_of(create, state, true, &[]).await, none);
+            assert_eq!(start_of(create, state, false, &[]).await, ["SECRET"]);
+            assert_eq!(start_of(create, state, false, &["SECRET"]).await, none);
+        }
+        for property in ["workspaceFolder", "remoteUser", "containerUser"] {
+            let of = format!(r#""{property}": "/${{localEnv:SECRET}}""#);
+            assert_eq!(start_of(&of, "running", true, &[]).await, ["SECRET"]);
+        }
+        // What the container keeps from its creation is not read again.
+        let kept = r#""containerEnv": { "E": "${localEnv:SECRET}" }"#;
+        assert_eq!(start_of(kept, "exited", true, &[]).await, none);
         let _ = std::fs::remove_dir_all(&home);
     }
 

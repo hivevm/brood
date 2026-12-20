@@ -99,16 +99,7 @@ pub struct Shared {
 /// that may be relative and must not climb out unseen. For an absolute path the two agree once
 /// links are resolved, as `/..` is `/`; only a relative path, a bind source of `share`, differs.
 pub(crate) fn resolved(path: &Path) -> PathBuf {
-    let mut lexical = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                lexical.pop();
-            }
-            other => lexical.push(other),
-        }
-    }
+    let lexical = without_dots(path);
     let mut existing = lexical.as_path();
     let mut rest = Vec::new();
     loop {
@@ -123,6 +114,36 @@ pub(crate) fn resolved(path: &Path) -> PathBuf {
             _ => return lexical,
         }
     }
+}
+
+/// Where `resolved` cannot say where `path` ends on the host, and why: at a link that leads
+/// nowhere, or below a folder this user may not read. A part that does not exist yet is none.
+pub(crate) fn unfollowed(path: &Path) -> Option<(PathBuf, std::io::Error)> {
+    for existing in without_dots(path).ancestors() {
+        match std::fs::canonicalize(existing) {
+            Ok(_) => return None,
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound || existing.is_symlink() => {
+                return Some((existing.to_path_buf(), e));
+            }
+            Err(_) => {}
+        }
+    }
+    None
+}
+
+/// `path` without `.` and `..`, its links left as they are.
+fn without_dots(path: &Path) -> PathBuf {
+    let mut lexical = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                lexical.pop();
+            }
+            other => lexical.push(other),
+        }
+    }
+    lexical
 }
 
 /// The host's folder of `login`, or why there is none that the engine can bind (§3).
@@ -486,6 +507,7 @@ mod tests {
             app_ports: Vec::new(),
             brood: Default::default(),
             host_variables: Vec::new(),
+            variables_at_start: Default::default(),
             not_acted_on: Vec::new(),
         }
     }

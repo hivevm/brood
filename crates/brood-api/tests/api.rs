@@ -2404,7 +2404,7 @@ async fn a_rebuild_refuses_while_sessions_run_and_streams_its_steps() {
     ] {
         assert!(answer.contains(message), "{answer}");
     }
-    assert_eq!(ids(), ["new0"]);
+    assert_eq!(ids(), ["new1"]);
     let changes = fake.changes.lock().unwrap().clone();
     assert!(changes.contains(&"pull anew debian".into()), "{changes:?}");
 

@@ -190,8 +190,9 @@ Brood Server is not reached or does not answer within 10 seconds. In the web UI,
 beside the Workspace's name asks in each of these cases.
 
 *Start* there brings a stopped one back. It gives no permission: where a Git URL's definition has an
-`initializeCommand`, or the Workspace reaches ports of the host, use `brood up` with
-`--allow-host-command` or `--allow-host-ports`. The container stays until then.
+`initializeCommand`, the Workspace reaches ports of the host, or its start command reads a variable
+of the host, use `brood up` with `--allow-host-command`, `--allow-host-ports`, or
+`--allow-host-env`. The container stays until then.
 
 ### Rebuild a Workspace
 
@@ -201,16 +202,19 @@ Workspace's name in the web UI. The clone or folder and the volumes stay. Its Se
 you installed in the container by hand goes. Where Sessions run, `brood rebuild` asks and refuses as
 `brood stop` does; `--force` rebuilds it all the same.
 
-- **A mistake costs no container.** Brood reads the definition and builds the image first. Where it
-  refuses the one or fails at the other, the container runs on as it was. Only the engine itself can
-  fail after that, such as at a mount of a host folder that is missing. Then put it right and run
-  `brood up`, or *Start again* in the web UI.
+- **A mistake costs no container.** Brood reads the definition, builds the image, and lets the
+  engine create the new container first. Where one of these fails, such as at a mount of a host
+  folder that is missing, the old container runs on as it was. Only the start of the new one can
+  fail after that. Then put it right and run `brood up`, or *Start again* in the web UI.
 - **Conversations.** Without a login of Claude Code from outside, they lie in the container, and go
   with it.
 - **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
   rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
   again, such as `--allow-host-command` or `--allow-host-path`. The web UI offers the paths and the
   variables; a repository with an `initializeCommand` is rebuilt on the command line.
+- **A container of an older Brood** does not say whether its folder came from a Git URL. Its first
+  rebuild treats a folder with a git remote as if it did, and asks for what it reaches of the host.
+  `brood rm` and `brood up <folder>` make it a local folder's again.
 - **Newer packages.** An image is used again while its Dockerfile and its files stay the same.
   `--no-cache`, or the checkbox in the web UI, pulls the base image again, and builds and installs
   everything anew. This needs the disk space of both images.
@@ -481,7 +485,12 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 - An option allows one path, and none below or above it, or one variable by its name. Each may be
   given several times. The path that counts is the one a symbolic link leads to.
 - Nothing is remembered, also not for a [trusted source](#trusted-sources): the definition of a
-  clone can change until the next new container. A container that exists starts without the options.
+  clone can change until the next new container.
+- A container that exists keeps its mounts and its environment, and starts without the options. Its
+  commands are read from the definition as it is now: a variable in the start command, or in the
+  create commands where they did not finish, needs `--allow-host-env` at that start too.
+- A mount whose path Brood cannot follow to its end is refused: a link that leads nowhere, or a
+  folder you may not read yourself.
 - A path allows no login, no engine's socket, and no other clone, which have rules of their own.
 - In the web UI, the refused start lists each path and variable with a checkbox, none of them
   checked. *Start with what is checked* tries again with those.
