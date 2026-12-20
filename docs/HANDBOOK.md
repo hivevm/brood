@@ -219,7 +219,9 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
 - **Newer packages.** An image is used again while its Dockerfile and its files stay the same.
   `--no-cache`, or the checkbox in the web UI, pulls the base image again, and builds and installs
   everything anew. This needs the disk space of both images.
-- **The clone stays as it is.** Brood fetches nothing into it.
+- **The clone stays as it is.** Brood fetches nothing into it. Where it lies in `dc-projects` and
+  the definition has a `build`, the running container is paused while Brood reads the files for it.
+  Where the engine cannot pause one, `brood stop` the Workspace first.
 
 ### Remove a Workspace
 

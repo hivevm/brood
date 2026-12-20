@@ -322,6 +322,12 @@ impl Backend for Fake {
         self.change("remove", container);
         Ok(())
     }
+    async fn pause(&self, _container: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn unpause(&self, _container: &str) -> Result<(), CoreError> {
+        Ok(())
+    }
     async fn removed_once_stopped(&self, container: &str) -> Result<bool, CoreError> {
         let ids = self.removed_once_stopped.lock().unwrap();
         Ok(ids.iter().any(|id| id == container))

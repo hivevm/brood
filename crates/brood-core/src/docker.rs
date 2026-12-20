@@ -507,6 +507,17 @@ impl Backend for DockerBackend {
             .map_err(engine)
     }
 
+    async fn pause(&self, container: &str) -> Result<(), CoreError> {
+        self.docker.pause_container(container).await.map_err(engine)
+    }
+
+    async fn unpause(&self, container: &str) -> Result<(), CoreError> {
+        self.docker
+            .unpause_container(container)
+            .await
+            .map_err(engine)
+    }
+
     async fn stop(&self, container: &str) -> Result<(), CoreError> {
         self.docker
             .stop_container(

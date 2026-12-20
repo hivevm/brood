@@ -63,6 +63,8 @@ pub(crate) struct FakeBackend {
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
     /// The message `list` fails with, where it fails, as an engine that cannot list does.
     pub list_fails: Option<String>,
+    /// The message `pause` fails with, where it fails.
+    pub pause_fails: Option<String>,
     /// The message `create` fails with, where it fails.
     pub create_fails: Option<String>,
     /// What happens on the host while the engine removes a container.
@@ -310,6 +312,19 @@ impl Backend for FakeBackend {
             .lock()
             .unwrap()
             .retain(|c| c.id != container);
+        Ok(())
+    }
+
+    async fn pause(&self, container: &str) -> Result<(), CoreError> {
+        self.call(format!("pause {container}"));
+        if let Some(message) = &self.pause_fails {
+            return Err(CoreError::Engine(message.clone()));
+        }
+        Ok(())
+    }
+
+    async fn unpause(&self, container: &str) -> Result<(), CoreError> {
+        self.call(format!("unpause {container}"));
         Ok(())
     }
 

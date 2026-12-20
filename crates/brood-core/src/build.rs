@@ -324,8 +324,8 @@ pub(crate) enum Bounds {
     /// In the host folder a Git URL was cloned into, symbolic links resolved: a Definition from a
     /// URL reads no other folder of the host into a build.
     Folder(PathBuf),
-    /// In the clone `name` in the volume.
-    Clone(String),
+    /// In the clone `name` in the volume, with the container that runs on and can write to it.
+    Clone(String, Option<String>),
 }
 
 /// `folder` resolved, and the way from it to `path`, refused where that lies outside.
@@ -368,7 +368,7 @@ async fn entries<B: Backend>(
     let blocking = |e: tokio::task::JoinError| {
         CoreError::Workspace(format!("reading the build's context: {e}"))
     };
-    if let Bounds::Clone(name) = bounds {
+    if let Bounds::Clone(name, _) = bounds {
         let path = in_clone(&build.context, name, "the build's context")?;
         // The `.dockerignore` first, through the same check, then the context as the engine
         // sends it, what is left out passed over as it comes.
@@ -432,7 +432,7 @@ async fn dockerfile_outside<B: Backend>(
     let missing =
         || CoreError::Workspace(format!("no Dockerfile at {}", build.dockerfile.display()));
     match bounds {
-        Bounds::Clone(name) => {
+        Bounds::Clone(name, _) => {
             let path = in_clone(&build.dockerfile, name, "the Dockerfile")?;
             let archive = git::download_from_clone(backend, name, &path)
                 .await?
@@ -474,7 +474,33 @@ pub(crate) async fn image<B: Backend>(
         .strip_prefix(&build.context)
         .ok()
         .map(|p| p.to_string_lossy().into_owned());
-    let mut entries = entries(backend, build, bounds, inside.as_deref()).await?;
+    // The engine follows a link in the volume into another clone, so nobody may put one there
+    // between the check and the read (SEC-url-sources-read-within-clone §3).
+    let writer = match bounds {
+        Bounds::Clone(_, writer) => writer.as_deref(),
+        _ => None,
+    };
+    if let Some(writer) = writer {
+        backend.pause(writer).await.map_err(|e| {
+            CoreError::Workspace(format!(
+                "brood reads the clone only while the old container holds still, and the engine \
+                 cannot pause it ({e}); stop the Workspace with `brood stop`, then rebuild it"
+            ))
+        })?;
+    }
+    let read = async {
+        let entries = entries(backend, build, bounds, inside.as_deref()).await?;
+        let outside = match inside {
+            Some(_) => None,
+            None => Some(dockerfile_outside(backend, build, bounds).await?),
+        };
+        Ok::<_, CoreError>((entries, outside))
+    }
+    .await;
+    if let Some(writer) = writer {
+        backend.unpause(writer).await?;
+    }
+    let (mut entries, outside) = read?;
     let dockerfile = match inside {
         Some(path) => path,
         None => {
@@ -484,7 +510,7 @@ pub(crate) async fn image<B: Backend>(
                      outside the context; rename it, or move the Dockerfile into the context"
                 )));
             }
-            let bytes = dockerfile_outside(backend, build, bounds).await?;
+            let bytes = outside.unwrap_or_default();
             entries.push(Entry {
                 path: OUTSIDE.into(),
                 mode: 0o644,
@@ -850,7 +876,7 @@ mod tests {
                 .unwrap()
                 .definition
         };
-        let alpha = Bounds::Clone("alpha".into());
+        let alpha = Bounds::Clone("alpha".into(), None);
         let tag_built = image(&backend, &definition, &alpha, None, &|_| {})
             .await
             .unwrap();
@@ -875,6 +901,30 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("outside the clone"), "{error}");
+
+        // Beside a container that can write to the clone, it is read while that one holds still,
+        // which goes on also where the read fails.
+        let written = Bounds::Clone("alpha".into(), Some("old".into()));
+        for (definition, works) in [(&definition, true), (&above, false)] {
+            backend.calls.lock().unwrap().clear();
+            let built = image(&backend, definition, &written, None, &|_| {}).await;
+            assert_eq!(built.is_ok(), works);
+            let calls = backend.calls.lock().unwrap().clone();
+            let at = |call: &str| calls.iter().position(|c| c == call).unwrap();
+            assert_eq!(at("pause old"), 0);
+            assert!(calls[at("unpause old")..].iter().all(|c| c != "create"));
+            assert_eq!(calls.contains(&"create".to_string()), works, "{calls:?}");
+        }
+        let backend = FakeBackend {
+            pause_fails: Some("no freezer".into()),
+            ..backend
+        };
+        backend.calls.lock().unwrap().clear();
+        let error = image(&backend, &definition, &written, None, &|_| {})
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("brood stop"), "{error}");
+        assert_eq!(*backend.calls.lock().unwrap(), ["pause old"]);
     }
 
     #[tokio::test]
@@ -925,7 +975,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_clone_sends_nothing_outside_itself_into_a_build() {
-        let alpha = Bounds::Clone("alpha".into());
+        let alpha = Bounds::Clone("alpha".into(), None);
         let built = |context: &str, dockerfile: &str| Definition {
             build: Some(Build {
                 dockerfile: dockerfile.into(),
@@ -1259,7 +1309,7 @@ mod tests {
                 .unwrap()
                 .definition
         };
-        let alpha = Bounds::Clone("alpha".into());
+        let alpha = Bounds::Clone("alpha".into(), None);
         image(&backend, &definition, &alpha, None, &|_| {})
             .await
             .unwrap();

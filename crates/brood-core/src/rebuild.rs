@@ -3,7 +3,7 @@
 
 use crate::display::has_display;
 use crate::profiles::{LOGINS_LABEL, Logins};
-use crate::workspace::{FROM_URL_LABEL, Progress, Rebuild, Request, Up, find, start};
+use crate::workspace::{FROM_URL_LABEL, Phase, Progress, Rebuild, Request, Up, find, start};
 use crate::{Backend, CoreError, clones, git};
 
 /// Replaces the container of the Workspace `name` with a new one of its source and its Definition
@@ -35,11 +35,19 @@ pub async fn rebuild<B: Backend>(
         Some(_) => marked || clones::lies_in(env, folder)?,
         None => has_origin || marked || clones::lies_in(env, folder)?,
     };
+    // Before the label of the source, an image could name the display in Brood's place.
+    let trusted = !from_url || labels.contains_key(FROM_URL_LABEL);
+    if has_display(&labels) && !trusted && !request.display {
+        progress(Phase::NotApplied(
+            "the display, since this container does not say whether the user or its image asked \
+             for it; `brood rebuild --display` gives it"
+                .into(),
+        ));
+    }
     request.rebuild = Some(Rebuild {
         no_cache,
         from_url,
-        // Before the label of the source, an image could name the display in Brood's place.
-        had_display: has_display(&labels) && (!from_url || labels.contains_key(FROM_URL_LABEL)),
+        had_display: has_display(&labels) && trusted,
     });
     let connect = || Ok(backend);
     start(
@@ -385,6 +393,8 @@ mod tests {
             // No display can be given here, so the rebuild names it where it was asked for.
             let notes = notes.lock().unwrap();
             let asked = notes.iter().any(|n| n.contains("cannot give"));
+            let named = notes.iter().any(|n| n.contains("does not say"));
+            assert_eq!(named, from_url.is_none());
             assert_eq!(asked, has, "{label:?} {from_url:?}: {notes:?}");
         }
     }

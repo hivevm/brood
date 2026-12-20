@@ -279,7 +279,7 @@ pub(crate) async fn download_from_clone<B: Backend>(
     name: &str,
     relative: &str,
 ) -> Result<Option<Vec<u8>>, CoreError> {
-    let container = park(backend, clone_mount(name)).await?;
+    let container = park(backend, volume_mount()).await?;
     let held = async {
         let path = checked(backend, &container, name, relative).await?;
         backend.download(&container, &path).await
@@ -303,7 +303,7 @@ where
     F: FnOnce(crate::Archive) -> R,
     R: std::future::Future<Output = Result<T, CoreError>>,
 {
-    let container = park(backend, clone_mount(name)).await?;
+    let container = park(backend, volume_mount()).await?;
     let held = async {
         let path = checked(backend, &container, name, relative).await?;
         match backend.download_stream(&container, &path).await? {
@@ -345,18 +345,9 @@ async fn checked<B: Backend>(
             )));
         }
     }
-    // The old container of a rebuild can still put a link there, and reaches its own clone alone:
-    // the helper holds no other (`clone_mount`).
+    // Nothing else writes to the clone while `brood up` runs, and a rebuild holds the old container
+    // still while the context is read (`build::image`), so the path stays as checked.
     Ok(path)
-}
-
-/// The clone `name` alone, at the place it has in `volume_mount`.
-fn clone_mount(name: &str) -> Mount {
-    Mount {
-        target: format!("{MOUNTED_AT}/{name}"),
-        subpath: Some(name.into()),
-        ..volume_mount()
-    }
 }
 
 fn volume_mount() -> Mount {
@@ -535,10 +526,6 @@ mod tests {
             "/target/other/.devcontainer".into(),
         );
         let error = read_definition(&backend, "demo").await.unwrap_err();
-        // The helper it reads through holds no other repository's clone.
-        for helper in backend.created.lock().unwrap().iter() {
-            assert_eq!(helper.mounts[0].subpath.as_deref(), Some("demo"));
-        }
         assert!(
             error
                 .to_string()

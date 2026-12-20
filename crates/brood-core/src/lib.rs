@@ -113,6 +113,12 @@ pub trait Backend: Send + Sync {
     /// Starts a created or stopped container.
     fn start(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    /// Holds every process of a running container still, until `unpause`.
+    fn pause(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Lets the processes of a paused container go on.
+    fn unpause(&self, container: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
     /// What Brood needs to know of a running container.
     fn inspect(
         &self,

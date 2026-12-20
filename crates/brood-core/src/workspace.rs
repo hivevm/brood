@@ -1242,7 +1242,7 @@ pub async fn up_with<B: Backend>(
             (container, Outcome::Started)
         }
         Step::Create => {
-            let old = existing.as_ref().map(|w| w.container.as_str());
+            let old = existing.as_ref();
             let aside = plan.request.rebuild.filter(|r| r.no_cache);
             let aside = aside.map(|_| Aside::default());
             let command = decision.host_command.as_ref();
@@ -1301,17 +1301,19 @@ async fn create<B: Backend>(
     plan: &Plan,
     host_command: Option<&Command>,
     display: &crate::display::Start,
-    replaced: Option<&str>,
+    replaced: Option<&Workspace>,
     aside: Option<&Aside>,
     progress: Progress<'_>,
 ) -> Result<String, CoreError> {
     // The image of the Definition: pulled, or built from its Dockerfile where the engine
     // lacks it (ARC-images-built-from-dockerfile).
     let mut definition = plan.definition.clone();
+    let writer = replaced.filter(|old| old.state == "running");
+    let writer = writer.map(|old| old.container.as_str());
     if definition.build.is_some() {
         // A Definition from a Git URL reads nothing outside its clone into the build.
         let bounds = match (&plan.host_folder, plan.volume_clone, plan.from_url) {
-            (_, true, _) => build::Bounds::Clone(plan.name.clone()),
+            (_, true, _) => build::Bounds::Clone(plan.name.clone(), writer.map(String::from)),
             (Some(folder), false, true) => build::Bounds::Folder(folder.clone()),
             _ => build::Bounds::Host,
         };
@@ -1402,7 +1404,7 @@ async fn create<B: Backend>(
         trial.labels.extend([helper]);
         let trial = backend.create(trial).await?;
         backend.remove(&trial).await?;
-        backend.remove(old).await?;
+        backend.remove(&old.container).await?;
         if !display.is_given() {
             crate::display::forget(&plan.name);
         }
