@@ -482,6 +482,11 @@ the host's access from it unless you ask
   where *Start* in the web UI or `brood up <folder>` starts it by its folder. Once `brood rm`
   removed that container, `brood up <folder>` starts it as your own local folder, whose definition
   may run commands on your host. Read it first: whoever worked in the Workspace can have changed it.
+- A container made before 0.7.0, or by `brood up <folder>`, does not say that its clone is a Git
+  URL's, so a start by folder takes the clone for your own local folder. Replace it once: `brood rm
+  <name>`, then `brood up <url> --into <parent folder>`, which for the clone `~/src/hello` is
+  `--into ~/src`. Name `--logins` and `--display` again where you want them. Where that start is
+  refused, do not start the folder instead.
 - To give such a clone a new container, [rebuild it](#rebuild-a-workspace): it then stays a Git
   URL's. A start that finds its `origin` changed is refused until you set it back.
 

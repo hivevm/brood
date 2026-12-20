@@ -24,10 +24,11 @@
 # and from a clone in the volume (ARC-images-built-from-dockerfile,
 # SEC-url-sources-read-within-clone); and a rebuild of both, with the cache and without
 # (API-workspace-rebuilt-from-its-definition); and a rebuild of a clone in a host folder, whose old
-# container is removed while it is paused (SEC-host-access-asked-each-start); and a tmpfs whose flags say whether a program runs from it
-# (API-run-args-named-or-refused). Its output shows the checklist's lines. The jobs podman
-# and kiri of checks.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST
-# names (ARC-host-ids-gated-per-engine §8); it needs no server of another protocol version.
+# container is removed while it is paused (SEC-host-access-asked-each-start); and a tmpfs whose
+# flags say whether a program runs from it (API-run-args-named-or-refused). Its output shows the
+# checklist's lines. The jobs podman and kiri of checks.yml run it on rootful and rootless Podman
+# and on Kiri, which DOCKER_HOST names (ARC-host-ids-gated-per-engine §8); it needs no server of
+# another protocol version.
 #
 # The checklist's last step reads the security options of 'docker info', as brood-core's Backend
 # reads them (SEC-selinux-off-and-no-relabel §1). Docker names them in .SecurityOptions, where one

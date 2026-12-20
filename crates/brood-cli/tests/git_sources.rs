@@ -62,13 +62,17 @@ impl Fixture {
     /// The one container of the Workspace whose source is the folder `clone`.
     fn container(&self, clone: &Path) -> String {
         let source = clone.display().to_string();
+        // The Backend's list, which asks again where Podman names a passing state.
         let found = runtime().block_on(async {
-            workspaces(&Docker::connect_with_defaults().expect("engine")).await
+            let backend = brood_core::DockerBackend::connect().expect("engine");
+            brood_core::Backend::list(&backend, "brood.workspace").await
         });
-        let mut ids = found.into_iter().filter(|(_, s)| *s == source);
-        let (id, _) = ids.next().expect("the Workspace's container");
-        assert!(ids.next().is_none(), "{source} has two containers");
-        id
+        let mut found = found.expect("the containers").into_iter();
+        let of_clone =
+            |c: &brood_core::ContainerSummary| c.labels.get("brood.source") == Some(&source);
+        let container = found.find(of_clone).expect("the Workspace's container");
+        assert!(!found.any(|c| of_clone(&c)), "{source} has two containers");
+        container.id
     }
 
     /// Makes one repository per name, each holding `files` and a `README`, and serves them.
