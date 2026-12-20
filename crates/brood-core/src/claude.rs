@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
+use crate::host_copy::{self, Program};
 use crate::profiles::{Logins, Source};
 
 /// A configuration folder that holds a login.
@@ -386,16 +387,18 @@ fn refuse_ways(
 }
 
 /// Refuses, whatever the choice of logins, a mount of `definition` that reaches the host's copy of
-/// Claude Code, from which every other Workspace is installed (OPS-claude-kept-on-host §5). One
+/// Claude Code or of `gh`, from which every other Workspace is installed
+/// (OPS-claude-kept-on-host §5, OPS-gh-kept-on-host §2). One
 /// that holds the whole home passes here: with the host's logins a Workspace may bind it, and
 /// `apply` refuses it otherwise.
 pub fn refuse_copy(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), CoreError> {
-    let Some(copy) = crate::claude_copy::folder(env).map(|f| resolved(&f)) else {
-        return Ok(());
-    };
+    let copies: Vec<(Program, PathBuf)> = [Program::Claude, Program::Gh]
+        .into_iter()
+        .filter_map(|p| Some((p, resolved(&host_copy::folder(p, env)?))))
+        .collect();
     let home = env("HOME").filter(|h| !h.is_empty());
     let home = home.map(|h| resolved(Path::new(&h)));
     for mount in std::iter::once(&definition.workspace_mount).chain(&definition.mounts) {
@@ -403,13 +406,17 @@ pub fn refuse_copy(
             continue;
         };
         let holds_home = home.as_ref().is_some_and(|h| h.starts_with(&source));
-        if source.starts_with(&copy) || (copy.starts_with(&source) && !holds_home) {
+        let reached = copies.iter().find(|(_, copy)| {
+            source.starts_with(copy) || (copy.starts_with(&source) && !holds_home)
+        });
+        if let Some((program, copy)) = reached {
             return Err(CoreError::Workspace(format!(
-                "{}: the mount {} → {} reaches brood's copy of Claude Code ({}), from which other \
+                "{}: the mount {} → {} reaches brood's copy of {} ({}), from which other \
                  Workspaces are installed; no Workspace may reach it, so drop that mount",
                 definition.file.display(),
                 mount.source.as_deref().unwrap_or_default(),
                 mount.target,
+                program.name(),
                 copy.display()
             )));
         }

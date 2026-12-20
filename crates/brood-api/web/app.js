@@ -249,6 +249,10 @@ const phaseNames = {
   "logins-trusted": "With a trusted source's logins",
   "logins-replaced": "In place of the definition",
   "logins-missing": "Sign in",
+  "features-replaced": "In place of a Feature",
+  "loading-gh": "Loading gh on the host",
+  "installing-gh": "Installing gh",
+  "gh-missing": "Without gh",
   "selinux-off": "Without SELinux separation",
   "running-command": "Running",
   creating: "Creating the container",
@@ -259,8 +263,8 @@ const phaseNames = {
   "installing-claude": "Installing Claude Code",
 };
 
-// The phases that say where Brood departs from the definition.
-const warnings = new Set(["logins-replaced"]);
+// The phases that say where Brood departs from the definition, or from what the user chose.
+const warnings = new Set(["logins-replaced", "features-replaced", "gh-missing"]);
 
 const startStates = { starting: "starting", failed: "start failed", done: "started" };
 

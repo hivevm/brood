@@ -1,6 +1,6 @@
-//! The one copy of Claude Code's `stable` release this host keeps for its Workspaces: loaded by
-//! the host's `curl`, checked against Anthropic's manifest, and never in a container's reach
-//! (OPS-claude-kept-on-host).
+//! The one copy of Claude Code's `stable` release, and of the latest release of `gh`, this host
+//! keeps for its Workspaces: loaded by the host's `curl`, checked against the SHA-256 its release
+//! names, and never in a container's reach (OPS-claude-kept-on-host, OPS-gh-kept-on-host).
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -9,17 +9,61 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Anthropic's release folder: the version of each channel, and each version's manifest and
-/// binaries.
-const RELEASES: &str = "https://downloads.claude.ai/claude-code-releases";
+/// A program Brood brings into a Workspace from a copy on this host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Program {
+    /// Claude Code, whose binary is kept as it is.
+    Claude,
+    /// `gh`, whose archive is kept as it is released, since its SHA-256 is the archive's.
+    Gh,
+}
 
-/// The platforms Brood's Workspaces run on, as Anthropic's manifest names them.
-const PLATFORMS: [&str; 4] = [
-    "linux-x64",
-    "linux-x64-musl",
-    "linux-arm64",
-    "linux-arm64-musl",
-];
+impl Program {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::Gh => "gh",
+        }
+    }
+
+    /// The release folder: the version of each channel, and each version's manifest and binaries;
+    /// for `gh`, the releases of its repository.
+    fn releases(self) -> &'static str {
+        match self {
+            Self::Claude => "https://downloads.claude.ai/claude-code-releases",
+            Self::Gh => "https://github.com/cli/cli/releases",
+        }
+    }
+
+    /// The platforms Brood's Workspaces run on, as the releases name them.
+    fn platforms(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &[
+                "linux-x64",
+                "linux-x64-musl",
+                "linux-arm64",
+                "linux-arm64-musl",
+            ],
+            Self::Gh => &["linux_amd64", "linux_arm64"],
+        }
+    }
+
+    /// The Feature that installs it, without its tag, which Brood leaves out where it brings the
+    /// program itself (OPS-gh-kept-on-host §6).
+    pub fn feature(self) -> &'static str {
+        match self {
+            Self::Claude => "ghcr.io/anthropics/devcontainer-features/claude-code",
+            Self::Gh => "ghcr.io/devcontainers/features/github-cli",
+        }
+    }
+
+    fn folder(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Gh => "gh",
+        }
+    }
+}
 
 /// How long a small file, and a binary, may take to load.
 const SMALL_LIMIT: Duration = Duration::from_secs(30);
@@ -29,8 +73,10 @@ const BINARY_LIMIT: Duration = Duration::from_secs(15 * 60);
 const LOCK_LIMIT: Duration = BINARY_LIMIT;
 
 /// Where the copy comes from, and where it is kept.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Copies {
-    /// The command that loads, without its arguments: `curl`.
+    program: Program,
+    /// The command that loads, without its arguments: `curl`; empty where the host has none.
     curl: Vec<OsString>,
     folder: PathBuf,
 }
@@ -46,25 +92,32 @@ pub struct Copy {
 }
 
 impl Copies {
-    /// The host's: `brood/claude` under `$XDG_CACHE_HOME`, else under `~/.cache` (§4).
-    pub fn of_host(env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let folder = folder(env)
+    /// The host's: `brood/claude` or `brood/gh` under `$XDG_CACHE_HOME`, else under `~/.cache`
+    /// (§4), and the `curl` of `env`'s `PATH`.
+    pub fn of_host(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let folder = folder(program, env)
             .ok_or("the host names no cache folder: neither XDG_CACHE_HOME nor HOME is set")?;
+        let path = env("PATH").unwrap_or_default();
+        let curl = std::env::split_paths(&path)
+            .map(|dir| dir.join("curl"))
+            .find(|curl| curl.is_absolute() && curl.is_file());
         Ok(Self {
-            curl: vec!["curl".into()],
+            program,
+            curl: curl.map(Into::into).into_iter().collect(),
             folder,
         })
     }
 
-    /// The copy for `platform`, as Anthropic's manifest names it. It is the version `stable`
-    /// names now, loaded where the host lacks it, which `loading` tells (§2, §3). Where that
+    /// The copy for `platform`, as the release names it. It is the version that is `stable`, or
+    /// the latest, now, loaded where the host lacks it, which `loading` tells (§2, §3). Where that
     /// version cannot be read, it is the one the host has (§7). The error says why there is none.
     pub async fn get(&self, platform: &str, loading: impl FnOnce()) -> Result<Copy, String> {
         // The Workspace named it, so nothing else may become a path of the host (§5).
-        if !PLATFORMS.contains(&platform) {
+        if !self.program.platforms().contains(&platform) {
             return Err(format!(
-                "the Workspace names the platform '{}', which Anthropic releases nothing for",
-                platform.escape_debug()
+                "the Workspace names the platform '{}', for which {} has no release",
+                platform.escape_debug(),
+                self.program.name()
             ));
         }
         let kept = self.folder.join(platform);
@@ -76,7 +129,7 @@ impl Copies {
         let _lock = self.lock().await?;
         let beside =
             |version: &str| std::fs::read_to_string(sum_file(&kept, version)).unwrap_or_default();
-        let version = match self.read("stable").await.and_then(version_of) {
+        let version = match self.latest().await {
             Ok(version) => version,
             Err(why) => {
                 for version in versions(&kept) {
@@ -91,9 +144,8 @@ impl Copies {
                 return Err(why);
             }
         };
-        // The manifest's sum decides, not the one on the disk, which is read only without it.
-        let manifest = self.read(&format!("{version}/manifest.json")).await;
-        let sum = manifest.and_then(|text| sum_of(&text, platform));
+        // The release's sum decides, not the one on the disk, which is read only without it.
+        let sum = self.sum(&version, platform).await;
         let known = sum.clone().unwrap_or_else(|_| beside(&version));
         if let Some(file) = checked(&kept, &version, &known).await {
             return Ok(Copy {
@@ -109,9 +161,9 @@ impl Copies {
         let _ = std::fs::remove_file(&part);
         let loaded = self
             .curl(
-                &format!("{version}/{platform}/claude"),
+                &self.file(&version, platform),
                 BINARY_LIMIT,
-                Some(&part),
+                &["--output".into(), part.clone().into()],
             )
             .await;
         let done = match loaded {
@@ -122,7 +174,8 @@ impl Copies {
                     .map_err(|e| format!("the host cannot keep the copy: {e}"))
             }
             Ok(_) => Err(format!(
-                "the binary loaded for Claude Code {version} has not the SHA-256 of its manifest"
+                "the file loaded for {} {version} has not the SHA-256 its release names",
+                self.program.name()
             )),
             Err(why) => Err(why),
         };
@@ -144,21 +197,76 @@ impl Copies {
         })
     }
 
-    /// A small file of the release folder.
-    async fn read(&self, path: &str) -> Result<String, String> {
-        self.curl(path, SMALL_LIMIT, None).await
+    /// The version of the latest release, which becomes a file's name.
+    async fn latest(&self) -> Result<String, String> {
+        let text = match self.program {
+            Program::Claude => self.read("stable").await?,
+            Program::Gh => {
+                // The address of the latest release leads to the one of its tag.
+                let asked = ["--head", "--output", "/dev/null", "--write-out"];
+                let args: Vec<OsString> = asked.iter().map(OsString::from).collect();
+                let args = [args, vec!["%{url_effective}".into()]].concat();
+                let url = self.curl("latest", SMALL_LIMIT, &args).await?;
+                let tag = format!("{}/tag/v", self.program.releases());
+                url.trim().strip_prefix(&tag).unwrap_or("").to_string()
+            }
+        };
+        version_of(&text).ok_or_else(|| match self.program {
+            Program::Claude => "Anthropic's release folder names no version for stable".into(),
+            Program::Gh => "GitHub names no latest version of gh".into(),
+        })
     }
 
-    /// Loads `path` of the release folder, into `output` or as the text returned, over HTTPS
-    /// alone, redirects included.
-    async fn curl(
-        &self,
-        path: &str,
-        limit: Duration,
-        output: Option<&Path>,
-    ) -> Result<String, String> {
-        let url = format!("{RELEASES}/{path}");
-        let mut command = tokio::process::Command::new(&self.curl[0]);
+    /// The SHA-256 that the release of `version` names for `platform`.
+    async fn sum(&self, version: &str, platform: &str) -> Result<String, String> {
+        match self.program {
+            Program::Claude => {
+                let manifest = self.read(&format!("{version}/manifest.json")).await?;
+                sum_of(&manifest, platform)
+            }
+            Program::Gh => {
+                let file = format!("gh_{version}_{platform}.tar.gz");
+                let list = format!("download/v{version}/gh_{version}_checksums.txt");
+                let list = self.read(&list).await?;
+                list.lines()
+                    .filter_map(|line| line.split_once("  "))
+                    .find(|(_, name)| *name == file)
+                    .and_then(|(sum, _)| sha256_text(sum))
+                    .ok_or_else(|| {
+                        format!("the release {version} of gh names no SHA-256 for {file}")
+                    })
+            }
+        }
+    }
+
+    /// Where the file of `version` for `platform` lies below the release folder.
+    fn file(&self, version: &str, platform: &str) -> String {
+        match self.program {
+            Program::Claude => format!("{version}/{platform}/claude"),
+            Program::Gh => format!("download/v{version}/gh_{version}_{platform}.tar.gz"),
+        }
+    }
+
+    /// Whether the host has a copy for some platform, or can ask for the latest version: what
+    /// decides that a Definition's Feature is left out (OPS-gh-kept-on-host §7).
+    pub async fn can_bring(&self) -> bool {
+        let held = |p: &&str| !versions(&self.folder.join(p)).is_empty();
+        self.program.platforms().iter().any(held) || self.latest().await.is_ok()
+    }
+
+    /// A small file of the release folder.
+    async fn read(&self, path: &str) -> Result<String, String> {
+        self.curl(path, SMALL_LIMIT, &[]).await
+    }
+
+    /// Loads `path` of the release folder with `args` more, and returns what `curl` prints, over
+    /// HTTPS alone, redirects included.
+    async fn curl(&self, path: &str, limit: Duration, args: &[OsString]) -> Result<String, String> {
+        let url = format!("{}/{path}", self.program.releases());
+        let Some(curl) = self.curl.first() else {
+            return Err("the host has no curl".into());
+        };
+        let mut command = tokio::process::Command::new(curl);
         command
             .args(&self.curl[1..])
             .args(["--fail", "--silent", "--show-error", "--location"])
@@ -168,10 +276,7 @@ impl Copies {
             .stdin(std::process::Stdio::null())
             // A start that is dropped ends its load too.
             .kill_on_drop(true);
-        if let Some(output) = output {
-            command.arg("--output").arg(output);
-        }
-        let done = command.arg(&url).output().await.map_err(|e| {
+        let done = command.args(args).arg(&url).output().await.map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 "the host has no curl".to_string()
             } else {
@@ -207,42 +312,46 @@ impl Copies {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
                 Err(std::fs::TryLockError::WouldBlock) => {
-                    return Err("another brood on this host still loads Claude Code".into());
+                    return Err(format!(
+                        "another brood on this host still loads {}",
+                        self.program.name()
+                    ));
                 }
             }
         }
     }
 }
 
-/// The folder of the host's copies (§4); `None` where the host names no cache folder.
-pub(crate) fn folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+/// The folder of the host's copies of `program` (§4); `None` where the host names no cache
+/// folder.
+pub(crate) fn folder(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
     let cache =
         absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))?;
-    Some(cache.join("brood").join("claude"))
+    Some(cache.join("brood").join(program.folder()))
 }
 
-/// The version a channel's file names. It becomes a file's name, so anything else is refused.
-fn version_of(text: String) -> Result<String, String> {
+/// The version `text` names. It becomes a file's name, so anything else is refused.
+fn version_of(text: &str) -> Option<String> {
     let version = text.trim();
     let plain = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '-';
-    if version.starts_with(|c: char| c.is_ascii_digit())
+    let named = version.starts_with(|c: char| c.is_ascii_digit())
         && version.len() <= 64
-        && version.chars().all(plain)
-    {
-        Ok(version.to_string())
-    } else {
-        Err("Anthropic's release folder names no version for stable".into())
-    }
+        && version.chars().all(plain);
+    named.then(|| version.to_string())
+}
+
+/// `text` as a SHA-256, in lower case.
+fn sha256_text(text: &str) -> Option<String> {
+    let is_one = text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit());
+    is_one.then(|| text.to_ascii_lowercase())
 }
 
 /// The SHA-256 the manifest holds for the binary of `platform`.
 fn sum_of(manifest: &str, platform: &str) -> Result<String, String> {
     serde_json::from_str::<serde_json::Value>(manifest)
         .ok()
-        .and_then(|m| Some(m["platforms"][platform]["checksum"].as_str()?.to_string()))
-        .filter(|sum| sum.len() == 64 && sum.chars().all(|c| c.is_ascii_hexdigit()))
-        .map(|sum| sum.to_ascii_lowercase())
+        .and_then(|m| sha256_text(m["platforms"][platform]["checksum"].as_str()?))
         .ok_or_else(|| format!("Anthropic's manifest holds no SHA-256 for {platform}"))
 }
 
@@ -297,7 +406,7 @@ async fn hash(mut file: File) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-claude-kept-on-host
+    //! Verifies: OPS-claude-kept-on-host OPS-gh-kept-on-host
     use super::*;
     use std::cell::Cell;
     use std::os::unix::fs::PermissionsExt;
@@ -310,23 +419,30 @@ mod tests {
 
     impl Host {
         fn new(case: &str) -> Self {
+            Self::of(Program::Claude, case)
+        }
+
+        fn of(program: Program, case: &str) -> Self {
             let root =
                 std::env::temp_dir().join(format!("brood-copy-{case}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(root.join("releases")).unwrap();
+            let releases = program.releases();
             let script = format!(
                 r#"root={}; out=/dev/stdout; case " $* " in *" --proto =https --proto-redir =https "*) ;; *) exit 2 ;; esac
 while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
-echo "${{1#{RELEASES}/}}" >> "$root/asked"
-cat "$root/releases/${{1#{RELEASES}/}}" > "$out" 2>/dev/null || {{ echo "curl: (6) no host" >&2; exit 6; }}
+[ "$out" = /dev/null ] && out=/dev/stdout
+echo "${{1#{releases}/}}" >> "$root/asked"
+cat "$root/releases/${{1#{releases}/}}" > "$out" 2>/dev/null || {{ echo "curl: (6) no host" >&2; exit 6; }}
 "#,
                 root.display()
             );
             // Read by `sh`, not run: no exec meets a file another test's child still writes.
             std::fs::write(root.join("curl.sh"), script).unwrap();
             let copies = Copies {
+                program,
                 curl: vec!["sh".into(), root.join("curl.sh").into()],
-                folder: root.join("cache/brood/claude"),
+                folder: root.join("cache/brood").join(program.folder()),
             };
             Self { root, copies }
         }
@@ -503,7 +619,7 @@ cat "$root/releases/${{1#{RELEASES}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
     #[test]
     fn the_cache_lies_in_the_hosts_cache_folder() {
         let folder = |set: &'static [(&str, &str)]| {
-            Copies::of_host(&move |name| {
+            Copies::of_host(Program::Claude, &move |name| {
                 let found = set.iter().find(|(n, _)| *n == name);
                 found.map(|(_, v)| v.to_string())
             })
@@ -514,6 +630,51 @@ cat "$root/releases/${{1#{RELEASES}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
         let home = folder(&[("XDG_CACHE_HOME", "c"), ("HOME", "/h")]);
         assert_eq!(home.unwrap(), Path::new("/h/.cache/brood/claude"));
         assert!(folder(&[]).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_latest_gh_is_loaded_once_and_only_with_the_sum_of_its_release() {
+        let host = Host::of(Program::Gh, "gh");
+        let releases = host.root.join("releases");
+        let of = releases.join("download/v2.108.0");
+        std::fs::create_dir_all(&of).unwrap();
+        let archive = of.join("gh_2.108.0_linux_amd64.tar.gz");
+        std::fs::write(&archive, "packed").unwrap();
+        let latest = format!("{}/tag/v2.108.0", Program::Gh.releases());
+        std::fs::write(releases.join("latest"), latest).unwrap();
+        let list = |sum: &str| {
+            let text = format!("{sum}  gh_2.108.0_linux_amd64.tar.gz\n");
+            std::fs::write(of.join("gh_2.108.0_checksums.txt"), text).unwrap();
+        };
+        assert!(host.copies.can_bring().await);
+        list(&"0".repeat(64));
+        let why = host.copies.get("linux_amd64", || {}).await.unwrap_err();
+        assert!(why.contains("loaded for gh 2.108.0 has not"), "{why}");
+        let why = host.copies.get("linux_arm64", || {}).await.unwrap_err();
+        assert!(why.contains("names no SHA-256"), "{why}");
+
+        list(&sha256(&archive).await.unwrap());
+        let told = Cell::new(0);
+        for _ in 0..2 {
+            let get = host.copies.get("linux_amd64", || told.set(told.get() + 1));
+            let copy = get.await.unwrap();
+            assert_eq!(copy.version, "2.108.0");
+            assert_eq!(content(copy), "packed");
+        }
+        assert_eq!(told.get(), 1);
+
+        // Without network, the copy it has serves, and says so.
+        std::fs::remove_dir_all(&releases).unwrap();
+        assert!(host.copies.can_bring().await);
+        let copy = host.copies.get("linux_amd64", || {}).await.unwrap();
+        assert!(copy.unchecked.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_host_that_can_load_nothing_and_holds_nothing_brings_nothing() {
+        for program in [Program::Claude, Program::Gh] {
+            assert!(!Host::of(program, "nothing").copies.can_bring().await);
+        }
     }
 
     #[tokio::test]

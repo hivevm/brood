@@ -3,14 +3,15 @@
 
 mod build;
 pub mod claude;
-pub mod claude_copy;
 pub mod clones;
 pub mod display;
 mod docker;
 #[cfg(test)]
 mod fake;
 pub mod features;
+pub mod gh;
 pub mod git;
+pub mod host_copy;
 pub mod ids;
 pub mod opener;
 mod place;
@@ -320,6 +321,8 @@ pub struct ContainerInfo {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImageInfo {
     pub id: String,
+    /// As the engine names it: `amd64`, `arm64`. A commit leaves it to the engine.
+    pub architecture: String,
     /// The user its containers run as; empty for root.
     pub user: String,
     /// `NAME=value` pairs.

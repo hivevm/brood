@@ -590,6 +590,10 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | A mount of the Definition is left out, since it is a login's folder or lies at a login's place; the sentence says what lies there now. One for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
+| `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-gh-kept-on-host](adr/OPS-gh-kept-on-host.md)). |
+| `{"phase":"loading-gh","detail":null}` | Loading the latest release of `gh` on the host, which had no copy of it. |
+| `{"phase":"installing-gh","detail":"<sentence>"}` | Installing `gh`, which a Workspace with its login lacked. `detail` is `null`, or says why the host's copy was not checked for a newer version. |
+| `{"phase":"gh-missing","detail":"<sentence>"}` | The Workspace has the login of `gh` and no `gh`; the sentence says why. The start goes on. |
 | `{"phase":"not-applied","detail":"<sentence>"}` | Something Brood accepts and does not apply: what a Feature asks for, such as `capAdd`; a property such as `shutdownAction`; a mount's relabel option, such as `z`; a `--security-opt` of `runArgs`; a mount of the engine's socket; or IDs the remote user keeps. |
 | `{"phase":"creating","detail":null}` | Creating the container. |
 | `{"phase":"selinux-off","detail":"<sentence>"}` | The new container binds a host path under an engine that confines by SELinux, and runs with `label=disable`, without SELinux separation from the host ([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)). |

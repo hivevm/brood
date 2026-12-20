@@ -188,6 +188,7 @@ impl Backend for DockerBackend {
         let config = inspect.config.unwrap_or_default();
         Ok(Some(ImageInfo {
             id: inspect.id.unwrap_or_default(),
+            architecture: inspect.architecture.unwrap_or_default(),
             user: config.user.unwrap_or_default(),
             env: config.env.unwrap_or_default(),
             entrypoint: config.entrypoint.unwrap_or_default(),

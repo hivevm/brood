@@ -1724,7 +1724,7 @@ async fn run_start_steps<B: Backend>(
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-    let start = kept.start(
+    let mut start = kept.start(
         &request.source,
         brood_core::settings::Asked {
             into: request.into.map(Into::into),
@@ -1737,6 +1737,9 @@ async fn run_start_steps<B: Backend>(
             },
         },
     );
+    // A program in place of `claude` needs no install.
+    start.request.with_claude &= shared.claude == "claude";
+    let with_claude = start.request.with_claude;
     let up = workspace::start(
         || Ok(&shared.backend),
         &request.source,
@@ -1755,13 +1758,12 @@ async fn run_start_steps<B: Backend>(
         }
         let _ = notices.send(serde_json::json!({ "phase": key, "detail": detail }));
     };
-    // A program in place of `claude` needs no install.
-    let with_claude = start.claude && shared.claude == "claude";
     let ready = after_start::run(
         &shared.backend,
         &up,
         &shared.server_dir,
-        with_claude.then(|| brood_core::claude_copy::Copies::of_host(&|name| env(name))),
+        with_claude,
+        &|name| env(name),
         &notice,
         &progress,
     )

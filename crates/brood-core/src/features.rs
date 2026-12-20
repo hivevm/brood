@@ -8,6 +8,7 @@ use brood_devcontainer::{Definition, Feature, FeatureMetadata, Mount, MountKind,
 
 use sha2::{Digest, Sha256};
 
+use crate::host_copy::Program;
 use crate::ids::{self, HostIds};
 use crate::workspace::{KEEP_RUNNING, Phase, Progress};
 use crate::{Backend, ContainerSpec, CoreError, ImageInfo};
@@ -59,6 +60,9 @@ pub struct Derived {
     pub image: String,
     /// The mounts the Features ask for.
     pub mounts: Vec<Mount>,
+    /// The Features of the Definition left out, since Brood brings their program itself, one line
+    /// each (OPS-gh-kept-on-host §8).
+    pub replaced: Vec<String>,
     /// What the Features ask for that Brood accepts and does not apply, one line each.
     pub not_applied: Vec<String>,
     /// The host user's IDs the remote user took in the image; `None` where it took none: for
@@ -68,21 +72,29 @@ pub struct Derived {
 
 /// The image a Workspace of `definition` starts from, with its Features and their dependencies
 /// installed in their order, built where the engine lacks it. Where `ids` are given, the remote
-/// user takes them first (ARC-host-ids-gated-per-engine). The base image must have been
-/// pulled.
+/// user takes them first (ARC-host-ids-gated-per-engine). A Feature that installs one of the
+/// programs of `brought` is left out, unless another needs it (OPS-gh-kept-on-host §6, §7). The
+/// base image must have been pulled.
 pub async fn derive<B: Backend>(
     backend: &B,
     definition: &Definition,
     ids: Option<HostIds>,
+    brought: &[Program],
     progress: Progress<'_>,
 ) -> Result<Derived, CoreError> {
+    let (mut left_out, features): (Vec<Feature>, Vec<Feature>) = definition
+        .features
+        .iter()
+        .cloned()
+        .partition(|f| installs(f, brought).is_some());
     let as_it_is = || Derived {
         image: definition.image.clone(),
         mounts: Vec::new(),
+        replaced: replaced(&left_out, brought),
         not_applied: Vec::new(),
         ids: None,
     };
-    if definition.features.is_empty() && ids.is_none() {
+    if features.is_empty() && ids.is_none() {
         return Ok(as_it_is());
     }
     let base = backend.image(&definition.image).await?.ok_or_else(|| {
@@ -91,7 +103,7 @@ pub async fn derive<B: Backend>(
     let (container_user, remote_user) = users(definition, &base);
     // Root keeps its IDs (§1).
     let ids = ids.filter(|_| !ids::is_root(&remote_user));
-    if definition.features.is_empty() && ids.is_none() {
+    if features.is_empty() && ids.is_none() {
         return Ok(as_it_is());
     }
     let refused = |e: brood_devcontainer::DefinitionError| CoreError::Workspace(e.to_string());
@@ -101,7 +113,7 @@ pub async fn derive<B: Backend>(
     // maps each written reference to the Feature it resolved to.
     let mut found: Vec<(Resolved, FeatureMetadata)> = Vec::new();
     let mut named: Vec<(Feature, usize)> = Vec::new();
-    let mut queue: VecDeque<Feature> = definition.features.iter().cloned().collect();
+    let mut queue: VecDeque<Feature> = features.into();
     while let Some(mut feature) = queue.pop_front() {
         if named.iter().any(|(f, _)| f.same(&feature)) {
             continue;
@@ -127,7 +139,14 @@ pub async fn derive<B: Backend>(
             digest,
         };
         let meta = fetch(backend, &r).await?;
-        queue.extend(meta.depends_on.iter().cloned());
+        for needed in &meta.depends_on {
+            // The Definition's own options of a needed Feature hold too, as without Brood's copy.
+            let kept = left_out
+                .iter()
+                .position(|f| f.reference.key() == needed.reference.key());
+            queue.extend(kept.map(|at| left_out.remove(at)));
+            queue.push_back(needed.clone());
+        }
         named.push((feature, found.len()));
         found.push((r, meta));
     }
@@ -213,9 +232,33 @@ pub async fn derive<B: Backend>(
     Ok(Derived {
         image,
         mounts,
+        replaced: replaced(&left_out, brought),
         not_applied,
         ids,
     })
+}
+
+/// The program of `brought` that `feature` installs, whatever its tag or digest.
+fn installs(feature: &Feature, brought: &[Program]) -> Option<Program> {
+    let key = feature.reference.key();
+    brought.iter().copied().find(|p| p.feature() == key)
+}
+
+/// A line for each Feature of `left_out`, with the options that go with it.
+fn replaced(left_out: &[Feature], brought: &[Program]) -> Vec<String> {
+    let line = |f: &Feature| {
+        let options: Vec<String> = f.options.iter().map(|(n, v)| format!("{n}={v}")).collect();
+        let options = match options.as_slice() {
+            [] => String::new(),
+            some => format!(" with its options {}", some.join(", ")),
+        };
+        let program = installs(f, brought).map_or("the program", Program::name);
+        format!(
+            "the Feature {}{options}, since brood brings {program} itself",
+            f.reference.written
+        )
+    };
+    left_out.iter().map(line).collect()
 }
 
 /// The users `install.sh` is told of: the container's, the image's where the Definition names
@@ -610,6 +653,7 @@ async fn install<B: Backend>(
         }
         let config = ImageInfo {
             id: String::new(),
+            architecture: String::new(),
             user: base.user.clone(),
             env,
             entrypoint: base.entrypoint.clone(),
@@ -716,6 +760,52 @@ mod tests {
         command.last().unwrap().clone()
     }
 
+    // Verifies: OPS-gh-kept-on-host
+    #[tokio::test]
+    async fn a_feature_of_a_program_brood_brings_is_left_out_and_named_with_its_options() {
+        let backend = engine(true);
+        let claude = "ghcr.io/anthropics/devcontainer-features/claude-code@";
+        let d = definition_of(&format!(
+            r#"{{ "{GH}": {{ "version": "2.0" }}, "{claude}{OTHER}": {{}} }}"#
+        ));
+        let brought = [Program::Gh, Program::Claude];
+        let derived = derive(&backend, &d, None, &brought, &|_| {}).await.unwrap();
+        assert_eq!(derived.image, "debian");
+        let named = |what: &str| derived.replaced.iter().any(|line| line.contains(what));
+        assert_eq!(derived.replaced.len(), 2, "{:?}", derived.replaced);
+        assert!(named(
+            "github-cli:1 with its options version=2.0, since brood brings gh itself"
+        ));
+        assert!(named("brings Claude Code itself"));
+        // Nothing is fetched, and nothing installed.
+        assert!(backend.created.lock().unwrap().is_empty());
+
+        // One that Brood does not bring is installed, as the Definition says.
+        hold(&backend, OTHER, r#"{ "id": "claude-code" }"#);
+        let derived = derive(&backend, &d, None, &[Program::Gh], &|_| {}).await;
+        let derived = derived.unwrap();
+        assert_eq!(derived.replaced.len(), 1, "{:?}", derived.replaced);
+        assert!(derived.image.starts_with("brood-features:"));
+    }
+
+    // Verifies: OPS-gh-kept-on-host
+    #[tokio::test]
+    async fn a_feature_another_one_needs_stays_with_the_options_of_the_definition() {
+        let backend = engine(true);
+        let needs = format!(r#"{{ "id": "needs", "dependsOn": {{ "{GH}": {{}} }} }}"#);
+        hold(&backend, OTHER, &needs);
+        let d = definition_of(&format!(
+            r#"{{ "{GH}": {{ "version": "2.0" }}, "ghcr.io/me/f/needs@{OTHER}": {{}} }}"#
+        ));
+        let derived = derive(&backend, &d, None, &[Program::Gh], &|_| {}).await;
+        assert!(derived.unwrap().replaced.is_empty());
+        let script = script(&backend);
+        assert!(
+            script.contains("2.0") && script.contains("latest"),
+            "{script}"
+        );
+    }
+
     #[test]
     fn the_tag_hashes_the_base_the_digests_and_the_options() {
         let none = no_options();
@@ -737,7 +827,7 @@ mod tests {
     async fn the_remote_user_takes_the_host_ids_before_the_first_install_sh() {
         // Verifies: ARC-host-ids-gated-per-engine
         let backend = engine(true);
-        let derived = derive(&backend, &definition(None), Some(IDS), &|_| {})
+        let derived = derive(&backend, &definition(None), Some(IDS), &[], &|_| {})
             .await
             .unwrap();
         let variables = BTreeMap::from([("VERSION".to_string(), "latest".to_string())]);
@@ -757,11 +847,13 @@ mod tests {
         // Verifies: ARC-host-ids-gated-per-engine
         let backend = engine(false);
         let plain = definition_of("{}");
-        let derived = derive(&backend, &plain, None, &|_| {}).await.unwrap();
+        let derived = derive(&backend, &plain, None, &[], &|_| {}).await.unwrap();
         assert_eq!(derived.image, "debian");
         assert!(backend.runs.lock().unwrap().is_empty());
 
-        let derived = derive(&backend, &plain, Some(IDS), &|_| {}).await.unwrap();
+        let derived = derive(&backend, &plain, Some(IDS), &[], &|_| {})
+            .await
+            .unwrap();
         let tag = image_tag("sha256:base\nroot\ndev\n1001:1001", &[]);
         assert_eq!(derived.image, format!("brood-features:{tag}"));
         assert!(script(&backend).contains("'dev' 1001 1001 ''"));
@@ -787,7 +879,7 @@ mod tests {
             &|_| None,
         )
         .unwrap();
-        let derived = derive(&backend, &as_root, Some(IDS), &|_| {})
+        let derived = derive(&backend, &as_root, Some(IDS), &[], &|_| {})
             .await
             .unwrap();
         assert_eq!(derived.image, "debian");
@@ -798,7 +890,7 @@ mod tests {
             0,
             "brood-kept: the remote user dev keeps the UID 1000, since x holds 1001\n".into(),
         ));
-        let derived = derive(&backend, &definition_of("{}"), Some(IDS), &|_| {})
+        let derived = derive(&backend, &definition_of("{}"), Some(IDS), &[], &|_| {})
             .await
             .unwrap();
         assert_eq!(
@@ -809,7 +901,7 @@ mod tests {
         assert_eq!(derived.ids, None);
         // The image built before names it again, without a run.
         let runs = backend.runs.lock().unwrap().len();
-        let again = derive(&backend, &definition_of("{}"), Some(IDS), &|_| {})
+        let again = derive(&backend, &definition_of("{}"), Some(IDS), &[], &|_| {})
             .await
             .unwrap();
         assert_eq!(again.not_applied, derived.not_applied);
@@ -819,7 +911,7 @@ mod tests {
     #[tokio::test]
     async fn a_feature_is_resolved_installed_as_root_and_committed_to_its_tag() {
         let backend = engine(true);
-        let derived = derive(&backend, &definition(None), None, &|_| {})
+        let derived = derive(&backend, &definition(None), None, &[], &|_| {})
             .await
             .unwrap();
         let variables = BTreeMap::from([("VERSION".to_string(), "latest".to_string())]);
@@ -869,12 +961,12 @@ mod tests {
     #[tokio::test]
     async fn another_remote_user_builds_another_image() {
         let backend = engine(true);
-        let first = derive(&backend, &definition(None), None, &|_| {})
+        let first = derive(&backend, &definition(None), None, &[], &|_| {})
             .await
             .unwrap();
         let mut other = definition(None);
         other.remote_user = Some("someone".into());
-        let second = derive(&backend, &other, None, &|_| {}).await.unwrap();
+        let second = derive(&backend, &other, None, &[], &|_| {}).await.unwrap();
         assert_ne!(first.image, second.image);
         assert!(script(&backend).contains("_REMOTE_USER='someone'"));
     }
@@ -882,11 +974,11 @@ mod tests {
     #[tokio::test]
     async fn an_image_built_before_is_used_without_installing() {
         let backend = engine(true);
-        derive(&backend, &definition(None), None, &|_| {})
+        derive(&backend, &definition(None), None, &[], &|_| {})
             .await
             .unwrap();
         let before = backend.created.lock().unwrap().len();
-        let derived = derive(&backend, &definition(None), None, &|_| {})
+        let derived = derive(&backend, &definition(None), None, &[], &|_| {})
             .await
             .unwrap();
         assert!(derived.image.starts_with("brood-features:"));
@@ -913,7 +1005,7 @@ mod tests {
     async fn a_locked_digest_is_installed_without_resolving_the_tag() {
         let mut backend = engine(true);
         backend.log = format!("{OTHER}\n");
-        derive(&backend, &definition(Some(DIGEST)), None, &|_| {})
+        derive(&backend, &definition(Some(DIGEST)), None, &[], &|_| {})
             .await
             .unwrap();
         assert!(
@@ -1047,7 +1139,7 @@ mod tests {
     async fn a_feature_missing_from_the_volume_is_fetched_by_its_digest() {
         let backend = engine(false);
         // The fetch puts nothing into the fake's volume, so the read after it finds none.
-        let error = derive(&backend, &definition(Some(DIGEST)), None, &|_| {})
+        let error = derive(&backend, &definition(Some(DIGEST)), None, &[], &|_| {})
             .await
             .unwrap_err()
             .to_string();
@@ -1070,7 +1162,7 @@ mod tests {
     async fn a_feature_property_brood_does_not_interpret_refuses_before_any_install() {
         let backend = engine(false);
         hold(&backend, DIGEST, r#"{ "id": "x", "privileged": true }"#);
-        let error = derive(&backend, &definition(Some(DIGEST)), None, &|_| {})
+        let error = derive(&backend, &definition(Some(DIGEST)), None, &[], &|_| {})
             .await
             .unwrap_err()
             .to_string();
@@ -1097,7 +1189,7 @@ mod tests {
             "E: Unable to locate package gh\nbrood: the install.sh of the Feature x ended with 1"
                 .into(),
         ));
-        let error = derive(&backend, &definition(None), None, &|_| {})
+        let error = derive(&backend, &definition(None), None, &[], &|_| {})
             .await
             .unwrap_err()
             .to_string();
@@ -1122,7 +1214,7 @@ mod tests {
         let backend = engine(true);
         let mut d = definition(None);
         d.features.clear();
-        let derived = derive(&backend, &d, None, &|_| {}).await.unwrap();
+        let derived = derive(&backend, &d, None, &[], &|_| {}).await.unwrap();
         assert_eq!(derived.image, "debian");
         assert!(backend.created.lock().unwrap().is_empty());
     }
@@ -1164,7 +1256,7 @@ mod tests {
                 .unwrap()
                 .push(format!("{} {}", p.key(), p.detail().unwrap_or("")))
         };
-        let derived = derive(&backend, &d, None, &progress).await.unwrap();
+        let derived = derive(&backend, &d, None, &[], &progress).await.unwrap();
 
         let script = script(&backend);
         let base_at = script
@@ -1213,7 +1305,7 @@ mod tests {
             OTHER,
             r#"{ "id": "b", "dependsOn": { "ghcr.io/devcontainers/features/github-cli": {} } }"#,
         );
-        derive(&backend, &d, None, &|_| {}).await.unwrap();
+        derive(&backend, &d, None, &[], &|_| {}).await.unwrap();
         let script = script(&backend);
         assert_eq!(
             script.matches("brood: installing the Feature").count(),

@@ -1,14 +1,15 @@
 //! The steps after a start, for `brood up` and the API's start alike: the Brood Server placed
-//! and its tunnel opened, Claude Code installed where the Workspace lacks it, and the lifecycle
-//! commands run (ARC-start-steps-in-one-place).
+//! and its tunnel opened, `gh` and Claude Code installed where the Workspace lacks them, and the
+//! lifecycle commands run (ARC-start-steps-in-one-place).
 
 use std::path::Path;
 
 use brood_client::Connection;
 use brood_client::claude::{self, ClaudeState};
-use brood_core::claude_copy::Copies;
+use brood_core::claude::Login;
+use brood_core::host_copy::{Copies, Program};
 use brood_core::workspace::{self, Phase, Up};
-use brood_core::{Backend, open_tunnel};
+use brood_core::{Backend, gh, open_tunnel};
 
 use crate::lifecycle;
 
@@ -59,29 +60,60 @@ async fn install_copy(
     let copy = copies
         .get(&platform, || notice("loading-claude", None))
         .await?;
-    let unchecked = copy.unchecked.map(|why| {
-        format!(
-            "{} from this host, not checked for a newer version: {why}",
-            copy.version
-        )
-    });
+    let unchecked = copy.unchecked.as_ref();
+    let unchecked = unchecked.map(|why| not_checked(&copy.version, why));
     installing(notice, unchecked.as_deref());
     connection
         .install_claude_copy(copy.file, &copy.version)
         .await
 }
 
-/// Places the Brood Server in the Workspace `up` started and opens its tunnel, installs Claude
-/// Code where `with_claude` asks for it, and runs the create commands, marks them done, and runs
-/// the start commands (SEC-lifecycle-and-host-commands §6). `copies` is the host's copy of Claude
-/// Code, or why the host can keep none. `notice` gets the keys `placing`, `loading-claude`, and
+/// Places the host's copy of `gh` in the Workspace where its login shell finds none
+/// (OPS-gh-kept-on-host §1 to §4). The error says why it has none.
+async fn provide_gh<B: Backend>(
+    backend: &B,
+    container: &str,
+    connection: &mut Connection,
+    copies: Result<Copies, String>,
+    progress: &(dyn Fn(Phase) + Send + Sync),
+) -> Result<(), String> {
+    if connection.has_program("gh").await? {
+        return Ok(());
+    }
+    let copies = copies?;
+    let info = backend.inspect(container).await;
+    let architecture = info.map_err(|e| e.to_string())?.architecture;
+    let platform = gh::platform(&architecture)?;
+    let copy = copies.get(platform, || progress(Phase::LoadingGh)).await?;
+    let unchecked = copy.unchecked.as_ref();
+    let unchecked = unchecked.map(|why| not_checked(&copy.version, why));
+    progress(Phase::InstallingGh(unchecked));
+    gh::place(backend, container, copy).await?;
+    if connection.has_program("gh").await? {
+        Ok(())
+    } else {
+        Err(format!("the login shell does not find {}", gh::PATH))
+    }
+}
+
+/// Says that the host's copy of `version` serves unchecked, and why.
+fn not_checked(version: &str, why: &str) -> String {
+    format!("{version} from this host, not checked for a newer version: {why}")
+}
+
+/// Places the Brood Server in the Workspace `up` started and opens its tunnel, installs `gh` where
+/// the Workspace has its login, and Claude Code where `with_claude` asks for it, and runs the create commands, marks them done, and runs
+/// the start commands (SEC-lifecycle-and-host-commands §6). `env` names the host's folder of the
+/// copies. `notice` gets the keys `placing`, `loading-claude`, and
 /// `installing-claude` with a detail as each begins, `progress` the phases of the lifecycle
-/// commands. Claude Code never ends it: the Workspace runs either way (OPS-claude-kept-on-host).
+/// commands and of `gh`. Neither program ends it: the Workspace runs either way
+/// (OPS-claude-kept-on-host §9, OPS-gh-kept-on-host §5).
 pub async fn run<B: Backend>(
     backend: &B,
     up: &Up,
     server_dir: &Path,
-    with_claude: Option<Result<Copies, String>>,
+    with_claude: bool,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
     notice: Notice<'_>,
     progress: &(dyn Fn(Phase) + Send + Sync),
 ) -> Result<Ready, String> {
@@ -92,9 +124,20 @@ pub async fn run<B: Backend>(
     let mut connection = Connection::connect(tunnel)
         .await
         .map_err(|e| e.to_string())?;
-    let claude = match with_claude {
-        Some(copies) => Some(provide_claude(&mut connection, copies, notice).await),
-        None => None,
+    if up.logins.as_ref().is_some_and(|l| l.gives(Login::Gh)) {
+        let copies = Copies::of_host(Program::Gh, &env);
+        let given = provide_gh(backend, &up.container, &mut connection, copies, progress).await;
+        if let Err(why) = given {
+            progress(Phase::GhMissing(format!(
+                "the Workspace has the login of gh and no gh: {why}"
+            )));
+        }
+    }
+    let claude = if with_claude {
+        let copies = Copies::of_host(Program::Claude, &env);
+        Some(provide_claude(&mut connection, copies, notice).await)
+    } else {
+        None
     };
     lifecycle::run(&mut connection, &up.create_commands, &up.folder, progress).await?;
     if !up.create_commands.is_empty() {

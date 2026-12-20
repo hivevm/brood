@@ -17,3 +17,4 @@ tar = "0.4.46"
 tokio = { version = "1.54.1", features = ["rt", "io-util", "macros", "process", "time"] }
 tokio-util = { version = "0.7.20", features = ["io", "io-util"] }
 sha2 = "0.11.2"
+flate2 = "1.1.11"

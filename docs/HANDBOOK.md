@@ -38,9 +38,9 @@ those of the [glossary](GLOSSARY.md).
 - A Linux host on x86_64. The release ships no binary for macOS or Windows yet.
 - A container engine with a Docker-compatible API: Docker, Podman, or Kiri. Rootless engines work.
 - Containers on x86_64 or aarch64. Each image needs nothing of Brood's.
-- Network access for pulling images, Features, and Claude Code.
-- `curl` on the host, so that Claude Code is loaded once for all Workspaces. Without it, each
-  Workspace loads its own.
+- Network access for pulling images, Features, Claude Code, and `gh`.
+- `curl` on the host, so that Claude Code and `gh` are loaded once for all Workspaces. Without it,
+  each Workspace loads its own Claude Code, and gets no `gh`.
 
 Each pull request tests `brood` on a Linux host on x86_64, against containers on x86_64. The
 tests run on Docker, rootful and rootless Podman, and Kiri. That is what the specification's
@@ -230,6 +230,23 @@ go to Claude Code.
 A local folder's Workspace shares your host's login of Claude Code and `gh`: log in once on the
 host with `claude login` and `gh auth login`, and every such Workspace uses it. Chapter 5 says
 what a Git URL's Workspace gets.
+
+### `gh` in a Workspace
+
+Where a Workspace gets the login of `gh`, `brood up` installs `gh` too, unless its login shell finds
+one ([OPS-gh-kept-on-host](adr/OPS-gh-kept-on-host.md)):
+
+- The host's `curl` loads the latest release once, about 15 MB, into `~/.cache/brood/gh`, or under
+  `$XDG_CACHE_HOME`. Brood puts it at `/usr/local/bin/gh` before the create commands run.
+- Without network, the copy serves as it is. Where there is none, the phase `gh-missing` names the
+  reason, and the Workspace starts all the same.
+
+**In place of a Feature.** Where a definition names the Feature
+`ghcr.io/devcontainers/features/github-cli` and Brood brings `gh`, Brood leaves that Feature out. So
+it does with `ghcr.io/anthropics/devcontainer-features/claude-code`, where it installs Claude Code.
+The phase `features-replaced` names each with its options, such as a pinned version, which then
+does not hold. The web UI shows it as a warning. Brood keeps the Feature where another one needs it,
+and where the host has no copy to place.
 
 ### Sessions run on
 
@@ -586,7 +603,8 @@ renders in software. `bun tauri dev` in the Workspace then opens its window on y
 with their options. Brood installs them and their dependencies in order into an image derived
 from `image` or the build, kept for the next Workspace of an equal definition. A
 `devcontainer-lock.json` beside the definition pins their digests. A Feature's `capAdd` and
-`securityOpt` are named and not applied, and a Feature's bind of a host path is refused.
+`securityOpt` are named and not applied, and a Feature's bind of a host path is refused. Brood
+leaves out two Features [whose program it brings itself](#gh-in-a-workspace).
 
 On a Linux host, the Workspace's user takes the host user's UID and GID in the derived image, so
 that it writes into the bound folder. That holds for a source bound from a host folder, under a

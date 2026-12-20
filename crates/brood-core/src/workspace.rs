@@ -11,6 +11,7 @@ use crate::claude::{self, Login, Shared};
 use crate::clones::{self, Provenance};
 use crate::display::DISPLAY_LABEL;
 use crate::git::{self, Target};
+use crate::host_copy::{Copies, Program};
 use crate::ids::HostIds;
 use crate::profiles::{LOGINS_LABEL, Logins, Source};
 use crate::trust::{self, Trusted};
@@ -123,6 +124,8 @@ pub struct Plan {
     pub choice: Logins,
     /// What the list of trusted sources did to the choice.
     pub trust: Trust,
+    /// What Brood brings into the Workspace from this host's copies.
+    pub programs: Programs,
     /// Why no new container is made of it: a mount that reaches the clones of other repositories
     /// (SEC-logins-given-by-trusted-sources §5). One made before keeps its mounts.
     pub reaches_clones: Option<String>,
@@ -142,6 +145,52 @@ pub struct Plan {
     /// The host user's IDs, which the remote user takes where the source is bound from a host
     /// folder (ARC-host-ids-gated-per-engine §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
+}
+
+/// The host's copies of the programs Brood brings into a Workspace; `None` for one it does not
+/// bring, or that this host can keep no copy of. They decide which of the Definition's Features
+/// are left out (OPS-gh-kept-on-host §6, §7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Programs {
+    pub claude: Option<Copies>,
+    pub gh: Option<Copies>,
+}
+
+impl Programs {
+    /// Those a new container of `definition` gets, of the ones it has a Feature for. `gh` is
+    /// loaded here where the host lacks it, since a failure keeps the Feature.
+    async fn brought<B: Backend>(
+        &self,
+        backend: &B,
+        definition: &Definition,
+        progress: Progress<'_>,
+    ) -> Result<Vec<Program>, CoreError> {
+        let asked = |p: Program| {
+            let mut features = definition.features.iter();
+            features.any(|f| f.reference.key() == p.feature())
+        };
+        let mut brought = Vec::new();
+        if let Some(claude) = &self.claude
+            && asked(Program::Claude)
+            && claude.can_bring().await
+        {
+            brought.push(Program::Claude);
+        }
+        if let Some(gh) = &self.gh
+            && asked(Program::Gh)
+        {
+            let image = backend.image(&definition.image).await?.unwrap_or_default();
+            if let Ok(platform) = crate::gh::platform(&image.architecture)
+                && gh
+                    .get(platform, || progress(Phase::LoadingGh))
+                    .await
+                    .is_ok()
+            {
+                brought.push(Program::Gh);
+            }
+        }
+        Ok(brought)
+    }
 }
 
 /// What the list of trusted sources did to the logins of a Git URL's Workspace, as a sentence
@@ -346,6 +395,7 @@ fn plan_folder(
         logins,
         choice,
         trust,
+        programs: Programs::default(),
         reaches_clones: None,
         volume_clone: false,
         from_url,
@@ -484,6 +534,16 @@ pub enum Phase {
     FetchingFeature(String),
     /// Installing the Features into the derived image, by their digest references.
     InstallingFeature(String),
+    /// A Feature of the Definition was left out, since Brood brings its program itself, as a
+    /// sentence (OPS-gh-kept-on-host §8).
+    FeaturesReplaced(String),
+    /// Loading the latest release of `gh` on the host, which had no copy of it.
+    LoadingGh,
+    /// Placing `gh`, which the Workspace lacked, with a sentence where the host's copy was not
+    /// checked for a newer version (§4 there).
+    InstallingGh(Option<String>),
+    /// The Workspace has the login of `gh` and no `gh`, for the reason given (§5 there).
+    GhMissing(String),
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),
     /// The Workspace shares the host's network, by `--network host`
@@ -528,6 +588,10 @@ impl Phase {
             Self::Building(_) => "building",
             Self::FetchingFeature(_) => "fetching-feature",
             Self::InstallingFeature(_) => "installing-feature",
+            Self::FeaturesReplaced(_) => "features-replaced",
+            Self::LoadingGh => "loading-gh",
+            Self::InstallingGh(_) => "installing-gh",
+            Self::GhMissing(_) => "gh-missing",
             Self::NotApplied(_) => "not-applied",
             Self::HostNetwork => "host-network",
             Self::HostRequirements(_) => "host-requirements",
@@ -552,6 +616,9 @@ impl Phase {
             | Self::Building(what)
             | Self::FetchingFeature(what)
             | Self::InstallingFeature(what)
+            | Self::FeaturesReplaced(what)
+            | Self::InstallingGh(Some(what))
+            | Self::GhMissing(what)
             | Self::NotApplied(what)
             | Self::HostRequirements(what)
             | Self::LoginsWithheld(Some(what))
@@ -596,6 +663,8 @@ pub struct Request {
     pub allow_host_ports: bool,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
+    /// Install Claude Code where the Workspace lacks it (OPS-claude-kept-on-host §1).
+    pub with_claude: bool,
     /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
     /// stays there (API-settings-name-trusted-urls §2).
     pub into_is_default: bool,
@@ -632,20 +701,15 @@ pub async fn start<'b, B: Backend + 'b>(
     request: Request,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
-    let (backend, plan) =
+    let (backend, mut plan) =
         plan_source(connect, source, into, host_user, env, request, progress).await?;
-    let choice = plan.choice.clone();
-    let up = up_with(backend, plan, progress).await?;
-    // A container keeps the profile it was created with, whatever this start asked for.
-    let has = match up.outcome {
-        Outcome::Created => Some(choice),
-        Outcome::Started | Outcome::Running => {
-            let labels = backend.inspect(&up.container).await?.labels;
-            let label = labels.get(LOGINS_LABEL);
-            label.and_then(|l| Logins::parse(l).ok())
-        }
+    let copies = |brings: bool, p| brings.then(|| Copies::of_host(p, env).ok()).flatten();
+    plan.programs = Programs {
+        claude: copies(plan.request.with_claude, Program::Claude),
+        gh: copies(plan.choice.gives(Login::Gh), Program::Gh),
     };
-    if let Some(missing) = has.and_then(|has| missing_logins(&has, env)) {
+    let up = up_with(backend, plan, progress).await?;
+    if let Some(missing) = up.logins.as_ref().and_then(|has| missing_logins(has, env)) {
         progress(Phase::LoginsMissing(missing));
     }
     Ok(up)
@@ -804,6 +868,7 @@ pub async fn plan_url_with<B: Backend>(
         logins,
         choice,
         trust,
+        programs: Programs::default(),
         reaches_clones,
         volume_clone: true,
         from_url: true,
@@ -975,6 +1040,9 @@ pub struct Up {
     /// The user the Brood Server runs as; the image's where `None`.
     pub user: Option<String>,
     pub outcome: Outcome,
+    /// The logins its container was created with, whatever this start asked for; `None` for one
+    /// that names none, of a `brood` before the label.
+    pub logins: Option<Logins>,
     /// The create commands to run in the container, by property, then to mark as done with
     /// `mark_created` (SEC-lifecycle-and-host-commands §3).
     pub create_commands: Vec<(String, Command)>,
@@ -1012,9 +1080,11 @@ pub async fn up_with<B: Backend>(
     // (SEC-host-ports-refuse-the-engine §4). A start refuses a port the label holds and the
     // Definition or the request of this start does not allow, and names a port it allows that the
     // container lacks.
+    let mut logins = Some(plan.choice.clone());
     if let Step::Start(container) | Step::Running(container) = &decision.step {
         let labels = backend.inspect(container).await?.labels;
         let has = labels.get(LOGINS_LABEL);
+        logins = has.and_then(|l| Logins::parse(l).ok());
         // An entry speaks up only where the container has no login: one with another was asked for.
         let bare = has.is_none_or(|has| *has == Logins::NONE.to_string());
         let given = (bare && matches!(plan.trust, Trust::Given(_))).then_some(&plan.choice);
@@ -1136,7 +1206,14 @@ pub async fn up_with<B: Backend>(
                 Some(ids) if bound && (keep_id || !backend.rootless().await?) => Some(ids),
                 _ => None,
             };
-            let derived = features::derive(backend, &definition, ids, progress).await?;
+            let brought = plan
+                .programs
+                .brought(backend, &definition, progress)
+                .await?;
+            let derived = features::derive(backend, &definition, ids, &brought, progress).await?;
+            for line in derived.replaced {
+                progress(Phase::FeaturesReplaced(line));
+            }
             if plan.from_url {
                 let own = plan.volume_clone.then_some(plan.name.as_str());
                 refuse_volume_of_clones(&derived.mounts, own)?;
@@ -1188,6 +1265,7 @@ pub async fn up_with<B: Backend>(
         folder: d.workspace_folder,
         user: d.remote_user.or(d.container_user),
         outcome,
+        logins,
         create_commands,
         start_commands,
     })
@@ -1862,6 +1940,53 @@ mod tests {
                 "starting"
             ]
         );
+    }
+
+    // Verifies: OPS-gh-kept-on-host G-11
+    #[tokio::test]
+    async fn the_feature_of_gh_is_left_out_only_where_the_host_has_a_copy_to_place() {
+        let root = folder(
+            "gh-copy",
+            "alpha",
+            r#"{ "image": "debian", "features": { "ghcr.io/devcontainers/features/github-cli:1": {} } }"#,
+        );
+        let cache = root.parent().unwrap().join("cache");
+        let env = |name: &str| (name == "XDG_CACHE_HOME").then(|| cache.display().to_string());
+        let started = async || {
+            let backend = FakeBackend {
+                log: format!("sha256:{}\n", "a".repeat(64)),
+                ..FakeBackend::default()
+            };
+            let image = crate::ImageInfo {
+                id: "id-debian".into(),
+                architecture: "amd64".into(),
+                ..Default::default()
+            };
+            backend
+                .images
+                .lock()
+                .unwrap()
+                .insert("debian".into(), image);
+            let mut plan = plan(&root, &no_env).unwrap();
+            plan.programs.gh = Copies::of_host(Program::Gh, &env).ok();
+            let phases = std::sync::Mutex::new(Vec::new());
+            let note = |p: Phase| phases.lock().unwrap().push(p.key());
+            // Without the copy, the fake holds no Feature to install, and the start ends there.
+            let up = up_with(&backend, plan, &note).await;
+            (up.is_ok(), phases.into_inner().unwrap())
+        };
+        // This host has no curl and no copy.
+        let (up, phases) = started().await;
+        assert!(!up && phases.contains(&"fetching-feature"), "{phases:?}");
+        assert!(!phases.contains(&"features-replaced"), "{phases:?}");
+
+        let kept = cache.join("brood/gh/linux_amd64");
+        std::fs::write(kept.join("2.108.0"), "packed").unwrap();
+        let sum = "88cb8a087b6e8cebfc9ae5602f5a2159a6bcf923e7f2c56809bcda6cad1727a7";
+        std::fs::write(kept.join("2.108.0.sha256"), sum).unwrap();
+        let (up, phases) = started().await;
+        assert!(up && phases.contains(&"features-replaced"), "{phases:?}");
+        assert!(!phases.contains(&"fetching-feature"), "{phases:?}");
     }
 
     #[tokio::test]
@@ -4433,6 +4558,7 @@ mod tests {
             clones_in: None,
             allow_host_ports: true,
             display: true,
+            with_claude: true,
             into_is_default: true,
         };
         let local = folder("request", "hello", IMAGE);

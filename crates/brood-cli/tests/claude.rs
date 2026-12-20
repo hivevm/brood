@@ -2,7 +2,7 @@
 //! stub of the `claude` command in the Workspace and a host home of the test's own, so that the
 //! user's own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh,
 //! which builds the server binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-logins-chosen-per-program OPS-claude-kept-on-host
+//! Verifies: G-8 SEC-logins-chosen-per-program OPS-claude-kept-on-host OPS-gh-kept-on-host
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -354,6 +354,67 @@ fn every_workspace_gets_claude_code_from_the_hosts_one_copy_which_none_can_reach
             "{mounts:?}"
         );
     }
+}
+
+/// The host's `curl` without its network: each load fails.
+const NO_NETWORK: &str = "#!/bin/sh\necho 'curl: (6) no host' >&2; exit 6\n";
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_workspace_with_the_login_of_gh_gets_gh_from_the_hosts_copy() {
+    let scratch = Scratch::new("gh");
+    let bin = scratch.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("curl"), NO_NETWORK).unwrap();
+    std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    // The cache as a load leaves it: a release's archive, and its SHA-256 beside it.
+    let release = scratch.root.join("gh_2/bin");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::write(
+        release.join("gh"),
+        "#!/bin/sh\necho \"gh version 2.108.0 $*\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(release.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    for platform in ["linux_amd64", "linux_arm64"] {
+        let kept = scratch.root.join("home/.cache/brood/gh").join(platform);
+        std::fs::create_dir_all(&kept).unwrap();
+        let script = r#"tar -czf "$1/2.108.0" -C "$2" gh_2/bin/gh
+            sha256sum < "$1/2.108.0" | cut -d' ' -f1 > "$1/2.108.0.sha256""#;
+        let packed = Command::new("sh")
+            .args(["-ec", script, "-"])
+            .args([&kept, &scratch.root])
+            .status()
+            .unwrap();
+        assert!(packed.success());
+    }
+    let name = format!("brood-cl-gh-{}", std::process::id());
+    let folder = scratch.root.join("src").join(&name);
+    std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+    // The Feature would need the network; a create command finds gh already.
+    std::fs::write(
+        folder.join(".devcontainer/devcontainer.json"),
+        r#"{ "image": "debian:bookworm-slim", "postCreateCommand": "gh first",
+             "features": { "ghcr.io/devcontainers/features/github-cli:1": {} } }"#,
+    )
+    .unwrap();
+    let source = folder.to_str().unwrap();
+    let up = ["up", source, "--no-claude", "--logins", "host:gh"];
+    let (status, _, stderr) = scratch.brood_with_path(&up, &path);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    for said in [
+        "features-replaced",
+        "installing-gh 2.108.0",
+        "gh version 2.108.0 first",
+    ] {
+        assert!(stderr.contains(said), "{said}: {stderr}");
+    }
+    let (status, _, stderr) = scratch.brood(&["use", &name]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let (status, stdout, stderr) = scratch.brood(&["exec", "--", "gh", "--version"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains("gh version 2.108.0"), "{stdout}");
 }
 
 #[test]

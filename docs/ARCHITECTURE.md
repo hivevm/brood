@@ -100,6 +100,8 @@ The seven crates and the edges allowed between them are
   Its module `build` builds a Definition's Dockerfile
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)). Its module `claude`
   gives a Workspace its logins or withholds them, its module `profiles` keeps the login profiles,
+  its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
+  second in a Workspace ([OPS-gh-kept-on-host](adr/OPS-gh-kept-on-host.md)),
   and its module `socket` keeps the engine's socket out of every Workspace
   ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md),
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
@@ -396,13 +398,19 @@ The files and processes services ride the same tunnel (G-7):
    Then it starts it.
 4. The module `after_start` of `brood-api` takes the steps after the start: it places the Brood
    Server as for `brood ping`, and `brood-client` runs the Handshake.
-5. Unless `--no-claude` says otherwise, the module `claude` of `brood-client` asks the login shell
-   for `claude`. Where it finds none, the module `claude_copy` of `brood-core` has the host's `curl`
+5. Where the Workspace has the login of `gh`, and its login shell finds no `gh`, the module
+   `host_copy` of `brood-core` has the host's `curl` load the latest release into the host's cache,
+   unless it is there, and checks its SHA-256. The module `gh` places the binary as root. Where such
+   a copy is at hand, the module `features` left a Feature for `gh` out of the image, and one for
+   Claude Code alike
+   ([OPS-gh-kept-on-host](adr/OPS-gh-kept-on-host.md)).
+6. Unless `--no-claude` says otherwise, the module `claude` of `brood-client` asks the login shell
+   for `claude`. Where it finds none, the module `host_copy` has the host's `curl`
    load Anthropic's release into the host's cache, unless it is there, and checks its SHA-256.
    `brood-client` writes it into the Workspace, where it installs itself as the Workspace's user.
    Without such a copy, Anthropic's installer runs there, with `curl` or `wget` and `bash`
    ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
-6. It runs the create commands through the Brood Server until
+7. It runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 
 `brood up <git-url>` comes first to the clone, then goes on as above:
@@ -564,6 +572,6 @@ places:
 - the settings in `$XDG_CONFIG_HOME/brood/settings.json`, the login profiles in
   `$XDG_CONFIG_HOME/brood/logins/`, and the record of the clones in
   `$XDG_CONFIG_HOME/brood/clones.json`;
-- the host's copy of Claude Code in `$XDG_CACHE_HOME/brood/claude/`, which can be deleted.
+- the host's copies of Claude Code and `gh` in `$XDG_CACHE_HOME/brood/`, which can be deleted.
 
 The host's own logins stay in their folders.

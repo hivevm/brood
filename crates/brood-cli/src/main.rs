@@ -565,11 +565,8 @@ fn change_settings(key: Option<String>, value: Option<String>, unset: Option<Str
 
 async fn up(source: &str, asked: settings::Asked) -> Done {
     let env = |name: &str| std::env::var(name).ok();
-    let settings::Start {
-        into,
-        claude: with_claude,
-        request,
-    } = read_settings()?.start(source, asked);
+    let settings::Start { into, request } = read_settings()?.start(source, asked);
+    let with_claude = request.with_claude;
     let progress = |phase: workspace::Phase| match (&phase, phase.detail()) {
         // A command's output goes out as it came.
         (workspace::Phase::Output(text), _) => eprint!("{text}"),
@@ -606,7 +603,8 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
         &backend,
         &up,
         &server_dir()?,
-        with_claude.then(|| brood_core::claude_copy::Copies::of_host(&env)),
+        with_claude,
+        &env,
         &notice,
         &progress,
     )

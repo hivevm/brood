@@ -159,7 +159,6 @@ pub struct Asked {
 #[derive(Debug)]
 pub struct Start {
     pub into: Option<PathBuf>,
-    pub claude: bool,
     pub request: Request,
 }
 
@@ -294,11 +293,9 @@ impl Kept {
                 kept.map(PathBuf::from)
             }
         };
-        Start {
-            into,
-            claude: claude.unwrap_or_else(|| self.value(START_CLAUDE) == Value::Bool(true)),
-            request,
-        }
+        request.with_claude =
+            claude.unwrap_or_else(|| self.value(START_CLAUDE) == Value::Bool(true));
+        Start { into, request }
     }
 }
 
@@ -604,7 +601,8 @@ mod tests {
             Kept::read(&env(&[]))
                 .unwrap()
                 .start("/src", Asked::default())
-                .claude
+                .request
+                .with_claude
         );
         let error = change(&env(&[]), &set(START_CLAUDE, json!(false))).unwrap_err();
         assert!(error.to_string().contains("HOME"), "{error}");
@@ -634,7 +632,8 @@ mod tests {
             Kept::read(&env)
                 .unwrap()
                 .start("/src", Asked::default())
-                .claude
+                .request
+                .with_claude
         );
     }
 
@@ -658,9 +657,9 @@ mod tests {
         let none = with(json!({}));
         let all = with(json!({ "start.claude": false, "start.cloneInto": "/src" }));
         let built_in = none.start(url, Asked::default());
-        assert!(built_in.claude && built_in.into.is_none());
+        assert!(built_in.request.with_claude && built_in.into.is_none());
         let kept = all.start(url, Asked::default());
-        assert!(!kept.claude && kept.request.into_is_default);
+        assert!(!kept.request.with_claude && kept.request.into_is_default);
         assert_eq!(kept.into.as_deref(), Some(Path::new("/src")));
         let asked = |into: &str| Asked {
             into: Some(into.into()),
@@ -668,7 +667,7 @@ mod tests {
             ..Asked::default()
         };
         let named = all.start(url, asked("/other"));
-        assert!(named.claude && !named.request.into_is_default);
+        assert!(named.request.with_claude && !named.request.into_is_default);
         assert_eq!(named.into.as_deref(), Some(Path::new("/other")));
         assert_eq!(all.start(url, asked("")).into, None, "the volume");
         // A local folder is cloned nowhere.
