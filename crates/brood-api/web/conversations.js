@@ -96,18 +96,22 @@ function said(given, from) {
   const line = unqueued(given);
   const content = line.message?.content;
   if (!["user", "assistant"].includes(line.type) || !(typeof content === "string" || Array.isArray(content))) return null;
-  // What a subagent said, what Claude Code told itself, and its summary of what came before.
+  // What a subagent said, and Claude Code's summary of what came before.
   if (line.isSidechain || line.isCompactSummary) return [];
   const { uuid, timestamp } = line;
   const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content;
   const messages = [];
+  // One that waited came before the lines around it.
+  const isQueued = given !== line;
   const texts = [];
   for (const { text } of blocks.filter((b) => b?.type === "text" && typeof b.text === "string")) {
     const report = line.type === "user" ? reportOf(text, line.origin) : null;
-    if (report) messages.push({ role: "report", ...report, uuid, at: timestamp });
+    if (report) messages.push({ role: "report", ...report, uuid, at: timestamp, isQueued });
     else texts.push(text);
   }
-  if (line.isMeta) return messages;
+  // What Claude Code told itself, such as the text of a skill: its transcript says `isMeta`, and its
+  // output `isSynthetic`.
+  if (line.isMeta || line.isSynthetic) return messages;
   const took = from ? Math.round((Date.parse(timestamp) - from) / 1000) : null;
   // Claude Code may keep the text of a thought to itself; that it thought still shows.
   const thoughts = blocks.filter((b) => b?.type === "thinking");
@@ -122,8 +126,7 @@ function said(given, from) {
   const results = blocks.filter((b) => b?.type === "tool_result")
     .map((b) => ({ id: b.tool_use_id, text: resultText(b.content), failed: b.is_error === true }));
   if (line.type === "user" && results.length) messages.push({ role: "results", results, uuid, at: timestamp });
-  // It came before the lines around it.
-  return given === line ? messages : messages.map((message) => ({ ...message, isQueued: true }));
+  return isQueued ? messages.map((message) => ({ ...message, isQueued })) : messages;
 }
 
 export const spoken = (line, from) => said(line, from) ?? [];
