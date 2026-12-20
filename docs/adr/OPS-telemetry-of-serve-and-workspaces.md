@@ -165,7 +165,8 @@ defaults and its `OTEL_*` variables.
   Only Claude Code reads it, so other software would ignore a setting that claims to hold for all.
 - **Git URLs left out** — the code of a stranger would not learn the address. A container reaches
   the bridge's addresses with or without it, and the telemetry of exactly these Workspaces would
-  miss. - **The output of terminals** — a terminal echoes what is typed, passwords included. The
+  miss.
+- **The output of terminals** — a terminal echoes what is typed, passwords included. The
   maintainer declined it.
 
 ## Sources / Prior art
