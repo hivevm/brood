@@ -112,8 +112,40 @@ function applyHost(control, setting) {
   else control.value = setting?.value ?? "";
   control.parentElement.querySelector("small").textContent = byVariable
     ? `The variable ${setting.from} of brood serve sets this.`
-    : setting?.waitsForServe ? "A change waits for the next brood serve." : "";
+    : "";
 }
+
+// Whether what `brood serve` sends reaches the collector (OPS-telemetry-export-status-shown §3).
+const SIGNALS = { metrics: "Metrics", logs: "Logs", traces: "Traces" };
+
+function exportSaid({ state, url, arrived, failed }) {
+  const at = (seconds) => new Date(seconds * 1000).toLocaleTimeString();
+  if (state === "off") return "Off";
+  if (state === "waiting") return `Nothing sent yet to ${url}`;
+  if (state === "arrives") return `Arrives at ${url}, last at ${at(arrived)}`;
+  return `Fails at ${url}, last at ${at(failed.at)}: ${failed.reason}`;
+}
+
+async function showExport() {
+  let signals;
+  try {
+    ({ signals } = await request("telemetry"));
+  } catch { return; /* The next look shows it. */ }
+  document.getElementById("export-status").replaceChildren(...Object.entries(SIGNALS).map(([signal, name]) => {
+    const row = document.createElement("li");
+    const said = document.createElement("span");
+    row.dataset.state = signals[signal].state;
+    said.textContent = exportSaid(signals[signal]);
+    row.append(name, said);
+    return row;
+  }));
+}
+
+// Looked at again while the section is in view.
+const EXPORT_LOOK = 3000;
+setInterval(() => {
+  if (dialog.open && !document.getElementById("settings-telemetry").hidden) showExport();
+}, EXPORT_LOOK);
 
 async function request(path, method = "GET", body = undefined) {
   const response = await fetch(`/api/v1/${path}`, {
@@ -191,8 +223,10 @@ function showProfiles(profiles) {
 for (const form of dialog.querySelectorAll("[data-add-profile]")) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const name = form.querySelector("input");
-    if (await askHost(() => request("logins", "POST", { name: name.value.trim() }))) name.value = "";
+    const field = form.querySelector("input");
+    // Read now: by the time it is made, the field can hold the next one.
+    const name = field.value.trim();
+    if (await askHost(() => request("logins", "POST", { name })) && field.value.trim() === name) field.value = "";
   });
 }
 
@@ -319,6 +353,7 @@ function showSection(name) {
     pane.hidden = !shown;
     if (shown) section = pane;
   }
+  if (name === "telemetry") showExport();
   document.getElementById("settings-kept").textContent = shownOf(hostControls).length
     ? "Kept on the host, for the brood command too."
     : "Kept in this browser; each change holds at once.";

@@ -766,6 +766,54 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_telemetry_section_tells_whether_each_signal_arrives() {
+    //! Verifies: OPS-telemetry-export-status-shown G-30
+    let (home, _, claude) = conversations("page-export");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "export").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run("document.querySelector('[data-settings-section=telemetry]').click()")
+        .await;
+    let rows = |of: &str| {
+        format!("[...document.querySelectorAll('#export-status li')].map((r) => r.{of}).join('|')")
+    };
+    let states = rows("dataset.state");
+    page.until(&format!("{states} === 'off|off|off'")).await;
+    let name = |url: &str| {
+        format!(
+            r#"(() => {{
+                const control = document.querySelector('[data-host-setting="telemetry.otlp"]');
+                control.value = "{url}";
+                control.dispatchEvent(new Event("change"));
+            }})()"#
+        )
+    };
+    // The metrics go out once a minute, the others within seconds.
+    let (url, _) = super::collector().await;
+    page.run(&name(&url)).await;
+    page.until(&format!("{states} === 'waiting|arrives|arrives'"))
+        .await;
+    let said = rows("textContent");
+    page.until(&format!(
+        "{said}.startsWith('MetricsNothing sent yet to {url}/v1/metrics|LogsArrives at')"
+    ))
+    .await;
+    page.run(&name(&format!("http://127.0.0.1:{}", super::free_port())))
+        .await;
+    page.until(&format!("{states} === 'waiting|fails|fails'"))
+        .await;
+    page.until("/^Logs.*last at .*: .+/.test(document.querySelectorAll('#export-status li')[1].textContent)")
+        .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_holds() {
     //! Verifies: API-settings-name-trusted-urls SEC-logins-chosen-per-program
     let (home, _, claude) = conversations("page-picks");

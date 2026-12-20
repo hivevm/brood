@@ -850,19 +850,15 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     let kept = read_settings()?.otlp(&env);
     let collector =
         telemetry::collector(otlp.or(kept.as_deref()), &env).map_err(|e| format!("serve: {e}"))?;
-    let exported = match &collector {
-        Some(collector) => Some(telemetry::Telemetry::start(collector)?),
-        None => None,
-    };
+    let exported = std::sync::Arc::new(telemetry::Telemetry::default());
+    exported.turn(collector.clone())?;
     let say = |severity: Severity, text: String| {
         if severity == Severity::Info {
             println!("{text}");
         } else {
             eprintln!("{text}");
         }
-        if let Some(exported) = &exported {
-            exported.message(severity, &text);
-        }
+        exported.message(severity, &text);
     };
     let backend = DockerBackend::connect()?;
     let state = brood_core::display::state_dir(&env);
@@ -892,7 +888,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     }
     let mut settings = brood_api::Settings::new(server_dir()?, token);
     settings.telemetry = exported.clone();
-    settings.exports = otlp.is_some() && exported.is_some();
+    settings.exports = otlp.is_some() && collector.is_some();
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
     // (API-forwards-held-by-one-daemon §9, §11).
@@ -934,9 +930,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
         }
     }
     // The last export is sent, waited for at most 2 seconds.
-    if let Some(exported) = exported {
-        exported.shutdown().await;
-    }
+    exported.shutdown().await;
     Ok(())
 }
 
