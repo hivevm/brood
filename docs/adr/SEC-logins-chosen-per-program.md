@@ -1,6 +1,6 @@
 # SEC-logins-chosen-per-program: A new Workspace gets the logins of Claude Code and gh that the user chooses for each, in place of what its Definition mounts
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [SEC-logins-sourced-per-program](SEC-logins-sourced-per-program.md)
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code

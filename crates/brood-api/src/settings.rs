@@ -1,5 +1,5 @@
 //! `GET` and `PATCH /api/v1/settings`: the user's settings, which the CLI reads too
-//! (API-settings-name-trusted-urls §8).
+//! (API-settings-hold-without-restart §8).
 
 use std::sync::Arc;
 
@@ -37,6 +37,33 @@ pub(crate) async fn change<B: Backend + 'static>(
     answer(shared, move |env| settings::change(env, &changes)).await
 }
 
+/// `GET /api/v1/telemetry`: whether `brood serve` exports, what named the collector, and what became
+/// of the last exports of each signal (OPS-telemetry-export-status-shown §1, §2).
+pub(crate) async fn telemetry<B: Backend + 'static>(
+    State(shared): State<Arc<Shared<B>>>,
+) -> Response {
+    let is_on = shared.telemetry.interval().is_some();
+    let from = if !is_on {
+        None
+    } else if shared.exports {
+        Some("--otlp".to_string())
+    } else {
+        // A file that cannot be read now named the collector before.
+        let env = shared.env.clone();
+        let named = tokio::task::spawn_blocking(move || {
+            let env = |name: &str| env(name);
+            let listed = Kept::read(&env).unwrap_or_default().list(&env);
+            let one = listed
+                .into_iter()
+                .find(|s| s.key == settings::TELEMETRY_OTLP);
+            one.map(|s| s.from).filter(|from| from != "built-in")
+        });
+        Some(named.await.ok().flatten().unwrap_or("file".into()))
+    };
+    Json(json!({ "isOn": is_on, "from": from, "signals": shared.telemetry.status() }))
+        .into_response()
+}
+
 /// The settings `read` gives, as the answer. It runs on a thread of its own, since it waits for the
 /// disk and the lock.
 async fn answer<B: Backend + 'static>(
@@ -51,13 +78,7 @@ async fn answer<B: Backend + 'static>(
             let settings: Vec<Value> = kept
                 .list(&env)
                 .into_iter()
-                .map(|s| {
-                    json!({
-                        "key": s.key, "value": s.value, "from": s.from,
-                        // `brood serve` read it as it started (§9).
-                        "waitsForServe": s.key == settings::TELEMETRY_OTLP,
-                    })
-                })
+                .map(|s| json!({ "key": s.key, "value": s.value, "from": s.from }))
                 .collect();
             json!({
                 "settings": settings,

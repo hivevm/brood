@@ -1,6 +1,6 @@
 # OPS-gh-kept-on-host: Brood installs gh from a copy on the host, and takes the place of the Features that install gh or Claude Code
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [OPS-gh-installed-without-login](OPS-gh-installed-without-login.md)
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `brood up`, the start of a Workspace through the API, and the folder `brood/gh` in the host user's cache

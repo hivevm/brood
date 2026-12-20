@@ -487,13 +487,13 @@ pub struct ContainerSpec {
 /// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
 /// absolute path; each caller decides what that means for it. The one rule of "a mount from the
 /// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the logins
-/// (SEC-logins-chosen-per-program §4), and the engine's socket (SEC-engine-socket-kept-out §1).
+/// (SEC-logins-sourced-per-program §4), and the engine's socket (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     mount.host_path()
 }
 
 /// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
-/// these are equal. The one rule for the place of a login (SEC-logins-chosen-per-program
+/// these are equal. The one rule for the place of a login (SEC-logins-sourced-per-program
 /// §3) and for a Feature's mount against the Definition's (API-subset-grown-by-accepted-adrs §11).
 /// A `..` stays as written.
 pub fn mount_target(target: &str) -> PathBuf {
@@ -628,7 +628,7 @@ mod tests {
 
     #[test]
     fn a_bind_and_a_volume_named_by_an_absolute_path_reach_a_host_path_and_a_named_volume_none() {
-        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-chosen-per-program
+        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-sourced-per-program
         let bind = Mount {
             kind: MountKind::Bind,
             ..volume("/home/me/src")

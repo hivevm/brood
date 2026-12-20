@@ -3,8 +3,9 @@
 //! export that does not arrive is dropped by the SDK's threads, and the SDK is built without its
 //! internal logs, so nothing is printed.
 
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use brood_core::Usage;
 use opentelemetry::KeyValue;
@@ -15,9 +16,12 @@ use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry::trace::{Span as _, Status, Tracer as _, TracerProvider as _};
 use opentelemetry_otlp::WithExportConfig as _;
 use opentelemetry_sdk::Resource;
-use opentelemetry_sdk::logs::{SdkLogger, SdkLoggerProvider};
-use opentelemetry_sdk::metrics::SdkMeterProvider;
-use opentelemetry_sdk::trace::{SdkTracer, SdkTracerProvider};
+use opentelemetry_sdk::error::OTelSdkResult;
+use opentelemetry_sdk::logs::{LogBatch, LogExporter, SdkLogger, SdkLoggerProvider};
+use opentelemetry_sdk::metrics::data::ResourceMetrics;
+use opentelemetry_sdk::metrics::exporter::PushMetricExporter;
+use opentelemetry_sdk::metrics::{SdkMeterProvider, Temporality};
+use opentelemetry_sdk::trace::{SdkTracer, SdkTracerProvider, SpanData, SpanExporter};
 
 use crate::usage::ProcessUsage;
 
@@ -121,37 +125,112 @@ pub struct Counts {
     pub processes: Vec<(&'static str, ProcessUsage)>,
 }
 
-/// The export of one `brood serve`.
-pub struct Telemetry {
+/// What became of the exports of one signal (OPS-telemetry-export-status-shown §2).
+#[derive(Clone, Debug, Default)]
+pub struct Outcome {
+    /// When the last one arrived.
+    pub arrived: Option<SystemTime>,
+    /// When the last one that failed did, and why.
+    pub failed: Option<(SystemTime, String)>,
+    /// Whether the last one of all failed.
+    pub fails: bool,
+}
+
+/// An exporter of the SDK whose outcomes are kept.
+#[derive(Debug)]
+struct Watched<E> {
+    inner: E,
+    outcome: Arc<Mutex<Outcome>>,
+}
+
+impl<E> Watched<E> {
+    fn keep(&self, result: OTelSdkResult) -> OTelSdkResult {
+        let mut outcome = self.outcome.lock().unwrap();
+        outcome.fails = result.is_err();
+        match &result {
+            Ok(()) => outcome.arrived = Some(SystemTime::now()),
+            Err(e) => outcome.failed = Some((SystemTime::now(), e.to_string())),
+        }
+        result
+    }
+}
+
+impl<E: SpanExporter> SpanExporter for Watched<E> {
+    async fn export(&self, batch: Vec<SpanData>) -> OTelSdkResult {
+        self.keep(self.inner.export(batch).await)
+    }
+    fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
+        self.inner.shutdown_with_timeout(timeout)
+    }
+    fn force_flush(&self) -> OTelSdkResult {
+        self.inner.force_flush()
+    }
+    fn set_resource(&mut self, resource: &Resource) {
+        self.inner.set_resource(resource);
+    }
+}
+
+impl<E: LogExporter> LogExporter for Watched<E> {
+    async fn export(&self, batch: LogBatch<'_>) -> OTelSdkResult {
+        self.keep(self.inner.export(batch).await)
+    }
+    fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
+        self.inner.shutdown_with_timeout(timeout)
+    }
+    fn event_enabled(&self, level: Severity, target: &str, name: Option<&str>) -> bool {
+        self.inner.event_enabled(level, target, name)
+    }
+    fn set_resource(&mut self, resource: &Resource) {
+        self.inner.set_resource(resource);
+    }
+}
+
+impl<E: PushMetricExporter> PushMetricExporter for Watched<E> {
+    async fn export(&self, metrics: &ResourceMetrics) -> OTelSdkResult {
+        self.keep(self.inner.export(metrics).await)
+    }
+    fn force_flush(&self) -> OTelSdkResult {
+        self.inner.force_flush()
+    }
+    fn shutdown_with_timeout(&self, timeout: Duration) -> OTelSdkResult {
+        self.inner.shutdown_with_timeout(timeout)
+    }
+    fn temporality(&self) -> Temporality {
+        self.inner.temporality()
+    }
+}
+
+/// The export to one collector, and what became of each signal.
+struct Export {
+    collector: Collector,
     traces: Option<SdkTracerProvider>,
     metrics: Option<SdkMeterProvider>,
     logs: Option<SdkLoggerProvider>,
     tracer: Option<SdkTracer>,
     logger: Option<SdkLogger>,
-    counts: Arc<Mutex<Counts>>,
-    /// How often the counts are read.
-    pub interval: Duration,
-    /// The process Sessions whose output `brood serve` sends itself, by container and id.
-    own: Mutex<std::collections::HashSet<(String, u64)>>,
+    of_traces: Arc<Mutex<Outcome>>,
+    of_metrics: Arc<Mutex<Outcome>>,
+    of_logs: Arc<Mutex<Outcome>>,
 }
 
-impl Telemetry {
-    /// Starts the export to `collector`. It fails only where an exporter cannot be built, never
-    /// for a collector out of reach.
-    pub fn start(collector: &Collector) -> Result<Arc<Self>, String> {
+impl Export {
+    /// It fails only where an exporter cannot be built, never for a collector out of reach.
+    fn start(collector: Collector, counts: &Arc<Mutex<Counts>>) -> Result<Self, String> {
         let resource = resource();
         let failed = |e: opentelemetry_otlp::ExporterBuildError| e.to_string();
+        let (of_traces, of_metrics, of_logs) = Default::default();
         let traces = match &collector.traces {
             Some(url) => {
-                let exporter = opentelemetry_otlp::SpanExporter::builder()
+                let inner = opentelemetry_otlp::SpanExporter::builder()
                     .with_http()
                     .with_endpoint(url)
                     .build()
                     .map_err(failed)?;
+                let outcome = Arc::clone(&of_traces);
                 Some(
                     SdkTracerProvider::builder()
                         .with_resource(resource.clone())
-                        .with_batch_exporter(exporter)
+                        .with_batch_exporter(Watched { inner, outcome })
                         .build(),
                 )
             }
@@ -159,28 +238,30 @@ impl Telemetry {
         };
         let logs = match &collector.logs {
             Some(url) => {
-                let exporter = opentelemetry_otlp::LogExporter::builder()
+                let inner = opentelemetry_otlp::LogExporter::builder()
                     .with_http()
                     .with_endpoint(url)
                     .build()
                     .map_err(failed)?;
+                let outcome = Arc::clone(&of_logs);
                 Some(
                     SdkLoggerProvider::builder()
                         .with_resource(resource.clone())
-                        .with_batch_exporter(exporter)
+                        .with_batch_exporter(Watched { inner, outcome })
                         .build(),
                 )
             }
             None => None,
         };
-        let counts = Arc::new(Mutex::new(Counts::default()));
         let metrics = match &collector.metrics {
             Some(url) => {
-                let exporter = opentelemetry_otlp::MetricExporter::builder()
+                let inner = opentelemetry_otlp::MetricExporter::builder()
                     .with_http()
                     .with_endpoint(url)
                     .build()
                     .map_err(failed)?;
+                let outcome = Arc::clone(&of_metrics);
+                let exporter = Watched { inner, outcome };
                 let reader = opentelemetry_sdk::metrics::PeriodicReader::builder(exporter)
                     .with_interval(collector.interval)
                     .build();
@@ -188,31 +269,145 @@ impl Telemetry {
                     .with_resource(resource)
                     .with_reader(reader)
                     .build();
-                instruments(&provider, &counts);
+                instruments(&provider, counts);
                 Some(provider)
             }
             None => None,
         };
-        Ok(Arc::new(Self {
+        Ok(Self {
+            collector,
             tracer: traces.as_ref().map(|p| p.tracer("brood")),
             logger: logs.as_ref().map(|p| p.logger("brood")),
             traces,
             metrics,
             logs,
-            counts,
-            interval: collector.interval,
-            own: Mutex::default(),
-        }))
+            of_traces,
+            of_metrics,
+            of_logs,
+        })
+    }
+
+    /// Ends it, waiting at most 2 seconds for the last of it. It takes a thread of its own.
+    fn end(self) {
+        // The three at once, so that each has the whole bound.
+        std::thread::scope(|scope| {
+            if let Some(p) = &self.traces {
+                scope.spawn(|| p.shutdown_with_timeout(LAST_EXPORT));
+            }
+            if let Some(p) = &self.logs {
+                scope.spawn(|| p.shutdown_with_timeout(LAST_EXPORT));
+            }
+            if let Some(p) = &self.metrics {
+                scope.spawn(|| p.shutdown_with_timeout(LAST_EXPORT));
+            }
+        });
+    }
+}
+
+/// The telemetry of one `brood serve`: the export it has now, or none. What sends asks it each
+/// time, so that the export can change while `brood serve` runs
+/// (API-settings-hold-without-restart §9).
+#[derive(Default)]
+pub struct Telemetry {
+    export: RwLock<Option<Export>>,
+    counts: Arc<Mutex<Counts>>,
+    /// The process Sessions whose output `brood serve` sends itself, by container and id.
+    own: Mutex<std::collections::HashSet<(String, u64)>>,
+    quiet: Mutex<Quiet>,
+    /// Whether `brood serve` ends, after which no export begins.
+    over: AtomicBool,
+}
+
+/// How often the logs went from sent to not sent, and when they last did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Quiet {
+    times: u64,
+    /// In seconds since the Unix epoch.
+    pub since: Option<u64>,
+}
+
+/// The seconds since the Unix epoch at `at`.
+pub(crate) fn seconds(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+impl Telemetry {
+    /// Exports to `collector` from now on, or nowhere, and ends the export before, which sends
+    /// what it has queued beside the new one. Where `collector` is the one it has, or no exporter
+    /// can be built for it, everything stays. So it does once `shutdown` was called.
+    pub fn turn(&self, collector: Option<Collector>) -> Result<(), String> {
+        if self.with(|export| Some(&export.collector) == collector.as_ref()) == Some(true) {
+            return Ok(());
+        }
+        if self.over.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let next = collector.map(|c| Export::start(c, &self.counts));
+        let next = next.transpose()?;
+        let before = {
+            let mut export = self.export.write().unwrap();
+            // Read under the lock, which `shutdown` takes after it is over.
+            if self.over.load(Ordering::SeqCst) {
+                next
+            } else {
+                let sends = |export: &Option<Export>| {
+                    let logger = export.as_ref().map(|e| e.logger.is_some());
+                    logger == Some(true)
+                };
+                if sends(&export) && !sends(&next) {
+                    let mut quiet = self.quiet.lock().unwrap();
+                    quiet.times += 1;
+                    quiet.since = Some(seconds(SystemTime::now()));
+                }
+                std::mem::replace(&mut *export, next)
+            }
+        };
+        if let Some(before) = before {
+            let _ = std::thread::Builder::new()
+                .name("brood-telemetry-end".into())
+                .spawn(move || before.end());
+        }
+        Ok(())
+    }
+
+    /// What `read` makes of the export there is.
+    fn with<T>(&self, read: impl FnOnce(&Export) -> T) -> Option<T> {
+        self.export.read().unwrap().as_ref().map(read)
     }
 
     /// Whether the counts are read, as metrics are sent.
     pub fn counts_wanted(&self) -> bool {
-        self.metrics.is_some()
+        self.with(|export| export.metrics.is_some()) == Some(true)
     }
 
     /// Whether logs are sent.
     pub fn logs_wanted(&self) -> bool {
-        self.logger.is_some()
+        self.with(|export| export.logger.is_some()) == Some(true)
+    }
+
+    /// When the logs were last not sent any more.
+    pub(crate) fn quiet(&self) -> Quiet {
+        *self.quiet.lock().unwrap()
+    }
+
+    /// How often the metrics are sent, where they are.
+    pub fn interval(&self) -> Option<Duration> {
+        self.with(|export| export.collector.interval)
+    }
+
+    /// Each signal as the API shows it: its state, its URL, and its last exports
+    /// (OPS-telemetry-export-status-shown §2).
+    pub fn status(&self) -> serde_json::Value {
+        let off = || signal(None, &Mutex::default());
+        self.with(|export| {
+            let Export { collector: c, .. } = export;
+            serde_json::json!({
+                "metrics": signal(c.metrics.as_deref(), &export.of_metrics),
+                "logs": signal(c.logs.as_deref(), &export.of_logs),
+                "traces": signal(c.traces.as_deref(), &export.of_traces),
+            })
+        })
+        .unwrap_or_else(|| serde_json::json!({ "metrics": off(), "logs": off(), "traces": off() }))
     }
 
     /// Sets the counts the next export of the metrics reads.
@@ -227,16 +422,18 @@ impl Telemetry {
         body: &str,
         attributes: Vec<(&'static str, AnyValue)>,
     ) {
-        let Some(logger) = &self.logger else { return };
-        let mut record = logger.create_log_record();
-        record.set_timestamp(std::time::SystemTime::now());
-        if let Some(severity) = severity {
-            record.set_severity_number(severity);
-            record.set_severity_text(severity.name());
-        }
-        record.set_body(AnyValue::from(body.to_string()));
-        record.add_attributes(attributes);
-        logger.emit(record);
+        self.with(|export| {
+            let Some(logger) = &export.logger else { return };
+            let mut record = logger.create_log_record();
+            record.set_timestamp(SystemTime::now());
+            if let Some(severity) = severity {
+                record.set_severity_number(severity);
+                record.set_severity_text(severity.name());
+            }
+            record.set_body(AnyValue::from(body.to_string()));
+            record.add_attributes(attributes);
+            logger.emit(record);
+        });
     }
 
     /// A message `brood serve` prints itself, sent as a record as well (§5).
@@ -252,13 +449,15 @@ impl Telemetry {
         kind: opentelemetry::trace::SpanKind,
         attributes: Vec<KeyValue>,
     ) -> Option<Trace> {
-        let tracer = self.tracer.as_ref()?;
-        let span = tracer
-            .span_builder(name)
-            .with_kind(kind)
-            .with_attributes(attributes)
-            .start(tracer);
-        Some(Trace(Mutex::new(span)))
+        self.with(|export| {
+            let tracer = export.tracer.as_ref()?;
+            let span = tracer
+                .span_builder(name)
+                .with_kind(kind)
+                .with_attributes(attributes)
+                .start(tracer);
+            Some(Trace(Mutex::new(span)))
+        })?
     }
 
     /// Marks the process Session `id` of `container` as one whose output `brood serve` sends
@@ -284,44 +483,74 @@ impl Telemetry {
 
     /// Sends what is queued, waiting for it in this thread.
     pub fn flush(&self) {
-        if let Some(p) = &self.traces {
-            let _ = p.force_flush();
-        }
-        if let Some(p) = &self.logs {
-            let _ = p.force_flush();
-        }
-        if let Some(p) = &self.metrics {
-            let _ = p.force_flush();
-        }
+        self.with(|export| {
+            if let Some(p) = &export.traces {
+                let _ = p.force_flush();
+            }
+            if let Some(p) = &export.logs {
+                let _ = p.force_flush();
+            }
+            if let Some(p) = &export.metrics {
+                let _ = p.force_flush();
+            }
+        });
     }
 
-    /// Ends the export, waiting at most 2 seconds for the last of it (§3).
+    /// Ends the export for good, waiting at most 2 seconds for the last of it (§3).
     ///
     /// The shutdowns run on a thread of their own, which the process does not wait for once the
     /// 2 seconds are over: the SDK's reader of metrics waits longer than the timeout it is given.
-    pub async fn shutdown(self: Arc<Self>) {
+    pub async fn shutdown(&self) {
+        self.over.store(true, Ordering::SeqCst);
+        let Some(export) = self.export.write().unwrap().take() else {
+            return;
+        };
         let (done, ended) = tokio::sync::oneshot::channel();
         let spawned = std::thread::Builder::new()
             .name("brood-telemetry-end".into())
             .spawn(move || {
-                // The three at once, so that each has the whole bound.
-                std::thread::scope(|scope| {
-                    if let Some(p) = &self.traces {
-                        scope.spawn(|| p.shutdown_with_timeout(LAST_EXPORT));
-                    }
-                    if let Some(p) = &self.logs {
-                        scope.spawn(|| p.shutdown_with_timeout(LAST_EXPORT));
-                    }
-                    if let Some(p) = &self.metrics {
-                        scope.spawn(|| p.shutdown_with_timeout(LAST_EXPORT));
-                    }
-                });
+                export.end();
                 let _ = done.send(());
             });
         if spawned.is_ok() {
             let _ = tokio::time::timeout(LAST_EXPORT, ended).await;
         }
     }
+}
+
+/// One signal as the API shows it, sent to `url`, or not at all.
+fn signal(url: Option<&str>, outcome: &Mutex<Outcome>) -> serde_json::Value {
+    let Outcome {
+        arrived,
+        failed,
+        fails,
+    } = outcome.lock().unwrap().clone();
+    let state = match (url, &arrived, &failed) {
+        (None, ..) => "off",
+        (_, None, None) => "waiting",
+        _ if fails => "fails",
+        _ => "arrives",
+    };
+    // Neither a user nor a password of the URL is told, nor a query, which can hold a key.
+    let shown = url.map(|url| {
+        let bare = without_userinfo(url);
+        bare.split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_string()
+    });
+    let failed = failed.map(|(at, reason)| {
+        let reason = match (url, &shown) {
+            (Some(url), Some(shown)) => reason
+                .replace(url, shown)
+                .replace(&without_userinfo(url), shown),
+            _ => reason,
+        };
+        serde_json::json!({ "at": seconds(at), "reason": reason })
+    });
+    serde_json::json!({
+        "state": state, "url": shown, "arrived": arrived.map(seconds), "failed": failed,
+    })
 }
 
 /// A span that has begun; it ends when it goes.
@@ -488,6 +717,26 @@ pub fn without_userinfo(source: &str) -> String {
 mod tests {
     //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
     use super::*;
+
+    // Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-hold-without-restart
+    #[tokio::test]
+    async fn no_export_begins_once_it_is_shut_down_and_each_pause_of_the_logs_is_known() {
+        let to = |url| collector(Some(url), &env(&[])).unwrap();
+        let telemetry = Telemetry::default();
+        telemetry.turn(to("http://127.0.0.1:9")).unwrap();
+        let before = telemetry.quiet();
+        telemetry.turn(to("http://127.0.0.1:10")).unwrap();
+        // One collector after another leaves no time without one.
+        assert_eq!(telemetry.quiet(), before);
+        telemetry.turn(None).unwrap();
+        telemetry.turn(to("http://127.0.0.1:9")).unwrap();
+        assert_ne!(telemetry.quiet(), before);
+        assert!(telemetry.quiet().since.is_some() && telemetry.logs_wanted());
+
+        telemetry.shutdown().await;
+        telemetry.turn(to("http://127.0.0.1:10")).unwrap();
+        assert!(telemetry.interval().is_none());
+    }
 
     fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |name| {

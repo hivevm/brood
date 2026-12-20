@@ -161,8 +161,9 @@ pub struct Settings {
     pub host_user: String,
     /// The process id of the brood daemon that runs, where one does (API-workspace-usage §5).
     pub daemon_pid: DaemonPid,
-    /// The export to a collector, where one is named (OPS-telemetry-of-serve-and-workspaces).
-    pub telemetry: Option<Arc<telemetry::Telemetry>>,
+    /// The export to a collector, which follows the setting `telemetry.otlp` while `exports` is not
+    /// set (API-settings-hold-without-restart §9).
+    pub telemetry: Arc<telemetry::Telemetry>,
     /// `brood serve --otlp` named the collector, so that telemetry is on whatever the settings say
     /// (OPS-telemetry-of-serve-and-workspaces §7).
     pub exports: bool,
@@ -189,7 +190,7 @@ impl Settings {
             claude_folder: None,
             host_user: brood_core::git::host_user(),
             daemon_pid: Arc::new(|| Box::pin(async { None })),
-            telemetry: None,
+            telemetry: Arc::default(),
             exports: false,
             opener: brood_core::opener::host(),
             list_wait: brood_client::LIST_WAIT,
@@ -216,7 +217,7 @@ struct Shared<B> {
     claude_folder: Option<String>,
     host_user: String,
     daemon_pid: DaemonPid,
-    telemetry: Option<Arc<telemetry::Telemetry>>,
+    telemetry: Arc<telemetry::Telemetry>,
     exports: bool,
     opener: brood_core::opener::Opener,
     list_wait: std::time::Duration,
@@ -268,16 +269,10 @@ pub async fn serve<B: Backend + 'static>(
     source: ForwardSource,
 ) -> std::io::Result<()> {
     let (app, shared) = router_with(&listener, backend, settings)?;
-    if let Some(telemetry) = shared.telemetry.clone() {
-        let since = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        if telemetry.counts_wanted() {
-            tokio::spawn(count_for_export(shared.clone(), telemetry.clone()));
-        }
-        if telemetry.logs_wanted() {
-            tokio::spawn(follow_for_export(shared.clone(), telemetry, since));
-        }
+    tokio::spawn(count_for_export(shared.clone()));
+    tokio::spawn(follow_for_export(shared.clone(), now()));
+    if !shared.exports {
+        tokio::spawn(follow_the_setting(shared.clone()));
     }
     tokio::spawn(async move {
         loop {
@@ -295,16 +290,13 @@ async fn traced<B: Backend>(
     request: axum::extract::Request,
     next: middleware::Next,
 ) -> Response {
-    let Some(telemetry) = &shared.telemetry else {
-        return next.run(request).await;
-    };
     let method = request.method().to_string();
     // The route as the router matched it, never the path with its values or the query.
     let route = request
         .extensions()
         .get::<axum::extract::MatchedPath>()
         .map_or_else(String::new, |p| p.as_str().to_string());
-    let span = telemetry.span(
+    let span = shared.telemetry.span(
         format!("{method} {route}"),
         opentelemetry::trace::SpanKind::Server,
         vec![
@@ -329,12 +321,13 @@ async fn traced<B: Backend>(
 /// Reads each running Workspace's count, and Brood's own processes, for the export of the metrics
 /// (OPS-telemetry-of-serve-and-workspaces §4). It reads them at least every 10 seconds, so that an
 /// export reads counts no older than that.
-async fn count_for_export<B: Backend>(
-    shared: Arc<Shared<B>>,
-    telemetry: Arc<telemetry::Telemetry>,
-) {
-    let every = telemetry.interval.min(std::time::Duration::from_secs(10));
+async fn count_for_export<B: Backend>(shared: Arc<Shared<B>>) {
+    let telemetry = &shared.telemetry;
     loop {
+        if !telemetry.counts_wanted() {
+            tokio::time::sleep(EXPORT_POLL).await;
+            continue;
+        }
         let mut counts = telemetry::Counts::default();
         if let Ok(all) = usage::of_all(&shared.backend).await {
             counts.workspaces = all
@@ -351,7 +344,28 @@ async fn count_for_export<B: Backend>(
                 .extend(usage::process(pid).map(|p| ("daemon", p)));
         }
         telemetry.set_counts(counts);
-        tokio::time::sleep(every).await;
+        let every = telemetry.interval().unwrap_or(EXPORT_POLL);
+        tokio::time::sleep(every.min(std::time::Duration::from_secs(10))).await;
+    }
+}
+
+/// Exports to the collector the setting `telemetry.otlp` names, from a few seconds after each change
+/// of it, by whomever. A variable wins over it as at the start. A file with a fault, or a collector
+/// no exporter can be built for, leaves the export as it is (API-settings-hold-without-restart §9).
+async fn follow_the_setting<B: Backend + 'static>(shared: Arc<Shared<B>>) {
+    loop {
+        tokio::time::sleep(EXPORT_POLL).await;
+        let followed = shared.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let env = |name: &str| (followed.env)(name);
+            let Ok(kept) = brood_core::settings::Kept::read(&env) else {
+                return;
+            };
+            if let Ok(collector) = telemetry::collector(kept.otlp(&env).as_deref(), &env) {
+                let _ = followed.telemetry.turn(collector);
+            }
+        })
+        .await;
     }
 }
 
@@ -362,55 +376,74 @@ const EXPORT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The seconds since the Unix epoch.
 fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    telemetry::seconds(std::time::SystemTime::now())
 }
 
 /// Follows each running Workspace for the export, one task each, from when it is found running
 /// (OPS-telemetry-of-serve-and-workspaces §5). `since` is the start of `brood serve`, in seconds
-/// since the Unix epoch.
-async fn follow_for_export<B: Backend + 'static>(
-    shared: Arc<Shared<B>>,
-    telemetry: Arc<telemetry::Telemetry>,
-    since: u64,
-) {
-    let followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
+/// since the Unix epoch. While no logs are sent, it follows none, and then goes on from when the
+/// last were sent (API-settings-hold-without-restart §9).
+async fn follow_for_export<B: Backend + 'static>(shared: Arc<Shared<B>>, since: u64) {
     loop {
-        if let Ok(all) = workspace::list(&shared.backend).await {
-            for w in all.into_iter().filter(|w| w.state == "running") {
-                if followed.lock().unwrap().insert(w.container.clone()) {
-                    tokio::spawn(follow_workspace(
-                        shared.clone(),
-                        telemetry.clone(),
-                        followed.clone(),
-                        w,
-                        since,
-                    ));
-                }
-            }
+        let quiet = shared.telemetry.quiet();
+        if shared.telemetry.logs_wanted() {
+            follow_until_quiet(&shared, quiet, since).await;
         }
         tokio::time::sleep(EXPORT_POLL).await;
     }
 }
 
-/// Follows the Workspace `w` while it runs: its log, from `since` and then from where a stream
-/// ended, and its process Sessions. A stop that ends the log, or an engine that cut it, resumes
+/// Follows them until the logs are not sent for a while, also one shorter than a look at it:
+/// what the followers read then is lost, so others begin anew. `quiet` is the last such time, from
+/// which the logs go on. Lines read before a short one is noticed can arrive twice, so that none is
+/// lost. The Sessions count from `since`: one that runs on and was not found before is sent too.
+async fn follow_until_quiet<B: Backend + 'static>(
+    shared: &Arc<Shared<B>>,
+    quiet: telemetry::Quiet,
+    since: u64,
+) {
+    let followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
+    // Dropped at the end, which ends each task.
+    let mut following = tokio::task::JoinSet::new();
+    while shared.telemetry.quiet() == quiet {
+        if let Ok(all) = workspace::list(&shared.backend).await {
+            for w in all.into_iter().filter(|w| w.state == "running") {
+                if followed.lock().unwrap().insert(w.container.clone()) {
+                    following.spawn(follow_workspace(
+                        shared.clone(),
+                        shared.telemetry.clone(),
+                        followed.clone(),
+                        w,
+                        quiet.since.unwrap_or(since),
+                        since,
+                    ));
+                }
+            }
+        }
+        while following.try_join_next().is_some() {}
+        tokio::time::sleep(EXPORT_POLL).await;
+    }
+}
+
+/// Follows the Workspace `w` while it runs: its log, from `from` and then from where a stream
+/// ended, and its process Sessions that started at `since` or later. A stop that ends the log, or an engine that cut it, resumes
 /// it once the container runs again; once it no longer runs, the task ends.
 async fn follow_workspace<B: Backend + 'static>(
     shared: Arc<Shared<B>>,
     telemetry: Arc<telemetry::Telemetry>,
     followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     w: workspace::Workspace,
+    mut from: u64,
     since: u64,
 ) {
-    let sessions = tokio::spawn(follow_sessions(
+    // Ends with this task, also where that is ended from outside.
+    let mut sessions = tokio::task::JoinSet::new();
+    sessions.spawn(follow_sessions(
         shared.clone(),
         telemetry.clone(),
         w.clone(),
         since,
     ));
-    let mut from = since;
     loop {
         follow_log(&shared, &telemetry, &w, from).await;
         from = now();
@@ -423,7 +456,7 @@ async fn follow_workspace<B: Backend + 'static>(
             break;
         }
     }
-    sessions.abort();
+    sessions.abort_all();
     telemetry.forget(&w.container);
     followed.lock().unwrap().remove(&w.container);
 }
@@ -496,20 +529,14 @@ async fn follow_sessions<B: Backend>(
             match open.sessions().await {
                 Ok(sessions) => {
                     for info in sessions {
-                        if info.kind != "process"
-                            || info.started < since
-                            || info.exit.is_some()
-                            || !telemetry.claim(&w.container, info.id)
-                        {
+                        if info.kind != "process" || info.started < since || info.exit.is_some() {
                             continue;
                         }
+                        let Some(claim) = Claim::of(&telemetry, &w.container, info.id) else {
+                            continue;
+                        };
                         if let Ok(process) = open.watch_process(info.id).await {
-                            tokio::spawn(send_process(
-                                telemetry.clone(),
-                                w.clone(),
-                                info.id,
-                                process,
-                            ));
+                            tokio::spawn(send_process(claim, w.clone(), process));
                         }
                     }
                 }
@@ -523,21 +550,40 @@ async fn follow_sessions<B: Backend>(
     }
 }
 
-/// Sends each line `process` writes, and its exit, as records of the Session `id` of `w`.
-async fn send_process(
+/// A process Session claimed for the export, released when this goes, also where the task that
+/// holds it is ended from outside.
+struct Claim {
     telemetry: Arc<telemetry::Telemetry>,
-    w: workspace::Workspace,
+    container: String,
     id: u64,
-    mut process: brood_client::Process,
-) {
-    let mut lines = SessionLines::new(&telemetry, &w, id);
+}
+
+impl Claim {
+    /// `None` where it is claimed already.
+    fn of(telemetry: &Arc<telemetry::Telemetry>, container: &str, id: u64) -> Option<Self> {
+        telemetry.claim(container, id).then(|| Self {
+            telemetry: telemetry.clone(),
+            container: container.to_string(),
+            id,
+        })
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.telemetry.release(&self.container, self.id);
+    }
+}
+
+/// Sends each line `process` writes, and its exit, as records of the Session `claim` names in `w`.
+async fn send_process(claim: Claim, w: workspace::Workspace, mut process: brood_client::Process) {
+    let mut lines = SessionLines::new(&claim.telemetry, &w, claim.id);
     while let Ok(Some(event)) = process.next().await {
         if !lines.event(event) {
             break;
         }
     }
     lines.end();
-    telemetry.release(&w.container, id);
 }
 
 /// The lines of a process Session's output, sent as records
@@ -679,6 +725,7 @@ fn router_with<B: Backend + 'static>(
             "/api/v1/settings",
             get(settings::list::<B>).patch(settings::change::<B>),
         )
+        .route("/api/v1/telemetry", get(settings::telemetry::<B>))
         .route(
             "/api/v1/logins",
             get(logins::list::<B>).post(logins::make::<B>),
@@ -1653,6 +1700,8 @@ struct RebuildRequest {
 struct StartOptions {
     /// Install Claude Code where the Workspace lacks it; as the settings say where left out.
     claude: Option<bool>,
+    /// Install `gh` where the Workspace lacks it; as the settings say where left out.
+    gh: Option<bool>,
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
@@ -1665,8 +1714,8 @@ struct StartOptions {
     allow_host_paths: Vec<std::path::PathBuf>,
     #[serde(rename = "allowHostEnv", default)]
     allow_host_env: Vec<String>,
-    /// The logins a new Workspace gets: `host`, `none`, or a profile's name
-    /// (SEC-logins-chosen-per-program §2).
+    /// The logins a new Workspace gets, such as `host`, `none`, or `host:claude,work:gh`
+    /// (SEC-logins-sourced-per-program §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -1729,16 +1778,14 @@ fn in_own_task<B: Backend + 'static>(
     let (messages, forwarded) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
     tokio::spawn(async move {
         let span = replaced.as_ref().map_or("brood up", |_| "brood rebuild");
-        let trace = shared.telemetry.as_ref().and_then(|t| {
-            t.span(
-                span.into(),
-                opentelemetry::trace::SpanKind::Internal,
-                vec![opentelemetry::KeyValue::new(
-                    "brood.source",
-                    telemetry::without_userinfo(&request.source),
-                )],
-            )
-        });
+        let trace = shared.telemetry.span(
+            span.into(),
+            opentelemetry::trace::SpanKind::Internal,
+            vec![opentelemetry::KeyValue::new(
+                "brood.source",
+                telemetry::without_userinfo(&request.source),
+            )],
+        );
         let steps = run_start_steps(&shared, request, replaced, &messages, trace.as_ref());
         let last = match steps.await {
             Ok(done) => done,
@@ -1913,6 +1960,7 @@ async fn run_start_steps<B: Backend>(
         brood_core::settings::Asked {
             into: request.into.map(Into::into),
             claude: options.claude,
+            gh: options.gh,
             exports: shared.exports,
             request: workspace::Request {
                 allow_host_command: options.allow_host_command,
@@ -1930,7 +1978,7 @@ async fn run_start_steps<B: Backend>(
     );
     // A program in place of `claude` needs no install.
     start.request.with_claude &= shared.claude == "claude";
-    let with_claude = start.request.with_claude;
+    let wanted = after_start::Wanted::of(&start.request);
     let up = match replaced {
         Some(Replaced { name, no_cache }) => {
             brood_core::rebuild::rebuild(
@@ -1968,7 +2016,7 @@ async fn run_start_steps<B: Backend>(
         &shared.backend,
         &up,
         &shared.server_dir,
-        with_claude,
+        wanted,
         &|name| env(name),
         &notice,
         &progress,
@@ -2080,7 +2128,7 @@ async fn claude<B: Backend>(
         let session = process.id();
         // Its output is sent from here, where it is read, and the watcher of Sessions passes it
         // by (OPS-telemetry-of-serve-and-workspaces §5).
-        let telemetry = shared.telemetry.as_ref().filter(|t| t.logs_wanted());
+        let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
         let mut lines = match (telemetry, session) {
             (Some(telemetry), Some(id)) if telemetry.claim(&container, id) => {
                 Some(SessionLines::new(telemetry, &workspace, id))
@@ -2142,21 +2190,20 @@ async fn claude_detached<B: Backend>(
     let process = connection.run_session(argv, &[], folder, true).await?;
     let id = process.id().ok_or(brood_client::ClientError::Closed)?;
     // Claimed at once, before the look for Sessions finds it, whose watcher would take its exit.
-    let telemetry = shared.telemetry.as_ref().filter(|t| t.logs_wanted());
-    let claimed = telemetry.filter(|t| t.claim(&workspace.container, id));
+    let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
+    let claimed = telemetry.and_then(|t| Claim::of(t, &workspace.container, id));
     let closed = if open {
         Ok(())
     } else {
         process.control().close_stdin().await
     };
     process.detach().await;
-    if let Some(telemetry) = claimed.cloned() {
+    if let Some(claim) = claimed {
         tokio::spawn(async move {
             // The connection holds the tunnel to the Brood Server until the Session ended.
-            match connection.watch_process(id).await {
+            if let Ok(process) = connection.watch_process(id).await {
                 // The client that asked may attach only after the exit, and takes it.
-                Ok(process) => send_process(telemetry, workspace, id, process.leave_exit()).await,
-                Err(_) => telemetry.release(&workspace.container, id),
+                send_process(claim, workspace, process.leave_exit()).await;
             }
         });
     }
@@ -2249,7 +2296,7 @@ async fn read_file<B: Backend>(
     };
     // The file is read up to the limit, and no further: a link to a large file, or a device
     // without end, costs no more than the limit.
-    // The file of a login is refused there (SEC-logins-chosen-per-program §10).
+    // The file of a login is refused there (SEC-logins-sourced-per-program §10).
     match connection.show_file_up_to(&path, MAX_FILE).await {
         Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,

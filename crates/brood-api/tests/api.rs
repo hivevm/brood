@@ -25,6 +25,8 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 /// The containers of a test, shared with the server.
 #[derive(Clone, Default)]
 struct Fake {
+    /// From when each log was followed, in seconds since the Unix epoch.
+    followed_since: Arc<Mutex<Vec<i64>>>,
     containers: Arc<Mutex<Vec<ContainerSummary>>>,
     /// The engine fails every call to list.
     down: Arc<std::sync::atomic::AtomicBool>,
@@ -286,7 +288,8 @@ impl Backend for Fake {
     async fn logs(&self, _: &str) -> Result<String, CoreError> {
         Ok(self.helper.lock().unwrap().1.clone())
     }
-    async fn follow_logs(&self, _: &str, _: i64) -> Result<brood_core::LogStream, CoreError> {
+    async fn follow_logs(&self, _: &str, since: i64) -> Result<brood_core::LogStream, CoreError> {
+        self.followed_since.lock().unwrap().push(since);
         let line = brood_core::LogPart::Stdout(b"hello from the container\n".to_vec());
         Ok(Box::pin(futures_util::stream::iter([Ok(line)])))
     }
@@ -493,7 +496,9 @@ impl Served {
         settings.claude = claude.to_string();
         // The tests' Brood Server runs as this process does, whose own conversations no test reads.
         settings.claude_folder = Some(format!("{home}/.claude"));
-        settings.telemetry = telemetry;
+        // As `--otlp` names one, so that the settings of the home do not.
+        settings.exports = telemetry.is_some();
+        settings.telemetry = telemetry.unwrap_or_default();
         // A Brood Server that never answers is named within a second, not ten.
         settings.list_wait = Duration::from_secs(1);
         // No test opens a browser: the URLs are kept.
@@ -1174,7 +1179,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-chosen-per-program
+// Verifies: SEC-logins-sourced-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition binds a folder inside the host's
@@ -1233,7 +1238,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
-// Verifies: SEC-logins-chosen-per-program
+// Verifies: SEC-logins-sourced-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
     let url = "https://example.com/team/mounts.git";
@@ -1352,7 +1357,7 @@ async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
     assert!(!clone.join("RAN").exists());
 }
 
-// Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-name-trusted-urls G-39
+// Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-hold-without-restart G-39
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     let home = scratch().join("home-of-telemetry");
@@ -1394,7 +1399,7 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     assert_eq!(start().await, Vec::<String>::new());
 }
 
-// Verifies: SEC-logins-chosen-per-program
+// Verifies: SEC-logins-sourced-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_of_a_login_is_not_sent() {
     // A login's file at a mount point, as a Definition may place it; every Linux host mounts this one.
@@ -1415,7 +1420,7 @@ async fn the_file_of_a_login_is_not_sent() {
     assert!(!body.contains("secret"), "{body}");
 }
 
-// Verifies: API-settings-name-trusted-urls G-37
+// Verifies: API-settings-hold-without-restart G-37
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     let home = scratch().join("home-of-settings");
@@ -1434,10 +1439,9 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert_eq!(
         value(&body, "start.claude"),
         serde_json::json!({
-            "key": "start.claude", "value": true, "from": "built-in", "waitsForServe": false
+            "key": "start.claude", "value": true, "from": "built-in"
         })
     );
-    assert_eq!(value(&body, "telemetry.otlp")["waitsForServe"], true);
     let (status, body) = patch(r#"{ "start.claude": false, "start.cloneInto": "/src" }"#).await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     assert_eq!(value(&body, "start.claude")["value"], false);
@@ -1491,7 +1495,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-chosen-per-program SEC-logins-given-by-trusted-sources
+// Verifies: SEC-logins-sourced-per-program SEC-logins-given-by-trusted-sources
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url() {
     let home = scratch().join("home-of-usual-logins");
@@ -1527,7 +1531,7 @@ async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_u
     }
 }
 
-// Verifies: SEC-logins-chosen-per-program
+// Verifies: SEC-logins-sourced-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
     let home = scratch().join("home-of-logins");
@@ -2699,6 +2703,13 @@ fn collector_at(url: &str) -> brood_api::telemetry::Collector {
     }
 }
 
+/// What exports to the collector at `url`.
+fn exporting(url: &str) -> Arc<brood_api::telemetry::Telemetry> {
+    let telemetry = Arc::new(brood_api::telemetry::Telemetry::default());
+    telemetry.turn(Some(collector_at(url))).unwrap();
+    telemetry
+}
+
 /// Whether some body received at `path` holds `needle`; OTLP's protobuf keeps strings as they are.
 fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle: &str) -> bool {
     received
@@ -2712,7 +2723,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
     //! Verifies: OPS-telemetry-of-serve-and-workspaces API-chat-on-one-open-claude G-30
     let (url, received) = collector().await;
-    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let telemetry = exporting(&url);
     let fake = Fake::with(TWO);
     let served = Served::start_exporting(
         fake.clone(),
@@ -2801,11 +2812,155 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
     );
 }
 
+/// The answer of `GET /api/v1/telemetry` once `holds` is true of it.
+async fn telemetry_once(
+    served: &Served,
+    holds: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        // Each request is a span, and a line of the log goes out beside it.
+        let (status, body) = served.send("GET", "/api/v1/telemetry").await;
+        assert_eq!(status, 200);
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        if holds(&answer) {
+            return answer;
+        }
+        assert!(std::time::Instant::now() < deadline, "{answer}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+const SIGNALS: [&str; 3] = ["metrics", "logs", "traces"];
+
+/// Whether every signal of `answer` is in `state`.
+fn all_are(answer: &serde_json::Value, state: &str) -> bool {
+    SIGNALS
+        .iter()
+        .all(|signal| answer["signals"][signal]["state"] == state)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_api_tells_whether_each_signal_reaches_the_collector() {
+    //! Verifies: OPS-telemetry-export-status-shown G-30
+    let off = Served::start(Fake::with(TWO)).await;
+    let answer = telemetry_once(&off, |_| true).await;
+    assert!(all_are(&answer, "off"), "{answer}");
+    assert_eq!(
+        (&answer["isOn"], &answer["from"]),
+        (&serde_json::json!(false), &serde_json::Value::Null)
+    );
+
+    // One that takes it, one that refuses it, and one nobody listens for, with a password each.
+    let (takes, _) = collector().await;
+    let refusing = axum::Router::new().fallback(|| async { axum::http::StatusCode::FORBIDDEN });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let refuses = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, refusing).await });
+    let absent = format!("http://127.0.0.1:{}", free_port());
+    for (url, state) in [(takes, "arrives"), (refuses, "fails"), (absent, "fails")] {
+        let named = url.replace("http://", "http://me:hidden@");
+        let telemetry = exporting(&named);
+        let served = Served::start_exporting(
+            Fake::with(TWO),
+            &stub().display().to_string(),
+            false,
+            Some(telemetry),
+        )
+        .await;
+        let answer = telemetry_once(&served, |a| all_are(a, state)).await;
+        assert_eq!(answer["from"], "--otlp");
+        for signal in SIGNALS {
+            let one = &answer["signals"][signal];
+            assert_eq!(one["url"], format!("{url}/v1/{signal}"), "{one}");
+            let (fails, arrives) = (one["failed"].is_object(), one["arrived"].is_u64());
+            assert_eq!((fails, arrives), (state == "fails", state == "arrives"));
+            let reason = one["failed"]["reason"].as_str();
+            assert!(reason.is_none_or(|why| !why.is_empty()), "{one}");
+        }
+        assert!(!answer.to_string().contains("hidden"), "{answer}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_of_the_collector_holds_while_serve_runs() {
+    //! Verifies: API-settings-hold-without-restart G-30 G-37
+    let home = scratch().join("home-of-a-changed-collector");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    let program = stub().display().to_string();
+    let fake = Fake::with(TWO);
+    let served = Served::start_at(fake.clone(), &program, false, None, &home).await;
+    let ((first, at_first), (second, at_second)) = (collector().await, collector().await);
+    let patch = async |url: serde_json::Value| {
+        let change = serde_json::json!({ "telemetry.otlp": url }).to_string();
+        let (status, body) = served.send_json("PATCH", "/api/v1/settings", &change).await;
+        assert_eq!(status, 200);
+        assert!(!String::from_utf8_lossy(&body).contains("waitsForServe"));
+    };
+    let goes_to = |url: &str| {
+        let url = format!("{url}/v1/logs");
+        move |a: &serde_json::Value| {
+            a["signals"]["logs"]["url"] == url && a["signals"]["logs"]["state"] == "arrives"
+        }
+    };
+    // Changed by the API: the log of the container from the start on.
+    patch(first.clone().into()).await;
+    let answer = telemetry_once(&served, goes_to(&first)).await;
+    assert_eq!(answer["from"], "file");
+    assert!(holds(&at_first, "/v1/logs", "hello from the container"));
+
+    // Changed beside it, as by the CLI or an editor.
+    let file = home.join(".config/brood/settings.json");
+    let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
+    std::fs::write(&file, text).unwrap();
+    let moved = format!("{second}/v1/traces");
+    telemetry_once(&served, |a| {
+        a["signals"]["traces"]["url"] == moved && a["signals"]["traces"]["state"] == "arrives"
+    })
+    .await;
+    assert!(holds(&at_second, "/v1/traces", "/api/v1/telemetry"));
+    // The old one gets what was queued, and then nothing more.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let before = at_first.lock().unwrap().len();
+
+    // A file with a fault leaves the export as it is, for longer than a look at it takes.
+    std::fs::write(&file, "{").unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let answer = telemetry_once(&served, |_| true).await;
+    assert_eq!(answer["signals"]["traces"]["url"], moved);
+    assert_eq!(at_first.lock().unwrap().len(), before);
+
+    std::fs::write(&file, "{}").unwrap();
+    telemetry_once(&served, |a| all_are(a, "off")).await;
+    let off = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // Once it is on again, the log goes on from when it went off.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let read = fake.followed_since.lock().unwrap().len();
+    let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
+    std::fs::write(&file, text).unwrap();
+    telemetry_once(&served, goes_to(&second)).await;
+    let since = fake.followed_since.lock().unwrap()[read];
+    assert!(since.abs_diff(off as i64) <= 1, "{since} for {off}");
+
+    // `--otlp` wins, whatever the file says.
+    let telemetry = exporting(&first);
+    let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
+    std::fs::write(&file, text).unwrap();
+    let served = Served::start_at(Fake::with(TWO), &program, false, Some(telemetry), &home).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let answer = telemetry_once(&served, |_| true).await;
+    assert_eq!(answer["signals"]["logs"]["url"], format!("{first}/v1/logs"));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_collector_out_of_reach_leaves_every_request_answered() {
     //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
     let url = format!("http://127.0.0.1:{}", free_port());
-    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let telemetry = exporting(&url);
     let served = Served::start_exporting(
         Fake::with(TWO),
         &stub().display().to_string(),
@@ -4377,7 +4532,7 @@ async fn a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is() {
     //! Verifies: API-conversations-listed-by-transcript
     let (home, transcripts, claude) = conversations("read");
     let (url, received) = collector().await;
-    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let telemetry = exporting(&url);
     let served = Served::start_at(
         Fake::with(TWO),
         &claude,

@@ -1,5 +1,5 @@
 //! The logins a Workspace gets: the configuration folders of Claude Code and of `gh`, the host's
-//! own or a profile's, or none (SEC-logins-chosen-per-program). They take the place of what the
+//! own or a profile's, or none (SEC-logins-sourced-per-program). They take the place of what the
 //! Definition mounts for them.
 
 use std::path::{Component, Path, PathBuf};
@@ -94,7 +94,7 @@ pub struct Shared {
 
 /// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
 /// and the rest as written: a folder that does not exist yet still compares by where it would lie.
-/// Paths compare with `..` removed (SEC-logins-chosen-per-program §4): a `..` with no name
+/// Paths compare with `..` removed (SEC-logins-sourced-per-program §4): a `..` with no name
 /// before it is dropped, where `brood_devcontainer::normal` keeps it, since that one cleans paths
 /// that may be relative and must not climb out unseen. For an absolute path the two agree once
 /// links are resolved, as `/..` is `/`; only a relative path, a bind source of `share`, differs.
@@ -175,11 +175,11 @@ pub fn apply(
 ) -> Result<Shared, CoreError> {
     let file = definition.file.display().to_string();
     let refuse = |why: String| CoreError::Workspace(format!("{file}: {why}"));
-    let profile = match choice.profile() {
-        Some(name) => Some(crate::profiles::folder(env, name)?),
-        None => None,
-    };
-    let whose = |login: Login| match choice.profile() {
+    // A profile that does not exist is refused before anything else.
+    for name in choice.profiles() {
+        crate::profiles::folder(env, name)?;
+    }
+    let whose = |login: Login| match choice.source(login).profile() {
         Some(name) => format!("the {} login of the profile '{name}'", login.name()),
         None => format!("the host's {} login", login.name()),
     };
@@ -222,8 +222,8 @@ pub fn apply(
                 login.name()
             )));
         }
-        let folder = match &profile {
-            Some(profile) => profile.join(login.key()),
+        let folder = match choice.source(login).profile() {
+            Some(name) => crate::profiles::folder(env, name)?.join(login.key()),
             None => host_login(login, env)?,
         };
         // Made where it is missing: the engine binds no missing source.
@@ -272,11 +272,12 @@ pub fn apply(
         shared.mounts.push(login_mount(&folder, target));
     }
     if *choice != Logins::HOST {
-        let given = |login: &Login| choice.source == Source::Host && choice.gives(*login);
-        let kept_out = Login::ALL.into_iter().filter(|login| !given(login));
+        let kept_out = Login::ALL
+            .into_iter()
+            .filter(|login| *choice.source(*login) != Source::Host);
         refuse_ways(definition, env, &kept_out.collect::<Vec<_>>())?;
     }
-    shared.withheld = choice.source == Source::None;
+    shared.withheld = *choice == Logins::NONE;
     Ok(shared)
 }
 
@@ -294,7 +295,7 @@ fn login_mount(source: &Path, target: String) -> Mount {
 
 impl Login {
     /// The variables in which its program takes a login, which a Definition may not read from the
-    /// host by `${localEnv:...}` where that login is withheld (SEC-logins-chosen-per-program §4).
+    /// host by `${localEnv:...}` where that login is withheld (SEC-logins-sourced-per-program §4).
     pub fn token_variables(self) -> &'static [&'static str] {
         match self {
             Self::Claude => &[
@@ -333,7 +334,7 @@ fn candidate_folders(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Vec<
 }
 
 /// Refuses, before any call to the engine, each way of `definition` to the host's logins of `kept_out`
-/// (SEC-logins-chosen-per-program §4): a mount from the host whose source is a login folder, lies
+/// (SEC-logins-sourced-per-program §4): a mount from the host whose source is a login folder, lies
 /// in one, or holds one, as `$HOME` does; and one whose source is no absolute path, or any such
 /// mount where no login folder can be told. The folder of Brood's settings and profiles counts too.
 fn refuse_ways(
@@ -409,7 +410,7 @@ fn refuse_ways(
 
 /// Refuses, whatever the choice of logins, a mount of `definition` that reaches the host's copy of
 /// Claude Code or of `gh`, from which every other Workspace is installed
-/// (OPS-claude-kept-on-host §5, OPS-gh-kept-on-host §2). One
+/// (OPS-claude-kept-on-host §5, OPS-gh-installed-without-login §2). One
 /// that holds the whole home passes here: with the host's logins a Workspace may bind it, and
 /// `apply` refuses it otherwise.
 pub fn refuse_copy(
@@ -465,7 +466,7 @@ pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-chosen-per-program OPS-claude-kept-on-host
+    //! Verifies: SEC-logins-sourced-per-program OPS-claude-kept-on-host
     use super::*;
     use std::collections::{BTreeMap, HashMap};
 
@@ -756,6 +757,40 @@ mod tests {
         crate::profiles::make(&env, "work").unwrap();
         let work = home.join(".config/brood/logins/work");
         (home, env, work)
+    }
+
+    // Verifies: SEC-logins-sourced-per-program
+    #[test]
+    fn each_login_comes_from_its_own_source() {
+        let (home, env, work) = with_profile("sources");
+        let path = |p: PathBuf| p.display().to_string();
+        let claude = path(home.join(".claude"));
+        let mut d = definition(vec![bind(&claude, "/home/vscode/.claude")], &[]);
+        let shared = apply(&mut d, &env, &choice("host:claude,work:gh")).unwrap();
+        assert_eq!(
+            shown(&shared.mounts),
+            [
+                (claude.as_str(), "/home/vscode/.claude"),
+                (path(work.join("gh")).as_str(), "/brood/gh"),
+            ]
+        );
+        assert!(!shared.withheld);
+        // The host's login that the choice does not take stays out of reach.
+        let gh = path(home.join(".config/gh/x"));
+        let error = apply(
+            &mut definition(vec![bind(&gh, "/x")], &[]),
+            &env,
+            &choice("host:claude,work:gh"),
+        );
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("the host's gh login"), "{error}");
+        let absent = apply(
+            &mut definition(vec![], &[]),
+            &env,
+            &choice("host:claude,no:gh"),
+        );
+        assert!(absent.unwrap_err().to_string().contains("'no'"));
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

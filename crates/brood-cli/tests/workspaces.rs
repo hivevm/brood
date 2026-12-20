@@ -309,11 +309,11 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     // The digest of the GitHub CLI Feature 1.0.13, older than what the tag `1` names.
     const OLD: &str = "sha256:13b301a039ce9e0bb07d45ea0c106c946cfff01c3b9844bbec6b0c7bacba8de3";
     let scratch = Scratch::new("feature");
-    // With the login of gh, Brood would bring gh itself and leave the Feature out
-    // (OPS-gh-kept-on-host §7).
+    // Asked for gh, Brood would bring it itself and leave the Feature out
+    // (OPS-gh-installed-without-login §6).
     let up = |folder: &Path| {
         let folder = folder.to_str().unwrap();
-        scratch.brood(&["up", "--no-claude", "--logins", "none", folder])
+        scratch.brood(&["up", "--no-claude", "--no-gh", "--logins", "none", folder])
     };
     let pid = std::process::id();
     let definition = format!(

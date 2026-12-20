@@ -246,7 +246,7 @@ async fn the_menu_of_the_conversations_goes_to_each_prompt_of_the_chat() {
 
 const START: &str = r##"(() => {
     const on = (id) => document.getElementById(id).checked;
-    return [on("login-gh"), on("login-claude"), on("start-remote")];
+    return [on("install-gh"), on("install-claude"), on("start-remote")];
 })()"##;
 
 /// Types `url` into the field of the Git URL.
@@ -261,13 +261,13 @@ fn typed(url: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_start_dialog_switches_each_login_and_leaves_an_unknown_repository_without() {
-    //! Verifies: SEC-logins-chosen-per-program SEC-logins-given-by-trusted-sources G-34
+async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_ask_for() {
+    //! Verifies: SEC-logins-sourced-per-program OPS-gh-installed-without-login SEC-logins-given-by-trusted-sources G-34
     let (home, _, claude) = conversations("page-start");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
         home.join(".config/brood/settings.json"),
-        r#"{ "logins.trusted": { "example.com/me/*": "host:gh" } }"#,
+        r#"{ "start.gh": false, "logins.trusted": { "example.com/me/*": "host:gh" } }"#,
     )
     .unwrap();
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
@@ -280,23 +280,25 @@ async fn the_start_dialog_switches_each_login_and_leaves_an_unknown_repository_w
     page.run("window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }")
         .await;
     page.run(r#"document.getElementById("new").click()"#).await;
-    page.until(&format!("JSON.stringify({START}) === '[true,true,false]'"))
+    // Each switch stands as its setting, and the logins are told, not asked for.
+    page.until(&format!("JSON.stringify({START}) === '[false,true,false]'"))
         .await;
-    assert_eq!(
-        page.ask(r#"document.getElementById("display")"#).await,
-        Ok(Value::Null)
-    );
+    let note = "document.getElementById('logins-note').textContent";
+    page.until(&format!(
+        "{note} === 'Claude Code gets the login of this host, and GitHub gets the login of this host.'"
+    ))
+    .await;
     // A trusted source gives what its entry says, and any other repository nothing.
     page.run(&typed("https://example.com/me/app.git")).await;
     page.until(&format!(
-        "JSON.stringify({START}) === '[true,false,false]' && \
-         document.getElementById('logins-note').textContent.includes('example.com/me/*')"
+        "{note}.startsWith('Claude Code gets no login, and GitHub gets the login of this host.') \
+         && {note}.includes('example.com/me/*')"
     ))
     .await;
     page.run(&typed("https://example.com/other/app.git")).await;
     page.until(&format!(
-        "JSON.stringify({START}) === '[false,false,false]' && \
-         document.getElementById('start-remote').disabled"
+        "{note}.includes('GitHub gets no login') && {note}.includes('no trusted source') \
+         && document.getElementById('start-remote').disabled"
     ))
     .await;
     let submit = r#"document.getElementById("start").requestSubmit()"#;
@@ -304,39 +306,93 @@ async fn the_start_dialog_switches_each_login_and_leaves_an_unknown_repository_w
     let last = "sent.filter((m) => m.source).at(-1)";
     page.until(&format!("{last}?.source.includes('other')"))
         .await;
-    // Left as they were, the switches name no choice, and Brood decides.
-    assert_eq!(page.ask(&format!("{last}.logins")).await, Ok(Value::Null));
-
-    // What was chosen before a repository was named, or for another one, gives it no login.
-    for before in ["", "https://example.com/other/first.git"] {
-        page.run(r#"document.getElementById("new").click()"#).await;
-        page.run(&typed(before)).await;
-        page.run(r#"document.getElementById("login-claude").click()"#)
-            .await;
-        page.run(&typed("https://example.com/other/next.git")).await;
-        page.until(&format!(
-            "JSON.stringify({START}) === '[false,false,false]'"
-        ))
-        .await;
-        page.run(&typed("")).await;
+    // Left as they were, the switches name nothing, and Brood decides.
+    for left in ["logins", "gh", "claude"] {
+        let named = page.ask(&format!("{left:?} in {last}")).await;
+        assert_eq!(named, Ok(json!(false)), "{left}");
     }
 
-    // One switched on for the repository is the user's choice.
+    // What the user switches holds for this start alone, and still names no login.
     page.run(r#"document.getElementById("new").click()"#).await;
     page.run(&typed("https://example.com/other/lib2.git")).await;
-    page.run(r#"document.getElementById("login-gh").click()"#)
-        .await;
+    for id in ["install-gh", "install-claude"] {
+        page.run(&format!("document.getElementById('{id}').click()"))
+            .await;
+    }
     page.run(submit).await;
     page.until(&format!("{last}?.source.includes('lib2')"))
         .await;
     assert_eq!(
-        page.ask(&format!("{last}.logins")).await,
-        Ok(json!("host:gh"))
+        page.ask(&format!(
+            "JSON.stringify([{last}.gh, {last}.claude, 'logins' in {last}])"
+        ))
+        .await,
+        Ok(json!("[true,false,false]"))
     );
-    assert_eq!(
-        page.ask(&format!("'withRemote' in {last}")).await,
-        Ok(json!(false))
-    );
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.until(&format!("JSON.stringify({START}) === '[false,true,false]'"))
+        .await;
+
+    // Remote Control needs Claude Code.
+    page.run("document.getElementById('install-claude').click(); document.getElementById('start-remote').click()")
+        .await;
+    page.until(&format!("JSON.stringify({START}) === '[false,true,true]'"))
+        .await;
+
+    // The way to the settings ends where the source's login is given.
+    page.run(&typed("https://example.com/other/x.git")).await;
+    page.run("document.getElementById('change-logins').click()")
+        .await;
+    page.until(
+        "document.getElementById('settings').open && !document.getElementById('settings-sources').hidden",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
+    //! Verifies: SEC-logins-sourced-per-program
+    let (home, _, claude) = conversations("page-refused-login");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "logins.default": "host:claude" }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "refused-login").await else {
+        return;
+    };
+    let definition = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+    let url = "https://example.com/team/token.git";
+    let into = super::clone_with("into-token", url, definition);
+    let folder = super::scratch().join("src").join("token");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(".devcontainer.json"), definition).unwrap();
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    // A local folder lacks the login of gh alone; a Git URL gets one by its source, also where it
+    // is cloned into a folder.
+    for (url, folder, section) in [("", &folder, "github"), (url, &into, "sources")] {
+        page.run(r#"document.getElementById("new").click()"#).await;
+        page.run(&typed(url)).await;
+        page.run(&format!(
+            "document.getElementById('folder').value = {:?}; \
+             document.getElementById('start').requestSubmit()",
+            folder.display().to_string()
+        ))
+        .await;
+        page.until("document.getElementById('start-settings').offsetHeight > 0")
+            .await;
+        page.run("document.getElementById('start-settings').click()")
+            .await;
+        page.until(&format!(
+            "document.getElementById('settings').open && !document.getElementById('settings-{section}').hidden"
+        ))
+        .await;
+        page.run("document.getElementById('close-settings').click()")
+            .await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -756,8 +812,77 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_telemetry_section_tells_whether_each_signal_arrives() {
+    //! Verifies: OPS-telemetry-export-status-shown G-30
+    let (home, _, claude) = conversations("page-export");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "export").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run("document.querySelector('[data-settings-section=telemetry]').click()")
+        .await;
+    let rows = |of: &str| {
+        format!("[...document.querySelectorAll('#export-status li')].map((r) => r.{of}).join('|')")
+    };
+    let states = rows("dataset.state");
+    page.until(&format!("{states} === 'off|off|off'")).await;
+    let name = |url: &str| {
+        format!(
+            r#"(() => {{
+                const control = document.querySelector('[data-host-setting="telemetry.otlp"]');
+                control.value = "{url}";
+                control.dispatchEvent(new Event("change"));
+            }})()"#
+        )
+    };
+    // The metrics go out once a minute, the others within seconds.
+    let (url, _) = super::collector().await;
+    page.run(&name(&url)).await;
+    page.until(&format!("{states} === 'waiting|arrives|arrives'"))
+        .await;
+    let said = rows("textContent");
+    page.until(&format!(
+        "{said}.startsWith('MetricsNothing sent yet to {url}/v1/metrics|LogsArrives at')"
+    ))
+    .await;
+    page.run(&name(&format!("http://127.0.0.1:{}", super::free_port())))
+        .await;
+    page.until(&format!("{states} === 'waiting|fails|fails'"))
+        .await;
+    page.until("/^Logs.*last at .*: .+/.test(document.querySelectorAll('#export-status li')[1].textContent)")
+        .await;
+
+    // A collector that `--otlp` names takes no change, and the section says so.
+    let fixed = "document.getElementById('export-fixed').hidden";
+    assert_eq!(page.ask(fixed).await, Ok(json!(true)));
+    let exports = Some(super::exporting(&url));
+    let served = Served::start_at(Fake::with(TWO), &claude, true, exports, &home).await;
+    let Some(mut page) = Page::open(&served, "export-fixed").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run("document.querySelector('[data-settings-section=telemetry]').click()")
+        .await;
+    page.until(&format!(
+        "!{fixed} && document.getElementById('export-follows').hidden"
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_holds() {
-    //! Verifies: API-settings-name-trusted-urls SEC-logins-chosen-per-program
+    //! Verifies: API-settings-hold-without-restart SEC-logins-sourced-per-program
     let (home, _, claude) = conversations("page-picks");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "picks").await else {
@@ -777,22 +902,29 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
                  || [b, b.nextElementSibling].some((n) => n.hidden && getComputedStyle(n).display !== 'none')).length";
     assert_eq!(page.ask(twins).await, Ok(json!(0)));
 
-    // The start says whose login it is, this host's alone too.
-    let from = "document.querySelector('#start .from')";
-    page.run("document.getElementById('new').click()").await;
-    page.until(&format!(
-        "!document.getElementById('new-workspace').hidden && {from}.innerText.includes('This host')"
-    ))
-    .await;
     page.run("document.getElementById('open-settings').click()")
         .await;
-    page.run(
-        "document.getElementById('profile-name').value = 'work'; \
-         document.getElementById('add-profile').requestSubmit()",
-    )
-    .await;
-    page.until("document.querySelectorAll('#login-profiles li').length === 1")
+    page.run("document.querySelector('[data-settings-section=github]').click()")
         .await;
+    // One source and few stand side by side, and a fourth makes a menu of them.
+    let from = "document.querySelector('[data-login-source=gh]')";
+    page.until(&format!(
+        "!{from}.disabled && !{from}.parentElement.querySelector('.segments').hidden"
+    ))
+    .await;
+    for (n, name) in ["a", "b", "work"].into_iter().enumerate() {
+        page.run(&format!(
+            "(() => {{ const form = document.querySelector('#settings-github [data-add-profile]'); \
+             form.querySelector('input').value = '{name}'; form.requestSubmit(); }})()"
+        ))
+        .await;
+        // Either section lists it.
+        page.until(&format!(
+            "[...document.querySelectorAll('[data-profiles]')].every((l) => l.children.length === {})",
+            n + 1
+        ))
+        .await;
+    }
     let file = home.join(".config/brood/settings.json");
     let kept = async |key: &str, value: &str| {
         let since = Instant::now();
@@ -807,12 +939,10 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     };
 
     // The menu opens at the value, and the keyboard chooses another.
-    page.run("document.querySelector('[data-settings-section=logins]').click()")
-        .await;
-    let button = "document.querySelector('[data-host-setting=\"logins.default\"] ~ .pick')";
+    let button = "document.querySelector('[data-login-source=gh] ~ .pick')";
     page.run(&format!("{button}.focus(); {button}.click()"))
         .await;
-    page.until("document.activeElement.textContent === \"The host's own\"")
+    page.until("document.activeElement.textContent === 'This host'")
         .await;
     for key in ["ArrowUp", "Enter"] {
         for kind in ["keyDown", "keyUp"] {
@@ -834,7 +964,8 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
          && !document.querySelector('.choices:popover-open')"
     ))
     .await;
-    kept("logins.default", "work").await;
+    // Claude Code's login stays as it was.
+    kept("logins.default", "host:claude,work:gh").await;
 
     // Few options stand side by side.
     page.run("document.querySelector('[data-settings-section=telemetry]').click()")
@@ -843,20 +974,49 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     kept("telemetry.workspaces.protocol", "grpc").await;
 
-    // The start shows the new usual choice, and a choice in the segments is the start's.
+    // Switched off, the one login goes and the other stays, also after a change by the CLI.
+    page.run("document.querySelector('[data-settings-section=claude]').click()")
+        .await;
+    page.run("document.querySelector('[data-login-switch=claude]').click()")
+        .await;
+    kept("logins.default", "work:gh").await;
+    page.until("document.querySelector('[data-login-source=claude]').disabled")
+        .await;
+    std::fs::write(&file, r#"{ "logins.default": "a:gh" }"#).unwrap();
+    page.run("document.querySelector('[data-login-switch=claude]').click()")
+        .await;
+    kept("logins.default", "host:claude,a:gh").await;
+
+    // The start tells them.
     page.run("document.getElementById('close-settings').click()")
         .await;
     page.run("document.getElementById('new').click()").await;
-    let chosen = format!("{from}.querySelector(':checked + span')?.textContent");
-    page.until(&format!("{chosen} === 'Profile work'")).await;
-    page.run(&format!(
-        "{from}.querySelector('.segments [value=host]').click()"
-    ))
+    page.until(
+        "document.getElementById('logins-note').textContent === \
+         'Claude Code gets the login of this host, and GitHub gets the login of the profile a.'",
+    )
     .await;
-    assert_eq!(
-        page.ask("document.getElementById('logins').value").await,
-        Ok(json!("host"))
-    );
+
+    // A trusted source gives each program its own login, once the user confirms it.
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run("document.querySelector('[data-settings-section=sources]').click()")
+        .await;
+    page.run(
+        "window.confirm = (text) => { window.confirmed = text; return true; }; \
+         document.getElementById('trusted-source').value = 'example.com/me/*'; \
+         document.getElementById('trusted-claude').value = 'none'; \
+         document.getElementById('trusted-gh').value = 'work'; \
+         document.getElementById('add-trusted').requestSubmit()",
+    )
+    .await;
+    page.until("document.querySelectorAll('#trusted-sources li').length === 1")
+        .await;
+    page.until("confirmed.includes(\"the profile work's login of GitHub\")")
+        .await;
+    let text = std::fs::read_to_string(&file).unwrap();
+    let kept: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(kept["logins.trusted"]["example.com/me/*"], "work:gh");
 }
 
 #[tokio::test(flavor = "multi_thread")]

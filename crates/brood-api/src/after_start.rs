@@ -6,7 +6,6 @@ use std::path::Path;
 
 use brood_client::Connection;
 use brood_client::claude::{self, ClaudeState};
-use brood_core::claude::Login;
 use brood_core::host_copy::{Copies, Program};
 use brood_core::workspace::{self, Phase, Up};
 use brood_core::{Backend, gh, open_tunnel};
@@ -18,6 +17,22 @@ use crate::lifecycle;
 pub struct Ready {
     pub connection: Connection,
     pub claude: Option<ClaudeState>,
+}
+
+/// The programs a start asks Brood to install where the Workspace lacks them.
+#[derive(Clone, Copy)]
+pub struct Wanted {
+    pub claude: bool,
+    pub gh: bool,
+}
+
+impl Wanted {
+    pub fn of(request: &workspace::Request) -> Self {
+        Self {
+            claude: request.with_claude,
+            gh: request.with_gh,
+        }
+    }
 }
 
 /// Hears the key of each step as it begins, with a detail where there is one.
@@ -69,7 +84,7 @@ async fn install_copy(
 }
 
 /// Places the host's copy of `gh` in the Workspace where its login shell finds none
-/// (OPS-gh-kept-on-host §1 to §4). The error says why it has none.
+/// (OPS-gh-installed-without-login §1 to §4). The error says why it has none.
 async fn provide_gh<B: Backend>(
     backend: &B,
     container: &str,
@@ -101,19 +116,19 @@ fn not_checked(version: &str, why: &str) -> String {
     format!("{version} from this host, not checked for a newer version: {why}")
 }
 
-/// Places the Brood Server in the Workspace `up` started and opens its tunnel, installs `gh` where
-/// the Workspace has its login, and Claude Code where `with_claude` asks for it. Then it runs the
+/// Places the Brood Server in the Workspace `up` started and opens its tunnel, and installs those
+/// of `gh` and Claude Code that are `wanted`, whichever logins the Workspace has. Then it runs the
 /// create commands, marks them done, and runs the start commands
 /// (SEC-lifecycle-and-host-commands §6). `env` names the host's folder of the copies. `notice` gets
 /// the keys `placing`, `loading-claude`, and `installing-claude` with a detail as each begins,
 /// `progress` the phases of the lifecycle commands and of `gh`. Neither program ends it: the
 /// Workspace runs either way
-/// (OPS-claude-kept-on-host §9, OPS-gh-kept-on-host §5).
+/// (OPS-claude-kept-on-host §9, OPS-gh-installed-without-login §5).
 pub async fn run<B: Backend>(
     backend: &B,
     up: &Up,
     server_dir: &Path,
-    with_claude: bool,
+    wanted: Wanted,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     notice: Notice<'_>,
     progress: &(dyn Fn(Phase) + Send + Sync),
@@ -125,16 +140,14 @@ pub async fn run<B: Backend>(
     let mut connection = Connection::connect(tunnel)
         .await
         .map_err(|e| e.to_string())?;
-    if up.logins.as_ref().is_some_and(|l| l.gives(Login::Gh)) {
+    if wanted.gh {
         let copies = Copies::of_host(Program::Gh, &env);
         let given = provide_gh(backend, &up.container, &mut connection, copies, progress).await;
         if let Err(why) = given {
-            progress(Phase::GhMissing(format!(
-                "the Workspace has the login of gh and no gh: {why}"
-            )));
+            progress(Phase::GhMissing(format!("the Workspace has no gh: {why}")));
         }
     }
-    let claude = if with_claude {
+    let claude = if wanted.claude {
         let copies = Copies::of_host(Program::Claude, &env);
         Some(provide_claude(&mut connection, copies, notice).await)
     } else {

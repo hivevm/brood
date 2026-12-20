@@ -1,6 +1,7 @@
 //! The one copy of Claude Code's `stable` release, and of the latest release of `gh`, this host
 //! keeps for its Workspaces: loaded by the host's `curl`, checked against the SHA-256 its release
-//! names, and never in a container's reach (OPS-claude-kept-on-host, OPS-gh-kept-on-host).
+//! names, and never in a container's reach (OPS-claude-kept-on-host,
+//! OPS-gh-installed-without-login).
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -49,7 +50,7 @@ impl Program {
     }
 
     /// The Feature that installs it, without its tag, which Brood leaves out where it brings the
-    /// program itself (OPS-gh-kept-on-host §6).
+    /// program itself (OPS-gh-installed-without-login §6).
     pub fn feature(self) -> &'static str {
         match self {
             Self::Claude => "ghcr.io/anthropics/devcontainer-features/claude-code",
@@ -248,7 +249,7 @@ impl Copies {
     }
 
     /// Whether the host has a copy for some platform, or can ask for the latest version: what
-    /// decides that a Definition's Feature is left out (OPS-gh-kept-on-host §7).
+    /// decides that a Definition's Feature is left out (OPS-gh-installed-without-login §7).
     pub async fn can_bring(&self) -> bool {
         let held = |p: &&str| !versions(&self.folder.join(p)).is_empty();
         self.program.platforms().iter().any(held) || self.latest().await.is_ok()
@@ -406,7 +407,7 @@ async fn hash(mut file: File) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-claude-kept-on-host OPS-gh-kept-on-host
+    //! Verifies: OPS-claude-kept-on-host OPS-gh-installed-without-login
     use super::*;
     use std::cell::Cell;
     use std::os::unix::fs::PermissionsExt;
