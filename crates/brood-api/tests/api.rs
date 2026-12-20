@@ -2330,16 +2330,17 @@ async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_con
     assert_eq!(state("alpha").unwrap(), "paused");
     fake.set_state("alpha", "running");
 
-    // Nor one whose Brood Server cannot be reached.
+    // Nor one whose Brood Server cannot be reached. Every tunnel fails meanwhile, since the server
+    // opens one for the forwards at a time of its own, which would take a single failure.
     let failures = &fake.tunnel_failures;
-    failures.store(1, std::sync::atomic::Ordering::SeqCst);
+    failures.store(u32::MAX, std::sync::atomic::Ordering::SeqCst);
     let (status, answer) = stop("alpha", "").await;
     assert_eq!(status, 409, "{answer}");
     assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
     let why = answer["error"].as_str().unwrap();
     assert!(why.contains("the exec failed"), "{why}");
-    failures.store(1, std::sync::atomic::Ordering::SeqCst);
     let (removal, _) = served.delete("/api/v1/workspaces/alpha").await;
+    failures.store(0, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(removal, 409);
     assert_eq!(state("alpha").unwrap(), "running");
 
