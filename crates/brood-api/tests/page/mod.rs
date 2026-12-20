@@ -978,11 +978,35 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     )
     .await;
     page.until(&format!("{left} < 2")).await;
-    page.run("document.getElementById('chat').scrollTop -= 180")
+    const UP: &str = "document.getElementById('chat').scrollTop -= 180;";
+    const LOADED: &str =
+        "document.querySelector('.message.sent:last-child img').dispatchEvent(new Event('load'));";
+    const FRAMES: &str =
+        "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))";
+    let to_end = format!("document.getElementById('chat').scrollTop = 1e6; {FRAMES}");
+    page.run(UP).await;
+    page.run(&format!("{FRAMES}.then(() => {{ {LOADED} }})"))
         .await;
-    page.run(
-        "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => \
-         document.querySelector('.message.sent:last-child img').dispatchEvent(new Event('load')))",
+    assert_eq!(page.ask(&format!("{left} > 170")).await, Ok(json!(true)));
+    // Also where the image loads before the page hears of the scrolling, and where the chat is
+    // drawn before that.
+    page.run(&to_end).await;
+    page.until(&format!("{left} < 2")).await;
+    page.run(&format!("{UP} {LOADED}")).await;
+    assert_eq!(page.ask(&format!("{left} > 170")).await, Ok(json!(true)));
+    page.run(&to_end).await;
+    page.until(&format!("{left} < 2")).await;
+    // The 30 ms are those of `draw` in app.js.
+    page.run(&format!(
+        "(() => {{ const later = window.setTimeout; \
+         window.setTimeout = (f, ms, ...rest) => later(ms !== 30 ? f : () => {{ \
+           window.setTimeout = later; {UP} f(); window.drawnAfterScroll = true; }}, ms, ...rest); }})()"
+    ))
+    .await;
+    // Asked for again, as a drawing that was due before goes by the timer of before.
+    page.until(
+        "window.drawnAfterScroll === true || \
+         (document.dispatchEvent(new Event('visibilitychange')), false)",
     )
     .await;
     assert_eq!(page.ask(&format!("{left} > 170")).await, Ok(json!(true)));
@@ -1008,11 +1032,7 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     ))
     .await;
     // A line opened at the end of the chat stays in view when the chat is drawn again.
-    page.run(
-        "document.getElementById('chat').scrollTop = 1e6; \
-         new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
-    )
-    .await;
+    page.run(&to_end).await;
     page.until(&format!("{left} < 2")).await;
     page.run(
         "[...document.querySelectorAll('.step summary')].at(-1).click(); \
@@ -1023,8 +1043,12 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     assert_eq!(page.ask(&format!("{left} > 300")).await, Ok(json!(true)));
 
     // The result of a tool shows the image it holds, and no other kind.
-    page.run("document.querySelector('.step summary').click()")
-        .await;
+    // The browser loads an image only near the view, so the reader scrolls to it.
+    page.run(
+        "document.querySelector('.step summary').click(); \
+         document.querySelector('.step').scrollIntoView()",
+    )
+    .await;
     page.until(&format!(
         "JSON.stringify({}) === '[1]' && \
          document.querySelector('.step .result pre').textContent === '[image]'",

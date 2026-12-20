@@ -841,7 +841,7 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
     // height of its text, when the tab opens.
     if (tab.dataset.tab === "claude") {
       fitPrompt();
-      $("chat").scrollTop = $("chat").scrollHeight;
+      scrollToEnd();
       lookAtConversation();
     }
   });
@@ -1393,11 +1393,15 @@ function scrollToEnd() {
   chatTop = box.scrollTop;
 }
 
+// Reads the place itself, since the event of a reader who just scrolled up is still to come.
+function chatStaysAtEnd() {
+  if ($("chat").scrollTop < chatTop && !chatIsAtEnd()) staysAtEnd = false;
+  return staysAtEnd;
+}
+
 $("chat").addEventListener("scroll", () => {
-  const { scrollTop } = $("chat");
-  if (chatIsAtEnd()) staysAtEnd = true;
-  else if (scrollTop < chatTop) staysAtEnd = false;
-  chatTop = scrollTop;
+  staysAtEnd = chatIsAtEnd() || chatStaysAtEnd();
+  chatTop = $("chat").scrollTop;
 });
 
 // Who opens a line of the chat reads it, so the chat does not leave it for its end.
@@ -1409,7 +1413,7 @@ function pictureNode(src, name, instead) {
   const image = element("img", { alt: name, loading: "lazy" });
   const button = element("button", { type: "button", className: "picture", title: name, ariaLabel: `Show ${name}` }, image);
   // It takes its room only now.
-  image.addEventListener("load", () => { if (staysAtEnd) scrollToEnd(); });
+  image.addEventListener("load", () => { if (chatStaysAtEnd()) scrollToEnd(); });
   const fail = () => button.replaceWith(instead());
   image.addEventListener("error", fail);
   Promise.resolve(src).then((address) => { image.src = address; }, fail);
@@ -1462,7 +1466,7 @@ function renderChat(toEnd = true) {
   const name = selected.name;
   const chat = chatOf(name);
   const claude = held[name];
-  const isAtEnd = toEnd || staysAtEnd || chatIsAtEnd();
+  const isAtEnd = toEnd || chatStaysAtEnd() || chatIsAtEnd();
   showOptions(chat);
   showSuggestion();
   renderAttachments();
