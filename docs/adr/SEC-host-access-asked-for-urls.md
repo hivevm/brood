@@ -1,6 +1,6 @@
 # SEC-host-access-asked-for-urls: A Git URL's Definition mounts a host path and reads a host variable only where the user allows each by name
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by SEC-host-access-asked-each-start
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, every command that creates a Workspace from a Git URL

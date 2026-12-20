@@ -11,6 +11,9 @@ use crate::{
 /// An exec as the fake recorded it: the command, the user, and the environment.
 pub(crate) type Exec = (Vec<String>, Option<String>, Vec<String>);
 
+/// A change on the host that happens during a call of the engine.
+pub(crate) type Change = Box<dyn FnOnce() + Send>;
+
 #[derive(Default)]
 pub(crate) struct FakeBackend {
     /// What `inspect` answers for any container.
@@ -67,8 +70,8 @@ pub(crate) struct FakeBackend {
     pub pause_fails: Option<String>,
     /// The message `create` fails with, where it fails.
     pub create_fails: Option<String>,
-    /// What happens on the host while the engine removes a container.
-    pub on_remove: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What happens on the host while the engine removes the container of this id.
+    pub on_remove: Mutex<Option<(String, Change)>>,
     /// The volumes `volumes` answers, by name and the folder that holds each.
     pub volumes: Vec<(String, String)>,
 }
@@ -305,7 +308,12 @@ impl Backend for FakeBackend {
 
     async fn remove(&self, container: &str) -> Result<(), CoreError> {
         self.call(format!("remove {container}"));
-        if let Some(change) = self.on_remove.lock().unwrap().take() {
+        let change = self
+            .on_remove
+            .lock()
+            .unwrap()
+            .take_if(|(id, _)| id == container);
+        if let Some((_, change)) = change {
             change();
         }
         self.containers

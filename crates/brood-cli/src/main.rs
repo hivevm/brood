@@ -39,9 +39,8 @@ enum Command {
     Up {
         /// The folder that holds the Dev Container definition, or a Git URL.
         source: String,
-        /// Clone a Git URL into the subfolder <name> of this host folder instead of the volume,
-        /// and start it as a local folder; '' for the volume where the setting start.cloneInto
-        /// names a folder.
+        /// Clone a Git URL into the subfolder <name> of this host folder instead of the volume;
+        /// '' for the volume where the setting start.cloneInto names a folder.
         #[arg(long, value_name = "FOLDER")]
         into: Option<std::ffi::OsString>,
         #[command(flatten)]

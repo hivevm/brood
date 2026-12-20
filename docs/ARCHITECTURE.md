@@ -358,7 +358,7 @@ The files and processes services ride the same tunnel (G-7):
    [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). For a new container of a Git
    URL, the module `host_access` then names each path of the host left in its mounts, and each
    variable of the host it reads, that the start does not allow by name. One such ends it
-   ([SEC-host-access-asked-for-urls](adr/SEC-host-access-asked-for-urls.md)). The ports of
+   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). The ports of
    `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only with
    `--allow-host-ports`
    ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). The host's display
@@ -367,8 +367,12 @@ The files and processes services ride the same tunnel (G-7):
    starts a container, it compares `hostRequirements` with the CPUs and memory the engine offers,
    and names a shortfall in a phase
    ([API-host-requirements-checked-not-enforced](adr/API-host-requirements-checked-not-enforced.md)).
-2. It lists the containers labelled `brood.workspace`. It refuses a name another source holds,
-   and starts again the container of the same source where it is stopped.
+2. It lists the containers labelled `brood.workspace`. Where the folder's own container says by its
+   label `brood.from-url` that it is of a Git URL, step 1 runs again by the rules of one. A
+   container without that label counts as such where `clones.json` names the folder. Brood looks
+   such a folder up before step 1, and one with a link on the way to its Definition too
+   ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). It refuses a
+   name another source holds, and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
    leaves out, and builds it with the classic builder and the arguments and target. The image is
@@ -433,8 +437,9 @@ The files and processes services ride the same tunnel (G-7):
    clone, an exec as root gives the clone to the remote user.
 
 With `--into <folder>` the helper mounts that host folder and runs as the host's user, or as root
-under a rootless engine, whose root is the host's user. The clone then starts as a local folder,
-except that no file of it is read through a symbolic link, and a build reads nothing outside it.
+under a rootless engine, whose root is the host's user. The Workspace then mounts the clone's folder
+as it does a local one's. No file of the clone is read through a symbolic link, and a build reads
+nothing outside it.
 
 `brood daemon`
 ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)):

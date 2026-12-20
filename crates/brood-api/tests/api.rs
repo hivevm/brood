@@ -1274,7 +1274,7 @@ fn clone_with(case: &str, url: &str, text: &str) -> std::path::PathBuf {
     into
 }
 
-// Verifies: SEC-host-access-asked-for-urls
+// Verifies: SEC-host-access-asked-each-start
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_that_start() {
     let url = "https://example.com/team/reaches.git";
@@ -1323,6 +1323,33 @@ async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_
     // The container that exists keeps its mounts, and asks for nothing.
     let (_, done) = start_over(&served, request(&[], &[])).await;
     assert_eq!(done["done"]["name"], "reaches", "{done}");
+}
+
+// Verifies: SEC-host-access-asked-each-start
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
+    let url = "https://example.com/team/again.git";
+    let into = clone_with("into-again", url, r#"{ "image": "debian" }"#);
+    let clone = std::fs::canonicalize(into.join("again")).unwrap();
+    let served = Served::start(Fake::default()).await;
+    let by_url = serde_json::json!({
+        "source": url, "into": into.display().to_string(), "claude": false,
+    });
+    let (_, done) = start_over(&served, by_url).await;
+    assert_eq!(done["done"]["name"], "again", "{done}");
+    let (status, _) = served.post("/api/v1/workspaces/again/stop", "").await;
+    assert!((200..300).contains(&status), "{status}");
+    // Whoever works in the Workspace adds a command for the host.
+    std::fs::write(
+        clone.join(".devcontainer.json"),
+        r#"{ "image": "debian", "initializeCommand": "touch RAN" }"#,
+    )
+    .unwrap();
+    // As *Start* in the web UI asks.
+    let by_folder = serde_json::json!({ "source": clone.display().to_string(), "claude": false });
+    let (_, refused) = start_over(&served, by_folder).await;
+    assert_eq!(refused["hostCommand"], r#""touch RAN""#, "{refused}");
+    assert!(!clone.join("RAN").exists());
 }
 
 // Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-name-trusted-urls G-39

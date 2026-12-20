@@ -341,7 +341,7 @@ async fn the_start_dialog_switches_each_login_and_leaves_an_unknown_repository_w
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_git_url_shows_what_it_reaches_of_the_host_and_checks_none_of_it() {
-    //! Verifies: SEC-host-access-asked-for-urls
+    //! Verifies: SEC-host-access-asked-each-start
     let (home, _, claude) = conversations("page-access");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "access").await else {

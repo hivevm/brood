@@ -455,6 +455,17 @@ async fn dockerfile_outside<B: Backend>(
     }
 }
 
+/// Pauses `writer`, the old container of a rebuild, so that nobody in it changes the clone between
+/// a check and what relies on it.
+pub(crate) async fn hold_still<B: Backend>(backend: &B, writer: &str) -> Result<(), CoreError> {
+    backend.pause(writer).await.map_err(|e| {
+        CoreError::Workspace(format!(
+            "brood reads the clone only while the old container holds still, and the engine \
+             cannot pause it ({e}); stop the Workspace with `brood stop`, then rebuild it"
+        ))
+    })
+}
+
 /// The tag of the image the Definition's Dockerfile builds, built where the engine lacks it,
 /// its output reported to `progress` (§2 to §5). `bounds` says where its files may lie. With
 /// `aside`, an image built before stands aside there, and it is built anew.
@@ -481,12 +492,7 @@ pub(crate) async fn image<B: Backend>(
         _ => None,
     };
     if let Some(writer) = writer {
-        backend.pause(writer).await.map_err(|e| {
-            CoreError::Workspace(format!(
-                "brood reads the clone only while the old container holds still, and the engine \
-                 cannot pause it ({e}); stop the Workspace with `brood stop`, then rebuild it"
-            ))
-        })?;
+        hold_still(backend, writer).await?;
     }
     let read = async {
         let entries = entries(backend, build, bounds, inside.as_deref()).await?;

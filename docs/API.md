@@ -573,7 +573,7 @@ place allows one command alone, by the text with which a refusal named it. Where
 another by then, the start is refused with that one. `allowHostPaths` and
 `allowHostEnv` are optional lists: the paths of the host that a Git URL's Definition may mount, and
 the variables that it may read, for a new container or in the commands of one that exists
-([SEC-host-access-asked-for-urls](adr/SEC-host-access-asked-for-urls.md)). `logins` is optional:
+([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). `logins` is optional:
 `host`, `none`, or the name of a login profile, for a new Workspace. With `:claude` or `:gh` behind
 it, as in `host:gh`, only that program gets its login
 ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)). Where it is left out or

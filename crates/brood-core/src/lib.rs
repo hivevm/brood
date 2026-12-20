@@ -550,7 +550,7 @@ pub enum CoreError {
     /// Reading a local file failed.
     Io(std::io::Error),
     /// A Git URL's Definition reaches what its start does not allow of the host
-    /// (SEC-host-access-asked-for-urls §5).
+    /// (SEC-host-access-asked-each-start §5).
     HostAccess(Box<host_access::HostAccess>),
     /// A Git URL's Definition has a command for the host that its start does not allow
     /// (SEC-lifecycle-and-host-commands §4).
@@ -581,8 +581,9 @@ impl fmt::Display for CoreError {
                 f,
                 "{}: initializeCommand runs on the host, and brood runs it for a Git URL only on \
                  request (--allow-host-command, or allowHostCommand in the API); read the \
-                 definition first. A clone into a host folder stays there, and brood up on that \
-                 folder starts it as a local folder",
+                 definition first. A clone into a host folder stays there. Where it has no container, or \
+                 once brood rm removed it, brood up on that folder starts it as a local folder, whose \
+                 definition runs commands on the host unasked",
                 file.display()
             ),
             Self::Workspace(message) => write!(f, "{message}"),

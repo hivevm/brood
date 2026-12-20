@@ -1,6 +1,6 @@
 # SEC-host-access-asked-each-start: Each start of a Git URL's Workspace reaches the host only where the user allows it, also one by the folder of its clone
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, every command that creates a Workspace from a Git URL or starts it again
