@@ -240,9 +240,10 @@ guard `main`, as in `[shim/pre-commit:absent-main]`. They pass the rest with a w
 ([NUC-hooks-run-nuc §7](docs/adr/NUC-hooks-run-nuc.md)). A newer release replaces the hooks
 and the blob list from its `shims/` in one change, and the `minimum` with them.
 
-`nuc gate` reads the `run` lines of `scripts/check-all.sh` and decides nothing where one holds a
-variable or a command that is no script: every commit is then refused. So a line of the project's
-own is `run "<label>" <script>` with plain words, and a script reads a variable itself, as
+`nuc gate` reads the `run` lines of `scripts/check-all.sh`. It decides nothing where one holds a
+command that is no script, or a variable other than the range arrays of the template's own lines,
+such as `"${range_base[@]}"`: every commit is then refused. So a line of the project's own is
+`run "<label>" <script>` with plain words, and a script reads a variable itself, as
 [`scripts/check-integration.sh`](scripts/check-integration.sh) reads `BROOD_INTEGRATION`.
 
 `merge.ff false` makes every merge a merge commit, so that any merge on `main` is a merge commit
