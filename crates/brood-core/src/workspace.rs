@@ -4890,7 +4890,7 @@ mod tests {
     async fn every_source_carries_the_request_whole_into_its_plan() {
         let request = Request {
             allow_host_command: true,
-            host_command: None,
+            host_command: Some("\"make\"".into()),
             logins: Some(Logins::HOST),
             default_logins: Logins::NONE,
             trusted: Vec::new(),

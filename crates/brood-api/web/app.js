@@ -364,6 +364,12 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       note(message.error, "error");
       start.wantsLogins = message.error.includes(loginsRefused);
       start.hostCommand = message.hostCommand ?? null;
+      // Another one than the user allowed: a click meant for the first must not allow it.
+      start.isOtherCommand = Boolean(hostCommand && start.hostCommand);
+      if (start.isOtherCommand) {
+        $("start-with-command").disabled = true;
+        setTimeout(() => { $("start-with-command").disabled = false; }, 1000);
+      }
       start.access = message.hostAccess ? accessAsked(message.hostAccess) : null;
       end("failed");
     }
@@ -455,6 +461,7 @@ function renderStart() {
   $("start-with-logins").hidden = !start.wantsLogins;
   $("start-command").hidden = !start.hostCommand;
   $("start-command-text").textContent = start.hostCommand ?? "";
+  $("start-command-changed").hidden = !start.isOtherCommand;
   $("start-access").hidden = !start.access;
   if (accessShown !== start.access) showAccess(start.access);
 }
@@ -1392,6 +1399,9 @@ $("chat").addEventListener("scroll", () => {
   else if (scrollTop < chatTop) staysAtEnd = false;
   chatTop = scrollTop;
 });
+
+// Who opens a line of the chat reads it, so the chat does not leave it for its end.
+$("chat").addEventListener("click", (event) => { if (event.target.closest("summary")) staysAtEnd = false; });
 
 // An image in the chat: a button that shows it as large as it fits. Where it cannot be shown, such
 // as one whose file is gone, `instead` takes its place. `src` may be a promise.

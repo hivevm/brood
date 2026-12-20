@@ -464,6 +464,7 @@ input[role="switch"]:checked::before { translate: 0.9rem; }
 .phases .error { color: var(--danger); list-style: none; margin-left: -1.8rem; }
 
 #start-access, #start-command { margin: 0 1rem 0.75rem; border: 1px solid var(--line); border-radius: 6px; }
+#start-command .error { color: var(--danger); font-size: 0.85rem; }
 #start-command pre { max-height: 10rem; margin: 0.5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #start-access .check { overflow-wrap: anywhere; }
 

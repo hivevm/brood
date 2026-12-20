@@ -480,9 +480,14 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     let definition = json!({ "image": "debian", "initializeCommand": other });
     std::fs::write(&file, definition.to_string()).unwrap();
     page.run(&format!("{allow}.click()")).await;
-    page.until(&format!("{shown} === {:?}", format!("{other:?}")))
-        .await;
+    let changed = "document.getElementById('start-command-changed').offsetHeight > 0";
+    page.until(&format!(
+        "{shown} === {:?} && {changed}",
+        format!("{other:?}")
+    ))
+    .await;
     assert!(!ran.exists());
+    page.until(&format!("!{allow}.disabled")).await;
     page.run(&format!("{allow}.click()")).await;
     page.until("document.getElementById('start-state').textContent === 'start failed' && document.getElementById('start-command').hidden")
         .await;
@@ -1002,6 +1007,21 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
         shown(".message.sent:not(:last-child)")
     ))
     .await;
+    // A line opened at the end of the chat stays in view when the chat is drawn again.
+    page.run(
+        "document.getElementById('chat').scrollTop = 1e6; \
+         new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+    )
+    .await;
+    page.until(&format!("{left} < 2")).await;
+    page.run(
+        "[...document.querySelectorAll('.step summary')].at(-1).click(); \
+         document.querySelector('.message.sent:last-child').style.paddingBottom = '1000px'; \
+         document.querySelector('.message.sent:last-child img').dispatchEvent(new Event('load'))",
+    )
+    .await;
+    assert_eq!(page.ask(&format!("{left} > 300")).await, Ok(json!(true)));
+
     // The result of a tool shows the image it holds, and no other kind.
     page.run("document.querySelector('.step summary').click()")
         .await;

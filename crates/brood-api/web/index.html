@@ -99,6 +99,8 @@
         <p class="muted">Its <code>initializeCommand</code> runs as you, outside any container. Go on only where
           you trust the repository, and read the files the command calls: they are not shown here. The
           permission holds for this command and the next start alone.</p>
+        <p id="start-command-changed" class="error" role="alert" hidden>The definition changed since you allowed
+          its command, so nothing ran. This is the new one.</p>
         <pre id="start-command-text"></pre>
         <button type="button" id="start-with-command">Run it on this host and start</button>
       </fieldset>
