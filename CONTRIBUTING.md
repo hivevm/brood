@@ -268,8 +268,10 @@ append conflicts.
 
 With `--changed`, the self-tests of what the branch left untouched since `main` are skipped. `nuc
 gate` also skips the self-test of a script whose work `nuc` does itself. CI runs
-every one on a pull request that changes a path under `scripts/`, `.agents/skills/`, or
-`.githooks/`, and on `main` ([NUC-checks-are-bash §6](docs/adr/NUC-checks-are-bash.md)). A bypass
+every one on `main`, and on a pull request that changes a path under `scripts/`,
+`.agents/skills/`, or `.githooks/`. There it leaves out a self-test that repeats the others,
+`scripts/test-normalize-tree.sh`, unless one of its inputs changed
+([NUC-checks-are-bash §6](docs/adr/NUC-checks-are-bash.md)). A bypass
 is a deliberate act, not a default;
 [NUC-main-only-via-pr §6](docs/adr/NUC-main-only-via-pr.md) says when an agent may. Each refusal
 says what to do instead.
