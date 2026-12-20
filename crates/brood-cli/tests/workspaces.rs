@@ -309,6 +309,12 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     // The digest of the GitHub CLI Feature 1.0.13, older than what the tag `1` names.
     const OLD: &str = "sha256:13b301a039ce9e0bb07d45ea0c106c946cfff01c3b9844bbec6b0c7bacba8de3";
     let scratch = Scratch::new("feature");
+    // With the login of gh, Brood would bring gh itself and leave the Feature out
+    // (OPS-gh-kept-on-host §7).
+    let up = |folder: &Path| {
+        let folder = folder.to_str().unwrap();
+        scratch.brood(&["up", "--no-claude", "--logins", "none", folder])
+    };
     let pid = std::process::id();
     let definition = format!(
         r#"{{
@@ -323,7 +329,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     let second = scratch.definition_of("b", &second_name, &definition);
 
     // The first Workspace runs with gh on its user's PATH.
-    let (ok, _, stderr) = scratch.up(&first);
+    let (ok, _, stderr) = up(&first);
     assert!(ok, "brood up with the Feature failed: {stderr}");
     let (ok, _, stderr) = scratch.brood(&["use", &first_name]);
     assert!(ok, "brood use failed: {stderr}");
@@ -336,7 +342,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     assert!(installed.contains("github-cli@sha256:"), "{installed}");
 
     // An equal definition starts from the same image and installs nothing again.
-    let (ok, _, stderr) = scratch.up(&second);
+    let (ok, _, stderr) = up(&second);
     assert!(ok, "brood up of the second folder failed: {stderr}");
     assert!(stderr.contains("fetching-feature"), "{stderr}");
     assert!(!stderr.contains("installing-feature"), "{stderr}");
@@ -356,7 +362,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
         ),
     )
     .unwrap();
-    let (ok, _, stderr) = scratch.up(&pinned);
+    let (ok, _, stderr) = up(&pinned);
     assert!(ok, "brood up with the lockfile failed: {stderr}");
     assert_eq!(
         labels_of(&pinned_name)["brood.features"],
