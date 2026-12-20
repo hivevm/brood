@@ -350,6 +350,52 @@ async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
+    //! Verifies: SEC-logins-sourced-per-program
+    let (home, _, claude) = conversations("page-refused-login");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "logins.default": "host:claude" }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "refused-login").await else {
+        return;
+    };
+    let definition = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+    let url = "https://example.com/team/token.git";
+    let into = super::clone_with("into-token", url, definition);
+    let folder = super::scratch().join("src").join("token");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(".devcontainer.json"), definition).unwrap();
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    // A local folder lacks the login of gh alone; a Git URL gets one by its source, also where it
+    // is cloned into a folder.
+    for (url, folder, section) in [("", &folder, "github"), (url, &into, "sources")] {
+        page.run(r#"document.getElementById("new").click()"#).await;
+        page.run(&typed(url)).await;
+        page.run(&format!(
+            "document.getElementById('folder').value = {:?}; \
+             document.getElementById('start').requestSubmit()",
+            folder.display().to_string()
+        ))
+        .await;
+        page.until("document.getElementById('start-settings').offsetHeight > 0")
+            .await;
+        page.run("document.getElementById('start-settings').click()")
+            .await;
+        page.until(&format!(
+            "document.getElementById('settings').open && !document.getElementById('settings-{section}').hidden"
+        ))
+        .await;
+        page.run("document.getElementById('close-settings').click()")
+            .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_refused_git_url_shows_what_it_reaches_of_the_host_and_checks_none_of_it() {
     //! Verifies: SEC-host-access-asked-each-start
     let (home, _, claude) = conversations("page-access");

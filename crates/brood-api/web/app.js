@@ -276,6 +276,15 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 const starts = [];
 // What Brood says where it refuses a Definition that reaches a login its Workspace does not get.
 const loginsRefused = "names the logins it gets";
+
+// The section of the settings where a start of `source` gets the login it was refused for: that of
+// the program which does not have the host's. Where neither has it, `error` tells.
+function loginsAt(source, error) {
+  if (isUrl(source)) return "sources";
+  const { claude, gh } = loginSources(hostSettings["logins.default"]?.value ?? "host");
+  if (claude === "host") return "github";
+  return gh !== "host" && /\bgh login|localEnv:(GH|GITHUB)_/.test(error) ? "github" : "claude";
+}
 // Whether `source` is a Git URL, as Brood tells one from a folder.
 const isUrl = (source) => !/^[/~.]/.test(source);
 // The start the middle shows.
@@ -364,8 +373,13 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       end("done");
     } else if (message.error) {
       note(message.error, "error");
-      start.loginsAt = !message.error.includes(loginsRefused) ? null
-        : isUrl(start.source) ? "sources" : message.error.includes("gh login") ? "github" : "claude";
+      if (message.error.includes(loginsRefused)) {
+        start.loginsAt = loginsAt(request.source ?? source, message.error);
+        // The settings hold for a new Workspace: a rebuild keeps the choice of the old container.
+        if (rebuild) {
+          note(`A rebuild keeps the logins this Workspace has. This one gets others by: brood rebuild ${rebuild} --logins host`);
+        }
+      }
       start.hostCommand = message.hostCommand ?? null;
       // Another one than the user allowed: a click meant for the first must not allow it.
       start.isOtherCommand = Boolean(hostCommand && start.hostCommand);
@@ -512,7 +526,7 @@ $("start-open").addEventListener("click", () => {
   if (workspace) select(workspace);
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
-// A start gives no login of its own: the settings do, and *Start again* takes them up
+// A start gives no login of its own: the settings do, and *Start again* of a new one takes them up
 // (SEC-logins-sourced-per-program §12).
 $("start-settings").addEventListener("click", () => openSettings(shownStart.loginsAt));
 // The command runs on the host only where the user asks for it, and only the one shown: where the

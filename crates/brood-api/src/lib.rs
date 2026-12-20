@@ -376,30 +376,34 @@ const EXPORT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The seconds since the Unix epoch.
 fn now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    telemetry::seconds(std::time::SystemTime::now())
 }
 
 /// Follows each running Workspace for the export, one task each, from when it is found running
 /// (OPS-telemetry-of-serve-and-workspaces §5). `since` is the start of `brood serve`, in seconds
-/// since the Unix epoch. While no logs are sent, it follows none, and then goes on from where it
-/// left off (API-settings-hold-without-restart §9).
-async fn follow_for_export<B: Backend + 'static>(shared: Arc<Shared<B>>, mut since: u64) {
+/// since the Unix epoch. While no logs are sent, it follows none, and then goes on from when the
+/// last were sent (API-settings-hold-without-restart §9).
+async fn follow_for_export<B: Backend + 'static>(shared: Arc<Shared<B>>, since: u64) {
     loop {
+        let quiet = shared.telemetry.quiet();
         if shared.telemetry.logs_wanted() {
-            follow_while_wanted(&shared, since).await;
-            since = now();
+            follow_until_quiet(&shared, quiet, quiet.since.unwrap_or(since)).await;
         }
         tokio::time::sleep(EXPORT_POLL).await;
     }
 }
 
-async fn follow_while_wanted<B: Backend + 'static>(shared: &Arc<Shared<B>>, since: u64) {
+/// Follows them until the logs are not sent for a while, also one shorter than a look at it:
+/// what the followers read then is lost, so others begin anew. `quiet` is the last such time.
+async fn follow_until_quiet<B: Backend + 'static>(
+    shared: &Arc<Shared<B>>,
+    quiet: telemetry::Quiet,
+    since: u64,
+) {
     let followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
     // Dropped at the end, which ends each task.
     let mut following = tokio::task::JoinSet::new();
-    while shared.telemetry.logs_wanted() {
+    while shared.telemetry.quiet() == quiet {
         if let Ok(all) = workspace::list(&shared.backend).await {
             for w in all.into_iter().filter(|w| w.state == "running") {
                 if followed.lock().unwrap().insert(w.container.clone()) {
@@ -522,20 +526,14 @@ async fn follow_sessions<B: Backend>(
             match open.sessions().await {
                 Ok(sessions) => {
                     for info in sessions {
-                        if info.kind != "process"
-                            || info.started < since
-                            || info.exit.is_some()
-                            || !telemetry.claim(&w.container, info.id)
-                        {
+                        if info.kind != "process" || info.started < since || info.exit.is_some() {
                             continue;
                         }
+                        let Some(claim) = Claim::of(&telemetry, &w.container, info.id) else {
+                            continue;
+                        };
                         if let Ok(process) = open.watch_process(info.id).await {
-                            tokio::spawn(send_process(
-                                telemetry.clone(),
-                                w.clone(),
-                                info.id,
-                                process,
-                            ));
+                            tokio::spawn(send_process(claim, w.clone(), process));
                         }
                     }
                 }
@@ -549,21 +547,40 @@ async fn follow_sessions<B: Backend>(
     }
 }
 
-/// Sends each line `process` writes, and its exit, as records of the Session `id` of `w`.
-async fn send_process(
+/// A process Session claimed for the export, released when this goes, also where the task that
+/// holds it is ended from outside.
+struct Claim {
     telemetry: Arc<telemetry::Telemetry>,
-    w: workspace::Workspace,
+    container: String,
     id: u64,
-    mut process: brood_client::Process,
-) {
-    let mut lines = SessionLines::new(&telemetry, &w, id);
+}
+
+impl Claim {
+    /// `None` where it is claimed already.
+    fn of(telemetry: &Arc<telemetry::Telemetry>, container: &str, id: u64) -> Option<Self> {
+        telemetry.claim(container, id).then(|| Self {
+            telemetry: telemetry.clone(),
+            container: container.to_string(),
+            id,
+        })
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.telemetry.release(&self.container, self.id);
+    }
+}
+
+/// Sends each line `process` writes, and its exit, as records of the Session `claim` names in `w`.
+async fn send_process(claim: Claim, w: workspace::Workspace, mut process: brood_client::Process) {
+    let mut lines = SessionLines::new(&claim.telemetry, &w, claim.id);
     while let Ok(Some(event)) = process.next().await {
         if !lines.event(event) {
             break;
         }
     }
     lines.end();
-    telemetry.release(&w.container, id);
 }
 
 /// The lines of a process Session's output, sent as records
@@ -2171,20 +2188,19 @@ async fn claude_detached<B: Backend>(
     let id = process.id().ok_or(brood_client::ClientError::Closed)?;
     // Claimed at once, before the look for Sessions finds it, whose watcher would take its exit.
     let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
-    let claimed = telemetry.filter(|t| t.claim(&workspace.container, id));
+    let claimed = telemetry.and_then(|t| Claim::of(t, &workspace.container, id));
     let closed = if open {
         Ok(())
     } else {
         process.control().close_stdin().await
     };
     process.detach().await;
-    if let Some(telemetry) = claimed.cloned() {
+    if let Some(claim) = claimed {
         tokio::spawn(async move {
             // The connection holds the tunnel to the Brood Server until the Session ended.
-            match connection.watch_process(id).await {
+            if let Ok(process) = connection.watch_process(id).await {
                 // The client that asked may attach only after the exit, and takes it.
-                Ok(process) => send_process(telemetry, workspace, id, process.leave_exit()).await,
-                Err(_) => telemetry.release(&workspace.container, id),
+                send_process(claim, workspace, process.leave_exit()).await;
             }
         });
     }

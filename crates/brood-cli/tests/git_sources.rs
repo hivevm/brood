@@ -455,6 +455,7 @@ fn a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild() {
     let (ok, stdout, stderr) = fixture.brood(&[
         "up",
         "--no-claude",
+        "--no-gh",
         &fixture.url(&name),
         "--into",
         into.to_str().unwrap(),
@@ -474,7 +475,7 @@ fn a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild() {
     // A rebuild removes its running container while that is paused, which each engine must take. The
     // clone stays a Git URL's: a start by its folder runs no command on the host unasked.
     let old = fixture.container(&clone);
-    let (ok, _, stderr) = fixture.brood(&["rebuild", &name, "--no-claude", "--force"]);
+    let (ok, _, stderr) = fixture.brood(&["rebuild", &name, "--no-claude", "--no-gh", "--force"]);
     assert!(ok, "brood rebuild {name} failed: {stderr}");
     assert_ne!(fixture.container(&clone), old);
     let (ok, _, stderr) = fixture.brood(&["stop", &name]);
@@ -517,7 +518,7 @@ fn a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context() {
     // A rebuild pauses the running container while it reads the clone, and then replaces it.
     let (ok, _, stderr) = fixture.brood(&["exec", "--", "touch", "/tmp/by-hand"]);
     assert!(ok, "{stderr}");
-    let (ok, _, stderr) = fixture.brood(&["rebuild", &name, "--no-claude", "--force"]);
+    let (ok, _, stderr) = fixture.brood(&["rebuild", &name, "--no-claude", "--no-gh", "--force"]);
     assert!(ok, "brood rebuild {name} failed: {stderr}");
     let seen = "cat /built; ls -A /tmp";
     let (ok, stdout, stderr) = fixture.brood(&["exec", "--", "sh", "-c", seen]);

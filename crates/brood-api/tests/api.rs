@@ -25,6 +25,8 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 /// The containers of a test, shared with the server.
 #[derive(Clone, Default)]
 struct Fake {
+    /// From when each log was followed, in seconds since the Unix epoch.
+    followed_since: Arc<Mutex<Vec<i64>>>,
     containers: Arc<Mutex<Vec<ContainerSummary>>>,
     /// The engine fails every call to list.
     down: Arc<std::sync::atomic::AtomicBool>,
@@ -286,7 +288,8 @@ impl Backend for Fake {
     async fn logs(&self, _: &str) -> Result<String, CoreError> {
         Ok(self.helper.lock().unwrap().1.clone())
     }
-    async fn follow_logs(&self, _: &str, _: i64) -> Result<brood_core::LogStream, CoreError> {
+    async fn follow_logs(&self, _: &str, since: i64) -> Result<brood_core::LogStream, CoreError> {
+        self.followed_since.lock().unwrap().push(since);
         let line = brood_core::LogPart::Stdout(b"hello from the container\n".to_vec());
         Ok(Box::pin(futures_util::stream::iter([Ok(line)])))
     }
@@ -2700,6 +2703,13 @@ fn collector_at(url: &str) -> brood_api::telemetry::Collector {
     }
 }
 
+/// What exports to the collector at `url`.
+fn exporting(url: &str) -> Arc<brood_api::telemetry::Telemetry> {
+    let telemetry = Arc::new(brood_api::telemetry::Telemetry::default());
+    telemetry.turn(Some(collector_at(url))).unwrap();
+    telemetry
+}
+
 /// Whether some body received at `path` holds `needle`; OTLP's protobuf keeps strings as they are.
 fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle: &str) -> bool {
     received
@@ -2713,7 +2723,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
     //! Verifies: OPS-telemetry-of-serve-and-workspaces API-chat-on-one-open-claude G-30
     let (url, received) = collector().await;
-    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let telemetry = exporting(&url);
     let fake = Fake::with(TWO);
     let served = Served::start_exporting(
         fake.clone(),
@@ -2850,7 +2860,7 @@ async fn the_api_tells_whether_each_signal_reaches_the_collector() {
     let absent = format!("http://127.0.0.1:{}", free_port());
     for (url, state) in [(takes, "arrives"), (refuses, "fails"), (absent, "fails")] {
         let named = url.replace("http://", "http://me:hidden@");
-        let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&named)).unwrap();
+        let telemetry = exporting(&named);
         let served = Served::start_exporting(
             Fake::with(TWO),
             &stub().display().to_string(),
@@ -2879,7 +2889,8 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     let program = stub().display().to_string();
-    let served = Served::start_at(Fake::with(TWO), &program, false, None, &home).await;
+    let fake = Fake::with(TWO);
+    let served = Served::start_at(fake.clone(), &program, false, None, &home).await;
     let ((first, at_first), (second, at_second)) = (collector().await, collector().await);
     let patch = async |url: serde_json::Value| {
         let change = serde_json::json!({ "telemetry.otlp": url }).to_string();
@@ -2922,9 +2933,21 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
 
     std::fs::write(&file, "{}").unwrap();
     telemetry_once(&served, |a| all_are(a, "off")).await;
+    let off = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    // Once it is on again, the log goes on from when it went off.
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    let read = fake.followed_since.lock().unwrap().len();
+    let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
+    std::fs::write(&file, text).unwrap();
+    telemetry_once(&served, goes_to(&second)).await;
+    let since = fake.followed_since.lock().unwrap()[read];
+    assert!(since.abs_diff(off as i64) <= 1, "{since} for {off}");
 
     // `--otlp` wins, whatever the file says.
-    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&first)).unwrap();
+    let telemetry = exporting(&first);
     let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
     std::fs::write(&file, text).unwrap();
     let served = Served::start_at(Fake::with(TWO), &program, false, Some(telemetry), &home).await;
@@ -2937,7 +2960,7 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
 async fn a_collector_out_of_reach_leaves_every_request_answered() {
     //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
     let url = format!("http://127.0.0.1:{}", free_port());
-    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let telemetry = exporting(&url);
     let served = Served::start_exporting(
         Fake::with(TWO),
         &stub().display().to_string(),
@@ -4509,7 +4532,7 @@ async fn a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is() {
     //! Verifies: API-conversations-listed-by-transcript
     let (home, transcripts, claude) = conversations("read");
     let (url, received) = collector().await;
-    let telemetry = brood_api::telemetry::Telemetry::start(&collector_at(&url)).unwrap();
+    let telemetry = exporting(&url);
     let served = Served::start_at(
         Fake::with(TWO),
         &claude,

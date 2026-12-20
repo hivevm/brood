@@ -584,7 +584,7 @@ pub enum Phase {
     /// Placing `gh`, which the Workspace lacked, with a sentence where the host's copy was not
     /// checked for a newer version (§4 there).
     InstallingGh(Option<String>),
-    /// The Workspace has the login of `gh` and no `gh`, for the reason given (§5 there).
+    /// The Workspace has no `gh`, though it was asked for, for the reason given (§5 there).
     GhMissing(String),
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),
@@ -2292,8 +2292,13 @@ mod tests {
             r#"{ "image": "debian", "features": { "ghcr.io/devcontainers/features/github-cli:1": {} } }"#,
         );
         let cache = root.parent().unwrap().join("cache");
-        let env = |name: &str| (name == "XDG_CACHE_HOME").then(|| cache.display().to_string());
-        let started = async || {
+        let home = root.parent().unwrap().display().to_string();
+        let env = |name: &str| match name {
+            "HOME" => Some(home.clone()),
+            "XDG_CACHE_HOME" => Some(cache.display().to_string()),
+            _ => None,
+        };
+        let started = async |with_gh| {
             let backend = FakeBackend {
                 log: format!("sha256:{}\n", "a".repeat(64)),
                 ..FakeBackend::default()
@@ -2308,16 +2313,20 @@ mod tests {
                 .lock()
                 .unwrap()
                 .insert("debian".into(), image);
-            let mut plan = plan(&root, &no_env).unwrap();
-            plan.programs.gh = Copies::of_host(Program::Gh, &env).ok();
+            let request = Request {
+                logins: Some(Logins::NONE),
+                with_gh,
+                ..Default::default()
+            };
             let phases = std::sync::Mutex::new(Vec::new());
             let note = |p: Phase| phases.lock().unwrap().push(p.key());
             // Without the copy, the fake holds no Feature to install, and the start ends there.
-            let up = up_with(&backend, plan, &note).await;
+            let source = root.to_str().unwrap();
+            let up = start(|| Ok(&backend), source, None, "1:1", &env, request, &note).await;
             (up.is_ok(), phases.into_inner().unwrap())
         };
         // This host has no curl and no copy.
-        let (up, phases) = started().await;
+        let (up, phases) = started(true).await;
         assert!(!up && phases.contains(&"fetching-feature"), "{phases:?}");
         assert!(!phases.contains(&"features-replaced"), "{phases:?}");
 
@@ -2325,9 +2334,13 @@ mod tests {
         std::fs::write(kept.join("2.108.0"), "packed").unwrap();
         let sum = "88cb8a087b6e8cebfc9ae5602f5a2159a6bcf923e7f2c56809bcda6cad1727a7";
         std::fs::write(kept.join("2.108.0.sha256"), sum).unwrap();
-        let (up, phases) = started().await;
+        let (up, phases) = started(true).await;
         assert!(up && phases.contains(&"features-replaced"), "{phases:?}");
         assert!(!phases.contains(&"fetching-feature"), "{phases:?}");
+        // Not asked for gh, Brood leaves the Feature in.
+        let (up, phases) = started(false).await;
+        assert!(!up && phases.contains(&"fetching-feature"), "{phases:?}");
+        assert!(!phases.contains(&"features-replaced"), "{phases:?}");
     }
 
     #[tokio::test]

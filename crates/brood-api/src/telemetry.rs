@@ -3,6 +3,7 @@
 //! export that does not arrive is dropped by the SDK's threads, and the SDK is built without its
 //! internal logs, so nothing is printed.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -312,25 +313,55 @@ pub struct Telemetry {
     counts: Arc<Mutex<Counts>>,
     /// The process Sessions whose output `brood serve` sends itself, by container and id.
     own: Mutex<std::collections::HashSet<(String, u64)>>,
+    quiet: Mutex<Quiet>,
+    /// Whether `brood serve` ends, after which no export begins.
+    over: AtomicBool,
+}
+
+/// How often the logs went from sent to not sent, and when they last did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Quiet {
+    times: u64,
+    /// In seconds since the Unix epoch.
+    pub since: Option<u64>,
+}
+
+/// The seconds since the Unix epoch at `at`.
+pub(crate) fn seconds(at: SystemTime) -> u64 {
+    at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 impl Telemetry {
-    /// One that exports to `collector`.
-    pub fn start(collector: &Collector) -> Result<Arc<Self>, String> {
-        let telemetry = Self::default();
-        telemetry.turn(Some(collector.clone()))?;
-        Ok(Arc::new(telemetry))
-    }
-
     /// Exports to `collector` from now on, or nowhere, and ends the export before, which sends
     /// what it has queued beside the new one. Where `collector` is the one it has, or no exporter
-    /// can be built for it, everything stays.
+    /// can be built for it, everything stays. So it does once `shutdown` was called.
     pub fn turn(&self, collector: Option<Collector>) -> Result<(), String> {
         if self.with(|export| Some(&export.collector) == collector.as_ref()) == Some(true) {
             return Ok(());
         }
+        if self.over.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let next = collector.map(|c| Export::start(c, &self.counts));
-        let before = std::mem::replace(&mut *self.export.write().unwrap(), next.transpose()?);
+        let next = next.transpose()?;
+        let before = {
+            let mut export = self.export.write().unwrap();
+            // Read under the lock, which `shutdown` takes after it is over.
+            if self.over.load(Ordering::SeqCst) {
+                next
+            } else {
+                let sends = |export: &Option<Export>| {
+                    let logger = export.as_ref().map(|e| e.logger.is_some());
+                    logger == Some(true)
+                };
+                if sends(&export) && !sends(&next) {
+                    let mut quiet = self.quiet.lock().unwrap();
+                    quiet.times += 1;
+                    quiet.since = Some(seconds(SystemTime::now()));
+                }
+                std::mem::replace(&mut *export, next)
+            }
+        };
         if let Some(before) = before {
             let _ = std::thread::Builder::new()
                 .name("brood-telemetry-end".into())
@@ -352,6 +383,11 @@ impl Telemetry {
     /// Whether logs are sent.
     pub fn logs_wanted(&self) -> bool {
         self.with(|export| export.logger.is_some()) == Some(true)
+    }
+
+    /// When the logs were last not sent any more.
+    pub(crate) fn quiet(&self) -> Quiet {
+        *self.quiet.lock().unwrap()
     }
 
     /// How often the metrics are sent, where they are.
@@ -460,11 +496,12 @@ impl Telemetry {
         });
     }
 
-    /// Ends the export, waiting at most 2 seconds for the last of it (§3).
+    /// Ends the export for good, waiting at most 2 seconds for the last of it (§3).
     ///
     /// The shutdowns run on a thread of their own, which the process does not wait for once the
     /// 2 seconds are over: the SDK's reader of metrics waits longer than the timeout it is given.
     pub async fn shutdown(&self) {
+        self.over.store(true, Ordering::SeqCst);
         let Some(export) = self.export.write().unwrap().take() else {
             return;
         };
@@ -502,7 +539,6 @@ fn signal(url: Option<&str>, outcome: &Mutex<Outcome>) -> serde_json::Value {
             .unwrap_or_default()
             .to_string()
     });
-    let seconds = |at: SystemTime| at.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let failed = failed.map(|(at, reason)| {
         let reason = match (url, &shown) {
             (Some(url), Some(shown)) => reason
@@ -681,6 +717,26 @@ pub fn without_userinfo(source: &str) -> String {
 mod tests {
     //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
     use super::*;
+
+    // Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-hold-without-restart
+    #[tokio::test]
+    async fn no_export_begins_once_it_is_shut_down_and_each_pause_of_the_logs_is_known() {
+        let to = |url| collector(Some(url), &env(&[])).unwrap();
+        let telemetry = Telemetry::default();
+        telemetry.turn(to("http://127.0.0.1:9")).unwrap();
+        let before = telemetry.quiet();
+        telemetry.turn(to("http://127.0.0.1:10")).unwrap();
+        // One collector after another leaves no time without one.
+        assert_eq!(telemetry.quiet(), before);
+        telemetry.turn(None).unwrap();
+        telemetry.turn(to("http://127.0.0.1:9")).unwrap();
+        assert_ne!(telemetry.quiet(), before);
+        assert!(telemetry.quiet().since.is_some() && telemetry.logs_wanted());
+
+        telemetry.shutdown().await;
+        telemetry.turn(to("http://127.0.0.1:10")).unwrap();
+        assert!(telemetry.interval().is_none());
+    }
 
     fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |name| {

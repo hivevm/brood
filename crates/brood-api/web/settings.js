@@ -127,10 +127,11 @@ function exportSaid({ state, url, arrived, failed }) {
 }
 
 async function showExport() {
-  let signals;
+  let signals, from;
   try {
-    ({ signals } = await request("telemetry"));
+    ({ signals, from } = await request("telemetry"));
   } catch { return; /* The next look shows it. */ }
+  document.getElementById("export-fixed").hidden = from !== "--otlp";
   document.getElementById("export-status").replaceChildren(...Object.entries(SIGNALS).map(([signal, name]) => {
     const row = document.createElement("li");
     const said = document.createElement("span");
@@ -255,7 +256,9 @@ function showLogins() {
 const changeLogins = (changed) => askHost(async () => {
   const { settings: now } = await request("settings");
   const sources = loginSources(now.find((s) => s.key === "logins.default").value);
-  await request("settings", "PATCH", { "logins.default": loginsOf({ ...sources, ...changed }) });
+  const logins = loginsOf({ ...sources, ...changed });
+  // The built-in value is not written down.
+  await request("settings", "PATCH", { "logins.default": logins === "host" ? null : logins });
 });
 
 for (const program of Object.keys(PROGRAMS)) {
