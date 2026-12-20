@@ -41,6 +41,9 @@
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
 # 'integration' of checks.yml gives it.
 #
+# BROOD_INTEGRATION=<options> holds options as well, read before those of the command line. A job of
+# CI sets it, and scripts/check-all.sh passes it on (OPS-engine-tests-decided-in-ci §9).
+#
 # Usage:
 #     scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle | --checklist]
 # Exit code 0 when the tests pass or are skipped, 1 when one fails or the engine is required and
@@ -53,7 +56,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
 usage="scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle | --checklist]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
-set -- "${ARGS[@]}"
+read -r -a env_options <<< "${BROOD_INTEGRATION-}"
+set -- "${env_options[@]}" "${ARGS[@]}"
 require_engine=0 idle=0 checklist=0
 while [[ "${1-}" == --require-engine || "${1-}" == --idle || "${1-}" == --checklist ]]; do
   [[ "$1" == --require-engine ]] && require_engine=1

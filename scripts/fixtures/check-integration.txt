@@ -19,6 +19,7 @@
 #   tests-fail       — the fake cargo fails
 #   idle             — run the check with --idle
 #   checklist        — run the check with --checklist
+#   env-checklist    — run the check with '--require-engine --checklist' in BROOD_INTEGRATION
 #   selinux          — the fake 'docker info' names the security options 'name=seccomp,profile=default'
 #                      and 'name=selinux', in Docker's form
 #   other-options    — the fake 'docker info' names 'name=seccomp,profile=default' and
@@ -43,6 +44,8 @@ pass | integration/idle:passed | --idle needs no mismatch server | engine; idle;
 pass | integration/checklist:passed | an engine, the checklist passes | engine; checklist
 fail | integration/checklist:failed | an engine, the checklist fails | engine; checklist; tests-fail
 pass | integration/checklist:passed | --checklist needs no mismatch server | engine; checklist; mismatch-fails
+pass | integration/checklist:passed | BROOD_INTEGRATION names the checklist | engine; env-checklist
+fail | integration/engine:missing | BROOD_INTEGRATION requires the engine | env-checklist
 pass | integration/selinux:skipped | the checklist skips the host folder without SELinux | engine; checklist
 pass | integration/selinux:skipped | another security option names no SELinux | engine; other-options; checklist
 pass | integration/selinux:skipped | without SELinux the host folder test does not run | engine; checklist; host-folder-fails
