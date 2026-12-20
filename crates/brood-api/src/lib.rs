@@ -197,8 +197,8 @@ impl Settings {
     }
 }
 
-/// The largest file `GET .../file` sends.
-pub const MAX_FILE: usize = 1024 * 1024;
+/// The largest file `GET .../file` sends: each one uploaded, such as a screenshot.
+pub const MAX_FILE: usize = MAX_UPLOAD;
 /// The most of each output stream `POST .../claude` keeps; the rest is dropped.
 pub const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 /// The largest file `POST .../uploads` takes.

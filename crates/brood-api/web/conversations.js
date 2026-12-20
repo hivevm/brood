@@ -97,7 +97,8 @@ function withFiles(text) {
 }
 
 // What one line of a transcript, or of Claude Code's output, says: `{role, text}` of the user and
-// the assistant, with the `images` and the `files` handed over, `{role: "tools", tools}` with the `id`, the `name`, what it is `about`, and the
+// the assistant, with the `images` and the `files` handed over, `{role: "tools", tools}` with the
+// `id`, the `name`, what it is `about`, the files it `sent` to the user, and the
 // `input` of each, `{role: "results", results}` with the `id` of the tool, its `text`, and whether
 // it `failed`, `{role: "thought", text, seconds}`, and `{role: "report", about, text, failed}`.
 // Each has the `uuid` both give the line. A thought took the time since `from`, when the line

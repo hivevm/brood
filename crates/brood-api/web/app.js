@@ -276,6 +276,8 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 const starts = [];
 // What Brood says where it refuses a Definition that reaches a login its Workspace does not get.
 const loginsRefused = "names the logins it gets";
+// What the refusal of a definition's command on the host says, and the command in it.
+const commandRefused = /initializeCommand runs on the host, .*--allow-host-command.*\nThe command: (.*)$/;
 // The start the middle shows.
 let shownStart = null;
 
@@ -306,6 +308,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     name: null,
     // Whether it was refused for want of the host's logins.
     wantsLogins: false,
+    // The command on the host it was refused for.
+    hostCommand: null,
     // The host's paths and variables it was refused for, each with whether the user checked it.
     access: null,
     // Whether its Workspace opens by itself once it runs, while the user still looks at the start.
@@ -359,6 +363,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     } else if (message.error) {
       note(message.error, "error");
       start.wantsLogins = message.error.includes(loginsRefused);
+      start.hostCommand = commandRefused.exec(message.error)?.[1] ?? null;
       start.access = message.hostAccess ? accessAsked(message.hostAccess) : null;
       end("failed");
     }
@@ -448,6 +453,7 @@ function renderStart() {
     || !workspaces.some((w) => startOf(w) === start);
   $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
   $("start-with-logins").hidden = !start.wantsLogins;
+  $("start-with-command").hidden = !start.hostCommand;
   $("start-access").hidden = !start.access;
   if (accessShown !== start.access) showAccess(start.access);
 }
@@ -504,6 +510,13 @@ $("start-with-logins").addEventListener("click", () => {
     + "lies beside them, such as settings and transcripts. The same holds for the folder the log names. "
     + "Read its devcontainer.json first, and go on only where you trust the repository.")) return;
   begin({ ...request, logins: "host" }, source);
+});
+// The command runs on the host only where the user asks for it (SEC-lifecycle-and-host-commands §4).
+$("start-with-command").addEventListener("click", () => {
+  const { request, source, hostCommand } = shownStart;
+  if (!confirm(`Run this command of ${source} on this host, as you, outside any container?\n\n${hostCommand}\n\n`
+    + "Go on only where you trust the repository. It holds for the next start alone.")) return;
+  begin({ ...request, allowHostCommand: true }, source);
 });
 $("start-with-access").addEventListener("click", () => {
   const { request, source, access } = shownStart;
@@ -1356,19 +1369,35 @@ const thoughtNode = (thought, opened) =>
 const reportNode = (report, opened) =>
   foldNode(report.failed ? "report failed" : "report", report.about, report, opened);
 
+// Whether the chat stays at its end while what it shows grows, such as by an image that loads: until
+// the reader scrolls up.
+let staysAtEnd = true;
+let chatTop = 0;
+
+const chatIsAtEnd = () => {
+  const box = $("chat");
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+};
+
+$("chat").addEventListener("scroll", () => {
+  const { scrollTop } = $("chat");
+  if (chatIsAtEnd()) staysAtEnd = true;
+  else if (scrollTop < chatTop) staysAtEnd = false;
+  chatTop = scrollTop;
+});
+
 // An image in the chat: a button that shows it as large as it fits. Where it cannot be shown, such
-// as one whose file is gone, `instead` takes its place.
+// as one whose file is gone, `instead` takes its place. `src` may be a promise.
 function pictureNode(src, name, instead) {
-  const image = element("img", { src, alt: name });
+  const image = element("img", { alt: name });
   const button = element("button", { type: "button", className: "picture", title: name, ariaLabel: `Show ${name}` }, image);
-  // It takes its room only now, and the chat stays at its end where it was there.
-  image.addEventListener("load", () => {
-    const box = $("chat");
-    if (box.scrollHeight - box.scrollTop - box.clientHeight < 40 + button.offsetHeight) box.scrollTop = box.scrollHeight;
-  });
-  image.addEventListener("error", () => button.replaceWith(instead()));
+  // It takes its room only now.
+  image.addEventListener("load", () => { if (staysAtEnd) $("chat").scrollTop = $("chat").scrollHeight; });
+  const fail = () => button.replaceWith(instead());
+  image.addEventListener("error", fail);
+  Promise.resolve(src).then((address) => { image.src = address; }, fail);
   button.addEventListener("click", () => {
-    $("picture").replaceChildren(element("img", { src, alt: name }));
+    $("picture").replaceChildren(element("img", { src: image.src, alt: name }));
     $("picture").showModal();
   });
   return button;
@@ -1381,8 +1410,8 @@ const picturesNode = (images) => element("div", { className: "pictures" },
 
 const fileAddress = (workspace, path) => `/api/v1/workspaces/${encodeURIComponent(workspace)}/file?path=${encodeURIComponent(path)}`;
 
-// The files of a message by their paths in the Workspace: an image shows, and any other opens in
-// the preview. One of a chat kept from before has its name alone.
+// The files of a message by their paths, which start at the Workspace's folder where they are
+// relative: an image shows, and any other opens in the preview.
 function filesNode(workspace, paths) {
   return element("ul", { className: "files" }, ...paths.map((path) => {
     // Without the time that an upload has before its name.
@@ -1395,8 +1424,10 @@ function filesNode(workspace, paths) {
       });
       return button;
     };
-    if (!path.includes("/")) return element("li", { textContent: name });
-    return element("li", {}, path.startsWith("/") && isImage(path) ? pictureNode(fileAddress(workspace, path), name, link) : link());
+    if (!isImage(path)) return element("li", {}, link());
+    const address = path.startsWith("/") ? fileAddress(workspace, path)
+      : folderEntries({ name: workspace }, null).then(({ path: folder }) => fileAddress(workspace, `${folder}/${path}`));
+    return element("li", {}, pictureNode(address, name, link));
   }));
 }
 
@@ -1405,6 +1436,9 @@ const userNode = (workspace, { text, files, images }) => element("div", { classN
   ...(images?.length ? [picturesNode(images)] : []),
   ...(files?.length ? [filesNode(workspace, files)] : []));
 
+// What is drawn of the prompts that the history does not hold yet.
+const waitingNodes = new WeakMap();
+
 // Draws the chat. It stays at its end where it was there, or where `toEnd` asks for it.
 function renderChat(toEnd = true) {
   if (!selected) return;
@@ -1412,12 +1446,16 @@ function renderChat(toEnd = true) {
   const chat = chatOf(name);
   const claude = held[name];
   const box = $("chat");
-  const isAtEnd = toEnd || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const isAtEnd = toEnd || chatIsAtEnd();
   showOptions(chat);
   showSuggestion();
   renderAttachments();
   const nodes = [...(histories[name]?.end == null ? chat.before ?? [] : []), ...chat.messages].map((m) => {
-    if (m.role === "user") return userNode(name, m);
+    // Built once, so that a drawing loads no image again and takes no focus.
+    if (m.role === "user") {
+      if (!waitingNodes.has(m)) waitingNodes.set(m, userNode(name, m));
+      return waitingNodes.get(m);
+    }
     const body = element("div", { className: "markdown" });
     body.append(markdown(m.text));
     const parts = [body];
@@ -1439,6 +1477,7 @@ function renderChat(toEnd = true) {
   showChatState();
   showRemote();
   $("chat-empty").hidden = nodes.length > 0 || $("history").childElementCount > 0;
+  staysAtEnd = isAtEnd;
   if (isAtEnd) box.scrollTop = box.scrollHeight;
 }
 
@@ -1978,7 +2017,7 @@ function promptEntries(menu, workspace) {
     entry.addEventListener("click", onClick);
     return entry;
   };
-  const entries = spokenIn(name).filter((m) => m.role === "user").map((message) => entryOf(message.text, () => {
+  const entries = spokenIn(name).filter((m) => m.role === "user").map((message) => entryOf(message.text || "(an image)", () => {
     menu.hidePopover();
     showMessage(message);
   }));
@@ -2459,10 +2498,20 @@ function renderAttachments() {
     });
     const label = f.state === "uploading" ? `${f.name} · uploading` : f.state === "failed" ? `${f.name} · ${f.error}` : f.name;
     return element("li", { className: f.state, title: f.path ?? f.error ?? f.name },
-      f.state === "done" && isImage(f.path) ? element("img", { src: fileAddress(name, f.path), alt: f.name }) : label, remove);
+      f.state === "done" && isImage(f.path) ? thumbOf(name, f) : label, remove);
   }));
   $("attachments").hidden = list.length === 0;
   showSend();
+}
+
+// The small image of an attachment, drawn once, or its name where it cannot be shown.
+function thumbOf(workspace, file) {
+  if (!file.thumb) {
+    const image = element("img", { src: fileAddress(workspace, file.path), alt: file.name });
+    file.thumb = element("span", {}, image);
+    image.addEventListener("error", () => file.thumb.replaceChildren(file.name));
+  }
+  return file.thumb;
 }
 
 async function attach(files) {
@@ -3232,7 +3281,8 @@ async function show(path) {
     return;
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  $("content").textContent = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  $("content").textContent = bytes.length > MOST_TEXT ? "This file is larger than 1 MiB, which the page does not show."
+    : new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
 
 // The preview beside the chat: the file an answer names, opened by a click on its name.
@@ -3242,6 +3292,8 @@ async function show(path) {
 // be, a `note` stands in place of its content.
 let preview = null;
 let previewAsked = 0;
+// The longest text the page draws, in bytes: more would hold it for long.
+const MOST_TEXT = 1024 * 1024;
 // The link in the chat that opened the preview, which takes the focus back.
 let previewOpener = null;
 
@@ -3293,8 +3345,9 @@ async function openPreview(address, base = null) {
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     // A line is shown in the source, which alone has lines.
-    shown = isImage(file.path) ? { ...file, bytes, image: fileAddress(workspace.name, file.path) } : bytes.includes(0)
-      ? { ...file, bytes, note: "This file is binary; download it to open it." }
+    shown = isImage(file.path) || bytes.includes(0)
+      ? { ...file, bytes, isImage: isImage(file.path), note: "This file is binary; download it to open it." }
+      : bytes.length > MOST_TEXT ? { ...file, bytes, note: "This file is larger than 1 MiB; download it to open it." }
       : { ...file, bytes, text: new TextDecoder().decode(bytes), source: file.line != null };
   } catch (error) {
     shown = { path: file.path, name: file.name, note: error.message };
@@ -3342,10 +3395,19 @@ function renderPreview() {
   $("preview-download").hidden = !bytes;
   $("preview-copy").hidden = text == null;
   body.scrollTo(0, 0);
-  if (preview.image) {
-    body.replaceChildren(element("img", { src: preview.image, alt: name }));
-  } else if (text == null) {
-    body.replaceChildren(element("p", { className: "muted", textContent: note }));
+  if (text == null) {
+    const said = element("p", { className: "muted", textContent: note });
+    if (preview.isImage) {
+      const image = element("img", { src: URL.createObjectURL(new Blob([bytes])), alt: name });
+      image.addEventListener("load", () => URL.revokeObjectURL(image.src));
+      image.addEventListener("error", () => {
+        URL.revokeObjectURL(image.src);
+        image.replaceWith(said);
+      });
+      body.replaceChildren(image);
+    } else {
+      body.replaceChildren(said);
+    }
   } else if (renders && !preview.source) {
     body.replaceChildren(page);
     // First, since it takes its width from the text.

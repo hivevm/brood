@@ -23,6 +23,13 @@ function dress(select, index) {
   button.popoverTargetElement = menu;
   const segments = node("div", { className: "segments", role: "radiogroup", ariaLabel: name });
 
+  // Why it cannot be changed stands beside it in the settings.
+  const note = select.parentElement.querySelector("small");
+  if (note) {
+    note.id ||= `pick-note-${index}`;
+    for (const shown of [button, segments]) shown.setAttribute("aria-describedby", note.id);
+  }
+
   const choose = (chosen) => {
     if (chosen === select.value) return;
     select.value = chosen;

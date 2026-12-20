@@ -1508,12 +1508,15 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
         Step::Running(_) => None,
         Step::Create | Step::Start(_) => plan.definition.lifecycle.initialize.clone(),
     };
-    if host_command.is_some() && plan.from_url && !plan.request.allow_host_command {
+    if let Some(command) = &host_command
+        && plan.from_url
+        && !plan.request.allow_host_command
+    {
         return Err(refuse(format!(
             "{}: initializeCommand runs on the host, and brood runs it for a Git URL only on \
              request (--allow-host-command, or allowHostCommand in the API); read the definition \
              first. A clone into a host folder stays there, and brood up on that folder starts \
-             it as a local folder",
+             it as a local folder\nThe command: {command}",
             plan.definition.file.display()
         )));
     }
@@ -2381,7 +2384,8 @@ mod tests {
         ] {
             let error = decide(&from_url, refused.as_ref()).unwrap_err().to_string();
             assert!(
-                error.contains("initializeCommand runs on the host"),
+                error.contains("initializeCommand runs on the host")
+                    && error.ends_with("\nThe command: echo host"),
                 "{error}"
             );
         }

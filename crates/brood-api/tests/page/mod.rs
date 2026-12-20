@@ -451,6 +451,37 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         .await;
     assert_eq!(held(), "new0");
 
+    // A container of an older Brood does not say where its folder came from, so one with a remote
+    // counts as a Git URL's: its command on the host runs only once the user allowed it.
+    let ran = home.join("ran");
+    std::fs::create_dir_all(source.join(".git")).unwrap();
+    std::fs::write(
+        source.join(".git/config"),
+        "[remote \"origin\"]\n\turl = https://example.com/a.git\n",
+    )
+    .unwrap();
+    let command = format!("touch {}", ran.display());
+    let definition = json!({ "image": "debian", "initializeCommand": command });
+    std::fs::write(&file, definition.to_string()).unwrap();
+    let before = held();
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.run(go).await;
+    let allow = "document.getElementById('start-with-command')";
+    page.until(&format!("{allow}.offsetHeight > 0")).await;
+    assert!(held() == before && !ran.exists());
+    page.run(&format!("agrees = false; {allow}.click()")).await;
+    assert_eq!(
+        page.ask(&format!("asked.at(-1).includes({command:?})"))
+            .await,
+        Ok(json!(true))
+    );
+    assert!(held() == before && !ran.exists());
+    page.run(&format!("agrees = true; {allow}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    assert!(ran.exists());
+
     // Where a rebuild before lost the container, the same button starts the Workspace.
     page.run("document.getElementById('rebuild-workspace').click()")
         .await;
@@ -724,11 +755,11 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
                  || [b, b.nextElementSibling].some((n) => n.hidden && getComputedStyle(n).display !== 'none')).length";
     assert_eq!(page.ask(twins).await, Ok(json!(0)));
 
-    // This host alone is no choice of logins; with a profile, both stand side by side.
+    // The start says whose login it is, this host's alone too.
     let from = "document.querySelector('#start .from')";
     page.run("document.getElementById('new').click()").await;
     page.until(&format!(
-        "!document.getElementById('new-workspace').hidden && {from}.offsetHeight === 0"
+        "!document.getElementById('new-workspace').hidden && {from}.innerText.includes('This host')"
     ))
     .await;
     page.run("document.getElementById('open-settings').click()")
@@ -795,10 +826,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     page.run("document.getElementById('new').click()").await;
     let chosen = format!("{from}.querySelector(':checked + span')?.textContent");
-    page.until(&format!(
-        "{from}.offsetHeight > 0 && {chosen} === 'Profile work'"
-    ))
-    .await;
+    page.until(&format!("{chosen} === 'Profile work'")).await;
     page.run(&format!(
         "{from}.querySelector('.segments [value=host]').click()"
     ))
@@ -838,6 +866,7 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     let gave = |id: &str, content: Value| json!([{ "type": "tool_result", "tool_use_id": id, "content": content }]);
     let png = |kind: &str| json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": DOT } });
     let gone = "/brood-none/gone.png";
+    const TALL: &str = "page-images-tall.png";
     let lines = [
         line(
             1,
@@ -864,6 +893,17 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
             ),
         ),
         of(5, "user", gave("send", json!("2 files delivered"))),
+        // Three at once, by a name in the Workspace's folder, each larger than 1 MiB.
+        of(
+            6,
+            "assistant",
+            used(
+                "tall",
+                "SendUserFile",
+                json!({ "files": [TALL, TALL, TALL] }),
+            ),
+        ),
+        of(7, "user", gave("tall", json!("3 files delivered"))),
     ];
     std::fs::write(
         transcripts.join(format!("{FIRST}.jsonl")),
@@ -876,11 +916,46 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     };
     page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
         .await;
+    let drawn = page
+        .ask(
+            "(() => { const c = document.createElement('canvas'); [c.width, c.height] = [600, 340]; \
+             c.getContext('2d').fillRect(0, 0, 600, 340); return c.toDataURL().split(',')[1]; })()",
+        )
+        .await
+        .unwrap();
+    let tall = super::scratch().join("work").join(TALL);
+    let made = std::process::Command::new("sh")
+        .args([
+            "-c",
+            r#"printf %s "$1" | base64 -d >"$2" && head -c 2000000 /dev/zero >>"$2""#,
+            "_",
+        ])
+        .arg(drawn.as_str().unwrap())
+        .arg(&tall)
+        .status()
+        .unwrap();
+    assert!(made.success());
     page.run(OPEN_CHAT).await;
     page.run(OPEN_MENU).await;
     let entry = format!(r#"document.querySelector('#conversations-menu [title="{FIRST}"]')"#);
     page.until(&format!("{entry} !== null")).await;
     page.run(&format!("{entry}.click()")).await;
+
+    // The chat stays at its end while they load, and where the reader scrolled up, it stays there.
+    page.until(
+        "[...document.querySelectorAll('.message.sent img')].filter((i) => i.naturalHeight === 340).length === 3",
+    )
+    .await;
+    let left = "(() => { const c = document.getElementById('chat'); return c.scrollHeight - c.scrollTop - c.clientHeight; })()";
+    page.until(&format!("{left} < 2")).await;
+    page.run("document.getElementById('chat').scrollTop -= 180")
+        .await;
+    page.run(
+        "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))).then(() => \
+         document.querySelector('.message.sent:last-child img').dispatchEvent(new Event('load')))",
+    )
+    .await;
+    assert_eq!(page.ask(&format!("{left} > 170")).await, Ok(json!(true)));
 
     // The prompt shows its image, its other file by name, and not their paths.
     let shown =
@@ -899,7 +974,7 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     page.until(&format!(
         "JSON.stringify({}) === '[1]' && \
          document.querySelector('.message.sent').innerText.split(/\\n+/).join() === 'Two shots,gone.png'",
-        shown(".message.sent")
+        shown(".message.sent:not(:last-child)")
     ))
     .await;
     // The result of a tool shows the image it holds, and no other kind.

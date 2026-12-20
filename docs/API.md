@@ -206,7 +206,7 @@ the permission bits, `modified` the seconds since the Unix epoch.
 
 ### `GET /api/v1/workspaces/{name}/file?path=<path>`
 
-The content of a file, as `application/octet-stream`, up to 1 MiB. The server reads no more than
+The content of a file, as `application/octet-stream`, up to 20 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
 writes no file but an upload. A file that holds a login gets `403`, whatever link or path leads to
 it ([SEC-logins-chosen-per-program](adr/SEC-logins-chosen-per-program.md)). So does each file
@@ -217,7 +217,7 @@ of a Workspace with a login whose Brood Server is too old to tell; start the Wor
 | `400` | No path, a path that is not absolute or holds `..`, or a folder. |
 | `403` | The Workspace's user may not read it. |
 | `404` | No file lies there. |
-| `413` | The file is larger than 1 MiB. |
+| `413` | The file is larger than 20 MiB. |
 
 ### `POST /api/v1/workspaces/{name}/uploads?name=<name>`
 

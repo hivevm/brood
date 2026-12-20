@@ -355,8 +355,6 @@ main {
 #start .from { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.85rem; color: var(--muted); }
 #start .from { justify-content: space-between; min-height: 2.2rem; }
 #start .from .pick { flex: 0 1 15rem; }
-/* This host alone is no choice. */
-#start .from:has(option:only-child) { display: none; }
 #logins-note { margin: 0.4rem 0 0; font-size: 0.8rem; }
 #logins-note:empty { display: none; }
 #start .row { display: flex; justify-content: flex-end; margin-top: 0.5rem; }
@@ -439,7 +437,7 @@ input[role="switch"]::before { content: ""; position: absolute; left: 0.15rem; t
 input[role="switch"]:checked::before { translate: 0.9rem; }
 @media (prefers-reduced-motion: reduce) { input[role="switch"], input[role="switch"]::before { transition: none; } }
 /* The system's colours would hide the state. */
-@media (forced-colors: active) { input:is([type="checkbox"], [type="radio"]) { appearance: auto; } input::before { display: none; } }
+@media (forced-colors: active) { input:is([type="checkbox"], [type="radio"]) { appearance: auto; } input::before { display: none; } .segments label:has(:checked) { outline: 2px solid; } }
 
 /* A choice with a menu, from pick.js. */
 .pick { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; padding: 0.4rem 0.6rem; background: var(--sunken); text-align: left; }
