@@ -92,8 +92,8 @@ enum Command {
         #[command(subcommand)]
         action: Option<LoginsAction>,
     },
-    /// Serve the local API and the web UI on 127.0.0.1, and print the UI's URL with a one-time
-    /// token. Runs until it is stopped.
+    /// Serve the local API and the web UI on 127.0.0.1, and print the UI's URL with a token
+    /// that is new at each start. Runs until it is stopped.
     Serve {
         /// The port to listen on; one the system picks where it is 0. Without it, the port of the
         /// last brood serve where it is free, else one the system picks.
