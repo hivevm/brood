@@ -1204,7 +1204,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
-// Verifies: API-settings-name-trusted-urls
+// Verifies: API-settings-name-trusted-urls G-37
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     let home = scratch().join("home-of-settings");
@@ -1475,7 +1475,7 @@ async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_held_open_answers_line_by_line_and_outlives_its_client() {
-    //! Verifies: API-chat-holds-one-claude-open G-8
+    //! Verifies: API-chat-holds-one-claude-open G-8 G-35
     use std::os::unix::fs::PermissionsExt;
     let path = scratch().join("claude-held");
     let script = "#!/bin/sh\necho \"held [$*]\"\n\
@@ -3979,7 +3979,7 @@ const SECOND: &str = "22222222-2222-4222-8222-222222222222";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_conversations_of_the_folder_are_listed_with_their_state() {
-    //! Verifies: API-chat-holds-one-claude-open
+    //! Verifies: API-chat-holds-one-claude-open G-36
     let (home, transcripts, claude) = conversations("list");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     std::fs::write(transcripts.join(format!("{FIRST}.jsonl")), "{}\n").unwrap();

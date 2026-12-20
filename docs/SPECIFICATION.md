@@ -9,23 +9,21 @@
 ## Problem
 
 Teams that build software with coding agents work in Dev Containers, one per repository, as
-[NUC](https://github.com/hivevm/nuc) prescribes. To work several tickets at once, one agent per
-ticket and each in isolation, a team member opens one VS Code window per container, clones a
-repository or creates a worktree by hand, and attaches to each container to start a terminal or a
-Claude Code session. Nothing starts, lists, switches between, and drives these
-containers from one place:
+[NUC](https://github.com/hivevm/nuc) prescribes. To work several tickets at once, they need one
+container per ticket, each isolated from the others. Without Brood, a team member opens one VS Code
+window per container, clones a repository or creates a worktree by hand, and attaches to each
+container to start a terminal or Claude Code. No other tool they use starts, lists, switches
+between, and drives these containers from one place:
 
 - the `devcontainer` CLI starts a container and stops there;
 - VS Code drives one container per window;
 - neither runs a headless agent in a container on behalf of a dispatching session.
 
 NUC's harness for parallel tickets, the `work-tickets` skill, needs exactly this: a container per
-ticket, driven without a human at each one, that still keeps the host's container daemon out of
-the container
-([NUC-container-hides-host-daemon §2](adr/NUC-container-hides-host-daemon.md)). Teams pay that
-cost by hand today, and the template's parallel harness has no tool that starts the containers it
-assumes. How much the cost weighs for teams other than the maintainers' own is an assumption
-below, not yet evidence.
+ticket, driven without a human at each one, that still keeps the host's container daemon out of the
+container ([NUC-container-hides-host-daemon §2](adr/NUC-container-hides-host-daemon.md)). NUC itself
+ships no tool for it. How much the cost weighs for teams other than the maintainer's own is an
+assumption below, not yet evidence.
 
 ## Mission
 
@@ -36,9 +34,10 @@ it, from one CLI and UI.
 
 A team member, or a dispatching agent, opens Brood, sees every Workspace, and moves between them as
 easily as between tabs: a terminal, the files, and the running agent. Starting a Workspace is one
-command.
+command. A conversation with an agent goes on where the user is, in the UI, in a terminal, or on
+another device.
 
-The same model runs on a laptop with Docker or Podman, on a remote host, and later on Kubernetes,
+The same model runs on a laptop with Docker or Podman, and later on a remote host and on Kubernetes,
 without changing how a team works.
 
 ## Strategy
@@ -46,10 +45,18 @@ without changing how a team works.
 Brood reads `devcontainer.json` itself and starts the container through the Docker API, without
 Node.js and without another implementation of the Dev Container specification. It interprets a
 subset, accepts by name the few properties an ADR lists as not acted on, and refuses the rest by
-name; the subset grows with need. It places a small Brood Server into each Workspace and drives it
-over gRPC through an Exec Tunnel. Terminal, files, processes and their Sessions, agents, tasks and
-launch configurations, forwards in both directions, statistics, and the UI run over that tunnel,
-and each new capability grows on it as one tracer-bullet slice.
+name; the subset grows with need.
+
+It places a small Brood Server into each Workspace and drives it over gRPC through an Exec Tunnel.
+Terminals, files, processes and their Sessions, agents, tasks and launch configurations, and
+forwards in both directions run over that tunnel. What the engine knows itself, such as the state
+and the use of a container, Brood asks the engine.
+
+`brood serve` offers all of it through one local API, and every UI is a client of that API alone. An
+agent runs as its own program in the Workspace, and Brood shows what it says without a model or a
+protocol of its own. What a Workspace gets of the host, such as logins, ports, or the display, the
+user decides, by an option, a setting, or the Definition of a local folder. Each new capability
+grows as one tracer-bullet slice.
 
 ## Goals / Success Criteria
 
@@ -68,23 +75,26 @@ Only a normalization renumbers them
 3. **G-3** — When a user runs `brood up <source>` with a local folder, the system shall start its
    Dev Container, as Brood interprets its `devcontainer.json`, as a Workspace and report its name.
 4. **G-4** — When a user runs `brood up <source>` with a Git URL, the system shall clone the
-   repository into a subfolder of the volume `dc-projects`, or of a host folder the user names,
-   and start it as a Workspace.
+   repository into a subfolder of the volume `dc-projects`, or of a host folder the user names at
+   the start or in the settings, and start it as a Workspace.
 5. **G-5** — When several Workspaces are up, `brood ls` shall list each with its name, source, and
    state, and `brood use <name>` shall make one the current Workspace for later commands.
 6. **G-6** — When a user runs `brood shell`, the system shall open an interactive terminal in the
    current Workspace through its Brood Server.
 7. **G-7** — When a client asks a Brood Server to read, write, or list a file, or to start, watch,
    or stop a process, the server shall do so in its Workspace and report the result.
-8. **G-8** — When a user starts Claude Code in a Workspace, the system shall run it interactively
-   in a terminal or headless with a prompt, and report the headless result.
+8. **G-8** — When a user starts Claude Code in a Workspace, the system shall run it interactively in
+   a terminal or headless with a prompt, and report the headless result. `brood up` shall install
+   Claude Code where the Workspace has none, unless the user declines it, and start the Workspace
+   also where that fails.
 9. **G-9** — When the source is a Dev Container without NUC, the system shall provide G-1 to G-8
    all the same.
 10. **G-10** — When a user opens the UI, it shall show every Workspace and let the user switch
     between them and drive each as the CLI does.
-11. **G-11** — When a `devcontainer.json` uses a property Brood does not interpret, `brood up`
-    shall refuse to start it and name each such property. A property an accepted ADR lists as
-    accepted and not acted on shall start, and `brood up` shall name it.
+11. **G-11** — When a `devcontainer.json` uses a property or a run argument Brood does not
+    interpret, `brood up` shall refuse to start it and name each such one. One an accepted ADR lists
+    as accepted and not acted on shall start, and `brood up` shall name it. So shall a mount of the
+    engine's socket, which Brood leaves out.
 12. **G-12** — When a client detaches from a Session, or its Exec Tunnel ends, the system shall
     keep the Session's terminal or process running in its Workspace and send it no signal.
 13. **G-13** — When a user runs `brood sessions`, the system shall list each Session of the current
@@ -151,6 +161,18 @@ Only a normalization renumbers them
 33. **G-33** — When a user runs `brood stop <name>` or stops a Workspace in the UI, the system shall
     stop its container with every Session and keep the container. Where Sessions run, it shall ask
     first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
+34. **G-34** — When a user starts a new Workspace, the system shall give it the host's logins of
+    Claude Code and `gh`, those of a profile, or none, as the user chooses. Without a choice, a
+    local folder gets the default of the settings. A Git URL gets none, unless the user listed its
+    source as trusted and Brood made and recorded the clone.
+35. **G-35** — When a user chats with Claude Code in the UI, the system shall keep one Claude Code
+    running for the conversation, pass each prompt to it, show its answers and the tools it uses,
+    and pass on each permission it asks for. It shall run on when the page closes.
+36. **G-36** — When a user opens the conversations of a Workspace, the system shall list those of
+    its folder with their state, let the user go on with one that ended, and offer a copy of any
+    other.
+37. **G-37** — When a user changes a setting, by the CLI or in the UI, it shall hold for the next
+    start by either. An option given at the start shall win over it.
 
 ## Quality Goals
 
@@ -159,14 +181,17 @@ against them. Each has a measure concrete enough to settle a disagreement and st
 `Q-n`, cited like a goal. Security goals, what the system must never do, belong here, derived
 from the threats below.
 
-- **Q-1** — Isolation: a Workspace never reaches the host's container daemon. No container Brood
-  starts mounts its socket or carries its address. No host port a Workspace reaches answers as the
-  daemon's API over plain HTTP when Brood probes it before joining a connection. A daemon that
-  answers only over TLS is outside this goal. Measured by a test
-  (`crates/brood-cli/tests/exec_tunnel.rs`) that inspects every container Brood starts for a
-  daemon socket among its mounts and a daemon address in its environment, and by a test
-  (`crates/brood-client/tests/forward.rs`) that finds a host port refused where a fake daemon
-  answers, at `Listen` and before a connection is joined.
+- **Q-1** — Isolation: Brood gives no Workspace a way to the host's container daemon. No container
+  Brood starts mounts its socket, and Brood adds no address of it to the environment. A variable the
+  Definition itself sets, such as `DOCKER_HOST`, stays as written. No host port Brood forwards into
+  a Workspace answers as the daemon's API over plain HTTP when Brood probes it before joining a
+  connection. Outside this goal are a daemon that answers only over TLS, and one the host itself
+  offers on a network the container reaches. Measured by a test
+  (`crates/brood-cli/tests/exec_tunnel.rs`) that inspects a container whose Definition names no
+  daemon for a socket among its mounts and a daemon address in its environment, by a test
+  (`crates/brood-core/src/workspace.rs`) that finds the socket's mount left out where a Definition
+  asks for it, and by a test (`crates/brood-client/tests/forward.rs`) that finds a host port refused
+  where a fake daemon answers, at `Listen` and before a connection is joined.
 - **Q-2** — Responsiveness: `brood ping` against a running container prints its result in under
   2 seconds, the first upload of the Brood Server included. Measured by the integration test in
   CI on Linux.
@@ -189,11 +214,19 @@ What this project explicitly does not try to do.
 - An editor or a debugger of its own: Brood opens terminals, files, and agents, runs tasks and
   launch configurations without a debugger, and leaves editing and debugging to the tools a team
   already uses.
-- Kubernetes, for now: the backend is kept open for it, and nothing is built for it yet.
+- An agent of its own: Brood runs Claude Code as its own program and shows what it says. It calls no
+  model itself.
+- Kubernetes and a remote host, for now: the backend is kept open for them, and nothing is built for
+  them yet.
+- Several users of one `brood serve`, and access to it from another machine: it answers on the
+  host's loopback to the one user who holds its token.
 - A complete implementation of the Dev Container specification: Brood interprets the subset its
-  Workspaces need, accepts by name the few an ADR lists as not acted on, and refuses every other
-  property by name (G-11).
-- A container runtime or orchestrator: Brood drives the engine a host already runs.
+  Workspaces need, accepts by name what an ADR lists as not acted on, and refuses everything else by
+  name (G-11).
+- A container runtime or orchestrator: Brood drives the engine a host already runs. It starts,
+  stops, or removes a container it did not start only one at a time, when the user confirms it
+  (G-31).
+- Taking over a container Brood did not start as a Workspace, such as a Dev Container of VS Code.
 
 ## Constraints
 
@@ -202,8 +235,9 @@ systems to interoperate with, limits of time, budget, and team. A constraint not
 rediscovered as a rejected alternative in an ADR.
 
 - Language: Rust, with one pinned toolchain and one lockfile for the whole workspace.
-- Hosts: Linux and macOS. Containers: Linux on x86_64 and aarch64.
-- Container engines: those with a Docker-compatible API: Docker, Podman, and Kiri first.
+- Hosts: Linux on x86_64. Containers: Linux on x86_64 and aarch64.
+- Container engines: those with a Docker-compatible API. Docker, Podman, and Kiri are the ones Brood
+  is tested with (Q-4).
 - No Node.js and no other implementation of the Dev Container specification on the host: Brood
   reads `devcontainer.json` itself.
 - NUC's Dev Container rules bind the Workspaces Brood starts: no host daemon in the container
@@ -220,7 +254,8 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
 - **Assets:**
   - the host's container daemon, which is root-equivalent on the host;
   - the credentials of the agents and of git, such as `~/.claude` and the `gh` token;
-  - the source code and the branches of each Workspace.
+  - the source code and the branches of each Workspace;
+  - the files and the environment of the host beyond what a Workspace is given.
 - **Actors and trust boundaries:**
   - The boundary runs between the host and each Workspace. `brood` on the host holds the
     Docker API. The Brood Server in the Workspace holds nothing of the host but what the
@@ -229,14 +264,26 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
     `devcontainer.json`, is not trusted with anything beyond its own Workspace.
   - One Workspace is not trusted with another's files or credentials beyond what the user
     configured to share.
+  - The Definition of a local folder is trusted as the user's own. Whoever writes to that folder, an
+    agent in its Workspace included, decides what the next start does on the host.
+  - Every process in a Workspace can read a login the Workspace is given.
+  - A web page in the user's browser, or another user of the host, is not trusted with the API of
+    `brood serve`.
+  - Known gap: the Definition of a Git URL may still mount a host folder that holds no login, such
+    as `~/.ssh`, and read a variable of the host that is not known to hold one.
 - The system shall never mount the host's container daemon socket into a Workspace (Q-1).
 - The system shall never open a network port for the Brood Server beyond the container's loopback
   ports a client's `Listen` names; it speaks to the host only through the Exec Tunnel (Q-5).
 - The system shall never place a Brood Server binary in a Workspace that does not match the
   version of the client that placed it.
 - The system shall never run a command on the host, open a port of the host, or give the host's
-  display to a Workspace because the `devcontainer.json` of a Git URL asks for it, without the
-  user's instruction.
+  display or a login to a Workspace because the `devcontainer.json` of a Git URL asks for it,
+  without the user's instruction.
+- The system shall never read a file outside the clone of a Git URL because its Definition or a
+  symbolic link points there.
+- The system shall never copy, print, log, or send the content of a login's file.
+- The system shall never answer a request to the API of `brood serve` without its token, nor listen
+  for one beyond the host's loopback.
 - The system shall never push a branch or act on GitHub for a Workspace without the user's
   instruction.
 
@@ -246,13 +293,19 @@ What is believed true today and would invalidate the decisions above if it turne
 expected scale, the shape of the data, who operates the result, which dependency stays
 maintained.
 
-- Teams beyond the maintainers' own pay the cost of the problem above; no evidence exists yet.
+- Teams beyond the maintainer's own pay the cost of the problem above; no evidence exists yet.
 - A team runs up to about ten Workspaces at once on one host.
 - Every Workspace is a Linux container whose architecture is x86_64 or aarch64, and `docker exec`
   into it works for its remote user.
 - The Dev Container JSON reference stays stable enough that the subset Brood interprets serves
   the definitions teams use, and grows one property at a time.
-- The Docker-compatible APIs of Podman and Kiri cover the calls Brood needs: upload into a
-  container, exec with attached standard streams, and container listing.
+- The Docker-compatible APIs of Podman and Kiri cover the calls Brood needs, as Q-4 measures:
+  building an image, creating and starting a container, upload into it, exec with attached standard
+  streams, and listing containers, volumes, and networks.
 - gRPC over the standard streams of `docker exec` carries a long-lived session reliably, as Q-3
   measures.
+- Claude Code keeps what the chat relies on, though its documentation does not cover all of it: the
+  control requests of a headless run, among them the one for Remote Control, and the form of its
+  transcripts.
+- Claude Code's release folder keeps naming the version of each channel and the SHA-256 of each
+  binary.

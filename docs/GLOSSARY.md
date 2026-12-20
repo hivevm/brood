@@ -20,23 +20,31 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   the client's calls for terminals, files, processes, and agents, and speaks only through the Exec
   Tunnel.
   _Avoid:_ agent binary.
+- **Conversation** — an exchange with Claude Code that its transcript keeps and that can be taken up
+  again.
+  _Avoid:_ chat history, thread.
 - **Definition** — the `devcontainer.json` of a source folder, and the files it names. Brood
   reads it itself and starts a Workspace from it.
   _Avoid:_ config, spec.
 - **Exec Tunnel** — the byte stream between `brood` on the host and the Brood Server in a
   Workspace, made of the standard input and output of one exec in the container. The gRPC
   connection runs over it.
-- **Foreign container** — a container of the engine that Brood did not start: it carries neither
-  the label `brood.workspace` nor `brood.helper`. The UI watches it and never changes it.
+- **Foreign container** — a container of the engine that Brood did not start: it carries neither the
+  label `brood.workspace` nor `brood.helper`. The UI shows it, and starts, stops, or removes it when
+  the user confirms.
   _Avoid:_ external container, other Workspace.
 - **Handshake** — the first call on a new Exec Tunnel. The client and the Brood Server exchange
   their protocol version in the `Hello` call, and the client goes on only when they match.
   _Avoid:_ negotiation.
+- **Profile** — a named pair of login folders on the host, one for Claude Code and one for `gh`,
+  that a Workspace gets in place of the host's own.
 - **Session** — a terminal or a process that the Brood Server runs in a Workspace on a client's
   behalf. It outlives the client: one client at a time attaches to it and detaches from it.
   _Avoid:_ job.
 - **Ticket Workspace** — a Workspace that holds the checkout of one ticket of a NUC project, at
   `/workspaces/<repo>--<ticket>` on the ticket's branch.
-- **Workspace** — one Dev Container that Brood started or found, with its source, a local folder
-  or a Git URL, and its name. Each Workspace has a path of its own, `/workspaces/<name>`.
+- **Trusted source** — a Git repository, or all of an owner's, that the user listed so that its new
+  Workspaces get a login.
+- **Workspace** — one Dev Container that Brood started, with its source, a local folder or a Git
+  URL, and its name. Each Workspace has a path of its own, `/workspaces/<name>`.
   _Avoid:_ instance, box.

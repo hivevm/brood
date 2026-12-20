@@ -3181,7 +3181,7 @@ mod tests {
         assert!(error.contains("copy of Claude Code"), "{error}");
     }
 
-    // Verifies: SEC-logins-for-trusted-urls
+    // Verifies: SEC-logins-for-trusted-urls G-34
     #[tokio::test]
     async fn the_default_logins_hold_for_a_local_folder_and_never_for_a_git_url() {
         let (home, env) = env_with_profile("default-logins");
@@ -3287,7 +3287,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-logins-for-trusted-urls
+    // Verifies: SEC-logins-for-trusted-urls G-34
     #[tokio::test]
     async fn a_trusted_source_gives_its_logins_to_a_clone_brood_recorded_and_to_no_other() {
         let (home, env) = env_with_profile("trusted");
