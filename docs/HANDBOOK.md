@@ -722,34 +722,36 @@ before where it still runs, else to the youngest that runs without a client, suc
 to. *New shell* starts another. `claude` in a shell runs Claude Code interactively, or
 `~/.local/bin/claude` where the shell's `PATH` lacks that folder. The terminal has the colors of the
 page, light or dark. Its tab Claude is a chat with Claude Code: Enter sends a prompt, Shift+Enter
-adds a line, while Claude Code works the chat shows what it does, and each answer shows its Markdown
-as soon as it is there. One Claude Code stays open for the chat and takes each next prompt, also one
-sent while it works, until `/clear` or another conversation ends it. It runs on when the page
-closes, and a page opened again goes on with it. After an answer, Claude Code may suggest the next
-prompt, grey in the empty field: Tab or the right arrow takes it, Enter then sends it, and typing
-dismisses it. Each suggestion counts toward your usage limit; *Settings* turns them off. The history
-comes from Claude Code's own record; [*Conversations*](#conversations) finds the others. A file an
-answer names, by a link or by a path such as `src/main.rs:12`, opens beside the chat on a click:
-Markdown rendered or as its source, any other text with its line numbers. Strokes beside the
-rendered one stand for its headings: the colored one shows where you read, and under the pointer
-they open to a list that goes to the heading you click. A name without a folder or an extension,
-such as `Cargo.toml`, opens only where it is a link. Markdown larger than 256 KiB, or with a line of
-more than 5,000 characters, shows as its source. A binary file is there only to download, and one
-larger than 1 MiB does not open. The line under the prompt, as in Claude Code, sets what Claude Code
-runs with: the model, the effort, and the mode, which Shift+Tab in the prompt switches too. A new
-chat has the mode *Accept edits*, in which Claude Code changes files without asking; *Default*
-leaves the mode to Claude Code's own settings, and switches a Claude Code that is open already to
-the mode that asks. In any mode that asks, the chat shows what Claude Code wants to do, with *Allow*
-and *Deny*, and a question of its own with its choices. Claude Code waits for your answer. `/clear`
-in *Default*, and leaving `/plan`, go back to *Accept edits*. A chat your browser kept from before
-stays in its mode until then. *Bypass permissions* needs a Claude Code started with it: the next
-prompt starts one, unless Remote Control is on. In their menus the arrows move, and a digit chooses;
-`/model` also takes the name of a model the menu lacks. Each answer names the model and the tools
-that were denied. A `/` lists commands: `/model`, `/effort`, `/mode`, `/plan`, `/clear`, `/resume`,
-and `/remote-control` act in the page, and any other, such as a skill in the Workspace's `.claude`,
-goes to Claude Code. A file pasted, dropped, or added with *+*, such as a screenshot, goes into
-`.brood/uploads/` of the Workspace's folder, which git ignores, and the prompt names it; the files
-stay there until you delete them.
+adds a line, while Claude Code works the chat shows what it does and for how long, and each answer
+shows its Markdown as soon as it is there. While it thinks, the chat shows *Thinking* with the
+seconds. After that a line such as *Thought for 46s* stays, and opens to a summary of the thought
+where Claude Code gives one; one too old for that gives none. One Claude Code stays open for the
+chat and takes each next prompt, also one sent while it works, until `/clear` or another
+conversation ends it. It runs on when the page closes, and a page opened again goes on with it.
+After an answer, Claude Code may suggest the next prompt, grey in the empty field: Tab or the right
+arrow takes it, Enter then sends it, and typing dismisses it. Each suggestion counts toward your
+usage limit; *Settings* turns them off. The history comes from Claude Code's own record;
+[*Conversations*](#conversations) finds the others. A file an answer names, by a link or by a path
+such as `src/main.rs:12`, opens beside the chat on a click: Markdown rendered or as its source, any
+other text with its line numbers. Strokes beside the rendered one stand for its headings: the
+colored one shows where you read, and under the pointer they open to a list that goes to the heading
+you click. A name without a folder or an extension, such as `Cargo.toml`, opens only where it is a
+link. Markdown larger than 256 KiB, or with a line of more than 5,000 characters, shows as its
+source. A binary file is there only to download, and one larger than 1 MiB does not open. The line
+under the prompt, as in Claude Code, sets what Claude Code runs with: the model, the effort, and the
+mode, which Shift+Tab in the prompt switches too. A new chat has the mode *Accept edits*, in which
+Claude Code changes files without asking; *Default* leaves the mode to Claude Code's own settings,
+and switches a Claude Code that is open already to the mode that asks. In any mode that asks, the
+chat shows what Claude Code wants to do, with *Allow* and *Deny*, and a question of its own with its
+choices. Claude Code waits for your answer. `/clear` in *Default*, and leaving `/plan`, go back to
+*Accept edits*. A chat your browser kept from before stays in its mode until then. *Bypass
+permissions* needs a Claude Code started with it: the next prompt starts one, unless Remote Control
+is on. In their menus the arrows move, and a digit chooses; `/model` also takes the name of a model
+the menu lacks. Each answer names the model and the tools that were denied. A `/` lists commands:
+`/model`, `/effort`, `/mode`, `/plan`, `/clear`, `/resume`, and `/remote-control` act in the page,
+and any other, such as a skill in the Workspace's `.claude`, goes to Claude Code. A file pasted,
+dropped, or added with *+*, such as a screenshot, goes into `.brood/uploads/` of the Workspace's
+folder, which git ignores, and the prompt names it; the files stay there until you delete them.
 
 *Remote*, at the left under the prompt, shares the chat with claude.ai and the Claude app: both
 sides see the same conversation, and both write into it at any time. It turns green once Claude Code
@@ -771,8 +773,8 @@ without its host command; use `brood up --allow-host-command` for that.
 *Conversations*, under the prompt, lists those Claude Code had in the Workspace's folder, whether in
 this chat, a shell, an editor of the same container, or by Remote Control. `/resume` opens the list
 too. The one you choose shows its history in the chat, the latest messages first and earlier ones on
-a click: what you and Claude Code said, and the names of the tools used. The page reads it from
-Claude Code's own record each time and stores none of it.
+a click: what you and Claude Code said, what it thought, and the names of the tools used. The page
+reads it from Claude Code's own record each time and stores none of it.
 
 - **One that runs elsewhere,** as in a shell, is followed every three seconds, and takes no prompt
   from the chat, since two that write one conversation lose messages. The line above the prompt

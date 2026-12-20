@@ -568,17 +568,28 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 .message details.stderr summary { cursor: pointer; }
 .message details.stderr pre { margin-top: 0.3rem; font-size: 0.75rem; }
 
-.working .dots { color: var(--muted); }
-.working .dots::after { content: ""; animation: dots 1.4s steps(4, end) infinite; }
+.working { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.6rem; color: var(--muted); }
+.working .elapsed { font-variant-numeric: tabular-nums; }
+.working .doing { flex: 1 0 100%; margin-top: 0.3rem; font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.working .doing:empty { display: none; }
 
-.working .doing { margin-top: 0.3rem; font-size: 0.85rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spinner { display: grid; grid-template-columns: 1fr 1fr; width: 0.85rem; height: 0.85rem; animation: turn 2.4s linear infinite; }
+.spinner i { width: 0.25rem; height: 0.25rem; place-self: center; border-radius: 50%; background: var(--send); animation: pulse 1.2s ease-in-out infinite; }
+.spinner i:nth-child(2) { animation-delay: 0.15s; }
+.spinner i:nth-child(4) { animation-delay: 0.3s; }
+.spinner i:nth-child(3) { animation-delay: 0.45s; }
 
-@keyframes dots {
-  0% { content: ""; }
-  25% { content: "."; }
-  50% { content: ".."; }
-  75% { content: "..."; }
-}
+@keyframes turn { to { transform: rotate(360deg); } }
+@keyframes pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .spinner, .spinner i { animation: none; } }
+
+.thought { font-size: 0.85rem; color: var(--muted); }
+.thought summary { display: flex; align-items: center; gap: 0.3rem; width: fit-content; list-style: none; cursor: pointer; }
+.thought summary::-webkit-details-marker { display: none; }
+.thought summary:hover { color: var(--text); }
+.thought summary svg { width: 0.8rem; height: 0.8rem; }
+.thought[open] summary svg { transform: rotate(90deg); }
+.thought .markdown { margin-top: 0.4rem; padding-left: 0.8rem; border-left: 2px solid var(--line); }
 
 .markdown { line-height: 1.6; overflow-wrap: anywhere; }
 .markdown > :first-child { margin-top: 0; }

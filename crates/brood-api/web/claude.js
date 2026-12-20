@@ -40,7 +40,6 @@ export async function start(workspace, args) {
 // A line of Claude Code's as what it does now, or null where it says nothing of that.
 export function doingOf(line) {
   const block = line.type === "assistant" ? line.message?.content?.at?.(-1) : null;
-  if (block?.type === "thinking") return "Thinking";
   const input = block?.input ?? {};
   const text = block?.type === "text" ? block.text
     : block?.type === "tool_use" ? [block.name, input.description ?? input.file_path ?? input.command
@@ -81,6 +80,11 @@ export class Held {
     this.waiting = new Set();
     this.known = new Set();
     this.doing = "";
+    // Since when it works and since when it thinks, in milliseconds; null while it does not.
+    this.since = null;
+    this.thinking = null;
+    // When its last line of this turn came, but for the echo of a prompt, which comes late.
+    this.lastAt = null;
     // What Claude Code asks, by the id of its request: the request itself.
     this.questions = new Map();
     // `state` is `off`, `connecting`, `on`, or `failed`; `url` the remote session, `why` a reason.
@@ -103,6 +107,11 @@ export class Held {
 
   get busy() {
     return this.inTurn || this.waiting.size > 0;
+  }
+
+  // Keeps since when it works, after anything that may have changed whether it does.
+  clock() {
+    this.since = this.busy ? this.since ?? Date.now() : null;
   }
 
   // Attaches to the Session, from its kept output on. It comes back once the Session is named, and
@@ -163,6 +172,7 @@ export class Held {
   prompt(text, uuid) {
     this.write({ type: "user", uuid, session_id: "", parent_tool_use_id: null, message: { role: "user", content: text } });
     this.waiting.add(uuid);
+    this.clock();
     this.on("change");
   }
 
@@ -236,6 +246,7 @@ export class Held {
     if (line?.type) {
       this.hasLine = true;
       this.take(line);
+      this.clock();
     }
     // Kept output may begin within a line.
     else if (text.trim() && (this.isStarting || this.hasLine)) this.other = `${this.other}${text}\n`.slice(-20000);
@@ -275,6 +286,8 @@ export class Held {
       this.model = line.model ?? this.model;
       this.inTurn = true;
     }
+    // It comes again and again while Claude Code thinks; the thought itself comes once it is over.
+    if (line.subtype === "thinking_tokens" && !line.parent_tool_use_id) this.thinking ??= this.lastAt ?? this.since ?? Date.now();
     if (typeof line.permissionMode === "string") this.on("mode", line.permissionMode);
     if (line.subtype === "bridge_state") {
       // Before the answer with the link, the answer itself says how it went.
@@ -302,6 +315,8 @@ export class Held {
   say(line, isOwn) {
     this.doing = doingOf(line) ?? this.doing;
     const blocks = Array.isArray(line.message?.content) ? line.message.content : [];
+    // The tool before the thought is over.
+    if (isOwn && blocks.at(-1)?.type === "thinking") this.doing = "";
     // A question whose tool has its result was answered, here or on the remote side.
     const done = new Set(blocks.filter((b) => b?.type === "tool_result").map((b) => b.tool_use_id));
     if (done.size) this.withdraw((id, request) => done.has(request.tool_use_id));
@@ -310,11 +325,16 @@ export class Held {
         this.known.add(line.uuid);
         this.waiting.delete(line.uuid);
       }
-      const messages = spoken(line);
+      const messages = spoken(line, this.thinking ?? this.lastAt ?? this.since);
+      if (!line.isReplay) {
+        this.lastAt = Date.parse(line.timestamp) || Date.now();
+        this.thinking = null;
+      }
       if (!this.live.some((m) => m.uuid === line.uuid)) this.live.push(...messages);
       if (line.type === "assistant") {
-        this.said.push(...messages.filter((m) => m.text).map((m) => m.text));
-        if (messages.some((m) => m.text)) this.lastUuid = line.uuid;
+        const texts = messages.filter((m) => m.role === "assistant").map((m) => m.text);
+        this.said.push(...texts);
+        if (texts.length) this.lastUuid = line.uuid;
       }
       // What a command of Claude Code's says may come after the echo of its prompt, or before.
       this.inTurn = true;
@@ -324,6 +344,9 @@ export class Held {
 
   result(line) {
     this.inTurn = false;
+    this.since = null;
+    this.thinking = null;
+    this.lastAt = null;
     this.doing = "";
     const given = typeof line.result === "string" ? line.result.trim() : "";
     // `subtype` names a failed run as `error_…`; `is_error` says it where Claude Code sets it.

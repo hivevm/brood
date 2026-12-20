@@ -3796,6 +3796,24 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     assert!(body["error"].is_string(), "{body}");
 }
 
+/// The chat shows what Claude Code thinks. No test here can run the page either: what it asks for is
+/// looked for in its scripts.
+#[test]
+fn the_web_ui_asks_for_thoughts_and_goes_on_without_where_claude_code_refuses_the_option() {
+    // Verifies: API-chat-holds-one-claude-open
+    let app = include_str!("../web/app.js");
+    for rule in [
+        r#"["--thinking-display", "summarized"],"#,
+        "].filter(([option]) => !unknownOptions[name]?.has(option));",
+        "if (extras.some(([option]) => option === refused)) {",
+        r#"claude?.thinking != null ? "Thinking""#,
+    ] {
+        assert!(app.contains(rule), "no {rule}");
+    }
+    let claude = include_str!("../web/claude.js");
+    assert!(claude.contains(r#"line.subtype === "thinking_tokens""#));
+}
+
 /// A new chat lets Claude Code edit files without asking for each, as the maintainer asked. No test
 /// here can run the page: the mode is looked for in its script.
 #[test]

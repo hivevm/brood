@@ -856,8 +856,8 @@ const held = {};
 const opening = new Set();
 // The next prompt Claude Code suggests, by Workspace name.
 const suggested = {};
-// The Workspaces whose Claude Code knows no `--prompt-suggestions`.
-const withoutSuggestions = new Set();
+// The options that the Claude Code of a Workspace does not know, by Workspace name.
+const unknownOptions = {};
 // The prompt typed but not sent, by Workspace name.
 const drafts = {};
 // The files attached to the next prompt, by Workspace name: each with its `name`, its `state`
@@ -1118,6 +1118,55 @@ function argsOf({ model, effort, mode }) {
   ];
 }
 
+// Puts `nodes` into `parent`, and leaves each one that stands there already in its place, so that it
+// keeps its focus and its animation.
+function place(parent, nodes) {
+  const wanted = new Set(nodes);
+  for (const child of [...parent.childNodes]) if (!wanted.has(child)) child.remove();
+  nodes.forEach((node, i) => {
+    if (parent.childNodes[i] !== node) parent.insertBefore(node, parent.childNodes[i] ?? null);
+  });
+}
+
+function duration(seconds) {
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+// The line at the end of the chat while Claude Code works: whether it thinks, for how long, and what
+// it does. It is built once, since its animation would begin anew with each drawing. The seconds and
+// what it does are not read aloud at each change, as the answer is.
+const working = element("div", { className: "message assistant working" },
+  element("span", { className: "spinner", ariaHidden: "true" }, ...Array.from({ length: 4 }, () => element("i"))),
+  element("span", { className: "what" }),
+  element("span", { className: "elapsed", ariaLive: "off" }),
+  element("span", { className: "doing", ariaLive: "off" }));
+
+function showWorking() {
+  const { name } = selected;
+  const claude = held[name];
+  const [, what, elapsed, doing] = working.children;
+  const set = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const since = claude?.thinking ?? claude?.since;
+  const seconds = since == null ? 0 : Math.floor((Date.now() - since) / 1000);
+  set(what, opening.has(name) ? "Claude Code is starting" : claude?.thinking != null ? "Thinking" : "Claude Code is working");
+  set(elapsed, seconds < 1 ? "" : duration(seconds));
+  set(doing, claude?.thinking != null ? "" : claude?.doing ?? "");
+}
+
+setInterval(() => { if (selected && working.isConnected) showWorking(); }, 1000);
+
+// What Claude Code thought, as a line that opens to the text where it gave one.
+function thoughtNode({ uuid, text, seconds }, opened) {
+  const label = seconds ? `Thought for ${duration(seconds)}` : "Thought";
+  if (!text) return element("div", { className: "message thought", textContent: label });
+  const node = element("details", { className: "message thought", open: Boolean(opened?.has(uuid)) },
+    element("summary", {}, label, icon('<path d="M6 3.5 10.5 8 6 12.5"/>')),
+    element("div", { className: "markdown" }, markdown(text)));
+  // The transcript replaces what this page heard, and an open one stays open.
+  node.addEventListener("toggle", () => (node.open ? opened?.add(uuid) : opened?.delete(uuid)));
+  return node;
+}
+
 // Draws the chat. It stays at its end where it was there, or where `toEnd` asks for it.
 function renderChat(toEnd = true) {
   if (!selected) return;
@@ -1150,12 +1199,10 @@ function renderChat(toEnd = true) {
     return element("div", { className: `message ${m.role === "error" ? "error" : "assistant"}` }, ...parts);
   });
   if (opening.has(name) || (claude?.busy && !claude.questions.size)) {
-    nodes.push(element("div", { className: "message assistant working" },
-      element("span", { className: "dots", textContent: opening.has(name) ? "Claude Code is starting" : "Claude Code is working" }),
-      // Not read aloud at each change, as the answer is.
-      element("div", { className: "doing", ariaLive: "off", textContent: claude?.doing ?? "" })));
+    nodes.push(working);
+    showWorking();
   }
-  $("messages").replaceChildren(...nodes);
+  place($("messages"), nodes);
   renderHistory();
   renderQuestions();
   showChatState();
@@ -1254,13 +1301,14 @@ function renderHistory() {
       message.metaShown = meta;
       message.node = message.role === "user"
         ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
+        : message.role === "thought" ? thoughtNode(message, history?.opened)
         : message.role === "tools" ? element("div", { className: "message tools", textContent: message.text })
           : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)),
             ...(meta ? [element("div", { className: "meta", textContent: meta })] : []));
     }
     nodes.push(message.node);
   }
-  $("history").replaceChildren(...nodes);
+  place($("history"), nodes);
 }
 
 // A button that goes to the tab Terminal, and opens the Session there where one is given.
@@ -1742,11 +1790,15 @@ async function openClaude(workspace, chat) {
     }
     const isCopy = toCopy();
     for (;;) {
-      const suggestions = settings.promptSuggestions && !withoutSuggestions.has(name);
+      const extras = [
+        ...(settings.promptSuggestions ? [["--prompt-suggestions"]] : []),
+        // Without it, Claude Code says that it thought, and not what.
+        ["--thinking-display", "summarized"],
+      ].filter(([option]) => !unknownOptions[name]?.has(option));
       // What is chosen from now on goes to it once it answers.
       const given = { ...optionsOf(chat) };
       const session = await startHeld(name, [
-        ...(suggestions ? ["--prompt-suggestions"] : []),
+        ...extras.flat(),
         ...(chat.conversation ? ["--resume", chat.conversation, ...(isCopy ? ["--fork-session"] : [])] : []),
         ...argsOf(given),
       ]);
@@ -1760,9 +1812,10 @@ async function openClaude(workspace, chat) {
       } catch (e) {
         // One that is only slow takes the prompt once it is ready.
         if (claude.over) {
-          // An older Claude Code refuses the flag before it reads anything.
-          if (suggestions && /unknown option.*--prompt-suggestions/.test(claude.stderr)) {
-            withoutSuggestions.add(name);
+          // An older Claude Code refuses an option before it reads anything.
+          const [, refused] = /unknown option.*?(--[\w-]+)/.exec(claude.stderr) ?? [];
+          if (extras.some(([option]) => option === refused)) {
+            (unknownOptions[name] ??= new Set()).add(refused);
             continue;
           }
           throw endOfHeld(claude);
@@ -2681,7 +2734,7 @@ $("remove-workspace").addEventListener("click", async () => {
   delete conversationStates[workspace.name];
   delete drafts[workspace.name];
   delete suggested[workspace.name];
-  withoutSuggestions.delete(workspace.name);
+  delete unknownOptions[workspace.name];
   localStorage.removeItem(chatKey(workspace.name));
   if (!looked || selected) return;
   showMiddle("placeholder");

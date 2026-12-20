@@ -138,8 +138,8 @@ it over the same `.../process`, until it ends the Session
 
 Claude Code then takes one JSON object per line and answers with such lines, which Brood does not
 read. The web UI's chat holds one open this way. It adds `--replay-user-messages`,
-`--permission-prompt-tool stdio`, and, where its setting asks for suggestions,
-`--prompt-suggestions`.
+`--permission-prompt-tool stdio`, and `--thinking-display summarized` for the text of its thoughts.
+Where its setting asks for suggestions, it adds `--prompt-suggestions`.
 
 Claude Code runs from the login shell's `PATH`, or from `~/.local/bin/claude`, where its installer
 puts it. An exit code of `127` says neither holds it: the Workspace lacks Claude Code.
