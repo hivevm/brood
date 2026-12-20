@@ -701,3 +701,110 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(kept["claude.telemetryLogInterval"], json!(2000));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_holds() {
+    //! Verifies: API-settings-name-trusted-urls SEC-logins-chosen-per-program
+    let (home, _, claude) = conversations("page-picks");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "picks").await else {
+        return;
+    };
+    page.until("document.querySelector('.pick') !== null && document.readyState === 'complete'")
+        .await;
+    // No control of the browser's own is left, and each setting that is on or off is a switch.
+    let own = "[...document.querySelectorAll('select')].filter((s) => !s.hidden).length";
+    assert_eq!(page.ask(own).await, Ok(json!(0)));
+    let boxes =
+        "document.querySelectorAll('#settings input[type=checkbox]:not([role=switch])').length";
+    assert_eq!(page.ask(boxes).await, Ok(json!(0)));
+
+    // Of the menu and the segments of a choice, one alone takes room.
+    let twins = "[...document.querySelectorAll('.pick')].filter((b) => b.hidden === b.nextElementSibling.hidden \
+                 || [b, b.nextElementSibling].some((n) => n.hidden && getComputedStyle(n).display !== 'none')).length";
+    assert_eq!(page.ask(twins).await, Ok(json!(0)));
+
+    // This host alone is no choice of logins; with a profile, both stand side by side.
+    let from = "document.querySelector('#start .from')";
+    page.run("document.getElementById('new').click()").await;
+    page.until(&format!(
+        "!document.getElementById('new-workspace').hidden && {from}.offsetHeight === 0"
+    ))
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run(
+        "document.getElementById('profile-name').value = 'work'; \
+         document.getElementById('add-profile').requestSubmit()",
+    )
+    .await;
+    page.until("document.querySelectorAll('#login-profiles li').length === 1")
+        .await;
+    let file = home.join(".config/brood/settings.json");
+    let kept = async |key: &str, value: &str| {
+        let since = Instant::now();
+        while !std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|kept| kept[key] == value)
+        {
+            assert!(since.elapsed() < WAIT, "{key} was not kept as {value}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    // The menu opens at the value, and the keyboard chooses another.
+    page.run("document.querySelector('[data-settings-section=logins]').click()")
+        .await;
+    let button = "document.querySelector('[data-host-setting=\"logins.default\"] ~ .pick')";
+    page.run(&format!("{button}.focus(); {button}.click()"))
+        .await;
+    page.until("document.activeElement.textContent === \"The host's own\"")
+        .await;
+    for key in ["ArrowUp", "Enter"] {
+        for kind in ["keyDown", "keyUp"] {
+            let code = if key == "Enter" { 13 } else { 38 };
+            let text = if key == "Enter" && kind == "keyDown" {
+                "\r"
+            } else {
+                ""
+            };
+            page.call(
+                "Input.dispatchKeyEvent",
+                json!({ "type": kind, "key": key, "code": key, "windowsVirtualKeyCode": code, "text": text }),
+            )
+            .await;
+        }
+    }
+    page.until(&format!(
+        "{button}.textContent === 'Profile work' && document.activeElement === {button} \
+         && !document.querySelector('.choices:popover-open')"
+    ))
+    .await;
+    kept("logins.default", "work").await;
+
+    // Few options stand side by side.
+    page.run("document.querySelector('[data-settings-section=telemetry]').click()")
+        .await;
+    page.run("document.querySelector('#settings-telemetry .segments [value=grpc]').click()")
+        .await;
+    kept("telemetry.workspaces.protocol", "grpc").await;
+
+    // The start shows the new usual choice, and a choice in the segments is the start's.
+    page.run("document.getElementById('close-settings').click()")
+        .await;
+    page.run("document.getElementById('new').click()").await;
+    let chosen = format!("{from}.querySelector(':checked + span')?.textContent");
+    page.until(&format!(
+        "{from}.offsetHeight > 0 && {chosen} === 'Profile work'"
+    ))
+    .await;
+    page.run(&format!(
+        "{from}.querySelector('.segments [value=host]').click()"
+    ))
+    .await;
+    assert_eq!(
+        page.ask("document.getElementById('logins').value").await,
+        Ok(json!("host"))
+    );
+}

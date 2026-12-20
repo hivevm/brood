@@ -7,6 +7,7 @@ import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as renderMarkdown } from "/markdown.js";
 import { Held, isHeld, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
+import "/pick.js";
 import { hostSettings, onChange, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);

@@ -802,6 +802,7 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
         "/claude.js",
         "/conversations.js",
         "/tools.js",
+        "/pick.js",
         "/settings.js",
         "/style.css",
         "/icon.svg",
@@ -4164,6 +4165,7 @@ fn the_web_uis_scripts_declare_no_top_level_name_twice() {
         ("claude.js", include_str!("../web/claude.js")),
         ("conversations.js", include_str!("../web/conversations.js")),
         ("tools.js", include_str!("../web/tools.js")),
+        ("pick.js", include_str!("../web/pick.js")),
         ("settings.js", include_str!("../web/settings.js")),
     ] {
         let mut seen = std::collections::HashSet::new();
