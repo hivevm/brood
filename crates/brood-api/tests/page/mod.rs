@@ -451,6 +451,59 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         .await;
     assert_eq!(held(), "new0");
 
+    // A container of an older Brood does not say where its folder came from, so one with a remote
+    // counts as a Git URL's: its command on the host runs only once the user allowed it.
+    let ran = home.join("ran");
+    std::fs::create_dir_all(source.join(".git")).unwrap();
+    std::fs::write(
+        source.join(".git/config"),
+        "[remote \"origin\"]\n\turl = https://example.com/a.git\n",
+    )
+    .unwrap();
+    let command = format!("touch {}", ran.display());
+    let definition = json!({ "image": "debian", "initializeCommand": command });
+    std::fs::write(&file, definition.to_string()).unwrap();
+    let before = held();
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.run(go).await;
+    let allow = "document.getElementById('start-with-command')";
+    let shown = "document.getElementById('start-command-text').textContent";
+    page.until(&format!(
+        "{allow}.offsetHeight > 0 && {shown} === {:?}",
+        format!("{command:?}")
+    ))
+    .await;
+    assert!(held() == before && !ran.exists());
+    // Changed since it was shown, the command does not run: the new one is shown.
+    let other = format!("{command}; exit 3");
+    let definition = json!({ "image": "debian", "initializeCommand": other });
+    std::fs::write(&file, definition.to_string()).unwrap();
+    page.run(&format!("{allow}.click()")).await;
+    let changed = "document.getElementById('start-command-changed').offsetHeight > 0";
+    page.until(&format!(
+        "{shown} === {:?} && {changed}",
+        format!("{other:?}")
+    ))
+    .await;
+    assert!(!ran.exists());
+    page.until(&format!("!{allow}.disabled")).await;
+    page.run(&format!("{allow}.click()")).await;
+    page.until("document.getElementById('start-state').textContent === 'start failed' && document.getElementById('start-command').hidden")
+        .await;
+    assert!(ran.exists());
+    // The start failed, and the next one asks again.
+    std::fs::remove_file(&ran).unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
+    page.until(&format!("{allow}.offsetHeight > 0")).await;
+    assert!(!ran.exists());
+    std::fs::write(&file, r#"{ "image": "debian" }"#).unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+
     // Where a rebuild before lost the container, the same button starts the Workspace.
     page.run("document.getElementById('rebuild-workspace').click()")
         .await;
@@ -700,4 +753,327 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
     }
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(kept["claude.telemetryLogInterval"], json!(2000));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_holds() {
+    //! Verifies: API-settings-name-trusted-urls SEC-logins-chosen-per-program
+    let (home, _, claude) = conversations("page-picks");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "picks").await else {
+        return;
+    };
+    page.until("document.querySelector('.pick') !== null && document.readyState === 'complete'")
+        .await;
+    // No control of the browser's own is left, and each setting that is on or off is a switch.
+    let own = "[...document.querySelectorAll('select')].filter((s) => !s.hidden).length";
+    assert_eq!(page.ask(own).await, Ok(json!(0)));
+    let boxes =
+        "document.querySelectorAll('#settings input[type=checkbox]:not([role=switch])').length";
+    assert_eq!(page.ask(boxes).await, Ok(json!(0)));
+
+    // Of the menu and the segments of a choice, one alone takes room.
+    let twins = "[...document.querySelectorAll('.pick')].filter((b) => b.hidden === b.nextElementSibling.hidden \
+                 || [b, b.nextElementSibling].some((n) => n.hidden && getComputedStyle(n).display !== 'none')).length";
+    assert_eq!(page.ask(twins).await, Ok(json!(0)));
+
+    // The start says whose login it is, this host's alone too.
+    let from = "document.querySelector('#start .from')";
+    page.run("document.getElementById('new').click()").await;
+    page.until(&format!(
+        "!document.getElementById('new-workspace').hidden && {from}.innerText.includes('This host')"
+    ))
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run(
+        "document.getElementById('profile-name').value = 'work'; \
+         document.getElementById('add-profile').requestSubmit()",
+    )
+    .await;
+    page.until("document.querySelectorAll('#login-profiles li').length === 1")
+        .await;
+    let file = home.join(".config/brood/settings.json");
+    let kept = async |key: &str, value: &str| {
+        let since = Instant::now();
+        while !std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .is_some_and(|kept| kept[key] == value)
+        {
+            assert!(since.elapsed() < WAIT, "{key} was not kept as {value}");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+
+    // The menu opens at the value, and the keyboard chooses another.
+    page.run("document.querySelector('[data-settings-section=logins]').click()")
+        .await;
+    let button = "document.querySelector('[data-host-setting=\"logins.default\"] ~ .pick')";
+    page.run(&format!("{button}.focus(); {button}.click()"))
+        .await;
+    page.until("document.activeElement.textContent === \"The host's own\"")
+        .await;
+    for key in ["ArrowUp", "Enter"] {
+        for kind in ["keyDown", "keyUp"] {
+            let code = if key == "Enter" { 13 } else { 38 };
+            let text = if key == "Enter" && kind == "keyDown" {
+                "\r"
+            } else {
+                ""
+            };
+            page.call(
+                "Input.dispatchKeyEvent",
+                json!({ "type": kind, "key": key, "code": key, "windowsVirtualKeyCode": code, "text": text }),
+            )
+            .await;
+        }
+    }
+    page.until(&format!(
+        "{button}.textContent === 'Profile work' && document.activeElement === {button} \
+         && !document.querySelector('.choices:popover-open')"
+    ))
+    .await;
+    kept("logins.default", "work").await;
+
+    // Few options stand side by side.
+    page.run("document.querySelector('[data-settings-section=telemetry]').click()")
+        .await;
+    page.run("document.querySelector('#settings-telemetry .segments [value=grpc]').click()")
+        .await;
+    kept("telemetry.workspaces.protocol", "grpc").await;
+
+    // The start shows the new usual choice, and a choice in the segments is the start's.
+    page.run("document.getElementById('close-settings').click()")
+        .await;
+    page.run("document.getElementById('new').click()").await;
+    let chosen = format!("{from}.querySelector(':checked + span')?.textContent");
+    page.until(&format!("{chosen} === 'Profile work'")).await;
+    page.run(&format!(
+        "{from}.querySelector('.segments [value=host]').click()"
+    ))
+    .await;
+    assert_eq!(
+        page.ask("document.getElementById('logins').value").await,
+        Ok(json!("host"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_over() {
+    //! Verifies: API-uploads-written-into-workspace G-35
+    let (home, transcripts, claude) = conversations("page-images");
+    std::fs::write(home.join("agents.json"), "[]").unwrap();
+    const DOT: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let uploads = home.join(".brood/uploads");
+    std::fs::create_dir_all(&uploads).unwrap();
+    let image = uploads.join("17-a shot#1.png");
+    let decoded = std::process::Command::new("sh")
+        .args(["-c", r#"printf %s "$1" | base64 -d >"$2""#, "_", DOT])
+        .arg(&image)
+        .status()
+        .unwrap();
+    assert!(decoded.success());
+    let notes = uploads.join("18-notes.txt");
+    std::fs::write(&notes, "Some notes.").unwrap();
+    let [image, notes] = [&image, &notes].map(|p| p.display().to_string());
+    let of = |n: usize, role: &str, content: Value| {
+        json!({
+            "type": role, "uuid": format!("line-{n}"), "timestamp": format!("2026-12-20T00:{n:02}:00.000Z"),
+            "message": { "role": role, "content": content },
+        })
+        .to_string()
+    };
+    let used = |id: &str, name: &str, input: Value| json!([{ "type": "tool_use", "id": id, "name": name, "input": input }]);
+    let gave = |id: &str, content: Value| json!([{ "type": "tool_result", "tool_use_id": id, "content": content }]);
+    let png = |kind: &str| json!({ "type": "image", "source": { "type": "base64", "media_type": kind, "data": DOT } });
+    let gone = "/brood-none/gone.png";
+    const TALL: &str = "page-images-tall.png";
+    let lines = [
+        line(
+            1,
+            "user",
+            &format!("Look at this.\n\nAttached files:\n- {image}\n- {notes}"),
+        ),
+        of(
+            2,
+            "assistant",
+            used("read", "Read", json!({ "file_path": "/x.png" })),
+        ),
+        of(
+            3,
+            "user",
+            gave("read", json!([png("image/png"), png("image/svg+xml")])),
+        ),
+        of(
+            4,
+            "assistant",
+            used(
+                "send",
+                "SendUserFile",
+                json!({ "files": [image, gone], "caption": "Two shots" }),
+            ),
+        ),
+        of(5, "user", gave("send", json!("2 files delivered"))),
+        // Three at once, by a name in the Workspace's folder, each larger than 1 MiB.
+        of(
+            6,
+            "assistant",
+            used(
+                "tall",
+                "SendUserFile",
+                json!({ "files": [TALL, TALL, TALL] }),
+            ),
+        ),
+        of(7, "user", gave("tall", json!("3 files delivered"))),
+    ];
+    std::fs::write(
+        transcripts.join(format!("{FIRST}.jsonl")),
+        lines.join("\n") + "\n",
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "images").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    let drawn = page
+        .ask(
+            "(() => { const c = document.createElement('canvas'); [c.width, c.height] = [600, 340]; \
+             c.getContext('2d').fillRect(0, 0, 600, 340); return c.toDataURL().split(',')[1]; })()",
+        )
+        .await
+        .unwrap();
+    let tall = super::scratch().join("work").join(TALL);
+    let made = std::process::Command::new("sh")
+        .args([
+            "-c",
+            r#"printf %s "$1" | base64 -d >"$2" && head -c 2000000 /dev/zero >>"$2""#,
+            "_",
+        ])
+        .arg(drawn.as_str().unwrap())
+        .arg(&tall)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    page.run(OPEN_CHAT).await;
+    page.run(OPEN_MENU).await;
+    let entry = format!(r#"document.querySelector('#conversations-menu [title="{FIRST}"]')"#);
+    page.until(&format!("{entry} !== null")).await;
+    page.run(&format!("{entry}.click()")).await;
+
+    // The chat stays at its end while they load, and where the reader scrolled up, it stays there.
+    page.until(
+        "[...document.querySelectorAll('.message.sent img')].filter((i) => i.naturalHeight === 340).length === 3",
+    )
+    .await;
+    let left = "(() => { const c = document.getElementById('chat'); return c.scrollHeight - c.scrollTop - c.clientHeight; })()";
+    page.until(&format!("{left} < 2")).await;
+    // One that took its room and is not loaded yet, when an answer is drawn: the end stays in view.
+    page.run(
+        "document.querySelector('.message.sent:last-child').style.paddingBottom = '400px'; \
+         document.dispatchEvent(new Event('visibilitychange')); \
+         document.querySelector('.message.sent:last-child img').dispatchEvent(new Event('load'))",
+    )
+    .await;
+    page.until(&format!("{left} < 2")).await;
+    const UP: &str = "document.getElementById('chat').scrollTop -= 180;";
+    const LOADED: &str =
+        "document.querySelector('.message.sent:last-child img').dispatchEvent(new Event('load'));";
+    const FRAMES: &str =
+        "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))";
+    let to_end = format!("document.getElementById('chat').scrollTop = 1e6; {FRAMES}");
+    page.run(UP).await;
+    page.run(&format!("{FRAMES}.then(() => {{ {LOADED} }})"))
+        .await;
+    assert_eq!(page.ask(&format!("{left} > 170")).await, Ok(json!(true)));
+    // Also where the image loads before the page hears of the scrolling, and where the chat is
+    // drawn before that.
+    page.run(&to_end).await;
+    page.until(&format!("{left} < 2")).await;
+    page.run(&format!("{UP} {LOADED}")).await;
+    assert_eq!(page.ask(&format!("{left} > 170")).await, Ok(json!(true)));
+    page.run(&to_end).await;
+    page.until(&format!("{left} < 2")).await;
+    // The 30 ms are those of `draw` in app.js.
+    page.run(&format!(
+        "(() => {{ const later = window.setTimeout; \
+         window.setTimeout = (f, ms, ...rest) => later(ms !== 30 ? f : () => {{ \
+           window.setTimeout = later; {UP} f(); window.drawnAfterScroll = true; }}, ms, ...rest); }})()"
+    ))
+    .await;
+    // Asked for again, as a drawing that was due before goes by the timer of before.
+    page.until(
+        "window.drawnAfterScroll === true || \
+         (document.dispatchEvent(new Event('visibilitychange')), false)",
+    )
+    .await;
+    assert_eq!(page.ask(&format!("{left} > 170")).await, Ok(json!(true)));
+
+    // The prompt shows its image, its other file by name, and not their paths.
+    let shown =
+        |at: &str| format!("[...document.querySelectorAll('{at} img')].map((i) => i.naturalWidth)");
+    page.until(&format!(
+        "JSON.stringify({}) === '[1]'",
+        shown("#history .message.user")
+    ))
+    .await;
+    assert_eq!(
+        page.ask("document.querySelector('#history .message.user').innerText.split(/\\n+/)")
+            .await,
+        Ok(json!(["Look at this.", "notes.txt"]))
+    );
+    // What was handed over stands in the chat itself, and a file that is gone by its name.
+    page.until(&format!(
+        "JSON.stringify({}) === '[1]' && \
+         document.querySelector('.message.sent').innerText.split(/\\n+/).join() === 'Two shots,gone.png'",
+        shown(".message.sent:not(:last-child)")
+    ))
+    .await;
+    // A line opened at the end of the chat stays in view when the chat is drawn again.
+    page.run(&to_end).await;
+    page.until(&format!("{left} < 2")).await;
+    page.run(
+        "[...document.querySelectorAll('.step summary')].at(-1).click(); \
+         document.querySelector('.message.sent:last-child').style.paddingBottom = '1000px'; \
+         document.querySelector('.message.sent:last-child img').dispatchEvent(new Event('load'))",
+    )
+    .await;
+    assert_eq!(page.ask(&format!("{left} > 300")).await, Ok(json!(true)));
+
+    // The result of a tool shows the image it holds, and no other kind.
+    // The browser loads an image only near the view, so the reader scrolls to it.
+    page.run(
+        "document.querySelector('.step summary').click(); \
+         document.querySelector('.step').scrollIntoView()",
+    )
+    .await;
+    page.until(&format!(
+        "JSON.stringify({}) === '[1]' && \
+         document.querySelector('.step .result pre').textContent === '[image]'",
+        shown(".step .result")
+    ))
+    .await;
+    page.run("document.querySelector('.step .picture').click()")
+        .await;
+    page.until("document.getElementById('picture').open && document.querySelector('#picture img').naturalWidth === 1")
+        .await;
+    page.run("document.querySelector('#picture img').click()")
+        .await;
+    page.until("!document.getElementById('picture').open").await;
+    // Any other file opens beside the chat.
+    page.run("document.querySelector('.message.user .file').click()")
+        .await;
+    page.until("document.getElementById('preview-body').textContent.includes('Some notes.')")
+        .await;
+
+    // The page has its own font, also for its headings.
+    page.until("[...document.fonts].some((f) => f.family.includes('Hanken Grotesk') && f.status === 'loaded')")
+        .await;
+    assert_eq!(
+        page.ask("[...document.querySelectorAll('body, h1, h2, button')].every((n) => getComputedStyle(n).fontFamily.includes('Hanken Grotesk'))")
+            .await,
+        Ok(json!(true))
+    );
 }

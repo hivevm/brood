@@ -802,6 +802,7 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
         "/claude.js",
         "/conversations.js",
         "/tools.js",
+        "/pick.js",
         "/settings.js",
         "/style.css",
         "/icon.svg",
@@ -900,7 +901,7 @@ fn the_vendored_files_match_their_recorded_checksums() {
         assert_eq!(actual.split(' ').next(), Some(sum), "{file}");
         checked += 1;
     }
-    assert_eq!(checked, 3);
+    assert_eq!(checked, 7);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2329,16 +2330,17 @@ async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_con
     assert_eq!(state("alpha").unwrap(), "paused");
     fake.set_state("alpha", "running");
 
-    // Nor one whose Brood Server cannot be reached.
+    // Nor one whose Brood Server cannot be reached. Every tunnel fails meanwhile, since the server
+    // opens one for the forwards at a time of its own, which would take a single failure.
     let failures = &fake.tunnel_failures;
-    failures.store(1, std::sync::atomic::Ordering::SeqCst);
+    failures.store(u32::MAX, std::sync::atomic::Ordering::SeqCst);
     let (status, answer) = stop("alpha", "").await;
     assert_eq!(status, 409, "{answer}");
     assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
     let why = answer["error"].as_str().unwrap();
     assert!(why.contains("the exec failed"), "{why}");
-    failures.store(1, std::sync::atomic::Ordering::SeqCst);
     let (removal, _) = served.delete("/api/v1/workspaces/alpha").await;
+    failures.store(0, std::sync::atomic::Ordering::SeqCst);
     assert_eq!(removal, 409);
     assert_eq!(state("alpha").unwrap(), "running");
 
@@ -4164,6 +4166,7 @@ fn the_web_uis_scripts_declare_no_top_level_name_twice() {
         ("claude.js", include_str!("../web/claude.js")),
         ("conversations.js", include_str!("../web/conversations.js")),
         ("tools.js", include_str!("../web/tools.js")),
+        ("pick.js", include_str!("../web/pick.js")),
         ("settings.js", include_str!("../web/settings.js")),
     ] {
         let mut seen = std::collections::HashSet::new();

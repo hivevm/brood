@@ -660,6 +660,8 @@ impl Phase {
 pub struct Request {
     /// Run a Git URL's `initializeCommand` on the host (SEC-lifecycle-and-host-commands §4).
     pub allow_host_command: bool,
+    /// Run it only where it is this one, as a refusal named it.
+    pub host_command: Option<String>,
     /// The logins the call names (SEC-logins-chosen-per-program §2).
     pub logins: Option<Logins>,
     /// The logins a local folder gets where the call names none (§7 there).
@@ -1508,14 +1510,16 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
         Step::Running(_) => None,
         Step::Create | Step::Start(_) => plan.definition.lifecycle.initialize.clone(),
     };
-    if host_command.is_some() && plan.from_url && !plan.request.allow_host_command {
-        return Err(refuse(format!(
-            "{}: initializeCommand runs on the host, and brood runs it for a Git URL only on \
-             request (--allow-host-command, or allowHostCommand in the API); read the definition \
-             first. A clone into a host folder stays there, and brood up on that folder starts \
-             it as a local folder",
-            plan.definition.file.display()
-        )));
+    if let Some(command) = &host_command
+        && plan.from_url
+        && !plan.request.allow_host_command
+    {
+        // The definition may have changed since the user saw its command.
+        let command = command.to_string();
+        if plan.request.host_command.as_ref() != Some(&command) {
+            let file = plan.definition.file.clone();
+            return Err(CoreError::HostCommand { file, command });
+        }
     }
     Ok(Decision { step, host_command })
 }
@@ -2379,16 +2383,23 @@ mod tests {
             Some(existing(&source, "exited")),
             Some(existing(&source, "created")),
         ] {
-            let error = decide(&from_url, refused.as_ref()).unwrap_err().to_string();
-            assert!(
-                error.contains("initializeCommand runs on the host"),
-                "{error}"
-            );
+            let error = decide(&from_url, refused.as_ref()).unwrap_err();
+            let CoreError::HostCommand { command, .. } = &error else {
+                panic!("{error}");
+            };
+            assert_eq!(command, r#""echo host""#);
+            // The command may hold the value of a variable, so the message does not name it.
+            assert!(!error.to_string().contains("echo host"), "{error}");
         }
         let running = decide(&from_url, Some(&existing(&source, "running"))).unwrap();
         assert_eq!(running.step, Step::Running("c1".into()));
         assert_eq!(running.host_command, None);
 
+        // Allowed by its text, that command runs, and no other.
+        for (named, runs) in [(r#""echo host""#, true), (r#""echo other""#, false)] {
+            from_url.request.host_command = Some(named.into());
+            assert_eq!(decide(&from_url, None).is_ok(), runs, "{named}");
+        }
         from_url.request.allow_host_command = true;
         let asked = decide(&from_url, Some(&existing(&source, "exited"))).unwrap();
         assert_eq!(asked.step, Step::Start("c1".into()));
@@ -4879,6 +4890,7 @@ mod tests {
     async fn every_source_carries_the_request_whole_into_its_plan() {
         let request = Request {
             allow_host_command: true,
+            host_command: Some("\"make\"".into()),
             logins: Some(Logins::HOST),
             default_logins: Logins::NONE,
             trusted: Vec::new(),

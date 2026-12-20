@@ -192,7 +192,8 @@ beside the Workspace's name asks in each of these cases.
 *Start* there brings a stopped one back. It gives no permission: where a Git URL's definition has an
 `initializeCommand`, the Workspace reaches ports of the host, or its start command reads a variable
 of the host, use `brood up` with `--allow-host-command`, `--allow-host-ports`, or
-`--allow-host-env`. The web UI offers the variables with a checkbox. The container stays until then.
+`--allow-host-env`. The web UI offers the variables with a checkbox, and it shows the
+command with a button that runs it. The container stays until then.
 
 ### Rebuild a Workspace
 
@@ -211,7 +212,7 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
 - **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
   rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
   again, such as `--allow-host-command` or `--allow-host-path`. The web UI offers the paths and the
-  variables; a repository with an `initializeCommand` is rebuilt on the command line.
+  variables, and shows the `initializeCommand` with a button that runs this one on the host.
 - **A container of an older Brood** does not say whether its folder came from a Git URL. Its first
   rebuild treats a folder with a git remote as if it did, and asks for what it reaches of the host.
   It carries over no display of a Git URL either, so name `--display` again. `brood rm` and `brood
@@ -858,7 +859,9 @@ how long, such as *Reading notes.txt*, what a command is for, or *Running agent*
 does. Each tool it used stays above as a line: green once it is done, red where it failed, and grey
 where nothing is known of its end, as of one that waits for your permission. A command or an agent
 in the background is green once it was started. A click opens its input and its result, the first
-10,000 characters of each; an image in a result shows as *[image]*.
+10,000 characters of each, and the images of the result. Files that Claude Code hands to you stand
+in the chat itself, with what it says of them: an image shows, and any other opens beside the chat.
+A click on an image shows it as large as it fits.
 
 **What an agent reports.** The report of an agent, and that a command in the background ended, reach
 Claude Code as a user's message. The chat shows them as a line, such as *Report of an agent*, that
@@ -921,7 +924,8 @@ Any other, such as a skill in the Workspace's `.claude`, goes to Claude Code.
 
 **Files for a prompt.** A file pasted, dropped, or added with *+*, such as a screenshot, of at most
 20 MiB, goes into `.brood/uploads/` of the Workspace's folder, which git ignores, and the prompt
-names it. The files stay there until you delete them.
+names it. The chat shows an image among them, and any other file by its name. The files stay there
+until you delete them.
 
 ### Files beside the chat
 
@@ -938,7 +942,8 @@ such as `#333` is a link too. A hash of twelve digits is none, since it is rathe
 Strokes beside rendered Markdown stand for its headings: the colored one shows where you read, and
 under the pointer they open to a list that goes to the heading you click. Markdown larger than 256
 KiB, or with a line of more than 5,000 characters, shows as its source. A binary file is there only
-to download, and one larger than 1 MiB does not open.
+to download, and so is a text larger than 1 MiB. An image shows. A file larger than 20 MiB does not
+open.
 
 ### Remote Control
 

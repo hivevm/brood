@@ -4,7 +4,7 @@
 //! (API-server-relay-and-listen-ports §3).
 
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 use brood_proto::v1::dir_entry::Kind;
@@ -131,6 +131,13 @@ async fn open(path: String, logins: Vec<PathBuf>) -> Result<ReadFileStream, Stat
     let path = checked(&path)?;
     let opened = path.clone();
     let mut file = blocking(move || {
+        // Opening a pipe would wait for a writer that may never come.
+        if std::fs::metadata(&opened).is_ok_and(|m| m.file_type().is_fifo()) {
+            return Err(Status::failed_precondition(format!(
+                "{} is a pipe",
+                opened.display()
+            )));
+        }
         let file = std::fs::File::open(&opened).map_err(|e| io_status(&opened, e))?;
         let metadata = file.metadata().map_err(|e| io_status(&opened, e))?;
         if is_one_of(&metadata, &logins) {
@@ -301,6 +308,19 @@ mod tests {
             .await
             .unwrap();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn a_pipe_is_refused_and_not_waited_for() {
+        let pipe = std::env::temp_dir().join(format!("brood-pipe-{}", std::process::id()));
+        let _ = std::fs::remove_file(&pipe);
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        let opened = open(pipe.display().to_string(), Vec::new());
+        let limit = std::time::Duration::from_secs(20);
+        let error = tokio::time::timeout(limit, opened).await.unwrap();
+        assert_eq!(error.unwrap_err().code(), tonic::Code::FailedPrecondition);
+        let _ = std::fs::remove_file(&pipe);
     }
 
     #[test]

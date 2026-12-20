@@ -24,6 +24,8 @@ set -uo pipefail
 
 # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
+# A job of CI sets it for the integration check, and this self-test runs in the same job.
+unset BROOD_INTEGRATION
 RUNNER="$ROOT/scripts/check-all.sh"
 # The copies the cases run take a lock under $work, never the one of a run of this machine.
 export CHECK_ALL_LOCK="$work/lock"
@@ -63,6 +65,8 @@ stub() {
     [[ -n "$3" ]] && printf '# Inputs: %s\n' "$3"
     # shellcheck disable=SC2016 # the stub's arguments, not this script's
     printf '(($#)) && echo "ARGS %s: $*"\n' "$2"
+    # shellcheck disable=SC2016 # expanded in the stub
+    printf '[[ -z "${BROOD_INTEGRATION-}" ]] || echo "OPTIONS %s: $BROOD_INTEGRATION"\n' "$2"
     printf 'echo "RAN %s"\n' "$2"
   } > "$1/$2"
 }
@@ -259,14 +263,16 @@ declare -A ranged=(
   [scripts/check-fixups.sh]="T0 B0 H0"
 )
 # This project's own run lines: the release inputs always take an option, and the integration check
-# takes those of BROOD_INTEGRATION, which a job of CI sets (OPS-engine-tests-decided-in-ci §9).
-# Verifies: OPS-engine-tests-decided-in-ci
+# reads those of BROOD_INTEGRATION, which a job of CI sets (OPS-engines-tested-by-ci §9), from
+# the environment the runner leaves it.
+# Verifies: OPS-engines-tested-by-ci
 own_args='^ARGS scripts/build-release\.sh: --check-inputs$'
-unset BROOD_INTEGRATION
 d="$(repo ci)"
 out="$(BROOD_INTEGRATION="--require-engine --checklist" bash "$d/scripts/check-all.sh" --verbose 2>&1)"
 check "the integration check gets the options BROOD_INTEGRATION names" \
-  grep -qxF "ARGS scripts/check-integration.sh: --require-engine --checklist" <<< "$out"
+  grep -qxF "OPTIONS scripts/check-integration.sh: --require-engine --checklist" <<< "$out"
+check "the integration check gets no argument, since 'nuc gate' reads no line with a variable" \
+  test "$(grep -c '^ARGS scripts/check-integration\.sh:' <<< "$out")" -eq 0
 out="$(bash "$d/scripts/check-all.sh" --ci T0 B0 H0 --verbose 2>&1)"; rc=$?
 check "--ci passes" test "$rc" -eq 0
 for s in "${!ranged[@]}"; do

@@ -27,6 +27,25 @@ impl Command {
     }
 }
 
+/// On one line, for a user who decides whether it may run: what a repository wrote moves no cursor
+/// and hides nothing, and no two commands read alike.
+impl std::fmt::Display for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Shell(text) => write!(f, "{text:?}"),
+            Self::Exec(argv) => write!(f, "{argv:?}"),
+            Self::Parallel(entries) => {
+                write!(f, "{{")?;
+                for (i, (name, command)) in entries.iter().enumerate() {
+                    let before = if i == 0 { "" } else { ", " };
+                    write!(f, "{before}{name:?}: {command}")?;
+                }
+                write!(f, "}}")
+            }
+        }
+    }
+}
+
 /// The lifecycle commands a Definition names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lifecycle {

@@ -70,17 +70,17 @@
         <p id="start-hint" class="muted"></p>
         <fieldset id="start-logins">
           <legend>Logins</legend>
-          <label class="check"><input type="checkbox" id="login-gh"> GitHub CLI (gh) with its login</label>
-          <label class="check"><input type="checkbox" id="login-claude"> Claude Code with its login</label>
-          <label class="from">Login from
-            <select id="logins" data-login-profiles>
-              <option value="host">this host</option>
+          <label class="toggle">GitHub CLI (gh) with its login <input type="checkbox" role="switch" id="login-gh"></label>
+          <label class="toggle">Claude Code with its login <input type="checkbox" role="switch" id="login-claude"></label>
+          <div class="from"><span>Login from</span>
+            <select id="logins" aria-label="Login from" data-login-profiles data-segments>
+              <option value="host">This host</option>
             </select>
-          </label>
+          </div>
           <p id="logins-note" class="muted" aria-live="polite"></p>
         </fieldset>
-        <label class="check" title="Shares the chat with claude.ai and the Claude app as soon as the Workspace runs">
-          <input type="checkbox" id="start-remote"> Open Claude Code with Remote Control
+        <label class="toggle" title="Shares the chat with claude.ai and the Claude app as soon as the Workspace runs">
+          Open Claude Code with Remote Control <input type="checkbox" role="switch" id="start-remote">
         </label>
         <div class="row"><button type="submit">Start</button></div>
       </form>
@@ -94,6 +94,16 @@
         <span id="start-source" class="muted"></span>
       </header>
       <div id="start-log" aria-live="polite"></div>
+      <fieldset id="start-command" hidden>
+        <legend>What the definition runs on this host</legend>
+        <p class="muted">Its <code>initializeCommand</code> runs as you, outside any container. Go on only where
+          you trust the repository, and read the files the command calls: they are not shown here. The
+          permission holds for this command and the next start alone.</p>
+        <p id="start-command-changed" class="error" role="alert" hidden>The definition changed since you allowed
+          its command, so nothing ran. This is the new one.</p>
+        <pre id="start-command-text"></pre>
+        <button type="button" id="start-with-command">Run it on this host and start</button>
+      </fieldset>
       <fieldset id="start-access" hidden>
         <legend>What the definition reaches of this host</legend>
         <p class="muted">Read its devcontainer.json first. Nothing is checked, and nothing you check
@@ -387,20 +397,20 @@
             <input type="number" data-setting="terminalSize" min="8" max="32" step="1">
           </label>
           <label>Blinking cursor
-            <input type="checkbox" data-setting="terminalBlink">
+            <input type="checkbox" role="switch" data-setting="terminalBlink">
           </label>
         </section>
         <section id="settings-chat" aria-labelledby="settings-chat-title" hidden>
           <h3 id="settings-chat-title">Chat</h3>
           <label>Suggest the next prompt
-            <input type="checkbox" data-setting="promptSuggestions">
+            <input type="checkbox" role="switch" data-setting="promptSuggestions">
           </label>
           <p class="muted">Claude Code asks its model once more after an answer, which counts toward your usage limit.</p>
         </section>
         <section id="settings-starts" aria-labelledby="settings-starts-title" hidden>
           <h3 id="settings-starts-title">Starts</h3>
           <label><span>Install Claude Code where a Workspace lacks it <small></small></span>
-            <input type="checkbox" data-host-setting="start.claude">
+            <input type="checkbox" role="switch" data-host-setting="start.claude">
           </label>
           <label><span>Clone Git URLs into this folder of the host <small></small></span>
             <input type="text" data-host-setting="start.cloneInto" placeholder="Brood's volume" spellcheck="false">
@@ -408,14 +418,14 @@
         </section>
         <section id="settings-logins" aria-labelledby="settings-logins-title" hidden>
           <h3 id="settings-logins-title">Logins</h3>
-          <label><span>Logins of a local folder's new Workspace <small></small></span>
-            <select data-host-setting="logins.default" data-login-profiles>
+          <div class="setting"><span>Logins of a local folder's new Workspace <small></small></span>
+            <select aria-label="Logins of a local folder's new Workspace" data-host-setting="logins.default" data-login-profiles>
               <option value="host">The host's own</option>
               <option value="host:claude">The host's own of Claude Code alone</option>
               <option value="host:gh">The host's own of gh alone</option>
               <option value="none">None</option>
             </select>
-          </label>
+          </div>
           <p class="muted">A profile keeps logins of Claude Code and gh apart from the host's own. Start a Workspace with it and sign in there; each Workspace of the profile then has the login.</p>
           <ul id="login-profiles" class="profiles"></ul>
           <form id="add-profile" class="with-button">
@@ -444,13 +454,13 @@
           <p class="muted">What Claude Code in a new container sends to the collector of the section Telemetry: its costs, its tools, and the account of its login, but no prompt and no answer. A Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
           <p class="muted" data-telemetry-note></p>
           <label><span>Claude Code sends telemetry <small></small></span>
-            <input type="checkbox" data-host-setting="claude.telemetry">
+            <input type="checkbox" role="switch" data-host-setting="claude.telemetry">
           </label>
           <label><span>It sends traces too, a beta of Claude Code <small></small></span>
-            <input type="checkbox" data-host-setting="claude.telemetryTraces">
+            <input type="checkbox" role="switch" data-host-setting="claude.telemetryTraces">
           </label>
           <label><span>It names the repository <small></small></span>
-            <input type="checkbox" data-host-setting="claude.telemetryRepository">
+            <input type="checkbox" role="switch" data-host-setting="claude.telemetryRepository">
           </label>
           <label><span>Milliseconds between two exports of logs <small></small></span>
             <input type="number" data-host-setting="claude.telemetryLogInterval" min="1000" step="1000">
@@ -467,21 +477,21 @@
           <label><span>The collector's address as a container reaches it <small></small></span>
             <input type="text" data-host-setting="telemetry.workspaces.endpoint" placeholder="http://172.17.0.1:4318" spellcheck="false">
           </label>
-          <label><span>Protocol <small></small></span>
-            <select data-host-setting="telemetry.workspaces.protocol">
+          <div class="setting"><span>Protocol <small></small></span>
+            <select aria-label="Protocol" data-host-setting="telemetry.workspaces.protocol" data-segments>
               <option>http/protobuf</option>
               <option>http/json</option>
               <option>grpc</option>
             </select>
-          </label>
+          </div>
           <label><span>Send metrics <small></small></span>
-            <input type="checkbox" data-host-setting="telemetry.workspaces.metrics">
+            <input type="checkbox" role="switch" data-host-setting="telemetry.workspaces.metrics">
           </label>
           <label><span>Send logs <small></small></span>
-            <input type="checkbox" data-host-setting="telemetry.workspaces.logs">
+            <input type="checkbox" role="switch" data-host-setting="telemetry.workspaces.logs">
           </label>
           <label><span>Send traces <small></small></span>
-            <input type="checkbox" data-host-setting="telemetry.workspaces.traces">
+            <input type="checkbox" role="switch" data-host-setting="telemetry.workspaces.traces">
           </label>
           <label><span>Milliseconds between two exports of metrics <small></small></span>
             <input type="number" data-host-setting="telemetry.workspaces.metricInterval" min="1000" step="1000">
@@ -495,6 +505,7 @@
       </footer>
     </div>
   </dialog>
+  <dialog id="picture" aria-label="Image"></dialog>
   <aside id="details" aria-label="Details" hidden>
     <section>
       <h2>Environment</h2>

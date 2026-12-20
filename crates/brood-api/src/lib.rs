@@ -85,6 +85,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../web/tools.js"),
     ),
     (
+        "/pick.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("../web/pick.js"),
+    ),
+    (
         "/settings.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/settings.js"),
@@ -113,6 +118,26 @@ const FILES: &[(&str, &str, &[u8])] = &[
         "/vendor/addon-fit.mjs",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/vendor/addon-fit.mjs"),
+    ),
+    (
+        "/vendor/hanken-grotesk-latin-wght-normal.woff2",
+        "font/woff2",
+        include_bytes!("../web/vendor/hanken-grotesk-latin-wght-normal.woff2"),
+    ),
+    (
+        "/vendor/hanken-grotesk-latin-wght-italic.woff2",
+        "font/woff2",
+        include_bytes!("../web/vendor/hanken-grotesk-latin-wght-italic.woff2"),
+    ),
+    (
+        "/vendor/hanken-grotesk-latin-ext-wght-normal.woff2",
+        "font/woff2",
+        include_bytes!("../web/vendor/hanken-grotesk-latin-ext-wght-normal.woff2"),
+    ),
+    (
+        "/vendor/hanken-grotesk-latin-ext-wght-italic.woff2",
+        "font/woff2",
+        include_bytes!("../web/vendor/hanken-grotesk-latin-ext-wght-italic.woff2"),
     ),
 ];
 
@@ -172,8 +197,8 @@ impl Settings {
     }
 }
 
-/// The largest file `GET .../file` sends.
-pub const MAX_FILE: usize = 1024 * 1024;
+/// The largest file `GET .../file` sends: each one uploaded, such as a screenshot.
+pub const MAX_FILE: usize = MAX_UPLOAD;
 /// The most of each output stream `POST .../claude` keeps; the rest is dropped.
 pub const MAX_OUTPUT: usize = 4 * 1024 * 1024;
 /// The largest file `POST .../uploads` takes.
@@ -1631,6 +1656,9 @@ struct StartOptions {
     /// Run the host command of a Git URL's definition (SEC-lifecycle-and-host-commands §4).
     #[serde(rename = "allowHostCommand", default)]
     allow_host_command: bool,
+    /// Run it only where it is this one, as the refusal named it.
+    #[serde(rename = "hostCommand")]
+    host_command: Option<String>,
     /// The host's paths and variables a Git URL's definition may reach, by name
     /// (SEC-host-access-asked-for-urls §4).
     #[serde(rename = "allowHostPaths", default)]
@@ -1792,9 +1820,10 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
 }
 
 /// Why a start ended: its message, and what a client can allow for another start
-/// (SEC-host-access-asked-for-urls §5).
+/// (SEC-host-access-asked-for-urls §5, SEC-lifecycle-and-host-commands §4).
 struct StartError {
     message: String,
+    host_command: Option<String>,
     host_access: Option<Box<brood_core::host_access::HostAccess>>,
 }
 
@@ -1809,16 +1838,19 @@ impl StartError {
                 "env": access.env,
             });
         }
+        if let Some(command) = &self.host_command {
+            value["hostCommand"] = command.as_str().into();
+        }
         value
     }
 }
 
 impl From<String> for StartError {
     fn from(message: String) -> Self {
-        let host_access = None;
         Self {
             message,
-            host_access,
+            host_command: None,
+            host_access: None,
         }
     }
 }
@@ -1832,12 +1864,14 @@ impl From<&str> for StartError {
 impl From<brood_core::CoreError> for StartError {
     fn from(error: brood_core::CoreError) -> Self {
         let message = error.to_string();
-        let host_access = match error {
-            brood_core::CoreError::HostAccess(access) => Some(access),
-            _ => None,
+        let (host_access, host_command) = match error {
+            brood_core::CoreError::HostAccess(access) => (Some(access), None),
+            brood_core::CoreError::HostCommand { command, .. } => (None, Some(command)),
+            _ => (None, None),
         };
         Self {
             message,
+            host_command,
             host_access,
         }
     }
@@ -1882,6 +1916,7 @@ async fn run_start_steps<B: Backend>(
             exports: shared.exports,
             request: workspace::Request {
                 allow_host_command: options.allow_host_command,
+                host_command: options.host_command,
                 logins,
                 allowed: brood_core::host_access::Allowed {
                     paths: options.allow_host_paths,

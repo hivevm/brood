@@ -1,3 +1,9 @@
+/* The font of the page, but for code. Its ranges are those of the package it comes from. */
+@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-ext-wght-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Hanken Grotesk"; font-style: italic; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-ext-wght-italic.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-wght-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Hanken Grotesk"; font-style: italic; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-wght-italic.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
 :root {
   color-scheme: light dark;
   --bg: light-dark(#ffffff, #262624);
@@ -17,11 +23,12 @@
   --bar-memory: light-dark(#d9773b, #ec9a66);
   --send: light-dark(#c6613f, #d97757);
   --check: light-dark(#2f7de1, #6f9ff0);
+  --off: light-dark(#c4c3bd, #5a5a55);
   --link: light-dark(#1a5fb4, #7fabf2);
   --radius: 0.6rem;
   /* The messages are as wide as the prompt. */
   --chat-width: 48rem;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family: "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 15px;
 }
 
@@ -128,7 +135,7 @@ pre {
 
 h1 {
   margin: 0;
-  font: 600 1.45rem/1 Georgia, "Times New Roman", serif;
+  font: 600 1.45rem/1 "Hanken Grotesk", system-ui, sans-serif;
   letter-spacing: -0.01em;
 }
 
@@ -320,14 +327,14 @@ main {
   margin: 0 auto;
 }
 
-#start h2 { margin: 0 0 0.8rem; font: 500 1.6rem/1.2 Georgia, "Times New Roman", serif; }
+#start h2 { margin: 0 0 0.8rem; font: 500 1.6rem/1.2 "Hanken Grotesk", system-ui, sans-serif; }
 #start > label { font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem; }
 #start-hint { margin: 0; }
 .with-button { display: flex; gap: 0.45rem; }
 .with-button input { flex: 1; min-width: 0; }
 #add-trusted { flex-wrap: wrap; }
 #add-trusted input { flex-basis: 100%; }
-#add-trusted select { flex: 1; min-width: 0; }
+#add-trusted .pick { flex: 1; min-width: 0; }
 
 #folder-chooser, #rebuild {
   width: min(36rem, calc(100vw - 2rem));
@@ -338,14 +345,16 @@ main {
   border-radius: var(--radius);
 }
 #folder-chooser::backdrop, #rebuild::backdrop { background: rgb(0 0 0 / 0.35); }
-#folder-chooser h2, #rebuild h2 { margin: 0 0 0.6rem; font: 500 1.25rem/1.2 Georgia, "Times New Roman", serif; }
+#folder-chooser h2, #rebuild h2 { margin: 0 0 0.6rem; font: 500 1.25rem/1.2 "Hanken Grotesk", system-ui, sans-serif; }
 #folder-chooser .entries { height: min(22rem, 50vh); margin-top: 0.5rem; }
 #folder-chooser p, #rebuild p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
 #folder-chooser .row, #rebuild .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
+#rebuild .row { margin-top: 1rem; }
 #start fieldset { margin: 0.6rem 0 0; padding: 0.3rem 0.8rem 0.6rem; border: 1px solid var(--line); border-radius: 0.6rem; }
 #start legend { padding: 0 0.3rem; font-size: 0.85rem; color: var(--muted); }
 #start .from { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; font-size: 0.85rem; color: var(--muted); }
-#start .from select { flex: 1; min-width: 0; }
+#start .from { justify-content: space-between; min-height: 2.2rem; }
+#start .from .pick { flex: 0 1 15rem; }
 #logins-note { margin: 0.4rem 0 0; font-size: 0.8rem; }
 #logins-note:empty { display: none; }
 #start .row { display: flex; justify-content: flex-end; margin-top: 0.5rem; }
@@ -378,29 +387,66 @@ main {
 .settings h3 { margin: 0 0 0.4rem; font-size: 0.95rem; font-weight: 600; }
 .settings label, .settings .setting { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.2rem; border-bottom: 1px solid var(--line); }
 .settings label:last-child, .settings .setting:last-child { border-bottom: 0; }
-.settings select, .settings input[type="number"] { width: 11rem; }
+.settings input[type="number"] { width: 11rem; }
+.settings .setting .pick { flex: 0 0 15rem; }
 .settings input[type="text"] { flex: 0 0 15rem; width: 15rem; }
 .profiles { list-style: none; margin: 0.6rem 0; padding: 0; }
 .profiles li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; }
-.settings label small { display: block; color: var(--muted); }
+:is(.settings label, .settings .setting) small { display: block; color: var(--muted); }
 .settings .error { color: var(--danger); font-size: 0.85rem; }
 .settings .error:empty { display: none; }
-.settings input[type="checkbox"] { width: 1.1rem; height: 1.1rem; margin: 0; }
 
-/* One choice out of a few, each an icon: the radio button lies unseen over its icon. */
-:is(.settings, #preview) .segments { display: flex; padding: 1px; background: var(--selected); border: 1px solid var(--line); border-radius: 0.5rem; }
-:is(.settings, #preview) .segments label { position: relative; display: flex; align-items: center; justify-content: center; width: 1.75rem; min-height: 1.6rem; border: 0; border-radius: 0.4rem; }
-:is(.settings, #preview) .segments label:has(:checked) { background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
-:is(.settings, #preview) .segments label:has(:focus-visible) { outline: 2px solid var(--muted); }
-:is(.settings, #preview) .segments input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+/* One choice out of a few, each an icon or a word: the radio button lies unseen over it. */
+:is(.settings, #preview, #start) .segments { display: flex; padding: 1px; background: var(--selected); border: 1px solid var(--line); border-radius: 0.5rem; }
+:is(.settings, #preview, #start) .segments label { position: relative; display: flex; align-items: center; justify-content: center; width: 1.75rem; min-height: 1.6rem; border: 0; border-radius: 0.4rem; }
+:is(.settings, #preview, #start) .segments label:has(:checked) { background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+:is(.settings, #preview, #start) .segments label:has(:focus-visible) { outline: 2px solid var(--muted); }
+:is(.settings, #preview, #start) .segments input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 
 @media (max-width: 40rem) {
   .settings { grid-template: "head" auto "nav" auto "panes" minmax(0, 1fr) "foot" auto / minmax(0, 1fr); }
   .settings > nav { display: flex; border-right: 0; border-bottom: 1px solid var(--line); }
 }
 
+:is(.settings, #start) :is(.segments, .pick)[hidden] { display: none; }
+:is(.settings, #start) .segments label:has(:checked) { color: var(--text); }
+:is(.settings, #start) .segments label:has(span) { width: auto; padding: 0 0.7rem; font-size: 0.85rem; white-space: nowrap; }
+.segments:has(:disabled) { opacity: 0.55; }
+
+/* What is on or off is a switch. What is picked out of a list, or asked for once, is a box to check. */
+input:is([type="checkbox"], [type="radio"]) {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--muted);
+  border-radius: 0.3rem;
+  cursor: pointer;
+}
+input[type="radio"] { border-radius: 50%; }
+input:is([type="checkbox"], [type="radio"]):focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+input:is([type="checkbox"], [type="radio"]):disabled { opacity: 0.55; cursor: default; }
+input[type="checkbox"]:checked { background: var(--check); border-color: var(--check); }
+input[type="checkbox"]:not([role="switch"]):checked::before { content: ""; position: absolute; left: 0.32rem; top: 0.1rem; width: 0.3rem; height: 0.58rem; border: solid #ffffff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+input[type="radio"]:checked { border: 0.32rem solid var(--check); }
+input[role="switch"] { width: 2.1rem; height: 1.2rem; background: var(--off); border: 0; border-radius: 1rem; transition: background 0.15s; }
+input[role="switch"]::before { content: ""; position: absolute; left: 0.15rem; top: 0.15rem; width: 0.9rem; height: 0.9rem; background: #ffffff; border-radius: 50%; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: translate 0.15s; }
+input[role="switch"]:checked::before { translate: 0.9rem; }
+@media (prefers-reduced-motion: reduce) { input[role="switch"], input[role="switch"]::before { transition: none; } }
+/* The system's colours would hide the state. */
+@media (forced-colors: active) { input:is([type="checkbox"], [type="radio"]) { appearance: auto; } input::before { display: none; } .segments label:has(:checked) { outline: 2px solid; } }
+
+/* A choice with a menu, from pick.js. */
+.pick { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; padding: 0.4rem 0.6rem; background: var(--sunken); text-align: left; }
+.pick .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick svg { color: var(--muted); }
+.pick:disabled { cursor: default; }
+
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.2rem; font-size: 0.85rem; }
 .check { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem; }
-.check input { width: auto; margin: 0; }
 
 /* What a start reports, at its own place in the middle. */
 #starting { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -417,8 +463,10 @@ main {
 .phases .warning::marker { content: "⚠ "; }
 .phases .error { color: var(--danger); list-style: none; margin-left: -1.8rem; }
 
-#start-access { margin: 0 1rem 0.75rem; border: 1px solid var(--line); border-radius: 6px; }
-#start-access .check { display: block; overflow-wrap: anywhere; }
+#start-access, #start-command { margin: 0 1rem 0.75rem; border: 1px solid var(--line); border-radius: 6px; }
+#start-command .error { color: var(--danger); font-size: 0.85rem; }
+#start-command pre { max-height: 10rem; margin: 0.5rem 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#start-access .check { overflow-wrap: anywhere; }
 
 #workspace { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #workspace[hidden] { display: none; }
@@ -537,7 +585,7 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 .question .answers { display: flex; gap: 0.5rem; }
 .question fieldset { display: flex; flex-direction: column; gap: 0.3rem; border: none; margin: 0; padding: 0; }
 .question legend { font-weight: 600; margin-bottom: 0.3rem; }
-.question label { display: flex; gap: 0.5rem; align-items: baseline; }
+.question label { display: flex; gap: 0.5rem; align-items: flex-start; }
 .question .about { display: block; font-size: 0.85rem; color: var(--muted); }
 .message.steps { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); }
 .step { min-width: 0; }
@@ -778,6 +826,22 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 .choices svg.tick { color: var(--check); }
 .choices hr { margin: 0.35rem 0.6rem; border: none; border-top: 1px solid var(--line); }
 
+/* An image in the chat, which a click shows as large as it fits. */
+button.picture { display: block; max-width: 100%; padding: 0; overflow: hidden; background: var(--sunken); border-radius: 0.8rem; cursor: zoom-in; }
+button.picture img { display: block; max-width: 100%; max-height: 24rem; }
+button.picture:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+.pictures { display: flex; flex-direction: column; align-items: flex-start; gap: 0.5rem; }
+.step .pictures { margin-left: 0.95rem; }
+.message .files button.picture img { max-height: 12rem; }
+.message .files li:has(.picture), .attachments li:has(img) { padding: 0; background: none; border: 0; }
+.attachments li img { max-width: 8rem; max-height: 4rem; border: 1px solid var(--line); border-radius: 0.5rem; }
+button.file { padding: 0; font-size: inherit; background: none; border: 0; overflow-wrap: anywhere; text-align: left; }
+button.file:hover { text-decoration: underline; }
+#picture { max-width: 96vw; max-height: 96vh; padding: 0; background: none; border: 0; cursor: zoom-out; }
+#picture img { display: block; max-width: 96vw; max-height: 96vh; border-radius: 0.5rem; background: var(--panel); }
+#picture::backdrop { background: rgb(0 0 0 / 0.6); }
+#preview-body > img { display: block; max-width: calc(100% - 2rem); margin: 1rem; }
+
 .attachments, .slash {
   list-style: none;
   width: 100%;
@@ -802,8 +866,10 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 .attachments li.uploading { color: var(--muted); }
 .attachments li.failed { color: var(--danger); }
 .attachments li button { padding: 0 0.35rem; font-size: 0.8rem; background: transparent; border-color: transparent; }
-.message .files { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.3rem; list-style: none; margin: 0.3rem 0 0; padding: 0; }
+.message .files { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 0.3rem; list-style: none; margin: 0.3rem 0 0; padding: 0; }
 .message .files li { padding-right: 0.6rem; color: var(--muted); }
+.message.sent .files { flex-direction: column; justify-content: flex-start; gap: 0.5rem; }
+.message.sent .files button.picture img { max-height: 24rem; }
 .message.user { flex-direction: column; align-items: flex-end; }
 
 .slash {

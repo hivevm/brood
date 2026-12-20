@@ -4,7 +4,7 @@
 #
 # AGENTS.md §5 requires these checks to pass before pushing. The host's CI runs this script with
 # --ci (NUC-host-is-an-adapter §4), once per engine, each in a job of its own
-# (OPS-engine-tests-decided-in-ci); the rule docs/check-lists of check-docs.sh
+# (OPS-engines-tested-by-ci); the rule docs/check-lists of check-docs.sh
 # holds that every script under scripts/ runs here, and the check of the host's adapter holds that
 # each gate job calls it and runs no script itself, and that the required status checks name each
 # job. A script that runs on a human's instruction only is named on an '# On instruction:' line
@@ -33,8 +33,9 @@
 # tree against the merge base with origin/main, else main, untracked files included. A path in
 # that line is a file, or with a trailing '/' a directory. A self-test without the line or naming
 # a path that does not exist runs, and so does everything on main or without such a merge base.
-# The checks, the sensors, and a project's build, test, and lint always run. The hooks run this
-# mode before a push and on the conclusion of a conflicted merge. CI runs every self-test of a
+# The checks, the sensors, and a project's build, test, and lint always run. Where nuc is
+# installed, the hooks run this list in this mode, by 'nuc gate --changed', before a push and on the
+# conclusion of a conflicted merge (NUC-checks-are-bash §3). CI runs every self-test of a
 # pull request that changes a path under scripts/, .agents/skills/, or .githooks/, and on main, so
 # a change of a script is still decided before it reaches main; any other pull request runs a
 # self-test by its inputs, as this mode does.
@@ -52,8 +53,8 @@
 # With a target, the paths the pull request changes decide which self-tests run, as said above.
 # CHECK_ALL_JOBS=<n> runs at most n checks at once, 1 one after another; the default is the
 # number of processors.
-# BROOD_INTEGRATION=<options> hands its words to scripts/check-integration.sh as options, such as
-# '--require-engine --checklist' (OPS-engine-tests-decided-in-ci §9); the default is none.
+# BROOD_INTEGRATION=<options> reaches scripts/check-integration.sh, which takes its words as options,
+# such as '--require-engine --checklist' (OPS-engines-tested-by-ci §9); the default is none.
 # One run holds a lock while it runs, and another waits for it; CHECK_ALL_LOCK=<dir> names the
 # lock, by default /tmp/check-all-<uid>.lock: one path for every session of the user, whatever
 # its environment.
@@ -316,6 +317,8 @@ flush() {
   done
 }
 
+# The hooks pre-commit and pre-merge-commit run the documentation check by its label, by 'nuc gate
+# --only "Documentation consistency"', so the label stays as it is.
 run "Documentation self-test" scripts/test-check-docs.sh
 run "Documentation consistency" scripts/check-docs.sh
 run "Budget check self-test" scripts/test-check-budget.sh
@@ -379,15 +382,15 @@ run "Build" scripts/check-build.sh
 # Its publishing job attests and uploads with commands of its own, which no push could run.
 # Not a gate: .github/workflows/release.yml
 # The idle test of the Exec Tunnel takes ten minutes, runs weekly, and gates no pull request
-# (OPS-engine-tests-decided-in-ci §11).
+# (OPS-engines-tested-by-ci §11).
 # Not a gate: .github/workflows/idle-tunnel.yml
 run "Build release self-test" scripts/test-build-release.sh
 run "Release inputs" scripts/build-release.sh --check-inputs
 run "Integration check self-test" scripts/test-check-integration.sh
-# BROOD_INTEGRATION holds options for it, which a job of CI sets
-# (OPS-engine-tests-decided-in-ci §9). Without it, the tests skip where no engine answers.
-read -r -a integration_options <<< "${BROOD_INTEGRATION-}"
-run "Integration" scripts/check-integration.sh "${integration_options[@]}"
+# It takes the options a job of CI sets from BROOD_INTEGRATION itself
+# (OPS-engines-tested-by-ci §9), since 'nuc gate' reads no line that passes a variable.
+# Without it, the tests skip where no engine answers.
+run "Integration" scripts/check-integration.sh
 # The adapter of each host (NUC-host-is-an-adapter §3): every self-test, check, and sensor of a
 # subdirectory of scripts/host/, found by its name, but a sensor whose header says it runs on
 # instruction. Deleting a host's subdirectory deletes its checks.

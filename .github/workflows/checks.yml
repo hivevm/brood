@@ -1,27 +1,28 @@
 name: Checks
 
-# Enforces the repository's rules as CI. Each job calls scripts/check-all.sh, the same runner the
-# git hooks run locally, and runs no script beside it (NUC-host-is-an-adapter §4). The runner holds
-# the one list of checks, sensors, and self-tests; the rule github/check-lists of
-# scripts/host/github/check-github.sh holds that each job of a workflow calls it, and that the
-# required checks named in CONTRIBUTING.md name these jobs. On a pull request that changes a path
-# under scripts/, .agents/skills/, or .githooks/, and on main, the runner runs every self-test; on
-# any other pull request it runs a self-test by its inputs (NUC-checks-are-bash §6). It shows all
-# each check and sensor printed, with --verbose, for the reviewer. Each script's header says what
-# it checks and which ADR it holds.
+# Enforces the repository's rules as CI. Each job calls scripts/check-all.sh, the runner whose list
+# the git hooks run locally by 'nuc gate', and runs no script beside it (NUC-host-is-an-adapter
+# §4). The runner holds the one list of checks, sensors, and self-tests; the rule
+# github/check-lists of scripts/host/github/check-github.sh holds that each job of a workflow calls
+# it, and that the required checks named in CONTRIBUTING.md name these jobs. On a pull request that
+# changes a path under scripts/, .agents/skills/, or .githooks/, and on main, the runner runs every
+# self-test; on any other pull request it runs a self-test by its inputs (NUC-checks-are-bash §6).
+# It shows all each check and sensor printed, with --verbose, for the reviewer. Each script's
+# header says what it checks and which ADR it holds.
 #
 # The template runs one job. This project runs one per engine its tests need, under the names its
-# accepted ADRs give them (OPS-engine-tests-decided-in-ci):
+# accepted ADRs give them (OPS-engines-tested-by-ci):
 #
 #   build        the checks, and the workspace's format, lint, build, and test, without an engine
 #                (OPS-rust-workspace-without-protoc)
 #   integration  the tests that need an engine as well, on the runner's Docker
-#                (OPS-engine-tests-decided-in-ci §4)
+#                (OPS-engines-tested-by-ci §4)
 #   podman, kiri Q-4's checklist as well, on the other engines Q-4 names
 #                (ARC-host-ids-gated-per-engine §8)
 #
 # DOCKER_HOST names the engine, so the docker CLI of the check and bollard both reach it.
-# BROOD_INTEGRATION holds the options scripts/check-all.sh hands to scripts/check-integration.sh.
+# BROOD_INTEGRATION holds the options of scripts/check-integration.sh, which scripts/check-all.sh
+# hands it through the environment.
 # CHECK_ALL_JOBS is 1 beside an engine, so that no other check takes time from the engine tests.
 #
 # Nothing is installed but nuc, the Rust toolchain, and those engines. ShellCheck, which the shell

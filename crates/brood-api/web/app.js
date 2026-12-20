@@ -7,6 +7,8 @@ import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as renderMarkdown } from "/markdown.js";
 import { Held, isHeld, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
+import "/pick.js";
+import { isImage } from "/tools.js";
 import { hostSettings, onChange, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
@@ -293,10 +295,12 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
+  // What was allowed to run on the host holds for this start alone.
+  const { hostCommand, ...again } = request;
   const start = {
     // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
     // runs.
-    request: { ...request, withRemote, rebuild, had },
+    request: { ...again, withRemote, rebuild, had },
     withRemote,
     source,
     label: rebuild ?? (source.split(/[/:]/).pop().replace(/\.git$/, "") || source),
@@ -304,6 +308,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     name: null,
     // Whether it was refused for want of the host's logins.
     wantsLogins: false,
+    // The command on the host it was refused for.
+    hostCommand: null,
     // The host's paths and variables it was refused for, each with whether the user checked it.
     access: null,
     // Whether its Workspace opens by itself once it runs, while the user still looks at the start.
@@ -357,6 +363,13 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     } else if (message.error) {
       note(message.error, "error");
       start.wantsLogins = message.error.includes(loginsRefused);
+      start.hostCommand = message.hostCommand ?? null;
+      // Another one than the user allowed: a click meant for the first must not allow it.
+      start.isOtherCommand = Boolean(hostCommand && start.hostCommand);
+      if (start.isOtherCommand) {
+        $("start-with-command").disabled = true;
+        setTimeout(() => { $("start-with-command").disabled = false; }, 1000);
+      }
       start.access = message.hostAccess ? accessAsked(message.hostAccess) : null;
       end("failed");
     }
@@ -446,6 +459,9 @@ function renderStart() {
     || !workspaces.some((w) => startOf(w) === start);
   $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
   $("start-with-logins").hidden = !start.wantsLogins;
+  $("start-command").hidden = !start.hostCommand;
+  $("start-command-text").textContent = start.hostCommand ?? "";
+  $("start-command-changed").hidden = !start.isOtherCommand;
   $("start-access").hidden = !start.access;
   if (accessShown !== start.access) showAccess(start.access);
 }
@@ -502,6 +518,12 @@ $("start-with-logins").addEventListener("click", () => {
     + "lies beside them, such as settings and transcripts. The same holds for the folder the log names. "
     + "Read its devcontainer.json first, and go on only where you trust the repository.")) return;
   begin({ ...request, logins: "host" }, source);
+});
+// The command runs on the host only where the user asks for it, and only the one shown: where the
+// definition changed meanwhile, the start is refused with the new one (SEC-lifecycle-and-host-commands §4).
+$("start-with-command").addEventListener("click", () => {
+  const { request, source, hostCommand } = shownStart;
+  begin({ ...request, hostCommand }, source);
 });
 $("start-with-access").addEventListener("click", () => {
   const { request, source, access } = shownStart;
@@ -819,7 +841,7 @@ for (const tab of document.querySelectorAll('[role="tab"]')) {
     // height of its text, when the tab opens.
     if (tab.dataset.tab === "claude") {
       fitPrompt();
-      $("chat").scrollTop = $("chat").scrollHeight;
+      scrollToEnd();
       lookAtConversation();
     }
   });
@@ -1354,25 +1376,105 @@ const thoughtNode = (thought, opened) =>
 const reportNode = (report, opened) =>
   foldNode(report.failed ? "report failed" : "report", report.about, report, opened);
 
+// Whether the chat stays at its end while what it shows grows, such as by an image that loads: until
+// the reader scrolls up.
+let staysAtEnd = true;
+let chatTop = 0;
+
+const chatIsAtEnd = () => {
+  const box = $("chat");
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+};
+
+// The place is kept at once: the event comes later, and the reader may have scrolled up by then.
+function scrollToEnd() {
+  const box = $("chat");
+  box.scrollTop = box.scrollHeight;
+  chatTop = box.scrollTop;
+}
+
+// Reads the place itself, since the event of a reader who just scrolled up is still to come.
+function chatStaysAtEnd() {
+  if ($("chat").scrollTop < chatTop && !chatIsAtEnd()) staysAtEnd = false;
+  return staysAtEnd;
+}
+
+$("chat").addEventListener("scroll", () => {
+  staysAtEnd = chatIsAtEnd() || chatStaysAtEnd();
+  chatTop = $("chat").scrollTop;
+});
+
+// Who opens a line of the chat reads it, so the chat does not leave it for its end.
+$("chat").addEventListener("click", (event) => { if (event.target.closest("summary")) staysAtEnd = false; });
+
+// An image in the chat: a button that shows it as large as it fits. Where it cannot be shown, such
+// as one whose file is gone, `instead` takes its place. `src` may be a promise.
+function pictureNode(src, name, instead) {
+  const image = element("img", { alt: name, loading: "lazy" });
+  const button = element("button", { type: "button", className: "picture", title: name, ariaLabel: `Show ${name}` }, image);
+  // It takes its room only now.
+  image.addEventListener("load", () => { if (chatStaysAtEnd()) scrollToEnd(); });
+  const fail = () => button.replaceWith(instead());
+  image.addEventListener("error", fail);
+  Promise.resolve(src).then((address) => { image.src = address; }, fail);
+  button.addEventListener("click", () => {
+    $("picture").replaceChildren(element("img", { src: image.src, alt: name }));
+    $("picture").showModal();
+  });
+  return button;
+}
+
+$("picture").addEventListener("click", () => $("picture").close());
+
+const picturesNode = (images) => element("div", { className: "pictures" },
+  ...images.map((src, i) => pictureNode(src, `image ${i + 1}`, () => element("span", { className: "muted", textContent: "[image]" }))));
+
+const fileAddress = (workspace, path) => `/api/v1/workspaces/${encodeURIComponent(workspace)}/file?path=${encodeURIComponent(path)}`;
+
+// The files of a message by their paths, which start at the Workspace's folder where they are
+// relative: an image shows, and any other opens in the preview.
+function filesNode(workspace, paths) {
+  return element("ul", { className: "files" }, ...paths.map((path) => {
+    // Without the time that an upload has before its name.
+    const name = path.split("/").pop().replace(path.includes("/.brood/uploads/") ? /^\d+-/ : "", "");
+    const link = () => {
+      const button = element("button", { type: "button", className: "file", textContent: name, title: path });
+      button.addEventListener("click", () => {
+        previewOpener = button;
+        openPreview(path.replace(/[%#:]/g, encodeURIComponent));
+      });
+      return button;
+    };
+    if (!isImage(path)) return element("li", {}, link());
+    const address = path.startsWith("/") ? fileAddress(workspace, path)
+      : folderEntries({ name: workspace }, null).then(({ path: folder }) => fileAddress(workspace, `${folder}/${path}`));
+    return element("li", {}, pictureNode(address, name, link));
+  }));
+}
+
+const userNode = (workspace, { text, files, images }) => element("div", { className: "message user" },
+  ...(text ? [element("div", { className: "bubble", textContent: text })] : []),
+  ...(images?.length ? [picturesNode(images)] : []),
+  ...(files?.length ? [filesNode(workspace, files)] : []));
+
+// What is drawn of the prompts that the history does not hold yet.
+const waitingNodes = new WeakMap();
+
 // Draws the chat. It stays at its end where it was there, or where `toEnd` asks for it.
 function renderChat(toEnd = true) {
   if (!selected) return;
   const name = selected.name;
   const chat = chatOf(name);
   const claude = held[name];
-  const box = $("chat");
-  const isAtEnd = toEnd || box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const isAtEnd = toEnd || chatStaysAtEnd() || chatIsAtEnd();
   showOptions(chat);
   showSuggestion();
   renderAttachments();
   const nodes = [...(histories[name]?.end == null ? chat.before ?? [] : []), ...chat.messages].map((m) => {
+    // Built once, so that a drawing loads no image again and takes no focus.
     if (m.role === "user") {
-      const parts = [element("div", { className: "bubble", textContent: m.text })];
-      if (m.files?.length) {
-        parts.push(element("ul", { className: "files" },
-          ...m.files.map((f) => element("li", { textContent: f, title: f }))));
-      }
-      return element("div", { className: "message user" }, ...parts);
+      if (!waitingNodes.has(m)) waitingNodes.set(m, userNode(name, m));
+      return waitingNodes.get(m);
     }
     const body = element("div", { className: "markdown" });
     body.append(markdown(m.text));
@@ -1395,7 +1497,8 @@ function renderChat(toEnd = true) {
   showChatState();
   showRemote();
   $("chat-empty").hidden = nodes.length > 0 || $("history").childElementCount > 0;
-  if (isAtEnd) box.scrollTop = box.scrollHeight;
+  staysAtEnd = isAtEnd;
+  if (isAtEnd) scrollToEnd();
 }
 
 // Draws the chat soon, once for all that came meanwhile.
@@ -1489,9 +1592,13 @@ function stepNode(steps, tool, isRunning) {
 function fillStep({ node, tool }) {
   if (!node.open) return;
   const part = (label, text) => [element("div", { className: "step-label", textContent: label }), element("pre", { textContent: text })];
+  const resultParts = ({ text, images }) => {
+    const [label, pre] = part("Result", text || "(empty)");
+    return [label, ...(text || !images.length ? [pre] : []), ...(images.length ? [picturesNode(images)] : [])];
+  };
   // What stands there stays, since the user may read it.
   if (tool.input && !node.querySelector(".input")) node.append(element("div", { className: "input" }, ...part("Input", tool.input)));
-  if (tool.result && !node.querySelector(".result")) node.append(element("div", { className: "result" }, ...part("Result", tool.result.text || "(empty)")));
+  if (tool.result && !node.querySelector(".result")) node.append(element("div", { className: "result" }, ...resultParts(tool.result)));
 }
 
 function renderHistory() {
@@ -1524,13 +1631,22 @@ function renderHistory() {
       nodes.push(steps.get(key));
       continue;
     }
+    if (message.role === "sent") {
+      const key = `sent ${message.id}`;
+      if (!steps.has(key)) {
+        steps.set(key, element("div", { className: "message sent" },
+          ...(message.caption ? [element("div", { className: "caption", textContent: message.caption })] : []), filesNode(name, message.files)));
+      }
+      nodes.push(steps.get(key));
+      continue;
+    }
     const meta = message.role === "assistant" ? metas?.get(message.uuid) : undefined;
     // Each is built once, since a long history is drawn again with every answer.
     if (!message.node || message.metaShown !== meta || message.repository !== repositories[name]) {
       message.metaShown = meta;
       message.repository = repositories[name];
       message.node = message.role === "user"
-        ? element("div", { className: "message user" }, element("div", { className: "bubble", textContent: message.text }))
+        ? userNode(name, message)
         : message.role === "thought" ? thoughtNode(message, history?.opened)
         : message.role === "report" ? reportNode(message, history?.opened)
         : element("div", { className: "message assistant" }, element("div", { className: "markdown" }, markdown(message.text)),
@@ -1921,7 +2037,7 @@ function promptEntries(menu, workspace) {
     entry.addEventListener("click", onClick);
     return entry;
   };
-  const entries = spokenIn(name).filter((m) => m.role === "user").map((message) => entryOf(message.text, () => {
+  const entries = spokenIn(name).filter((m) => m.role === "user").map((message) => entryOf(message.text || "(an image)", () => {
     menu.hidePopover();
     showMessage(message);
   }));
@@ -2255,7 +2371,7 @@ $("prompt").addEventListener("submit", async (event) => {
   if (!text && !files.length) return;
   const chat = chatOf(name);
   const typedText = text;
-  const message = { role: "user", text, files: files.map((f) => f.name), uuid: newId() };
+  const message = { role: "user", text, files: files.map((f) => f.path), uuid: newId() };
   chat.messages.push(message);
   saveChat(name, chat);
   // One that failed stays, with its error, until the user leaves it out.
@@ -2401,10 +2517,21 @@ function renderAttachments() {
       renderAttachments();
     });
     const label = f.state === "uploading" ? `${f.name} · uploading` : f.state === "failed" ? `${f.name} · ${f.error}` : f.name;
-    return element("li", { className: f.state, title: f.path ?? f.error ?? f.name }, label, remove);
+    return element("li", { className: f.state, title: f.path ?? f.error ?? f.name },
+      f.state === "done" && isImage(f.path) ? thumbOf(name, f) : label, remove);
   }));
   $("attachments").hidden = list.length === 0;
   showSend();
+}
+
+// The small image of an attachment, drawn once, or its name where it cannot be shown.
+function thumbOf(workspace, file) {
+  if (!file.thumb) {
+    const image = element("img", { src: fileAddress(workspace, file.path), alt: file.name });
+    file.thumb = element("span", {}, image);
+    image.addEventListener("error", () => file.thumb.replaceChildren(file.name));
+  }
+  return file.thumb;
 }
 
 async function attach(files) {
@@ -3174,7 +3301,8 @@ async function show(path) {
     return;
   }
   const bytes = new Uint8Array(await response.arrayBuffer());
-  $("content").textContent = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  $("content").textContent = bytes.length > MOST_TEXT ? "This file is larger than 1 MiB, which the page does not show."
+    : new TextDecoder("utf-8", { fatal: false }).decode(bytes);
 }
 
 // The preview beside the chat: the file an answer names, opened by a click on its name.
@@ -3184,6 +3312,8 @@ async function show(path) {
 // be, a `note` stands in place of its content.
 let preview = null;
 let previewAsked = 0;
+// The longest text the page draws, in bytes: more would hold it for long.
+const MOST_TEXT = 1024 * 1024;
 // The link in the chat that opened the preview, which takes the focus back.
 let previewOpener = null;
 
@@ -3235,8 +3365,9 @@ async function openPreview(address, base = null) {
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     // A line is shown in the source, which alone has lines.
-    shown = bytes.includes(0)
-      ? { ...file, bytes, note: "This file is binary; download it to open it." }
+    shown = isImage(file.path) || bytes.includes(0)
+      ? { ...file, bytes, isImage: isImage(file.path), note: "This file is binary; download it to open it." }
+      : bytes.length > MOST_TEXT ? { ...file, bytes, note: "This file is larger than 1 MiB; download it to open it." }
       : { ...file, bytes, text: new TextDecoder().decode(bytes), source: file.line != null };
   } catch (error) {
     shown = { path: file.path, name: file.name, note: error.message };
@@ -3285,7 +3416,18 @@ function renderPreview() {
   $("preview-copy").hidden = text == null;
   body.scrollTo(0, 0);
   if (text == null) {
-    body.replaceChildren(element("p", { className: "muted", textContent: note }));
+    const said = element("p", { className: "muted", textContent: note });
+    if (preview.isImage) {
+      const image = element("img", { src: URL.createObjectURL(new Blob([bytes])), alt: name });
+      image.addEventListener("load", () => URL.revokeObjectURL(image.src));
+      image.addEventListener("error", () => {
+        URL.revokeObjectURL(image.src);
+        image.replaceWith(said);
+      });
+      body.replaceChildren(image);
+    } else {
+      body.replaceChildren(said);
+    }
   } else if (renders && !preview.source) {
     body.replaceChildren(page);
     // First, since it takes its width from the text.

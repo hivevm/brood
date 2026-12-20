@@ -72,3 +72,20 @@ fn the_commands_brood_does_not_run_stay_refused_by_name() {
         assert!(error.contains(property), "{error}");
     }
 }
+
+// Verifies: SEC-lifecycle-and-host-commands
+#[test]
+fn a_command_shows_on_one_line_and_reads_like_no_other() {
+    let shell = |text: &str| Command::Shell(text.into());
+    assert_eq!(
+        shell("rm -r /\r\u{1b}[2Kecho\u{202e} hi\n").to_string(),
+        r#""rm -r /\r\u{1b}[2Kecho\u{202e} hi\n""#
+    );
+    let exec = Command::Exec(vec!["echo".into(), "a b".into()]);
+    assert_eq!(exec.to_string(), r#"["echo", "a b"]"#);
+    assert_ne!(shell(r#"["echo", "a b"]"#).to_string(), exec.to_string());
+    let one = Command::Parallel(vec![(r#"a": "x", "b"#.into(), shell("y"))]);
+    let two = Command::Parallel(vec![("a".into(), shell("x")), ("b".into(), shell("y"))]);
+    assert_eq!(two.to_string(), r#"{"a": "x", "b": "y"}"#);
+    assert_ne!(one.to_string(), two.to_string());
+}
