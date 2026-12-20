@@ -271,6 +271,8 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
     `brood serve`.
   - Known gap: the Definition of a Git URL may still mount a host folder that holds no login, such
     as `~/.ssh`, and read a variable of the host that is not known to hold one.
+  - Known gap: the API's file endpoint sends any file the Workspace's user may read, so a login's
+    file in the Workspace too.
 - The system shall never mount the host's container daemon socket into a Workspace (Q-1).
 - The system shall never open a network port for the Brood Server beyond the container's loopback
   ports a client's `Listen` names; it speaks to the host only through the Exec Tunnel (Q-5).

@@ -36,6 +36,8 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Handshake** — the first call on a new Exec Tunnel. The client and the Brood Server exchange
   their protocol version in the `Hello` call, and the client goes on only when they match.
   _Avoid:_ negotiation.
+- **Login** — what lets Claude Code or `gh` act for an account: a file, the folder that holds it, or
+  a token in a variable.
 - **Profile** — a named pair of login folders on the host, one for Claude Code and one for `gh`,
   that a Workspace gets in place of the host's own.
 - **Session** — a terminal or a process that the Brood Server runs in a Workspace on a client's
@@ -44,7 +46,7 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
 - **Ticket Workspace** — a Workspace that holds the checkout of one ticket of a NUC project, at
   `/workspaces/<repo>--<ticket>` on the ticket's branch.
 - **Trusted source** — a Git repository, or all of an owner's, that the user listed so that its new
-  Workspaces get a login.
+  Workspaces get the logins the user chose for it.
 - **Workspace** — one Dev Container that Brood started, with its source, a local folder or a Git
   URL, and its name. Each Workspace has a path of its own, `/workspaces/<name>`.
   _Avoid:_ instance, box.
