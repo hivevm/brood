@@ -567,7 +567,9 @@ Claude Code where the Workspace's user lacks it, from the host's copy of Anthrop
 ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host
-([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `allowHostPaths` and
+([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `hostCommand` in its
+place allows one command alone, by the text with which a refusal named it. Where the definition has
+another by then, the start is refused with that one. `allowHostPaths` and
 `allowHostEnv` are optional lists: the paths of the host that a Git URL's Definition may mount, and
 the variables that it may read, for a new container or in the commands of one that exists
 ([SEC-host-access-asked-for-urls](adr/SEC-host-access-asked-for-urls.md)). `logins` is optional:
@@ -612,6 +614,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"output","detail":"<text>"}` | Output of the build or of the lifecycle command running, as it comes. |
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
+| `{"error":"…","hostCommand":"\"make env\""}` | The start was refused for the `initializeCommand` of a Git URL's Definition. `hostCommand` is the command on one line, a string, an array, or an object as in the Definition. Its variables are filled in, so it may hold the value of one. |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that

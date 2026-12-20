@@ -28,18 +28,19 @@ impl Command {
 }
 
 /// On one line, for a user who decides whether it may run: what a repository wrote moves no cursor
-/// and hides nothing.
+/// and hides nothing, and no two commands read alike.
 impl std::fmt::Display for Command {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Shell(text) => write!(f, "{}", text.escape_debug()),
+            Self::Shell(text) => write!(f, "{text:?}"),
             Self::Exec(argv) => write!(f, "{argv:?}"),
             Self::Parallel(entries) => {
+                write!(f, "{{")?;
                 for (i, (name, command)) in entries.iter().enumerate() {
-                    let before = if i == 0 { "" } else { "; " };
-                    write!(f, "{before}{}: {command}", name.escape_debug())?;
+                    let before = if i == 0 { "" } else { ", " };
+                    write!(f, "{before}{name:?}: {command}")?;
                 }
-                Ok(())
+                write!(f, "}}")
             }
         }
     }

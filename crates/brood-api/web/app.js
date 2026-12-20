@@ -276,8 +276,6 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 const starts = [];
 // What Brood says where it refuses a Definition that reaches a login its Workspace does not get.
 const loginsRefused = "names the logins it gets";
-// What the refusal of a definition's command on the host says, and the command in it.
-const commandRefused = /initializeCommand runs on the host, .*--allow-host-command.*\nThe command: (.*)$/;
 // The start the middle shows.
 let shownStart = null;
 
@@ -297,10 +295,12 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
+  // What was allowed to run on the host holds for this start alone.
+  const { hostCommand, ...again } = request;
   const start = {
     // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
     // runs.
-    request: { ...request, withRemote, rebuild, had },
+    request: { ...again, withRemote, rebuild, had },
     withRemote,
     source,
     label: rebuild ?? (source.split(/[/:]/).pop().replace(/\.git$/, "") || source),
@@ -363,7 +363,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     } else if (message.error) {
       note(message.error, "error");
       start.wantsLogins = message.error.includes(loginsRefused);
-      start.hostCommand = commandRefused.exec(message.error)?.[1] ?? null;
+      start.hostCommand = message.hostCommand ?? null;
       start.access = message.hostAccess ? accessAsked(message.hostAccess) : null;
       end("failed");
     }
@@ -453,7 +453,8 @@ function renderStart() {
     || !workspaces.some((w) => startOf(w) === start);
   $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
   $("start-with-logins").hidden = !start.wantsLogins;
-  $("start-with-command").hidden = !start.hostCommand;
+  $("start-command").hidden = !start.hostCommand;
+  $("start-command-text").textContent = start.hostCommand ?? "";
   $("start-access").hidden = !start.access;
   if (accessShown !== start.access) showAccess(start.access);
 }
@@ -511,12 +512,11 @@ $("start-with-logins").addEventListener("click", () => {
     + "Read its devcontainer.json first, and go on only where you trust the repository.")) return;
   begin({ ...request, logins: "host" }, source);
 });
-// The command runs on the host only where the user asks for it (SEC-lifecycle-and-host-commands §4).
+// The command runs on the host only where the user asks for it, and only the one shown: where the
+// definition changed meanwhile, the start is refused with the new one (SEC-lifecycle-and-host-commands §4).
 $("start-with-command").addEventListener("click", () => {
   const { request, source, hostCommand } = shownStart;
-  if (!confirm(`Run this command of ${source} on this host, as you, outside any container?\n\n${hostCommand}\n\n`
-    + "Go on only where you trust the repository. It holds for the next start alone.")) return;
-  begin({ ...request, allowHostCommand: true }, source);
+  begin({ ...request, hostCommand }, source);
 });
 $("start-with-access").addEventListener("click", () => {
   const { request, source, access } = shownStart;
@@ -1379,6 +1379,13 @@ const chatIsAtEnd = () => {
   return box.scrollHeight - box.scrollTop - box.clientHeight < 40;
 };
 
+// The place is kept at once: the event comes later, and the reader may have scrolled up by then.
+function scrollToEnd() {
+  const box = $("chat");
+  box.scrollTop = box.scrollHeight;
+  chatTop = box.scrollTop;
+}
+
 $("chat").addEventListener("scroll", () => {
   const { scrollTop } = $("chat");
   if (chatIsAtEnd()) staysAtEnd = true;
@@ -1389,10 +1396,10 @@ $("chat").addEventListener("scroll", () => {
 // An image in the chat: a button that shows it as large as it fits. Where it cannot be shown, such
 // as one whose file is gone, `instead` takes its place. `src` may be a promise.
 function pictureNode(src, name, instead) {
-  const image = element("img", { alt: name });
+  const image = element("img", { alt: name, loading: "lazy" });
   const button = element("button", { type: "button", className: "picture", title: name, ariaLabel: `Show ${name}` }, image);
   // It takes its room only now.
-  image.addEventListener("load", () => { if (staysAtEnd) $("chat").scrollTop = $("chat").scrollHeight; });
+  image.addEventListener("load", () => { if (staysAtEnd) scrollToEnd(); });
   const fail = () => button.replaceWith(instead());
   image.addEventListener("error", fail);
   Promise.resolve(src).then((address) => { image.src = address; }, fail);
@@ -1445,8 +1452,7 @@ function renderChat(toEnd = true) {
   const name = selected.name;
   const chat = chatOf(name);
   const claude = held[name];
-  const box = $("chat");
-  const isAtEnd = toEnd || chatIsAtEnd();
+  const isAtEnd = toEnd || staysAtEnd || chatIsAtEnd();
   showOptions(chat);
   showSuggestion();
   renderAttachments();
@@ -1478,7 +1484,7 @@ function renderChat(toEnd = true) {
   showRemote();
   $("chat-empty").hidden = nodes.length > 0 || $("history").childElementCount > 0;
   staysAtEnd = isAtEnd;
-  if (isAtEnd) box.scrollTop = box.scrollHeight;
+  if (isAtEnd) scrollToEnd();
 }
 
 // Draws the chat soon, once for all that came meanwhile.

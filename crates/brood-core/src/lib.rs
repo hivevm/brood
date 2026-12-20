@@ -552,6 +552,9 @@ pub enum CoreError {
     /// A Git URL's Definition reaches what its start does not allow of the host
     /// (SEC-host-access-asked-for-urls §5).
     HostAccess(Box<host_access::HostAccess>),
+    /// A Git URL's Definition has a command for the host that its start does not allow
+    /// (SEC-lifecycle-and-host-commands §4).
+    HostCommand { file: PathBuf, command: String },
     /// A Workspace could not be named, started, or found; the text says why and what to do.
     Workspace(String),
 }
@@ -574,6 +577,14 @@ impl fmt::Display for CoreError {
             }
             Self::Io(e) => write!(f, "{e}"),
             Self::HostAccess(access) => write!(f, "{access}"),
+            Self::HostCommand { file, .. } => write!(
+                f,
+                "{}: initializeCommand runs on the host, and brood runs it for a Git URL only on \
+                 request (--allow-host-command, or allowHostCommand in the API); read the \
+                 definition first. A clone into a host folder stays there, and brood up on that \
+                 folder starts it as a local folder",
+                file.display()
+            ),
             Self::Workspace(message) => write!(f, "{message}"),
         }
     }

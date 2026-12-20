@@ -94,6 +94,14 @@
         <span id="start-source" class="muted"></span>
       </header>
       <div id="start-log" aria-live="polite"></div>
+      <fieldset id="start-command" hidden>
+        <legend>What the definition runs on this host</legend>
+        <p class="muted">Its <code>initializeCommand</code> runs as you, outside any container. Go on only where
+          you trust the repository, and read the files the command calls: they are not shown here. The
+          permission holds for this command and the next start alone.</p>
+        <pre id="start-command-text"></pre>
+        <button type="button" id="start-with-command">Run it on this host and start</button>
+      </fieldset>
       <fieldset id="start-access" hidden>
         <legend>What the definition reaches of this host</legend>
         <p class="muted">Read its devcontainer.json first. Nothing is checked, and nothing you check
@@ -104,7 +112,6 @@
       <div class="start-actions">
         <button type="button" id="start-dismiss">Dismiss</button>
         <button type="button" id="start-again">Start again</button>
-        <button type="button" id="start-with-command">Allow its command on this host…</button>
         <button type="button" id="start-with-logins">Start with the host's logins…</button>
         <button type="button" id="start-open" class="primary">Open the Workspace</button>
       </div>

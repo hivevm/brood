@@ -192,8 +192,8 @@ beside the Workspace's name asks in each of these cases.
 *Start* there brings a stopped one back. It gives no permission: where a Git URL's definition has an
 `initializeCommand`, the Workspace reaches ports of the host, or its start command reads a variable
 of the host, use `brood up` with `--allow-host-command`, `--allow-host-ports`, or
-`--allow-host-env`. The web UI offers the variables with a checkbox, and the command with a button
-that shows it and asks. The container stays until then.
+`--allow-host-env`. The web UI offers the variables with a checkbox, and it shows the
+command with a button that runs it. The container stays until then.
 
 ### Rebuild a Workspace
 
@@ -212,7 +212,7 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
 - **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
   rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
   again, such as `--allow-host-command` or `--allow-host-path`. The web UI offers the paths and the
-  variables, and *Allow its command on this host…* shows the `initializeCommand` and asks.
+  variables, and shows the `initializeCommand` with a button that runs this one on the host.
 - **A container of an older Brood** does not say whether its folder came from a Git URL. Its first
   rebuild treats a folder with a git remote as if it did, and asks for what it reaches of the host.
   It carries over no display of a Git URL either, so name `--display` again. `brood rm` and `brood

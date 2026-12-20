@@ -468,19 +468,36 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         .await;
     page.run(go).await;
     let allow = "document.getElementById('start-with-command')";
-    page.until(&format!("{allow}.offsetHeight > 0")).await;
+    let shown = "document.getElementById('start-command-text').textContent";
+    page.until(&format!(
+        "{allow}.offsetHeight > 0 && {shown} === {:?}",
+        format!("{command:?}")
+    ))
+    .await;
     assert!(held() == before && !ran.exists());
-    page.run(&format!("agrees = false; {allow}.click()")).await;
-    assert_eq!(
-        page.ask(&format!("asked.at(-1).includes({command:?})"))
-            .await,
-        Ok(json!(true))
-    );
-    assert!(held() == before && !ran.exists());
-    page.run(&format!("agrees = true; {allow}.click()")).await;
-    page.until("!document.getElementById('workspace').hidden")
+    // Changed since it was shown, the command does not run: the new one is shown.
+    let other = format!("{command}; exit 3");
+    let definition = json!({ "image": "debian", "initializeCommand": other });
+    std::fs::write(&file, definition.to_string()).unwrap();
+    page.run(&format!("{allow}.click()")).await;
+    page.until(&format!("{shown} === {:?}", format!("{other:?}")))
+        .await;
+    assert!(!ran.exists());
+    page.run(&format!("{allow}.click()")).await;
+    page.until("document.getElementById('start-state').textContent === 'start failed' && document.getElementById('start-command').hidden")
         .await;
     assert!(ran.exists());
+    // The start failed, and the next one asks again.
+    std::fs::remove_file(&ran).unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
+    page.until(&format!("{allow}.offsetHeight > 0")).await;
+    assert!(!ran.exists());
+    std::fs::write(&file, r#"{ "image": "debian" }"#).unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
 
     // Where a rebuild before lost the container, the same button starts the Workspace.
     page.run("document.getElementById('rebuild-workspace').click()")
@@ -947,6 +964,14 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     )
     .await;
     let left = "(() => { const c = document.getElementById('chat'); return c.scrollHeight - c.scrollTop - c.clientHeight; })()";
+    page.until(&format!("{left} < 2")).await;
+    // One that took its room and is not loaded yet, when an answer is drawn: the end stays in view.
+    page.run(
+        "document.querySelector('.message.sent:last-child').style.paddingBottom = '400px'; \
+         document.dispatchEvent(new Event('visibilitychange')); \
+         document.querySelector('.message.sent:last-child img').dispatchEvent(new Event('load'))",
+    )
+    .await;
     page.until(&format!("{left} < 2")).await;
     page.run("document.getElementById('chat').scrollTop -= 180")
         .await;
