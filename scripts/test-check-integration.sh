@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 #
 # Self-test of scripts/check-integration.sh.
-# Verifies: OPS-rust-workspace-without-protoc OPS-engine-tests-decided-in-ci
+# Verifies: OPS-rust-workspace-without-protoc OPS-engines-tested-by-ci
 # Verifies: SEC-selinux-off-and-no-relabel
 #
 # Each case builds a directory under a temporary directory with a fake scripts/build-server.sh,
 # and a PATH whose cargo and docker are fakes. It runs the check against the directory and asserts
 # the exit code and the key of the line that says why. The cases stand in
 # scripts/fixtures/check-integration.txt, which says its format: no engine, with
-# and without --require-engine (OPS-engine-tests-decided-in-ci §3, §4); the server failing
+# and without --require-engine (OPS-engines-tested-by-ci §3, §4); the server failing
 # to build; the ignored tests passing and failing (OPS-rust-workspace-without-protoc §5); and
 # --idle, which runs the idle test alone where the default run skips it; and --checklist, which runs
 # Q-4's checklist alone, and the test that writes into a bound host folder where the fake 'docker

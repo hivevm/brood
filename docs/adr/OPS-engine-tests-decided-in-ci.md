@@ -1,7 +1,7 @@
 # OPS-engine-tests-decided-in-ci: The Dev Container has no engine, and CI runs all checks once without one and once on each engine Brood is tested on
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-12-16
+- **Status:** ⚪ superseded by OPS-engines-tested-by-ci
+- **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `.devcontainer/`, `.github/workflows/`, `scripts/check-all.sh`, `scripts/check-integration.sh`, the required checks named in `CONTRIBUTING.md`, every change that reaches the container engine
 - **Narrows:** NUC-host-is-an-adapter §4, NUC-checks-are-bash §5

@@ -4,7 +4,7 @@
 #
 # AGENTS.md §5 requires these checks to pass before pushing. The host's CI runs this script with
 # --ci (NUC-host-is-an-adapter §4), once per engine, each in a job of its own
-# (OPS-engine-tests-decided-in-ci); the rule docs/check-lists of check-docs.sh
+# (OPS-engines-tested-by-ci); the rule docs/check-lists of check-docs.sh
 # holds that every script under scripts/ runs here, and the check of the host's adapter holds that
 # each gate job calls it and runs no script itself, and that the required status checks name each
 # job. A script that runs on a human's instruction only is named on an '# On instruction:' line
@@ -54,7 +54,7 @@
 # CHECK_ALL_JOBS=<n> runs at most n checks at once, 1 one after another; the default is the
 # number of processors.
 # BROOD_INTEGRATION=<options> reaches scripts/check-integration.sh, which takes its words as options,
-# such as '--require-engine --checklist' (OPS-engine-tests-decided-in-ci §9); the default is none.
+# such as '--require-engine --checklist' (OPS-engines-tested-by-ci §9); the default is none.
 # One run holds a lock while it runs, and another waits for it; CHECK_ALL_LOCK=<dir> names the
 # lock, by default /tmp/check-all-<uid>.lock: one path for every session of the user, whatever
 # its environment.
@@ -382,13 +382,13 @@ run "Build" scripts/check-build.sh
 # Its publishing job attests and uploads with commands of its own, which no push could run.
 # Not a gate: .github/workflows/release.yml
 # The idle test of the Exec Tunnel takes ten minutes, runs weekly, and gates no pull request
-# (OPS-engine-tests-decided-in-ci §11).
+# (OPS-engines-tested-by-ci §11).
 # Not a gate: .github/workflows/idle-tunnel.yml
 run "Build release self-test" scripts/test-build-release.sh
 run "Release inputs" scripts/build-release.sh --check-inputs
 run "Integration check self-test" scripts/test-check-integration.sh
 # It takes the options a job of CI sets from BROOD_INTEGRATION itself
-# (OPS-engine-tests-decided-in-ci §9), since 'nuc gate' reads no line that passes a variable.
+# (OPS-engines-tested-by-ci §9), since 'nuc gate' reads no line that passes a variable.
 # Without it, the tests skip where no engine answers.
 run "Integration" scripts/check-integration.sh
 # The adapter of each host (NUC-host-is-an-adapter §3): every self-test, check, and sensor of a

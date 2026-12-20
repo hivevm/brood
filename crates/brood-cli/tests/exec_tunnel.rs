@@ -8,7 +8,7 @@
 //! Verifies: G-1 G-2 G-9 Q-1 Q-2 Q-5 API-server-relay-and-listen-ports
 //! Verifies: SEC-servers-placed-and-pruned
 //! Verifies: API-sessions-resume-where-stopped G-12 G-13
-//! Verifies: OPS-server-built-static-beside-brood OPS-engine-tests-decided-in-ci G-6 G-7
+//! Verifies: OPS-server-built-static-beside-brood OPS-engines-tested-by-ci G-6 G-7
 
 use std::io::Write;
 use std::process::{Command, Stdio};

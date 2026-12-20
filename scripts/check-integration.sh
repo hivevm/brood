@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Integration tests against a real container engine (OPS-rust-workspace-without-protoc §5,
-# OPS-engine-tests-decided-in-ci §4).
+# OPS-engines-tested-by-ci §4).
 #
 # Builds the Brood Server for both musl targets with scripts/build-server.sh, and a server of
 # another protocol version with its --protocol-mismatch. It points the tests at the two builds
@@ -37,12 +37,12 @@
 # fail to write. Where none is, the step says it skipped. No runner of checks.yml enforces SELinux
 # today, so the step runs where the maintainer runs the checklist on such a host.
 #
-# The Dev Container has no engine (OPS-engine-tests-decided-in-ci §3). Where `docker info`
+# The Dev Container has no engine (OPS-engines-tested-by-ci §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
 # 'integration' of checks.yml gives it.
 #
 # BROOD_INTEGRATION=<options> holds options as well, read before those of the command line. A job of
-# CI sets it, and scripts/check-all.sh passes it on (OPS-engine-tests-decided-in-ci §9).
+# CI sets it, and scripts/check-all.sh leaves it in the environment (OPS-engines-tested-by-ci §9).
 #
 # Usage:
 #     scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle | --checklist]

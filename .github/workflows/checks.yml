@@ -11,12 +11,12 @@ name: Checks
 # header says what it checks and which ADR it holds.
 #
 # The template runs one job. This project runs one per engine its tests need, under the names its
-# accepted ADRs give them (OPS-engine-tests-decided-in-ci):
+# accepted ADRs give them (OPS-engines-tested-by-ci):
 #
 #   build        the checks, and the workspace's format, lint, build, and test, without an engine
 #                (OPS-rust-workspace-without-protoc)
 #   integration  the tests that need an engine as well, on the runner's Docker
-#                (OPS-engine-tests-decided-in-ci §4)
+#                (OPS-engines-tested-by-ci §4)
 #   podman, kiri Q-4's checklist as well, on the other engines Q-4 names
 #                (ARC-host-ids-gated-per-engine §8)
 #

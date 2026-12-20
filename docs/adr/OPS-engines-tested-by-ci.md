@@ -1,6 +1,6 @@
 # OPS-engines-tested-by-ci: CI decides the engine tests on each engine Brood is tested on, and the integration check reads its options from the environment
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `.devcontainer/`, `.github/workflows/`, `scripts/check-all.sh`, `scripts/check-integration.sh`, the required checks named in `CONTRIBUTING.md`, every change that reaches the container engine
