@@ -1660,7 +1660,7 @@ struct StartOptions {
     #[serde(rename = "hostCommand")]
     host_command: Option<String>,
     /// The host's paths and variables a Git URL's definition may reach, by name
-    /// (SEC-host-access-asked-for-urls §4).
+    /// (SEC-host-access-asked-each-start §4).
     #[serde(rename = "allowHostPaths", default)]
     allow_host_paths: Vec<std::path::PathBuf>,
     #[serde(rename = "allowHostEnv", default)]
@@ -1820,7 +1820,7 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
 }
 
 /// Why a start ended: its message, and what a client can allow for another start
-/// (SEC-host-access-asked-for-urls §5, SEC-lifecycle-and-host-commands §4).
+/// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4).
 struct StartError {
     message: String,
     host_command: Option<String>,

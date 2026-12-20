@@ -205,8 +205,10 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
 
 - **A mistake costs no container.** Brood reads the definition, builds the image, and lets the
   engine create a container like the new one on trial. Where one of these fails, such as at a mount
-  of a host folder that is missing, the old container runs on as it was. Only the start of the new
-  one can fail after that. Then put it right and run `brood up`, or *Start again* in the web UI.
+  of a host folder that is missing, the old container runs on as it was. After that, only the start
+  of the new one can still fail, or the engine itself. Then put it right and run `brood up`, or
+  *Start again* in the web UI. A clone made by `--into` that has no container left then starts as
+  your own local folder, so read its definition first.
 - **Conversations.** Without a login of Claude Code from outside, they lie in the container, and go
   with it.
 - **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
@@ -222,7 +224,9 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
   everything anew. This needs the disk space of both images.
 - **The clone stays as it is.** Brood fetches nothing into it. Where it lies in `dc-projects` and
   the definition has a `build`, the running container is paused while Brood reads the files for it.
-  Where the engine cannot pause one, `brood stop` the Workspace first.
+  The running container of a clone made by `--into` is paused too, while Brood replaces it. Where
+  the engine cannot pause one, `brood stop` the Workspace first. A rebuild you interrupt can leave
+  the container paused; run `brood rebuild` again.
 
 ### Remove a Workspace
 
@@ -473,14 +477,19 @@ the host's access from it unless you ask
   with your host: its agents use your accounts, and its host command runs as you.
 - A Workspace keeps the mounts it was created with. To change them,
   [rebuild it](#rebuild-a-workspace).
-- A clone made by `--into` and started again by `brood up <folder>` counts as a local folder.
+- A clone made by `--into` stays a Git URL's while it has the container of one. That holds also
+  where *Start* in the web UI or `brood up <folder>` starts it by its folder. Once `brood rm`
+  removed that container, `brood up <folder>` starts it as your own local folder, whose definition
+  may run commands on your host. Read it first: whoever worked in the Workspace can have changed it.
+- To give such a clone a new container, [rebuild it](#rebuild-a-workspace): it then stays a Git
+  URL's. A start that finds its `origin` changed is refused until you set it back.
 
 ### Paths and variables of the host
 
 The definition of a Git URL may ask for a folder of your host, such as a package cache or `~/.ssh`,
 or for the value of a variable. Brood refuses to start it and names all it asks for, with the
 options that allow each
-([SEC-host-access-asked-for-urls](adr/SEC-host-access-asked-for-urls.md)):
+([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)):
 
 ```console
 $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --allow-host-env EDITOR

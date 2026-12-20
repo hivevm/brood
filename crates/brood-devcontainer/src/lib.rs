@@ -117,7 +117,7 @@ pub struct Definition {
     pub host_requirements: HostRequirements,
     /// The names of the host's variables it reads by `${localEnv:...}`, each once and in order, but
     /// for one that stands only in the source of a mount of a host path, and one that the host
-    /// command alone reads (SEC-host-access-asked-for-urls §3).
+    /// command alone reads (SEC-host-access-asked-each-start §3).
     pub host_variables: Vec<String>,
     /// Those of them that a start fills in anew for a container that exists already.
     pub variables_at_start: VariablesAtStart,

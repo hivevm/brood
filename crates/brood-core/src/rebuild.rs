@@ -186,7 +186,7 @@ mod tests {
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-for-urls G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-38
     #[tokio::test]
     async fn a_git_urls_clone_in_a_folder_needs_its_permissions_again() {
         let (alpha, env) = source("clone", IMAGE);
@@ -233,6 +233,53 @@ mod tests {
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
+    // Verifies: SEC-host-access-asked-each-start API-workspace-rebuilt-from-its-definition G-38
+    #[tokio::test]
+    async fn a_clone_on_the_host_is_replaced_only_while_its_old_container_holds_still() {
+        // Alone, with a create the engine refuses, and with an engine that cannot pause.
+        for (case, expected) in [
+            (
+                "held",
+                &[
+                    "pull debian",
+                    "pause new0",
+                    "create",
+                    "remove new1",
+                    "remove new0",
+                    "create",
+                    "start new2",
+                ][..],
+            ),
+            (
+                "no-create",
+                &["pull debian", "pause new0", "create", "unpause new0"],
+            ),
+            ("no-pause", &["pull debian", "pause new0"]),
+        ] {
+            let (alpha, env) = source(&format!("holds-{case}"), IMAGE);
+            with_origin(&alpha);
+            let mut backend = started(&alpha, &env).await;
+            let labels = &mut backend.info.labels;
+            labels.insert(FROM_URL_LABEL.into(), "true".into());
+            let refused = Some(format!("{case} here"));
+            match case {
+                "no-create" => backend.create_fails = refused,
+                "no-pause" => backend.pause_fails = refused,
+                _ => {}
+            }
+            let result = again(&backend, &env, Request::default(), false).await;
+            assert_eq!(calls(&backend), expected, "{case}");
+            let held = backend.containers.lock().unwrap()[0].id.clone();
+            match result {
+                Ok(_) => assert_eq!((case, held.as_str()), ("held", "new2")),
+                Err(e) => {
+                    assert!(e.to_string().contains(&format!("{case} here")), "{e}");
+                    assert_eq!(held, "new0", "{case}");
+                }
+            }
+        }
+    }
+
     /// Makes `folder` a repository with an `origin`, and no mark of Brood's.
     fn with_origin(folder: &std::path::Path) {
         std::fs::create_dir_all(folder.join(".git")).unwrap();
@@ -243,7 +290,7 @@ mod tests {
     const DATA: &str = r#"{ "image": "debian",
         "mounts": [ "source=/brood-none/data,target=/data,type=bind" ] }"#;
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-for-urls G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-38
     #[tokio::test]
     async fn a_clone_the_record_lacks_is_a_git_urls_by_its_containers_label() {
         for (case, label, refused) in [
@@ -273,7 +320,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-host-access-asked-for-urls API-workspace-rebuilt-from-its-definition
+    // Verifies: SEC-host-access-asked-each-start API-workspace-rebuilt-from-its-definition
     #[tokio::test]
     async fn a_link_the_old_container_changes_during_the_rebuild_reaches_nothing() {
         // While the image is there but nothing is made yet, and once the trial of the new container is.
@@ -303,7 +350,7 @@ mod tests {
                 }
             };
             if late {
-                *backend.on_remove.lock().unwrap() = Some(Box::new(swap.clone()));
+                *backend.on_remove.lock().unwrap() = Some(("new1".into(), Box::new(swap.clone())));
             }
             let request = Request::default();
             let error = rebuild(&backend, "alpha", "1:1", &env, request, false, &progress)
@@ -312,9 +359,11 @@ mod tests {
                 .to_string();
             assert!(error.contains("since brood checked it"), "{error}");
             let expected: &[&str] = match late {
-                false => &["pull debian"],
-                true => &["pull debian", "create", "remove new1", "remove new0"],
+                false => &[],
+                true => &["create", "remove new1"],
             };
+            // The old container stays, or else the clone would pass for a local folder.
+            let expected = [&["pull debian", "pause new0"], expected, &["unpause new0"]].concat();
             assert_eq!(calls(&backend), expected);
         }
     }

@@ -427,7 +427,7 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
     assert!(stderr.contains("fatal"), "{stderr}");
     assert!(!volume_holds(&missing));
 
-    // Into a host folder: the clone belongs to the host's user and starts as a local folder.
+    // Into a host folder: the clone belongs to the host's user.
     let into = fixture.root.join("into");
     let (ok, stdout, stderr) = fixture.brood(&[
         "up",
@@ -447,6 +447,18 @@ fn a_git_url_is_cloned_into_the_volume_or_a_host_folder_and_started() {
         std::os::unix::fs::MetadataExt::uid(&readme),
         rustix::process::getuid().as_raw()
     );
+
+    // A rebuild replaces its running container, which holds still meanwhile, and the clone stays a
+    // Git URL's: a start by its folder runs no command of the Definition on the host unasked.
+    let (ok, _, stderr) = fixture.brood(&["rebuild", &other, "--no-claude", "--force"]);
+    assert!(ok, "brood rebuild {other} failed: {stderr}");
+    let (ok, _, stderr) = fixture.brood(&["stop", &other]);
+    assert!(ok, "brood stop {other} failed: {stderr}");
+    let definition = format!(r#"{{ "image": "{IMAGE}", "initializeCommand": "touch RAN" }}"#);
+    std::fs::write(clone.join(".devcontainer.json"), definition).unwrap();
+    let (ok, _, stderr) = fixture.brood(&["up", "--no-claude", clone.to_str().unwrap()]);
+    assert!(!ok && stderr.contains("--allow-host-command"), "{stderr}");
+    assert!(!clone.join("RAN").exists());
 }
 
 #[test]

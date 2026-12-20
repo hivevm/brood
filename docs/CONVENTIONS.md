@@ -49,5 +49,5 @@ none. Few entries that hold beat many that are skimmed; which go is
   server carries no message, so a hint keyed to its text never showed.
 - **A choice in the web UI has the page's own look** — what is on or off is a switch
   (`role="switch"`), a choice of few short options stands side by side (`data-segments`), and any
-  other is a `<select>` that `pick.js` shows as a menu. A box to check is for what is picked out of
+  other is a `<select>` that `pick.js` shows as a menu; a box to check is for what is picked out of
   a list or asked for once. A control of the browser's own looks different in each browser.

@@ -124,7 +124,8 @@ pub(crate) fn origin(
         }
         Some(made) => Err(CoreError::Workspace(format!(
             "{place} names {} as its origin, and brood cloned it from {made}; its .git/config was \
-             changed since, so brood starts it for neither. Move it away to clone anew",
+             changed since, so brood starts it for neither. Set its origin back, or move it away to \
+             clone anew",
             without_user(url)
         ))),
     }

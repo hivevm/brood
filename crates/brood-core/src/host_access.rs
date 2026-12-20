@@ -1,5 +1,5 @@
 //! What a Git URL's Definition reaches of the host: each path it mounts and each variable it
-//! reads, which a start allows only by name (SEC-host-access-asked-for-urls).
+//! reads, which a start allows only by name (SEC-host-access-asked-each-start).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -26,6 +26,8 @@ pub struct HostAccess {
     pub paths: BTreeMap<PathBuf, bool>,
     /// The names of the variables; none carries its value.
     pub env: Vec<String>,
+    /// The clone on this host whose container asks, which the user can make a local folder's (§11).
+    pub clone: Option<PathBuf>,
 }
 
 /// What `definition`, of a Git URL whose clone lies at `clone` on this host, or in the volume
@@ -51,7 +53,12 @@ pub fn beyond(
     }
     let env = beyond_env([&definition.host_variables], allowed);
     let file = definition.file.clone();
-    (!paths.is_empty() || !env.is_empty()).then_some(HostAccess { file, paths, env })
+    (!paths.is_empty() || !env.is_empty()).then_some(HostAccess {
+        file,
+        paths,
+        env,
+        clone: None,
+    })
 }
 
 /// The variables of `lists` that `allowed` does not name, each once and in order.
@@ -67,11 +74,12 @@ fn beyond_env<'a>(
 }
 
 /// Refuses the variables of `lists`, which a start would fill into what it runs in a container
-/// that exists already, where `allowed` does not name them.
+/// that exists already, where `allowed` does not name them. `clone` is its source on this host.
 pub(crate) fn refuse_variables<'a>(
     definition: &Definition,
     lists: impl IntoIterator<Item = &'a Vec<String>>,
     allowed: &Allowed,
+    clone: Option<&Path>,
 ) -> Result<(), CoreError> {
     let env = beyond_env(lists, allowed);
     if env.is_empty() {
@@ -81,7 +89,17 @@ pub(crate) fn refuse_variables<'a>(
         file: definition.file.clone(),
         paths: BTreeMap::new(),
         env,
+        clone: clone.map(Path::to_path_buf),
     })))
+}
+
+/// How the user makes `clone` a local folder's, and what that means (§11).
+pub(crate) fn made_local(clone: &Path) -> String {
+    format!(
+        "Once `brood rm` removed its container, `brood up {}` starts the clone as your own local \
+         folder, whose definition reaches this host and runs commands on it unasked",
+        word(&clone.display().to_string())
+    )
 }
 
 /// The mounts of `definition` from the host, each with its source.
@@ -179,13 +197,17 @@ impl fmt::Display for HostAccess {
             self.file.display(),
             asked.join(", "),
             options.join(" ")
-        )
+        )?;
+        let Some(clone) = &self.clone else {
+            return Ok(());
+        };
+        write!(f, ". {}", made_local(clone))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-host-access-asked-for-urls
+    //! Verifies: SEC-host-access-asked-each-start
     use super::*;
 
     const CLONE: &str = "/brood-none/clone";

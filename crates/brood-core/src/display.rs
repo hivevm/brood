@@ -249,9 +249,8 @@ pub async fn start<B: Backend>(
         && !has_display(&backend.inspect(container).await?.labels)
     {
         progress(Phase::NotApplied(format!(
-            "the display, which a container gets only when it is created; `brood rm {}` and \
-             `brood up --display` create it anew",
-            plan.name
+            "the display, which a container gets only when it is created; {}",
+            crate::workspace::anew(plan, " --display")
         )));
     }
     for note in display.iter().flat_map(|d| d.notes.iter()) {

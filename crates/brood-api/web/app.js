@@ -468,7 +468,7 @@ function renderStart() {
 
 let accessShown = null;
 
-// What a refusal names of the host, none of it checked (SEC-host-access-asked-for-urls §6).
+// What a refusal names of the host, none of it checked (SEC-host-access-asked-each-start §6).
 const accessAsked = ({ paths, env }) => [
   ...paths.map(({ path, writable }) => ({
     allows: "allowHostPaths", name: path, label: `${path}, ${writable ? "writable" : "read-only"}`, checked: false,
