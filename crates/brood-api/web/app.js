@@ -694,23 +694,42 @@ async function listFolders(path) {
   return true;
 }
 
-$("choose-folder").addEventListener("click", async () => {
-  $("chooser-title").textContent = $("clone-from").value.trim() ? "Clone into a folder" : "Open a project folder";
+// What takes the folder chosen.
+let chosen = null;
+
+// Opens the dialog with `title` at the folder `field` holds, or at the home where that cannot be
+// listed. `done` takes the folder chosen.
+async function chooseFolder(title, field, done) {
+  $("chooser-title").textContent = title;
   $("chooser-crumbs").replaceChildren();
   $("chooser-folders").replaceChildren();
   $("chooser-choose").disabled = true;
   chooserAt = null;
+  chosen = done;
   $("folder-chooser").showModal();
-  // It opens at the folder typed, or at the home where that cannot be listed.
-  const typed = $("folder").value.trim();
+  const typed = field.value.trim();
   if (typed && await listFolders(typed)) return;
   if ($("folder-chooser").open) listFolders(null);
+}
+
+$("choose-folder").addEventListener("click", () => chooseFolder(
+  $("clone-from").value.trim() ? "Clone into a folder" : "Open a project folder", $("folder"), (path) => {
+    $("folder").value = path;
+    showStartHint();
+  }));
+
+// The setting `start.cloneInto` takes the folder as if it were typed.
+$("choose-clone-into").addEventListener("click", () => {
+  const field = document.querySelector('[data-host-setting="start.cloneInto"]');
+  chooseFolder("Clone Git URLs into a folder", field, (path) => {
+    field.value = path;
+    field.dispatchEvent(new Event("change"));
+  });
 });
 
 $("chooser-cancel").addEventListener("click", () => $("folder-chooser").close());
 $("chooser-choose").addEventListener("click", () => {
-  $("folder").value = chooserAt;
-  showStartHint();
+  chosen?.(chooserAt);
   $("folder-chooser").close();
 });
 

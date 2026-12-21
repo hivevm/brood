@@ -910,7 +910,7 @@ again goes on with it. The history comes from Claude Code's own record;
 
 **Suggestions.** After an answer, Claude Code may suggest the next prompt, grey in the empty field:
 Tab or the right arrow takes it, Enter then sends it, and typing dismisses it. Each suggestion
-counts toward your usage limit; *Settings* turns them off.
+counts toward your usage limit; the section *Claude Code* of *Settings* turns them off.
 
 **Model, effort, and mode.** The line under the prompt, as in Claude Code, sets what Claude Code
 runs with. In its menus the arrows move, and a digit chooses. Each answer names the model and the

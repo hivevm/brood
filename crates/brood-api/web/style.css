@@ -332,9 +332,10 @@ main {
 #start-hint { margin: 0; }
 .with-button { display: flex; gap: 0.45rem; }
 .with-button input { flex: 1; min-width: 0; }
-#add-trusted { flex-wrap: wrap; }
-#add-trusted input { flex-basis: 100%; }
-#add-trusted .pick { flex: 1; min-width: 0; }
+#add-trusted { display: grid; }
+#add-trusted button { justify-self: end; margin-top: 0.6rem; }
+#add-trusted input[type="text"], #add-trusted input:not([type]) { width: 100%; }
+.settings .setting .with-button { flex: 0 0 auto; }
 
 #folder-chooser, #rebuild {
   width: min(36rem, calc(100vw - 2rem));

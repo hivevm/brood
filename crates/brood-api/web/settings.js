@@ -109,7 +109,9 @@ function applyHost(control, setting) {
   control.disabled = !setting || byVariable;
   if (control.type === "checkbox") control.checked = setting?.value ?? false;
   else control.value = setting?.value ?? "";
-  control.parentElement.querySelector("small").textContent = byVariable
+  const row = control.closest("label, .setting");
+  for (const button of row.querySelectorAll("button")) button.disabled = control.disabled;
+  row.querySelector("small").textContent = byVariable
     ? `The variable ${setting.from} of brood serve sets this.`
     : "";
 }

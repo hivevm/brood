@@ -1023,6 +1023,60 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders() {
+    //! Verifies: API-host-folders-listed-by-name API-settings-hold-without-restart
+    let (home, _, claude) = conversations("page-clone-into");
+    let into = home.join("clones");
+    std::fs::create_dir_all(&into).unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "clone-into").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run("document.querySelector('[data-settings-section=sources]').click()")
+        .await;
+    let field = "document.querySelector('[data-host-setting=\"start.cloneInto\"]')";
+    page.until(&format!("!{field}.disabled")).await;
+    page.run(&format!(
+        "{field}.value = {:?}; document.getElementById('choose-clone-into').click()",
+        into.display().to_string()
+    ))
+    .await;
+    // It opens at the folder typed, and takes the one chosen as if it were typed.
+    page.until(
+        "document.getElementById('folder-chooser').open && \
+         !document.getElementById('chooser-choose').disabled && \
+         document.getElementById('chooser-crumbs').textContent.endsWith('clones')",
+    )
+    .await;
+    page.run("document.getElementById('chooser-choose').click()")
+        .await;
+    page.until("!document.getElementById('folder-chooser').open")
+        .await;
+    let file = home.join(".config/brood/settings.json");
+    let mut kept = Value::Null;
+    for _ in 0..50 {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            kept = serde_json::from_str(&text).unwrap();
+            if !kept["start.cloneInto"].is_null() {
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(kept["start.cloneInto"], json!(into.display().to_string()));
+    assert_eq!(
+        page.ask("document.getElementById('settings').open").await,
+        Ok(json!(true))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_over() {
     //! Verifies: API-uploads-written-into-workspace G-35
     let (home, transcripts, claude) = conversations("page-images");
