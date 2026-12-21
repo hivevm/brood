@@ -8,7 +8,7 @@ use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Connection, Size};
 use brood_core::profiles::{self, Logins};
 use brood_core::workspace::{self, Outcome};
-use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir, settings};
+use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, servers, settings};
 use clap::{Parser, Subcommand};
 
 mod daemon;
@@ -74,10 +74,11 @@ enum Command {
         /// last brood serve where it is free, else one the system picks.
         #[arg(long)]
         port: Option<u16>,
-        /// Send the metrics, logs, and traces of brood serve and its Workspaces to the OTLP/HTTP
-        /// collector at this base URL, such as http://localhost:4318. Without it, the OTEL_*
-        /// variables name the collector, else the setting telemetry.otlp; without any, nothing is
-        /// sent.
+        /// Send the metrics, logs, and traces of brood serve and its Workspaces to the OTLP
+        /// collector at this base URL, such as http://localhost:4318. Without it,
+        /// OTEL_EXPORTER_OTLP_ENDPOINT names the collector, else the setting telemetry.otlp;
+        /// without any, nothing is sent. The settings telemetry.* choose the protocol and the
+        /// signals.
         #[arg(long, value_name = "URL")]
         otlp: Option<String>,
     },
@@ -345,7 +346,7 @@ impl StartOptions {
             into,
             claude: (self.claude || self.no_claude).then_some(self.claude),
             gh: (self.gh || self.no_gh).then_some(self.gh),
-            exports: false,
+            otlp: None,
             request: workspace::Request {
                 allow_host_command: self.allow_host_command,
                 logins: logins.or(self.share_logins.then_some(Logins::HOST)),
@@ -684,16 +685,9 @@ async fn ready(backend: &DockerBackend, up: &workspace::Up, wanted: Wanted) -> D
         Some(detail) => eprintln!("brood: {key} {detail}"),
         None => eprintln!("brood: {key}"),
     };
-    let ready = brood_api::after_start::run(
-        backend,
-        up,
-        &server_dir()?,
-        wanted,
-        &env,
-        &notice,
-        &show_phase,
-    )
-    .await?;
+    let ready =
+        brood_api::after_start::run(backend, up, &servers()?, wanted, &env, &notice, &show_phase)
+            .await?;
     let claude = match ready.claude {
         None => "skipped".to_string(),
         Some(ClaudeState::Unavailable(reason)) => format!("unavailable ({reason})"),
@@ -748,7 +742,7 @@ async fn daemon_command(action: Option<DaemonAction>) -> Done {
     let dir = daemon::dir()?;
     match action {
         None => {
-            let holder = brood_api::Holder::new(DockerBackend::connect()?, server_dir()?);
+            let holder = brood_api::Holder::new(DockerBackend::connect()?, servers()?);
             eprintln!(
                 "brood daemon: pid {}, socket {}",
                 std::process::id(),
@@ -846,11 +840,10 @@ async fn listen(
 async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     use brood_api::telemetry::{self, Severity};
     // A collector named wrongly ends serve before it listens; one out of reach never does
-    // (OPS-telemetry-of-serve-and-workspaces §1, §2, §3).
+    // (OPS-telemetry-to-one-collector §1, §4).
     let env = |name: &str| std::env::var(name).ok();
-    let kept = read_settings()?.otlp(&env);
     let collector =
-        telemetry::collector(otlp.or(kept.as_deref()), &env).map_err(|e| format!("serve: {e}"))?;
+        telemetry::collector(&read_settings()?, otlp, &env).map_err(|e| format!("serve: {e}"))?;
     let exported = std::sync::Arc::new(telemetry::Telemetry::default());
     exported.turn(collector.clone())?;
     let say = |severity: Severity, text: String| {
@@ -876,20 +869,25 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
         "brood serve: the token is new at each start; stop with Ctrl-C".into(),
     );
     if let Some(collector) = &collector {
-        let to = [&collector.traces, &collector.metrics, &collector.logs]
+        // Over gRPC, the signals share one URL.
+        let mut to: Vec<_> = [&collector.traces, &collector.metrics, &collector.logs]
             .into_iter()
             .flatten()
             .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect();
+        to.dedup();
         say(
             Severity::Info,
-            format!("brood serve: sends telemetry to {to}"),
+            format!(
+                "brood serve: sends telemetry over {} to {}",
+                collector.protocol,
+                to.join(", ")
+            ),
         );
     }
-    let mut settings = brood_api::Settings::new(server_dir()?, token);
+    let mut settings = brood_api::Settings::new(servers()?, token);
     settings.telemetry = exported.clone();
-    settings.exports = otlp.is_some() && collector.is_some();
+    settings.otlp = otlp.map(String::from);
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
     // (API-forwards-held-by-one-daemon §9, §11).
@@ -1213,8 +1211,8 @@ async fn ping(given: Option<&str>) -> Done {
 async fn restart(given: Option<&str>) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
-    let server_dir = server_dir()?;
-    let tunnel = open_tunnel(&backend, &container, &server_dir).await?;
+    let servers = servers()?;
+    let tunnel = open_tunnel(&backend, &container, &servers).await?;
     let hello = tokio::time::timeout(Duration::from_secs(10), Connection::connect(tunnel))
         .await
         .unwrap_or(Err(ClientError::Closed));
@@ -1251,18 +1249,18 @@ async fn restart(given: Option<&str>) -> Done {
         Err(e) => {
             eprintln!("brood restart-server: the running Brood Server does not answer: {e}");
             println!("ending the Brood Server that does not answer, and its Sessions");
-            restart_server(&backend, &container, &server_dir).await?;
-            return started(&backend, &container, &server_dir).await;
+            restart_server(&backend, &container, &servers).await?;
+            return started(&backend, &container, &servers).await;
         }
     };
     println!("ending brood-server {version} (protocol {protocol}) and its {sessions} Session(s)");
-    restart_server(&backend, &container, &server_dir).await?;
-    started(&backend, &container, &server_dir).await
+    restart_server(&backend, &container, &servers).await?;
+    started(&backend, &container, &servers).await
 }
 
 /// Starts the Brood Server of this brood by a tunnel, and names it.
-async fn started(backend: &DockerBackend, container: &str, server_dir: &std::path::Path) -> Done {
-    let tunnel = open_tunnel(backend, container, server_dir).await?;
+async fn started(backend: &DockerBackend, container: &str, servers: &brood_core::Servers) -> Done {
+    let tunnel = open_tunnel(backend, container, servers).await?;
     let connection = Connection::connect(tunnel).await?;
     let hello = connection.hello();
     println!(

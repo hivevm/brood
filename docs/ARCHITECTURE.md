@@ -71,7 +71,7 @@ The seven crates and the edges allowed between them are
   module
   `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
   by the call `WatchPorts`. Built static for musl
-  ([OPS-server-built-static-beside-brood](adr/OPS-server-built-static-beside-brood.md)). It knows
+  ([OPS-server-embedded-in-brood](adr/OPS-server-embedded-in-brood.md)). It knows
   no engine.
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
   comments, substitutes its variables, and resolves the subset Brood interprets into a model. It
@@ -89,8 +89,11 @@ The seven crates and the edges allowed between them are
   ([ARC-backends-open-to-new-operations](adr/ARC-backends-open-to-new-operations.md)), and
   `open_tunnel`, which places the Brood Server, starts it where none runs, and opens a tunnel
   through its relay, and `restart_server`, which ends it
-  ([SEC-servers-placed-and-pruned](adr/SEC-servers-placed-and-pruned.md),
-  [OPS-server-built-static-beside-brood](adr/OPS-server-built-static-beside-brood.md)). Its module
+  ([SEC-servers-placed-and-pruned](adr/SEC-servers-placed-and-pruned.md)). It takes the binary
+  from `BROOD_SERVER_DIR`, from the binaries its build script embedded where
+  `BROOD_EMBED_SERVER_DIR` named them, as the release build does, or from the folder
+  `brood-server/` beside `brood`
+  ([OPS-server-embedded-in-brood](adr/OPS-server-embedded-in-brood.md)). Its module
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
@@ -124,9 +127,10 @@ The seven crates and the edges allowed between them are
   call `Connect` and each UDP port's datagrams as a call `Datagrams`, and closes them all when the
   tunnel's ping fails. Its `reach_host` holds a port of the host's loopback the Workspace reaches,
   through the calls `Listen` and `Accept`. `brood daemon` holds forwards through this module, and
-  the ports of the label `brood.host-ports` through `reach_host`. `brood forward --host-port`
-  holds the ports it names through `reach_host`. `reach_host` refuses a host port where a
-  container engine answers `GET /_ping`, and otherwise knows no engine.
+  the ports of the labels `brood.host-ports` and `brood.collector-port` through `reach_host`
+  ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
+  `brood forward --host-port` holds the ports it names through `reach_host`. `reach_host` refuses a
+  host port where a container engine answers `GET /_ping`, and otherwise knows no engine.
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API alone
@@ -139,7 +143,8 @@ The seven crates and the edges allowed between them are
   Backend, and its peaks and the Brood Server's own share through a `Connection`, from the
   container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
   `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
-  ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)), and
+  over OTLP, by HTTP or gRPC
+  ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)), and
   keeps whether each signal arrived there
   ([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)). Its
   `Holder` holds the forwards of every running Workspace for `brood daemon`, and its `found_rule`
@@ -394,8 +399,8 @@ The files and processes services ride the same tunnel (G-7):
    named list
    ([API-run-args-named-or-refused](adr/API-run-args-named-or-refused.md)), and the labels
    `brood.workspace`, `brood.source`, `brood.logins`, `brood.from-url`, and
-   `devcontainer.metadata`, and where they apply `brood.app-ports`, `brood.host-ports`, and
-   `brood.display`. Given the display, the module
+   `devcontainer.metadata`, and where they apply `brood.app-ports`, `brood.host-ports`,
+   `brood.collector-port`, and `brood.display`. Given the display, the module
    `display` adds the host's Wayland socket, X11 display with a cookie of its own, and GPU. It
    first creates a missing
    host folder of a login with the mode `0700`, so that the engine does not create it as root.
@@ -484,24 +489,28 @@ nothing outside it.
    `run_in_login_shell`, `list_dir`, and `read_file`.
 6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
    its error, as the daemon reports them. The API holds no forward itself.
-7. Where `--otlp`, the `OTEL_*` variables, or the setting `telemetry.otlp` name a collector, the
-   module `telemetry` of `brood-api` exports over OTLP/HTTP from the SDK's threads. Where the
-   setting alone decides, a task reads it every 2 seconds, and a change of it ends the export and
-   begins the next one
-   ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)). A layer makes a
+7. Where `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT`, or the setting `telemetry.otlp` name a
+   collector, the module `telemetry` of `brood-api` exports over OTLP from the SDK's threads, by the
+   protocol and to the signals that `Kept::telemetry` of `brood-core` reads of the settings and
+   their variables. A task reads the settings every 2 seconds, within the Tokio runtime that the
+   client of gRPC needs, and a change of them ends the export and begins the next one
+   ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md),
+   [OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). A layer makes a
    span of each request, and the start stream one with its phases as events. One task reads the
    counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's
    log stream, resumed after a stop, and each process Session found running through a watcher on a
    tunnel of its own
-   ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
+   ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
    running and paused Workspaces and the daemon, which run on, with the command that ends each.
 
 The software in a Workspace sends telemetry of its own by variables of its container. The module
 `settings` of `brood-core` makes them of the settings for `brood up`, `brood rebuild`, and the API
-alike, where telemetry is on, and `workspace::spec` puts them into a new container beside those of
-the Definition, which win
-([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
+alike, where telemetry is on, to the same collector as `brood serve`. A collector on the host's
+loopback becomes `http://localhost:<port>` of the container, and `workspace::spec` records that port
+in the label `brood.collector-port`, which the brood daemon holds as a host port. It puts the
+variables into a new container beside those of the Definition, which win
+([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,

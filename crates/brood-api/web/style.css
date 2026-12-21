@@ -332,9 +332,10 @@ main {
 #start-hint { margin: 0; }
 .with-button { display: flex; gap: 0.45rem; }
 .with-button input { flex: 1; min-width: 0; }
-#add-trusted { flex-wrap: wrap; }
-#add-trusted input { flex-basis: 100%; }
-#add-trusted .pick { flex: 1; min-width: 0; }
+#add-trusted { display: grid; }
+#add-trusted button { justify-self: end; margin-top: 0.6rem; }
+#add-trusted input[type="text"], #add-trusted input:not([type]) { width: 100%; }
+.settings .setting .with-button { flex: 0 0 auto; }
 
 #folder-chooser, #rebuild {
   width: min(36rem, calc(100vw - 2rem));
@@ -392,10 +393,9 @@ main {
 .profiles { list-style: none; margin: 0.6rem 0; padding: 0; }
 .profiles li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; }
 :is(.settings label, .settings .setting) small { display: block; color: var(--muted); }
-#export-status li { align-items: baseline; font-size: 0.85rem; }
-#export-status span { color: var(--muted); text-align: right; overflow-wrap: anywhere; }
-#export-status [data-state="arrives"] span { color: var(--running); }
-#export-status [data-state="fails"] span { color: var(--danger); }
+#export-status [data-said] { overflow-wrap: anywhere; }
+#export-status [data-state="arrives"] [data-said] { color: var(--running); }
+#export-status [data-state="fails"] [data-said] { color: var(--danger); }
 .settings .error { color: var(--danger); font-size: 0.85rem; }
 .settings .error:empty { display: none; }
 

@@ -24,7 +24,6 @@ mod storage;
 mod volumes_networks;
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,7 +37,7 @@ use axum::routing::{delete, get, post};
 use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size, forward};
 use brood_core::profiles::Logins;
 use brood_core::workspace::{self, Workspace};
-use brood_core::{Backend, open_tunnel};
+use brood_core::{Backend, Servers, open_tunnel};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
@@ -147,8 +146,8 @@ pub type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// How a server runs, beside its listener and Backend.
 #[derive(Clone)]
 pub struct Settings {
-    /// Where the Brood Server binaries lie.
-    pub server_dir: PathBuf,
+    /// Where the Brood Server binaries are taken from.
+    pub servers: Servers,
     /// The token of this start (§5).
     pub token: String,
     /// The host's variables; the process's own by default.
@@ -161,12 +160,12 @@ pub struct Settings {
     pub host_user: String,
     /// The process id of the brood daemon that runs, where one does (API-workspace-usage §5).
     pub daemon_pid: DaemonPid,
-    /// The export to a collector, which follows the setting `telemetry.otlp` while `exports` is not
-    /// set (API-settings-hold-without-restart §9).
+    /// The export to a collector, which follows the settings `telemetry.*`
+    /// (API-settings-hold-without-restart §9, OPS-telemetry-to-one-collector §3).
     pub telemetry: Arc<telemetry::Telemetry>,
-    /// `brood serve --otlp` named the collector, so that telemetry is on whatever the settings say
-    /// (OPS-telemetry-of-serve-and-workspaces §7).
-    pub exports: bool,
+    /// The collector `brood serve --otlp` names, which holds whatever the settings say
+    /// (OPS-telemetry-to-one-collector §1, §8).
+    pub otlp: Option<String>,
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
     /// (API-vscode-runs-with-aliases §4, §5).
     pub opener: brood_core::opener::Opener,
@@ -181,9 +180,9 @@ pub type DaemonPid =
 
 impl Settings {
     /// The settings of a server that reads the process's own environment.
-    pub fn new(server_dir: PathBuf, token: String) -> Self {
+    pub fn new(servers: Servers, token: String) -> Self {
         Self {
-            server_dir,
+            servers,
             token,
             env: Arc::new(|name| std::env::var(name).ok()),
             claude: "claude".into(),
@@ -191,7 +190,7 @@ impl Settings {
             host_user: brood_core::git::host_user(),
             daemon_pid: Arc::new(|| Box::pin(async { None })),
             telemetry: Arc::default(),
-            exports: false,
+            otlp: None,
             opener: brood_core::opener::host(),
             list_wait: brood_client::LIST_WAIT,
         }
@@ -210,7 +209,7 @@ pub const UPLOADS: &str = ".brood/uploads";
 /// What every handler shares.
 struct Shared<B> {
     backend: B,
-    server_dir: PathBuf,
+    servers: Servers,
     token: String,
     env: Env,
     claude: String,
@@ -218,7 +217,7 @@ struct Shared<B> {
     host_user: String,
     daemon_pid: DaemonPid,
     telemetry: Arc<telemetry::Telemetry>,
-    exports: bool,
+    otlp: Option<String>,
     opener: brood_core::opener::Opener,
     list_wait: std::time::Duration,
     /// The origins a browser sends from the server's own pages.
@@ -259,7 +258,7 @@ pub type ForwardSource =
     Box<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Option<Forwards>> + Send>> + Send + Sync>;
 
 /// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
-/// through `backend` and placing the Brood Server from `server_dir`. It shows the forwards
+/// through `backend` and placing the Brood Server from `servers`. It shows the forwards
 /// `source` gives, asked once a second, and none while it gives none. It holds no forward itself:
 /// the daemon alone does (API-forwards-held-by-one-daemon §9, §11).
 pub async fn serve<B: Backend + 'static>(
@@ -271,9 +270,7 @@ pub async fn serve<B: Backend + 'static>(
     let (app, shared) = router_with(&listener, backend, settings)?;
     tokio::spawn(count_for_export(shared.clone()));
     tokio::spawn(follow_for_export(shared.clone(), now()));
-    if !shared.exports {
-        tokio::spawn(follow_the_setting(shared.clone()));
-    }
+    tokio::spawn(follow_the_setting(shared.clone()));
     tokio::spawn(async move {
         loop {
             *shared.forwards.lock().unwrap() = source().await.unwrap_or_default();
@@ -284,7 +281,7 @@ pub async fn serve<B: Backend + 'static>(
 }
 
 /// A span for each request of the API: its method, its route, and its status
-/// (OPS-telemetry-of-serve-and-workspaces §6).
+/// (OPS-telemetry-to-one-collector §7).
 async fn traced<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     request: axum::extract::Request,
@@ -319,7 +316,7 @@ async fn traced<B: Backend>(
 }
 
 /// Reads each running Workspace's count, and Brood's own processes, for the export of the metrics
-/// (OPS-telemetry-of-serve-and-workspaces §4). It reads them at least every 10 seconds, so that an
+/// (OPS-telemetry-to-one-collector §5). It reads them at least every 10 seconds, so that an
 /// export reads counts no older than that.
 async fn count_for_export<B: Backend>(shared: Arc<Shared<B>>) {
     let telemetry = &shared.telemetry;
@@ -349,19 +346,24 @@ async fn count_for_export<B: Backend>(shared: Arc<Shared<B>>) {
     }
 }
 
-/// Exports to the collector the setting `telemetry.otlp` names, from a few seconds after each change
-/// of it, by whomever. A variable wins over it as at the start. A file with a fault, or a collector
-/// no exporter can be built for, leaves the export as it is (API-settings-hold-without-restart §9).
+/// Exports as the settings `telemetry.*` say, from a few seconds after each change of them, by
+/// whomever. `--otlp` and the variables of the collector win over them as at the start. A file
+/// with a fault, or a collector no exporter can be built for, leaves the export as it is
+/// (API-settings-hold-without-restart §9, OPS-telemetry-to-one-collector §3).
 async fn follow_the_setting<B: Backend + 'static>(shared: Arc<Shared<B>>) {
     loop {
         tokio::time::sleep(EXPORT_POLL).await;
         let followed = shared.clone();
+        // The client of gRPC is built within the runtime, whose connections it runs on.
+        let runtime = tokio::runtime::Handle::current();
         let _ = tokio::task::spawn_blocking(move || {
+            let _inside = runtime.enter();
             let env = |name: &str| (followed.env)(name);
             let Ok(kept) = brood_core::settings::Kept::read(&env) else {
                 return;
             };
-            if let Ok(collector) = telemetry::collector(kept.otlp(&env).as_deref(), &env) {
+            let flag = followed.otlp.as_deref();
+            if let Ok(collector) = telemetry::collector(&kept, flag, &env) {
                 let _ = followed.telemetry.turn(collector);
             }
         })
@@ -380,7 +382,7 @@ fn now() -> u64 {
 }
 
 /// Follows each running Workspace for the export, one task each, from when it is found running
-/// (OPS-telemetry-of-serve-and-workspaces §5). `since` is the start of `brood serve`, in seconds
+/// (OPS-telemetry-to-one-collector §6). `since` is the start of `brood serve`, in seconds
 /// since the Unix epoch. While no logs are sent, it follows none, and then goes on from when the
 /// last were sent (API-settings-hold-without-restart §9).
 async fn follow_for_export<B: Backend + 'static>(shared: Arc<Shared<B>>, since: u64) {
@@ -587,7 +589,7 @@ async fn send_process(claim: Claim, w: workspace::Workspace, mut process: brood_
 }
 
 /// The lines of a process Session's output, sent as records
-/// (OPS-telemetry-of-serve-and-workspaces §5).
+/// (OPS-telemetry-to-one-collector §6).
 struct SessionLines<'a> {
     telemetry: &'a telemetry::Telemetry,
     workspace: String,
@@ -686,7 +688,7 @@ fn router_with<B: Backend + 'static>(
     let port = listener.local_addr()?.port();
     let shared = Arc::new(Shared {
         backend,
-        server_dir: settings.server_dir,
+        servers: settings.servers,
         token: settings.token,
         env: settings.env,
         claude: settings.claude,
@@ -694,7 +696,7 @@ fn router_with<B: Backend + 'static>(
         host_user: settings.host_user,
         daemon_pid: settings.daemon_pid,
         telemetry: settings.telemetry,
-        exports: settings.exports,
+        otlp: settings.otlp,
         opener: settings.opener,
         list_wait: settings.list_wait,
         origins: [
@@ -995,7 +997,7 @@ pub type Forwards = std::collections::HashMap<String, Vec<ForwardView>>;
 /// (API-forwards-held-by-one-daemon §9).
 pub struct Holder<B> {
     backend: B,
-    server_dir: std::path::PathBuf,
+    servers: Servers,
     forwards: std::sync::Mutex<Forwards>,
     /// Opens the host's browser where a port's attributes ask
     /// (API-host-browser-opened-on-request §1, §2).
@@ -1006,19 +1008,19 @@ pub struct Holder<B> {
 }
 
 impl<B: Backend + 'static> Holder<B> {
-    pub fn new(backend: B, server_dir: std::path::PathBuf) -> Arc<Self> {
-        Self::with_opener(backend, server_dir, brood_core::opener::host())
+    pub fn new(backend: B, servers: Servers) -> Arc<Self> {
+        Self::with_opener(backend, servers, brood_core::opener::host())
     }
 
     /// `new`, opening the browser through `opener`.
     pub fn with_opener(
         backend: B,
-        server_dir: std::path::PathBuf,
+        servers: Servers,
         opener: brood_core::opener::Opener,
     ) -> Arc<Self> {
         Arc::new(Self {
             backend,
-            server_dir,
+            servers,
             forwards: Default::default(),
             opener,
             opened: Default::default(),
@@ -1097,13 +1099,18 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             named.push(pair.container);
         }
     }
-    // The host's ports the Workspace reaches (SEC-host-ports-refuse-the-engine §3).
-    let reached = workspace::host_ports_of(&info.labels);
+    // The host's ports the Workspace reaches (SEC-host-ports-refuse-the-engine §3), and the
+    // collector's port of the telemetry, held alike (OPS-telemetry-to-one-collector §9).
+    let mut reached = workspace::host_ports_of(&info.labels);
+    if let Some(port) = workspace::collector_port_of(&info.labels)
+        && !reached.contains(&port)
+    {
+        reached.push(port);
+    }
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
     let connection = loop {
-        let connection = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await
-        {
+        let connection = match open_tunnel(&shared.backend, &w.container, &shared.servers).await {
             Ok(tunnel) => Connection::connect(tunnel).await.map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
         };
@@ -1961,7 +1968,7 @@ async fn run_start_steps<B: Backend>(
             into: request.into.map(Into::into),
             claude: options.claude,
             gh: options.gh,
-            exports: shared.exports,
+            otlp: shared.otlp.clone(),
             request: workspace::Request {
                 allow_host_command: options.allow_host_command,
                 host_command: options.host_command,
@@ -2015,7 +2022,7 @@ async fn run_start_steps<B: Backend>(
     let ready = after_start::run(
         &shared.backend,
         &up,
-        &shared.server_dir,
+        &shared.servers,
         wanted,
         &|name| env(name),
         &notice,
@@ -2127,7 +2134,7 @@ async fn claude<B: Backend>(
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
         // Its output is sent from here, where it is read, and the watcher of Sessions passes it
-        // by (OPS-telemetry-of-serve-and-workspaces §5).
+        // by (OPS-telemetry-to-one-collector §6).
         let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
         let mut lines = match (telemetry, session) {
             (Some(telemetry), Some(id)) if telemetry.claim(&container, id) => {
@@ -2773,7 +2780,7 @@ async fn run_process<B: Backend>(
 ) {
     let text = |value: serde_json::Value| Message::Text(value.to_string().into());
     let opened = async {
-        let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
+        let tunnel = open_tunnel(&shared.backend, &container, &shared.servers)
             .await
             .map_err(|e| e.to_string())?;
         let mut connection = Connection::connect(tunnel)
@@ -2908,7 +2915,7 @@ async fn connection_to<B: Backend>(
         .await
         .map_err(|e| bad(&e))?
         .working_dir;
-    let tunnel = open_tunnel(&shared.backend, container, &shared.server_dir)
+    let tunnel = open_tunnel(&shared.backend, container, &shared.servers)
         .await
         .map_err(|e| bad(&e))?;
     let connection = Connection::connect(tunnel).await.map_err(|e| bad(&e))?;
@@ -2923,7 +2930,7 @@ async fn run_terminal<B: Backend>(
     start: Start,
 ) {
     let opened = async {
-        let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
+        let tunnel = open_tunnel(&shared.backend, &container, &shared.servers)
             .await
             .map_err(|e| e.to_string())?;
         let mut connection = Connection::connect(tunnel)

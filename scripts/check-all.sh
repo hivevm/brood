@@ -381,11 +381,11 @@ run "Shell lint" scripts/check-shell.sh
 # workspace, and the tests against a real engine, which skip where none answers.
 run "Build check self-test" scripts/test-check-build.sh
 run "Build" scripts/check-build.sh
-# The integration check builds the Brood Server through this script; a developer runs it to place
-# a fresh build with BROOD_SERVER_DIR (OPS-server-built-static-beside-brood).
+# The integration check and the release build the Brood Server through this script; a developer
+# runs it to place a fresh build with BROOD_SERVER_DIR (OPS-server-embedded-in-brood).
 # On instruction: scripts/build-server.sh
 # The release workflow builds the archive through this script, which a human starts
-# (OPS-releases-on-version-path-tags); here it checks the inputs of a release and builds nothing.
+# (OPS-releases-with-one-binary); here it checks the inputs of a release and builds nothing.
 # Its publishing job attests and uploads with commands of its own, which no push could run.
 # Not a gate: .github/workflows/release.yml
 # The idle test of the Exec Tunnel takes ten minutes, runs weekly, and gates no pull request

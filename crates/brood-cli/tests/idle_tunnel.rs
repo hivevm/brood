@@ -71,9 +71,13 @@ async fn idle_tunnel_carries_a_ping_after_ten_minutes() {
         .expect("BROOD_SERVER_DIR is unset; run scripts/check-integration.sh --idle");
     let container = Container::sleeping().await;
     let backend = DockerBackend::connect().expect("engine");
-    let tunnel = open_tunnel(&backend, &container.id, server_dir.as_ref())
-        .await
-        .expect("tunnel");
+    let tunnel = open_tunnel(
+        &backend,
+        &container.id,
+        &brood_core::Servers::in_dir(server_dir),
+    )
+    .await
+    .expect("tunnel");
     let mut connection = Connection::connect(tunnel).await.expect("handshake");
     assert_eq!(
         connection

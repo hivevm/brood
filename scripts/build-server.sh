@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 #
 # Builds the Brood Server: static release binaries for musl, linked by the rust-lld of the pinned
-# toolchain (OPS-server-built-static-beside-brood §3).
+# toolchain (OPS-server-embedded-in-brood §3).
 #
 # Without an option it builds both targets into the server directory brood looks in through
-# BROOD_SERVER_DIR (OPS-server-built-static-beside-brood §6):
+# BROOD_SERVER_DIR, and that a release build embeds through BROOD_EMBED_SERVER_DIR
+# (OPS-server-embedded-in-brood §5, §6):
 #
 #   target/brood-server/x86_64-unknown-linux-musl/brood-server
 #   target/brood-server/aarch64-unknown-linux-musl/brood-server

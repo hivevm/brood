@@ -1,7 +1,7 @@
 # OPS-telemetry-of-serve-and-workspaces: brood serve sends its own and its Workspaces' telemetry over OTLP/HTTP and never fails for it, and a new container gets the variables by which its own software sends
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-12-20
+- **Status:** ⚪ superseded by OPS-telemetry-to-one-collector
+- **Date:** 2026-12-21
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, `crates/brood-core/`, `crates/brood-cli/`, the command `brood serve`, the settings `telemetry.*` and `claude.*`, every command that creates a Workspace
 - **Supersedes:** [OPS-serve-exports-telemetry-over-otlp](OPS-serve-exports-telemetry-over-otlp.md)

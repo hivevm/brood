@@ -21,12 +21,11 @@ pub const START_CLAUDE: &str = "start.claude";
 pub const START_GH: &str = "start.gh";
 pub const START_CLONE_INTO: &str = "start.cloneInto";
 pub const TELEMETRY_OTLP: &str = "telemetry.otlp";
-pub const WORKSPACES_ENDPOINT: &str = "telemetry.workspaces.endpoint";
-pub const WORKSPACES_PROTOCOL: &str = "telemetry.workspaces.protocol";
-pub const WORKSPACES_METRICS: &str = "telemetry.workspaces.metrics";
-pub const WORKSPACES_LOGS: &str = "telemetry.workspaces.logs";
-pub const WORKSPACES_TRACES: &str = "telemetry.workspaces.traces";
-pub const WORKSPACES_METRIC_INTERVAL: &str = "telemetry.workspaces.metricInterval";
+pub const TELEMETRY_PROTOCOL: &str = "telemetry.protocol";
+pub const TELEMETRY_METRICS: &str = "telemetry.metrics";
+pub const TELEMETRY_LOGS: &str = "telemetry.logs";
+pub const TELEMETRY_TRACES: &str = "telemetry.traces";
+pub const TELEMETRY_METRIC_INTERVAL: &str = "telemetry.metricInterval";
 pub const CLAUDE_TELEMETRY: &str = "claude.telemetry";
 pub const CLAUDE_TRACES: &str = "claude.telemetryTraces";
 pub const CLAUDE_LOG_INTERVAL: &str = "claude.telemetryLogInterval";
@@ -45,16 +44,14 @@ enum Kind {
     Flag(bool),
     /// An absolute folder of the host, or `null`.
     Folder,
-    /// The base URL of an OTLP/HTTP collector, or `null`.
+    /// The base URL of a collector, or `null`.
     Collector,
-    /// The base URL of a collector as a container reaches it, or `null`.
-    Address,
     Protocol,
     /// Milliseconds, at least 1000.
     Interval(u64),
 }
 
-/// Every setting (§2, and OPS-telemetry-of-serve-and-workspaces §8).
+/// Every setting (§2, and OPS-telemetry-to-one-collector §2).
 const SETTINGS: &[(&str, Kind)] = &[
     (LOGINS_DEFAULT, Kind::Logins),
     (LOGINS_TRUSTED, Kind::Trusted),
@@ -62,12 +59,11 @@ const SETTINGS: &[(&str, Kind)] = &[
     (START_GH, Kind::Flag(true)),
     (START_CLONE_INTO, Kind::Folder),
     (TELEMETRY_OTLP, Kind::Collector),
-    (WORKSPACES_ENDPOINT, Kind::Address),
-    (WORKSPACES_PROTOCOL, Kind::Protocol),
-    (WORKSPACES_METRICS, Kind::Flag(true)),
-    (WORKSPACES_LOGS, Kind::Flag(true)),
-    (WORKSPACES_TRACES, Kind::Flag(true)),
-    (WORKSPACES_METRIC_INTERVAL, Kind::Interval(10000)),
+    (TELEMETRY_PROTOCOL, Kind::Protocol),
+    (TELEMETRY_METRICS, Kind::Flag(true)),
+    (TELEMETRY_LOGS, Kind::Flag(true)),
+    (TELEMETRY_TRACES, Kind::Flag(true)),
+    (TELEMETRY_METRIC_INTERVAL, Kind::Interval(60000)),
     (CLAUDE_TELEMETRY, Kind::Flag(true)),
     (CLAUDE_TRACES, Kind::Flag(true)),
     (CLAUDE_LOG_INTERVAL, Kind::Interval(5000)),
@@ -80,7 +76,7 @@ impl Kind {
             Kind::Logins => Logins::default().to_string().into(),
             Kind::Trusted => Map::new().into(),
             Kind::Flag(value) => value.into(),
-            Kind::Folder | Kind::Collector | Kind::Address => Value::Null,
+            Kind::Folder | Kind::Collector => Value::Null,
             Kind::Protocol => PROTOCOLS[0].into(),
             Kind::Interval(value) => value.into(),
         }
@@ -96,7 +92,6 @@ impl Kind {
             (_, Value::Null) => true,
             (Kind::Folder, Value::String(path)) => path.starts_with('/'),
             (Kind::Collector, Value::String(url)) => is_base_url(url, &["http://"]),
-            (Kind::Address, Value::String(url)) => is_base_url(url, &["http://", "https://"]),
             _ => false,
         };
         let takes = match self {
@@ -110,10 +105,6 @@ impl Kind {
             Kind::Collector => {
                 "it takes a base URL such as http://localhost:4318, without a user or a query"
             }
-            Kind::Address => {
-                "it takes a base URL as a container reaches it, such as http://172.17.0.1:4318, \
-                 without a user or a query"
-            }
             Kind::Protocol => "it takes http/protobuf, http/json, or grpc",
             Kind::Interval(_) => "it takes milliseconds, at least 1000",
         };
@@ -123,12 +114,15 @@ impl Kind {
 
 /// A URL of one of `schemes`, with nothing that can hold a secret (§5).
 fn is_base_url(url: &str, schemes: &[&str]) -> bool {
-    let rest = schemes.iter().find_map(|scheme| {
-        let (start, rest) = url.split_at_checked(scheme.len())?;
-        start.eq_ignore_ascii_case(scheme).then_some(rest)
-    });
+    let rest = schemes.iter().find_map(|scheme| after_scheme(url, scheme));
     rest.is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
         && !url.contains(|c: char| c.is_whitespace() || c.is_control() || "@?#".contains(c))
+}
+
+/// What follows `scheme` in `url`, where `url` begins with it in any case.
+fn after_scheme<'a>(url: &'a str, scheme: &str) -> Option<&'a str> {
+    let (start, rest) = url.split_at_checked(scheme.len())?;
+    start.eq_ignore_ascii_case(scheme).then_some(rest)
 }
 
 /// The trusted sources `value` holds, or what is wrong with it.
@@ -185,7 +179,8 @@ impl std::error::Error for SettingsError {}
 pub struct Listed {
     pub key: &'static str,
     pub value: Value,
-    /// `built-in`, `file`, or the name of the variable that wins over both.
+    /// `built-in`, `file`, or the name of the variable that wins over both, which only
+    /// `telemetry.otlp` has (OPS-telemetry-to-one-collector §1, §2).
     pub from: String,
 }
 
@@ -196,8 +191,8 @@ pub struct Asked {
     pub into: Option<OsString>,
     pub claude: Option<bool>,
     pub gh: Option<bool>,
-    /// Telemetry is on whatever the settings say, as for `brood serve --otlp`.
-    pub exports: bool,
+    /// The collector `brood serve --otlp` names, which wins over the variable and the file.
+    pub otlp: Option<String>,
     pub request: Request,
 }
 
@@ -273,14 +268,23 @@ impl Kept {
         SETTINGS
             .iter()
             .map(|(key, _)| {
-                let (value, from) = match otlp_variable(env).filter(|_| *key == TELEMETRY_OTLP) {
-                    Some((name, value)) => (value, name.to_string()),
-                    None if self.values.contains_key(*key) => (self.value(key), "file".into()),
-                    None => (self.value(key), "built-in".into()),
-                };
+                let (value, from) = self.effective(key, env);
                 Listed { key, value, from }
             })
             .collect()
+    }
+
+    /// The value of `key` and where it comes from: the variable of the collector, the file, or the
+    /// built-in value. No variable sets another key (§3, OPS-telemetry-to-one-collector §2).
+    fn effective(&self, key: &str, env: &dyn Fn(&str) -> Option<String>) -> (Value, String) {
+        let variable = (key == TELEMETRY_OTLP)
+            .then(|| otlp_variable(env))
+            .flatten();
+        match variable {
+            Some((name, value)) => (value, name.to_string()),
+            None if self.values.contains_key(key) => (self.value(key), "file".into()),
+            None => (self.value(key), "built-in".into()),
+        }
     }
 
     /// The choice of logins for a local folder that names none
@@ -309,44 +313,74 @@ impl Kept {
         }
     }
 
-    /// The collector `brood serve` sends to where neither its option nor a variable says (§3).
-    pub fn otlp(&self, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-        match otlp_variable(env) {
-            Some(_) => None,
-            None => self.text(TELEMETRY_OTLP),
+    /// The telemetry of `brood serve` and of each new Workspace: the collector that `flag`
+    /// (`brood serve --otlp`), then `OTEL_EXPORTER_OTLP_ENDPOINT`, then `telemetry.otlp` names,
+    /// with the protocol, the signals, and the interval of the file. `None` where none names one, or
+    /// `OTEL_SDK_DISABLED` is `true`. A URL whose scheme is not `http` is refused by the name of what
+    /// gave it (OPS-telemetry-to-one-collector §1, §2).
+    pub fn telemetry(
+        &self,
+        flag: Option<&str>,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Option<Telemetry>, String> {
+        let set = |name: &str| env(name).filter(|v| !v.trim().is_empty());
+        if set("OTEL_SDK_DISABLED").is_some_and(|v| v.trim().eq_ignore_ascii_case("true")) {
+            return Ok(None);
         }
-    }
-
-    /// Whether a setting or a variable names a collector (OPS-telemetry-of-serve-and-workspaces §7).
-    pub fn telemetry_is_on(&self, env: &dyn Fn(&str) -> Option<String>) -> bool {
-        match otlp_variable(env) {
-            Some((_, value)) => !value.is_null(),
-            None => self.text(TELEMETRY_OTLP).is_some(),
-        }
-    }
-
-    /// The variables by which the software of a Workspace sends telemetry of its own, none without
-    /// the collector's address (OPS-telemetry-of-serve-and-workspaces §7, §8).
-    fn telemetry_of_workspaces(&self) -> BTreeMap<String, String> {
-        let Some(endpoint) = self.text(WORKSPACES_ENDPOINT) else {
-            return BTreeMap::new();
+        let endpoint = "OTEL_EXPORTER_OTLP_ENDPOINT";
+        let (url, from) = match (flag, set(endpoint)) {
+            (Some(url), _) => (url.to_string(), "--otlp"),
+            (None, Some(url)) => (url, endpoint),
+            (None, None) => match self.text(TELEMETRY_OTLP) {
+                Some(url) => (url, TELEMETRY_OTLP),
+                None => return Ok(None),
+            },
         };
+        let url = url.trim().to_string();
+        if !after_scheme(&url, "http://").is_some_and(|rest| !rest.is_empty()) {
+            return Err(format!(
+                "{from} names '{url}'; Brood sends to an http:// URL alone"
+            ));
+        }
         let on = |key| self.value(key) == Value::Bool(true);
-        let exporter = |key| if on(key) { "otlp" } else { "none" }.to_string();
+        Ok(Some(Telemetry {
+            collector: url,
+            protocol: self
+                .value(TELEMETRY_PROTOCOL)
+                .as_str()
+                .unwrap_or(PROTOCOLS[0])
+                .to_string(),
+            metrics: on(TELEMETRY_METRICS),
+            logs: on(TELEMETRY_LOGS),
+            traces: on(TELEMETRY_TRACES),
+            metric_interval: self
+                .value(TELEMETRY_METRIC_INTERVAL)
+                .as_u64()
+                .unwrap_or(60000),
+        }))
+    }
+
+    /// The variables by which the software of a Workspace sends telemetry of its own, and the port
+    /// of the host's loopback the brood daemon holds for it (OPS-telemetry-to-one-collector §8,
+    /// §9).
+    fn telemetry_of_workspaces(
+        &self,
+        telemetry: &Telemetry,
+    ) -> (BTreeMap<String, String>, Option<u16>) {
+        let (endpoint, port) = container_address(&telemetry.collector, &telemetry.protocol);
+        let exporter = |on: bool| if on { "otlp" } else { "none" }.to_string();
         let mut variables = BTreeMap::from([
             ("OTEL_EXPORTER_OTLP_ENDPOINT", endpoint),
-            (
-                "OTEL_EXPORTER_OTLP_PROTOCOL",
-                self.text(WORKSPACES_PROTOCOL).unwrap_or_default(),
-            ),
-            ("OTEL_METRICS_EXPORTER", exporter(WORKSPACES_METRICS)),
-            ("OTEL_LOGS_EXPORTER", exporter(WORKSPACES_LOGS)),
-            ("OTEL_TRACES_EXPORTER", exporter(WORKSPACES_TRACES)),
+            ("OTEL_EXPORTER_OTLP_PROTOCOL", telemetry.protocol.clone()),
+            ("OTEL_METRICS_EXPORTER", exporter(telemetry.metrics)),
+            ("OTEL_LOGS_EXPORTER", exporter(telemetry.logs)),
+            ("OTEL_TRACES_EXPORTER", exporter(telemetry.traces)),
             (
                 "OTEL_METRIC_EXPORT_INTERVAL",
-                self.value(WORKSPACES_METRIC_INTERVAL).to_string(),
+                telemetry.metric_interval.to_string(),
             ),
         ]);
+        let on = |key| self.value(key) == Value::Bool(true);
         if on(CLAUDE_TELEMETRY) {
             variables.insert("CLAUDE_CODE_ENABLE_TELEMETRY", "1".into());
             variables.insert(
@@ -360,10 +394,9 @@ impl Kept {
                 variables.insert("OTEL_METRICS_INCLUDE_REPOSITORY", "true".into());
             }
         }
-        variables
-            .into_iter()
-            .map(|(name, value)| (name.to_string(), value))
-            .collect()
+        let variables = variables.into_iter();
+        let variables = variables.map(|(name, value)| (name.to_string(), value));
+        (variables.collect(), port)
     }
 
     /// The start of `source`: what the call names, and the settings for the rest (§3). They never
@@ -374,11 +407,12 @@ impl Kept {
             into,
             claude,
             gh,
-            exports,
+            otlp,
             mut request,
         } = asked;
-        if exports || self.telemetry_is_on(env) {
-            request.telemetry = self.telemetry_of_workspaces();
+        // A collector named wrongly gives a Workspace none, as `brood serve` refuses it.
+        if let Ok(Some(telemetry)) = self.telemetry(otlp.as_deref(), env) {
+            (request.telemetry, request.collector_port) = self.telemetry_of_workspaces(&telemetry);
         }
         request.default_logins = self.logins();
         request.trusted = self.trusted();
@@ -400,6 +434,54 @@ impl Kept {
     }
 }
 
+/// Where and what Brood sends, for `brood serve` and the Workspaces alike
+/// (OPS-telemetry-to-one-collector §1, §2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Telemetry {
+    /// The base URL of the collector, as the host reaches it.
+    pub collector: String,
+    /// One of `PROTOCOLS`.
+    pub protocol: String,
+    pub metrics: bool,
+    pub logs: bool,
+    pub traces: bool,
+    /// In milliseconds.
+    pub metric_interval: u64,
+}
+
+/// The collector at `url` as a container reaches it, and the port of the host's loopback that the
+/// brood daemon holds for it: `http://localhost:<port>` for a collector on the host's loopback,
+/// the port the URL's or that of `protocol`; else the URL as it stands
+/// (OPS-telemetry-to-one-collector §9).
+fn container_address(url: &str, protocol: &str) -> (String, Option<u16>) {
+    let rest = after_scheme(url, "http://").unwrap_or(url);
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let authority = &authority[authority.rfind('@').map_or(0, |at| at + 1)..];
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => {
+            let (host, after) = v6.split_once(']').unwrap_or((v6, ""));
+            (host, after.strip_prefix(':'))
+        }
+        None => match authority.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    let loopback = host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    let port = match port {
+        None if protocol == "grpc" => Some(4317),
+        None => Some(4318),
+        Some(port) => port.parse::<u16>().ok(),
+    };
+    match port.filter(|_| loopback) {
+        Some(port) => (format!("http://localhost:{port}"), Some(port)),
+        None => (url.to_string(), None),
+    }
+}
+
 /// The variable that names the collector, or turns the export off, and the value it gives. A
 /// user or a query in its URL is left out, since either can hold a secret.
 fn otlp_variable(env: &dyn Fn(&str) -> Option<String>) -> Option<(&'static str, Value)> {
@@ -408,26 +490,18 @@ fn otlp_variable(env: &dyn Fn(&str) -> Option<String>) -> Option<(&'static str, 
     if set(off).is_some_and(|v| v.trim().eq_ignore_ascii_case("true")) {
         return Some((off, Value::Null));
     }
-    [
-        "OTEL_EXPORTER_OTLP_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-    ]
-    .into_iter()
-    .find_map(|name| {
-        let url = set(name)?;
-        let url = url.trim().split(['?', '#']).next().unwrap_or_default();
-        let shown = match url.split_once("://") {
-            Some((scheme, rest)) => {
-                let end = rest.find('/').unwrap_or(rest.len());
-                let host = rest[..end].rfind('@').map_or(0, |at| at + 1);
-                format!("{scheme}://{}", &rest[host..])
-            }
-            None => url.to_string(),
-        };
-        Some((name, shown.into()))
-    })
+    let name = "OTEL_EXPORTER_OTLP_ENDPOINT";
+    let url = set(name)?;
+    let url = url.trim().split(['?', '#']).next().unwrap_or_default();
+    let shown = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let end = rest.find('/').unwrap_or(rest.len());
+            let host = rest[..end].rfind('@').map_or(0, |at| at + 1);
+            format!("{scheme}://{}", &rest[host..])
+        }
+        None => url.to_string(),
+    };
+    Some((name, shown.into()))
 }
 
 /// The value `text` gives the setting `key`, as `brood settings <key> <value>` takes it.
@@ -802,7 +876,6 @@ mod tests {
         };
         let none = |_: &str| None;
         assert_eq!(listed(&none), (json!("http://kept:4318"), "file".into()));
-        assert_eq!(kept.otlp(&none).as_deref(), Some("http://kept:4318"));
         for (name, value, shown) in [
             ("OTEL_SDK_DISABLED", "true", Value::Null),
             (
@@ -810,16 +883,15 @@ mod tests {
                 "http://me:secret@host:1/x?key=secret",
                 json!("http://host:1/x"),
             ),
-            (
-                "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-                "http://host:2",
-                json!("http://host:2"),
-            ),
         ] {
             let env = move |asked: &str| (asked == name).then(|| value.to_string());
             assert_eq!(listed(&env), (shown, name.to_string()));
-            assert_eq!(kept.otlp(&env), None, "{name}");
         }
+        // A variable of one signal alone is not read (OPS-telemetry-to-one-collector §1).
+        let logs = |asked: &str| {
+            (asked == "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT").then(|| "http://host:2".to_string())
+        };
+        assert_eq!(listed(&logs), (json!("http://kept:4318"), "file".into()));
         let built_in = with(json!({})).list(&none);
         assert!(
             built_in.iter().all(|l| l.from == "built-in"),
@@ -839,7 +911,7 @@ mod tests {
                     Kind::Trusted => json!({ "example.com/team/*": "host" }),
                     Kind::Flag(built_in) => json!(!built_in),
                     Kind::Folder => json!("/src"),
-                    Kind::Collector | Kind::Address => json!("http://localhost:4318"),
+                    Kind::Collector => json!("http://localhost:4318"),
                     Kind::Protocol => json!("grpc"),
                     Kind::Interval(_) => json!(60000),
                 };
@@ -851,6 +923,9 @@ mod tests {
             .start("https://example.com/a.git", Asked::default(), &|_| None)
             .request;
         assert_eq!(request.logins_of(true), Logins::NONE);
+        let none = |_: &str| None;
+        let sent = kept.telemetry(None, &none).unwrap().unwrap();
+        let (telemetry, collector_port) = kept.telemetry_of_workspaces(&sent);
         assert_eq!(
             request,
             Request {
@@ -858,7 +933,8 @@ mod tests {
                 default_logins: Logins::parse("work").unwrap(),
                 trusted: kept.trusted(),
                 clones_in: Some("/src".into()),
-                telemetry: kept.telemetry_of_workspaces(),
+                telemetry,
+                collector_port,
                 ..Request::default()
             }
         );
@@ -1021,26 +1097,25 @@ mod tests {
         });
     }
 
-    // Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-hold-without-restart
+    // Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart
     #[test]
     fn a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on() {
-        let given = |settings: Value, exports: bool, env: &dyn Fn(&str) -> Option<String>| {
+        let given = |settings: Value, otlp: Option<&str>, env: &dyn Fn(&str) -> Option<String>| {
             let values = settings.as_object().unwrap().clone();
             let kept = Kept::from(Path::new("settings.json"), values).unwrap();
             let asked = Asked {
-                exports,
+                otlp: otlp.map(String::from),
                 ..Asked::default()
             };
-            kept.start("/src", asked, env).request.telemetry
+            let request = kept.start("/src", asked, env).request;
+            (request.telemetry, request.collector_port)
         };
         let variables = |pairs: &[(&str, &str)]| {
             let pairs = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()));
             pairs.collect::<BTreeMap<_, _>>()
         };
-        let none = BTreeMap::new();
-        let address = "http://172.17.0.1:4318";
-        let on = json!({ "telemetry.otlp": "http://localhost:4318",
-                         "telemetry.workspaces.endpoint": address });
+        let none = (BTreeMap::new(), None);
+        let on = json!({ "telemetry.otlp": "http://127.0.0.1:4318" });
         let all = variables(&[
             ("CLAUDE_CODE_ENABLE_TELEMETRY", "1"),
             ("CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "1"),
@@ -1048,37 +1123,41 @@ mod tests {
             ("OTEL_LOGS_EXPORTER", "otlp"),
             ("OTEL_TRACES_EXPORTER", "otlp"),
             ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf"),
-            ("OTEL_EXPORTER_OTLP_ENDPOINT", address),
-            ("OTEL_METRIC_EXPORT_INTERVAL", "10000"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318"),
+            ("OTEL_METRIC_EXPORT_INTERVAL", "60000"),
             ("OTEL_LOGS_EXPORT_INTERVAL", "5000"),
             ("OTEL_METRICS_INCLUDE_REPOSITORY", "true"),
         ]);
-        assert_eq!(given(on.clone(), false, &|_| None), all);
+        assert_eq!(
+            given(on.clone(), None, &|_| None),
+            (all.clone(), Some(4318))
+        );
 
-        // Off, or without an address, a container gets none of them.
-        let address_alone = json!({ "telemetry.workspaces.endpoint": address });
-        assert_eq!(given(address_alone.clone(), false, &|_| None), none);
-        let otlp_alone = json!({ "telemetry.otlp": "http://localhost:4318" });
-        assert_eq!(given(otlp_alone, false, &|_| None), none);
+        // Off, a container gets none of them.
+        assert_eq!(given(json!({}), None, &|_| None), none);
         let disabled = |name: &str| (name == "OTEL_SDK_DISABLED").then(|| "true".to_string());
-        assert_eq!(given(on.clone(), false, &disabled), none);
-        // A variable or `brood serve --otlp` turns it on as well.
-        let named =
-            |name: &str| (name == "OTEL_EXPORTER_OTLP_ENDPOINT").then(|| "http://c".to_string());
-        assert_eq!(given(address_alone.clone(), false, &named), all);
-        assert_eq!(given(address_alone, true, &|_| None), all);
+        assert_eq!(given(on.clone(), None, &disabled), none);
+        // A variable or `brood serve --otlp` turns it on as well, and wins over the file.
+        let named = |name: &str| {
+            (name == "OTEL_EXPORTER_OTLP_ENDPOINT").then(|| "http://localhost:4318".to_string())
+        };
+        assert_eq!(given(json!({}), None, &named), (all.clone(), Some(4318)));
+        let flag = Some("http://localhost:4318");
+        assert_eq!(given(json!({}), flag, &|_| None), (all.clone(), Some(4318)));
+        // A collector named wrongly gives none.
+        assert_eq!(given(on.clone(), Some("https://x:4318"), &|_| None), none);
 
         // Each setting reaches its variable.
         let with = |changes: Value| {
             let mut settings = on.clone();
             let changes = changes.as_object().unwrap().clone();
             settings.as_object_mut().unwrap().extend(changes);
-            given(settings, false, &|_| None)
+            given(settings, None, &|_| None).0
         };
         let changed = with(json!({
-            "telemetry.workspaces.protocol": "grpc", "telemetry.workspaces.metrics": false,
-            "telemetry.workspaces.logs": false, "telemetry.workspaces.traces": false,
-            "telemetry.workspaces.metricInterval": 60000, "claude.telemetryTraces": false,
+            "telemetry.protocol": "grpc", "telemetry.metrics": false,
+            "telemetry.logs": false, "telemetry.traces": false,
+            "telemetry.metricInterval": 10000, "claude.telemetryTraces": false,
             "claude.telemetryLogInterval": 2000, "claude.telemetryRepository": false,
         }));
         let expected = variables(&[
@@ -1087,8 +1166,9 @@ mod tests {
             ("OTEL_LOGS_EXPORTER", "none"),
             ("OTEL_TRACES_EXPORTER", "none"),
             ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
-            ("OTEL_EXPORTER_OTLP_ENDPOINT", address),
-            ("OTEL_METRIC_EXPORT_INTERVAL", "60000"),
+            // The URL names its port, which holds for gRPC too.
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318"),
+            ("OTEL_METRIC_EXPORT_INTERVAL", "10000"),
             ("OTEL_LOGS_EXPORT_INTERVAL", "2000"),
         ]);
         assert_eq!(changed, expected);
@@ -1104,23 +1184,185 @@ mod tests {
         assert!(own.iter().all(|name| !without.contains_key(*name)));
     }
 
-    // Verifies: OPS-telemetry-of-serve-and-workspaces
+    // Verifies: OPS-telemetry-to-one-collector
     #[test]
-    fn the_telemetry_of_the_workspaces_takes_no_secret_and_no_wrong_value() {
+    fn no_variable_of_the_host_sets_the_protocol_the_signals_or_claude_codes_keys() {
+        let kept = with(json!({ "telemetry.otlp": "http://kept:4318",
+                                "telemetry.protocol": "http/json", "telemetry.logs": false }));
+        // As a shell set up for Claude Code sets them.
+        let vars: &[(&str, &str)] = &[
+            ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
+            ("OTEL_METRICS_EXPORTER", "none"),
+            ("OTEL_LOGS_EXPORTER", "otlp"),
+            ("OTEL_TRACES_EXPORTER", "none"),
+            ("OTEL_METRIC_EXPORT_INTERVAL", "1000"),
+            ("CLAUDE_CODE_ENABLE_TELEMETRY", "0"),
+            ("CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "0"),
+            ("OTEL_LOGS_EXPORT_INTERVAL", "1000"),
+            ("OTEL_METRICS_INCLUDE_REPOSITORY", "false"),
+            ("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://traces:4318"),
+            ("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "grpc"),
+        ];
+        let env = |name: &str| {
+            let found = vars.iter().find(|(k, _)| *k == name);
+            found.map(|(_, v)| v.to_string())
+        };
+        let listed = kept.list(&env);
+        assert!(
+            listed
+                .iter()
+                .all(|l| ["file", "built-in"].contains(&l.from.as_str())),
+            "{listed:?}"
+        );
+        assert_eq!(kept.list(&env), kept.list(&|_| None));
+        assert_eq!(
+            kept.telemetry(None, &env).unwrap(),
+            Some(Telemetry {
+                collector: "http://kept:4318".into(),
+                protocol: "http/json".into(),
+                metrics: true,
+                logs: false,
+                traces: true,
+                metric_interval: 60000,
+            })
+        );
+        // A container gets what the file says, whatever the host's variables say.
+        let given = |env: &dyn Fn(&str) -> Option<String>| {
+            kept.start("/src", Asked::default(), env).request.telemetry
+        };
+        assert_eq!(given(&env), given(&|_| None));
+        assert_eq!(given(&env)["CLAUDE_CODE_ENABLE_TELEMETRY"], "1");
+    }
+
+    // Verifies: OPS-telemetry-to-one-collector
+    #[test]
+    fn the_collector_is_named_by_the_flag_the_variable_and_the_file_and_only_over_http() {
+        let kept = with(json!({ "telemetry.otlp": "http://file:4318" }));
+        let endpoint = |url: &'static str| {
+            move |name: &str| (name == "OTEL_EXPORTER_OTLP_ENDPOINT").then(|| url.to_string())
+        };
+        let collector = |flag: Option<&str>, env: &dyn Fn(&str) -> Option<String>| {
+            kept.telemetry(flag, env).map(|t| t.map(|t| t.collector))
+        };
+        let var = endpoint("http://var:4318");
+        assert_eq!(
+            collector(Some("http://flag:4318"), &var),
+            Ok(Some("http://flag:4318".into()))
+        );
+        assert_eq!(collector(None, &var), Ok(Some("http://var:4318".into())));
+        assert_eq!(
+            collector(None, &|_| None),
+            Ok(Some("http://file:4318".into()))
+        );
+        assert_eq!(with(json!({})).telemetry(None, &|_| None), Ok(None));
+        for (flag, env, from) in [
+            (
+                Some("https://flag:4318"),
+                &endpoint("http://var") as &dyn Fn(&str) -> _,
+                "--otlp",
+            ),
+            (
+                None,
+                &endpoint("https://var:4318"),
+                "OTEL_EXPORTER_OTLP_ENDPOINT",
+            ),
+            (
+                None,
+                &endpoint("collector:4318"),
+                "OTEL_EXPORTER_OTLP_ENDPOINT",
+            ),
+        ] {
+            let error = collector(flag, env).unwrap_err();
+            assert!(
+                error.starts_with(from) && error.contains("http://"),
+                "{error}"
+            );
+        }
+    }
+
+    // Verifies: OPS-telemetry-to-one-collector
+    #[test]
+    fn a_container_reaches_a_collector_of_the_hosts_loopback_at_its_own_localhost() {
+        for (url, protocol, address, port) in [
+            (
+                "http://localhost:4318",
+                "http/protobuf",
+                "http://localhost:4318",
+                Some(4318),
+            ),
+            (
+                "http://LOCALHOST",
+                "http/json",
+                "http://localhost:4318",
+                Some(4318),
+            ),
+            (
+                "http://127.0.0.1",
+                "grpc",
+                "http://localhost:4317",
+                Some(4317),
+            ),
+            (
+                "http://127.1.2.3:9000/otel",
+                "grpc",
+                "http://localhost:9000",
+                Some(9000),
+            ),
+            (
+                "http://[::1]:4319",
+                "http/protobuf",
+                "http://localhost:4319",
+                Some(4319),
+            ),
+            ("http://[::1]", "grpc", "http://localhost:4317", Some(4317)),
+            (
+                "http://collector:4318",
+                "grpc",
+                "http://collector:4318",
+                None,
+            ),
+            (
+                "http://192.168.1.2:4318",
+                "grpc",
+                "http://192.168.1.2:4318",
+                None,
+            ),
+            (
+                "http://[fe80::1]:4318",
+                "grpc",
+                "http://[fe80::1]:4318",
+                None,
+            ),
+            (
+                "http://localhost.example:4318",
+                "grpc",
+                "http://localhost.example:4318",
+                None,
+            ),
+        ] {
+            let found = container_address(url, protocol);
+            assert_eq!(found, (address.to_string(), port), "{url} {protocol}");
+        }
+    }
+
+    // Verifies: OPS-telemetry-to-one-collector
+    #[test]
+    fn the_telemetry_takes_no_secret_and_no_wrong_value() {
         for (key, wrong) in [
-            (WORKSPACES_ENDPOINT, json!("http://me:secret@host:4318")),
-            (WORKSPACES_ENDPOINT, json!("host:4318")),
-            (WORKSPACES_ENDPOINT, json!("https:///v1")),
-            (WORKSPACES_PROTOCOL, json!("http")),
-            (WORKSPACES_PROTOCOL, Value::Null),
-            (WORKSPACES_METRIC_INTERVAL, json!(999)),
+            (TELEMETRY_OTLP, json!("https://collector.example:4318")),
+            (TELEMETRY_OTLP, json!("http://me:secret@host:4318")),
+            (TELEMETRY_PROTOCOL, json!("http")),
+            (TELEMETRY_PROTOCOL, Value::Null),
+            (TELEMETRY_METRIC_INTERVAL, json!(999)),
+            (TELEMETRY_METRICS, json!("none")),
             (CLAUDE_LOG_INTERVAL, json!("5000")),
             (CLAUDE_TELEMETRY, json!("1")),
         ] {
             assert!(kind(key).unwrap().check(&wrong).is_err(), "{key} {wrong}");
         }
-        let address = json!("https://collector.example:4318");
-        assert_eq!(kind(WORKSPACES_ENDPOINT).unwrap().check(&address), Ok(()));
+        // The keys of the Workspaces' own collector are gone, and kept as unknown.
+        let kept = with(json!({ "telemetry.workspaces.endpoint": "http://172.17.0.1:4318" }));
+        assert_eq!(kept.unknown, ["telemetry.workspaces.endpoint"]);
         assert_eq!(parse(CLAUDE_LOG_INTERVAL, "2000"), json!(2000));
     }
 }

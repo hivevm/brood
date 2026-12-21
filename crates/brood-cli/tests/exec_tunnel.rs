@@ -8,7 +8,8 @@
 //! Verifies: G-1 G-2 G-9 Q-1 Q-2 Q-5 API-server-relay-and-listen-ports
 //! Verifies: SEC-servers-placed-and-pruned
 //! Verifies: API-sessions-resume-where-stopped G-12 G-13
-//! Verifies: OPS-server-built-static-beside-brood OPS-engines-tested-by-ci G-6 G-7
+//! Verifies: OPS-server-embedded-in-brood
+//! Verifies: OPS-engines-tested-by-ci G-6 G-7
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -377,9 +378,13 @@ async fn one_tunnel_carries_a_thousand_pings_and_the_server_listens_on_its_socke
     let container = Container::sleeping(PLAIN_IMAGE, "thousand").await;
     let backend = DockerBackend::connect().expect("engine");
     let server_dir = std::path::PathBuf::from(env_dir("BROOD_SERVER_DIR"));
-    let tunnel = open_tunnel(&backend, &container.id, &server_dir)
-        .await
-        .expect("tunnel");
+    let tunnel = open_tunnel(
+        &backend,
+        &container.id,
+        &brood_core::Servers::in_dir(&server_dir),
+    )
+    .await
+    .expect("tunnel");
     let mut connection = Connection::connect(tunnel).await.expect("handshake");
     for sequence in 0..1_000 {
         assert_eq!(connection.ping(sequence).await.expect("ping"), sequence);
@@ -516,9 +521,13 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
     let container =
         Container::create(docker.clone(), &format!("brood-test-scratch-{tag}"), body).await;
     let backend = DockerBackend::connect().expect("engine");
-    let tunnel = open_tunnel(&backend, &container.id, std::path::Path::new(&server_dir))
-        .await
-        .expect("a tunnel into the scratch container");
+    let tunnel = open_tunnel(
+        &backend,
+        &container.id,
+        &brood_core::Servers::in_dir(&server_dir),
+    )
+    .await
+    .expect("a tunnel into the scratch container");
     let mut connection = Connection::connect(tunnel)
         .await
         .expect("handshake in scratch");
@@ -557,9 +566,13 @@ async fn a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it() {
     let backend = DockerBackend::connect().expect("engine");
     let server_dir = std::path::PathBuf::from(env_dir("BROOD_SERVER_DIR"));
     let size = Size { rows: 24, cols: 80 };
-    let tunnel = open_tunnel(&backend, &container.id, &server_dir)
-        .await
-        .expect("tunnel");
+    let tunnel = open_tunnel(
+        &backend,
+        &container.id,
+        &brood_core::Servers::in_dir(&server_dir),
+    )
+    .await
+    .expect("tunnel");
     let mut connection = Connection::connect(tunnel).await.expect("handshake");
     let mut terminal = connection.terminal("", size).await.expect("terminal");
     let id = terminal.id();
@@ -593,9 +606,13 @@ async fn a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it() {
     assert!(row.contains(" no "), "{row}");
 
     // The same shell, with what it printed meanwhile (G-12, G-13).
-    let tunnel = open_tunnel(&backend, &container.id, &server_dir)
-        .await
-        .expect("tunnel");
+    let tunnel = open_tunnel(
+        &backend,
+        &container.id,
+        &brood_core::Servers::in_dir(&server_dir),
+    )
+    .await
+    .expect("tunnel");
     let mut connection = Connection::connect(tunnel).await.expect("handshake");
     let mut terminal = connection.attach(id, size).await.expect("attach");
     read_until(&mut terminal, "while-away").await;
@@ -639,9 +656,13 @@ async fn the_terminal_service_runs_the_users_shell_and_follows_a_resize() {
     let container = Container::sleeping(DEV_CONTAINER_IMAGE, "terminal").await;
     let backend = DockerBackend::connect().expect("engine");
     let server_dir = std::path::PathBuf::from(env_dir("BROOD_SERVER_DIR"));
-    let tunnel = open_tunnel(&backend, &container.id, &server_dir)
-        .await
-        .expect("tunnel");
+    let tunnel = open_tunnel(
+        &backend,
+        &container.id,
+        &brood_core::Servers::in_dir(&server_dir),
+    )
+    .await
+    .expect("tunnel");
     let mut connection = Connection::connect(tunnel).await.expect("handshake");
     let mut terminal = connection
         .terminal("xterm-brood", Size { rows: 24, cols: 80 })
@@ -832,9 +853,13 @@ async fn files_and_processes_work_in_a_container_and_stay_inside_it() {
     let container = Container::sleeping(PLAIN_IMAGE, "files").await;
     let backend = DockerBackend::connect().expect("engine");
     let server_dir = std::path::PathBuf::from(env_dir("BROOD_SERVER_DIR"));
-    let tunnel = open_tunnel(&backend, &container.id, &server_dir)
-        .await
-        .expect("tunnel");
+    let tunnel = open_tunnel(
+        &backend,
+        &container.id,
+        &brood_core::Servers::in_dir(&server_dir),
+    )
+    .await
+    .expect("tunnel");
     let mut connection = Connection::connect(tunnel).await.expect("handshake");
 
     // A file written and read back, and listed in its directory; the container sees it too.

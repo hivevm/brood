@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 #
-# Builds the release archive of Brood for Linux (OPS-releases-on-version-path-tags §3–§5): brood
-# static for x86_64-unknown-linux-musl, the Brood Server for both musl targets through
-# scripts/build-server.sh, the licences, and the README, in one folder brood-<version>/, packed as
+# Builds the release archive of Brood for Linux (OPS-releases-with-one-binary §3–§5). It builds
+# the Brood Server for both musl targets through scripts/build-server.sh first, then brood static
+# for x86_64-unknown-linux-musl with both servers embedded through BROOD_EMBED_SERVER_DIR
+# (OPS-server-embedded-in-brood §5, §8). It packs brood, the licences, and the README, and no
+# folder brood-server/, in one folder brood-<version>/, as
 #
 #   target/dist/brood-<version>-x86_64-unknown-linux-musl.tar.gz
 #   target/dist/SHA256SUMS
 #
 # With --check-tag it only checks the version of a tag and builds nothing
-# (OPS-releases-on-version-path-tags §1, §2): it must have the form X.Y.Z, equal the workspace's version
+# (OPS-releases-with-one-binary §1, §2): it must have the form X.Y.Z, equal the workspace's version
 # in Cargo.toml, and name a tag version/<version> on the commit checked out, which lies on origin/main.
 # The release workflow runs it first, then scripts/check-build.sh, then this script without the
 # flag, which checks the form and Cargo.toml again.
@@ -86,21 +88,21 @@ out="target/dist"
 name="brood-$version"
 stage="$out/stage/$name"
 
-echo "Release: brood for $host"
-cargo build --locked --release -p brood-cli --target "$host" \
-  || refuse "brood did not build for $host [release/build:cli]"
 bash scripts/build-server.sh || refuse "the Brood Server did not build [release/build:server]"
+for target in "${servers[@]}"; do
+  [[ -f "target/brood-server/$target/brood-server" ]] \
+    || refuse "no Brood Server binary for $target [release/build:server]"
+done
+echo "Release: brood for $host, with the Brood Servers embedded"
+BROOD_EMBED_SERVER_DIR="$ROOT/target/brood-server" \
+  cargo build --locked --release -p brood-cli --target "$host" \
+  || refuse "brood did not build for $host [release/build:cli]"
 
 rm -rf "$out/stage"
 mkdir -p "$stage" || exit 1
 cp "target/$host/release/brood" "$stage/brood" || refuse "no brood binary for $host [release/build:cli]"
-for target in "${servers[@]}"; do
-  mkdir -p "$stage/brood-server/$target" || exit 1
-  cp "target/brood-server/$target/brood-server" "$stage/brood-server/$target/brood-server" \
-    || refuse "no Brood Server binary for $target [release/build:server]"
-done
 cp LICENSE-MIT LICENSE-APACHE README.md "$stage/" || refuse "a licence or the README is missing [release/pack:files]"
-chmod 0755 "$stage/brood" "$stage"/brood-server/*/brood-server
+chmod 0755 "$stage/brood"
 
 archive="$name-$host.tar.gz"
 tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@${SOURCE_DATE_EPOCH:-0}" \

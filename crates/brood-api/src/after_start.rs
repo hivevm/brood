@@ -2,13 +2,11 @@
 //! and its tunnel opened, `gh` and Claude Code installed where the Workspace lacks them, and the
 //! lifecycle commands run (ARC-start-steps-in-one-place).
 
-use std::path::Path;
-
 use brood_client::Connection;
 use brood_client::claude::{self, ClaudeState};
 use brood_core::host_copy::{Copies, Program};
 use brood_core::workspace::{self, Phase, Up};
-use brood_core::{Backend, gh, open_tunnel};
+use brood_core::{Backend, Servers, gh, open_tunnel};
 
 use crate::lifecycle;
 
@@ -127,14 +125,14 @@ fn not_checked(version: &str, why: &str) -> String {
 pub async fn run<B: Backend>(
     backend: &B,
     up: &Up,
-    server_dir: &Path,
+    servers: &Servers,
     wanted: Wanted,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     notice: Notice<'_>,
     progress: &(dyn Fn(Phase) + Send + Sync),
 ) -> Result<Ready, String> {
     notice("placing", None);
-    let tunnel = open_tunnel(backend, &up.container, server_dir)
+    let tunnel = open_tunnel(backend, &up.container, servers)
         .await
         .map_err(|e| e.to_string())?;
     let mut connection = Connection::connect(tunnel)

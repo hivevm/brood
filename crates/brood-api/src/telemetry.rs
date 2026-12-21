@@ -1,20 +1,21 @@
 //! The export of `brood serve`'s own and its Workspaces' metrics, logs, and traces to a collector
-//! over OTLP/HTTP (OPS-telemetry-of-serve-and-workspaces). Nothing here fails a request: an
-//! export that does not arrive is dropped by the SDK's threads, and the SDK is built without its
-//! internal logs, so nothing is printed.
+//! over OTLP (OPS-telemetry-to-one-collector). Nothing here fails a request: an export that does
+//! not arrive is dropped by the SDK's threads, and the SDK is built without its internal logs, so
+//! nothing is printed.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use brood_core::Usage;
+use brood_core::settings::Kept;
 use opentelemetry::KeyValue;
 pub use opentelemetry::logs::AnyValue;
 pub use opentelemetry::logs::Severity;
 use opentelemetry::logs::{LogRecord as _, Logger as _, LoggerProvider as _};
 use opentelemetry::metrics::MeterProvider as _;
 use opentelemetry::trace::{Span as _, Status, Tracer as _, TracerProvider as _};
-use opentelemetry_otlp::WithExportConfig as _;
+use opentelemetry_otlp::{Protocol, WithExportConfig as _};
 use opentelemetry_sdk::Resource;
 use opentelemetry_sdk::error::OTelSdkResult;
 use opentelemetry_sdk::logs::{LogBatch, LogExporter, SdkLogger, SdkLoggerProvider};
@@ -25,10 +26,10 @@ use opentelemetry_sdk::trace::{SdkTracer, SdkTracerProvider, SpanData, SpanExpor
 
 use crate::usage::ProcessUsage;
 
-/// How long `brood serve` waits for the last export at its end (§3).
+/// How long `brood serve` waits for the last export at its end (§4).
 const LAST_EXPORT: Duration = Duration::from_secs(2);
 
-/// Where each signal goes, and how often the metrics are read (§1).
+/// Where each signal goes, by which protocol, and how often the metrics are read (§3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Collector {
     /// The URL of the traces, such as `http://localhost:4318/v1/traces`; `None` sends none.
@@ -37,82 +38,58 @@ pub struct Collector {
     pub metrics: Option<String>,
     /// The URL of the logs; `None` sends none.
     pub logs: Option<String>,
-    /// The interval of the metrics: `OTEL_METRIC_EXPORT_INTERVAL`, 60 seconds by default.
+    /// `http/protobuf`, `http/json`, or `grpc`.
+    pub protocol: String,
+    /// The interval of the metrics.
     pub interval: Duration,
 }
 
-/// The collector `--otlp <url>` names, or the `OTEL_*` variables of `env` name; `None` where
-/// neither names one or `OTEL_SDK_DISABLED` is `true`. A URL that is not `http`, or a protocol
-/// other than `http/protobuf`, is refused by name (§1, §2).
+/// The collector `--otlp <url>` names, else the variable `OTEL_EXPORTER_OTLP_ENDPOINT` of `env`,
+/// else the setting `telemetry.otlp` of `kept`, with the protocol, the signals, and the interval of
+/// the settings. `None` where none names one or `OTEL_SDK_DISABLED` is `true`. A URL that is not
+/// `http` is refused by name (§1).
 pub fn collector(
+    kept: &Kept,
     flag: Option<&str>,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Option<Collector>, String> {
-    let set = |name: &str| env(name).filter(|v| !v.trim().is_empty());
-    if set("OTEL_SDK_DISABLED").is_some_and(|v| v.trim().eq_ignore_ascii_case("true")) {
+    let Some(chosen) = kept.telemetry(flag, env)? else {
         return Ok(None);
-    }
-    let base = |url: &str, signal: &str| format!("{}/v1/{signal}", url.trim_end_matches('/'));
-    let endpoint = |signal: &str| -> Result<Option<String>, String> {
-        let upper = signal.to_ascii_uppercase();
-        let (named, from, path) = if let Some(flag) = flag {
-            (flag.to_string(), "--otlp".to_string(), true)
-        } else if let Some(url) = set(&format!("OTEL_EXPORTER_OTLP_{upper}_ENDPOINT")) {
-            (url, format!("OTEL_EXPORTER_OTLP_{upper}_ENDPOINT"), false)
-        } else if let Some(url) = set("OTEL_EXPORTER_OTLP_ENDPOINT") {
-            (url, "OTEL_EXPORTER_OTLP_ENDPOINT".to_string(), true)
-        } else {
-            return Ok(None);
-        };
-        // The protocol counts only where the variables name the collector; `--otlp` names the
-        // transport itself.
-        if flag.is_none() {
-            for name in [
-                format!("OTEL_EXPORTER_OTLP_{upper}_PROTOCOL"),
-                "OTEL_EXPORTER_OTLP_PROTOCOL".to_string(),
-            ] {
-                if let Some(protocol) = set(&name) {
-                    if protocol.trim() != "http/protobuf" {
-                        return Err(format!(
-                            "{name} is '{protocol}'; brood serve sends over http/protobuf alone"
-                        ));
-                    }
-                    break;
-                }
-            }
-        }
-        let named = named.trim();
-        if !named
-            .get(..7)
-            .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
-        {
-            return Err(format!(
-                "{from} names '{named}'; brood serve sends to an http:// URL alone"
-            ));
-        }
-        let url = if path {
-            base(named, signal)
-        } else {
-            named.to_string()
-        };
-        Ok(Some(url))
     };
-    let traces = endpoint("traces")?;
-    let metrics = endpoint("metrics")?;
-    let logs = endpoint("logs")?;
-    if traces.is_none() && metrics.is_none() && logs.is_none() {
-        return Ok(None);
-    }
-    let interval = set("OTEL_METRIC_EXPORT_INTERVAL")
-        .and_then(|ms| ms.trim().parse::<u64>().ok())
-        .filter(|ms| *ms > 0)
-        .map_or(Duration::from_secs(60), Duration::from_millis);
+    let base = chosen.collector.trim_end_matches('/');
+    // Over gRPC, each signal goes to the base URL; over HTTP, to its own path.
+    let url = |on: bool, signal: &str| {
+        on.then(|| match chosen.protocol.as_str() {
+            "grpc" => base.to_string(),
+            _ => format!("{base}/v1/{signal}"),
+        })
+    };
     Ok(Some(Collector {
-        traces,
-        metrics,
-        logs,
-        interval,
+        traces: url(chosen.traces, "traces"),
+        metrics: url(chosen.metrics, "metrics"),
+        logs: url(chosen.logs, "logs"),
+        interval: Duration::from_millis(chosen.metric_interval),
+        protocol: chosen.protocol,
     }))
+}
+
+/// An exporter of the SDK by the protocol of `collector`, to `url`.
+macro_rules! exporter {
+    ($builder:expr, $collector:expr, $url:expr) => {
+        match $collector.protocol.as_str() {
+            "grpc" => $builder.with_tonic().with_endpoint($url).build(),
+            "http/json" => $builder
+                .with_http()
+                .with_protocol(Protocol::HttpJson)
+                .with_endpoint($url)
+                .build(),
+            _ => $builder
+                .with_http()
+                .with_protocol(Protocol::HttpBinary)
+                .with_endpoint($url)
+                .build(),
+        }
+    };
 }
 
 /// What the metrics read at each interval: each running Workspace's count, and Brood's own
@@ -216,16 +193,17 @@ struct Export {
 impl Export {
     /// It fails only where an exporter cannot be built, never for a collector out of reach.
     fn start(collector: Collector, counts: &Arc<Mutex<Counts>>) -> Result<Self, String> {
+        // The client of gRPC runs its connections on the Tokio runtime it is built in.
+        if collector.protocol == "grpc" && tokio::runtime::Handle::try_current().is_err() {
+            return Err("an export over gRPC is built within a Tokio runtime alone".into());
+        }
         let resource = resource();
         let failed = |e: opentelemetry_otlp::ExporterBuildError| e.to_string();
         let (of_traces, of_metrics, of_logs) = Default::default();
         let traces = match &collector.traces {
             Some(url) => {
-                let inner = opentelemetry_otlp::SpanExporter::builder()
-                    .with_http()
-                    .with_endpoint(url)
-                    .build()
-                    .map_err(failed)?;
+                let builder = opentelemetry_otlp::SpanExporter::builder();
+                let inner = exporter!(builder, collector, url).map_err(failed)?;
                 let outcome = Arc::clone(&of_traces);
                 Some(
                     SdkTracerProvider::builder()
@@ -238,11 +216,8 @@ impl Export {
         };
         let logs = match &collector.logs {
             Some(url) => {
-                let inner = opentelemetry_otlp::LogExporter::builder()
-                    .with_http()
-                    .with_endpoint(url)
-                    .build()
-                    .map_err(failed)?;
+                let builder = opentelemetry_otlp::LogExporter::builder();
+                let inner = exporter!(builder, collector, url).map_err(failed)?;
                 let outcome = Arc::clone(&of_logs);
                 Some(
                     SdkLoggerProvider::builder()
@@ -255,11 +230,8 @@ impl Export {
         };
         let metrics = match &collector.metrics {
             Some(url) => {
-                let inner = opentelemetry_otlp::MetricExporter::builder()
-                    .with_http()
-                    .with_endpoint(url)
-                    .build()
-                    .map_err(failed)?;
+                let builder = opentelemetry_otlp::MetricExporter::builder();
+                let inner = exporter!(builder, collector, url).map_err(failed)?;
                 let outcome = Arc::clone(&of_metrics);
                 let exporter = Watched { inner, outcome };
                 let reader = opentelemetry_sdk::metrics::PeriodicReader::builder(exporter)
@@ -436,7 +408,7 @@ impl Telemetry {
         });
     }
 
-    /// A message `brood serve` prints itself, sent as a record as well (§5).
+    /// A message `brood serve` prints itself, sent as a record as well (§6).
     pub fn message(&self, severity: Severity, text: &str) {
         self.log(Some(severity), text, Vec::new());
     }
@@ -496,7 +468,7 @@ impl Telemetry {
         });
     }
 
-    /// Ends the export for good, waiting at most 2 seconds for the last of it (§3).
+    /// Ends the export for good, waiting at most 2 seconds for the last of it (§4).
     ///
     /// The shutdowns run on a thread of their own, which the process does not wait for once the
     /// 2 seconds are over: the SDK's reader of metrics waits longer than the timeout it is given.
@@ -596,7 +568,7 @@ fn resource() -> Resource {
     }
 }
 
-/// The metrics of §4, each read from the counts at each export.
+/// The metrics of §5, each read from the counts at each export.
 fn instruments(provider: &SdkMeterProvider, counts: &Arc<Mutex<Counts>>) {
     let meter = provider.meter("brood");
     let of = |w: &(String, String, Usage)| {
@@ -715,13 +687,13 @@ pub fn without_userinfo(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
+    //! Verifies: OPS-telemetry-to-one-collector G-30
     use super::*;
 
-    // Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-hold-without-restart
+    // Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart
     #[tokio::test]
     async fn no_export_begins_once_it_is_shut_down_and_each_pause_of_the_logs_is_known() {
-        let to = |url| collector(Some(url), &env(&[])).unwrap();
+        let to = |url| collector(&Kept::default(), Some(url), &env(&[])).unwrap();
         let telemetry = Telemetry::default();
         telemetry.turn(to("http://127.0.0.1:9")).unwrap();
         let before = telemetry.quiet();
@@ -747,82 +719,181 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_flag_names_the_collector_before_the_variables() {
-        let vars = env(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "http://other:4318")]);
-        let c = collector(Some("http://localhost:4318/"), &vars)
-            .unwrap()
-            .unwrap();
-        assert_eq!(c.traces.as_deref(), Some("http://localhost:4318/v1/traces"));
-        assert_eq!(
-            c.metrics.as_deref(),
-            Some("http://localhost:4318/v1/metrics")
-        );
-        assert_eq!(c.logs.as_deref(), Some("http://localhost:4318/v1/logs"));
-        assert_eq!(c.interval, Duration::from_secs(60));
+    /// The settings of a home of the test's own, whose file holds `json`.
+    fn kept(case: &str, json: &str) -> Kept {
+        let home =
+            std::env::temp_dir().join(format!("brood-telemetry-{case}-{}", std::process::id()));
+        let folder = home.join(".config/brood");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("settings.json"), json).unwrap();
+        let home = home.display().to_string();
+        let kept = Kept::read(&|name| (name == "HOME").then(|| home.clone())).unwrap();
+        let _ = std::fs::remove_dir_all(&home);
+        kept
     }
 
+    // Verifies: OPS-telemetry-to-one-collector G-30
     #[test]
-    fn the_variables_name_the_collector_and_each_signal_on_its_own() {
+    fn the_flag_names_the_collector_before_the_variable_and_the_variable_before_the_file() {
+        let file = kept("named", r#"{ "telemetry.otlp": "http://file:4318" }"#);
         let vars = env(&[
-            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318"),
+            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://var:4318/"),
+            // Neither is read: every signal goes to the one collector.
             ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://logs:9000/in"),
-            ("OTEL_METRIC_EXPORT_INTERVAL", "5000"),
+            ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "grpc"),
         ]);
-        let c = collector(None, &vars).unwrap().unwrap();
-        assert_eq!(c.traces.as_deref(), Some("http://collector:4318/v1/traces"));
-        assert_eq!(c.logs.as_deref(), Some("http://logs:9000/in"));
-        assert_eq!(c.interval, Duration::from_secs(5));
-        // Only the logs.
-        let vars = env(&[("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://logs:9000/in")]);
-        let c = collector(None, &vars).unwrap().unwrap();
-        assert_eq!((c.traces, c.metrics), (None, None));
+        let c = collector(&file, Some("http://flag:4318/"), &vars)
+            .unwrap()
+            .unwrap();
+        assert_eq!(c.traces.as_deref(), Some("http://flag:4318/v1/traces"));
+        assert_eq!(c.metrics.as_deref(), Some("http://flag:4318/v1/metrics"));
+        assert_eq!(c.logs.as_deref(), Some("http://flag:4318/v1/logs"));
+        assert_eq!(
+            (c.protocol.as_str(), c.interval),
+            ("http/protobuf", Duration::from_secs(60))
+        );
+        let c = collector(&file, None, &vars).unwrap().unwrap();
+        assert_eq!(c.logs.as_deref(), Some("http://var:4318/v1/logs"));
+        assert_eq!(c.traces.as_deref(), Some("http://var:4318/v1/traces"));
+        let c = collector(&file, None, &env(&[])).unwrap().unwrap();
+        assert_eq!(c.metrics.as_deref(), Some("http://file:4318/v1/metrics"));
+    }
+
+    // Verifies: OPS-telemetry-to-one-collector G-30
+    #[test]
+    fn the_settings_choose_the_protocol_the_signals_and_the_interval() {
+        let file = kept(
+            "chosen",
+            r#"{ "telemetry.otlp": "http://file:4317", "telemetry.protocol": "grpc",
+                 "telemetry.logs": false, "telemetry.metricInterval": 5000 }"#,
+        );
+        let c = collector(&file, None, &env(&[])).unwrap().unwrap();
+        // Over gRPC, each signal goes to the base URL.
+        assert_eq!(c.traces.as_deref(), Some("http://file:4317"));
+        assert_eq!(c.metrics.as_deref(), Some("http://file:4317"));
+        assert_eq!(c.logs, None);
+        assert_eq!(
+            (c.protocol.as_str(), c.interval),
+            ("grpc", Duration::from_secs(5))
+        );
+        // The variables of the host change none of them, as a shell set up for Claude Code sets
+        // them.
+        let vars = env(&[
+            ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/json"),
+            ("OTEL_TRACES_EXPORTER", "none"),
+            ("OTEL_LOGS_EXPORTER", "otlp"),
+            ("OTEL_METRIC_EXPORT_INTERVAL", "2000"),
+        ]);
+        assert_eq!(collector(&file, None, &vars).unwrap(), Some(c));
     }
 
     #[test]
     fn nothing_named_or_disabled_sends_nothing() {
-        assert_eq!(collector(None, &env(&[])).unwrap(), None);
+        let none = Kept::default();
+        assert_eq!(collector(&none, None, &env(&[])).unwrap(), None);
         let vars = env(&[
             ("OTEL_SDK_DISABLED", "true"),
             ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318"),
         ]);
-        assert_eq!(collector(Some("http://x:4318"), &vars).unwrap(), None);
+        assert_eq!(
+            collector(&none, Some("http://x:4318"), &vars).unwrap(),
+            None
+        );
     }
 
+    // Verifies: OPS-telemetry-to-one-collector G-30
     #[test]
-    fn another_scheme_or_protocol_is_refused_by_name() {
-        let error = collector(Some("https://collector:4318"), &env(&[])).unwrap_err();
+    fn another_scheme_is_refused_by_name() {
+        let none = Kept::default();
+        let error = collector(&none, Some("https://collector:4318"), &env(&[])).unwrap_err();
         assert!(
             error.contains("--otlp") && error.contains("http://"),
             "{error}"
         );
-        let vars = env(&[
-            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4317"),
-            ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
-        ]);
-        let error = collector(None, &vars).unwrap_err();
-        assert!(error.contains("OTEL_EXPORTER_OTLP_PROTOCOL"), "{error}");
+        let vars = env(&[("OTEL_EXPORTER_OTLP_ENDPOINT", "https://collector:4318")]);
+        let error = collector(&none, None, &vars).unwrap_err();
+        assert!(error.contains("OTEL_EXPORTER_OTLP_ENDPOINT"), "{error}");
+        // A protocol alone names no collector, as Claude Code's own export often sets one.
+        let vars = env(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")]);
+        assert_eq!(collector(&none, None, &vars).unwrap(), None);
     }
 
-    #[test]
-    fn a_protocol_variable_counts_only_where_the_variables_name_the_collector() {
-        // Claude Code's own export often sets a protocol without a collector for brood.
-        let vars = env(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")]);
-        assert_eq!(collector(None, &vars).unwrap(), None);
-        assert!(
-            collector(Some("HTTP://localhost:4318"), &vars)
-                .unwrap()
-                .is_some()
+    /// The first bytes the export of a span by `protocol` sends to a collector of the test's own.
+    async fn first_bytes_of(protocol: &'static str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let chosen = format!(r#"{{ "telemetry.protocol": "{protocol}" }}"#);
+        let file = kept(&protocol.replace('/', "-"), &chosen);
+        let to = collector(&file, Some(&url), &env(&[])).unwrap();
+        let telemetry = Arc::new(Telemetry::default());
+        telemetry.turn(to).unwrap();
+        let span = telemetry.span(
+            "sent".into(),
+            opentelemetry::trace::SpanKind::Internal,
+            Vec::new(),
         );
-        // The signal's own protocol comes first.
-        let vars = env(&[
-            ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector:4318"),
-            ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc"),
-            ("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf"),
-            ("OTEL_EXPORTER_OTLP_METRICS_PROTOCOL", "http/protobuf"),
-            ("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "http/protobuf"),
-        ]);
-        assert!(collector(None, &vars).unwrap().is_some());
+        assert!(span.is_some(), "the traces are on");
+        drop(span);
+        // The flush waits for an answer this collector never gives.
+        let flushed = telemetry.clone();
+        std::thread::spawn(move || flushed.flush());
+        let accepted = tokio::time::timeout(Duration::from_secs(10), listener.accept());
+        let (mut stream, _) = accepted.await.expect("an export arrives").unwrap();
+        let mut bytes = vec![0; 512];
+        let read = tokio::io::AsyncReadExt::read(&mut stream, &mut bytes);
+        let read = tokio::time::timeout(Duration::from_secs(10), read).await;
+        let read = read.expect("the export sends").unwrap();
+        String::from_utf8_lossy(&bytes[..read]).to_ascii_lowercase()
+    }
+
+    // Verifies: OPS-telemetry-to-one-collector G-30
+    #[tokio::test(flavor = "multi_thread")]
+    async fn each_protocol_sends_as_it_names() {
+        let sent = first_bytes_of("http/protobuf").await;
+        assert!(sent.starts_with("post /v1/traces "), "{sent}");
+        assert!(
+            sent.contains("content-type: application/x-protobuf"),
+            "{sent}"
+        );
+        let sent = first_bytes_of("http/json").await;
+        assert!(sent.starts_with("post /v1/traces "), "{sent}");
+        assert!(sent.contains("content-type: application/json"), "{sent}");
+        // gRPC speaks HTTP/2 from its first bytes, to the base URL.
+        let sent = first_bytes_of("grpc").await;
+        assert!(sent.starts_with("pri * http/2.0"), "{sent}");
+    }
+
+    // Verifies: OPS-telemetry-to-one-collector G-30
+    #[tokio::test]
+    async fn only_the_signals_switched_on_are_sent() {
+        let file = kept(
+            "switched",
+            r#"{ "telemetry.traces": false, "telemetry.logs": false }"#,
+        );
+        let to = collector(&file, Some("http://127.0.0.1:9"), &env(&[])).unwrap();
+        let telemetry = Telemetry::default();
+        telemetry.turn(to).unwrap();
+        let span = telemetry.span(
+            "kept".into(),
+            opentelemetry::trace::SpanKind::Internal,
+            Vec::new(),
+        );
+        assert!(span.is_none());
+        assert!(!telemetry.logs_wanted() && telemetry.counts_wanted());
+        let status = telemetry.status();
+        assert_eq!(status["traces"]["state"], "off");
+        assert_eq!(status["logs"]["state"], "off");
+        assert_eq!(status["metrics"]["state"], "waiting");
+        telemetry.shutdown().await;
+    }
+
+    // Verifies: OPS-telemetry-to-one-collector
+    #[test]
+    fn grpc_is_refused_outside_a_runtime_rather_than_failing_later() {
+        let file = kept("outside", r#"{ "telemetry.protocol": "grpc" }"#);
+        let to = collector(&file, Some("http://127.0.0.1:9"), &env(&[])).unwrap();
+        let error = Telemetry::default().turn(to).unwrap_err();
+        assert!(error.contains("gRPC"), "{error}");
     }
 
     #[test]

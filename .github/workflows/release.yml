@@ -1,16 +1,16 @@
 name: Release
 
 # Cuts a release when a maintainer pushes a tag version/X.Y.Z on main
-# (OPS-releases-on-version-path-tags): checks that
+# (OPS-releases-with-one-binary): checks that
 # the tag's version is the workspace's in Cargo.toml and that its commit lies on main, runs the
-# build checks, builds the static Linux archive of brood and its Brood Servers, attests its
-# provenance, and publishes the GitHub Release of the tag with the archive and SHA256SUMS. An
-# annotated tag's message is the release's notes; a lightweight tag gets the notes GitHub
-# generates. A dispatch on the tag itself, 'gh workflow run release.yml --ref version/X.Y.Z', runs it
-# again
+# build checks, builds the static Linux archive of brood with its Brood Servers embedded
+# (OPS-server-embedded-in-brood), attests its provenance, and publishes the GitHub Release of the
+# tag with the archive and SHA256SUMS. An annotated tag's message is the release's notes; a
+# lightweight tag gets the notes GitHub generates. A dispatch on the tag itself,
+# 'gh workflow run release.yml --ref version/X.Y.Z', runs it again
 # where a run failed before it published, with the tag's own workflow file.
 #
-# Two jobs split the rights (OPS-releases-on-version-path-tags, clause 7). 'build' holds read rights
+# Two jobs split the rights (OPS-releases-with-one-binary, clause 7). 'build' holds read rights
 # alone: the build checks, the build scripts of the dependencies, and the release builds run there,
 # and hand the archive on as an artifact. 'publish' runs no build; it attests the archive and
 # publishes it with write rights, in the environment 'release', whose deployment rules the

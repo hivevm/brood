@@ -434,6 +434,8 @@ fn stub() -> std::path::PathBuf {
 struct Served {
     address: std::net::SocketAddr,
     token: String,
+    /// The export of this `brood serve`.
+    telemetry: Arc<brood_api::telemetry::Telemetry>,
 }
 
 impl Served {
@@ -454,26 +456,33 @@ impl Served {
     /// `start_with`; where `daemon` asks for it, the forwards come from a `Holder` over the fake,
     /// as the daemon holds them, and `serve` shows them.
     async fn start_from(fake: Fake, claude: &str, daemon: bool) -> Self {
-        Self::start_exporting(fake, claude, daemon, None).await
-    }
-
-    /// `start_from`, sending to the collector of `telemetry` where there is one.
-    async fn start_exporting(
-        fake: Fake,
-        claude: &str,
-        daemon: bool,
-        telemetry: Option<Arc<brood_api::telemetry::Telemetry>>,
-    ) -> Self {
         // A home of the tests' own, where the shared logins' folders are made.
-        Self::start_at(fake, claude, daemon, telemetry, &scratch().join("home")).await
+        Self::start_at(fake, claude, daemon, None, &scratch().join("home")).await
     }
 
-    /// `start_exporting`, with `home` as the home of the host's user, which holds the settings.
+    /// `start_from` without a daemon, sending to the collector `otlp` as `--otlp` does. A home of
+    /// its own holds the setting `telemetry.metricInterval`, by which the metrics go out each
+    /// second.
+    async fn start_exporting(fake: Fake, claude: &str, otlp: &str) -> Self {
+        static HOMES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = HOMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let home = scratch().join(format!("home-exporting-{n}"));
+        std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+        std::fs::write(
+            home.join(".config/brood/settings.json"),
+            r#"{ "telemetry.metricInterval": 1000 }"#,
+        )
+        .unwrap();
+        Self::start_at(fake, claude, false, Some(otlp), &home).await
+    }
+
+    /// `start_from`, with `home` as the home of the host's user, which holds the settings, and the
+    /// collector `otlp` where it names one, as `--otlp` does.
     async fn start_at(
         fake: Fake,
         claude: &str,
         daemon: bool,
-        telemetry: Option<Arc<brood_api::telemetry::Telemetry>>,
+        otlp: Option<&str>,
         home: &std::path::Path,
     ) -> Self {
         // `open_tunnel` reads a server binary before it execs; the fake's exec ignores it.
@@ -487,7 +496,8 @@ impl Served {
         let listener = brood_api::bind(0).await.unwrap();
         let address = listener.local_addr().unwrap();
         let token = brood_api::new_token().unwrap();
-        let mut settings = brood_api::Settings::new(dir.clone(), token.clone());
+        let mut settings =
+            brood_api::Settings::new(brood_core::Servers::in_dir(&dir), token.clone());
         let home = home.display().to_string();
         settings.env = {
             let home = home.clone();
@@ -496,9 +506,14 @@ impl Served {
         settings.claude = claude.to_string();
         // The tests' Brood Server runs as this process does, whose own conversations no test reads.
         settings.claude_folder = Some(format!("{home}/.claude"));
-        // As `--otlp` names one, so that the settings of the home do not.
-        settings.exports = telemetry.is_some();
-        settings.telemetry = telemetry.unwrap_or_default();
+        // As `--otlp` names one, so that the settings of the home do not name the collector.
+        settings.otlp = otlp.map(String::from);
+        let telemetry = Arc::new(brood_api::telemetry::Telemetry::default());
+        let env = settings.env.clone();
+        let kept = brood_core::settings::Kept::read(&|name| env(name)).unwrap_or_default();
+        let collector = brood_api::telemetry::collector(&kept, otlp, &|name| env(name)).unwrap();
+        telemetry.turn(collector).unwrap();
+        settings.telemetry = telemetry.clone();
         // A Brood Server that never answers is named within a second, not ten.
         settings.list_wait = Duration::from_secs(1);
         // No test opens a browser: the URLs are kept.
@@ -510,7 +525,7 @@ impl Served {
             })
         };
         let source: brood_api::ForwardSource = if daemon {
-            let holder = brood_api::Holder::new(fake.clone(), dir.clone());
+            let holder = brood_api::Holder::new(fake.clone(), brood_core::Servers::in_dir(&dir));
             tokio::spawn(std::sync::Arc::clone(&holder).hold());
             Box::new(move || {
                 let forwards = holder.forwards_now();
@@ -520,7 +535,11 @@ impl Served {
             Box::new(|| Box::pin(async { None }))
         };
         tokio::spawn(brood_api::serve(listener, fake, settings, source));
-        Self { address, token }
+        Self {
+            address,
+            token,
+            telemetry,
+        }
     }
 
     /// Sends a POST of `json` with the token, and returns the status and the body.
@@ -1357,7 +1376,7 @@ async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
     assert!(!clone.join("RAN").exists());
 }
 
-// Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-hold-without-restart G-39
+// Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart G-39
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     let home = scratch().join("home-of-telemetry");
@@ -1385,18 +1404,27 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
         assert!(done["done"].is_object(), "{done}");
         let created = fake.created.lock().unwrap().last().unwrap().clone();
         let own = created.into_iter().filter(|e| e.contains("TEL"));
-        own.collect::<Vec<_>>()
+        let labels = fake.containers.lock().unwrap()[0].labels.clone();
+        let port = labels.get("brood.collector-port").cloned();
+        (own.collect::<Vec<_>>(), port)
     };
-    let address = r#"{ "telemetry.workspaces.endpoint": "http://172.17.0.1:4318" }"#;
-    assert!(!patch(address).await);
-    assert_eq!(start().await, Vec::<String>::new());
-    assert!(patch(r#"{ "telemetry.otlp": "http://localhost:4318" }"#).await);
-    let given = start().await;
+    assert!(!patch(r#"{ "telemetry.protocol": "grpc" }"#).await);
+    assert_eq!(start().await, (Vec::<String>::new(), None));
+    assert!(patch(r#"{ "telemetry.otlp": "http://127.0.0.1" }"#).await);
+    let (given, port) = start().await;
     assert_eq!(given.len(), 10, "{given:?}");
-    let endpoint = "OTEL_EXPORTER_OTLP_ENDPOINT=http://172.17.0.1:4318";
+    // The collector of the host's loopback is reached at the container's own, through a port
+    // the brood daemon holds.
+    let endpoint = "OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317";
     assert!(given.iter().any(|e| e == endpoint), "{given:?}");
+    assert!(
+        given
+            .iter()
+            .any(|e| e == "OTEL_EXPORTER_OTLP_PROTOCOL=grpc")
+    );
+    assert_eq!(port.as_deref(), Some("4317"));
     assert!(!patch(r#"{ "telemetry.otlp": null }"#).await);
-    assert_eq!(start().await, Vec::<String>::new());
+    assert_eq!(start().await, (Vec::<String>::new(), None));
 }
 
 // Verifies: SEC-logins-sourced-per-program
@@ -2693,23 +2721,6 @@ async fn collector() -> (String, Received) {
     (url, received)
 }
 
-/// The collector named by `url`, its metrics read every 200 ms.
-fn collector_at(url: &str) -> brood_api::telemetry::Collector {
-    brood_api::telemetry::Collector {
-        traces: Some(format!("{url}/v1/traces")),
-        metrics: Some(format!("{url}/v1/metrics")),
-        logs: Some(format!("{url}/v1/logs")),
-        interval: std::time::Duration::from_millis(200),
-    }
-}
-
-/// What exports to the collector at `url`.
-fn exporting(url: &str) -> Arc<brood_api::telemetry::Telemetry> {
-    let telemetry = Arc::new(brood_api::telemetry::Telemetry::default());
-    telemetry.turn(Some(collector_at(url))).unwrap();
-    telemetry
-}
-
 /// Whether some body received at `path` holds `needle`; OTLP's protobuf keeps strings as they are.
 fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle: &str) -> bool {
     received
@@ -2721,17 +2732,11 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-telemetry-of-serve-and-workspaces API-chat-on-one-open-claude G-30
+    //! Verifies: OPS-telemetry-to-one-collector API-chat-on-one-open-claude G-30
     let (url, received) = collector().await;
-    let telemetry = exporting(&url);
     let fake = Fake::with(TWO);
-    let served = Served::start_exporting(
-        fake.clone(),
-        &stub().display().to_string(),
-        false,
-        Some(telemetry.clone()),
-    )
-    .await;
+    let served = Served::start_exporting(fake.clone(), &stub().display().to_string(), &url).await;
+    let telemetry = served.telemetry.clone();
     let auth = [("Authorization", served.bearer())];
     let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let (status, _, _) = served.get("/api/v1/workspaces", &auth).await;
@@ -2860,14 +2865,8 @@ async fn the_api_tells_whether_each_signal_reaches_the_collector() {
     let absent = format!("http://127.0.0.1:{}", free_port());
     for (url, state) in [(takes, "arrives"), (refuses, "fails"), (absent, "fails")] {
         let named = url.replace("http://", "http://me:hidden@");
-        let telemetry = exporting(&named);
-        let served = Served::start_exporting(
-            Fake::with(TWO),
-            &stub().display().to_string(),
-            false,
-            Some(telemetry),
-        )
-        .await;
+        let served =
+            Served::start_exporting(Fake::with(TWO), &stub().display().to_string(), &named).await;
         let answer = telemetry_once(&served, |a| all_are(a, state)).await;
         assert_eq!(answer["from"], "--otlp");
         for signal in SIGNALS {
@@ -2947,27 +2946,55 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     assert!(since.abs_diff(off as i64) <= 1, "{since} for {off}");
 
     // `--otlp` wins, whatever the file says.
-    let telemetry = exporting(&first);
     let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
     std::fs::write(&file, text).unwrap();
-    let served = Served::start_at(Fake::with(TWO), &program, false, Some(telemetry), &home).await;
+    let served = Served::start_at(Fake::with(TWO), &program, false, Some(&first), &home).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     let answer = telemetry_once(&served, |_| true).await;
     assert_eq!(answer["signals"]["logs"]["url"], format!("{first}/v1/logs"));
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_collector_out_of_reach_leaves_every_request_answered() {
-    //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
-    let url = format!("http://127.0.0.1:{}", free_port());
-    let telemetry = exporting(&url);
-    let served = Served::start_exporting(
-        Fake::with(TWO),
-        &stub().display().to_string(),
-        false,
-        Some(telemetry.clone()),
-    )
+async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
+    //! Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart G-30
+    let home = scratch().join("home-of-switched-signals");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    let file = home.join(".config/brood/settings.json");
+    let write = |json: serde_json::Value| std::fs::write(&file, json.to_string()).unwrap();
+    let (url, _) = collector().await;
+    write(serde_json::json!({ "telemetry.otlp": url }));
+    let program = stub().display().to_string();
+    let served = Served::start_at(Fake::with(TWO), &program, false, None, &home).await;
+    let state = |signal: &'static str, state: &'static str| {
+        move |a: &serde_json::Value| a["signals"][signal]["state"] == state
+    };
+    telemetry_once(&served, state("traces", "arrives")).await;
+    write(serde_json::json!({ "telemetry.otlp": url, "telemetry.traces": false }));
+    telemetry_once(&served, |a| {
+        state("traces", "off")(a) && a["signals"]["logs"]["url"] == format!("{url}/v1/logs")
+    })
     .await;
+    // Over gRPC, each signal goes to the base URL; the client is built within the runtime.
+    write(serde_json::json!({ "telemetry.otlp": url, "telemetry.protocol": "grpc" }));
+    telemetry_once(&served, |a| a["signals"]["traces"]["url"] == url).await;
+
+    // `--otlp` holds the collector, while the signals still follow the file.
+    let (first, _) = collector().await;
+    write(serde_json::json!({ "telemetry.otlp": url, "telemetry.logs": false }));
+    let served = Served::start_at(Fake::with(TWO), &program, false, Some(&first), &home).await;
+    let answer = telemetry_once(&served, state("logs", "off")).await;
+    let traces = format!("{first}/v1/traces");
+    assert_eq!(answer["signals"]["traces"]["url"], traces, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_collector_out_of_reach_leaves_every_request_answered() {
+    //! Verifies: OPS-telemetry-to-one-collector G-30
+    let url = format!("http://127.0.0.1:{}", free_port());
+    let served =
+        Served::start_exporting(Fake::with(TWO), &stub().display().to_string(), &url).await;
+    let telemetry = served.telemetry.clone();
     let auth = [("Authorization", served.bearer())];
     let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let started = std::time::Instant::now();
@@ -3039,7 +3066,8 @@ async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_p
         b"binary",
     )
     .unwrap();
-    let holder = brood_api::Holder::with_opener(fake.clone(), dir, opener);
+    let holder =
+        brood_api::Holder::with_opener(fake.clone(), brood_core::Servers::in_dir(dir), opener);
     tokio::spawn(Arc::clone(&holder).hold());
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -3519,7 +3547,11 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
         b"binary",
     )
     .unwrap();
-    let holder = brood_api::Holder::with_opener(fake.clone(), dir, Arc::new(|_| Ok(())));
+    let holder = brood_api::Holder::with_opener(
+        fake.clone(),
+        brood_core::Servers::in_dir(dir),
+        Arc::new(|_| Ok(())),
+    );
     tokio::spawn(Arc::clone(&holder).hold());
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -3551,6 +3583,48 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_holder_holds_the_collectors_port_as_a_host_port() {
+    //! Verifies: OPS-telemetry-to-one-collector SEC-host-ports-refuse-the-engine G-30
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    // The fake's container shares the test's loopback, so no collector listens there.
+    let port = free_port();
+    fake.labels
+        .lock()
+        .unwrap()
+        .insert("brood.collector-port".into(), port.to_string());
+    let dir = std::env::temp_dir().join(format!("brood-api-collector-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
+    std::fs::write(
+        dir.join("x86_64-unknown-linux-musl/brood-server"),
+        b"binary",
+    )
+    .unwrap();
+    let holder = brood_api::Holder::with_opener(
+        fake.clone(),
+        brood_core::Servers::in_dir(dir),
+        Arc::new(|_| Ok(())),
+    );
+    tokio::spawn(Arc::clone(&holder).hold());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let views = holder
+            .forwards_now()
+            .get("alpha")
+            .cloned()
+            .unwrap_or_default();
+        if let Some(view) = views.iter().find(|v| v.to_host) {
+            assert_eq!((view.port, view.host_port), (port, Some(port)), "{views:?}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no collector's port held: {views:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_number_forwarded() {
     //! Verifies: SEC-host-ports-refuse-the-engine G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
@@ -3571,7 +3645,11 @@ async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_
         b"binary",
     )
     .unwrap();
-    let holder = brood_api::Holder::with_opener(fake.clone(), dir, Arc::new(|_| Ok(())));
+    let holder = brood_api::Holder::with_opener(
+        fake.clone(),
+        brood_core::Servers::in_dir(dir),
+        Arc::new(|_| Ok(())),
+    );
     tokio::spawn(Arc::clone(&holder).hold());
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -4532,15 +4610,8 @@ async fn a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is() {
     //! Verifies: API-conversations-listed-by-transcript
     let (home, transcripts, claude) = conversations("read");
     let (url, received) = collector().await;
-    let telemetry = exporting(&url);
-    let served = Served::start_at(
-        Fake::with(TWO),
-        &claude,
-        false,
-        Some(telemetry.clone()),
-        &home,
-    )
-    .await;
+    let served = Served::start_at(Fake::with(TWO), &claude, false, Some(&url), &home).await;
+    let telemetry = served.telemetry.clone();
     let mut whole = String::new();
     for n in 0..9000 {
         whole.push_str(&format!(

@@ -83,7 +83,7 @@ async fn the_api_opens_a_terminal_of_a_real_workspace() {
     tokio::spawn(brood_api::serve(
         listener,
         backend,
-        brood_api::Settings::new(brood_core::server_dir().unwrap(), token.clone()),
+        brood_api::Settings::new(brood_core::servers().unwrap(), token.clone()),
         Box::new(|| Box::pin(async { None })),
     ));
 
@@ -216,7 +216,7 @@ async fn the_api_starts_a_workspace_and_runs_claude_code_in_it() {
     let listener = brood_api::bind(0).await.unwrap();
     let address = listener.local_addr().unwrap();
     let token = brood_api::new_token().unwrap();
-    let mut settings = brood_api::Settings::new(brood_core::server_dir().unwrap(), token.clone());
+    let mut settings = brood_api::Settings::new(brood_core::servers().unwrap(), token.clone());
     let home = root.join("home").display().to_string();
     settings.env = std::sync::Arc::new(move |n| (n == "HOME").then(|| home.clone()));
     tokio::spawn(brood_api::serve(

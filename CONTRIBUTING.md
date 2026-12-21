@@ -391,7 +391,7 @@ A derived project that ships releases of its own reads that list for their notes
 
 Brood's own releases are cut by pushing a tag `version/X.Y.Z` on `main`, which the workflow
 `Release` builds and publishes
-([OPS-releases-on-version-path-tags](docs/adr/OPS-releases-on-version-path-tags.md)):
+([OPS-releases-with-one-binary](docs/adr/OPS-releases-with-one-binary.md)):
 
 1. Open a pull request into `main` that moves `version` under `[workspace.package]` of
    `Cargo.toml` to `X.Y.Z`, with the `Cargo.lock` it updates. The crates name each other by path

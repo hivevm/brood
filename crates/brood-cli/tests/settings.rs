@@ -69,7 +69,7 @@ fn settings_are_listed_set_and_taken_back() {
     let (ok, listed, _) = home.brood(&["settings", "--unset", "start.claude"]);
     assert!(ok);
     assert_eq!(row(&listed, "start.claude"), ["true", "built-in"]);
-    // Verifies: OPS-telemetry-of-serve-and-workspaces
+    // Verifies: OPS-telemetry-to-one-collector
     let interval = "claude.telemetryLogInterval";
     let (ok, listed, _) = home.brood(&["settings", interval, "2000"]);
     assert!(ok);
