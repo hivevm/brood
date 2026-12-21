@@ -1,6 +1,7 @@
 //! The placement of the Brood Server into a container and the start of its Exec Tunnel
-//! (SEC-servers-placed-and-pruned, OPS-server-built-static-beside-brood).
+//! (SEC-servers-placed-and-pruned, OPS-server-embedded-in-brood).
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::{Backend, CoreError, Tunnel};
@@ -23,12 +24,12 @@ const RELAY_CONNECTED: u8 = 1;
 pub async fn open_tunnel<B: Backend>(
     backend: &B,
     container: &str,
-    server_dir: &Path,
+    servers: &Servers,
 ) -> Result<Tunnel, CoreError> {
     // Two clients on this host, such as the CLI and the UI, place and start one after the other,
     // so that neither execs the binary while the other rewrites it.
     let _placing = placement_lock(container).await;
-    let placed = place(backend, container, server_dir).await?;
+    let placed = place(backend, container, servers).await?;
     let relay = vec![placed.path.clone(), "relay".into()];
     let tunnel = backend
         .exec(&placed.id, relay.clone(), placed.user.clone(), Vec::new())
@@ -140,10 +141,10 @@ async fn placement_lock(container: &str) -> Option<std::fs::File> {
 pub async fn restart_server<B: Backend>(
     backend: &B,
     container: &str,
-    server_dir: &Path,
+    servers: &Servers,
 ) -> Result<(), CoreError> {
     let _placing = placement_lock(container).await;
-    let placed = place(backend, container, server_dir).await?;
+    let placed = place(backend, container, servers).await?;
     let (code, output) = backend
         .run(
             &placed.id,
@@ -176,15 +177,11 @@ struct Placed {
 async fn place<B: Backend>(
     backend: &B,
     container: &str,
-    server_dir: &Path,
+    servers: &Servers,
 ) -> Result<Placed, CoreError> {
     let info = backend.inspect(container).await?;
     let target = target_for(&info.architecture)?;
-    let binary = server_binary(server_dir, target);
-    let bytes = std::fs::read(&binary).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => CoreError::NoServerBinary(binary.clone()),
-        _ => CoreError::Io(e),
-    })?;
+    let bytes = servers.binary(target)?;
     // The path names the binary's digest, so a binary of its size there is this binary, and it
     // stays, so that no exec of it meets a rewrite (SEC-servers-placed-and-pruned §2, §3). An
     // engine without the stat is asked for the bytes (§4).
@@ -258,14 +255,86 @@ pub fn target_for(architecture: &str) -> Result<&'static str, CoreError> {
     }
 }
 
-/// The server directory: `BROOD_SERVER_DIR` where it is set, otherwise `brood-server` beside the
-/// running binary (OPS-server-built-static-beside-brood §5, §6).
-pub fn server_dir() -> Result<PathBuf, CoreError> {
-    if let Some(dir) = std::env::var_os("BROOD_SERVER_DIR") {
-        return Ok(PathBuf::from(dir));
+/// Each target and its Brood Server as embedded at the build: both where
+/// `BROOD_EMBED_SERVER_DIR` was set, none otherwise (OPS-server-embedded-in-brood §5).
+const EMBEDDED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/servers.rs"));
+
+/// Where `brood` takes the Brood Server of a target from, the first that holds it
+/// (OPS-server-embedded-in-brood §6): a directory named at run time, the binaries embedded at the
+/// build, and the directory beside `brood`.
+#[derive(Clone)]
+pub struct Servers {
+    named: Option<PathBuf>,
+    embedded: &'static [(&'static str, &'static [u8])],
+    beside: Option<PathBuf>,
+}
+
+impl Servers {
+    /// Only the binaries under `dir`, as `<dir>/<target>/brood-server`: a test names a build so.
+    pub fn in_dir(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            named: Some(dir.into()),
+            embedded: &[],
+            beside: None,
+        }
     }
+
+    /// The binary for `target`, from the first place that holds it; where none does, an error
+    /// that names each path tried and says that none is embedded (OPS-server-embedded-in-brood §7).
+    pub(crate) fn binary(&self, target: &str) -> Result<Cow<'static, [u8]>, CoreError> {
+        let mut tried = Vec::new();
+        if let Some(bytes) = read(self.named.as_deref(), target, &mut tried)? {
+            return Ok(Cow::Owned(bytes));
+        }
+        if let Some((_, bytes)) = self.embedded.iter().find(|(t, _)| *t == target) {
+            return Ok(Cow::Borrowed(bytes));
+        }
+        if let Some(bytes) = read(self.beside.as_deref(), target, &mut tried)? {
+            return Ok(Cow::Owned(bytes));
+        }
+        Err(CoreError::NoServerBinary(tried))
+    }
+}
+
+impl std::fmt::Debug for Servers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let embedded: Vec<&str> = self.embedded.iter().map(|(t, _)| *t).collect();
+        f.debug_struct("Servers")
+            .field("named", &self.named)
+            .field("embedded", &embedded)
+            .field("beside", &self.beside)
+            .finish()
+    }
+}
+
+/// The Brood Servers of this `brood`: `BROOD_SERVER_DIR` where it is set, the binaries embedded,
+/// and the folder `brood-server` beside the running binary (OPS-server-embedded-in-brood §6).
+pub fn servers() -> Result<Servers, CoreError> {
     let exe = std::env::current_exe().map_err(CoreError::Io)?;
-    Ok(exe.parent().unwrap_or(Path::new(".")).join("brood-server"))
+    Ok(Servers {
+        named: std::env::var_os("BROOD_SERVER_DIR").map(PathBuf::from),
+        embedded: EMBEDDED,
+        beside: Some(exe.parent().unwrap_or(Path::new(".")).join("brood-server")),
+    })
+}
+
+/// The bytes of the binary for `target` in the server directory `dir`, where one is named and
+/// holds it; the path of a binary that is missing goes into `tried`.
+fn read(
+    dir: Option<&Path>,
+    target: &str,
+    tried: &mut Vec<PathBuf>,
+) -> Result<Option<Vec<u8>>, CoreError> {
+    let Some(dir) = dir else { return Ok(None) };
+    let binary = server_binary(dir, target);
+    match std::fs::read(&binary) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            tried.push(binary);
+            Ok(None)
+        }
+        Err(e) => Err(CoreError::Io(e)),
+    }
 }
 
 /// The binary for `target` in a server directory.
@@ -354,7 +423,7 @@ fn directory(builder: &mut tar::Builder<Vec<u8>>, path: &str, mode: u32) -> Resu
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-servers-placed-and-pruned OPS-server-built-static-beside-brood
+    //! Verifies: SEC-servers-placed-and-pruned OPS-server-embedded-in-brood
     //! Verifies: ARC-backends-open-to-new-operations
     //! Verifies: API-server-relay-and-listen-ports
     //! Verifies: API-subset-grown-by-accepted-adrs
@@ -395,7 +464,7 @@ mod tests {
         let backend = backend("amd64", Some("vscode"));
         backend.relay_answers.lock().unwrap().push_back(0);
         let dir = server_dir_with_binary("place");
-        open_tunnel(&backend, "my-container", &dir)
+        open_tunnel(&backend, "my-container", &Servers::in_dir(&dir))
             .await
             .expect("tunnel");
 
@@ -463,7 +532,7 @@ mod tests {
             .unwrap()
             .push(("prune".into(), 126, "permission denied".into()));
         let dir = server_dir_with_binary("prune-fails");
-        open_tunnel(&failing, "my-container", &dir)
+        open_tunnel(&failing, "my-container", &Servers::in_dir(&dir))
             .await
             .expect("the tunnel opens");
         assert_eq!(
@@ -485,7 +554,7 @@ mod tests {
             one_file(b"\x7fELF fake"),
         );
         placed.relay_answers.lock().unwrap().push_back(1);
-        open_tunnel(&placed, "my-container", &dir)
+        open_tunnel(&placed, "my-container", &Servers::in_dir(&dir))
             .await
             .expect("the tunnel opens");
         assert!(
@@ -526,7 +595,9 @@ mod tests {
             .unwrap()
             .push_back(RELAY_CONNECTED);
         let dir = server_dir_with_binary("running");
-        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        open_tunnel(&backend, "c", &Servers::in_dir(&dir))
+            .await
+            .expect("tunnel");
         assert!(
             backend.detached.lock().unwrap().is_empty(),
             "started a server"
@@ -539,7 +610,7 @@ mod tests {
         let backend = backend("amd64", None);
         backend.relay_answers.lock().unwrap().extend([0, 0]);
         let dir = server_dir_with_binary("no-start");
-        let error = match open_tunnel(&backend, "c", &dir).await {
+        let error = match open_tunnel(&backend, "c", &Servers::in_dir(&dir)).await {
             Ok(_) => panic!("a tunnel without a server"),
             Err(e) => e,
         };
@@ -556,7 +627,9 @@ mod tests {
             .lock()
             .unwrap()
             .insert(path.clone(), one_file(b"\x7fELF fake"));
-        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        open_tunnel(&backend, "c", &Servers::in_dir(&dir))
+            .await
+            .expect("tunnel");
         assert!(backend.uploads.lock().unwrap().is_empty(), "uploaded again");
         assert!(
             backend.downloads.lock().unwrap().is_empty(),
@@ -569,7 +642,9 @@ mod tests {
             .lock()
             .unwrap()
             .insert(path, one_file(b"short"));
-        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        open_tunnel(&backend, "c", &Servers::in_dir(&dir))
+            .await
+            .expect("tunnel");
         assert_eq!(backend.uploads.lock().unwrap().len(), 1);
         assert!(
             backend.downloads.lock().unwrap().is_empty(),
@@ -588,7 +663,9 @@ mod tests {
             .lock()
             .unwrap()
             .insert(path.clone(), one_file(b"\x7fELF fake"));
-        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        open_tunnel(&backend, "c", &Servers::in_dir(&dir))
+            .await
+            .expect("tunnel");
         assert_eq!(
             *backend.downloads.lock().unwrap(),
             std::slice::from_ref(&path)
@@ -600,7 +677,9 @@ mod tests {
             .lock()
             .unwrap()
             .insert(path, one_file(b"other bytes"));
-        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        open_tunnel(&backend, "c", &Servers::in_dir(&dir))
+            .await
+            .expect("tunnel");
         assert_eq!(backend.uploads.lock().unwrap().len(), 1);
     }
 
@@ -619,7 +698,9 @@ mod tests {
     async fn a_restart_stops_the_running_server_by_the_binary_of_this_version() {
         let backend = backend("amd64", Some("vscode"));
         let dir = server_dir_with_binary("restart");
-        restart_server(&backend, "c", &dir).await.expect("restart");
+        restart_server(&backend, "c", &Servers::in_dir(&dir))
+            .await
+            .expect("restart");
         let runs = backend.runs.lock().unwrap();
         let stop = runs.last().expect("a run");
         assert_eq!(
@@ -646,7 +727,9 @@ mod tests {
         ];
         backend.relay_answers.lock().unwrap().push_back(0);
         let dir = server_dir_with_binary("env");
-        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        open_tunnel(&backend, "c", &Servers::in_dir(&dir))
+            .await
+            .expect("tunnel");
         assert_eq!(
             backend.detached.lock().unwrap()[0].2,
             ["A=1", "BROOD_UNSET=B,C"]
@@ -673,7 +756,9 @@ mod tests {
         ];
         backend.relay_answers.lock().unwrap().push_back(0);
         let dir = server_dir_with_binary("container-env");
-        open_tunnel(&backend, "c", &dir).await.expect("tunnel");
+        open_tunnel(&backend, "c", &Servers::in_dir(&dir))
+            .await
+            .expect("tunnel");
         assert_eq!(
             backend.detached.lock().unwrap()[0].2,
             ["PATH=/usr/bin:/bin:/home/vscode/.bun/bin", "D=x||"]
@@ -688,7 +773,7 @@ mod tests {
         backend.info.remote_env = vec![("PATH".into(), Some("${containerEnv:PATH}:/x".into()))];
         backend.relay_answers.lock().unwrap().push_back(0);
         let dir = server_dir_with_binary("no-env");
-        let error = match open_tunnel(&backend, "c", &dir).await {
+        let error = match open_tunnel(&backend, "c", &Servers::in_dir(&dir)).await {
             Ok(_) => panic!("started a server without the container's environment"),
             Err(e) => e,
         };
@@ -696,19 +781,83 @@ mod tests {
         assert!(backend.detached.lock().unwrap().is_empty());
     }
 
-    #[tokio::test]
-    async fn a_missing_binary_names_the_path_tried() {
-        let backend = backend("arm64", None);
-        let dir = server_dir_with_binary("missing");
-        let error = match open_tunnel(&backend, "c", &dir).await {
-            Ok(_) => panic!("placed a binary that does not exist"),
-            Err(e) => e,
+    /// The x86_64 binary of a fake build that embedded one.
+    const EMBEDDED_FAKE: &[(&str, &[u8])] = &[("x86_64-unknown-linux-musl", b"\x7fELF embedded")];
+
+    /// A server directory that holds `content` as the x86_64 binary.
+    fn server_dir_holding(name: &str, content: &[u8]) -> PathBuf {
+        let dir = server_dir_with_binary(name);
+        std::fs::write(server_binary(&dir, "x86_64-unknown-linux-musl"), content).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_named_directory_comes_first_then_the_embedded_binary_then_the_one_beside() {
+        let target = "x86_64-unknown-linux-musl";
+        let named = server_dir_holding("order-named", b"named");
+        let beside = server_dir_holding("order-beside", b"beside");
+        let nowhere =
+            std::env::temp_dir().join(format!("brood-core-nowhere-{}", std::process::id()));
+        let servers = |named: &Path, embedded| Servers {
+            named: Some(named.to_path_buf()),
+            embedded,
+            beside: Some(beside.clone()),
         };
-        let tried = server_binary(&dir, "aarch64-unknown-linux-musl");
-        assert!(
-            error.to_string().contains(&tried.display().to_string()),
-            "{error}"
+        assert_eq!(
+            &*servers(&named, EMBEDDED_FAKE).binary(target).unwrap(),
+            b"named"
         );
+        assert_eq!(
+            &*servers(&nowhere, EMBEDDED_FAKE).binary(target).unwrap(),
+            b"\x7fELF embedded"
+        );
+        assert_eq!(&*servers(&nowhere, &[]).binary(target).unwrap(), b"beside");
+    }
+
+    #[tokio::test]
+    async fn an_embedded_binary_is_placed_with_no_directory_beside() {
+        let backend = backend("amd64", None);
+        backend.relay_answers.lock().unwrap().push_back(0);
+        let nowhere = std::env::temp_dir().join(format!("brood-core-none-{}", std::process::id()));
+        let servers = Servers {
+            named: None,
+            embedded: EMBEDDED_FAKE,
+            beside: Some(nowhere),
+        };
+        open_tunnel(&backend, "c", &servers).await.expect("tunnel");
+        let path = placed_path(BROOD_VERSION, &digest(b"\x7fELF embedded"));
+        let uploads = backend.uploads.lock().unwrap();
+        let mut archive = tar::Archive::new(&uploads[0][..]);
+        let mut binary = archive
+            .entries()
+            .unwrap()
+            .map(|e| e.unwrap())
+            .find(|e| e.path().unwrap().to_str() == path.strip_prefix('/'))
+            .expect("the binary at the path of its digest");
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut binary, &mut bytes).unwrap();
+        assert_eq!(bytes, b"\x7fELF embedded");
+    }
+
+    #[tokio::test]
+    async fn a_missing_binary_names_each_path_tried_and_that_none_is_embedded() {
+        let backend = backend("arm64", None);
+        let named = server_dir_with_binary("missing");
+        let beside = server_dir_with_binary("missing-beside");
+        let servers = Servers {
+            named: Some(named.clone()),
+            embedded: EMBEDDED_FAKE,
+            beside: Some(beside.clone()),
+        };
+        let error = match open_tunnel(&backend, "c", &servers).await {
+            Ok(_) => panic!("placed a binary that does not exist"),
+            Err(e) => e.to_string(),
+        };
+        for dir in [&named, &beside] {
+            let tried = server_binary(dir, "aarch64-unknown-linux-musl");
+            assert!(error.contains(&tried.display().to_string()), "{error}");
+        }
+        assert!(error.contains("embeds none"), "{error}");
     }
 
     #[test]
@@ -718,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn server_dir_lies_beside_brood_or_where_the_variable_says() {
+    fn the_servers_of_brood_are_the_variables_the_embedded_and_those_beside_brood() {
         // One test owns the variable, so no other test races it.
         unsafe { std::env::remove_var("BROOD_SERVER_DIR") };
         let beside = std::env::current_exe()
@@ -726,13 +875,41 @@ mod tests {
             .parent()
             .unwrap()
             .join("brood-server");
-        assert_eq!(server_dir().unwrap(), beside);
+        let found = servers().unwrap();
+        assert_eq!(found.named, None);
+        assert_eq!(found.beside, Some(beside));
+        assert_eq!(found.embedded, EMBEDDED);
         unsafe { std::env::set_var("BROOD_SERVER_DIR", "/srv/brood") };
-        assert_eq!(server_dir().unwrap(), PathBuf::from("/srv/brood"));
+        assert_eq!(servers().unwrap().named, Some(PathBuf::from("/srv/brood")));
         unsafe { std::env::remove_var("BROOD_SERVER_DIR") };
         assert_eq!(
             server_binary(Path::new("/srv/brood"), "x86_64-unknown-linux-musl"),
             PathBuf::from("/srv/brood/x86_64-unknown-linux-musl/brood-server")
         );
+    }
+
+    #[test]
+    fn a_build_without_the_variable_embeds_nothing() {
+        if option_env!("BROOD_EMBED_SERVER_DIR").is_none() {
+            assert!(EMBEDDED.is_empty());
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a build with BROOD_EMBED_SERVER_DIR, which scripts/check-integration.sh sets"]
+    fn a_build_with_the_variable_finds_both_servers_embedded_with_no_directory_beside() {
+        let Some(dir) = option_env!("BROOD_EMBED_SERVER_DIR") else {
+            panic!("built without BROOD_EMBED_SERVER_DIR; run scripts/check-integration.sh");
+        };
+        let nowhere = std::env::temp_dir().join(format!("brood-core-bare-{}", std::process::id()));
+        let servers = Servers {
+            named: None,
+            embedded: EMBEDDED,
+            beside: Some(nowhere),
+        };
+        for target in ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"] {
+            let built = std::fs::read(server_binary(Path::new(dir), target)).unwrap();
+            assert_eq!(*servers.binary(target).unwrap(), built[..], "{target}");
+        }
     }
 }

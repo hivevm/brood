@@ -24,7 +24,6 @@ mod storage;
 mod volumes_networks;
 
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,7 +37,7 @@ use axum::routing::{delete, get, post};
 use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size, forward};
 use brood_core::profiles::Logins;
 use brood_core::workspace::{self, Workspace};
-use brood_core::{Backend, open_tunnel};
+use brood_core::{Backend, Servers, open_tunnel};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
@@ -147,8 +146,8 @@ pub type Env = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// How a server runs, beside its listener and Backend.
 #[derive(Clone)]
 pub struct Settings {
-    /// Where the Brood Server binaries lie.
-    pub server_dir: PathBuf,
+    /// Where the Brood Server binaries are taken from.
+    pub servers: Servers,
     /// The token of this start (§5).
     pub token: String,
     /// The host's variables; the process's own by default.
@@ -181,9 +180,9 @@ pub type DaemonPid =
 
 impl Settings {
     /// The settings of a server that reads the process's own environment.
-    pub fn new(server_dir: PathBuf, token: String) -> Self {
+    pub fn new(servers: Servers, token: String) -> Self {
         Self {
-            server_dir,
+            servers,
             token,
             env: Arc::new(|name| std::env::var(name).ok()),
             claude: "claude".into(),
@@ -210,7 +209,7 @@ pub const UPLOADS: &str = ".brood/uploads";
 /// What every handler shares.
 struct Shared<B> {
     backend: B,
-    server_dir: PathBuf,
+    servers: Servers,
     token: String,
     env: Env,
     claude: String,
@@ -259,7 +258,7 @@ pub type ForwardSource =
     Box<dyn Fn() -> std::pin::Pin<Box<dyn Future<Output = Option<Forwards>> + Send>> + Send + Sync>;
 
 /// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
-/// through `backend` and placing the Brood Server from `server_dir`. It shows the forwards
+/// through `backend` and placing the Brood Server from `servers`. It shows the forwards
 /// `source` gives, asked once a second, and none while it gives none. It holds no forward itself:
 /// the daemon alone does (API-forwards-held-by-one-daemon §9, §11).
 pub async fn serve<B: Backend + 'static>(
@@ -689,7 +688,7 @@ fn router_with<B: Backend + 'static>(
     let port = listener.local_addr()?.port();
     let shared = Arc::new(Shared {
         backend,
-        server_dir: settings.server_dir,
+        servers: settings.servers,
         token: settings.token,
         env: settings.env,
         claude: settings.claude,
@@ -998,7 +997,7 @@ pub type Forwards = std::collections::HashMap<String, Vec<ForwardView>>;
 /// (API-forwards-held-by-one-daemon §9).
 pub struct Holder<B> {
     backend: B,
-    server_dir: std::path::PathBuf,
+    servers: Servers,
     forwards: std::sync::Mutex<Forwards>,
     /// Opens the host's browser where a port's attributes ask
     /// (API-host-browser-opened-on-request §1, §2).
@@ -1009,19 +1008,19 @@ pub struct Holder<B> {
 }
 
 impl<B: Backend + 'static> Holder<B> {
-    pub fn new(backend: B, server_dir: std::path::PathBuf) -> Arc<Self> {
-        Self::with_opener(backend, server_dir, brood_core::opener::host())
+    pub fn new(backend: B, servers: Servers) -> Arc<Self> {
+        Self::with_opener(backend, servers, brood_core::opener::host())
     }
 
     /// `new`, opening the browser through `opener`.
     pub fn with_opener(
         backend: B,
-        server_dir: std::path::PathBuf,
+        servers: Servers,
         opener: brood_core::opener::Opener,
     ) -> Arc<Self> {
         Arc::new(Self {
             backend,
-            server_dir,
+            servers,
             forwards: Default::default(),
             opener,
             opened: Default::default(),
@@ -1111,8 +1110,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
     let connection = loop {
-        let connection = match open_tunnel(&shared.backend, &w.container, &shared.server_dir).await
-        {
+        let connection = match open_tunnel(&shared.backend, &w.container, &shared.servers).await {
             Ok(tunnel) => Connection::connect(tunnel).await.map_err(|e| e.to_string()),
             Err(e) => Err(e.to_string()),
         };
@@ -2024,7 +2022,7 @@ async fn run_start_steps<B: Backend>(
     let ready = after_start::run(
         &shared.backend,
         &up,
-        &shared.server_dir,
+        &shared.servers,
         wanted,
         &|name| env(name),
         &notice,
@@ -2782,7 +2780,7 @@ async fn run_process<B: Backend>(
 ) {
     let text = |value: serde_json::Value| Message::Text(value.to_string().into());
     let opened = async {
-        let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
+        let tunnel = open_tunnel(&shared.backend, &container, &shared.servers)
             .await
             .map_err(|e| e.to_string())?;
         let mut connection = Connection::connect(tunnel)
@@ -2917,7 +2915,7 @@ async fn connection_to<B: Backend>(
         .await
         .map_err(|e| bad(&e))?
         .working_dir;
-    let tunnel = open_tunnel(&shared.backend, container, &shared.server_dir)
+    let tunnel = open_tunnel(&shared.backend, container, &shared.servers)
         .await
         .map_err(|e| bad(&e))?;
     let connection = Connection::connect(tunnel).await.map_err(|e| bad(&e))?;
@@ -2932,7 +2930,7 @@ async fn run_terminal<B: Backend>(
     start: Start,
 ) {
     let opened = async {
-        let tunnel = open_tunnel(&shared.backend, &container, &shared.server_dir)
+        let tunnel = open_tunnel(&shared.backend, &container, &shared.servers)
             .await
             .map_err(|e| e.to_string())?;
         let mut connection = Connection::connect(tunnel)

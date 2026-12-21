@@ -484,7 +484,8 @@ impl Served {
         let listener = brood_api::bind(0).await.unwrap();
         let address = listener.local_addr().unwrap();
         let token = brood_api::new_token().unwrap();
-        let mut settings = brood_api::Settings::new(dir.clone(), token.clone());
+        let mut settings =
+            brood_api::Settings::new(brood_core::Servers::in_dir(&dir), token.clone());
         let home = home.display().to_string();
         // The metrics go out each second, as the variable names, which wins over the file.
         settings.env = {
@@ -517,7 +518,7 @@ impl Served {
             })
         };
         let source: brood_api::ForwardSource = if daemon {
-            let holder = brood_api::Holder::new(fake.clone(), dir.clone());
+            let holder = brood_api::Holder::new(fake.clone(), brood_core::Servers::in_dir(&dir));
             tokio::spawn(std::sync::Arc::clone(&holder).hold());
             Box::new(move || {
                 let forwards = holder.forwards_now();
@@ -3074,7 +3075,8 @@ async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_p
         b"binary",
     )
     .unwrap();
-    let holder = brood_api::Holder::with_opener(fake.clone(), dir, opener);
+    let holder =
+        brood_api::Holder::with_opener(fake.clone(), brood_core::Servers::in_dir(dir), opener);
     tokio::spawn(Arc::clone(&holder).hold());
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -3554,7 +3556,11 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
         b"binary",
     )
     .unwrap();
-    let holder = brood_api::Holder::with_opener(fake.clone(), dir, Arc::new(|_| Ok(())));
+    let holder = brood_api::Holder::with_opener(
+        fake.clone(),
+        brood_core::Servers::in_dir(dir),
+        Arc::new(|_| Ok(())),
+    );
     tokio::spawn(Arc::clone(&holder).hold());
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -3602,7 +3608,11 @@ async fn the_holder_holds_the_collectors_port_as_a_host_port() {
         b"binary",
     )
     .unwrap();
-    let holder = brood_api::Holder::with_opener(fake.clone(), dir, Arc::new(|_| Ok(())));
+    let holder = brood_api::Holder::with_opener(
+        fake.clone(),
+        brood_core::Servers::in_dir(dir),
+        Arc::new(|_| Ok(())),
+    );
     tokio::spawn(Arc::clone(&holder).hold());
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -3644,7 +3654,11 @@ async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_
         b"binary",
     )
     .unwrap();
-    let holder = brood_api::Holder::with_opener(fake.clone(), dir, Arc::new(|_| Ok(())));
+    let holder = brood_api::Holder::with_opener(
+        fake.clone(),
+        brood_core::Servers::in_dir(dir),
+        Arc::new(|_| Ok(())),
+    );
     tokio::spawn(Arc::clone(&holder).hold());
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {

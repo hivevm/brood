@@ -8,7 +8,7 @@ use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Connection, Size};
 use brood_core::profiles::{self, Logins};
 use brood_core::workspace::{self, Outcome};
-use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, server_dir, settings};
+use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, servers, settings};
 use clap::{Parser, Subcommand};
 
 mod daemon;
@@ -684,16 +684,9 @@ async fn ready(backend: &DockerBackend, up: &workspace::Up, wanted: Wanted) -> D
         Some(detail) => eprintln!("brood: {key} {detail}"),
         None => eprintln!("brood: {key}"),
     };
-    let ready = brood_api::after_start::run(
-        backend,
-        up,
-        &server_dir()?,
-        wanted,
-        &env,
-        &notice,
-        &show_phase,
-    )
-    .await?;
+    let ready =
+        brood_api::after_start::run(backend, up, &servers()?, wanted, &env, &notice, &show_phase)
+            .await?;
     let claude = match ready.claude {
         None => "skipped".to_string(),
         Some(ClaudeState::Unavailable(reason)) => format!("unavailable ({reason})"),
@@ -748,7 +741,7 @@ async fn daemon_command(action: Option<DaemonAction>) -> Done {
     let dir = daemon::dir()?;
     match action {
         None => {
-            let holder = brood_api::Holder::new(DockerBackend::connect()?, server_dir()?);
+            let holder = brood_api::Holder::new(DockerBackend::connect()?, servers()?);
             eprintln!(
                 "brood daemon: pid {}, socket {}",
                 std::process::id(),
@@ -891,7 +884,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
             ),
         );
     }
-    let mut settings = brood_api::Settings::new(server_dir()?, token);
+    let mut settings = brood_api::Settings::new(servers()?, token);
     settings.telemetry = exported.clone();
     settings.otlp = otlp.map(String::from);
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
@@ -1217,8 +1210,8 @@ async fn ping(given: Option<&str>) -> Done {
 async fn restart(given: Option<&str>) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
-    let server_dir = server_dir()?;
-    let tunnel = open_tunnel(&backend, &container, &server_dir).await?;
+    let servers = servers()?;
+    let tunnel = open_tunnel(&backend, &container, &servers).await?;
     let hello = tokio::time::timeout(Duration::from_secs(10), Connection::connect(tunnel))
         .await
         .unwrap_or(Err(ClientError::Closed));
@@ -1255,18 +1248,18 @@ async fn restart(given: Option<&str>) -> Done {
         Err(e) => {
             eprintln!("brood restart-server: the running Brood Server does not answer: {e}");
             println!("ending the Brood Server that does not answer, and its Sessions");
-            restart_server(&backend, &container, &server_dir).await?;
-            return started(&backend, &container, &server_dir).await;
+            restart_server(&backend, &container, &servers).await?;
+            return started(&backend, &container, &servers).await;
         }
     };
     println!("ending brood-server {version} (protocol {protocol}) and its {sessions} Session(s)");
-    restart_server(&backend, &container, &server_dir).await?;
-    started(&backend, &container, &server_dir).await
+    restart_server(&backend, &container, &servers).await?;
+    started(&backend, &container, &servers).await
 }
 
 /// Starts the Brood Server of this brood by a tunnel, and names it.
-async fn started(backend: &DockerBackend, container: &str, server_dir: &std::path::Path) -> Done {
-    let tunnel = open_tunnel(backend, container, server_dir).await?;
+async fn started(backend: &DockerBackend, container: &str, servers: &brood_core::Servers) -> Done {
+    let tunnel = open_tunnel(backend, container, servers).await?;
     let connection = Connection::connect(tunnel).await?;
     let hello = connection.hello();
     println!(

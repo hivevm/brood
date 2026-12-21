@@ -71,7 +71,7 @@ The seven crates and the edges allowed between them are
   module
   `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
   by the call `WatchPorts`. Built static for musl
-  ([OPS-server-built-static-beside-brood](adr/OPS-server-built-static-beside-brood.md)). It knows
+  ([OPS-server-embedded-in-brood](adr/OPS-server-embedded-in-brood.md)). It knows
   no engine.
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
   comments, substitutes its variables, and resolves the subset Brood interprets into a model. It
@@ -89,8 +89,11 @@ The seven crates and the edges allowed between them are
   ([ARC-backends-open-to-new-operations](adr/ARC-backends-open-to-new-operations.md)), and
   `open_tunnel`, which places the Brood Server, starts it where none runs, and opens a tunnel
   through its relay, and `restart_server`, which ends it
-  ([SEC-servers-placed-and-pruned](adr/SEC-servers-placed-and-pruned.md),
-  [OPS-server-built-static-beside-brood](adr/OPS-server-built-static-beside-brood.md)). Its module
+  ([SEC-servers-placed-and-pruned](adr/SEC-servers-placed-and-pruned.md)). It takes the binary
+  from `BROOD_SERVER_DIR`, from the binaries its build script embedded where
+  `BROOD_EMBED_SERVER_DIR` named them, as the release build does, or from the folder
+  `brood-server/` beside `brood`
+  ([OPS-server-embedded-in-brood](adr/OPS-server-embedded-in-brood.md)). Its module
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).

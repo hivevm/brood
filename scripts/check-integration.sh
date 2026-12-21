@@ -5,13 +5,18 @@
 #
 # Builds the Brood Server for both musl targets with scripts/build-server.sh, and a server of
 # another protocol version with its --protocol-mismatch. It points the tests at the two builds
-# through BROOD_SERVER_DIR (OPS-server-built-static-beside-brood §6) and BROOD_MISMATCH_SERVER_DIR,
+# through BROOD_SERVER_DIR (OPS-server-embedded-in-brood §6) and BROOD_MISMATCH_SERVER_DIR,
 # and runs the tests marked #[ignore], all but the idle test of the Exec Tunnel:
 #
-#   cargo test --workspace --locked --no-fail-fast -- --ignored --skip idle_tunnel
+#   BROOD_EMBED_SERVER_DIR=target/brood-server \
+#     cargo test --workspace --locked --no-fail-fast -- --ignored --skip idle_tunnel
 #
 # --no-fail-fast runs every test binary, so that a failure in one hides no failure in another
 # until the next round of CI.
+#
+# The tests build brood with both servers embedded, as a release does, and BROOD_SERVER_DIR still
+# wins at run time (OPS-server-embedded-in-brood §5, §6). So the ignored unit test of place.rs
+# finds both embedded with no directory beside them.
 #
 # With --idle it runs that test alone, which idles ten minutes (Q-3). The workflow idle-tunnel.yml
 # runs it weekly; it needs no server of another protocol version.
@@ -124,5 +129,6 @@ fi
 bash scripts/build-server.sh --protocol-mismatch || server_failed --protocol-mismatch
 BROOD_MISMATCH_SERVER_DIR="$ROOT/target/brood-server-mismatch"
 export BROOD_MISMATCH_SERVER_DIR
-cargo test --workspace --locked --no-fail-fast -- --ignored --skip idle_tunnel || { echo "Integration FAILED: cargo test -- --ignored [integration/tests:failed]" >&2; exit 1; }
+BROOD_EMBED_SERVER_DIR="$BROOD_SERVER_DIR" \
+  cargo test --workspace --locked --no-fail-fast -- --ignored --skip idle_tunnel || { echo "Integration FAILED: cargo test -- --ignored [integration/tests:failed]" >&2; exit 1; }
 echo "Integration: the tests against a real engine passed. [integration/check:passed]"

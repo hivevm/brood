@@ -28,7 +28,7 @@ pub use brood_devcontainer::{
     Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol, PortsAttributes, vscode,
 };
 pub use docker::DockerBackend;
-pub use place::{BROOD_VERSION, open_tunnel, restart_server, server_dir, target_for};
+pub use place::{BROOD_VERSION, Servers, open_tunnel, restart_server, servers, target_for};
 
 use std::collections::HashMap;
 use std::fmt;
@@ -543,8 +543,9 @@ impl<T: AsyncRead + AsyncWrite + Send> TunnelIo for T {}
 pub enum CoreError {
     /// The container engine refused or failed a call.
     Engine(String),
-    /// No Brood Server binary lies where Brood looked (OPS-server-built-static-beside-brood §7).
-    NoServerBinary(PathBuf),
+    /// No Brood Server binary lies at the paths Brood tried, and none is embedded
+    /// (OPS-server-embedded-in-brood §7).
+    NoServerBinary(Vec<PathBuf>),
     /// Brood carries no Brood Server for this architecture (SEC-servers-placed-and-pruned §6).
     UnknownArchitecture(String),
     /// Reading a local file failed.
@@ -563,11 +564,15 @@ impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Engine(e) => write!(f, "the container engine failed: {e}"),
-            Self::NoServerBinary(path) => write!(
+            Self::NoServerBinary(tried) => write!(
                 f,
-                "no Brood Server binary at {}; build it with scripts/build-server.sh, or set \
-                 BROOD_SERVER_DIR",
-                path.display()
+                "no Brood Server binary at {}, and this brood embeds none; build it with \
+                 scripts/build-server.sh, or set BROOD_SERVER_DIR",
+                tried
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(" or ")
             ),
             Self::UnknownArchitecture(arch) => {
                 write!(

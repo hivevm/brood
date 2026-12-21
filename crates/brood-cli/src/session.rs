@@ -11,7 +11,7 @@ use brood_client::{
     ClientError, Connection, Control, Event, Keys, Process, ProcessEvent, SessionInfo, Size,
     Terminal,
 };
-use brood_core::{DockerBackend, open_tunnel, server_dir, workspace};
+use brood_core::{DockerBackend, open_tunnel, servers, workspace};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
@@ -122,7 +122,7 @@ fn report(left: Left, id: u64, fresh: bool, notes: &mut impl std::io::Write) {
 pub(crate) async fn connect(given: Option<&str>) -> Result<(String, Connection)> {
     let backend = DockerBackend::connect()?;
     let container = workspace::resolve(&backend, given, &workspace::current_file()?).await?;
-    let tunnel = open_tunnel(&backend, &container, &server_dir()?).await?;
+    let tunnel = open_tunnel(&backend, &container, &servers()?).await?;
     let mut connection = Connection::connect(tunnel).await?;
     connection.set_identity(run_identity());
     Ok((container, connection))
