@@ -47,6 +47,7 @@ build of `brood` carry both binaries embedded.
    its build script must embed `$BROOD_EMBED_SERVER_DIR/<target>/brood-server` for both targets.
    - The build must fail where either binary is missing, and name the path.
    - Cargo must build `brood-core` again when either binary or the variable changes.
+   - The build must refuse a relative path, and name the variable.
    - Without the variable, the build embeds nothing.
 6. **Lookup.** `brood-core` must take the binary for a container's target from the first of these
    that holds it:
@@ -115,6 +116,6 @@ None.
 The integration test `crates/brood-cli/tests/exec_tunnel.rs` runs the x86_64 binary in an image
 built from `scratch`. `scripts/check-integration.sh` builds both targets through
 `scripts/build-server.sh` before the tests run. Unit tests in `crates/brood-core/src/place.rs`
-resolve the order of clause 6 and the message of clause 7. A test builds `brood` with
-`BROOD_EMBED_SERVER_DIR` and finds the server embedded with no directory beside it. Each cites this
-ADR with a `Verifies:` marker.
+resolve the order of clause 6 and the message of clause 7. An ignored unit test of `brood-core`,
+built with `BROOD_EMBED_SERVER_DIR` by `scripts/check-integration.sh`, finds both servers embedded
+with no directory beside them. Each cites this ADR with a `Verifies:` marker.

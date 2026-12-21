@@ -135,6 +135,10 @@ and the software of each new Workspace alike.
    - A Workspace on the host's own network gets no label: its `localhost` is the host's.
    - A Workspace whose Definition or image sets `OTEL_EXPORTER_OTLP_ENDPOINT` itself gets no
      label. Its own collector may listen on that port in the container.
+   - The brood daemon dials `127.0.0.1:<port>` of the host for each connection
+     ([SEC-host-ports-refuse-the-engine §2](SEC-host-ports-refuse-the-engine.md)). A collector
+     that listens on `::1` or on another address of `127.0.0.0/8` alone is out of reach of the
+     containers.
    - Where the collector's host is any other, the container gets the URL as it stands.
 10. **Where they stand.** The dialog of the web UI must show the `telemetry.*` keys in its section
     *Telemetry*, and the `claude.*` keys in a section *Claude Code*.
