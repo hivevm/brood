@@ -92,12 +92,11 @@ for (const control of controls) {
 export const hostSettings = {};
 let telemetryIsOn = false;
 
-// Says where the variables of the telemetry reach no container
-// (OPS-telemetry-of-serve-and-workspaces §7, §9).
+// Says that the `claude.*` keys reach no container while telemetry is off
+// (OPS-telemetry-to-one-collector §10).
 function showTelemetry() {
-  const note = !telemetryIsOn ? "Telemetry is off: without a collector in the section Telemetry, nothing here has an effect."
-    : !hostSettings["telemetry.workspaces.endpoint"]?.value ? "Nothing here has an effect until the section Telemetry names the collector's address as a container reaches it."
-    : "";
+  const note = telemetryIsOn ? ""
+    : "Telemetry is off: without a collector in the section Telemetry, nothing here has an effect.";
   for (const line of dialog.querySelectorAll("[data-telemetry-note]")) {
     line.textContent = note;
     line.hidden = !note;
@@ -115,9 +114,8 @@ function applyHost(control, setting) {
     : "";
 }
 
-// Whether what `brood serve` sends reaches the collector (OPS-telemetry-export-status-shown §3).
-const SIGNALS = { metrics: "Metrics", logs: "Logs", traces: "Traces" };
-
+// Whether what `brood serve` sends reaches the collector, on the line of each signal's switch
+// (OPS-telemetry-export-status-shown §3, OPS-telemetry-to-one-collector §10).
 function exportSaid({ state, url, arrived, failed }) {
   const at = (seconds) => new Date(seconds * 1000).toLocaleTimeString();
   if (state === "off") return "Off";
@@ -133,14 +131,11 @@ async function showExport() {
   } catch { return; /* The next look shows it. */ }
   document.getElementById("export-fixed").hidden = from !== "--otlp";
   document.getElementById("export-follows").hidden = from === "--otlp";
-  document.getElementById("export-status").replaceChildren(...Object.entries(SIGNALS).map(([signal, name]) => {
-    const row = document.createElement("li");
-    const said = document.createElement("span");
-    row.dataset.state = signals[signal].state;
-    said.textContent = exportSaid(signals[signal]);
-    row.append(name, said);
-    return row;
-  }));
+  for (const line of document.querySelectorAll("#export-status [data-signal]")) {
+    const signal = signals[line.dataset.signal];
+    line.dataset.state = signal.state;
+    line.querySelector("[data-said]").textContent = exportSaid(signal);
+  }
 }
 
 // Looked at again while the section is in view.

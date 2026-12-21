@@ -33,6 +33,16 @@ pub const APP_PORTS_LABEL: &str = "brood.app-ports";
 /// The label that records the ports of the host's loopback the Workspace reaches, separated by
 /// commas (SEC-host-ports-refuse-the-engine §4).
 pub const HOST_PORTS_LABEL: &str = "brood.host-ports";
+/// The label that records the port of the host's loopback where the collector of the telemetry
+/// listens (OPS-telemetry-to-one-collector §9).
+pub const COLLECTOR_PORT_LABEL: &str = "brood.collector-port";
+/// The variable that names the collector in a container.
+const COLLECTOR_VARIABLE: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
+
+/// The port of `COLLECTOR_PORT_LABEL`, where it holds one.
+pub fn collector_port_of(labels: &HashMap<String, String>) -> Option<u16> {
+    labels.get(COLLECTOR_PORT_LABEL)?.trim().parse().ok()
+}
 
 /// The ports of `HOST_PORTS_LABEL`; an entry it cannot read is passed by.
 pub fn host_ports_of(labels: &HashMap<String, String>) -> Vec<u16> {
@@ -715,8 +725,11 @@ pub struct Request {
     /// Install `gh` where the Workspace lacks it (OPS-gh-installed-without-login §1).
     pub with_gh: bool,
     /// The variables by which the Workspace's software sends telemetry, in a new container
-    /// (OPS-telemetry-of-serve-and-workspaces §7).
+    /// (OPS-telemetry-to-one-collector §8).
     pub telemetry: BTreeMap<String, String>,
+    /// The port of the host's loopback where the collector listens, which the brood daemon holds
+    /// for the container (OPS-telemetry-to-one-collector §9).
+    pub collector_port: Option<u16>,
     /// Replace the container the Workspace has (API-workspace-rebuilt-from-its-definition).
     pub rebuild: Option<Rebuild>,
     /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
@@ -1173,10 +1186,18 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             .collect();
         labels.insert(APP_PORTS_LABEL.to_string(), pairs.join(","));
     }
+    // The collector's port is held where the container reaches the collector by Brood's address,
+    // and is not on the host's network already (OPS-telemetry-to-one-collector §9).
+    if let Some(port) = plan.request.collector_port
+        && !d.run_args.host_network
+        && !d.container_env.contains_key(COLLECTOR_VARIABLE)
+    {
+        labels.insert(COLLECTOR_PORT_LABEL.to_string(), port.to_string());
+    }
     let mut mounts = vec![d.workspace_mount.clone()];
     mounts.extend(d.mounts.iter().cloned());
     mounts.extend(plan.logins.mounts.iter().cloned());
-    // What the Definition sets itself wins (OPS-telemetry-of-serve-and-workspaces §7).
+    // What the Definition sets itself wins (OPS-telemetry-to-one-collector §8).
     let telemetry = plan.request.telemetry.iter();
     let telemetry = telemetry.filter(|(name, _)| !d.container_env.contains_key(*name));
     ContainerSpec {
@@ -1495,15 +1516,19 @@ async fn create<B: Backend>(
     let mut container_spec = spec(plan);
     container_spec.image = derived.image;
     // The image holds what its Dockerfile and its Features set, which are of the Definition too
-    // (OPS-telemetry-of-serve-and-workspaces §7).
+    // (OPS-telemetry-to-one-collector §8).
     let held = backend.image(&container_spec.image).await?;
     let held = held.unwrap_or_default();
+    let in_image = |name: &str| held.env.iter().any(|h| h.split('=').next() == Some(name));
     container_spec.env.retain(|pair| {
         let name = pair.split('=').next().unwrap_or_default();
         let of_brood = plan.request.telemetry.iter().any(|(n, _)| n == name)
             && !definition.container_env.contains_key(name);
-        !of_brood || !held.env.iter().any(|h| h.split('=').next() == Some(name))
+        !of_brood || !in_image(name)
     });
+    if in_image(COLLECTOR_VARIABLE) && !definition.container_env.contains_key(COLLECTOR_VARIABLE) {
+        container_spec.labels.remove(COLLECTOR_PORT_LABEL);
+    }
     // The host user is the remote user's UID in the container, where it took the IDs
     // (ARC-host-ids-gated-per-engine §2).
     if keep_id && derived.ids.is_some() {
@@ -2937,6 +2962,44 @@ mod tests {
         assert_eq!(named("OTEL_LOGS_EXPORTER"), ["OTEL_LOGS_EXPORTER=console"]);
         assert_eq!(named("OTEL_X"), ["OTEL_X=1"]);
         assert!(named("OTEL_OF_IMAGE").is_empty());
+    }
+
+    // Verifies: OPS-telemetry-to-one-collector
+    #[tokio::test]
+    async fn the_collectors_port_is_labelled_where_the_container_reaches_it_by_brood() {
+        let created = async |case: &str, definition: &str, image_env: &[&str]| {
+            let source = folder(case, "alpha", definition);
+            let mut planned = plan(&source, &no_env).unwrap();
+            planned.request.telemetry = BTreeMap::from([(
+                COLLECTOR_VARIABLE.to_string(),
+                "http://localhost:4317".to_string(),
+            )]);
+            planned.request.collector_port = Some(4317);
+            let backend = FakeBackend::default();
+            let image = crate::ImageInfo {
+                env: image_env.iter().map(|e| e.to_string()).collect(),
+                ..Default::default()
+            };
+            backend
+                .images
+                .lock()
+                .unwrap()
+                .insert("debian".into(), image);
+            up(&backend, planned).await.unwrap();
+            let created = backend.created.lock().unwrap()[0].clone();
+            collector_port_of(&created.labels)
+        };
+        let plain = r#"{ "image": "debian" }"#;
+        assert_eq!(created("collector", plain, &[]).await, Some(4317));
+        // On the host's network, the container's `localhost` is the host's.
+        let host = r#"{ "image": "debian", "runArgs": ["--network=host"] }"#;
+        assert_eq!(created("collector-host", host, &[]).await, None);
+        // Where the Definition names a collector itself, Brood holds no port for one it does not use.
+        let own = r#"{ "image": "debian",
+                       "containerEnv": { "OTEL_EXPORTER_OTLP_ENDPOINT": "http://x:4318" } }"#;
+        assert_eq!(created("collector-own", own, &[]).await, None);
+        let in_image = ["OTEL_EXPORTER_OTLP_ENDPOINT=http://x:4318"];
+        assert_eq!(created("collector-image", plain, &in_image).await, None);
     }
 
     // Verifies: SEC-host-display-for-workspace G-26
@@ -5401,6 +5464,7 @@ mod tests {
             with_claude: true,
             with_gh: true,
             telemetry: BTreeMap::from([("OTEL_LOGS_EXPORTER".into(), "otlp".into())]),
+            collector_port: Some(4318),
             rebuild: None,
             into_is_default: true,
         };

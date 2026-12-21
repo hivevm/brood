@@ -161,12 +161,12 @@ pub struct Settings {
     pub host_user: String,
     /// The process id of the brood daemon that runs, where one does (API-workspace-usage §5).
     pub daemon_pid: DaemonPid,
-    /// The export to a collector, which follows the setting `telemetry.otlp` while `exports` is not
-    /// set (API-settings-hold-without-restart §9).
+    /// The export to a collector, which follows the settings `telemetry.*`
+    /// (API-settings-hold-without-restart §9, OPS-telemetry-to-one-collector §3).
     pub telemetry: Arc<telemetry::Telemetry>,
-    /// `brood serve --otlp` named the collector, so that telemetry is on whatever the settings say
-    /// (OPS-telemetry-of-serve-and-workspaces §7).
-    pub exports: bool,
+    /// The collector `brood serve --otlp` names, which holds whatever the settings say
+    /// (OPS-telemetry-to-one-collector §1, §8).
+    pub otlp: Option<String>,
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
     /// (API-vscode-runs-with-aliases §4, §5).
     pub opener: brood_core::opener::Opener,
@@ -191,7 +191,7 @@ impl Settings {
             host_user: brood_core::git::host_user(),
             daemon_pid: Arc::new(|| Box::pin(async { None })),
             telemetry: Arc::default(),
-            exports: false,
+            otlp: None,
             opener: brood_core::opener::host(),
             list_wait: brood_client::LIST_WAIT,
         }
@@ -218,7 +218,7 @@ struct Shared<B> {
     host_user: String,
     daemon_pid: DaemonPid,
     telemetry: Arc<telemetry::Telemetry>,
-    exports: bool,
+    otlp: Option<String>,
     opener: brood_core::opener::Opener,
     list_wait: std::time::Duration,
     /// The origins a browser sends from the server's own pages.
@@ -271,9 +271,7 @@ pub async fn serve<B: Backend + 'static>(
     let (app, shared) = router_with(&listener, backend, settings)?;
     tokio::spawn(count_for_export(shared.clone()));
     tokio::spawn(follow_for_export(shared.clone(), now()));
-    if !shared.exports {
-        tokio::spawn(follow_the_setting(shared.clone()));
-    }
+    tokio::spawn(follow_the_setting(shared.clone()));
     tokio::spawn(async move {
         loop {
             *shared.forwards.lock().unwrap() = source().await.unwrap_or_default();
@@ -349,19 +347,24 @@ async fn count_for_export<B: Backend>(shared: Arc<Shared<B>>) {
     }
 }
 
-/// Exports to the collector the setting `telemetry.otlp` names, from a few seconds after each change
-/// of it, by whomever. A variable wins over it as at the start. A file with a fault, or a collector
-/// no exporter can be built for, leaves the export as it is (API-settings-hold-without-restart §9).
+/// Exports as the settings `telemetry.*` say, from a few seconds after each change of them, by
+/// whomever. `--otlp` and the variables win over them as at the start. A file with a fault, or a
+/// collector no exporter can be built for, leaves the export as it is
+/// (API-settings-hold-without-restart §9, OPS-telemetry-to-one-collector §3).
 async fn follow_the_setting<B: Backend + 'static>(shared: Arc<Shared<B>>) {
     loop {
         tokio::time::sleep(EXPORT_POLL).await;
         let followed = shared.clone();
+        // The client of gRPC is built within the runtime, whose connections it runs on.
+        let runtime = tokio::runtime::Handle::current();
         let _ = tokio::task::spawn_blocking(move || {
+            let _inside = runtime.enter();
             let env = |name: &str| (followed.env)(name);
             let Ok(kept) = brood_core::settings::Kept::read(&env) else {
                 return;
             };
-            if let Ok(collector) = telemetry::collector(kept.otlp(&env).as_deref(), &env) {
+            let flag = followed.otlp.as_deref();
+            if let Ok(collector) = telemetry::collector(&kept, flag, &env) {
                 let _ = followed.telemetry.turn(collector);
             }
         })
@@ -694,7 +697,7 @@ fn router_with<B: Backend + 'static>(
         host_user: settings.host_user,
         daemon_pid: settings.daemon_pid,
         telemetry: settings.telemetry,
-        exports: settings.exports,
+        otlp: settings.otlp,
         opener: settings.opener,
         list_wait: settings.list_wait,
         origins: [
@@ -1961,7 +1964,7 @@ async fn run_start_steps<B: Backend>(
             into: request.into.map(Into::into),
             claude: options.claude,
             gh: options.gh,
-            exports: shared.exports,
+            otlp: shared.otlp.clone(),
             request: workspace::Request {
                 allow_host_command: options.allow_host_command,
                 host_command: options.host_command,

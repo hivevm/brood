@@ -498,37 +498,33 @@
         </section>
         <section id="settings-telemetry" aria-labelledby="settings-telemetry-title" hidden>
           <h3 id="settings-telemetry-title">Telemetry</h3>
-          <label><span>OTLP/HTTP collector <small></small></span>
+          <label><span>Collector <small></small></span>
             <input type="text" data-host-setting="telemetry.otlp" placeholder="None, nothing is sent" spellcheck="false">
           </label>
-          <p class="muted"><code>brood serve</code> sends what it and the containers do to this address, as this host reaches it<span id="export-follows">, and takes a change up within seconds</span>.</p>
-          <p id="export-fixed" class="muted" hidden>The option <code>--otlp</code> of this <code>brood serve</code> names the collector: a change here holds once it runs without the option.</p>
-          <ul id="export-status" class="profiles" aria-label="Export of brood serve"></ul>
-          <h4>The Workspaces' own software</h4>
-          <p class="muted">Each new container gets these as <code>OTEL_*</code> variables. A Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
-          <p class="muted" data-telemetry-note></p>
-          <label><span>The collector's address as a container reaches it <small></small></span>
-            <input type="text" data-host-setting="telemetry.workspaces.endpoint" placeholder="http://172.17.0.1:4318" spellcheck="false">
-          </label>
+          <p class="muted"><code>brood serve</code> and the software of each new container send to this address, as this host reaches it<span id="export-follows">; <code>brood serve</code> takes a change up within seconds</span>. A container reaches a collector on this host's loopback through the brood daemon.</p>
+          <p id="export-fixed" class="muted" hidden>The option <code>--otlp</code> of this <code>brood serve</code> names the collector: a change of the address holds once it runs without the option.</p>
           <div class="setting"><span>Protocol <small></small></span>
-            <select aria-label="Protocol" data-host-setting="telemetry.workspaces.protocol" data-segments>
+            <select aria-label="Protocol" data-host-setting="telemetry.protocol" data-segments>
               <option>http/protobuf</option>
               <option>http/json</option>
               <option>grpc</option>
             </select>
           </div>
-          <label><span>Send metrics <small></small></span>
-            <input type="checkbox" role="switch" data-host-setting="telemetry.workspaces.metrics">
-          </label>
-          <label><span>Send logs <small></small></span>
-            <input type="checkbox" role="switch" data-host-setting="telemetry.workspaces.logs">
-          </label>
-          <label><span>Send traces <small></small></span>
-            <input type="checkbox" role="switch" data-host-setting="telemetry.workspaces.traces">
-          </label>
+          <div id="export-status" role="group" aria-label="Signals">
+            <label data-signal="metrics"><span>Send metrics <small></small><small data-said></small></span>
+              <input type="checkbox" role="switch" data-host-setting="telemetry.metrics">
+            </label>
+            <label data-signal="logs"><span>Send logs <small></small><small data-said></small></span>
+              <input type="checkbox" role="switch" data-host-setting="telemetry.logs">
+            </label>
+            <label data-signal="traces"><span>Send traces <small></small><small data-said></small></span>
+              <input type="checkbox" role="switch" data-host-setting="telemetry.traces">
+            </label>
+          </div>
           <label><span>Milliseconds between two exports of metrics <small></small></span>
-            <input type="number" data-host-setting="telemetry.workspaces.metricInterval" min="1000" step="1000">
+            <input type="number" data-host-setting="telemetry.metricInterval" min="1000" step="1000">
           </label>
+          <p class="muted">Each line tells what became of the last export of <code>brood serve</code>. A container gets these settings as <code>OTEL_*</code> variables when it is created: a Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
         </section>
         <p id="settings-error" class="error" role="alert"></p>
       </div>

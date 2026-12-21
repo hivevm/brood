@@ -45,7 +45,7 @@ pub(crate) async fn telemetry<B: Backend + 'static>(
     let is_on = shared.telemetry.interval().is_some();
     let from = if !is_on {
         None
-    } else if shared.exports {
+    } else if shared.otlp.is_some() {
         Some("--otlp".to_string())
     } else {
         // A file that cannot be read now named the collector before.
@@ -71,7 +71,7 @@ async fn answer<B: Backend + 'static>(
     read: impl FnOnce(&dyn Fn(&str) -> Option<String>) -> Result<Kept, SettingsError> + Send + 'static,
 ) -> Response {
     let env = shared.env.clone();
-    let exports = shared.exports;
+    let otlp = shared.otlp.clone();
     let done = tokio::task::spawn_blocking(move || {
         let env = |name: &str| env(name);
         read(&env).map(|kept| {
@@ -84,8 +84,8 @@ async fn answer<B: Backend + 'static>(
                 "settings": settings,
                 "unknown": kept.unknown,
                 // A start gives a container the variables of the telemetry only then
-                // (OPS-telemetry-of-serve-and-workspaces §7).
-                "telemetryIsOn": exports || kept.telemetry_is_on(&env),
+                // (OPS-telemetry-to-one-collector §8).
+                "telemetryIsOn": kept.telemetry(otlp.as_deref(), &env).is_ok_and(|t| t.is_some()),
             })
         })
     })

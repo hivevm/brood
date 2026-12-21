@@ -345,7 +345,7 @@ impl StartOptions {
             into,
             claude: (self.claude || self.no_claude).then_some(self.claude),
             gh: (self.gh || self.no_gh).then_some(self.gh),
-            exports: false,
+            otlp: None,
             request: workspace::Request {
                 allow_host_command: self.allow_host_command,
                 logins: logins.or(self.share_logins.then_some(Logins::HOST)),
@@ -846,11 +846,10 @@ async fn listen(
 async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     use brood_api::telemetry::{self, Severity};
     // A collector named wrongly ends serve before it listens; one out of reach never does
-    // (OPS-telemetry-of-serve-and-workspaces §1, §2, §3).
+    // (OPS-telemetry-to-one-collector §1, §4).
     let env = |name: &str| std::env::var(name).ok();
-    let kept = read_settings()?.otlp(&env);
     let collector =
-        telemetry::collector(otlp.or(kept.as_deref()), &env).map_err(|e| format!("serve: {e}"))?;
+        telemetry::collector(&read_settings()?, otlp, &env).map_err(|e| format!("serve: {e}"))?;
     let exported = std::sync::Arc::new(telemetry::Telemetry::default());
     exported.turn(collector.clone())?;
     let say = |severity: Severity, text: String| {
@@ -876,20 +875,25 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
         "brood serve: the token is new at each start; stop with Ctrl-C".into(),
     );
     if let Some(collector) = &collector {
-        let to = [&collector.traces, &collector.metrics, &collector.logs]
+        // Over gRPC, the signals share one URL.
+        let mut to: Vec<_> = [&collector.traces, &collector.metrics, &collector.logs]
             .into_iter()
             .flatten()
             .cloned()
-            .collect::<Vec<_>>()
-            .join(", ");
+            .collect();
+        to.dedup();
         say(
             Severity::Info,
-            format!("brood serve: sends telemetry to {to}"),
+            format!(
+                "brood serve: sends telemetry over {} to {}",
+                collector.protocol,
+                to.join(", ")
+            ),
         );
     }
     let mut settings = brood_api::Settings::new(server_dir()?, token);
     settings.telemetry = exported.clone();
-    settings.exports = otlp.is_some() && collector.is_some();
+    settings.otlp = otlp.map(String::from);
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
     // (API-forwards-held-by-one-daemon §9, §11).

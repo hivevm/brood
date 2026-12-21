@@ -753,7 +753,7 @@ async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code() {
-    //! Verifies: OPS-telemetry-of-serve-and-workspaces G-37
+    //! Verifies: OPS-telemetry-to-one-collector G-37
     let (home, _, claude) = conversations("page-telemetry");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "telemetry").await else {
@@ -773,23 +773,17 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
     };
     let telemetry = page.ask(&keys("telemetry")).await.unwrap();
     let own = page.ask(&keys("claude")).await.unwrap();
-    assert_eq!(telemetry.as_str().unwrap().matches("telemetry.").count(), 7);
+    assert_eq!(telemetry.as_str().unwrap().matches("telemetry.").count(), 6);
     assert!(!telemetry.as_str().unwrap().contains("claude."));
     assert_eq!(own.as_str().unwrap().matches("\"claude.").count(), 4);
 
-    // While it is off, each section says that nothing there has an effect.
-    let note = |section: &str| {
-        format!("document.querySelector('#settings-{section} [data-telemetry-note]')")
-    };
-    for section in ["telemetry", "claude"] {
-        let note = note(section);
-        page.until(&format!("{note}.textContent.includes('Telemetry is off')"))
-            .await;
-    }
+    // While it is off, the section of Claude Code says that nothing there has an effect.
+    let note = "document.querySelector('#settings-claude [data-telemetry-note]')";
+    page.until(&format!("{note}.textContent.includes('Telemetry is off')"))
+        .await;
     let file = home.join(".config/brood/settings.json");
     for (key, value) in [
         ("telemetry.otlp", "http://localhost:4318"),
-        ("telemetry.workspaces.endpoint", "http://172.17.0.1:4318"),
         ("claude.telemetryLogInterval", "2000"),
     ] {
         page.run(&format!(
@@ -801,7 +795,7 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
         ))
         .await;
     }
-    page.until(&format!("{}.hidden", note("claude"))).await;
+    page.until(&format!("{note}.hidden")).await;
     let since = Instant::now();
     while !std::fs::read_to_string(&file).is_ok_and(|t| t.contains("2000")) {
         assert!(since.elapsed() < WAIT, "the last change was not kept");
@@ -813,7 +807,7 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_telemetry_section_tells_whether_each_signal_arrives() {
-    //! Verifies: OPS-telemetry-export-status-shown G-30
+    //! Verifies: OPS-telemetry-export-status-shown OPS-telemetry-to-one-collector G-30
     let (home, _, claude) = conversations("page-export");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "export").await else {
@@ -828,7 +822,9 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
     page.run("document.querySelector('[data-settings-section=telemetry]').click()")
         .await;
     let rows = |of: &str| {
-        format!("[...document.querySelectorAll('#export-status li')].map((r) => r.{of}).join('|')")
+        format!(
+            "[...document.querySelectorAll('#export-status [data-signal]')].map((r) => r.{of}).join('|')"
+        )
     };
     let states = rows("dataset.state");
     page.until(&format!("{states} === 'off|off|off'")).await;
@@ -841,28 +837,35 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
             }})()"#
         )
     };
-    // The metrics go out once a minute, the others within seconds.
+    // The tests' `brood serve` sends its metrics each second, as the others go within seconds.
     let (url, _) = super::collector().await;
     page.run(&name(&url)).await;
-    page.until(&format!("{states} === 'waiting|arrives|arrives'"))
+    page.until(&format!("{states} === 'arrives|arrives|arrives'"))
         .await;
-    let said = rows("textContent");
+    // Each signal's state stands on the line of its switch (OPS-telemetry-to-one-collector §10).
+    let said = rows("textContent.replace(/\\s+/g, ' ').trim()");
     page.until(&format!(
-        "{said}.startsWith('MetricsNothing sent yet to {url}/v1/metrics|LogsArrives at')"
+        "{said}.startsWith('Send metrics Arrives at {url}/v1/metrics')"
     ))
     .await;
+    let switches = "[...document.querySelectorAll('#export-status [data-signal]')]\
+                    .every((r) => r.querySelector('[role=switch]') && r.querySelector('[data-said]'))";
+    assert_eq!(page.ask(switches).await, Ok(json!(true)));
     page.run(&name(&format!("http://127.0.0.1:{}", super::free_port())))
         .await;
-    page.until(&format!("{states} === 'waiting|fails|fails'"))
+    page.until(&format!("{states} === 'fails|fails|fails'"))
         .await;
-    page.until("/^Logs.*last at .*: .+/.test(document.querySelectorAll('#export-status li')[1].textContent)")
+    page.until("/^Fails at .*last at .*: .+/.test(document.querySelectorAll('#export-status [data-said]')[1].textContent)")
         .await;
+    // A signal switched off is off for `brood serve` too.
+    page.run("document.querySelector('[data-host-setting=\"telemetry.logs\"]').click()")
+        .await;
+    page.until(&format!("{states} === 'fails|off|fails'")).await;
 
     // A collector that `--otlp` names takes no change, and the section says so.
     let fixed = "document.getElementById('export-fixed').hidden";
     assert_eq!(page.ask(fixed).await, Ok(json!(true)));
-    let exports = Some(super::exporting(&url));
-    let served = Served::start_at(Fake::with(TWO), &claude, true, exports, &home).await;
+    let served = Served::start_at(Fake::with(TWO), &claude, true, Some(&url), &home).await;
     let Some(mut page) = Page::open(&served, "export-fixed").await else {
         return;
     };
@@ -972,7 +975,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     page.run("document.querySelector('#settings-telemetry .segments [value=grpc]').click()")
         .await;
-    kept("telemetry.workspaces.protocol", "grpc").await;
+    kept("telemetry.protocol", "grpc").await;
 
     // Switched off, the one login goes and the other stays, also after a change by the CLI.
     page.run("document.querySelector('[data-settings-section=claude]').click()")
