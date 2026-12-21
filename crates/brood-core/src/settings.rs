@@ -32,7 +32,7 @@ pub const CLAUDE_LOG_INTERVAL: &str = "claude.telemetryLogInterval";
 pub const CLAUDE_REPOSITORY: &str = "claude.telemetryRepository";
 
 /// The protocols of OTLP, the built-in one first.
-pub const PROTOCOLS: [&str; 3] = ["http/protobuf", "http/json", "grpc"];
+const PROTOCOLS: [&str; 3] = ["http/protobuf", "http/json", "grpc"];
 
 /// What a setting takes, with its built-in value.
 #[derive(Clone, Copy)]
@@ -453,7 +453,7 @@ pub struct Telemetry {
 /// brood daemon holds for it: `http://localhost:<port>` for a collector on the host's loopback,
 /// the port the URL's or that of `protocol`; else the URL as it stands
 /// (OPS-telemetry-to-one-collector §9).
-pub fn container_address(url: &str, protocol: &str) -> (String, Option<u16>) {
+fn container_address(url: &str, protocol: &str) -> (String, Option<u16>) {
     let rest = after_scheme(url, "http://").unwrap_or(url);
     let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
     let authority = &authority[authority.rfind('@').map_or(0, |at| at + 1)..];
