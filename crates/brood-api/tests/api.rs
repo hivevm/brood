@@ -3586,6 +3586,44 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_holder_holds_the_collectors_port_as_a_host_port() {
+    //! Verifies: OPS-telemetry-to-one-collector SEC-host-ports-refuse-the-engine G-30
+    let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+    // The fake's container shares the test's loopback, so no collector listens there.
+    let port = free_port();
+    fake.labels
+        .lock()
+        .unwrap()
+        .insert("brood.collector-port".into(), port.to_string());
+    let dir = std::env::temp_dir().join(format!("brood-api-collector-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
+    std::fs::write(
+        dir.join("x86_64-unknown-linux-musl/brood-server"),
+        b"binary",
+    )
+    .unwrap();
+    let holder = brood_api::Holder::with_opener(fake.clone(), dir, Arc::new(|_| Ok(())));
+    tokio::spawn(Arc::clone(&holder).hold());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let views = holder
+            .forwards_now()
+            .get("alpha")
+            .cloned()
+            .unwrap_or_default();
+        if let Some(view) = views.iter().find(|v| v.to_host) {
+            assert_eq!((view.port, view.host_port), (port, Some(port)), "{views:?}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no collector's port held: {views:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_number_forwarded() {
     //! Verifies: SEC-host-ports-refuse-the-engine G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);

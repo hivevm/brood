@@ -1100,8 +1100,14 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             named.push(pair.container);
         }
     }
-    // The host's ports the Workspace reaches (SEC-host-ports-refuse-the-engine §3).
-    let reached = workspace::host_ports_of(&info.labels);
+    // The host's ports the Workspace reaches (SEC-host-ports-refuse-the-engine §3), and the
+    // collector's port of the telemetry, held alike (OPS-telemetry-to-one-collector §9).
+    let mut reached = workspace::host_ports_of(&info.labels);
+    if let Some(port) = workspace::collector_port_of(&info.labels)
+        && !reached.contains(&port)
+    {
+        reached.push(port);
+    }
     // A tunnel that fails, such as one placed while a start places the server too, is tried
     // again later, its error shown meanwhile.
     let connection = loop {
