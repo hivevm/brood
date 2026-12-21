@@ -296,17 +296,6 @@ impl Servers {
     }
 }
 
-impl std::fmt::Debug for Servers {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let embedded: Vec<&str> = self.embedded.iter().map(|(t, _)| *t).collect();
-        f.debug_struct("Servers")
-            .field("named", &self.named)
-            .field("embedded", &embedded)
-            .field("beside", &self.beside)
-            .finish()
-    }
-}
-
 /// The Brood Servers of this `brood`: `BROOD_SERVER_DIR` where it is set, the binaries embedded,
 /// and the folder `brood-server` beside the running binary (OPS-server-embedded-in-brood §6).
 pub fn servers() -> Result<Servers, CoreError> {
