@@ -149,7 +149,7 @@ Only a normalization renumbers them
     Workspace's use of CPU, memory, processes, and I/O, the peaks of one Workspace, and what
     Brood's own processes use.
 30. **G-30** — When `brood serve` names a collector, it shall send its own and its Workspaces'
-    metrics, logs, and traces to it over OTLP/HTTP, and serve on without an error while the
+    metrics, logs, and traces to it over OTLP, and serve on without an error while the
     collector is out of reach.
 31. **G-31** — When a user opens the UI, it shall list each container of the engine that Brood
     did not start, stopped ones included, with its state, its ports, its use of CPU and memory,
