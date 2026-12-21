@@ -397,23 +397,22 @@ back:
 
 ```console
 $ brood settings start.claude false
-KEY                                  VALUE          FROM
-logins.default                       host           built-in
-logins.trusted                       {}             built-in
-start.claude                         false          file
-start.gh                             true           built-in
-start.cloneInto                      -              built-in
-telemetry.otlp                       -              built-in
-telemetry.workspaces.endpoint        -              built-in
-telemetry.workspaces.protocol        http/protobuf  built-in
-telemetry.workspaces.metrics         true           built-in
-telemetry.workspaces.logs            true           built-in
-telemetry.workspaces.traces          true           built-in
-telemetry.workspaces.metricInterval  10000          built-in
-claude.telemetry                     true           built-in
-claude.telemetryTraces               true           built-in
-claude.telemetryLogInterval          5000           built-in
-claude.telemetryRepository           true           built-in
+KEY                          VALUE          FROM
+logins.default               host           built-in
+logins.trusted               {}             built-in
+start.claude                 false          file
+start.gh                     true           built-in
+start.cloneInto              -              built-in
+telemetry.otlp               -              built-in
+telemetry.protocol           http/protobuf  built-in
+telemetry.metrics            true           built-in
+telemetry.logs               true           built-in
+telemetry.traces             true           built-in
+telemetry.metricInterval     60000          built-in
+claude.telemetry             true           built-in
+claude.telemetryTraces       true           built-in
+claude.telemetryLogInterval  5000           built-in
+claude.telemetryRepository   true           built-in
 ```
 
 | Setting | What it does | The option that wins |
@@ -423,12 +422,13 @@ claude.telemetryRepository           true           built-in
 | `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
 | `start.gh` | whether a start installs `gh`; `true` at first | `--gh`, `--no-gh` |
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
-| `telemetry.otlp` | the collector `brood serve` sends to; none at first | `--otlp`, and the `OTEL_*` variables |
-| `telemetry.workspaces.*`, `claude.*` | what the [software in the Workspaces](#telemetry-of-the-workspaces-own-software) sends | the same variable in `containerEnv` |
+| `telemetry.otlp` | the collector `brood serve` and the Workspaces send to; none at first | `--otlp`, and `OTEL_EXPORTER_OTLP_ENDPOINT` |
+| `telemetry.protocol`, `.metrics`, `.logs`, `.traces`, `.metricInterval` | how and what [`brood serve`](#telemetry-to-a-collector) and the [software in the Workspaces](#telemetry-of-the-workspaces-own-software) send | the [variable of each](#telemetry-to-a-collector), and the same variable in `containerEnv` |
+| `claude.*` | what Claude Code in the Workspaces sends | the same variable in `containerEnv` |
 
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. A start
-reads them anew, and a `brood serve` that runs takes up another collector within 10 seconds. They
-are in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
+reads them anew, and a `brood serve` that runs takes up a change of `telemetry.*` within 10
+seconds. They are in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
 ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)). A Git URL whose
 clone is in the volume already stays there, whatever `start.cloneInto` says. But for
 `logins.trusted`, no setting stands in for an option that lets a repository at your host, such as
@@ -773,6 +773,11 @@ The order of `hostPorts` and a port named twice make no difference. A port the d
 named, and the container reaches it once created anew
 ([SEC-host-ports-refuse-the-engine §4](adr/SEC-host-ports-refuse-the-engine.md)).
 
+The port of a [collector](#telemetry-of-the-workspaces-own-software) on the host's loopback is held
+the same way, for every Workspace, a Git URL's included, and shown beside the others. It is no
+`hostPorts`, so no start is refused for it
+([OPS-telemetry-to-one-collector §9](adr/OPS-telemetry-to-one-collector.md)).
+
 ### The daemon
 
 The forwards outlive `brood`. `brood up`, `brood forward`, and `brood serve` start a
@@ -1017,8 +1022,8 @@ the [settings](#settings) of the host, which `brood` reads too:
   Workspace gets its login, whose login it is, and the [profiles](#login-profiles).
 - *Git sources*: the folder a Git URL is cloned into, and the [trusted sources](#trusted-sources)
   with the login of each program.
-- *Telemetry*: the collector, whether each signal [arrives there](#telemetry-to-a-collector), and
-  what the Workspaces' software sends.
+- *Telemetry*: the collector, the protocol, each signal with whether it
+  [arrives there](#telemetry-to-a-collector), and the interval of the metrics.
 
 ### Ending `brood serve`
 
@@ -1038,24 +1043,34 @@ too. [`docs/API.md`](API.md) describes it.
 
 ### Telemetry to a collector
 
-`brood serve` sends metrics, logs, and traces to an OpenTelemetry collector over OTLP/HTTP, where
-you name one:
+`brood serve` sends metrics, logs, and traces to an OpenTelemetry collector over OTLP, where you
+name one:
 
 ```console
 $ brood serve --otlp http://localhost:4318
 brood serve: open http://127.0.0.1:41873/?token=3f9c…e21a
 brood serve: listens on 127.0.0.1:41873
 brood serve: the token is new at each start; stop with Ctrl-C
-brood serve: sends telemetry to http://localhost:4318/v1/traces, http://localhost:4318/v1/metrics, http://localhost:4318/v1/logs
+brood serve: sends telemetry over http/protobuf to http://localhost:4318/v1/traces, http://localhost:4318/v1/metrics, http://localhost:4318/v1/logs
 ```
 
-Without `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT` names the collector, or
-`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and its siblings name one signal each. Without either, the
-setting `telemetry.otlp` does, and without that nothing is sent. The other `OTEL_*` variables apply
-as usual. `OTEL_SERVICE_NAME` defaults to `brood`, `OTEL_METRIC_EXPORT_INTERVAL` to 60 seconds, and
-`OTEL_SDK_DISABLED=true` turns the export off. Only `http://` and `http/protobuf` are sent; another
-scheme, or another protocol where the variables name the collector, stops `brood serve` as it
-starts.
+Without `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT` names the collector. Without either, the setting
+`telemetry.otlp` does, and without that nothing is sent. Only an `http://` URL is sent to; another
+scheme stops `brood serve` as it starts. Every signal goes to that one collector:
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and its siblings are not read. These settings decide how and
+what is sent, by `brood serve` and by the [software in the
+Workspaces](#telemetry-of-the-workspaces-own-software) alike:
+
+| Setting | At first | Variable that wins over it |
+|---|---|---|
+| `telemetry.protocol` | `http/protobuf` | `OTEL_EXPORTER_OTLP_PROTOCOL`; also `http/json` or `grpc` |
+| `telemetry.metrics`, `.logs`, `.traces` | `true` | `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`: `otlp`, or `none` for `false` |
+| `telemetry.metricInterval` | `60000` | `OTEL_METRIC_EXPORT_INTERVAL`, in milliseconds, at least 1000 |
+
+Over `http/protobuf` and `http/json`, each signal goes to its path, such as `/v1/traces`. Over
+`grpc`, each goes to the URL as it stands, which is usually the port 4317 of a collector, not 4318.
+`OTEL_SERVICE_NAME` defaults to `brood`, and `OTEL_SDK_DISABLED=true` turns the export off
+([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
 
 What is sent:
 
@@ -1070,39 +1085,35 @@ with any secret it prints. A process shorter than about 2 seconds, or one that s
 serve`, is not sent. To export, `brood serve` keeps a tunnel to each running Workspace, and shows as
 one more watcher of each process it reads. A collector that is down costs nothing but the data of
 that time: nothing is printed, and no request waits for it
-([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
+([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
 
 **Set it once, or while it runs.** `brood settings telemetry.otlp http://localhost:4318`, or the
 section *Telemetry* of the web UI's *Settings*, names the collector for each `brood serve`. One that
-runs takes up a change within 10 seconds, without a new start. `--otlp` and the variables win over
-the setting: where one names the collector, a change waits until `brood serve` runs without it
+runs takes up a change of `telemetry.*` within 10 seconds, without a new start. `--otlp` and the
+variables win over the settings: where `--otlp` names the collector, a change of the address waits
+until `brood serve` runs without it, while the protocol and the signals still follow the settings
 ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)).
 
-**Whether it arrives.** The same section shows a line for the metrics, the logs, and the traces:
-off, nothing sent yet, arrives, or fails with the reason. It tells of the last export alone, which
-for metrics can be a minute old
+**Whether it arrives.** The same section shows the switch of the metrics, the logs, and the traces,
+each with how its last export of `brood serve` went: off, nothing sent yet, arrives, or fails with
+the reason. It tells of the last export alone, which for metrics is as old as their interval at
+most
 ([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)).
 
 #### Telemetry of the Workspaces' own software
 
 What Claude Code costs and which tools it calls, it alone knows. It sends that itself, once
-variables of its container say so. Brood sets them in each new container where telemetry is on and
-you name the collector's address as a container reaches it:
-
-```console
-$ brood settings telemetry.otlp http://localhost:4318
-$ brood settings telemetry.workspaces.endpoint http://172.17.0.1:4318
-```
-
-`localhost` is the container itself there. `172.17.0.1` is the host on Docker's usual bridge; the
-collector has to listen on that address too. These settings decide the variables:
+variables of its container say so. Brood sets them in each new container where telemetry is on: the
+collector, and the protocol, the signals, and the interval of the table above, as the variables
+there. A collector on this host's loopback, such as `http://localhost:4318` or
+`http://127.0.0.1:4317`, is `localhost` of the container too: the brood daemon listens on that
+port in the container and carries each connection to the host's port, as it does for
+[`hostPorts`](#ports-of-the-host). Without a port in the URL, that is 4317 for `grpc` and
+4318 for the others. A collector of another host is named as it stands. A Workspace on the host's
+own network reaches the host's `localhost` without the daemon. The settings of Claude Code itself:
 
 | Setting | At first | Variable |
 |---|---|---|
-| `telemetry.workspaces.endpoint` | none | `OTEL_EXPORTER_OTLP_ENDPOINT` |
-| `telemetry.workspaces.protocol` | `http/protobuf` | `OTEL_EXPORTER_OTLP_PROTOCOL`; also `http/json` or `grpc` |
-| `telemetry.workspaces.metrics`, `.logs`, `.traces` | `true` | `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`: `otlp`, or `none` for `false` |
-| `telemetry.workspaces.metricInterval` | `10000` | `OTEL_METRIC_EXPORT_INTERVAL`, in milliseconds |
 | `claude.telemetry` | `true` | `CLAUDE_CODE_ENABLE_TELEMETRY`; with `false`, none of the ones below is set |
 | `claude.telemetryTraces` | `true` | `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`, a beta of Claude Code |
 | `claude.telemetryLogInterval` | `5000` | `OTEL_LOGS_EXPORT_INTERVAL`, in milliseconds |
@@ -1111,10 +1122,13 @@ collector has to listen on that address too. These settings decide the variables
 - The dialog *Settings* of the web UI has them in its sections *Telemetry* and *Claude Code*.
 - A change holds for the next container; a Workspace that exists takes it up with
   [`brood rebuild`](#rebuild-a-workspace). A variable that `containerEnv` sets itself wins.
+- A variable of these tables in the environment of `brood` or `brood serve` wins over its setting,
+  and `brood settings` names it as the source.
 - Claude Code names the account of its login in what it sends, its e-mail address included. It
   sends the text of no prompt and no answer, unless a variable such as `OTEL_LOG_USER_PROMPTS`
   asks for it.
 - Any process in a Workspace can send to that address, also one of a Git URL's repository.
+- Without the brood daemon, what a Workspace sends to a collector on this host's loopback is lost.
 
 ## 10. When `brood up` refuses
 

@@ -432,8 +432,8 @@ The user's settings, which give options of `brood` and of this API their default
 ```
 
 `telemetryIsOn` says whether a collector is named, by a setting, a variable, or `--otlp`. Only then
-a new container gets the variables of the settings `telemetry.workspaces.*` and `claude.*`
-([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)). `from` is
+a new container gets the variables of the settings `telemetry.*` and `claude.*`
+([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). `from` is
 `built-in`, `file`, or the name of the variable of `brood serve` that wins over the file. An option
 of `brood serve`, such as `--otlp`, wins over all and is not in the list. `unknown` names keys of
 the file this version does not know. A file that cannot be read, or that holds a value not allowed,
@@ -452,8 +452,9 @@ back to its built-in value:
 and a change replaces it as a whole. An unknown key or a value not allowed gets `400`, and nothing
 changes. Where the file holds another
 wrong value besides, the change is made, and the answer is `500` with the fault that is left. No
-change waits for a new start of `brood serve`: it takes up one of `telemetry.otlp` within 10
-seconds, unless `--otlp` or a variable names the collector.
+change waits for a new start of `brood serve`: it takes up one of `telemetry.*` within 10
+seconds. Where `--otlp` or a variable names the collector, a change of `telemetry.otlp` has no
+effect, and a variable wins over its key likewise.
 
 ### `GET /api/v1/telemetry`
 
@@ -470,10 +471,12 @@ export of each signal went
 ```
 
 `from` is `--otlp`, the name of a variable, `file`, or `null` where the export is off. `state` is
-`off` where the signal is not sent, `waiting` before its first export, and `arrives` or `fails` by
-the last one. `url` names no user, password, or query. `arrived` and `at` are the seconds since 1970
-of the last export that arrived and of the last one that failed. The status begins anew with each
-collector.
+`off` where the signal is not sent, also where its setting switches it off, `waiting` before its
+first export, and `arrives` or `fails` by the last one. `url` names no user, password, or query.
+Over `grpc`, each signal's `url` is the collector's base URL
+([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). `arrived` and `at` are
+the seconds since 1970 of the last export that arrived and of the last one that failed. The status
+begins anew with each collector.
 
 ### `GET /api/v1/logins`
 
