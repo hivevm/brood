@@ -429,8 +429,8 @@ claude.telemetryRepository   true           built-in
 | `start.gh` | whether a start installs `gh`; `true` at first | `--gh`, `--no-gh` |
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
 | `telemetry.otlp` | the collector `brood serve` and the Workspaces send to; none at first | `--otlp`, and `OTEL_EXPORTER_OTLP_ENDPOINT` |
-| `telemetry.protocol`, `.metrics`, `.logs`, `.traces`, `.metricInterval` | how and what [`brood serve`](#telemetry-to-a-collector) and the [software in the Workspaces](#telemetry-of-the-workspaces-own-software) send | the [variable of each](#telemetry-to-a-collector), and the same variable in `containerEnv` |
-| `claude.*` | what Claude Code in the Workspaces sends | the same variable in `containerEnv` |
+| `telemetry.protocol`, `.metrics`, `.logs`, `.traces`, `.metricInterval` | how and what [`brood serve`](#telemetry-to-a-collector) and the [software in the Workspaces](#telemetry-of-the-workspaces-own-software) send | the [variable of each](#telemetry-to-a-collector) in `containerEnv`, for that container alone |
+| `claude.*` | what Claude Code in the Workspaces sends | the variable of each in `containerEnv`, for that container alone |
 
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. A start
 reads them anew, and a `brood serve` that runs takes up a change of `telemetry.*` within 10
@@ -1065,9 +1065,11 @@ Without `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT` names the collector. Without eit
 scheme stops `brood serve` as it starts. Every signal goes to that one collector:
 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` and its siblings are not read. These settings decide how and
 what is sent, by `brood serve` and by the [software in the
-Workspaces](#telemetry-of-the-workspaces-own-software) alike:
+Workspaces](#telemetry-of-the-workspaces-own-software) alike. No variable of this host changes
+them, so a shell set up for Claude Code leaves them as you chose. A container gets each as the
+variable named here:
 
-| Setting | At first | Variable that wins over it |
+| Setting | At first | Variable of a container |
 |---|---|---|
 | `telemetry.protocol` | `http/protobuf` | `OTEL_EXPORTER_OTLP_PROTOCOL`; also `http/json` or `grpc` |
 | `telemetry.metrics`, `.logs`, `.traces` | `true` | `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`, `OTEL_TRACES_EXPORTER`: `otlp`, or `none` for `false` |
@@ -1095,9 +1097,10 @@ that time: nothing is printed, and no request waits for it
 
 **Set it once, or while it runs.** `brood settings telemetry.otlp http://localhost:4318`, or the
 section *Telemetry* of the web UI's *Settings*, names the collector for each `brood serve`. One that
-runs takes up a change of `telemetry.*` within 10 seconds, without a new start. `--otlp` and the
-variables win over the settings: where `--otlp` names the collector, a change of the address waits
-until `brood serve` runs without it, while the protocol and the signals still follow the settings
+runs takes up a change of `telemetry.*` within 10 seconds, without a new start. `--otlp` and
+`OTEL_EXPORTER_OTLP_ENDPOINT` win over `telemetry.otlp`: where either names the collector, a change
+of the address waits until `brood serve` runs without it, while the protocol and the signals still
+follow the settings
 ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)).
 
 **Whether it arrives.** The same section shows the switch of the metrics, the logs, and the traces,
@@ -1130,8 +1133,8 @@ own network reaches the host's `localhost` without the daemon. The settings of C
 - The dialog *Settings* of the web UI has them in its sections *Telemetry* and *Claude Code*.
 - A change holds for the next container; a Workspace that exists takes it up with
   [`brood rebuild`](#rebuild-a-workspace). A variable that `containerEnv` sets itself wins.
-- A variable of these tables in the environment of `brood` or `brood serve` wins over its setting,
-  and `brood settings` names it as the source.
+- A variable of these tables in the environment of `brood` or `brood serve` changes nothing. The
+  settings alone decide them.
 - Claude Code names the account of its login in what it sends, its e-mail address included. It
   sends the text of no prompt and no answer, unless a variable such as `OTEL_LOG_USER_PROMPTS`
   asks for it.

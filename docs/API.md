@@ -434,10 +434,11 @@ The user's settings, which give options of `brood` and of this API their default
 `telemetryIsOn` says whether a collector is named, by a setting, a variable, or `--otlp`. Only then
 a new container gets the variables of the settings `telemetry.*` and `claude.*`
 ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). `from` is
-`built-in`, `file`, or the name of the variable of `brood serve` that wins over the file. An option
-of `brood serve`, such as `--otlp`, wins over all and is not in the list. `unknown` names keys of
-the file this version does not know. A file that cannot be read, or that holds a value not allowed,
-gets `500` with its name and the key.
+`built-in`, `file`, or the name of the variable of `brood serve` that wins over the file. Only
+`telemetry.otlp` has such a variable: `OTEL_EXPORTER_OTLP_ENDPOINT`, or `OTEL_SDK_DISABLED`. An
+option of `brood serve`, such as `--otlp`, wins over all and is not in the list. `unknown` names
+keys of the file this version does not know. A file that cannot be read, or that holds a value
+not allowed, gets `500` with its name and the key.
 
 ### `PATCH /api/v1/settings`
 
@@ -454,7 +455,7 @@ changes. Where the file holds another
 wrong value besides, the change is made, and the answer is `500` with the fault that is left. No
 change waits for a new start of `brood serve`: it takes up one of `telemetry.*` within 10
 seconds. Where `--otlp` or a variable names the collector, a change of `telemetry.otlp` has no
-effect, and a variable wins over its key likewise.
+effect. No variable wins over another key.
 
 ### `GET /api/v1/telemetry`
 

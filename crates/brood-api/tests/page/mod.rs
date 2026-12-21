@@ -837,15 +837,15 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
             }})()"#
         )
     };
-    // The tests' `brood serve` sends its metrics each second, as the others go within seconds.
+    // The metrics go out once a minute, the others within seconds.
     let (url, _) = super::collector().await;
     page.run(&name(&url)).await;
-    page.until(&format!("{states} === 'arrives|arrives|arrives'"))
+    page.until(&format!("{states} === 'waiting|arrives|arrives'"))
         .await;
     // Each signal's state stands on the line of its switch (OPS-telemetry-to-one-collector §10).
     let said = rows("textContent.replace(/\\s+/g, ' ').trim()");
     page.until(&format!(
-        "{said}.startsWith('Send metrics Arrives at {url}/v1/metrics')"
+        "{said}.startsWith('Send metrics Nothing sent yet to {url}/v1/metrics|Send logs Arrives at {url}/v1/logs')"
     ))
     .await;
     let switches = "[...document.querySelectorAll('#export-status [data-signal]')]\
@@ -853,14 +853,15 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
     assert_eq!(page.ask(switches).await, Ok(json!(true)));
     page.run(&name(&format!("http://127.0.0.1:{}", super::free_port())))
         .await;
-    page.until(&format!("{states} === 'fails|fails|fails'"))
+    page.until(&format!("{states} === 'waiting|fails|fails'"))
         .await;
     page.until("/^Fails at .*last at .*: .+/.test(document.querySelectorAll('#export-status [data-said]')[1].textContent)")
         .await;
     // A signal switched off is off for `brood serve` too.
     page.run("document.querySelector('[data-host-setting=\"telemetry.logs\"]').click()")
         .await;
-    page.until(&format!("{states} === 'fails|off|fails'")).await;
+    page.until(&format!("{states} === 'waiting|off|fails'"))
+        .await;
 
     // A collector that `--otlp` names takes no change, and the section says so.
     let fixed = "document.getElementById('export-fixed').hidden";

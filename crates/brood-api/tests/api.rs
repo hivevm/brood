@@ -456,16 +456,28 @@ impl Served {
     /// `start_with`; where `daemon` asks for it, the forwards come from a `Holder` over the fake,
     /// as the daemon holds them, and `serve` shows them.
     async fn start_from(fake: Fake, claude: &str, daemon: bool) -> Self {
-        Self::start_exporting(fake, claude, daemon, None).await
-    }
-
-    /// `start_from`, sending to the collector `otlp` where it names one, as `--otlp` does.
-    async fn start_exporting(fake: Fake, claude: &str, daemon: bool, otlp: Option<&str>) -> Self {
         // A home of the tests' own, where the shared logins' folders are made.
-        Self::start_at(fake, claude, daemon, otlp, &scratch().join("home")).await
+        Self::start_at(fake, claude, daemon, None, &scratch().join("home")).await
     }
 
-    /// `start_exporting`, with `home` as the home of the host's user, which holds the settings.
+    /// `start_from` without a daemon, sending to the collector `otlp` as `--otlp` does. A home of
+    /// its own holds the setting `telemetry.metricInterval`, by which the metrics go out each
+    /// second.
+    async fn start_exporting(fake: Fake, claude: &str, otlp: &str) -> Self {
+        static HOMES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = HOMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let home = scratch().join(format!("home-exporting-{n}"));
+        std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+        std::fs::write(
+            home.join(".config/brood/settings.json"),
+            r#"{ "telemetry.metricInterval": 1000 }"#,
+        )
+        .unwrap();
+        Self::start_at(fake, claude, false, Some(otlp), &home).await
+    }
+
+    /// `start_from`, with `home` as the home of the host's user, which holds the settings, and the
+    /// collector `otlp` where it names one, as `--otlp` does.
     async fn start_at(
         fake: Fake,
         claude: &str,
@@ -487,14 +499,9 @@ impl Served {
         let mut settings =
             brood_api::Settings::new(brood_core::Servers::in_dir(&dir), token.clone());
         let home = home.display().to_string();
-        // The metrics go out each second, as the variable names, which wins over the file.
         settings.env = {
             let home = home.clone();
-            Arc::new(move |name| match name {
-                "HOME" => Some(home.clone()),
-                "OTEL_METRIC_EXPORT_INTERVAL" => Some("1000".into()),
-                _ => None,
-            })
+            Arc::new(move |name| (name == "HOME").then(|| home.clone()))
         };
         settings.claude = claude.to_string();
         // The tests' Brood Server runs as this process does, whose own conversations no test reads.
@@ -502,9 +509,9 @@ impl Served {
         // As `--otlp` names one, so that the settings of the home do not name the collector.
         settings.otlp = otlp.map(String::from);
         let telemetry = Arc::new(brood_api::telemetry::Telemetry::default());
-        let none = brood_core::settings::Kept::default();
         let env = settings.env.clone();
-        let collector = brood_api::telemetry::collector(&none, otlp, &|name| env(name)).unwrap();
+        let kept = brood_core::settings::Kept::read(&|name| env(name)).unwrap_or_default();
+        let collector = brood_api::telemetry::collector(&kept, otlp, &|name| env(name)).unwrap();
         telemetry.turn(collector).unwrap();
         settings.telemetry = telemetry.clone();
         // A Brood Server that never answers is named within a second, not ten.
@@ -2728,13 +2735,7 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
     //! Verifies: OPS-telemetry-of-serve-and-workspaces OPS-telemetry-to-one-collector API-chat-on-one-open-claude G-30
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
-    let served = Served::start_exporting(
-        fake.clone(),
-        &stub().display().to_string(),
-        false,
-        Some(&url),
-    )
-    .await;
+    let served = Served::start_exporting(fake.clone(), &stub().display().to_string(), &url).await;
     let telemetry = served.telemetry.clone();
     let auth = [("Authorization", served.bearer())];
     let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
@@ -2864,13 +2865,8 @@ async fn the_api_tells_whether_each_signal_reaches_the_collector() {
     let absent = format!("http://127.0.0.1:{}", free_port());
     for (url, state) in [(takes, "arrives"), (refuses, "fails"), (absent, "fails")] {
         let named = url.replace("http://", "http://me:hidden@");
-        let served = Served::start_exporting(
-            Fake::with(TWO),
-            &stub().display().to_string(),
-            false,
-            Some(&named),
-        )
-        .await;
+        let served =
+            Served::start_exporting(Fake::with(TWO), &stub().display().to_string(), &named).await;
         let answer = telemetry_once(&served, |a| all_are(a, state)).await;
         assert_eq!(answer["from"], "--otlp");
         for signal in SIGNALS {
@@ -2996,13 +2992,8 @@ async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
 async fn a_collector_out_of_reach_leaves_every_request_answered() {
     //! Verifies: OPS-telemetry-of-serve-and-workspaces OPS-telemetry-to-one-collector G-30
     let url = format!("http://127.0.0.1:{}", free_port());
-    let served = Served::start_exporting(
-        Fake::with(TWO),
-        &stub().display().to_string(),
-        false,
-        Some(&url),
-    )
-    .await;
+    let served =
+        Served::start_exporting(Fake::with(TWO), &stub().display().to_string(), &url).await;
     let telemetry = served.telemetry.clone();
     let auth = [("Authorization", served.bearer())];
     let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();

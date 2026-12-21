@@ -776,19 +776,15 @@ mod tests {
             (c.protocol.as_str(), c.interval),
             ("grpc", Duration::from_secs(5))
         );
-        // The variables win over the file.
+        // The variables of the host change none of them, as a shell set up for Claude Code sets
+        // them.
         let vars = env(&[
             ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/json"),
             ("OTEL_TRACES_EXPORTER", "none"),
+            ("OTEL_LOGS_EXPORTER", "otlp"),
             ("OTEL_METRIC_EXPORT_INTERVAL", "2000"),
         ]);
-        let c = collector(&file, None, &vars).unwrap().unwrap();
-        assert_eq!(c.metrics.as_deref(), Some("http://file:4317/v1/metrics"));
-        assert_eq!((c.traces, c.logs), (None, None));
-        assert_eq!(
-            (c.protocol.as_str(), c.interval),
-            ("http/json", Duration::from_secs(2))
-        );
+        assert_eq!(collector(&file, None, &vars).unwrap(), Some(c));
     }
 
     #[test]
@@ -826,9 +822,9 @@ mod tests {
     async fn first_bytes_of(protocol: &'static str) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let vars =
-            move |name: &str| (name == "OTEL_EXPORTER_OTLP_PROTOCOL").then(|| protocol.into());
-        let to = collector(&Kept::default(), Some(&url), &vars).unwrap();
+        let chosen = format!(r#"{{ "telemetry.protocol": "{protocol}" }}"#);
+        let file = kept(&protocol.replace('/', "-"), &chosen);
+        let to = collector(&file, Some(&url), &env(&[])).unwrap();
         let telemetry = Arc::new(Telemetry::default());
         telemetry.turn(to).unwrap();
         let span = telemetry.span(
@@ -870,11 +866,11 @@ mod tests {
     // Verifies: OPS-telemetry-to-one-collector G-30
     #[tokio::test]
     async fn only_the_signals_switched_on_are_sent() {
-        let vars = env(&[
-            ("OTEL_TRACES_EXPORTER", "none"),
-            ("OTEL_LOGS_EXPORTER", "none"),
-        ]);
-        let to = collector(&Kept::default(), Some("http://127.0.0.1:9"), &vars).unwrap();
+        let file = kept(
+            "switched",
+            r#"{ "telemetry.traces": false, "telemetry.logs": false }"#,
+        );
+        let to = collector(&file, Some("http://127.0.0.1:9"), &env(&[])).unwrap();
         let telemetry = Telemetry::default();
         telemetry.turn(to).unwrap();
         let span = telemetry.span(
@@ -894,8 +890,8 @@ mod tests {
     // Verifies: OPS-telemetry-to-one-collector
     #[test]
     fn grpc_is_refused_outside_a_runtime_rather_than_failing_later() {
-        let vars = env(&[("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")]);
-        let to = collector(&Kept::default(), Some("http://127.0.0.1:9"), &vars).unwrap();
+        let file = kept("outside", r#"{ "telemetry.protocol": "grpc" }"#);
+        let to = collector(&file, Some("http://127.0.0.1:9"), &env(&[])).unwrap();
         let error = Telemetry::default().turn(to).unwrap_err();
         assert!(error.contains("gRPC"), "{error}");
     }

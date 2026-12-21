@@ -347,8 +347,8 @@ async fn count_for_export<B: Backend>(shared: Arc<Shared<B>>) {
 }
 
 /// Exports as the settings `telemetry.*` say, from a few seconds after each change of them, by
-/// whomever. `--otlp` and the variables win over them as at the start. A file with a fault, or a
-/// collector no exporter can be built for, leaves the export as it is
+/// whomever. `--otlp` and the variables of the collector win over them as at the start. A file
+/// with a fault, or a collector no exporter can be built for, leaves the export as it is
 /// (API-settings-hold-without-restart §9, OPS-telemetry-to-one-collector §3).
 async fn follow_the_setting<B: Backend + 'static>(shared: Arc<Shared<B>>) {
     loop {

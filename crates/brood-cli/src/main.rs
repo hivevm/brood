@@ -74,10 +74,11 @@ enum Command {
         /// last brood serve where it is free, else one the system picks.
         #[arg(long)]
         port: Option<u16>,
-        /// Send the metrics, logs, and traces of brood serve and its Workspaces to the OTLP/HTTP
-        /// collector at this base URL, such as http://localhost:4318. Without it, the OTEL_*
-        /// variables name the collector, else the setting telemetry.otlp; without any, nothing is
-        /// sent.
+        /// Send the metrics, logs, and traces of brood serve and its Workspaces to the OTLP
+        /// collector at this base URL, such as http://localhost:4318. Without it,
+        /// OTEL_EXPORTER_OTLP_ENDPOINT names the collector, else the setting telemetry.otlp;
+        /// without any, nothing is sent. The settings telemetry.* choose the protocol and the
+        /// signals.
         #[arg(long, value_name = "URL")]
         otlp: Option<String>,
     },

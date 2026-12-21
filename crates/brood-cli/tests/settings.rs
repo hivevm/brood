@@ -20,27 +20,12 @@ impl Home {
     /// Runs `brood <args>` without an engine, and returns whether it passed, its standard output,
     /// and its standard error.
     fn brood(&self, args: &[&str]) -> (bool, String, String) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_brood"));
-        // The variables that win over a setting, as a host that runs Claude Code often sets them.
-        for name in [
-            "XDG_CONFIG_HOME",
-            "OTEL_SDK_DISABLED",
-            "OTEL_EXPORTER_OTLP_ENDPOINT",
-            "OTEL_EXPORTER_OTLP_PROTOCOL",
-            "OTEL_METRICS_EXPORTER",
-            "OTEL_LOGS_EXPORTER",
-            "OTEL_TRACES_EXPORTER",
-            "OTEL_METRIC_EXPORT_INTERVAL",
-            "CLAUDE_CODE_ENABLE_TELEMETRY",
-            "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
-            "OTEL_LOGS_EXPORT_INTERVAL",
-            "OTEL_METRICS_INCLUDE_REPOSITORY",
-        ] {
-            command.env_remove(name);
-        }
-        let output = command
+        let output = Command::new(env!("CARGO_BIN_EXE_brood"))
             .args(args)
             .env("HOME", &self.0)
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("OTEL_SDK_DISABLED")
+            .env_remove("OTEL_EXPORTER_OTLP_ENDPOINT")
             .env("DOCKER_HOST", "unix:///nonexistent/brood.sock")
             .stdin(std::process::Stdio::null())
             .output()
