@@ -50,7 +50,8 @@ but no test measures it yet.
 ### Download and check a release
 
 A release on [GitHub](https://github.com/hivevm/brood/releases) holds one archive for x86_64
-Linux: `brood`, linked static, with the Brood Server for x86_64 and aarch64 containers beside it.
+Linux: `brood`, linked static, with the Brood Server for x86_64 and aarch64 containers embedded in
+it.
 Check it against `SHA256SUMS` and its build provenance, then unpack it. A release from 0.3.0 on
 is built from its tag `version/<version>`; 0.2.0 and 0.1.0 were built from `refs/heads/main`:
 
@@ -61,8 +62,8 @@ $ gh attestation verify brood-<version>-x86_64-unknown-linux-musl.tar.gz --repo 
 $ tar -xzf brood-<version>-x86_64-unknown-linux-musl.tar.gz
 ```
 
-`brood` finds its Brood Servers in the folder `brood-server/` beside it, even through a symbolic
-link. So keep the unpacked folder whole, and link `brood` into your `PATH`:
+`brood` carries its Brood Servers embedded, so the file alone places them, wherever it lies. Keep
+the unpacked folder, and link `brood` into your `PATH`:
 
 ```console
 $ mkdir -p ~/.local/share ~/.local/bin
@@ -71,8 +72,13 @@ $ ln -sf ~/.local/share/brood/brood ~/.local/bin/brood
 $ brood --version
 ```
 
-`BROOD_SERVER_DIR` names another folder of Brood Servers, as a build from source needs: see
-*Build, Test & Run* in the [README](../README.md#build-test--run).
+`brood` takes a Brood Server from the first of these that holds it:
+
+1. the folder `BROOD_SERVER_DIR` names, as a build from source needs: see *Build, Test & Run* in
+   the [README](../README.md#build-test--run);
+2. the Brood Servers embedded in `brood`;
+3. the folder `brood-server/` beside `brood`, even through a symbolic link, where a build from
+   source keeps them.
 
 ### Ready the engine
 
@@ -1148,7 +1154,7 @@ a refusal or a failure.
 | `--allow-host-command` | a Git URL's `initializeCommand` | read it, then add the option |
 | `container engine's socket` | a mount of a folder that holds the socket, or a `workspaceMount` that reaches it | mount a folder without the socket; no Workspace may reach the engine |
 | `the container engine failed` | the engine is not reached, or refused a call | check `DOCKER_HOST`, see [chapter 2](#ready-the-engine) |
-| `no Brood Server binary` | `brood-server/` is not beside `brood` | keep the release folder whole, or set `BROOD_SERVER_DIR` |
+| `no Brood Server binary` | a `brood` built from source embeds none, and no folder it names holds one | run `scripts/build-server.sh` and set `BROOD_SERVER_DIR`, or use a release's `brood` |
 | `protocol version mismatch` | a Workspace runs a Brood Server of another protocol | `brood restart-server`, see [chapter 11](#11-upgrading) |
 
 Other troubles:
@@ -1170,8 +1176,8 @@ Other troubles:
 ## 11. Upgrading
 
 1. Download and check the new release, and replace the unpacked folder as in
-   [chapter 2](#download-and-check-a-release). Keep `brood` and `brood-server/` of one release
-   together.
+   [chapter 2](#download-and-check-a-release). The folder `brood-server/` of an older release may
+   go with it: a `brood` that embeds its Brood Servers takes them before that folder.
 
    From 0.1.0, steps 2 and 3 do not apply: its Brood Server ended with each command, and it had
    no daemon.

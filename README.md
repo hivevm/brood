@@ -52,9 +52,8 @@ ticket per container. The full problem statement and goals live in
 
 ### Using Brood
 
-1. Download a [release](https://github.com/hivevm/brood/releases), check it, and unpack it. Keep
-   the folder whole, since `brood` finds its Brood Servers beside it, and link `brood` into your
-   `PATH`.
+1. Download a [release](https://github.com/hivevm/brood/releases), check it, and unpack it. Link
+   `brood` into your `PATH`: it carries its Brood Servers embedded, so the one file is enough.
 2. Point `DOCKER_HOST` at your engine's socket where it is not `/var/run/docker.sock`, as for
    rootless Podman: `unix://$XDG_RUNTIME_DIR/podman/podman.sock`.
 3. Start a Workspace and run Claude Code in it:
@@ -90,7 +89,8 @@ Container ([OPS-rust-workspace-without-protoc](docs/adr/OPS-rust-workspace-witho
 - **Lint:** `cargo fmt --all --check` and
   `cargo clippy --workspace --all-targets --locked -- -D warnings`
 - **Run:** `scripts/build-server.sh`, then
-  `BROOD_SERVER_DIR=target/brood-server cargo run -p brood-cli -- ping <container>`
+  `BROOD_SERVER_DIR=target/brood-server cargo run -p brood-cli -- ping <container>`; a build
+  embeds the Brood Servers only where `BROOD_EMBED_SERVER_DIR` names them, as the release does
 - **Release archive:** `scripts/build-release.sh <version>`, under `target/dist/`
 
 The [handbook](docs/HANDBOOK.md#download-and-check-a-release) shows how to check and install a

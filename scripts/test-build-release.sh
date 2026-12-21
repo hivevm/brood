@@ -3,14 +3,16 @@
 # shellcheck disable=SC2016
 #
 # Self-test of scripts/build-release.sh.
-# Verifies: OPS-releases-on-version-path-tags
+# Verifies: OPS-releases-with-one-binary OPS-server-embedded-in-brood
 #
 # Each case builds a fixture repository under a temporary directory: a Cargo.toml with a
 # workspace version, the licences and the README, a fake scripts/build-server.sh that writes the
-# two server binaries, and a PATH whose cargo writes the brood binary. It checks the refusals of
-# --check-tag (a version not of the form X.Y.Z, one that is not the workspace's, no tag, a tag on
-# another commit, no origin/main, a commit off main), --check-inputs, and, for a build, the
-# archive's layout, its modes, and that SHA256SUMS checks it.
+# two server binaries, and a PATH whose cargo writes the brood binary. The fake cargo builds brood
+# only where BROOD_EMBED_SERVER_DIR names the absolute folder that holds both servers already
+# (OPS-server-embedded-in-brood §8). It checks the refusals of --check-tag (a version not of the
+# form X.Y.Z, one that is not the workspace's, no tag, a tag on another commit, no origin/main, a
+# commit off main), --check-inputs, and, for a build, the archive's layout without a folder
+# brood-server/, its modes, and that SHA256SUMS checks it.
 #
 # Inputs: scripts/build-release.sh scripts/lib/
 #
@@ -46,8 +48,13 @@ bin="$work/bin"
 mkdir -p "$bin"
 cat > "$bin/cargo" <<'EOF'
 #!/usr/bin/env bash
-# The brood binary of a release build, where the arguments say which build it is.
+# The brood binary of a release build, where the arguments say which build it is, and the
+# variable names the servers built before it.
 [[ "$*" == "build --locked --release -p brood-cli --target x86_64-unknown-linux-musl" ]] || exit 9
+[[ "$BROOD_EMBED_SERVER_DIR" == "$PWD/target/brood-server" ]] || exit 8
+for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+  [[ -f "$BROOD_EMBED_SERVER_DIR/$t/brood-server" ]] || exit 7
+done
 mkdir -p target/x86_64-unknown-linux-musl/release && echo brood > target/x86_64-unknown-linux-musl/release/brood
 EOF
 chmod +x "$bin/cargo"
@@ -83,17 +90,12 @@ check "a build passes" bash -c '[[ "$1" == *"release/build:passed"* ]]' _ "$out"
 archive="$d/target/dist/brood-1.2.3-x86_64-unknown-linux-musl.tar.gz"
 check "the archive is written" test -f "$archive"
 listing="$(tar -tvzf "$archive" 2>/dev/null)"
-for path in brood-1.2.3/brood \
-  brood-1.2.3/brood-server/x86_64-unknown-linux-musl/brood-server \
-  brood-1.2.3/brood-server/aarch64-unknown-linux-musl/brood-server \
-  brood-1.2.3/LICENSE-MIT brood-1.2.3/LICENSE-APACHE brood-1.2.3/README.md; do
-  check "the archive holds $path" bash -c '[[ "$1" == *" $2"* ]]' _ "$listing" "$path"
-done
-for binary in brood-1.2.3/brood brood-1.2.3/brood-server/x86_64-unknown-linux-musl/brood-server \
-  brood-1.2.3/brood-server/aarch64-unknown-linux-musl/brood-server; do
-  check "$binary is executable and owned by root" \
-    bash -c 'grep -qE "^-rwxr-xr-x 0/0 .* $2\$" <<< "$1"' _ "$listing" "$binary"
-done
+names="$(tar -tzf "$archive" 2>/dev/null | tr '\n' ' ')"
+check "the archive holds brood, the licences, and the README alone, and no folder brood-server/" \
+  bash -c '[[ "$1" == "$2" ]]' _ "$names" \
+  "brood-1.2.3/ brood-1.2.3/LICENSE-APACHE brood-1.2.3/LICENSE-MIT brood-1.2.3/README.md brood-1.2.3/brood "
+check "brood-1.2.3/brood is executable and owned by root" \
+  bash -c 'grep -qE "^-rwxr-xr-x 0/0 .* brood-1.2.3/brood\$" <<< "$1"' _ "$listing"
 first="$(cat "$d/target/dist/SHA256SUMS")"
 SOURCE_DATE_EPOCH=0 bash "$SCRIPT" --root "$d" 1.2.3 >/dev/null 2>&1
 check "two packings of one build are the same archive" \
