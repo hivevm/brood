@@ -133,6 +133,8 @@ and the software of each new Workspace alike.
      its clauses 1, 2, 5, and 6. Its clauses 3 and 4 do not apply. The port holds for every
      Workspace, a Git URL's included, and no start is refused for it.
    - A Workspace on the host's own network gets no label: its `localhost` is the host's.
+   - A Workspace whose Definition or image sets `OTEL_EXPORTER_OTLP_ENDPOINT` itself gets no
+     label. Its own collector may listen on that port in the container.
    - Where the collector's host is any other, the container gets the URL as it stands.
 10. **Where they stand.** The dialog of the web UI must show the `telemetry.*` keys in its section
     *Telemetry*, and the `claude.*` keys in a section *Claude Code*.
