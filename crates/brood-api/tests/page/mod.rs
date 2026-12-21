@@ -906,6 +906,19 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
                  || [b, b.nextElementSibling].some((n) => n.hidden && getComputedStyle(n).display !== 'none')).length";
     assert_eq!(page.ask(twins).await, Ok(json!(0)));
 
+    // Claude Code's own setting stands in its section, and no section of the chat is left.
+    let placed =
+        "document.querySelector('#settings-claude [data-setting=promptSuggestions]') !== null";
+    assert_eq!(page.ask(placed).await, Ok(json!(true)));
+    let chat = "document.querySelector('[data-settings-section=chat]') === null";
+    assert_eq!(page.ask(chat).await, Ok(json!(true)));
+    // The form of a trusted source ends with its button, after both logins.
+    let last = "(() => { const trust = document.querySelector('#add-trusted [type=submit]'); \
+                return ['trusted-claude', 'trusted-gh'].every((id) => \
+                document.getElementById(id).compareDocumentPosition(trust) \
+                & Node.DOCUMENT_POSITION_FOLLOWING); })()";
+    assert_eq!(page.ask(last).await, Ok(json!(true)));
+
     page.run("document.getElementById('open-settings').click()")
         .await;
     page.run("document.querySelector('[data-settings-section=github]').click()")
