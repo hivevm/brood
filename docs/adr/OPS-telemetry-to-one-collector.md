@@ -45,6 +45,9 @@ Forces:
 - **A container's environment is fixed when it is created.** A rebuild is one command
   ([API-workspace-rebuilt-from-its-definition](API-workspace-rebuilt-from-its-definition.md)).
 - **A Definition may set the same variables**, for a collector of the project.
+- **A shell set up for Claude Code sets them too**, such as `CLAUDE_CODE_ENABLE_TELEMETRY` and
+  `OTEL_EXPORTER_OTLP_PROTOCOL`. They are meant for that Claude Code, not for Brood. On
+  2026-12-21 the maintainer decided that the settings alone choose the protocol and the signals.
 
 ## Decision
 
@@ -64,7 +67,7 @@ and the software of each new Workspace alike.
 2. **The settings.** These replace the keys `telemetry.workspaces.*`, beside `telemetry.otlp` of
    [API-settings-name-trusted-urls §2](API-settings-name-trusted-urls.md):
 
-   | Key | Value | Built-in | Variable |
+   | Key | Value | Built-in | Variable of a container |
    |---|---|---|---|
    | `telemetry.protocol` | `http/protobuf`, `http/json`, `grpc` | `http/protobuf` | `OTEL_EXPORTER_OTLP_PROTOCOL` |
    | `telemetry.metrics` | whether metrics are sent | `true` | `OTEL_METRICS_EXPORTER`: `otlp` or `none` |
@@ -76,8 +79,12 @@ and the software of each new Workspace alike.
    | `claude.telemetryLogInterval` | milliseconds, at least 1000 | `5000` | `OTEL_LOGS_EXPORT_INTERVAL` |
    | `claude.telemetryRepository` | whether the repository is named | `true` | `OTEL_METRICS_INCLUDE_REPOSITORY`: `true` |
 
-   A variable of the table wins over its key. A key `telemetry.workspaces.*` in the file is a key
-   Brood does not know ([API-settings-name-trusted-urls §6](API-settings-name-trusted-urls.md)).
+   - The column *Variable of a container* names what clause 8 sets in a container.
+   - Brood must not read these variables from the host. No variable of the host sets a key of
+     this table.
+   - Only the flag and the variables of clause 1 name the collector.
+   - A key `telemetry.workspaces.*` in the file is a key Brood does not know
+     ([API-settings-name-trusted-urls §6](API-settings-name-trusted-urls.md)).
 3. **`brood serve` sends by them.**
    - It sends each signal whose setting is `true`, and no other.
    - Over `http/protobuf` and `http/json`, each signal goes to its path, such as `<url>/v1/traces`.
@@ -178,6 +185,10 @@ variables. They need no ADR.
 - **Signals switched per side** — the maintainer asked for one choice that holds for both.
 - **`http/protobuf` alone** — no choice. A collector that takes gRPC alone could not be named, and
   the build already holds `tonic`.
+- **Variables of the host win over the keys** — a variable such as `OTEL_EXPORTER_OTLP_PROTOCOL`
+  of `brood serve` would win over its key, as OpenTelemetry has an SDK read it. A shell set up for
+  Claude Code sets these variables. They would silently override the dialog's choice for
+  `brood serve` and every container.
 - **The variables per signal kept** — a signal could go elsewhere. The containers would still get
   one base URL, and the maintainer asked for less to set.
 - **The interval of `brood serve` left to the SDK** — 60 seconds, against 10 seconds in the
@@ -209,6 +220,9 @@ were not opened again for this record.
 - Positive: a collector on the host's `127.0.0.1` reaches the Workspaces, with Podman as with
   Docker.
 - Positive: a collector that takes gRPC alone can be named.
+- Positive: a shell set up for Claude Code does not change what the dialog chose.
+- Negative / trade-offs: `OTEL_EXPORTER_OTLP_PROTOCOL` and its kin of the host do not reach
+  `brood serve`, unlike other software of OpenTelemetry. The settings change them instead.
 - Negative / trade-offs: the Workspaces' telemetry from a collector on the host's loopback arrives
   only while the brood daemon holds the port. Without the daemon, it is dropped.
 - Negative / trade-offs: a Definition that names the collector's port in `hostPorts` meets the
@@ -227,7 +241,8 @@ were not opened again for this record.
 ## Enforcement
 
 Unit tests of `brood-api` read the collector from the flag, the variable, and the setting. They
-refuse a URL of another scheme, and ignore the variables per signal. They build an exporter for each
+refuse a URL of another scheme, and ignore the variables per signal. They find the protocol, the
+signals, and the interval unchanged by the variables of the host. They build an exporter for each
 protocol, and send only the signals switched on. A test of the API starts `brood serve` with the
 fake Backend against a collector of the test's own. That collector receives a span of a request, the
 metrics of a running Workspace, and a line of its container's log. A switch turned off in the file
@@ -236,8 +251,9 @@ answered. The tests stand in `crates/brood-api/src/telemetry.rs` and
 `crates/brood-api/tests/api.rs`.
 
 Unit tests of `brood-core` create a container with telemetry on and off. They compare the whole of
-its variables with the settings. They check the address and the label for a collector on the
-loopback, on the host's network, and elsewhere, and that a Definition's variable wins. A test of the
+its variables with the settings. They find these and the list of the settings unchanged by the
+variables of the host. They check the address and the label for a collector on the loopback, on
+the host's network, and elsewhere, and that a Definition's variable wins. A test of the
 daemon holds the label's port for a running Workspace. A page test finds each key in its section,
 with the status on each signal's line. Each test cites this ADR with a `Verifies:` marker, and those
 of `brood serve` cite G-30 too.
