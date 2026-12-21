@@ -47,7 +47,7 @@ pub struct Collector {
 /// The collector `--otlp <url>` names, else the variable `OTEL_EXPORTER_OTLP_ENDPOINT` of `env`,
 /// else the setting `telemetry.otlp` of `kept`, with the protocol, the signals, and the interval of
 /// the settings. `None` where none names one or `OTEL_SDK_DISABLED` is `true`. A URL that is not
-/// `http` is refused by name (§1, §3).
+/// `http` is refused by name (§1).
 pub fn collector(
     kept: &Kept,
     flag: Option<&str>,
@@ -408,7 +408,7 @@ impl Telemetry {
         });
     }
 
-    /// A message `brood serve` prints itself, sent as a record as well (§5).
+    /// A message `brood serve` prints itself, sent as a record as well (§6).
     pub fn message(&self, severity: Severity, text: &str) {
         self.log(Some(severity), text, Vec::new());
     }
@@ -468,7 +468,7 @@ impl Telemetry {
         });
     }
 
-    /// Ends the export for good, waiting at most 2 seconds for the last of it (§3).
+    /// Ends the export for good, waiting at most 2 seconds for the last of it (§4).
     ///
     /// The shutdowns run on a thread of their own, which the process does not wait for once the
     /// 2 seconds are over: the SDK's reader of metrics waits longer than the timeout it is given.
@@ -568,7 +568,7 @@ fn resource() -> Resource {
     }
 }
 
-/// The metrics of §4, each read from the counts at each export.
+/// The metrics of §5, each read from the counts at each export.
 fn instruments(provider: &SdkMeterProvider, counts: &Arc<Mutex<Counts>>) {
     let meter = provider.meter("brood");
     let of = |w: &(String, String, Usage)| {
