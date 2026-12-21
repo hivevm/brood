@@ -1115,7 +1115,9 @@ there. A collector on this host's loopback, such as `http://localhost:4318` or
 `http://127.0.0.1:4317`, is `localhost` of the container too: the brood daemon listens on that
 port in the container and carries each connection to the host's port, as it does for
 [`hostPorts`](#ports-of-the-host). Without a port in the URL, that is 4317 for `grpc` and
-4318 for the others. A collector of another host is named as it stands. A Workspace on the host's
+4318 for the others. The daemon reaches the host at `127.0.0.1` alone, so a collector that
+listens only on `::1` or on another address of `127.0.0.0/8` is out of reach of the containers. A
+collector of another host is named as it stands. A Workspace on the host's
 own network reaches the host's `localhost` without the daemon. The settings of Claude Code itself:
 
 | Setting | At first | Variable |
