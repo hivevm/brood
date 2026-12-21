@@ -1,6 +1,6 @@
 # OPS-server-embedded-in-brood: The Brood Server is linked static for musl without a C toolchain, and a release build of brood carries it embedded
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-21
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-server/`, `.cargo/config.toml`, `scripts/build-server.sh`, `crates/brood-core/`, `crates/brood-cli/`

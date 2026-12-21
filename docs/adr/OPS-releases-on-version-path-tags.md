@@ -1,7 +1,7 @@
 # OPS-releases-on-version-path-tags: A release is cut by pushing a tag version/X.Y.Z on main, which a workflow builds into a static Linux archive with checksums and provenance
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-12-07
+- **Status:** ⚪ superseded by OPS-releases-with-one-binary
+- **Date:** 2026-12-21
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/release.yml`, `scripts/build-release.sh`, the tags `version/*` and the GitHub Releases of this repository
 

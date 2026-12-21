@@ -1,6 +1,6 @@
 # OPS-releases-with-one-binary: A release is cut by pushing a tag version/X.Y.Z on main, which a workflow builds into a static Linux archive of one binary with checksums and provenance
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-21
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/release.yml`, `scripts/build-release.sh`, the tags `version/*` and the GitHub Releases of this repository

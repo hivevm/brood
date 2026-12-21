@@ -687,10 +687,10 @@ pub fn without_userinfo(source: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-telemetry-of-serve-and-workspaces G-30
+    //! Verifies: OPS-telemetry-to-one-collector G-30
     use super::*;
 
-    // Verifies: OPS-telemetry-of-serve-and-workspaces API-settings-hold-without-restart
+    // Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart
     #[tokio::test]
     async fn no_export_begins_once_it_is_shut_down_and_each_pause_of_the_logs_is_known() {
         let to = |url| collector(&Kept::default(), Some(url), &env(&[])).unwrap();

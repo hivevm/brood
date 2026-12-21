@@ -2732,7 +2732,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-telemetry-of-serve-and-workspaces OPS-telemetry-to-one-collector API-chat-on-one-open-claude G-30
+    //! Verifies: OPS-telemetry-to-one-collector API-chat-on-one-open-claude G-30
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
     let served = Served::start_exporting(fake.clone(), &stub().display().to_string(), &url).await;
@@ -2990,7 +2990,7 @@ async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_collector_out_of_reach_leaves_every_request_answered() {
-    //! Verifies: OPS-telemetry-of-serve-and-workspaces OPS-telemetry-to-one-collector G-30
+    //! Verifies: OPS-telemetry-to-one-collector G-30
     let url = format!("http://127.0.0.1:{}", free_port());
     let served =
         Served::start_exporting(Fake::with(TWO), &stub().display().to_string(), &url).await;

@@ -2925,7 +2925,7 @@ mod tests {
         }
     }
 
-    // Verifies: OPS-telemetry-of-serve-and-workspaces
+    // Verifies: OPS-telemetry-to-one-collector
     #[tokio::test]
     async fn a_new_container_gets_the_telemetrys_variables_but_those_its_definition_sets() {
         let source = folder(

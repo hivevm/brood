@@ -500,7 +500,7 @@ nothing outside it.
    counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's
    log stream, resumed after a stop, and each process Session found running through a watcher on a
    tunnel of its own
-   ([OPS-telemetry-of-serve-and-workspaces](adr/OPS-telemetry-of-serve-and-workspaces.md)).
+   ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
    running and paused Workspaces and the daemon, which run on, with the command that ends each.
 

@@ -1,7 +1,7 @@
 # OPS-server-built-static-beside-brood: The Brood Server is linked static for musl without a C toolchain, and brood finds its binaries beside itself
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-11-28
+- **Status:** ⚪ superseded by OPS-server-embedded-in-brood
+- **Date:** 2026-12-21
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-server/`, `.cargo/config.toml`, `scripts/build-server.sh`, `crates/brood-core/`, `crates/brood-cli/`
 

@@ -281,7 +281,7 @@ pub async fn serve<B: Backend + 'static>(
 }
 
 /// A span for each request of the API: its method, its route, and its status
-/// (OPS-telemetry-of-serve-and-workspaces §6).
+/// (OPS-telemetry-to-one-collector §7).
 async fn traced<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     request: axum::extract::Request,
@@ -316,7 +316,7 @@ async fn traced<B: Backend>(
 }
 
 /// Reads each running Workspace's count, and Brood's own processes, for the export of the metrics
-/// (OPS-telemetry-of-serve-and-workspaces §4). It reads them at least every 10 seconds, so that an
+/// (OPS-telemetry-to-one-collector §5). It reads them at least every 10 seconds, so that an
 /// export reads counts no older than that.
 async fn count_for_export<B: Backend>(shared: Arc<Shared<B>>) {
     let telemetry = &shared.telemetry;
@@ -382,7 +382,7 @@ fn now() -> u64 {
 }
 
 /// Follows each running Workspace for the export, one task each, from when it is found running
-/// (OPS-telemetry-of-serve-and-workspaces §5). `since` is the start of `brood serve`, in seconds
+/// (OPS-telemetry-to-one-collector §6). `since` is the start of `brood serve`, in seconds
 /// since the Unix epoch. While no logs are sent, it follows none, and then goes on from when the
 /// last were sent (API-settings-hold-without-restart §9).
 async fn follow_for_export<B: Backend + 'static>(shared: Arc<Shared<B>>, since: u64) {
@@ -589,7 +589,7 @@ async fn send_process(claim: Claim, w: workspace::Workspace, mut process: brood_
 }
 
 /// The lines of a process Session's output, sent as records
-/// (OPS-telemetry-of-serve-and-workspaces §5).
+/// (OPS-telemetry-to-one-collector §6).
 struct SessionLines<'a> {
     telemetry: &'a telemetry::Telemetry,
     workspace: String,
@@ -2134,7 +2134,7 @@ async fn claude<B: Backend>(
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
         // Its output is sent from here, where it is read, and the watcher of Sessions passes it
-        // by (OPS-telemetry-of-serve-and-workspaces §5).
+        // by (OPS-telemetry-to-one-collector §6).
         let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
         let mut lines = match (telemetry, session) {
             (Some(telemetry), Some(id)) if telemetry.claim(&container, id) => {
