@@ -430,8 +430,8 @@ The user's settings, which give options of `brood` and of this API their default
 
 ```json
 { "settings": [
-    { "key": "start.claude", "value": false, "from": "file" },
-    { "key": "telemetry.otlp", "value": null, "from": "built-in" } ],
+    { "key": "start.claude", "value": false, "from": "file", "topic": "claude" },
+    { "key": "telemetry.otlp", "value": null, "from": "built-in", "topic": "telemetry" } ],
   "unknown": [], "telemetryIsOn": false }
 ```
 
@@ -440,9 +440,11 @@ a new container gets the variables of the settings `telemetry.*` and `claude.*`
 ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)). `from` is
 `built-in`, `file`, or the name of the variable of `brood serve` that wins over the file. Only
 `telemetry.otlp` has such a variable: `OTEL_EXPORTER_OTLP_ENDPOINT`, or `OTEL_SDK_DISABLED`. An
-option of `brood serve`, such as `--otlp`, wins over all and is not in the list. `unknown` names
-keys of the file this version does not know. A file that cannot be read, or that holds a value
-not allowed, gets `500` with its name and the key.
+option of `brood serve`, such as `--otlp`, wins over all and is not in the list. `topic` is the
+topic the key belongs to, and the section of the web UI that shows it: `claude`, `github`, `git`,
+`sources`, or `telemetry`. A change of one key leaves each key of another topic as it was.
+`unknown` names keys of the file this version does not know. A file that cannot be read, or that
+holds a value not allowed, gets `500` with its name and the key.
 
 ### `PATCH /api/v1/settings`
 

@@ -2062,7 +2062,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert_eq!(
         value(&body, "start.claude"),
         serde_json::json!({
-            "key": "start.claude", "value": true, "from": "built-in"
+            "key": "start.claude", "value": true, "from": "built-in", "topic": "claude"
         })
     );
     let (status, body) = patch(r#"{ "start.claude": false, "start.cloneInto": "/src" }"#).await;

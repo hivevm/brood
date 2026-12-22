@@ -1867,7 +1867,10 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
     let own = page.ask(&keys("claude")).await.unwrap();
     assert_eq!(telemetry.as_str().unwrap().matches("telemetry.").count(), 6);
     assert!(!telemetry.as_str().unwrap().contains("claude."));
-    assert_eq!(own.as_str().unwrap().matches("\"claude.").count(), 4);
+    assert_eq!(
+        own.as_str().unwrap().matches("\"claude.telemetry").count(),
+        4
+    );
 
     // While it is off, the section of Claude Code says that nothing there has an effect.
     let note = "document.querySelector('#settings-claude [data-telemetry-note]')";
@@ -2451,6 +2454,89 @@ async fn the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders()
         page.ask("document.getElementById('settings').open").await,
         Ok(json!(true))
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_settings_show_each_topic_in_a_section_of_its_own_with_only_its_keys() {
+    //! Verifies: API-settings-file-with-program-keys OPS-claude-data-kept-per-workspace
+    let (home, _, claude) = conversations("page-topics");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let (status, _, body) = served
+        .get("/api/v1/settings", &[("Authorization", &served.bearer())])
+        .await;
+    assert_eq!(status, 200);
+    let answer: Value = serde_json::from_slice(&body).unwrap();
+    // Each topic with its keys, as the table of API-settings-file-with-program-keys §2 names them.
+    let expected = json!({
+        "claude": ["claude.dataFolder", "claude.telemetry", "claude.telemetryLogInterval",
+                   "claude.telemetryRepository", "claude.telemetryTraces", "logins.claude",
+                   "start.claude"],
+        "github": ["logins.gh", "start.gh"],
+        "git": ["git.default", "git.profiles"],
+        "sources": ["logins.trusted", "start.cloneInto"],
+        "telemetry": ["telemetry.logs", "telemetry.metricInterval", "telemetry.metrics",
+                      "telemetry.otlp", "telemetry.protocol", "telemetry.traces"],
+    });
+    // The API answers the same topics.
+    for setting in answer["settings"].as_array().unwrap() {
+        let topic = setting["topic"].as_str().unwrap();
+        let keys = expected[topic].as_array().unwrap();
+        assert!(keys.contains(&setting["key"]), "{setting}");
+    }
+    let Some(mut page) = Page::open(&served, "topics").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    let field = "document.querySelector('[data-host-setting=\"claude.dataFolder\"]')";
+    page.until(&format!("!{field}.disabled")).await;
+    // The keys each section offers, by its controls.
+    let shown = page
+        .ask(
+            "Object.fromEntries(['claude', 'github', 'git', 'sources', 'telemetry'].map((topic) => \
+             [topic, [...document.querySelectorAll(`#settings-${topic} [data-host-setting], \
+             #settings-${topic} [data-key]`)].map((c) => c.dataset.hostSetting ?? c.dataset.key) \
+             .sort()]))",
+        )
+        .await
+        .unwrap();
+    assert_eq!(shown, expected);
+    // The section of GitHub says what it gives.
+    page.run("document.querySelector('[data-settings-section=github]').click()")
+        .await;
+    let scope = page
+        .ask("document.getElementById('settings-github-scope').textContent")
+        .await
+        .unwrap();
+    let scope = scope.as_str().unwrap();
+    assert!(
+        scope.contains("only gh's login and its installation"),
+        "{scope}"
+    );
+    // The data folder of Claude Code is set in its section.
+    page.run("document.querySelector('[data-settings-section=claude]').click()")
+        .await;
+    let folder = home.join("claude-data").display().to_string();
+    page.run(&format!(
+        "{field}.value = {folder:?}; {field}.dispatchEvent(new Event('change'))"
+    ))
+    .await;
+    let file = home.join(".config/brood/settings.json");
+    let mut kept = Value::Null;
+    for _ in 0..50 {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            kept = serde_json::from_str(&text).unwrap();
+            if !kept["claude.dataFolder"].is_null() {
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(kept["claude.dataFolder"], json!(folder));
 }
 
 #[tokio::test(flavor = "multi_thread")]

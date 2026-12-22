@@ -1201,12 +1201,16 @@ shows the history.
 dark, or as the system has them, the text size and the cursor of the terminals, and whether the chat
 suggests the next prompt. Each such change holds at once, also in a terminal that is open, and stays
 in this browser alone. The sections *Claude Code*, *GitHub*, *Git*, *Git sources*, and *Telemetry*
-change the [settings](#settings) of the host, which `brood` reads too:
+change the [settings](#settings) of the host, which `brood` reads too. Each section offers only its
+topic's keys, and a change in one leaves the others' keys as they were:
 
 - *Claude Code* and *GitHub*: whether Brood installs the program, and whether a local folder's new
   Workspace gets the host's [login](#logins). Claude Code's is a switch of `logins.claude`.
   GitHub's is a choice of `logins.gh`: with a GitHub remote, always, or never. Each leaves the
-  other as it is.
+  other as it is. *GitHub* says that it gives only `gh`'s login and its installation.
+- *Claude Code* also holds the folder of each Workspace's
+  [data of Claude Code](#claude-codes-data-in-a-workspace), `claude.dataFolder`, with *Choose…*,
+  and the telemetry of Claude Code, `claude.telemetry*`.
 - *Git*: the git configuration of a new Workspace, `git.default`, and a form for each
   [git profile](#git-in-a-workspace), with its name, address, and signing key, kept in
   `git.profiles`. A git profile that `git.default` or a container names is not removed: the dialog

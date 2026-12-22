@@ -98,7 +98,7 @@ async fn answer<B: Backend + 'static>(
             let settings: Vec<Value> = kept
                 .list(&env)
                 .into_iter()
-                .map(|s| json!({ "key": s.key, "value": s.value, "from": s.from }))
+                .map(|s| json!({ "key": s.key, "value": s.value, "from": s.from, "topic": s.topic.name() }))
                 .collect();
             json!({
                 "settings": settings,

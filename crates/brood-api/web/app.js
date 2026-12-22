@@ -840,6 +840,15 @@ $("choose-clone-into").addEventListener("click", () => {
   });
 });
 
+// The setting `claude.dataFolder` too (OPS-claude-data-kept-per-workspace §1).
+$("choose-claude-data").addEventListener("click", () => {
+  const field = document.querySelector('[data-host-setting="claude.dataFolder"]');
+  chooseFolder("Keep Claude Code's data in a folder", field, (path) => {
+    field.value = path;
+    field.dispatchEvent(new Event("change"));
+  });
+});
+
 $("chooser-cancel").addEventListener("click", () => $("folder-chooser").close());
 $("chooser-choose").addEventListener("click", () => {
   chosen?.(chooserAt);
