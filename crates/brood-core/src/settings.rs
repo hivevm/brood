@@ -1097,7 +1097,7 @@ mod tests {
         });
     }
 
-    // Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart
+    // Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart G-39
     #[test]
     fn a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on() {
         let given = |settings: Value, otlp: Option<&str>, env: &dyn Fn(&str) -> Option<String>| {
@@ -1280,7 +1280,7 @@ mod tests {
         }
     }
 
-    // Verifies: OPS-telemetry-to-one-collector
+    // Verifies: OPS-telemetry-to-one-collector G-39
     #[test]
     fn a_container_reaches_a_collector_of_the_hosts_loopback_at_its_own_localhost() {
         for (url, protocol, address, port) in [

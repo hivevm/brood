@@ -3763,7 +3763,7 @@ mod tests {
         phases.into_inner().unwrap()
     }
 
-    // Verifies: SEC-logins-sourced-per-program
+    // Verifies: SEC-logins-sourced-per-program G-34
     #[tokio::test]
     async fn two_sources_of_logins_are_labelled_and_each_one_missing_is_named() {
         let (home, env) = env_with_profile("sources");
@@ -3870,6 +3870,11 @@ mod tests {
             (Logins::HOST, "host"),
             (Logins::NONE, "none"),
             (Logins::parse("work").unwrap(), "work"),
+            // A source for each program.
+            (
+                Logins::parse("work:gh,host:claude").unwrap(),
+                "host:claude,work:gh",
+            ),
         ] {
             let request = Request {
                 default_logins: default,
