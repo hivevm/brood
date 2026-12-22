@@ -671,9 +671,10 @@ pub enum Phase {
     /// Loading the latest release of `gh` on the host, which had no copy of it.
     LoadingGh,
     /// Placing `gh`, which the Workspace lacked, with a sentence where the host's copy was not
-    /// checked for a newer version (§4 there).
+    /// checked for a newer version (OPS-programs-brought-from-host-copies §8, §11).
     InstallingGh(Option<String>),
-    /// The Workspace has no `gh`, though it was asked for, for the reason given (§5 there).
+    /// The Workspace has no `gh`, though it was asked for, for the reason given
+    /// (OPS-programs-brought-from-host-copies §10, §11).
     GhMissing(String),
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),

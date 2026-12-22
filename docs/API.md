@@ -611,8 +611,7 @@ folder to clone a Git URL into, in place of the volume `dc-projects`. Where it i
 optional, and the setting `start.claude` holds where it is left out: with it, the start installs
 Claude Code where the Workspace's user lacks it, from the host's copy of Anthropic's release
 ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)). `gh` is
-the same for `gh`, with the setting `start.gh`
-([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
+the same for `gh`, with the setting `start.gh`.
 Neither changes which logins the Workspace gets.
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host

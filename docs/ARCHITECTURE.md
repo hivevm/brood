@@ -41,8 +41,7 @@ images from their registries, and short-lived helper containers fetch Features f
 and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
 Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
 ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
-It loads `gh` from the releases of `github.com/cli/cli` alike
-([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
+It loads `gh` from the releases of `github.com/cli/cli` alike.
 Where a collector is named, `brood serve` sends its own and its Workspaces' telemetry to it over
 OTLP, and each Workspace's software reaches the same collector through a port `brood daemon` holds
 ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
