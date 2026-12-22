@@ -310,7 +310,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     const OLD: &str = "sha256:13b301a039ce9e0bb07d45ea0c106c946cfff01c3b9844bbec6b0c7bacba8de3";
     let scratch = Scratch::new("feature");
     // Asked for gh, Brood would bring it itself and leave the Feature out
-    // (OPS-gh-installed-without-login §6).
+    // (OPS-programs-brought-from-host-copies §12).
     let up = |folder: &Path| {
         let folder = folder.to_str().unwrap();
         scratch.brood(&["up", "--no-claude", "--no-gh", "--logins", "none", folder])

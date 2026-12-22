@@ -1,5 +1,5 @@
 //! The user's settings: one JSON file on the host, which gives options their defaults
-//! (API-settings-hold-without-restart). The file is an object of keys such as `start.claude`.
+//! (API-settings-file-of-named-keys). The file is an object of keys such as `start.claude`.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -51,7 +51,7 @@ enum Kind {
     Interval(u64),
 }
 
-/// Every setting (§2, and OPS-telemetry-to-one-collector §2).
+/// Every setting (§2, and OPS-one-collector-shown-per-signal §2).
 const SETTINGS: &[(&str, Kind)] = &[
     (LOGINS_DEFAULT, Kind::Logins),
     (LOGINS_TRUSTED, Kind::Trusted),
@@ -180,7 +180,7 @@ pub struct Listed {
     pub key: &'static str,
     pub value: Value,
     /// `built-in`, `file`, or the name of the variable that wins over both, which only
-    /// `telemetry.otlp` has (OPS-telemetry-to-one-collector §1, §2).
+    /// `telemetry.otlp` has (OPS-one-collector-shown-per-signal §1, §2).
     pub from: String,
 }
 
@@ -220,19 +220,19 @@ impl Start {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filled {
     /// The logins a local folder gets where the call names none
-    /// (SEC-logins-sourced-per-program §7).
+    /// (SEC-logins-one-source-per-program §7).
     pub default_logins: Logins,
     /// The sources whose Git URLs get logins where the call names none
-    /// (SEC-logins-given-by-trusted-sources §2).
+    /// (SEC-logins-one-source-per-program §14).
     pub trusted: Vec<Trusted>,
     /// The host folder the settings clone Git URLs into, where the clones of other repositories
     /// lie or come to lie.
     pub clones_in: Option<PathBuf>,
     /// The variables by which the Workspace's software sends telemetry, in a new container
-    /// (OPS-telemetry-to-one-collector §8).
+    /// (OPS-one-collector-shown-per-signal §8).
     pub telemetry: BTreeMap<String, String>,
     /// The port of the host's loopback where the collector listens, which the brood daemon holds
-    /// for the container (OPS-telemetry-to-one-collector §9).
+    /// for the container (OPS-one-collector-shown-per-signal §9).
     pub collector_port: Option<u16>,
     /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
     /// stays there (§2).
@@ -311,7 +311,7 @@ impl Kept {
     }
 
     /// The value of `key` and where it comes from: the variable of the collector, the file, or the
-    /// built-in value. No variable sets another key (§3, OPS-telemetry-to-one-collector §2).
+    /// built-in value. No variable sets another key (§3, OPS-one-collector-shown-per-signal §2).
     fn effective(&self, key: &str, env: &dyn Fn(&str) -> Option<String>) -> (Value, String) {
         let variable = (key == TELEMETRY_OTLP)
             .then(|| otlp_variable(env))
@@ -324,21 +324,22 @@ impl Kept {
     }
 
     /// The choice of logins for a local folder that names none
-    /// (SEC-logins-sourced-per-program §7).
+    /// (SEC-logins-one-source-per-program §7).
     pub fn logins(&self) -> Logins {
         let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
         Logins::parse(&text).unwrap_or_default()
     }
 
     /// The trusted sources, which give a Git URL's Workspace its logins
-    /// (SEC-logins-given-by-trusted-sources §2).
+    /// (SEC-logins-one-source-per-program §14).
     pub fn trusted(&self) -> Vec<Trusted> {
         trusted(&self.value(LOGINS_TRUSTED)).unwrap_or_default()
     }
 
     /// The logins a new Workspace gets where its start names none, and the trusted source that gives
     /// them: those of the Git URL `url`, or of a local folder without one
-    /// (SEC-logins-sourced-per-program §2). A clone that Brood does not know gets none all the same.
+    /// (SEC-logins-one-source-per-program §2). A clone that Brood does not know gets none all the
+    /// same.
     pub fn usual_logins(&self, url: Option<&str>) -> (Logins, Option<String>) {
         let Some(url) = url else {
             return (self.logins(), None);
@@ -353,7 +354,7 @@ impl Kept {
     /// (`brood serve --otlp`), then `OTEL_EXPORTER_OTLP_ENDPOINT`, then `telemetry.otlp` names,
     /// with the protocol, the signals, and the interval of the file. `None` where none names one, or
     /// `OTEL_SDK_DISABLED` is `true`. A URL whose scheme is not `http` is refused by the name of what
-    /// gave it (OPS-telemetry-to-one-collector §1, §2).
+    /// gave it (OPS-one-collector-shown-per-signal §1, §2).
     pub fn telemetry(
         &self,
         flag: Option<&str>,
@@ -397,7 +398,7 @@ impl Kept {
     }
 
     /// The variables by which the software of a Workspace sends telemetry of its own, and the port
-    /// of the host's loopback the brood daemon holds for it (OPS-telemetry-to-one-collector §8,
+    /// of the host's loopback the brood daemon holds for it (OPS-one-collector-shown-per-signal §8,
     /// §9).
     fn telemetry_of_workspaces(
         &self,
@@ -487,7 +488,7 @@ impl Kept {
 }
 
 /// Where and what Brood sends, for `brood serve` and the Workspaces alike
-/// (OPS-telemetry-to-one-collector §1, §2).
+/// (OPS-one-collector-shown-per-signal §1, §2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Telemetry {
     /// The base URL of the collector, as the host reaches it.
@@ -504,7 +505,7 @@ pub struct Telemetry {
 /// The collector at `url` as a container reaches it, and the port of the host's loopback that the
 /// brood daemon holds for it: `http://localhost:<port>` for a collector on the host's loopback,
 /// the port the URL's or that of `protocol`; else the URL as it stands
-/// (OPS-telemetry-to-one-collector §9).
+/// (OPS-one-collector-shown-per-signal §9).
 fn container_address(url: &str, protocol: &str) -> (String, Option<u16>) {
     let rest = after_scheme(url, "http://").unwrap_or(url);
     let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
@@ -751,7 +752,7 @@ pub(crate) fn write_whole(file: &Path, values: &Map<String, Value>) -> std::io::
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-settings-hold-without-restart
+    //! Verifies: API-settings-file-of-named-keys
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
@@ -888,7 +889,7 @@ mod tests {
         let kept = all.start(url, Asked::default(), &|_| None);
         assert!(!kept.request.with_claude && kept.filled.into_is_default);
         assert_eq!(kept.into.as_deref(), Some(Path::new("/src")));
-        // Verifies: OPS-gh-installed-without-login
+        // Verifies: OPS-programs-brought-from-host-copies
         let gh = |kept: &Kept, gh| {
             let asked = Asked {
                 gh,
@@ -939,7 +940,7 @@ mod tests {
             let env = move |asked: &str| (asked == name).then(|| value.to_string());
             assert_eq!(listed(&env), (shown, name.to_string()));
         }
-        // A variable of one signal alone is not read (OPS-telemetry-to-one-collector §1).
+        // A variable of one signal alone is not read (OPS-one-collector-shown-per-signal §1).
         let logs = |asked: &str| {
             (asked == "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT").then(|| "http://host:2".to_string())
         };
@@ -951,7 +952,7 @@ mod tests {
         );
     }
 
-    // Verifies: API-settings-hold-without-restart
+    // Verifies: API-settings-file-of-named-keys
     #[test]
     fn a_git_url_gets_nothing_that_protects_the_host_from_the_settings() {
         // Every setting there is, set.
@@ -1033,6 +1034,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.file()).unwrap(), "{");
     }
 
+    // Verifies: SEC-logins-one-source-per-program
     #[test]
     fn a_change_not_allowed_changes_nothing() {
         let home = Home::new("refused");
@@ -1075,7 +1077,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-settings-hold-without-restart
+    // Verifies: API-settings-file-of-named-keys SEC-logins-one-source-per-program
     #[test]
     fn one_trusted_source_is_set_and_taken_off_beside_the_others() {
         let home = Home::new("trust");
@@ -1151,7 +1153,7 @@ mod tests {
         });
     }
 
-    // Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart G-39
+    // Verifies: OPS-one-collector-shown-per-signal API-settings-file-of-named-keys G-39
     #[test]
     fn a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on() {
         let given = |settings: Value, otlp: Option<&str>, env: &dyn Fn(&str) -> Option<String>| {
@@ -1238,7 +1240,7 @@ mod tests {
         assert!(own.iter().all(|name| !without.contains_key(*name)));
     }
 
-    // Verifies: OPS-telemetry-to-one-collector
+    // Verifies: OPS-one-collector-shown-per-signal G-39
     #[test]
     fn no_variable_of_the_host_sets_the_protocol_the_signals_or_claude_codes_keys() {
         let kept = with(json!({ "telemetry.otlp": "http://kept:4318",
@@ -1288,7 +1290,7 @@ mod tests {
         assert_eq!(given(&env)["CLAUDE_CODE_ENABLE_TELEMETRY"], "1");
     }
 
-    // Verifies: OPS-telemetry-to-one-collector
+    // Verifies: OPS-one-collector-shown-per-signal
     #[test]
     fn the_collector_is_named_by_the_flag_the_variable_and_the_file_and_only_over_http() {
         let kept = with(json!({ "telemetry.otlp": "http://file:4318" }));
@@ -1334,7 +1336,7 @@ mod tests {
         }
     }
 
-    // Verifies: OPS-telemetry-to-one-collector G-39
+    // Verifies: OPS-one-collector-shown-per-signal G-39
     #[test]
     fn a_container_reaches_a_collector_of_the_hosts_loopback_at_its_own_localhost() {
         for (url, protocol, address, port) in [
@@ -1399,7 +1401,7 @@ mod tests {
         }
     }
 
-    // Verifies: OPS-telemetry-to-one-collector
+    // Verifies: OPS-one-collector-shown-per-signal
     #[test]
     fn the_telemetry_takes_no_secret_and_no_wrong_value() {
         for (key, wrong) in [

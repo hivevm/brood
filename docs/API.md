@@ -209,9 +209,9 @@ the permission bits, `modified` the seconds since the Unix epoch.
 The content of a file, as `application/octet-stream`, up to 20 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
 writes no file but an upload. A file that holds a login gets `403`, whatever link or path leads to
-it ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). A Brood Server older
-than 0.7.0 cannot tell such a file, so each file of its Workspace gets `502` until
-`brood restart-server`.
+it ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)).
+A Brood Server older than 0.7.0 cannot tell such a file, so each file of its Workspace gets
+`502` until `brood restart-server`.
 
 | Status | Why |
 |--------|-----|
@@ -421,7 +421,7 @@ It is `null` where the engine reports none. An engine that fails is answered wit
 ### `GET /api/v1/settings`
 
 The user's settings, which give options of `brood` and of this API their defaults
-([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)). The
+([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)). The
 [handbook](HANDBOOK.md#settings) tells what each one does.
 
 ```json
@@ -433,7 +433,7 @@ The user's settings, which give options of `brood` and of this API their default
 
 `telemetryIsOn` says whether a collector is named, by a setting, a variable, or `--otlp`. Only then
 a new container gets the variables of the settings `telemetry.*` and `claude.*`
-([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). `from` is
+([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)). `from` is
 `built-in`, `file`, or the name of the variable of `brood serve` that wins over the file. Only
 `telemetry.otlp` has such a variable: `OTEL_EXPORTER_OTLP_ENDPOINT`, or `OTEL_SDK_DISABLED`. An
 option of `brood serve`, such as `--otlp`, wins over all and is not in the list. `unknown` names
@@ -461,7 +461,7 @@ effect. No variable wins over another key.
 
 Whether the export of `brood serve` to a collector is on, what named the collector, and how the last
 export of each signal went
-([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)):
+([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)):
 
 ```json
 { "isOn": true, "from": "file", "signals": {
@@ -475,9 +475,9 @@ export of each signal went
 `off` where the signal is not sent, also where its setting switches it off, `waiting` before its
 first export, and `arrives` or `fails` by the last one. `url` names no user, password, or query.
 Over `grpc`, each signal's `url` is the collector's base URL
-([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). `arrived` and `at` are
-the seconds since 1970 of the last export that arrived and of the last one that failed. The status
-begins anew with each collector.
+([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
+`arrived` and `at` are the seconds since 1970 of the last export that arrived and of the last one
+that failed. The status begins anew with each collector.
 
 ### `GET /api/v1/logins`
 
@@ -610,10 +610,9 @@ folder to clone a Git URL into, in place of the volume `dc-projects`. Where it i
 `null`, the setting `start.cloneInto` holds, and an empty text means the volume. `claude` is
 optional, and the setting `start.claude` holds where it is left out: with it, the start installs
 Claude Code where the Workspace's user lacks it, from the host's copy of Anthropic's release
-([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)). `gh` is the same for `gh`, with the
-setting `start.gh`
-([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)). Neither changes which
-logins the Workspace gets.
+([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)). `gh` is
+the same for `gh`, with the setting `start.gh`.
+Neither changes which logins the Workspace gets.
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
 `initializeCommand` run on the host
 ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). `hostCommand` in its
@@ -625,9 +624,9 @@ the variables that it may read, for a new container or in the commands of one th
 `host`, `none`, or the name of a login profile, for a new Workspace. With `:claude` or `:gh` behind
 it, as in `host:gh`, only that program gets its login. Two such words with a comma, as in
 `host:claude,work:gh`, give each program a source of its own
-([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). Where it is left out or
-`null`, a local folder gets what the setting `logins.default` says. A Git URL gets what a trusted
-source of `logins.trusted` gives, else none.
+([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)).
+Where it is left out or `null`, a local folder gets what the setting `logins.default` says. A Git
+URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
 `display` is optional and false where left out: with it, a new container shows its windows on the
 host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
@@ -648,7 +647,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | A mount of the Definition is left out, since it is a login's folder or lies at a login's place; the sentence says what lies there now. One for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
-| `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)). |
+| `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)). |
 | `{"phase":"loading-gh","detail":null}` | Loading the latest release of `gh` on the host, which had no copy of it. |
 | `{"phase":"installing-gh","detail":"<sentence>"}` | Installing `gh`, which the Workspace lacked. `detail` is `null`, or says why the host's copy was not checked for a newer version. |
 | `{"phase":"gh-missing","detail":"<sentence>"}` | The Workspace has no `gh`, though the start was to install it; the sentence says why. The start goes on. |
@@ -666,7 +665,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 | `{"error":"…","hostCommand":"\"make env\""}` | The start was refused for the `initializeCommand` of a Git URL's Definition. `hostCommand` is the command on one line, a string, an array, or an object as in the Definition. Its variables are filled in, so it may hold the value of one. |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
-| `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a mount or a variable such as `GH_TOKEN` ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
+| `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a mount or a variable such as `GH_TOKEN` ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)). `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
 runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude

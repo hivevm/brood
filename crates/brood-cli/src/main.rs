@@ -508,7 +508,7 @@ async fn main() -> ExitCode {
 type Done = Result<(), Box<dyn std::error::Error>>;
 
 /// Reads the settings, and names the keys of the file Brood does not know, once for each run
-/// (API-settings-hold-without-restart §6).
+/// (API-settings-file-of-named-keys §6).
 fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     let kept = settings::Kept::read(&|name| std::env::var(name).ok())?;
     for key in &kept.unknown {
@@ -517,8 +517,8 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-sourced-per-program
-/// §11), or changes the list of trusted sources (SEC-logins-given-by-trusted-sources §4).
+/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-one-source-per-program
+/// §11), or changes the list of trusted sources (SEC-logins-one-source-per-program §16).
 async fn logins(action: Option<LoginsAction>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
@@ -585,7 +585,7 @@ async fn confirmed(question: String) -> Result<bool, Box<dyn std::error::Error>>
 }
 
 /// `brood settings`: lists the settings, or changes one first
-/// (API-settings-hold-without-restart §7).
+/// (API-settings-file-of-named-keys §7).
 fn change_settings(key: Option<String>, value: Option<String>, unset: Option<String>) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     let change = match (key, value) {
@@ -621,7 +621,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     let into = start.into.clone();
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-logins-sourced-per-program §3, SEC-engine-socket-kept-out §3).
+    // SEC-logins-one-source-per-program §3, SEC-engine-socket-kept-out §3).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {
@@ -841,7 +841,7 @@ async fn listen(
 async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     use brood_api::telemetry::{self, Severity};
     // A collector named wrongly ends serve before it listens; one out of reach never does
-    // (OPS-telemetry-to-one-collector §1, §4).
+    // (OPS-one-collector-shown-per-signal §1, §4).
     let env = |name: &str| std::env::var(name).ok();
     let collector =
         telemetry::collector(&read_settings()?, otlp, &env).map_err(|e| format!("serve: {e}"))?;

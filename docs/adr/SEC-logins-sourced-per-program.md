@@ -1,6 +1,6 @@
 # SEC-logins-sourced-per-program: Each program's login has a source of its own, which the settings choose and no start dialog asks for
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [SEC-logins-one-source-per-program](SEC-logins-one-source-per-program.md)
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code

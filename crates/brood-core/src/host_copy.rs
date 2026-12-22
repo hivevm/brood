@@ -1,7 +1,6 @@
 //! The one copy of Claude Code's `stable` release, and of the latest release of `gh`, this host
 //! keeps for its Workspaces: loaded by the host's `curl`, checked against the SHA-256 its release
-//! names, and never in a container's reach (OPS-claude-kept-on-host,
-//! OPS-gh-installed-without-login).
+//! names, and never in a container's reach (OPS-programs-brought-from-host-copies).
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -50,7 +49,7 @@ impl Program {
     }
 
     /// The Feature that installs it, without its tag, which Brood leaves out where it brings the
-    /// program itself (OPS-gh-installed-without-login §6).
+    /// program itself (OPS-programs-brought-from-host-copies §12).
     pub fn feature(self) -> &'static str {
         match self {
             Self::Claude => "ghcr.io/anthropics/devcontainer-features/claude-code",
@@ -88,13 +87,13 @@ pub struct Copy {
     /// Open since before the comparison, so that a newer version that replaces it changes nothing.
     pub file: File,
     pub version: String,
-    /// Why the check for a newer version failed, where it did (§7).
+    /// Why the check for a newer version failed, where it did (§8).
     pub unchecked: Option<String>,
 }
 
 impl Copies {
     /// The host's: `brood/claude` or `brood/gh` under `$XDG_CACHE_HOME`, else under `~/.cache`
-    /// (§4), and the `curl` of `env`'s `PATH`.
+    /// (§5), and the `curl` of `env`'s `PATH`.
     pub fn of_host(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
         let folder = folder(program, env)
             .ok_or("the host names no cache folder: neither XDG_CACHE_HOME nor HOME is set")?;
@@ -110,10 +109,10 @@ impl Copies {
     }
 
     /// The copy for `platform`, as the release names it. It is the version that is `stable`, or
-    /// the latest, now, loaded where the host lacks it, which `loading` tells (§2, §3). Where that
-    /// version cannot be read, it is the one the host has (§7). The error says why there is none.
+    /// the latest, now, loaded where the host lacks it, which `loading` tells (§3, §4). Where that
+    /// version cannot be read, it is the one the host has (§8). The error says why there is none.
     pub async fn get(&self, platform: &str, loading: impl FnOnce()) -> Result<Copy, String> {
-        // The Workspace named it, so nothing else may become a path of the host (§5).
+        // The Workspace named it, so nothing else may become a path of the host (§6).
         if !self.program.platforms().contains(&platform) {
             return Err(format!(
                 "the Workspace names the platform '{}', for which {} has no release",
@@ -249,7 +248,7 @@ impl Copies {
     }
 
     /// Whether the host has a copy for some platform, or can ask for the latest version: what
-    /// decides that a Definition's Feature is left out (OPS-gh-installed-without-login §7).
+    /// decides that a Definition's Feature is left out (OPS-programs-brought-from-host-copies §13).
     pub async fn can_bring(&self) -> bool {
         let held = |p: &&str| !versions(&self.folder.join(p)).is_empty();
         self.program.platforms().iter().any(held) || self.latest().await.is_ok()
@@ -323,7 +322,7 @@ impl Copies {
     }
 }
 
-/// The folder of the host's copies of `program` (§4); `None` where the host names no cache
+/// The folder of the host's copies of `program` (§5); `None` where the host names no cache
 /// folder.
 pub(crate) fn folder(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
@@ -371,7 +370,7 @@ fn versions(kept: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The binary of `version` in `kept`, where it has the SHA-256 `sum` (§6).
+/// The binary of `version` in `kept`, where it has the SHA-256 `sum` (§7).
 async fn checked(kept: &Path, version: &str, sum: &str) -> Option<File> {
     let path = kept.join(version);
     let file = File::open(&path).ok()?;
@@ -407,7 +406,7 @@ async fn hash(mut file: File) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-claude-kept-on-host OPS-gh-installed-without-login
+    //! Verifies: OPS-programs-brought-from-host-copies
     use super::*;
     use std::cell::Cell;
     use std::os::unix::fs::PermissionsExt;

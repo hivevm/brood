@@ -1,7 +1,7 @@
 // The settings dialog. What concerns this browser alone stays in its storage, and no request
 // carries it: each of its controls names its setting in `data-setting`. The host's settings, which
 // the CLI reads too, go through the API: their controls name them in `data-host-setting`
-// (API-settings-hold-without-restart).
+// (API-settings-file-of-named-keys).
 
 const KEY = "brood.settings";
 const DEFAULTS = { theme: "system", terminalSize: 14, terminalBlink: true, promptSuggestions: true };
@@ -24,7 +24,7 @@ const listeners = [];
 const PROGRAMS = { claude: "Claude Code", gh: "GitHub" };
 
 // The source of each program's login in a choice such as `work` or `host:claude,work:gh`
-// (SEC-logins-sourced-per-program §2).
+// (SEC-logins-one-source-per-program §2).
 export function loginSources(logins) {
   if (!logins.includes(":")) return { claude: logins, gh: logins };
   const named = logins.split(",").map((part) => part.split(":").reverse());
@@ -93,7 +93,7 @@ export const hostSettings = {};
 let telemetryIsOn = false;
 
 // Says that the `claude.*` keys reach no container while telemetry is off
-// (OPS-telemetry-to-one-collector §10).
+// (OPS-one-collector-shown-per-signal §10).
 function showTelemetry() {
   const note = telemetryIsOn ? ""
     : "Telemetry is off: without a collector in the section Telemetry, nothing here has an effect.";
@@ -117,7 +117,7 @@ function applyHost(control, setting) {
 }
 
 // Whether what `brood serve` sends reaches the collector, on the line of each signal's switch
-// (OPS-telemetry-export-status-shown §3, OPS-telemetry-to-one-collector §10).
+// (OPS-one-collector-shown-per-signal §10, §15).
 function exportSaid({ state, url, arrived, failed }) {
   const at = (seconds) => new Date(seconds * 1000).toLocaleTimeString();
   if (state === "off") return "Off";
@@ -231,7 +231,7 @@ for (const form of dialog.querySelectorAll("[data-add-profile]")) {
 
 // The login of each program by default: a switch, and the source beside it. Both are halves of one
 // setting, so a change reads it anew and leaves the other program's half as it is
-// (SEC-logins-sourced-per-program §12).
+// (SEC-logins-one-source-per-program §12).
 const loginSwitch = (program) => dialog.querySelector(`[data-login-switch="${program}"]`);
 const loginSource = (program) => dialog.querySelector(`[data-login-source="${program}"]`);
 
@@ -266,7 +266,7 @@ for (const program of Object.keys(PROGRAMS)) {
 }
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
-// (SEC-logins-given-by-trusted-sources §2).
+// (SEC-logins-one-source-per-program §14).
 function loginsNamed(logins) {
   if (logins === "none") return "no login";
   const { claude, gh } = loginSources(logins);
@@ -308,7 +308,7 @@ function showTrusted() {
     remove.addEventListener("click", () => changeTrusted((now) => {
       const left = without(now, source);
       // Its owner's entry holds for it then, which may give it more
-      // (SEC-logins-given-by-trusted-sources §4).
+      // (SEC-logins-one-source-per-program §16).
       const owner = sameForm(source).replace(/\/[^/]*$/, "/*");
       const wider = Object.entries(left).find(([other]) => sameForm(other) === owner);
       if (wider && !confirm(`Remove ${source}? ${wider[0]} then gives it ${loginsNamed(wider[1])}.`)) return null;
@@ -325,7 +325,7 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
   const source = field.value.trim();
   const from = (program) => document.getElementById(`trusted-${program}`).value;
   const logins = loginsOf({ claude: from("claude"), gh: from("gh") });
-  // Trust is given only where the user confirms it (SEC-logins-given-by-trusted-sources §4).
+  // Trust is given only where the user confirms it (SEC-logins-one-source-per-program §16).
   if (logins !== "none" && !confirm(`Give each new Workspace from ${source} ${loginsNamed(logins)}, without asking again?\n\n`
     + (source.endsWith("/*") ? "This covers every repository there, and each one made later. " : "")
     + "Whoever can write to such a repository can then use these logins.")) return;

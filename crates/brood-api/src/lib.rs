@@ -162,10 +162,10 @@ pub struct Settings {
     /// The process id of the brood daemon that runs, where one does (API-workspace-usage §5).
     pub daemon_pid: DaemonPid,
     /// The export to a collector, which follows the settings `telemetry.*`
-    /// (API-settings-hold-without-restart §9, OPS-telemetry-to-one-collector §3).
+    /// (OPS-one-collector-shown-per-signal §3).
     pub telemetry: Arc<telemetry::Telemetry>,
     /// The collector `brood serve --otlp` names, which holds whatever the settings say
-    /// (OPS-telemetry-to-one-collector §1, §8).
+    /// (OPS-one-collector-shown-per-signal §1, §8).
     pub otlp: Option<String>,
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
     /// (API-vscode-runs-with-aliases §4, §5).
@@ -281,7 +281,7 @@ pub async fn serve<B: Backend + 'static>(
 }
 
 /// A span for each request of the API: its method, its route, and its status
-/// (OPS-telemetry-to-one-collector §7).
+/// (OPS-one-collector-shown-per-signal §7).
 async fn traced<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     request: axum::extract::Request,
@@ -773,7 +773,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
         }
     }
     // The host's ports the Workspace reaches (SEC-host-ports-refuse-the-engine §3), and the
-    // collector's port of the telemetry, held alike (OPS-telemetry-to-one-collector §9).
+    // collector's port of the telemetry, held alike (OPS-one-collector-shown-per-signal §9).
     let mut reached = workspace::host_ports_of(&info.labels);
     if let Some(port) = workspace::collector_port_of(&info.labels)
         && !reached.contains(&port)
@@ -1395,7 +1395,7 @@ struct StartOptions {
     #[serde(rename = "allowHostEnv", default)]
     allow_host_env: Vec<String>,
     /// The logins a new Workspace gets, such as `host`, `none`, or `host:claude,work:gh`
-    /// (SEC-logins-sourced-per-program §2).
+    /// (SEC-logins-one-source-per-program §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -1548,7 +1548,7 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
 
 /// Why a start ended: its message, and what a client can allow or give for another start
 /// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4,
-/// SEC-logins-sourced-per-program §4).
+/// SEC-logins-one-source-per-program §4).
 struct StartError {
     message: String,
     host_command: Option<String>,
@@ -1816,7 +1816,7 @@ async fn claude<B: Backend>(
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
         // Its output is sent from here, where it is read, and the watcher of Sessions passes it
-        // by (OPS-telemetry-to-one-collector §6).
+        // by (OPS-one-collector-shown-per-signal §6).
         let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
         let mut lines = match (telemetry, session) {
             (Some(telemetry), Some(id)) if telemetry.claim(&container, id) => {
@@ -1985,7 +1985,7 @@ async fn read_file<B: Backend>(
     };
     // The file is read up to the limit, and no further: a link to a large file, or a device
     // without end, costs no more than the limit.
-    // The file of a login is refused there (SEC-logins-sourced-per-program §10).
+    // The file of a login is refused there (SEC-logins-one-source-per-program §10).
     match connection.show_file_up_to(&path, MAX_FILE).await {
         Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,

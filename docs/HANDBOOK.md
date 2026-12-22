@@ -276,9 +276,9 @@ what a Git URL's Workspace gets.
 ### `gh` in a Workspace
 
 `brood up` installs `gh` too, unless the Workspace's login shell finds one
-([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)). It does so whether or not
-the Workspace gets the login of `gh`. `--no-gh` skips it, and `brood settings start.gh false` skips
-it for each start:
+([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
+It does so whether or not the Workspace gets the login of `gh`. `--no-gh` skips it, and
+`brood settings start.gh false` skips it for each start:
 
 - The host's `curl` loads the latest release once, about 15 MB, into `~/.cache/brood/gh`, or under
   `$XDG_CACHE_HOME`. Brood puts it at `/usr/local/bin/gh` before the create commands run.
@@ -435,7 +435,7 @@ claude.telemetryRepository   true           built-in
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. A start
 reads them anew, and a `brood serve` that runs takes up a change of `telemetry.*` within 10
 seconds. They are in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
-([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)). A Git URL whose
+([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)). A Git URL whose
 clone is in the volume already stays there, whatever `start.cloneInto` says. But for
 `logins.trusted`, no setting stands in for an option that lets a repository at your host, such as
 `--allow-host-command`.
@@ -444,7 +444,7 @@ clone is in the volume already stays there, whatever `start.cloneInto` says. But
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md),
+([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -535,7 +535,7 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 
 A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
 account or a GitHub token with few rights
-([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)):
+([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)):
 
 ```console
 $ brood logins add work
@@ -564,7 +564,7 @@ $ gh auth login
 ### Trusted sources
 
 A trusted source gives each new Workspace from its Git URLs a login without `--logins`
-([SEC-logins-given-by-trusted-sources](adr/SEC-logins-given-by-trusted-sources.md)):
+([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)):
 
 ```console
 $ brood logins trust 'github.com/hivevm/*' host
@@ -782,7 +782,7 @@ named, and the container reaches it once created anew
 The port of a [collector](#telemetry-of-the-workspaces-own-software) on the host's loopback is held
 the same way, for every Workspace, a Git URL's included, and shown beside the others. It is no
 `hostPorts`, so no start is refused for it
-([OPS-telemetry-to-one-collector §9](adr/OPS-telemetry-to-one-collector.md)).
+([OPS-one-collector-shown-per-signal §9](adr/OPS-one-collector-shown-per-signal.md)).
 
 ### The daemon
 
@@ -1078,7 +1078,7 @@ variable named here:
 Over `http/protobuf` and `http/json`, each signal goes to its path, such as `/v1/traces`. Over
 `grpc`, each goes to the URL as it stands, which is usually the port 4317 of a collector, not 4318.
 `OTEL_SERVICE_NAME` defaults to `brood`, and `OTEL_SDK_DISABLED=true` turns the export off
-([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
+([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
 
 What is sent:
 
@@ -1093,7 +1093,7 @@ with any secret it prints. A process shorter than about 2 seconds, or one that s
 serve`, is not sent. To export, `brood serve` keeps a tunnel to each running Workspace, and shows as
 one more watcher of each process it reads. A collector that is down costs nothing but the data of
 that time: nothing is printed, and no request waits for it
-([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
+([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
 
 **Set it once, or while it runs.** `brood settings telemetry.otlp http://localhost:4318`, or the
 section *Telemetry* of the web UI's *Settings*, names the collector for each `brood serve`. One that
@@ -1101,13 +1101,13 @@ runs takes up a change of `telemetry.*` within 10 seconds, without a new start. 
 `OTEL_EXPORTER_OTLP_ENDPOINT` win over `telemetry.otlp`: where either names the collector, a change
 of the address waits until `brood serve` runs without it, while the protocol and the signals still
 follow the settings
-([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)).
+([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)).
 
 **Whether it arrives.** The same section shows the switch of the metrics, the logs, and the traces,
 each with how its last export of `brood serve` went: off, nothing sent yet, arrives, or fails with
 the reason. It tells of the last export alone, which for metrics is as old as their interval at
 most
-([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)).
+([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
 
 #### Telemetry of the Workspaces' own software
 

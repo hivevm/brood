@@ -37,7 +37,7 @@ impl Wanted {
 pub type Notice<'a> = &'a (dyn Fn(&'static str, Option<&str>) + Send + Sync);
 
 /// How the Workspace holds Claude Code: `Present`, or what an install made of it, from the host's
-/// copy, else with Anthropic's installer (OPS-claude-kept-on-host §1, §6, §8).
+/// copy, else with Anthropic's installer (OPS-programs-brought-from-host-copies §2, §7, §9).
 async fn provide_claude(
     connection: &mut Connection,
     copies: Result<Copies, String>,
@@ -82,7 +82,7 @@ async fn install_copy(
 }
 
 /// Places the host's copy of `gh` in the Workspace where its login shell finds none
-/// (OPS-gh-installed-without-login §1 to §4). The error says why it has none.
+/// (OPS-programs-brought-from-host-copies §2 to §8). The error says why it has none.
 async fn provide_gh<B: Backend>(
     backend: &B,
     container: &str,
@@ -121,7 +121,7 @@ fn not_checked(version: &str, why: &str) -> String {
 /// the keys `placing`, `loading-claude`, and `installing-claude` with a detail as each begins,
 /// `progress` the phases of the lifecycle commands and of `gh`. Neither program ends it: the
 /// Workspace runs either way
-/// (OPS-claude-kept-on-host §9, OPS-gh-installed-without-login §5).
+/// (OPS-programs-brought-from-host-copies §10).
 pub async fn run<B: Backend>(
     backend: &B,
     up: &Up,

@@ -1,12 +1,12 @@
 //! Claude Code in a Workspace: whether its user has it, its install from the host's copy or with
-//! Anthropic's own installer, and the command that runs it (OPS-claude-kept-on-host).
+//! Anthropic's own installer, and the command that runs it (OPS-programs-brought-from-host-copies).
 
 use crate::{ClientError, Connection, ProcessEvent};
 
-/// Anthropic's installer of the native Claude Code, where the host has no copy (§8).
+/// Anthropic's installer of the native Claude Code, where the host has no copy (§9).
 pub const INSTALLER: &str = "https://claude.ai/install.sh";
 
-/// Where the install puts `claude`, under the user's home (§11).
+/// Where the install puts `claude`, under the user's home (§15).
 const LOCAL: &str = "$HOME/.local/bin/claude";
 
 /// Whether the login shell finds `claude`, on its `PATH` or where the installer puts it.
@@ -14,7 +14,7 @@ const HAS: &str = "command -v claude >/dev/null 2>&1 || [ -x \"$HOME/.local/bin/
 
 /// The install, given the installer's URL as `$1`, after `HAS` failed. Its exit code says how it
 /// ended: 10 when Claude Code was installed, 3 to 6 when it could not be, with the reason on
-/// standard error (§8, §9). The installer is fetched whole, with time limits, before it runs, so
+/// standard error (§9, §10). The installer is fetched whole, with time limits, before it runs, so
 /// that a cut-off download runs nothing and the downloader's own message is kept.
 const INSTALL: &str = r#"
 if ! command -v bash >/dev/null 2>&1; then
@@ -46,7 +46,7 @@ exit 6
 "#;
 
 /// Names the platform of the container as Anthropic's releases do, by the same signs of musl as its
-/// installer reads (§6). A login shell may print before it, so the line carries a mark.
+/// installer reads (§7). A login shell may print before it, so the line carries a mark.
 const PLATFORM: &str = r#"
 case "$(uname -m)" in
   x86_64|amd64) arch=x64 ;;
@@ -66,9 +66,9 @@ mkdir -p "$HOME/.cache" && folder=$(mktemp -d "$HOME/.cache/brood-claude.XXXXXX"
 echo "brood-says=$folder"
 "#;
 
-/// Installs the copy `$1/claude` of version `$2`, and removes it and its folder (§6). Its own
+/// Installs the copy `$1/claude` of version `$2`, and removes it and its folder (§7). Its own
 /// install asks Anthropic for the version, so where that fails, the binary goes where it would
-/// have put it (§7). A binary that does not run in the image is put nowhere.
+/// have put it (§8). A binary that does not run in the image is put nowhere.
 const INSTALL_COPY: &str = r#"
 copy="$1/claude"
 trap 'rm -f "$copy"; rmdir "$1" 2>/dev/null' EXIT
@@ -95,13 +95,13 @@ mkdir -p "$versions" "$HOME/.local/bin" && mv -f "$copy" "$versions/$2" \
   && ln -sf "$versions/$2" "$HOME/.local/bin/claude"
 "#;
 
-/// The longest an install may take before Brood gives up on it, the download included (§9).
+/// The longest an install may take before Brood gives up on it, the download included (§10).
 pub const INSTALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 /// The longest a question to the login shell may take.
 const ASK_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// How a Workspace holds Claude Code after `brood up` (§10).
+/// How a Workspace holds Claude Code after `brood up` (§11).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClaudeState {
     /// The Workspace had it already.
@@ -154,7 +154,7 @@ fn unheard(e: ClientError) -> String {
     format!("the Workspace could not be asked: {e}")
 }
 
-/// The state an install's exit code and standard error say (§10).
+/// The state an install's exit code and standard error say (§11).
 pub fn state_of(code: i32, stderr: &str) -> ClaudeState {
     match code {
         0 => ClaudeState::Present,
@@ -177,7 +177,7 @@ fn last_line(text: &str) -> String {
 }
 
 /// The command that runs Claude Code with `args` through the login shell: `claude` from its
-/// `PATH`, otherwise where the install puts it (§11). A Workspace without either ends with 127.
+/// `PATH`, otherwise where the install puts it (§15). A Workspace without either ends with 127.
 pub fn command(args: &[String]) -> Vec<String> {
     let script =
         format!("command -v claude >/dev/null 2>&1 && exec claude \"$@\"; exec \"{LOCAL}\" \"$@\"");
@@ -199,8 +199,8 @@ impl Connection {
     }
 
     /// Installs Claude Code with the installer at `installer`, as the Workspace's user, where it
-    /// lacks it (§8). It never fails: a Brood Server that cannot run the install, or an install
-    /// past `INSTALL_LIMIT`, is `Unavailable` with its reason (§9). A dropped install is hung up.
+    /// lacks it (§9). It never fails: a Brood Server that cannot run the install, or an install
+    /// past `INSTALL_LIMIT`, is `Unavailable` with its reason (§10). A dropped install is hung up.
     pub async fn install_claude(&mut self, installer: &str) -> ClaudeState {
         let argv = install_command(installer);
         match tokio::time::timeout(INSTALL_LIMIT, self.wait(&argv)).await {
@@ -219,7 +219,7 @@ impl Connection {
     }
 
     /// Installs Claude Code from `copy`, the host's binary of `version`, as the Workspace's user
-    /// (§6, §7). The error says why it could not.
+    /// (§7, §8). The error says why it could not.
     pub async fn install_claude_copy(
         &mut self,
         copy: std::fs::File,
@@ -258,7 +258,7 @@ impl Connection {
     }
 
     /// `wait` for `script`, which only answers a question, with a time limit: the login shell runs
-    /// what the image's profile holds (§9).
+    /// what the image's profile holds (§10).
     async fn ask(&mut self, script: &str) -> Result<(i32, String, String), String> {
         let argv = ["sh", "-c", script].map(String::from);
         match tokio::time::timeout(ASK_LIMIT, self.wait(&argv)).await {
@@ -324,7 +324,7 @@ impl Connection {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-claude-kept-on-host
+    //! Verifies: OPS-programs-brought-from-host-copies
     use super::*;
     use std::path::{Path, PathBuf};
 

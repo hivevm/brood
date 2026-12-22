@@ -2,7 +2,7 @@
 //! stub of the `claude` command in the Workspace and a host home of the test's own, so that the
 //! user's own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh,
 //! which builds the server binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-logins-sourced-per-program OPS-claude-kept-on-host OPS-gh-installed-without-login
+//! Verifies: G-8 SEC-logins-one-source-per-program OPS-programs-brought-from-host-copies
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
