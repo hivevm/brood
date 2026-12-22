@@ -345,6 +345,20 @@
       <button type="button" id="rebuild-go" class="primary">Rebuild</button>
     </div>
   </dialog>
+  <dialog id="remove" aria-labelledby="remove-title">
+    <h2 id="remove-title"></h2>
+    <p>Its container goes with all it runs. <span id="remove-source"></span> stays, so that
+      <code>brood up</code> brings it back.</p>
+    <div id="remove-data">
+      <p>Its conversations and memory of Claude Code lie in <code id="remove-folder"></code>.</p>
+      <label class="check"><input type="checkbox" id="remove-keep"> Keep them for a later
+        Workspace of the same source</label>
+    </div>
+    <div class="row">
+      <button type="button" id="remove-cancel">Cancel</button>
+      <button type="button" id="remove-go" class="primary">Remove</button>
+    </div>
+  </dialog>
   <dialog id="settings" aria-labelledby="settings-title">
     <div class="settings">
       <header>

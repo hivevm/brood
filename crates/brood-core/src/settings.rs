@@ -422,6 +422,16 @@ impl Kept {
             .unwrap_or_default()
     }
 
+    /// The folder of the Workspaces' folders of Claude Code's data: `claude.dataFolder`, else its
+    /// default (OPS-claude-data-kept-per-workspace §1).
+    pub fn claude_data_folder(
+        &self,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<PathBuf, crate::CoreError> {
+        let set = self.text(CLAUDE_DATA_FOLDER).map(PathBuf::from);
+        crate::claude_data::folder_of(set.as_deref(), env)
+    }
+
     /// The git profiles, each by its name (SEC-git-config-given-read-only §3).
     pub fn git_profiles(&self) -> BTreeMap<String, Profile> {
         git_config::profiles_of(&self.value(GIT_PROFILES)).unwrap_or_default()

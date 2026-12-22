@@ -120,7 +120,8 @@ The seven crates and the edges allowed between them are
   `logins` holds the choice of the host's login or none per program, and keeps no profiles; its
   module `claude` mounts the logins so chosen or withholds them, its module `claude_data` lays a
   folder of each Workspace's own over the places of each use in Claude Code's folder, and the
-  user's settings read-only over the rest
+  user's settings read-only over the rest, and lists, measures, and removes those folders, a
+  Workspace's after its container and only where asked
   ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)), its module
   `git_config` copies the
   host's git configuration into `brood/git/host` and binds it read-only at git's system level,

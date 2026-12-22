@@ -3414,7 +3414,7 @@ async function endWorkspace(workspace, method, path, question) {
     let answer = await response.json().catch(() => ({}));
     if (response.status === 409) {
       if (!confirm(`${whyItRuns(workspace.name, answer)}\n\n${question}`)) return false;
-      response = await fetch(`${path}?force=true`, { method });
+      response = await fetch(`${path}${path.includes("?") ? "&" : "?"}force=true`, { method });
       answer = await response.json().catch(() => ({}));
     }
     if (!response.ok) throw new Error(answer.error ?? `the request was refused with ${response.status}`);
@@ -3429,9 +3429,10 @@ async function endWorkspace(workspace, method, path, question) {
   return true;
 }
 
-// Removes the container of a Workspace. Answers whether it went.
-async function removeContainer(workspace) {
-  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
+// Removes the container of a Workspace, and its folder of Claude Code's data where `claudeData`
+// is "remove". Answers whether it went.
+async function removeContainer(workspace, claudeData = "keep") {
+  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}?claudeData=${claudeData}`;
   if (!await endWorkspace(workspace, "DELETE", path, "Remove it all the same?")) return false;
   if (still(workspace)) {
     closeTabs();
@@ -3477,14 +3478,30 @@ function startWorkspace() {
 $("start-workspace").addEventListener("click", startWorkspace);
 $("locked-start").addEventListener("click", startWorkspace);
 
-$("remove-workspace").addEventListener("click", async () => {
+// Asks whether to remove a Workspace, and whether to keep its folder of Claude Code's data, kept
+// at first (OPS-claude-data-kept-per-workspace §10).
+$("remove-workspace").addEventListener("click", () => {
   const workspace = selected;
   $("menu").hidePopover();
   if (!workspace) return;
-  if (!confirm(`Remove ${workspace.name}? Its container goes; ${workspace.source} stays.`)) return;
+  const listed = workspaces.find((w) => w.name === workspace.name) ?? workspace;
+  $("remove-title").textContent = `Remove ${workspace.name}?`;
+  $("remove-source").textContent = workspace.source;
+  $("remove-data").hidden = !listed.claudeData;
+  $("remove-folder").textContent = listed.claudeData ?? "";
+  $("remove-keep").checked = true;
+  $("remove-go").onclick = () => {
+    $("remove").close();
+    removeWorkspace(workspace, $("remove-keep").checked || !listed.claudeData ? "keep" : "remove");
+  };
+  $("remove").showModal();
+});
+$("remove-cancel").addEventListener("click", () => $("remove").close());
+
+async function removeWorkspace(workspace, claudeData) {
   const shown = () => still(workspace) && !$("workspace").hidden;
   const looked = shown();
-  if (!await removeContainer(workspace)) return;
+  if (!await removeContainer(workspace, claudeData)) return;
   // Its chat goes with it: a new Workspace of the same name starts without it.
   forgetChat(workspace.name);
   delete drafts[workspace.name];
@@ -3493,7 +3510,7 @@ $("remove-workspace").addEventListener("click", async () => {
   showMiddle("placeholder");
   $("placeholder").textContent = `${workspace.name} is removed; \`brood up ${workspace.source}\` brings it back.`;
   render();
-});
+}
 
 // Replaces the container of a Workspace with one of its definition as it is now
 // (API-workspace-rebuilt-from-its-definition). The question names what goes with the old one.

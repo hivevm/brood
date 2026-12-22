@@ -930,9 +930,11 @@ async fn the_list_answers_any_client_with_the_token() {
         list,
         serde_json::json!([
             { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha",
-              "display": false, "logins": null, "git": null, "forwards": [] },
+              "display": false, "logins": null, "git": null, "claudeData": null,
+              "forwards": [] },
             { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta",
-              "display": false, "logins": null, "git": null, "forwards": [] }
+              "display": false, "logins": null, "git": null, "claudeData": null,
+              "forwards": [] }
         ])
     );
 }
@@ -5735,4 +5737,156 @@ async fn a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is() {
     for path in ["/v1/traces", "/v1/logs", "/v1/metrics"] {
         assert!(!holds(&received, path, "never-seen"), "{path}");
     }
+}
+
+/// A home with a folder of Claude Code's data of each of `names`, each with its record, and a fake
+/// engine whose Workspace of the same name has it by its label; a name in `gone` has no Workspace.
+fn kept_data(
+    case: &str,
+    names: &[&str],
+    gone: &[&str],
+) -> (std::path::PathBuf, std::path::PathBuf, Fake) {
+    let home = scratch().join(format!("claude-data-{case}"));
+    let _ = std::fs::remove_dir_all(&home);
+    let data = home.join(".local/share/brood/claude");
+    for name in names {
+        std::fs::create_dir_all(data.join(name).join("projects")).unwrap();
+        std::fs::write(data.join(name).join("projects/t.jsonl"), "0123456789").unwrap();
+        std::fs::write(
+            data.join(format!("{name}.brood-source")),
+            format!("/src/{name}\n"),
+        )
+        .unwrap();
+    }
+    let with: Vec<_> = names
+        .iter()
+        .filter(|n| !gone.contains(n))
+        .map(|n| (*n, "/src/x", "exited"))
+        .collect();
+    let fake = Fake::with(&with);
+    for container in fake.containers.lock().unwrap().iter_mut() {
+        let name = container.labels["brood.workspace"].clone();
+        let label = data.join(name).display().to_string();
+        container.labels.insert("brood.claudeData".into(), label);
+    }
+    (home, data, fake)
+}
+
+#[tokio::test]
+async fn a_removal_keeps_the_data_of_claude_code_unless_asked_to_remove_it() {
+    //! Verifies: OPS-claude-data-kept-per-workspace
+    let (home, data, fake) = kept_data("removal", &["alpha", "beta", "gamma"], &[]);
+    let served = Served::start_at(
+        fake.clone(),
+        &stub().display().to_string(),
+        true,
+        None,
+        &home,
+    )
+    .await;
+    let (status, body) = served.delete("/api/v1/workspaces/alpha").await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        answer["claudeData"]["kept"],
+        data.join("alpha").display().to_string()
+    );
+    assert!(data.join("alpha/projects/t.jsonl").exists());
+    // A word that is no choice is refused before anything goes.
+    let (status, _) = served
+        .delete("/api/v1/workspaces/beta?claudeData=drop")
+        .await;
+    assert_eq!(status, 400);
+    assert!(
+        fake.containers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.id == "id-beta")
+    );
+    let (status, body) = served
+        .delete("/api/v1/workspaces/beta?claudeData=remove")
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        answer["claudeData"]["removed"],
+        data.join("beta").display().to_string()
+    );
+    assert!(!data.join("beta").exists() && !data.join("beta.brood-source").exists());
+    assert!(
+        !fake
+            .containers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.id == "id-beta")
+    );
+    // A label without its record beside the folder names no folder of Brood's: it stays, and the
+    // answer says so.
+    std::fs::remove_file(data.join("gamma.brood-source")).unwrap();
+    let (status, body) = served
+        .delete("/api/v1/workspaces/gamma?claudeData=remove")
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        answer["claudeData"]["kept"],
+        data.join("gamma").display().to_string()
+    );
+    assert!(data.join("gamma/projects/t.jsonl").exists());
+}
+
+#[tokio::test]
+async fn the_folders_of_claude_codes_data_are_listed_and_one_whose_workspace_is_gone_removed() {
+    //! Verifies: OPS-claude-data-kept-per-workspace
+    let (home, data, fake) = kept_data("list", &["alpha", "beta"], &["beta"]);
+    let served = Served::start_at(fake, &stub().display().to_string(), true, None, &home).await;
+    let bearer = served.bearer();
+    let listed = |size: bool| {
+        let path = match size {
+            true => "/api/v1/claude-data?size=true",
+            false => "/api/v1/claude-data",
+        };
+        let served = &served;
+        let bearer = bearer.clone();
+        async move {
+            let (status, _, body) = served.get(path, &[("Authorization", &bearer)]).await;
+            assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()
+        }
+    };
+    // Without `size`, nothing is measured.
+    let answer = listed(false).await;
+    let folders = answer["folders"].as_array().unwrap();
+    assert_eq!(folders.len(), 2, "{answer}");
+    assert_eq!(folders[0]["name"], "alpha");
+    assert_eq!(folders[0]["workspace"], "alpha");
+    assert_eq!(folders[1]["workspace"], serde_json::Value::Null);
+    assert_eq!(folders[1]["source"], "/src/beta");
+    assert!(folders.iter().all(|f| f["size"].is_null()), "{answer}");
+    let answer = listed(true).await;
+    assert_eq!(answer["folders"][0]["size"], 10, "{answer}");
+    // One whose Workspace exists is refused; one whose Workspace is gone goes with its record.
+    let (status, _) = served.delete("/api/v1/claude-data/alpha").await;
+    assert_eq!(status, 409);
+    assert!(data.join("alpha").exists());
+    let (status, _) = served.delete("/api/v1/claude-data/beta").await;
+    assert_eq!(status, 200);
+    assert!(!data.join("beta").exists() && !data.join("beta.brood-source").exists());
+    let (status, _) = served.delete("/api/v1/claude-data/beta").await;
+    assert_eq!(status, 404);
+    // A folder that cannot be removed is no missing one: the answer says it failed.
+    use std::os::unix::fs::PermissionsExt;
+    let locked = data.join("gamma/projects");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(locked.join("t.jsonl"), "0").unwrap();
+    std::fs::write(data.join("gamma.brood-source"), "/src/gamma\n").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Where the test runs as root, the mode does not hold, and nothing fails.
+    let holds = std::fs::write(locked.join("probe"), "").is_err();
+    let (status, body) = served.delete("/api/v1/claude-data/gamma").await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let expected = if holds { 500 } else { 200 };
+    assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
 }

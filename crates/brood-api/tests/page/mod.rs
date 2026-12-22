@@ -2830,3 +2830,90 @@ async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_s
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first() {
+    //! Verifies: OPS-claude-data-kept-per-workspace
+    let (home, _, claude) = conversations("page-remove");
+    let data = home.join(".local/share/brood/claude");
+    let folder = data.join("alpha");
+    for name in ["alpha", "beta"] {
+        std::fs::create_dir_all(data.join(name).join("projects")).unwrap();
+        std::fs::write(
+            data.join(format!("{name}.brood-source")),
+            format!("/src/{name}\n"),
+        )
+        .unwrap();
+    }
+    let fake = Fake::with(&[
+        ("alpha", "/src/alpha", "exited"),
+        ("beta", "/src/beta", "exited"),
+        ("gamma", "/src/gamma", "exited"),
+    ]);
+    for (i, name) in ["alpha", "beta"].into_iter().enumerate() {
+        let label = data.join(name).display().to_string();
+        let labels = &mut fake.containers.lock().unwrap()[i].labels;
+        labels.insert("brood.claudeData".into(), label);
+    }
+    let served = Served::start_at(fake.clone(), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "remove").await else {
+        return;
+    };
+    let gone = |name: &str| {
+        let containers = fake.containers.lock().unwrap();
+        !containers.iter().any(|c| c.id == format!("id-{name}"))
+    };
+    for (name, keep) in [("alpha", true), ("beta", false)] {
+        let item = format!(r##"document.querySelector('#workspaces [data-name="{name}"]')"##);
+        page.until(&format!("{item} !== null")).await;
+        page.run(&format!("{item}.click()")).await;
+        page.run("document.getElementById('menu-button').click()")
+            .await;
+        page.run("document.getElementById('remove-workspace').click()")
+            .await;
+        page.until("document.getElementById('remove').open").await;
+        let text = page
+            .ask("document.getElementById('remove').textContent")
+            .await
+            .unwrap();
+        let shown = data.join(name).display().to_string();
+        assert!(text.as_str().unwrap().contains(&shown), "{text}");
+        // Keeping is preset.
+        let kept = page
+            .ask("document.getElementById('remove-keep').checked")
+            .await
+            .unwrap();
+        assert_eq!(kept, json!(true));
+        if !keep {
+            page.run("document.getElementById('remove-keep').click()")
+                .await;
+        }
+        page.run("document.getElementById('remove-go').click()")
+            .await;
+        // The folder goes after the container, so the test waits for both.
+        let settled = || gone(name) && data.join(name).exists() == keep;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !settled() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(gone(name), "{name}");
+        let left = data.join(name).exists();
+        assert_eq!(left, keep, "{name}");
+        assert_eq!(data.join(format!("{name}.brood-source")).exists(), keep);
+    }
+    assert!(folder.join("projects").is_dir());
+    // A container without the label has no folder to ask about.
+    let item = r##"document.querySelector('#workspaces [data-name="gamma"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    page.run(&format!("{item}.click()")).await;
+    page.run("document.getElementById('menu-button').click()")
+        .await;
+    page.run("document.getElementById('remove-workspace').click()")
+        .await;
+    page.until("document.getElementById('remove').open").await;
+    let hidden = page
+        .ask("document.getElementById('remove-data').hidden")
+        .await
+        .unwrap();
+    assert_eq!(hidden, json!(true));
+}

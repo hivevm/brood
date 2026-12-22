@@ -69,12 +69,14 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 [
   { "name": "brood", "source": "/home/me/src/brood", "state": "running", "container": "3f2a9c81d0e4…",
     "display": true, "logins": "host", "git": "host",
+    "claudeData": "/home/me/.local/share/brood/claude/brood",
     "forwards": [
       { "port": 8000, "host_port": 8000, "label": "App", "protocol": "http", "found": false, "error": null },
       { "port": 5173, "host_port": 5174, "label": null, "protocol": null, "found": true, "error": null }
     ] },
   { "name": "hello", "source": "https://github.com/team/hello.git", "state": "exited", "container": "9be0…",
-    "display": false, "logins": "none", "git": "work", "forwards": [] }
+    "display": false, "logins": "none", "git": "work",
+    "claudeData": "/home/me/.local/share/brood/claude/hello", "forwards": [] }
 ]
 ```
 
@@ -87,6 +89,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `display` | Whether its container was created with the host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). |
 | `logins` | The logins its container was created with, as its label says: `host`, `none`, `host:claude`, or `host:gh`, or the text of an older Brood; null where it records none. |
 | `git` | The choice of git its container was created with, as its label says: `host`, `none`, or a git profile's name, or other text, which a start refuses ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)); null where it records none. |
+| `claudeData` | Its folder of Claude Code's data, as its label says; null for a container of an older Brood ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). |
 | `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, `address` where an `appPort` exposes it on another address of the host, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
 
 Status `502` with an error says the container engine could not be reached.
@@ -716,9 +719,13 @@ The terminal is a Session of the Brood Server. Closing the socket detaches from 
 runs on until it ends
 ([API-sessions-resume-where-stopped](adr/API-sessions-resume-where-stopped.md)).
 
-### `DELETE /api/v1/workspaces/{name}?force=<bool>`
+### `DELETE /api/v1/workspaces/{name}?force=<bool>&claudeData=<keep|remove>`
 
-Removes the Workspace's container with all it runs. Its clone or host folder stays. Where
+Removes the Workspace's container with all it runs. Its clone or host folder stays. Its folder of
+Claude Code's data stays too, but where `claudeData` is `remove`: then it goes with its record
+once the container is gone, following no symbolic link
+([OPS-claude-data-kept-per-workspace §10](adr/OPS-claude-data-kept-per-workspace.md)). Another
+word than `keep` or `remove` is refused with `400` before anything goes. Where
 Sessions run and `force` is not `true`, the server answers `409` and removes nothing. It does the
 same, with no Session in `sessions`, where it cannot list them: the Workspace is paused, its Brood
 Server does not answer within 10 seconds, or the engine fails while Brood asks. `error` then says
@@ -731,11 +738,43 @@ which.
 Otherwise it answers what it removed:
 
 ```json
-{ "removed": "app", "container": "3f2a9c81d0e4…", "source": "/home/me/src/app" }
+{ "removed": "app", "container": "3f2a9c81d0e4…", "source": "/home/me/src/app",
+  "claudeData": { "kept": "/home/me/.local/share/brood/claude/app" } }
 ```
 
-`404` answers a name no Workspace has, and `502` an engine that failed otherwise. The events
-stream reports the Workspace gone. The web UI asks before it removes, and again where Sessions run.
+`claudeData` is `{ "removed": "<folder>" }` where it went, and null for a container without a
+folder. A folder without its record beside it is none of Brood's and stays, answered as kept. A
+folder that could not be removed answers `500`, naming the removed container. `404` answers a name
+no Workspace has, and `502` an engine that failed otherwise. The events stream reports the
+Workspace gone. The web UI asks before it removes, with keeping the folder of Claude Code's data
+checked, and again where Sessions run.
+
+### `GET /api/v1/claude-data?size=<bool>`
+
+Each folder of Claude Code's data in the data folder that `claude.dataFolder` names, sorted by
+name ([OPS-claude-data-kept-per-workspace §11](adr/OPS-claude-data-kept-per-workspace.md)). `size`
+is measured, without following a symbolic link, only where `size=true` asks for it; otherwise it
+is null.
+
+```json
+{ "dataFolder": "/home/me/.local/share/brood/claude",
+  "folders": [
+    { "name": "app", "folder": "/home/me/.local/share/brood/claude/app", "source": "/home/me/src/app", "workspace": "app", "size": 12998451 },
+    { "name": "old", "folder": "/home/me/.local/share/brood/claude/old", "source": "https://github.com/me/old.git", "workspace": null, "size": 3250012 }
+  ] }
+```
+
+`source` is what the folder's record names, null without one; `workspace` the Workspace whose
+container's label names the folder, null where it is gone. `502` says the container engine could
+not be reached.
+
+### `DELETE /api/v1/claude-data/{name}`
+
+Removes a folder whose Workspace is gone, with its record, and answers
+`{ "removed": "<name>", "folder": "<folder>" }`. One whose Workspace exists is refused with `409`;
+`DELETE /api/v1/workspaces/{name}?claudeData=remove` removes both. `404` answers a name that is no
+folder's, `500` a folder that could not be removed, and `502` a container engine that could not be
+reached.
 
 ### `POST /api/v1/workspaces/{name}/stop?force=<bool>`
 

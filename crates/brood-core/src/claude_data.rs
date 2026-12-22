@@ -437,6 +437,159 @@ pub fn remake(host: Option<&Path>, own: &Path) -> Result<(), CoreError> {
     crate::claude::create_missing(&folders)
 }
 
+/// A folder of Claude Code's data in the data folder, as `brood claude-data ls` lists it (§11).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    /// The name of its Workspace, which is the folder's name.
+    pub name: String,
+    pub folder: PathBuf,
+    /// The source its record names; `None` without a record.
+    pub source: Option<String>,
+    /// The Workspace whose container's label names it; `None` where it is gone.
+    pub workspace: Option<String>,
+    /// Its size in bytes, where it was asked for.
+    pub size: Option<u64>,
+}
+
+/// The Workspace of `workspaces` whose label names `folder` (§2).
+fn workspace_of<'a>(
+    folder: &Path,
+    workspaces: &'a [crate::workspace::Workspace],
+) -> Option<&'a crate::workspace::Workspace> {
+    let folder = resolved(folder);
+    workspaces.iter().find(|w| {
+        let label = w.claude_data.as_deref().filter(|l| !l.is_empty());
+        label.is_some_and(|l| resolved(Path::new(l)) == folder)
+    })
+}
+
+/// The name of the Workspace of `workspaces` that has the folder `name` of the data folder `data`.
+pub fn held_by(
+    data: &Path,
+    name: &str,
+    workspaces: &[crate::workspace::Workspace],
+) -> Option<String> {
+    workspace_of(&data.join(name), workspaces).map(|w| w.name.clone())
+}
+
+/// Each folder in the data folder `data`, with its source, its Workspace among `workspaces`, and,
+/// where `size` asks for it, its size, measured without following a symbolic link (§11).
+pub fn list(
+    data: &Path,
+    workspaces: &[crate::workspace::Workspace],
+    size: bool,
+) -> Result<Vec<Kept>, CoreError> {
+    let entries = match std::fs::read_dir(data) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(CoreError::Io(e)),
+    };
+    let mut kept = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(CoreError::Io)?;
+        if !entry.file_type().map_err(CoreError::Io)?.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let folder = entry.path();
+        let record = data.join(format!("{name}{RECORD}"));
+        kept.push(Kept {
+            source: std::fs::read_to_string(record)
+                .ok()
+                .map(|r| r.trim_end().to_string()),
+            workspace: workspace_of(&folder, workspaces).map(|w| w.name.clone()),
+            size: size.then(|| measured(&folder)),
+            name,
+            folder,
+        });
+    }
+    kept.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(kept)
+}
+
+/// The bytes of the files in `folder`, its subfolders included, following no symbolic link; what
+/// cannot be read counts nothing (§11).
+fn measured(folder: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => measured(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |m| m.len()),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Removes the folder `name` of the data folder `data` and its record, where no Workspace of
+/// `workspaces` has it (§3, §11). Gives the folder.
+pub fn remove_kept(
+    data: &Path,
+    name: &str,
+    workspaces: &[crate::workspace::Workspace],
+) -> Result<PathBuf, CoreError> {
+    let plain = !name.is_empty() && name != "." && name != ".." && !name.contains('/');
+    if !plain || name.ends_with(RECORD) {
+        return Err(CoreError::Workspace(format!(
+            "'{name}' names no folder of Claude Code's data"
+        )));
+    }
+    let folder = data.join(name);
+    let is_folder = std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir());
+    if !is_folder {
+        return Err(CoreError::Workspace(format!(
+            "{} holds no folder of Claude Code's data named '{name}'; `brood claude-data ls` lists \
+             them",
+            data.display()
+        )));
+    }
+    if let Some(workspace) = workspace_of(&folder, workspaces) {
+        return Err(CoreError::Workspace(format!(
+            "the folder {} is Workspace '{}''s, which exists; `brood rm {} --claude-data remove` \
+             removes both",
+            folder.display(),
+            workspace.name,
+            workspace.name
+        )));
+    }
+    remove_folder(data, name)?;
+    Ok(folder)
+}
+
+/// Removes the folder of Claude Code's data that the container of the Workspace `name`, gone now,
+/// named by its label `label`, and its record beside it (§10). A label whose folder has no record
+/// of that name beside it names no folder of Brood's, and nothing is removed. Gives the folder.
+pub fn remove_of(label: &str, name: &str) -> Result<Option<PathBuf>, CoreError> {
+    let folder = PathBuf::from(label);
+    let clean = folder.is_absolute()
+        && folder
+            .components()
+            .all(|c| !matches!(c, std::path::Component::ParentDir));
+    let ours = clean && folder.file_name().and_then(|n| n.to_str()) == Some(name);
+    let Some(data) = folder.parent().filter(|_| ours) else {
+        return Ok(None);
+    };
+    if !data.join(format!("{name}{RECORD}")).is_file() {
+        return Ok(None);
+    }
+    remove_folder(data, name)?;
+    Ok(Some(folder))
+}
+
+/// Removes `<data>/<name>` without following a symbolic link in it, then its record (§3, §10).
+fn remove_folder(data: &Path, name: &str) -> Result<(), CoreError> {
+    match std::fs::remove_dir_all(data.join(name)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(CoreError::Io(e)),
+        _ => {}
+    }
+    match std::fs::remove_file(data.join(format!("{name}{RECORD}"))) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(CoreError::Io(e)),
+        _ => Ok(()),
+    }
+}
+
 /// Fails the start where an entry of `read_only`, read for it, has vanished, or became a symbolic
 /// link, by the engine's create (§6).
 pub fn still_there(read_only: &[PathBuf]) -> Result<(), CoreError> {
@@ -1501,5 +1654,86 @@ mod tests {
             .refuse("alpha", file, &with_base, Some(&source), Some(&label))
             .unwrap_err();
         assert!(error.to_string().contains("/.claude → /x"), "{error}");
+    }
+
+    #[test]
+    fn a_link_out_of_a_folder_is_neither_counted_nor_followed_when_it_goes() {
+        let host = Host::new("links-out");
+        let data = host.data();
+        let outside = host.root.join("outside");
+        std::fs::create_dir_all(outside.join("deep")).unwrap();
+        std::fs::write(outside.join("deep/big"), vec![0u8; 5000]).unwrap();
+        let folder = data.join("alpha");
+        std::fs::create_dir_all(folder.join("projects")).unwrap();
+        std::fs::write(folder.join("projects/t.jsonl"), "0123456789").unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("projects/out")).unwrap();
+        std::os::unix::fs::symlink(outside.join("deep/big"), folder.join("big")).unwrap();
+        std::fs::write(data.join("alpha.brood-source"), "/src/alpha\n").unwrap();
+        let kept = list(&data, &[], true).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].size, Some(10));
+        assert_eq!(kept[0].source.as_deref(), Some("/src/alpha"));
+        assert_eq!(kept[0].workspace, None);
+        assert_eq!(list(&data, &[], false).unwrap()[0].size, None);
+        remove_kept(&data, "alpha", &[]).unwrap();
+        assert!(!folder.exists() && !data.join("alpha.brood-source").exists());
+        assert_eq!(std::fs::read(outside.join("deep/big")).unwrap().len(), 5000);
+        // A name that is no folder's, or climbs out, removes nothing.
+        for name in ["", ".", "..", "a/b", "alpha", "x.brood-source"] {
+            assert!(remove_kept(&data, name, &[]).is_err(), "{name}");
+        }
+        assert!(outside.exists());
+    }
+
+    #[test]
+    fn a_folder_whose_workspace_exists_is_refused_and_a_label_without_its_record_removes_nothing() {
+        let host = Host::new("held-folder");
+        let data = host.data();
+        std::fs::create_dir_all(data.join("alpha/projects")).unwrap();
+        std::fs::write(data.join("alpha.brood-source"), "/src/alpha\n").unwrap();
+        let workspace = crate::workspace::Workspace {
+            name: "alpha".into(),
+            source: "/src/alpha".into(),
+            state: "exited".into(),
+            container: "c1".into(),
+            display: false,
+            logins: None,
+            git: None,
+            claude_data: Some(data.join("alpha").display().to_string()),
+        };
+        let error = remove_kept(&data, "alpha", std::slice::from_ref(&workspace)).unwrap_err();
+        assert!(
+            error.to_string().contains("--claude-data remove"),
+            "{error}"
+        );
+        assert!(data.join("alpha").exists());
+        assert_eq!(
+            list(&data, &[workspace], false).unwrap()[0]
+                .workspace
+                .as_deref(),
+            Some("alpha")
+        );
+        // A label of a folder without a record beside it, or of another name, is no folder of
+        // Brood's.
+        let elsewhere = host.root.join("elsewhere/alpha");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert_eq!(
+            remove_of(elsewhere.to_str().unwrap(), "alpha").unwrap(),
+            None
+        );
+        assert!(elsewhere.exists());
+        let label = data.join("alpha").display().to_string();
+        assert_eq!(remove_of(&label, "beta").unwrap(), None);
+        // Nor is a label that climbs, though it leads there, or one that is not absolute.
+        std::fs::create_dir_all(data.join("up")).unwrap();
+        let climbing = data.join("up/../alpha").display().to_string();
+        assert_eq!(remove_of(&climbing, "alpha").unwrap(), None);
+        assert_eq!(remove_of("alpha", "alpha").unwrap(), None);
+        assert!(data.join("alpha").exists());
+        assert_eq!(
+            remove_of(&label, "alpha").unwrap(),
+            Some(data.join("alpha"))
+        );
+        assert!(!data.join("alpha").exists() && !data.join("alpha.brood-source").exists());
     }
 }

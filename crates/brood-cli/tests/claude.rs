@@ -754,3 +754,60 @@ fn a_write_by_rename_in_projects_lies_in_the_workspaces_folder_and_the_settings_
     let (status, _, stderr) = scratch.brood(&["exec", "--", "sh", "-c", seed]);
     assert_eq!(status, Some(0), "{stderr}");
 }
+
+// Verifies: OPS-claude-data-kept-per-workspace
+#[test]
+#[ignore = "needs a container engine"]
+fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_removes_it() {
+    let scratch = Scratch::new("claude-data-rm");
+    let pid = std::process::id();
+    let home = scratch.home();
+    let data = Path::new(&home).join(".local/share/brood/claude");
+    let names = [
+        format!("brood-cl-keep-{pid}"),
+        format!("brood-cl-drop-{pid}"),
+    ];
+    for name in &names {
+        let folder = scratch.definition(name, false);
+        let (status, _, stderr) = scratch.brood(&["up", folder.to_str().unwrap()]);
+        assert_eq!(status, Some(0), "brood up failed: {stderr}");
+        assert!(data.join(name).is_dir(), "{name}");
+    }
+    // In use, a folder is listed with its Workspace, and cannot be removed alone.
+    let (status, stdout, stderr) = scratch.brood(&["claude-data", "ls"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains(&names[0]), "{stdout}");
+    let (status, _, stderr) = scratch.brood(&["claude-data", "rm", &names[0]]);
+    assert_ne!(status, Some(0));
+    assert!(stderr.contains("--claude-data remove"), "{stderr}");
+    // Without a terminal and without the option, the folder stays; with `remove`, it goes after
+    // the container.
+    let (status, stdout, stderr) = scratch.brood(&["rm", &names[0]]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains("brood claude-data rm"), "{stdout}");
+    assert!(data.join(&names[0]).is_dir());
+    let (status, _, stderr) = scratch.brood(&["rm", &names[1], "--claude-data", "remove"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(!data.join(&names[1]).exists());
+    assert!(!data.join(format!("{}.brood-source", names[1])).exists());
+    // The kept one is listed without a Workspace, and removed with its record.
+    let (_, stdout, _) = scratch.brood(&["claude-data", "ls"]);
+    let line = stdout
+        .lines()
+        .find(|l| l.starts_with(&names[0]))
+        .unwrap_or_default();
+    // The columns stand at fixed places: NAME 24, SIZE 10, WORKSPACE 24, SOURCE; a size such as
+    // `0 B` holds a space.
+    let column = |from: usize, to: usize| line.get(from..to.min(line.len())).unwrap_or("").trim();
+    assert_eq!(column(36, 60), "-", "no Workspace: {stdout}");
+    let size = column(25, 35);
+    assert!(!size.is_empty() && size != "-", "a size: {stdout}");
+    let source = format!("/src/{}", names[0]);
+    assert!(
+        column(61, line.len()).ends_with(&source),
+        "its source: {stdout}"
+    );
+    let (status, _, stderr) = scratch.brood(&["claude-data", "rm", &names[0]]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(!data.join(&names[0]).exists());
+}

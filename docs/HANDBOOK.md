@@ -254,6 +254,25 @@ or its host folder, stays, so that `brood up` brings it back. Where Sessions run
 them and asks on a terminal, and refuses elsewhere; `--force` removes it all the same. It refuses
 too where it cannot list them, as `brood stop` does. A Workspace that was current is no longer.
 
+Its [folder of Claude Code's data](#claude-codes-data-in-a-workspace), with its conversations and
+auto memory, stays unless you say otherwise. On a terminal, `brood rm` asks whether to remove it
+too, and keeps it on an empty answer; `--claude-data keep` and `--claude-data remove` answer without
+asking, and elsewhere it stays. The web UI's dialog *Remove* asks the same, with keeping checked.
+The folder goes only after the container, and a symbolic link in it is removed, never followed.
+
+```console
+$ brood claude-data ls
+NAME                     SIZE       WORKSPACE                SOURCE
+hello                    12.4 MiB   hello                    /home/me/src/hello
+old-api                  3.1 MiB    -                        https://github.com/me/old-api.git
+$ brood claude-data rm old-api
+```
+
+`brood claude-data ls` lists each folder with its size, its Workspace, and the source its record
+names; a folder kept from a removed Workspace has none. `brood claude-data rm <name>` removes one
+whose Workspace is gone, with its record, and refuses one in use: `brood rm <name> --claude-data
+remove` removes both. A new Workspace of the same name and source takes a kept folder up.
+
 ## 4. Agentic work
 
 ### Claude Code in a Workspace
@@ -313,7 +332,7 @@ Claude Code, and nothing of the host's: Claude Code asks for a sign-in there, an
 
 A file `<name>.brood-source` beside the folder names the source it belongs to. A new Workspace of
 the same name and source takes up a folder that is there, and the phase `claude-data-kept` says so.
-One of another source is refused, and the refusal names the folder and how to remove it. A
+One of another source is refused until `brood claude-data rm <name>` removes the folder. A
 symbolic link at the top of the host's folder refuses the start: put the file or folder itself
 there.
 
@@ -1385,7 +1404,9 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood use <name>` | make a Workspace current |
 | `brood stop <name>` | stop a Workspace and keep its container; `--force` |
 | `brood rebuild <name>` | replace a Workspace's container with one of its definition as it is now; `--no-cache`, `--force`, and the options of `brood up` but `--into` |
-| `brood rm <name>` | remove a Workspace's container; `--force` |
+| `brood rm <name>` | remove a Workspace's container; `--force`, `--claude-data keep\|remove` |
+| `brood claude-data ls` | list the folders of Claude Code's data, with their Workspaces |
+| `brood claude-data rm <name>` | remove a kept folder whose Workspace is gone |
 | `brood ping [<name>]` | place the Brood Server and print its Handshake |
 | `brood restart-server [<name>]` | start the Brood Server of this `brood` |
 | `brood shell [<name>]` | open a terminal Session |

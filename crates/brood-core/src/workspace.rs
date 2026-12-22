@@ -2419,6 +2419,9 @@ pub struct Workspace {
     /// The choice of git its container was created with, as its label says
     /// (SEC-git-config-given-read-only §11).
     pub git: Option<String>,
+    /// Its folder of Claude Code's data, as its label `brood.claudeData` says
+    /// (OPS-claude-data-kept-per-workspace §2).
+    pub claude_data: Option<String>,
 }
 
 /// The Workspaces on the engine, by name (ARC-workspaces-recorded-as-container-labels §2).
@@ -2436,6 +2439,7 @@ pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> 
                 display: has_display(&c.labels),
                 logins: c.labels.get(LOGINS_LABEL).cloned(),
                 git: c.labels.get(crate::git_config::GIT_LABEL).cloned(),
+                claude_data: c.labels.get(crate::claude_data::DATA_LABEL).cloned(),
             })
         })
         .collect();
@@ -3129,6 +3133,7 @@ pub(crate) mod tests {
             display: false,
             logins: None,
             git: None,
+            claude_data: None,
         }
     }
 
@@ -5600,6 +5605,7 @@ pub(crate) mod tests {
             display: false,
             logins: None,
             git: None,
+            claude_data: None,
         };
         for (from_url, volume_clone) in [(false, false), (true, true), (true, false)] {
             (plan.from_url, plan.volume_clone) = (from_url, volume_clone);
