@@ -915,12 +915,8 @@ async fn container_of_clone<B: Backend>(
     let Some(existing) = existing else {
         return Ok(None);
     };
-    let from_url = match existing.labels.get(FROM_URL_LABEL).map(String::as_str) {
-        Some("true") => true,
-        None | Some("") => clones::lies_in(env, &folder)?,
-        Some(_) => false,
-    };
-    Ok(from_url.then_some(existing))
+    let origin = clones::origin_of_container(&existing.labels, &folder, env, clones::Asker::Start)?;
+    Ok(origin.from_url.then_some(existing))
 }
 
 /// The plan for the clone `source` that has `container` already, which keeps the logins it has.
@@ -4244,6 +4240,12 @@ mod tests {
         // A container of a brood before the label, by the record alone.
         clones::record(&env, URL, Some(&clone)).unwrap();
         asks(None).await;
+        // A label that says the folder is the user's own wins over Brood's record and its mark.
+        let config = clone.join(".git/config");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, format!("{text}[brood]\n\tclone = a-mark\n")).unwrap();
+        let (up, ran) = start_of(Some("false"), true, Request::default()).await;
+        assert!(up.is_ok() && ran, "{up:?}");
         let _ = std::fs::remove_dir_all(&home);
     }
 
