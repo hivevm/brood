@@ -477,25 +477,46 @@ impl<'a> LoginVariables<'a> {
         (self.env)(name)
     }
 
-    /// Refuses `definition` where it read a variable of a login, naming the first such variable
-    /// and the login of each.
+    /// Refuses `definition` where it read a variable of a login, or where a mount of it reaches
+    /// one, before any call to the engine. The refusal tells the first cause, a variable before a
+    /// mount, and names each login that any of them reaches.
     fn refuse(&self, definition: &Definition) -> Result<(), CoreError> {
         let read = self.read.lock().unwrap();
-        let Some(name) = read.first() else {
-            return Ok(());
-        };
         let of = |login: &Login| {
             read.iter()
                 .any(|n| login.token_variables().contains(&n.as_str()))
         };
-        Err(CoreError::Logins {
-            logins: Login::ALL.into_iter().filter(of).collect(),
-            message: format!(
+        let variables = read.first().map(|name| {
+            let message = format!(
                 "{}: ${{localEnv:{name}}} reads a login of the host, which this Workspace does not \
                  get; --logins (logins in the API) names the logins it gets, with `--logins host` \
                  the host's own; read the definition first",
                 definition.file.display()
-            ),
+            );
+            (
+                message,
+                Login::ALL.into_iter().filter(of).collect::<Vec<_>>(),
+            )
+        });
+        // The mounts as `logins` judges them, on a copy: it takes mounts out of what it changes.
+        let mounts = match claude::apply(&mut definition.clone(), self.env, self.choice) {
+            Err(CoreError::Logins { logins, message }) => Some((message, logins)),
+            _ => None,
+        };
+        let reached: Vec<Login> = variables
+            .iter()
+            .chain(&mounts)
+            .flat_map(|(_, l)| l.clone())
+            .collect();
+        let Some((message, _)) = variables.or(mounts) else {
+            return Ok(());
+        };
+        Err(CoreError::Logins {
+            logins: Login::ALL
+                .into_iter()
+                .filter(|l| reached.contains(l))
+                .collect(),
+            message,
         })
     }
 }
@@ -4346,6 +4367,15 @@ mod tests {
                 ),
                 vec![Login::Claude, Login::Gh],
             ),
+            // A variable of one login and a mount of the other: the refusal names both.
+            (
+                format!(
+                    r#"{{ "image": "debian", "containerEnv": {{ "T": "${{localEnv:GH_TOKEN}}" }},
+                         "mounts": [ "{}" ] }}"#,
+                    mount(".claude")
+                ),
+                vec![Login::Claude, Login::Gh],
+            ),
         ] {
             let backend = volume_with(&definition);
             let request = Request::default();
@@ -4355,6 +4385,44 @@ mod tests {
                     assert_eq!(logins, programs, "{definition}")
                 }
                 other => panic!("{definition}: {:?}", other.map(|_| ())),
+            }
+        }
+    }
+
+    // Verifies: SEC-logins-sourced-per-program
+    #[test]
+    fn a_local_folder_refused_for_the_logins_names_each_program_it_reaches() {
+        let (_home, env) = env_with_profile("refused-programs");
+        let token = r#""containerEnv": { "T": "${localEnv:GH_TOKEN}" }"#;
+        let mount = |of: &str| {
+            format!(r#""mounts": [ "source=${{localEnv:HOME}}/{of},target=/m,type=bind" ]"#)
+        };
+        let none = || Logins::parse("none").unwrap();
+        for (case, property, choice, programs) in [
+            // A variable of gh and a mount of Claude Code's login.
+            (
+                "both",
+                format!("{token}, {}", mount(".claude/x")),
+                none(),
+                vec![Login::Claude, Login::Gh],
+            ),
+            // `~/.config` holds gh's login and the profiles, where Claude Code's login lies.
+            (
+                "profiles",
+                mount(".config"),
+                Logins::parse("work:claude").unwrap(),
+                vec![Login::Claude, Login::Gh],
+            ),
+        ] {
+            let source = folder(
+                case,
+                "alpha",
+                &format!(r#"{{ "image": "debian", {property} }}"#),
+            );
+            let request = Request::default();
+            match plan_folder(&source, &env, false, request, (choice, Trust::Unasked)) {
+                Err(CoreError::Logins { logins, .. }) => assert_eq!(logins, programs, "{case}"),
+                other => panic!("{case}: {:?}", other.map(|_| ())),
             }
         }
     }

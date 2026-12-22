@@ -373,7 +373,8 @@ fn refuse_ways(
 }
 
 /// How `mount` reaches a login of `kept_out`, and each such login it reaches; `None` where it
-/// reaches none. One that brood cannot judge, and one that reaches the profiles, reaches each.
+/// reaches none. One that brood cannot judge, and one that reaches the profiles, reaches each
+/// login kept out.
 fn way_to_logins(
     mount: &Mount,
     env: &dyn Fn(&str) -> Option<String>,
@@ -416,17 +417,17 @@ fn way_to_logins(
             reached.push(login);
         }
     }
-    if let Some(way) = way {
-        return Some((way, reached));
-    }
-    let folder = crate::settings::folder(env).map(|f| resolved(&f))?;
-    (source.starts_with(&folder) || folder.starts_with(&source)).then(|| {
-        let why = format!(
+    // The profiles hold a login of each program, so a way to them reaches each one kept out.
+    if let Some(folder) = crate::settings::folder(env).map(|f| resolved(&f))
+        && (source.starts_with(&folder) || folder.starts_with(&source))
+    {
+        way.get_or_insert(format!(
             "reaches brood's settings and login profiles ({})",
             folder.display()
-        );
-        (why, kept_out.to_vec())
-    })
+        ));
+        reached = kept_out.to_vec();
+    }
+    way.map(|way| (way, reached))
 }
 
 /// Refuses, whatever the choice of logins, a mount of `definition` that reaches the host's copy of

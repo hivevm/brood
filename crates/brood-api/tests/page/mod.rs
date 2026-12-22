@@ -550,15 +550,28 @@ async fn a_refused_git_url_shows_what_it_reaches_of_the_host_and_checks_none_of_
         .await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_refused_rebuild_and_a_refused_start_lead_to_what_each_was_refused_for() {
-    //! Verifies: SEC-logins-sourced-per-program SEC-host-access-asked-each-start SEC-lifecycle-and-host-commands
-    let (home, _, claude) = conversations("page-refused-rebuild");
+/// Rebuilds the Workspace `alpha` of a folder whose Definition is `definition`, with a remote where
+/// `remote` asks for it, on a page of its own; the server, the page, and the Definition's file.
+/// Without a browser, `None`.
+async fn rebuilt(
+    case: &str,
+    definition: &str,
+    remote: bool,
+) -> Option<(Served, Page, std::path::PathBuf)> {
+    let (home, _, claude) = conversations(case);
     let source = home.join("alpha");
     let file = source.join(".devcontainer.json");
     std::fs::create_dir_all(&source).unwrap();
-    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
-    std::fs::write(&file, mount).unwrap();
+    std::fs::write(&file, definition).unwrap();
+    if remote {
+        // One with a remote counts as a Git URL's.
+        std::fs::create_dir_all(source.join(".git")).unwrap();
+        std::fs::write(
+            source.join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://example.com/a.git\n",
+        )
+        .unwrap();
+    }
     // A container that does not say which logins it got is rebuilt with those of the setting.
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -568,9 +581,7 @@ async fn a_refused_rebuild_and_a_refused_start_lead_to_what_each_was_refused_for
     .unwrap();
     let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "exited")]);
     let served = Served::start_at(fake, &claude, true, None, &home).await;
-    let Some(mut page) = Page::open(&served, "refused-rebuild").await else {
-        return;
-    };
+    let mut page = Page::open(&served, case).await?;
     let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
     page.until(&format!("{item} !== null")).await;
     page.run(&format!("{item}.click()")).await;
@@ -583,7 +594,16 @@ async fn a_refused_rebuild_and_a_refused_start_lead_to_what_each_was_refused_for
     page.until("document.getElementById('rebuild').open").await;
     page.run("document.getElementById('rebuild-go').click()")
         .await;
-    // Each refusal of the rebuild for a login leads to the section of its program.
+    Some((served, page, file))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
+    //! Verifies: SEC-logins-sourced-per-program
+    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+    let Some((_served, mut page, file)) = rebuilt("page-rebuild-login", mount, false).await else {
+        return;
+    };
     let token = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
     for (told, section) in [(".claude/x", "claude"), ("GH_TOKEN", "github")] {
         if told == "GH_TOKEN" {
@@ -605,32 +625,40 @@ async fn a_refused_rebuild_and_a_refused_start_lead_to_what_each_was_refused_for
         page.run("document.getElementById('close-settings').click()")
             .await;
     }
-    // One with a remote counts as a Git URL's: what it reaches of the host is asked for.
-    std::fs::create_dir_all(source.join(".git")).unwrap();
-    std::fs::write(
-        source.join(".git/config"),
-        "[remote \"origin\"]\n\turl = https://example.com/a.git\n",
-    )
-    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_of_a_git_urls_container_refused_for_the_host_asks_for_what_it_reaches() {
+    //! Verifies: SEC-host-access-asked-each-start
     let reaches =
         r#"{ "image": "debian", "mounts": [ "source=/brood-none/cache,target=/c,type=bind" ] }"#;
-    std::fs::write(&file, reaches).unwrap();
-    page.run("document.getElementById('start-again').click()")
-        .await;
+    let Some((_served, mut page, _)) = rebuilt("page-rebuild-access", reaches, true).await else {
+        return;
+    };
     page.until(
         "!document.getElementById('start-access').hidden && \
          document.getElementById('start-access-entries').textContent.includes('/brood-none/cache') && \
          document.getElementById('start-settings').hidden",
     )
     .await;
+}
 
-    // A start of a Git URL is refused for its command on the host, which it shows.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_of_a_git_url_refused_for_its_command_on_the_host_shows_the_command() {
+    //! Verifies: SEC-lifecycle-and-host-commands
+    let (home, _, claude) = conversations("page-start-command");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-command").await else {
+        return;
+    };
     let url = "https://example.com/team/command.git";
     let into = super::clone_with(
         "into-command",
         url,
         r#"{ "image": "debian", "initializeCommand": "make env" }"#,
     );
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
     page.run(r#"document.getElementById("new").click()"#).await;
     page.run(&typed(url)).await;
     page.run(&format!(
