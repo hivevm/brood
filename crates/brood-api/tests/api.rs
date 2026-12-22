@@ -74,19 +74,23 @@ struct Fake {
     log: Log,
 }
 
-/// A container's log as the engine keeps it: each line with the second it was written in. A
-/// reader gets the lines from a second on, and then waits for the next.
+/// A container's log as the engine keeps it: each line with the time it was written at, in
+/// nanoseconds since the Unix epoch. A reader gets the lines from a second on, each after its time
+/// as `timestamps` writes it, and then waits for the next.
 #[derive(Clone, Default)]
 struct Log(Arc<LogState>);
 
 #[derive(Default)]
 struct LogState {
     /// `None` until the first line is written.
-    lines: Mutex<Option<Vec<(i64, String)>>>,
+    lines: Mutex<Option<Vec<(i128, String)>>>,
     /// How many lines some reader took and then asked for the next, or let go of.
     handled: std::sync::atomic::AtomicUsize,
-    /// How many readers are open.
+    /// How many readers are open, and how many were opened.
     readers: std::sync::atomic::AtomicUsize,
+    opened: std::sync::atomic::AtomicUsize,
+    /// Whether every reader waits before it gives a line, as an engine that is slow to answer.
+    held: std::sync::atomic::AtomicBool,
     written: tokio::sync::Notify,
 }
 
@@ -96,16 +100,82 @@ fn seconds_now() -> i64 {
     now.unwrap().as_secs() as i64
 }
 
+/// `nanos` since the Unix epoch in RFC 3339, as Docker's `timestamps` writes it: UTC, with the
+/// trailing zeros of the second's fraction dropped.
+fn rfc3339(nanos: i128) -> String {
+    let (seconds, fraction) = (
+        nanos.div_euclid(1_000_000_000),
+        nanos.rem_euclid(1_000_000_000),
+    );
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Howard Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i128::from(month <= 2);
+    let digits = format!("{fraction:09}");
+    let digits = digits.trim_end_matches('0');
+    let dot = if digits.is_empty() { "" } else { "." };
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}{dot}{digits}Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
+
 impl Log {
     /// Writes `line` now, and returns how many lines the log holds, with the second it was written
     /// in.
     fn write(&self, line: &str) -> (usize, i64) {
-        let second = seconds_now();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let mut nanos = now.unwrap().as_nanos() as i128;
         let mut lines = self.0.lines.lock().unwrap();
         let lines = lines.get_or_insert_default();
-        lines.push((second, line.to_string()));
+        // Each line has a time of its own, after the one before.
+        if let Some((last, _)) = lines.last() {
+            nanos = nanos.max(last + 1);
+        }
+        lines.push((nanos, line.to_string()));
         self.0.written.notify_waiters();
-        (lines.len(), second)
+        (lines.len(), nanos.div_euclid(1_000_000_000) as i64)
+    }
+
+    /// Holds every reader before its next line, or lets them go on.
+    fn hold(&self, held: bool) {
+        self.0.held.store(held, std::sync::atomic::Ordering::SeqCst);
+        self.0.written.notify_waiters();
+    }
+
+    /// How many readers were opened in all.
+    fn openings(&self) -> usize {
+        self.0.opened.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits until no reader is open.
+    async fn closed(&self) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.0.readers.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            assert!(Instant::now() < deadline, "a reader stays open");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Waits until `readers` readers were opened in all.
+    async fn opened(&self, readers: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.0.opened.load(std::sync::atomic::Ordering::SeqCst) < readers {
+            assert!(
+                Instant::now() < deadline,
+                "{readers} readers were not opened"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// A reader of the lines written in `since` or later, once a line was written.
@@ -114,14 +184,18 @@ impl Log {
         let at = lines
             .as_ref()?
             .iter()
-            .take_while(|(s, _)| *s < since)
+            .take_while(|(nanos, _)| nanos.div_euclid(1_000_000_000) < i128::from(since))
             .count();
         let reader = Reader {
             log: self.clone(),
             at,
         };
-        let readers = &self.0.readers;
-        readers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0
+            .readers
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0
+            .opened
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Some(Box::pin(futures_util::stream::unfold(
             reader,
             |mut reader| async move {
@@ -131,18 +205,13 @@ impl Log {
                     let written = log.written.notified();
                     tokio::pin!(written);
                     written.as_mut().enable();
-                    let next = reader
-                        .log
-                        .0
-                        .lines
-                        .lock()
-                        .unwrap()
-                        .as_ref()?
-                        .get(reader.at)
-                        .cloned();
-                    if let Some((_, line)) = next {
+                    let next = (!log.held.load(std::sync::atomic::Ordering::SeqCst))
+                        .then(|| log.lines.lock().unwrap().as_ref()?.get(reader.at).cloned())
+                        .flatten();
+                    if let Some((nanos, line)) = next {
                         reader.at += 1;
-                        let part = brood_core::LogPart::Stdout(format!("{line}\n").into_bytes());
+                        let line = format!("{} {line}\n", rfc3339(nanos));
+                        let part = brood_core::LogPart::Stdout(line.into_bytes());
                         return Some((Ok(part), reader));
                     }
                     written.await;
@@ -3321,6 +3390,46 @@ async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
         "in-the-first-pause",
         "in-the-second-pause",
         "after-the-pauses",
+    ];
+    logged(&served, &received, &lines).await;
+    let times: Vec<_> = lines
+        .map(|line| (line, times_logged(&received, line)))
+        .to_vec();
+    assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again() {
+    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, on) =
+        exporting_logs(fake.clone(), "a-pause-before-the-line-again").await;
+    fake.log.write("before-the-held-pause");
+    logged(&served, &received, &["before-the-held-pause"]).await;
+
+    served.telemetry.turn(None).unwrap();
+    let (held, second) = fake.log.write("held-over-two-pauses");
+    fake.log.handled(held).await;
+    // The log is read again once the logs are sent, but gives nothing before the second pause.
+    fake.log.hold(true);
+    let openings = fake.log.openings();
+    served.telemetry.turn(on.clone()).unwrap();
+    fake.log.opened(openings + 1).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while seconds_now() <= second {
+        assert!(Instant::now() < deadline, "the clock stands");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    served.telemetry.turn(None).unwrap();
+    fake.log.hold(false);
+    fake.log.closed().await;
+    served.telemetry.turn(on).unwrap();
+    fake.log.write("after-the-held-pauses");
+
+    let lines = [
+        "before-the-held-pause",
+        "held-over-two-pauses",
+        "after-the-held-pauses",
     ];
     logged(&served, &received, &lines).await;
     let times: Vec<_> = lines
