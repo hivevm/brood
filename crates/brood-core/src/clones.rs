@@ -131,6 +131,56 @@ pub(crate) fn origin(
     }
 }
 
+/// Who asks where the source of a container that exists came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Asker {
+    /// A start that names the container's folder.
+    Start,
+    /// A rebuild, which also counts a folder with an `origin`, as for a container from before the
+    /// label (SEC-host-access-asked-each-start, *Alternatives considered*).
+    Rebuild,
+}
+
+/// Where the source of a container that exists came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Origin {
+    /// It is a Git URL's.
+    pub(crate) from_url: bool,
+    /// The container carries the label that says where its source came from, as each container
+    /// Brood made since 0.7.0 does.
+    pub(crate) labelled: bool,
+}
+
+/// Where the source of the container with `labels`, whose folder on the host is `folder`, came
+/// from, as `asker` counts it. The one place that reads the label `brood.from-url` for it
+/// (SEC-host-access-asked-each-start §10).
+pub(crate) fn origin_of_container(
+    labels: &std::collections::HashMap<String, String>,
+    folder: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+    asker: Asker,
+) -> Result<Origin, CoreError> {
+    let label = labels
+        .get(crate::workspace::FROM_URL_LABEL)
+        .map(String::as_str);
+    let from_url = match (asker, label) {
+        (_, Some("true")) => true,
+        (Asker::Start, None | Some("")) => lies_in(env, folder)?,
+        (Asker::Start, Some(_)) => false,
+        (Asker::Rebuild, Some(_)) => {
+            crate::git::host_clone_signs(folder).0 || lies_in(env, folder)?
+        }
+        (Asker::Rebuild, None) => {
+            let (marked, has_origin) = crate::git::host_clone_signs(folder);
+            has_origin || marked || lies_in(env, folder)?
+        }
+    };
+    Ok(Origin {
+        from_url,
+        labelled: label.is_some(),
+    })
+}
+
 /// Whether a recorded clone lies in `folder`.
 pub(crate) fn lies_in(
     env: &dyn Fn(&str) -> Option<String>,

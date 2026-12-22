@@ -128,6 +128,9 @@ The seven crates and the edges allowed between them are
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one
   ([SEC-logins-given-by-trusted-sources](adr/SEC-logins-given-by-trusted-sources.md)). Its module
+  `clones` alone tells whether a container's source is a Git URL's, for a start by folder and a
+  rebuild alike
+  ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
   `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives

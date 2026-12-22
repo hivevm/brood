@@ -3,8 +3,8 @@
 
 use crate::display::has_display;
 use crate::profiles::{LOGINS_LABEL, Logins};
-use crate::workspace::{FROM_URL_LABEL, Phase, Progress, Rebuild, Request, Up, find, start};
-use crate::{Backend, CoreError, clones, git};
+use crate::workspace::{Phase, Progress, Rebuild, Request, Up, find, start};
+use crate::{Backend, CoreError, clones};
 
 /// Replaces the container of the Workspace `name` with a new one of its source and its Definition
 /// as they are now, as `request` asks, and with the logins and the display the old one had where
@@ -27,16 +27,12 @@ pub async fn rebuild<B: Backend>(
         .map_err(|e| CoreError::Workspace(e.to_string()))?;
     request.logins = request.logins.or(had);
     let folder = std::path::Path::new(&found.source);
-    let (marked, has_origin) = git::host_clone_signs(folder);
     // Its container says where a source came from. One of a brood before that label does not, and
     // a repository of it counts as a Git URL's: the record may lack its clone.
-    let from_url = match labels.get(FROM_URL_LABEL).map(String::as_str) {
-        Some("true") => true,
-        Some(_) => marked || clones::lies_in(env, folder)?,
-        None => has_origin || marked || clones::lies_in(env, folder)?,
-    };
+    let origin = clones::origin_of_container(&labels, folder, env, clones::Asker::Rebuild)?;
+    let from_url = origin.from_url;
     // Before the label of the source, an image could name the display in Brood's place.
-    let trusted = !from_url || labels.contains_key(FROM_URL_LABEL);
+    let trusted = !from_url || origin.labelled;
     if has_display(&labels) && !trusted && !request.display {
         progress(Phase::NotApplied(
             "the display, since this container does not say whether the user or its image asked \
@@ -70,7 +66,8 @@ mod tests {
     use super::*;
     use crate::display::DISPLAY_LABEL;
     use crate::fake::FakeBackend;
-    use crate::workspace::Outcome;
+    use crate::git;
+    use crate::workspace::{FROM_URL_LABEL, Outcome};
 
     const IMAGE: &str = r#"{ "image": "debian" }"#;
     const BUILD: &str = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
@@ -317,6 +314,40 @@ mod tests {
             let created = backend.created.lock().unwrap();
             let label = &created.last().unwrap().labels[FROM_URL_LABEL];
             assert_eq!(label == "true", refused, "{case}");
+        }
+    }
+
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-38
+    #[tokio::test]
+    async fn a_clone_brood_marked_or_recorded_is_a_git_urls_at_a_rebuild() {
+        // A label that says otherwise, where the clone bears Brood's mark; and no label, where the
+        // record holds the clone and its folder names no origin.
+        for (case, label, marked, recorded) in [
+            ("marked-false", Some("false"), true, false),
+            ("recorded-unlabelled", None, false, true),
+        ] {
+            let (alpha, env) = source(&format!("brood-made-{case}"), IMAGE);
+            if marked {
+                std::fs::create_dir_all(alpha.join(".git")).unwrap();
+                let text = "[brood]\n\tclone = a-mark\n";
+                std::fs::write(alpha.join(".git/config"), text).unwrap();
+            }
+            let mut backend = started(&alpha, &env).await;
+            if recorded {
+                let url = "https://example.com/alpha.git";
+                crate::clones::record(&env, url, Some(&alpha)).unwrap();
+            }
+            let labels = &mut backend.info.labels;
+            match label {
+                Some(label) => labels.insert(FROM_URL_LABEL.into(), label.into()),
+                None => labels.remove(FROM_URL_LABEL),
+            };
+            define(&alpha, DATA);
+            let result = again(&backend, &env, Request::default(), false).await;
+            assert!(
+                matches!(result, Err(CoreError::HostAccess(_))),
+                "{case}: {result:?}"
+            );
         }
     }
 
