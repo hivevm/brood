@@ -576,6 +576,26 @@ link that would answer can be missing as well.
 | `500` | The folder could not be read for another reason. |
 | `504` | The folder did not answer within 10 seconds, such as one on a network mount. |
 
+### `GET /api/v1/start/preview?source=<source>&into=<folder>`
+
+What a start of `source` with `into` takes, as the start below decides it, without starting
+anything. `into` is optional and means what it means in the start's request:
+
+```json
+{ "gitUrl": true, "into": "/home/me/src", "intoFromSetting": true, "name": "hello", "clonesTo": "/home/me/src/hello" }
+```
+
+`gitUrl` says whether `source` is a Git URL: one with a scheme, such as `https://`, or one of the
+form `user@host:path`. Any other source is a folder, `foo` included, as `brood up` takes it. `into`
+is the host folder a Git URL is cloned into, or `null` for the volume `dc-projects` and for a
+folder. `intoFromSetting` says whether the setting `start.cloneInto` gave `into`, which it does only
+where the query names no `into`. `name` is the name of the Workspace: the repository's name for a
+Git URL, the folder's name for a folder. It is `null` where the start would refuse the name.
+`clonesTo` is the folder of the clone on the host, which the Workspace names as its source, or
+`null` for a clone in the volume and for a folder. Where the setting gave `into` and the volume
+holds the URL's clone already, the start keeps that clone, which the preview does not see. A request
+without `source` gets `400`, and settings that cannot be read get `500`.
+
 ### `GET /api/v1/start`
 
 Starts a local folder or a Git URL as a Workspace, as `brood up` does, and reports each step as
@@ -646,6 +666,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 | `{"error":"…","hostCommand":"\"make env\""}` | The start was refused for the `initializeCommand` of a Git URL's Definition. `hostCommand` is the command on one line, a string, an array, or an object as in the Definition. Its variables are filled in, so it may hold the value of one. |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
+| `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a mount or a variable such as `GH_TOKEN` ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
 runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude

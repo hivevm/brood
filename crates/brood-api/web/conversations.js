@@ -29,8 +29,9 @@ function parsed(lines) {
   });
 }
 
-// What Claude Code or an editor puts into a user's message beside what the user wrote.
-const ADDED = /^\s*<(task-notification|system-reminder|local-command-\w+|bash-\w+|ide_\w+)\b/;
+// What Claude Code or an editor puts into a user's message beside what the user wrote. A
+// notification is one only as the whole text: before more text, the user pasted it.
+const ADDED = /^\s*(?:<(system-reminder|local-command-\w+|bash-\w+|ide_\w+)\b|<task-notification>[\s\S]*<\/task-notification>\s*$)/;
 
 // What stands in `text` from the first `open` to the first `close` after it, or to the last one;
 // null without both.

@@ -146,11 +146,9 @@ pub fn offered(env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
 }
 
 /// Whether the Workspace of `plan` shows its windows on the host's display: as the user asked, or
-/// as a local folder's Definition asks (SEC-host-display-for-workspace §1), or as the container a
-/// rebuild replaces had it.
+/// as a local folder's Definition asks (SEC-host-display-for-workspace §1).
 pub fn wanted(plan: &Plan) -> bool {
-    let had = plan.request.rebuild.is_some_and(|r| r.had_display);
-    plan.request.display || had || (plan.definition.brood.display && !plan.from_url)
+    plan.request.display || (plan.definition.brood.display && !plan.from_url)
 }
 
 /// Gives `spec` the host's `display`: its binds, its variables, its devices with their groups,
@@ -215,14 +213,16 @@ pub struct Start {
 /// again keeps what it was created with (§5), and one without the display is named with the
 /// commands that create it anew. A display the user asked for and the host lacks refuses the
 /// start; one a Definition asks for is named as not given, so that a Definition asks it of every
-/// host (§6). It names to `progress` what it does not give.
+/// host (§6). It names to `progress` what it does not give. A rebuild gives it where the old
+/// container `had` it (API-workspace-rebuilt-from-its-definition §5).
 pub async fn start<B: Backend>(
     backend: &B,
     plan: &Plan,
     step: &Step,
+    had: bool,
     progress: Progress<'_>,
 ) -> Result<Start, CoreError> {
-    let wanted = wanted(plan);
+    let wanted = had || wanted(plan);
     let display = if wanted && matches!(step, Step::Create) {
         match plan.display_reader.read(&plan.name) {
             Ok(display) => Some(display),

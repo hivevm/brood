@@ -169,6 +169,10 @@ The seven crates and the edges allowed between them are
   `logins` lists, makes, and removes the login profiles, and answers which logins a start without a
   choice gives, and never a login
   ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). Its module
+  `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
+  Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
+  the page works out none of them
+  ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). Its module
   `conversations` lists a Workspace's conversations with Claude Code and passes their transcripts
   on unread
   ([API-conversations-listed-by-transcript](adr/API-conversations-listed-by-transcript.md)). Its
@@ -178,7 +182,9 @@ The seven crates and the edges allowed between them are
   container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
   `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
   over OTLP, by HTTP or gRPC
-  ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)), and
+  ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). It reads the counts,
+  the settings, and the Workspaces' logs and Sessions for it in tasks of its own, which `serve`
+  starts through `follow` and which end with `serve`. It
   keeps whether each signal arrived there
   ([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)). Its
   `Holder` holds the forwards of every running Workspace for `brood daemon`, and its `found_rule`
@@ -390,7 +396,10 @@ The files and processes services ride the same tunnel (G-7):
 
 `brood up <folder>`:
 
-1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
+1. `workspace::start` takes the call's `workspace::Request`, which holds what the caller asked
+   alone, beside the `settings::Filled` that the module `settings` makes of the settings: the
+   default logins, the trusted sources, the folder to clone into, and the telemetry. Before it
+   calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
    its Definition. A property outside the subset ends it here. The call, else the setting
    `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
    trusted source's. The choice names a source for each program. Where a login is given, the module
@@ -416,8 +425,12 @@ The files and processes services ride the same tunnel (G-7):
    label `brood.from-url` that it is of a Git URL, step 1 runs again by the rules of one. A
    container without that label counts as such where `clones.json` names the folder. Brood looks
    such a folder up before step 1, and one with a link on the way to its Definition too
-   ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). It refuses a
-   name another source holds, and starts again the container of the same source where it is stopped.
+   ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). The steps of
+   step 1 that check the Definition stand once, in `workspace::Checking`, for each source. One
+   function of the module `profiles` reads the label `brood.logins`. A start of an existing
+   container, a rebuild, and the removal of a login profile each refuse a label it cannot read and
+   name it. Brood refuses a name another source holds, and starts again the container of the same
+   source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
    leaves out, and builds it with the classic builder and the arguments and target. The image is
@@ -544,8 +557,8 @@ through a symbolic link, and a build reads nothing outside it.
    [OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). A layer makes a
    span of each request, and the start stream one with its phases as events. One task reads the
    counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's
-   log stream, resumed after a stop, and each process Session found running through a watcher on a
-   tunnel of its own
+   log stream, resumed after a stop, and after a pause of the logs from the line not sent, and each
+   process Session found running through a watcher on a tunnel of its own
    ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
    running and paused Workspaces and the daemon, which run on, with the command that ends each.
@@ -572,10 +585,13 @@ The API's `POST` on `stop` does the same with `force`
 ([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
 `brood rebuild <name> [--no-cache] [--force]` asks and refuses in the same way. The module
-`rebuild` of `brood-core` then reads the old container's logins and display from its labels, and
-runs `workspace::start` on its source with them. The label `brood.from-url` tells a Git URL's clone
-in a host folder from a folder the user named, which needs no permission for the host. That start
-treats the Workspace as a new one until the image is there. It creates a container like the new one
+`rebuild` of `brood-core` then reads the old container's logins and display from its labels. It
+plans its source by the steps of a start, and brings it up by `workspace::bring_up`, the steps
+after the refusals of a start, as a new Workspace whatever state the old container is in. The
+request of a rebuild holds no mark of one: what differs reaches those steps as
+`workspace::Replacing`, the old container, the images set aside, and its display. The label
+`brood.from-url` tells a Git URL's clone in a host folder from a folder the user named, which
+needs no permission for the host. Once the image is there, it creates a container like the new one
 on trial and without the Workspace's labels, removes both it and the old one, and creates the new
 one. With `--no-cache`, the module `aside` moves the tags of its images to names
 under `brood-replaced` meanwhile, and back where the rebuild fails. The API's `POST` on `rebuild`

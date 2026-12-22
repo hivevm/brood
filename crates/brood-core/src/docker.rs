@@ -481,6 +481,10 @@ impl Backend for DockerBackend {
             .stderr(true)
             .follow(true)
             .since(i32::try_from(since).unwrap_or(0))
+            // The time of each line, by which a follower goes on after the last it sent. The
+            // follower assumes a container without a TTY, as `create` makes: only then does bollard
+            // give one frame per message of the engine.
+            .timestamps(true)
             .build();
         Ok(log_stream(self.docker.logs(container, Some(options))))
     }

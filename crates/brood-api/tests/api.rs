@@ -70,6 +70,257 @@ struct Fake {
     data_folders: Arc<Mutex<Vec<std::path::PathBuf>>>,
     /// The CPUs the engine reports; 0 where it reports none.
     cpus: Arc<std::sync::atomic::AtomicU64>,
+    /// The log of `id-alpha`, once the test writes a line to it; until then, each log is one line.
+    log: Log,
+}
+
+/// A container's log as the engine keeps it: each part of a line with its stream and the time the
+/// engine gave it, in nanoseconds since the Unix epoch. A reader gets the parts of a second and
+/// later, in the order they were kept, each after its time as `timestamps` writes it, and then
+/// waits for the next.
+#[derive(Clone, Default)]
+struct Log(Arc<LogState>);
+
+#[derive(Default)]
+struct LogState {
+    /// `None` until the first line is written.
+    lines: Mutex<Option<Vec<Part>>>,
+    /// How many lines some reader took and then asked for the next, or let go of.
+    handled: std::sync::atomic::AtomicUsize,
+    /// How many readers are open, and how many were opened.
+    readers: std::sync::atomic::AtomicUsize,
+    opened: std::sync::atomic::AtomicUsize,
+    /// Whether every reader waits before it gives a line, as an engine that is slow to answer.
+    held: std::sync::atomic::AtomicBool,
+    written: tokio::sync::Notify,
+}
+
+/// The seconds since the Unix epoch.
+fn seconds_now() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap().as_secs() as i64
+}
+
+/// A part of a line of a `Log`.
+#[derive(Clone)]
+struct Part {
+    nanos: i128,
+    text: String,
+    error: bool,
+    /// Whether the line ends with it.
+    ends: bool,
+}
+
+/// The longest part of a line Docker keeps; a longer line is kept in parts.
+const ENGINE_PART: usize = 16 * 1024;
+
+/// `nanos` since the Unix epoch in RFC 3339, as Docker's `timestamps` writes it: UTC, with nine
+/// digits of the second.
+fn rfc3339(nanos: i128) -> String {
+    let (seconds, fraction) = (
+        nanos.div_euclid(1_000_000_000),
+        nanos.rem_euclid(1_000_000_000),
+    );
+    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+    // Howard Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i128::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{fraction:09}Z",
+        rest / 3600,
+        rest / 60 % 60,
+        rest % 60
+    )
+}
+
+impl Log {
+    /// Writes `line` now, and returns how many lines the log holds, with the second it was written
+    /// in.
+    fn write(&self, line: &str) -> (usize, i64) {
+        let times = self.write_parts(line, false);
+        let lines = self.0.lines.lock().unwrap().as_ref().unwrap().len();
+        (lines, times[0].div_euclid(1_000_000_000) as i64)
+    }
+
+    /// Writes `line` to standard error where `error`, else to standard output, now, in parts of at
+    /// most 16 KiB, as Docker keeps a long one; returns the time of each part.
+    fn write_parts(&self, line: &str, error: bool) -> Vec<i128> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let mut nanos = now.unwrap().as_nanos() as i128;
+        let mut lines = self.0.lines.lock().unwrap();
+        let lines = lines.get_or_insert_default();
+        // Each part has a time of its own, after the one before.
+        if let Some(last) = lines.iter().map(|p| p.nanos).max() {
+            nanos = nanos.max(last + 1);
+        }
+        let texts: Vec<&str> = if line.is_empty() {
+            vec![""]
+        } else {
+            (0..line.len())
+                .step_by(ENGINE_PART)
+                .map(|at| &line[at..line.len().min(at + ENGINE_PART)])
+                .collect()
+        };
+        let mut times = Vec::new();
+        for (n, text) in texts.iter().enumerate() {
+            lines.push(Part {
+                nanos: nanos + n as i128,
+                text: text.to_string(),
+                error,
+                ends: n + 1 == texts.len(),
+            });
+            times.push(nanos + n as i128);
+        }
+        self.0.written.notify_waiters();
+        times
+    }
+
+    /// Keeps `line` of standard error where `error`, else of standard output, with the time
+    /// `nanos`, after every part kept before, whatever their times.
+    fn write_at(&self, nanos: i128, line: &str, error: bool) {
+        let mut lines = self.0.lines.lock().unwrap();
+        lines.get_or_insert_default().push(Part {
+            nanos,
+            text: line.to_string(),
+            error,
+            ends: true,
+        });
+        self.0.written.notify_waiters();
+    }
+
+    /// Keeps `text` now as a part of standard output that ends its line where `ends`, as Docker
+    /// keeps the parts of a long line; returns how many parts the log holds.
+    fn write_part(&self, text: &str, ends: bool) -> usize {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let mut lines = self.0.lines.lock().unwrap();
+        let lines = lines.get_or_insert_default();
+        let last = lines.iter().map(|p| p.nanos + 1).max().unwrap_or(0);
+        lines.push(Part {
+            nanos: (now.unwrap().as_nanos() as i128).max(last),
+            text: text.to_string(),
+            error: false,
+            ends,
+        });
+        self.0.written.notify_waiters();
+        lines.len()
+    }
+
+    /// Holds every reader before its next line, or lets them go on.
+    fn hold(&self, held: bool) {
+        self.0.held.store(held, std::sync::atomic::Ordering::SeqCst);
+        self.0.written.notify_waiters();
+    }
+
+    /// How many readers were opened in all.
+    fn openings(&self) -> usize {
+        self.0.opened.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Waits until no reader is open.
+    async fn closed(&self) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.0.readers.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+            assert!(Instant::now() < deadline, "a reader stays open");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// Waits until `readers` readers were opened in all.
+    async fn opened(&self, readers: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.0.opened.load(std::sync::atomic::Ordering::SeqCst) < readers {
+            assert!(
+                Instant::now() < deadline,
+                "{readers} readers were not opened"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
+    /// A reader of the lines written in `since` or later, once a line was written.
+    fn read_from(&self, since: i64) -> Option<brood_core::LogStream> {
+        self.0.lines.lock().unwrap().as_ref()?;
+        let reader = Reader {
+            log: self.clone(),
+            at: 0,
+        };
+        self.0
+            .readers
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.0
+            .opened
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(Box::pin(futures_util::stream::unfold(
+            reader,
+            move |mut reader| async move {
+                reader.done();
+                loop {
+                    let log = reader.log.0.clone();
+                    let written = log.written.notified();
+                    tokio::pin!(written);
+                    written.as_mut().enable();
+                    let next = (!log.held.load(std::sync::atomic::Ordering::SeqCst))
+                        .then(|| log.lines.lock().unwrap().as_ref()?.get(reader.at).cloned())
+                        .flatten();
+                    if let Some(next) = next {
+                        reader.at += 1;
+                        if next.nanos.div_euclid(1_000_000_000) < i128::from(since) {
+                            continue;
+                        }
+                        let end = if next.ends { "\n" } else { "" };
+                        let bytes = format!("{} {}{end}", rfc3339(next.nanos), next.text);
+                        let bytes = bytes.into_bytes();
+                        let part = if next.error {
+                            brood_core::LogPart::Stderr(bytes)
+                        } else {
+                            brood_core::LogPart::Stdout(bytes)
+                        };
+                        return Some((Ok(part), reader));
+                    }
+                    written.await;
+                }
+            },
+        )))
+    }
+
+    /// Waits until some reader has handled the first `lines` lines, or none is open to read them.
+    async fn handled(&self, lines: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let state = &self.0;
+        let open = || state.readers.load(std::sync::atomic::Ordering::SeqCst) > 0;
+        while open() && state.handled.load(std::sync::atomic::Ordering::SeqCst) < lines {
+            assert!(Instant::now() < deadline, "no reader handled {lines} lines");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+/// A reader of a `Log`, past the lines before `at`.
+struct Reader {
+    log: Log,
+    at: usize,
+}
+
+impl Reader {
+    fn done(&self) {
+        let handled = &self.log.0.handled;
+        handled.fetch_max(self.at, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.done();
+        let readers = &self.log.0.readers;
+        readers.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl Fake {
@@ -288,8 +539,18 @@ impl Backend for Fake {
     async fn logs(&self, _: &str) -> Result<String, CoreError> {
         Ok(self.helper.lock().unwrap().1.clone())
     }
-    async fn follow_logs(&self, _: &str, since: i64) -> Result<brood_core::LogStream, CoreError> {
+    async fn follow_logs(
+        &self,
+        container: &str,
+        since: i64,
+    ) -> Result<brood_core::LogStream, CoreError> {
         self.followed_since.lock().unwrap().push(since);
+        if let Some(read) = (container == "id-alpha")
+            .then(|| self.log.read_from(since))
+            .flatten()
+        {
+            return Ok(read);
+        }
         let line = brood_core::LogPart::Stdout(b"hello from the container\n".to_vec());
         Ok(Box::pin(futures_util::stream::iter([Ok(line)])))
     }
@@ -1232,21 +1493,19 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
             .contains("--logins host"),
         "{refused}"
     );
-    // By these words the web UI knows the refusal, and offers the start with the host's logins.
-    let app = include_str!("../web/app.js");
-    let words = app
-        .split("const loginsRefused = \"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("loginsRefused in app.js");
+    // By this field the web UI knows the refusal, and leads to where the login is given.
+    assert_eq!(
+        refused["logins"],
+        serde_json::json!(["claude"]),
+        "{refused}"
+    );
     let definition = clone.join(".devcontainer.json");
     let mount = std::fs::read_to_string(&definition).unwrap();
     let variable = r#"{ "image": "debian", "remoteEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
-    for reaches in [variable, &mount] {
+    for (reaches, programs) in [(variable, ["gh"]), (&mount, ["claude"])] {
         std::fs::write(&definition, reaches).unwrap();
         let (_, refused) = start_over(&served, request(false)).await;
-        let error = refused["error"].as_str().unwrap_or_default();
-        assert!(error.contains(words), "{refused}");
+        assert_eq!(refused["logins"], serde_json::json!(programs), "{refused}");
     }
     // With the login, the path takes its own permission.
     let mut shared = request(true);
@@ -1255,6 +1514,57 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     let (phases, done) = start_over(&served, shared).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
+}
+
+// Verifies: SEC-logins-sourced-per-program
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_own() {
+    let served = Served::start(Fake::default()).await;
+    let folder = scratch().join("refused-logins").join("logins");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mount = |of: &str| format!("source=${{localEnv:HOME}}/{of}/x,target=/{of},type=bind");
+    let (claude, gh) = (mount(".claude"), mount(".config/gh"));
+    let mounts = |list: &[&str]| format!(r#"{{ "image": "debian", "mounts": {list:?} }}"#);
+    let env = |names: &[&str]| {
+        let env = names
+            .iter()
+            .map(|n| (n.to_string(), format!("${{localEnv:{n}}}")));
+        let env: serde_json::Map<_, _> = env.map(|(k, v)| (k, v.into())).collect();
+        serde_json::json!({ "image": "debian", "containerEnv": env }).to_string()
+    };
+    let cases = [
+        // A mount of a login, by the program whose login the start does not give.
+        (mounts(&[&gh]), "host:claude", vec!["gh"]),
+        (mounts(&[&claude]), "host:gh", vec!["claude"]),
+        (mounts(&[&claude, &gh]), "none", vec!["claude", "gh"]),
+        (mounts(&[&gh, &claude]), "none", vec!["claude", "gh"]),
+        // A variable of a login the Definition reads from the host.
+        (env(&["GH_TOKEN"]), "host:claude", vec!["gh"]),
+        (env(&["ANTHROPIC_API_KEY"]), "host:gh", vec!["claude"]),
+        (
+            env(&["GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]),
+            "none",
+            vec!["claude", "gh"],
+        ),
+    ];
+    for (definition, logins, programs) in cases {
+        std::fs::write(folder.join(".devcontainer.json"), &definition).unwrap();
+        let request = serde_json::json!({
+            "source": folder.display().to_string(), "claude": false, "logins": logins,
+        });
+        let (_, refused) = start_over(&served, request).await;
+        assert!(refused["error"].is_string(), "{definition}: {refused}");
+        assert_eq!(
+            refused["logins"],
+            serde_json::json!(programs),
+            "{definition}: {refused}"
+        );
+    }
+    // A refusal of another kind names no logins.
+    let request = serde_json::json!({ "source": "relative/folder" });
+    let (_, refused) = start_over(&served, request).await;
+    assert!(refused["error"].is_string(), "{refused}");
+    assert!(refused.get("logins").is_none(), "{refused}");
 }
 
 // Verifies: SEC-logins-sourced-per-program
@@ -1557,6 +1867,121 @@ async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_u
             "{query}"
         );
     }
+}
+
+// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_setting_clones_it() {
+    let json = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
+    let escaped = |text: &str| {
+        text.replace('@', "%40")
+            .replace(':', "%3A")
+            .replace('/', "%2F")
+    };
+    let preview = |source: &str, into: Option<&str>| {
+        let into = into.map_or(String::new(), |i| format!("&into={}", escaped(i)));
+        format!("/api/v1/start/preview?source={}{into}", escaped(source))
+    };
+    let url = "https://example.com/me/app.git";
+    let scp = "git@example.com:me/app.git";
+    // Without the setting, a Git URL clones into the volume.
+    let served = Served::start(Fake::default()).await;
+    let (status, body) = served.send("GET", &preview(url, None)).await;
+    assert_eq!(
+        (status, json(&body)),
+        (
+            200,
+            serde_json::json!({
+                "gitUrl": true, "into": null, "intoFromSetting": false, "name": "app",
+                "clonesTo": null,
+            })
+        )
+    );
+
+    let home = scratch().join("home-of-preview");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "start.cloneInto": "/src" }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::default(), "claude", false, None, &home).await;
+    // `foo` is a folder to `brood up`, as are a path and a home's; the setting fills in no folder.
+    for (folder, name) in [
+        ("foo", "foo"),
+        ("/home/me/app", "app"),
+        ("~/app", "app"),
+        ("./app", "app"),
+    ] {
+        let (status, body) = served.send("GET", &preview(folder, None)).await;
+        assert_eq!(
+            (status, json(&body)),
+            (
+                200,
+                serde_json::json!({
+                    "gitUrl": false, "into": null, "intoFromSetting": false, "name": name,
+                    "clonesTo": null,
+                })
+            ),
+            "{folder}"
+        );
+    }
+    // The setting's folder holds where the start names none; one the start names wins, and an
+    // empty one is the volume.
+    for (source, into, answer) in [
+        (url, None, ("/src", true, "/src/app")),
+        (scp, None, ("/src", true, "/src/app")),
+        (
+            url,
+            Some("/home/me/src/"),
+            ("/home/me/src/", false, "/home/me/src/app"),
+        ),
+    ] {
+        let (status, body) = served.send("GET", &preview(source, into)).await;
+        let (into, from_setting, clones_to) = answer;
+        assert_eq!(
+            (status, json(&body)),
+            (
+                200,
+                serde_json::json!({
+                    "gitUrl": true, "into": into, "intoFromSetting": from_setting, "name": "app",
+                    "clonesTo": clones_to,
+                })
+            ),
+            "{source}"
+        );
+    }
+    let (status, body) = served.send("GET", &preview(url, Some(""))).await;
+    let answer = json(&body);
+    assert_eq!(
+        (
+            status,
+            &answer["into"],
+            &answer["intoFromSetting"],
+            &answer["clonesTo"]
+        ),
+        (
+            200,
+            &serde_json::Value::Null,
+            &serde_json::json!(false),
+            &serde_json::Value::Null
+        )
+    );
+    // A URL whose path names no repository gives no name, as the start refuses it.
+    let (status, body) = served
+        .send("GET", &preview("https://example.com/", None))
+        .await;
+    let answer = json(&body);
+    assert_eq!(
+        (status, &answer["name"], &answer["clonesTo"]),
+        (200, &serde_json::Value::Null, &serde_json::Value::Null)
+    );
+    let (status, body) = served.send("GET", "/api/v1/start/preview").await;
+    assert_eq!(status, 400);
+    assert!(
+        json(&body)["error"].as_str().unwrap().contains("source"),
+        "{body:?}"
+    );
 }
 
 // Verifies: SEC-logins-sourced-per-program
@@ -2952,6 +3377,245 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     let answer = telemetry_once(&served, |_| true).await;
     assert_eq!(answer["signals"]["logs"]["url"], format!("{first}/v1/logs"));
+}
+
+/// How often `needle` arrived at the collector's logs, over every body.
+fn times_logged(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, needle: &str) -> usize {
+    let received = received.lock().unwrap();
+    let bodies = received.iter().filter(|(path, _)| path == "/v1/logs");
+    bodies
+        .map(|(_, body)| {
+            body.windows(needle.len())
+                .filter(|w| *w == needle.as_bytes())
+                .count()
+        })
+        .sum()
+}
+
+/// Waits until the collector has received each of `needles` in its logs.
+async fn logged(served: &Served, received: &Received, needles: &[&str]) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let flushed = served.telemetry.clone();
+        tokio::task::spawn_blocking(move || flushed.flush())
+            .await
+            .unwrap();
+        let missing: Vec<_> = needles
+            .iter()
+            .filter(|needle| times_logged(received, needle) == 0)
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the collector lacks {missing:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// A `brood serve` over `fake` that sends to a collector of the test's own, as `--otlp` names it,
+/// with what the collector received, and the export to turn on again after a pause.
+async fn exporting_logs(
+    fake: Fake,
+    case: &str,
+) -> (Served, Received, Option<brood_api::telemetry::Collector>) {
+    let home = scratch().join(format!("home-of-{case}"));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let (url, received) = collector().await;
+    let program = stub().display().to_string();
+    let served = Served::start_at(fake, &program, false, Some(&url), &home).await;
+    let home = home.display().to_string();
+    let env = move |name: &str| (name == "HOME").then(|| home.clone());
+    let kept = brood_core::settings::Kept::read(&env).unwrap_or_default();
+    let on = brood_api::telemetry::collector(&kept, Some(&url), &env).unwrap();
+    (served, received, on)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
+    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, on) = exporting_logs(fake.clone(), "two-pauses").await;
+    fake.log.write("before-the-pauses");
+    logged(&served, &received, &["before-the-pauses"]).await;
+
+    served.telemetry.turn(None).unwrap();
+    let (first, second) = fake.log.write("in-the-first-pause");
+    fake.log.handled(first).await;
+    served.telemetry.turn(on.clone()).unwrap();
+    // The second pause begins in a later second, by which the engine's log is read anew.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while seconds_now() <= second {
+        assert!(Instant::now() < deadline, "the clock stands");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    served.telemetry.turn(None).unwrap();
+    let (then, _) = fake.log.write("in-the-second-pause");
+    fake.log.handled(then).await;
+    served.telemetry.turn(on).unwrap();
+    fake.log.write("after-the-pauses");
+
+    let lines = [
+        "before-the-pauses",
+        "in-the-first-pause",
+        "in-the-second-pause",
+        "after-the-pauses",
+    ];
+    logged(&served, &received, &lines).await;
+    let times: Vec<_> = lines
+        .map(|line| (line, times_logged(&received, line)))
+        .to_vec();
+    assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again() {
+    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, on) =
+        exporting_logs(fake.clone(), "a-pause-before-the-line-again").await;
+    fake.log.write("before-the-held-pause");
+    logged(&served, &received, &["before-the-held-pause"]).await;
+
+    served.telemetry.turn(None).unwrap();
+    let (held, second) = fake.log.write("held-over-two-pauses");
+    fake.log.handled(held).await;
+    // The log is read again once the logs are sent, but gives nothing before the second pause.
+    fake.log.hold(true);
+    let openings = fake.log.openings();
+    served.telemetry.turn(on.clone()).unwrap();
+    fake.log.opened(openings + 1).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while seconds_now() <= second {
+        assert!(Instant::now() < deadline, "the clock stands");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    served.telemetry.turn(None).unwrap();
+    fake.log.hold(false);
+    fake.log.closed().await;
+    served.telemetry.turn(on).unwrap();
+    fake.log.write("after-the-held-pauses");
+
+    let lines = [
+        "before-the-held-pause",
+        "held-over-two-pauses",
+        "after-the-held-pauses",
+    ];
+    logged(&served, &received, &lines).await;
+    let times: Vec<_> = lines
+        .map(|line| (line, times_logged(&received, line)))
+        .to_vec();
+    assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_of_one_stream_timed_before_one_of_the_other_kept_before_it_arrives() {
+    //! Verifies: OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, _) = exporting_logs(fake.clone(), "two-streams-timed-apart").await;
+    fake.log.write("before-the-two-streams");
+    logged(&served, &received, &["before-the-two-streams"]).await;
+
+    // The engine times each stream on its own, and keeps the later time first.
+    let [now, ..] = fake.log.write_parts("between-the-two-streams", false)[..] else {
+        unreachable!()
+    };
+    fake.log
+        .write_at(now + 2_000_000, "stdout-timed-later", false);
+    fake.log
+        .write_at(now + 1_000_000, "stderr-timed-earlier", true);
+    fake.log.write("after-the-two-streams");
+
+    let lines = [
+        "before-the-two-streams",
+        "between-the-two-streams",
+        "stdout-timed-later",
+        "stderr-timed-earlier",
+        "after-the-two-streams",
+    ];
+    logged(&served, &received, &lines).await;
+    let times: Vec<_> = lines
+        .map(|line| (line, times_logged(&received, line)))
+        .to_vec();
+    assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_times() {
+    //! Verifies: OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, _) = exporting_logs(fake.clone(), "a-line-in-parts").await;
+    let first = "a".repeat(ENGINE_PART);
+    let rest = format!("{}-the-end-of-a-long-line", "b".repeat(100));
+    let times = fake.log.write_parts(&format!("{first}{rest}"), false);
+    assert_eq!(times.len(), 2);
+    fake.log.write("after-a-long-line");
+
+    logged(&served, &received, &[&first, &rest, "after-a-long-line"]).await;
+    assert_eq!(times_logged(&received, &first), 1);
+    assert_eq!(times_logged(&received, &rest), 1);
+    for time in times {
+        let time = rfc3339(time);
+        assert_eq!(times_logged(&received, &time), 0, "{time} was sent");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_the_engine_keeps_in_parts_across_a_pause_sends_each_part_once() {
+    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, on) = exporting_logs(fake.clone(), "a-line-in-parts-paused").await;
+    let first = "c".repeat(ENGINE_PART);
+    let rest = format!("{}-the-end-of-a-paused-long-line", "d".repeat(100));
+    fake.log.write_part(&first, false);
+    logged(&served, &received, &[&first]).await;
+
+    served.telemetry.turn(None).unwrap();
+    let parts = fake.log.write_part(&rest, true);
+    fake.log.handled(parts).await;
+    served.telemetry.turn(on).unwrap();
+    fake.log.write("after-a-paused-long-line");
+
+    logged(
+        &served,
+        &received,
+        &[&first, &rest, "after-a-paused-long-line"],
+    )
+    .await;
+    assert_eq!(times_logged(&received, &first), 1);
+    assert_eq!(times_logged(&received, &rest), 1);
+    assert_eq!(times_logged(&received, "after-a-paused-long-line"), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_line_written_across_a_short_pause_arrives_twice() {
+    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, on) = exporting_logs(fake.clone(), "a-short-pause").await;
+    fake.log.write("before-a-short-pause");
+    logged(&served, &received, &["before-a-short-pause"]).await;
+
+    served.telemetry.turn(None).unwrap();
+    let (during, _) = fake.log.write("in-a-short-pause");
+    fake.log.handled(during).await;
+    served.telemetry.turn(on).unwrap();
+    let (after, _) = fake.log.write("after-a-short-pause");
+    fake.log.handled(after).await;
+    logged(&served, &received, &["in-a-short-pause"]).await;
+    // Written once the pause is over and done with, so it arrives after any line sent again.
+    fake.log.write("once-the-short-pause-is-over");
+
+    let lines = [
+        "before-a-short-pause",
+        "in-a-short-pause",
+        "after-a-short-pause",
+        "once-the-short-pause-is-over",
+    ];
+    logged(&served, &received, &lines).await;
+    let times: Vec<_> = lines
+        .map(|line| (line, times_logged(&received, line)))
+        .to_vec();
+    assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
 }
 
 #[tokio::test(flavor = "multi_thread")]

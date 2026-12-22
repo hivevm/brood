@@ -1,10 +1,17 @@
 //! Replacing a Workspace's container with a new one of its source and its Definition as they are now
-//! (API-workspace-rebuilt-from-its-definition).
+//! (API-workspace-rebuilt-from-its-definition). A rebuild plans its source and brings it up by the
+//! steps of a start; what differs is decided here: where the source came from, what the old
+//! container gives the new one, and that a new one is made whatever state the old one is in.
 
+use std::path::Path;
+
+use crate::aside::Aside;
 use crate::display::has_display;
-use crate::profiles::{LOGINS_LABEL, Logins};
-use crate::workspace::{Phase, Progress, Rebuild, Request, Up, find, start};
-use crate::{Backend, CoreError, clones};
+use crate::profiles::logins_of_label;
+use crate::workspace::{
+    self, Phase, Plan, Progress, Replacing, Settled, Step, Trust, Up, find, plan_url_with,
+};
+use crate::{Backend, CoreError, clones, git};
 
 /// Replaces the container of the Workspace `name` with a new one of its source and its Definition
 /// as they are now, as `request` asks, and with the logins and the display the old one had where
@@ -15,47 +22,101 @@ pub async fn rebuild<B: Backend>(
     name: &str,
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
-    mut request: Request,
+    request: impl Into<Settled>,
     no_cache: bool,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
+    let mut settled: Settled = request.into();
     let found = find(backend, name).await?;
     let labels = backend.inspect(&found.container).await?.labels;
-    let had = labels.get(LOGINS_LABEL).map(|l| Logins::parse(l));
-    let had = had
-        .transpose()
-        .map_err(|e| CoreError::Workspace(e.to_string()))?;
-    request.logins = request.logins.or(had);
-    let folder = std::path::Path::new(&found.source);
+    let had = logins_of_label(&labels, name)?;
+    settled.request.logins = settled.request.logins.take().or(had);
+    let folder = Path::new(&found.source);
     // Its container says where a source came from. One of a brood before that label does not, and
     // a repository of it counts as a Git URL's: the record may lack its clone.
     let origin = clones::origin_of_container(&labels, folder, env, clones::Asker::Rebuild)?;
     let from_url = origin.from_url;
     // Before the label of the source, an image could name the display in Brood's place.
     let trusted = !from_url || origin.labelled;
-    if has_display(&labels) && !trusted && !request.display {
+    if has_display(&labels) && !trusted && !settled.request.display {
         progress(Phase::NotApplied(
             "the display, since this container does not say whether the user or its image asked \
              for it; `brood rebuild --display` gives it"
                 .into(),
         ));
     }
-    request.rebuild = Some(Rebuild {
-        no_cache,
-        from_url,
-        had_display: has_display(&labels) && trusted,
-    });
-    let connect = || Ok(backend);
-    start(
-        connect,
+    let plan = plan(
+        backend,
         &found.source,
-        None,
+        from_url,
         host_user,
         env,
-        request,
+        settled,
         progress,
     )
-    .await
+    .await?;
+    let had_display = has_display(&labels) && trusted;
+    let up = replace(
+        backend,
+        workspace::with_programs(plan, env),
+        no_cache,
+        had_display,
+        progress,
+    )
+    .await?;
+    workspace::say_missing_logins(&up, env, progress);
+    Ok(up)
+}
+
+/// The plan of the Workspace's `source` as a start makes it, but of a source that `from_url`
+/// says came from a Git URL: its clone in a host folder is planned as a Git URL's, whose
+/// permissions must be given again (§6).
+async fn plan<B: Backend>(
+    backend: &B,
+    source: &str,
+    from_url: bool,
+    host_user: &str,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    settled: Settled,
+    progress: Progress<'_>,
+) -> Result<Plan, CoreError> {
+    // The arms of `workspace::plan_source`, but for a clone in a host folder.
+    if git::is_url(source) {
+        plan_url_with(backend, source, None, host_user, env, settled, progress).await
+    } else if from_url {
+        git::check_host_clone(Path::new(source), env)?;
+        let chosen = (settled.logins_of(true), Trust::Unasked);
+        workspace::plan_clone(backend, Path::new(source), env, settled, chosen).await
+    } else {
+        let connect = || Ok(backend);
+        let planned = workspace::plan_by_folder(connect, Path::new(source), env, settled).await?;
+        Ok(planned.1)
+    }
+}
+
+/// Brings `plan` up in a new container that replaces the one its Workspace has, by the steps of a
+/// start: those of a new container, whatever state the old one is in (§4). `no_cache` sets the
+/// Definition's images aside and makes them anew (§8); the new container gets the display where
+/// the old one `had_display` it (§5).
+async fn replace<B: Backend>(
+    backend: &B,
+    plan: Plan,
+    no_cache: bool,
+    had_display: bool,
+    progress: Progress<'_>,
+) -> Result<Up, CoreError> {
+    let existing = workspace::named(backend, &plan.name).await?;
+    if let Some(other) = existing.as_ref().filter(|w| w.source != plan.source) {
+        return Err(workspace::taken(&plan.name, other));
+    }
+    // Every refusal comes before the engine pulls, installs, or creates anything.
+    let decision = workspace::decide_step(&plan, Step::Create)?;
+    let replacing = Replacing {
+        old: existing.as_ref(),
+        aside: no_cache.then(Aside::default),
+        had_display,
+    };
+    workspace::bring_up(backend, plan, decision, replacing, progress).await
 }
 
 #[cfg(test)]
@@ -67,7 +128,8 @@ mod tests {
     use crate::display::DISPLAY_LABEL;
     use crate::fake::FakeBackend;
     use crate::git;
-    use crate::workspace::{FROM_URL_LABEL, Outcome};
+    use crate::profiles::{LOGINS_LABEL, Logins};
+    use crate::workspace::{FROM_URL_LABEL, NAME_LABEL, Outcome, Request, SOURCE_LABEL, start};
 
     const IMAGE: &str = r#"{ "image": "debian" }"#;
     const BUILD: &str = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
@@ -423,6 +485,22 @@ mod tests {
         assert_eq!(label(&backend), Logins::HOST.to_string());
     }
 
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-sourced-per-program
+    #[tokio::test]
+    async fn a_label_of_the_logins_brood_cannot_read_is_refused_by_name() {
+        let (alpha, env) = source("unread-logins", IMAGE);
+        let mut backend = started(&alpha, &env).await;
+        let labels = &mut backend.info.labels;
+        labels.insert(LOGINS_LABEL.into(), "Work!".into());
+        let refused = again(&backend, &env, Request::default(), false).await;
+        let said = refused.map(|up| up.name).unwrap_err().to_string();
+        assert!(
+            said.contains(LOGINS_LABEL) && said.contains("Work!"),
+            "{said}"
+        );
+        assert!(!calls(&backend).contains(&"create".to_string()));
+    }
+
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace
     #[tokio::test]
     async fn the_display_carries_over_and_its_lack_is_named() {
@@ -537,5 +615,54 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(calls(&backend)[0], "pull anew debian");
+    }
+
+    // Verifies: SEC-host-access-asked-each-start API-workspace-rebuilt-from-its-definition
+    #[tokio::test]
+    async fn a_link_changed_until_the_old_container_is_gone_reaches_nothing() {
+        // A clone in the volume, whose running container is not held still, and one on the host
+        // whose container was stopped when the rebuild began and started since.
+        for (volume_clone, state) in [(true, "running"), (false, "exited")] {
+            let case = format!("late-link-{volume_clone}");
+            let (alpha, env) = source(&case, IMAGE);
+            let home = alpha.parent().unwrap().to_path_buf();
+            let data = home.join("data");
+            std::fs::create_dir(&data).unwrap();
+            let mount = format!("source={},target=/data,type=bind", data.display());
+            let definition = format!(r#"{{ "image": "debian", "mounts": ["{mount}"] }}"#);
+            define(&alpha, &definition);
+            with_origin(&alpha);
+            let source = alpha.display().to_string();
+            let backend = FakeBackend::default();
+            let labels = [
+                (NAME_LABEL, "alpha"),
+                (SOURCE_LABEL, &source),
+                (FROM_URL_LABEL, "true"),
+            ];
+            let summary = crate::ContainerSummary {
+                id: "old".into(),
+                labels: labels.map(|(k, v)| (k.to_string(), v.to_string())).into(),
+                state: state.into(),
+            };
+            backend.containers.lock().unwrap().push(summary);
+            let mut request = Settled::default();
+            request.request.allowed.paths.push(data.clone());
+            let planned = plan(&backend, &source, true, "1:1", &env, request, &|_| {});
+            let mut plan = planned.await.unwrap();
+            plan.volume_clone = volume_clone;
+            let (from, to) = (data.clone(), home.clone());
+            let swap = move || {
+                std::fs::remove_dir(&from).unwrap();
+                std::os::unix::fs::symlink(&to, &from).unwrap();
+            };
+            *backend.on_remove.lock().unwrap() = Some(("old".into(), Box::new(swap)));
+            let replaced = replace(&backend, plan, false, false, &|_| {});
+            let refused = replaced.await.unwrap_err();
+            let said = refused.to_string();
+            assert!(said.contains("since brood checked it"), "{case}: {said}");
+            let calls = backend.calls.lock().unwrap().clone();
+            assert_eq!(calls.last().unwrap(), "remove old", "{case}: {calls:?}");
+            let _ = std::fs::remove_dir_all(&home);
+        }
     }
 }

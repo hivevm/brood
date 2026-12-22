@@ -12,6 +12,25 @@ use crate::{Backend, CoreError};
 /// The label with the choice a container was created with (§5).
 pub const LOGINS_LABEL: &str = "brood.logins";
 
+/// The choice of logins that the label of a container names, none where a brood before the label
+/// made it. A label that Brood cannot read is refused by name, with `workspace` named as the
+/// container's: nothing else tells which logins the container has (§5).
+pub(crate) fn logins_of_label(
+    labels: &std::collections::HashMap<String, String>,
+    workspace: &str,
+) -> Result<Option<Logins>, CoreError> {
+    let Some(text) = labels.get(LOGINS_LABEL) else {
+        return Ok(None);
+    };
+    Logins::parse(text).map(Some).map_err(|e| {
+        CoreError::Workspace(format!(
+            "the label {LOGINS_LABEL} '{text}' of the container of '{workspace}' cannot be read \
+             ({e}), so brood cannot tell which logins it has; `brood rm {workspace}` removes that \
+             container"
+        ))
+    })
+}
+
 /// Where a login of a new Workspace comes from (§2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Source {
@@ -282,19 +301,14 @@ pub async fn remove<B: Backend>(
             entry.source
         )));
     }
-    let mut users: Vec<String> = backend
-        .list(LOGINS_LABEL)
-        .await?
-        .into_iter()
-        .filter(|c| {
-            let label = c.labels.get(LOGINS_LABEL);
-            label.is_some_and(|l| Logins::parse(l).is_ok_and(|l| l.names(name)))
-        })
-        .map(|c| {
-            let workspace = c.labels.get(crate::workspace::NAME_LABEL);
-            workspace.unwrap_or(&c.id).clone()
-        })
-        .collect();
+    let mut users = Vec::new();
+    for container in backend.list(LOGINS_LABEL).await? {
+        let workspace = container.labels.get(crate::workspace::NAME_LABEL);
+        let workspace = workspace.unwrap_or(&container.id);
+        if logins_of_label(&container.labels, workspace)?.is_some_and(|l| l.names(name)) {
+            users.push(workspace.clone());
+        }
+    }
     if !users.is_empty() {
         users.sort();
         return Err(CoreError::Workspace(format!(
@@ -419,6 +433,33 @@ mod tests {
             error.contains("no login profile is named 'work'"),
             "{error}"
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[tokio::test]
+    async fn a_profile_is_not_removed_while_a_containers_label_of_the_logins_cannot_be_read() {
+        let (home, env) = home("unread");
+        make(&env, "work").unwrap();
+        let backend = FakeBackend {
+            containers: vec![ContainerSummary {
+                id: "1".into(),
+                labels: HashMap::from([
+                    (LOGINS_LABEL.to_string(), "Work!".to_string()),
+                    (crate::workspace::NAME_LABEL.into(), "alpha".into()),
+                ]),
+                state: "exited".into(),
+            }]
+            .into(),
+            ..Default::default()
+        };
+        let error = remove(&backend, &env, "work")
+            .await
+            .unwrap_err()
+            .to_string();
+        for part in [LOGINS_LABEL, "Work!", "alpha"] {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+        assert_eq!(list(&env).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&home);
     }
 

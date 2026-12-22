@@ -20,6 +20,7 @@ mod host_display;
 mod host_folders;
 mod lifecycle;
 mod logins;
+mod start_preview;
 mod storage;
 mod volumes_networks;
 
@@ -268,9 +269,8 @@ pub async fn serve<B: Backend + 'static>(
     source: ForwardSource,
 ) -> std::io::Result<()> {
     let (app, shared) = router_with(&listener, backend, settings)?;
-    tokio::spawn(count_for_export(shared.clone()));
-    tokio::spawn(follow_for_export(shared.clone(), now()));
-    tokio::spawn(follow_the_setting(shared.clone()));
+    // Ends with `serve`, also where its future is dropped.
+    let _export = telemetry::follow(shared.clone());
     tokio::spawn(async move {
         loop {
             *shared.forwards.lock().unwrap() = source().await.unwrap_or_default();
@@ -315,359 +315,31 @@ async fn traced<B: Backend>(
     response
 }
 
-/// Reads each running Workspace's count, and Brood's own processes, for the export of the metrics
-/// (OPS-telemetry-to-one-collector §5). It reads them at least every 10 seconds, so that an
-/// export reads counts no older than that.
-async fn count_for_export<B: Backend>(shared: Arc<Shared<B>>) {
-    let telemetry = &shared.telemetry;
-    loop {
-        if !telemetry.counts_wanted() {
-            tokio::time::sleep(EXPORT_POLL).await;
-            continue;
-        }
-        let mut counts = telemetry::Counts::default();
-        if let Ok(all) = usage::of_all(&shared.backend).await {
-            counts.workspaces = all
-                .into_iter()
-                .filter_map(|(w, counted)| Some((w.name, w.container, counted.ok()?)))
-                .collect();
-        }
-        counts
-            .processes
-            .extend(usage::process(std::process::id()).map(|p| ("serve", p)));
-        if let Some(pid) = (shared.daemon_pid)().await {
-            counts
-                .processes
-                .extend(usage::process(pid).map(|p| ("daemon", p)));
-        }
-        telemetry.set_counts(counts);
-        let every = telemetry.interval().unwrap_or(EXPORT_POLL);
-        tokio::time::sleep(every.min(std::time::Duration::from_secs(10))).await;
-    }
-}
+impl<B: Backend + 'static> telemetry::Served for Shared<B> {
+    type Backend = B;
 
-/// Exports as the settings `telemetry.*` say, from a few seconds after each change of them, by
-/// whomever. `--otlp` and the variables of the collector win over them as at the start. A file
-/// with a fault, or a collector no exporter can be built for, leaves the export as it is
-/// (API-settings-hold-without-restart §9, OPS-telemetry-to-one-collector §3).
-async fn follow_the_setting<B: Backend + 'static>(shared: Arc<Shared<B>>) {
-    loop {
-        tokio::time::sleep(EXPORT_POLL).await;
-        let followed = shared.clone();
-        // The client of gRPC is built within the runtime, whose connections it runs on.
-        let runtime = tokio::runtime::Handle::current();
-        let _ = tokio::task::spawn_blocking(move || {
-            let _inside = runtime.enter();
-            let env = |name: &str| (followed.env)(name);
-            let Ok(kept) = brood_core::settings::Kept::read(&env) else {
-                return;
-            };
-            let flag = followed.otlp.as_deref();
-            if let Ok(collector) = telemetry::collector(&kept, flag, &env) {
-                let _ = followed.telemetry.turn(collector);
-            }
-        })
-        .await;
-    }
-}
-
-/// How often `brood serve` looks for Workspaces and Sessions to follow for the export.
-const EXPORT_POLL: std::time::Duration = std::time::Duration::from_secs(2);
-/// The longest wait before a tunnel that failed is opened again for the export.
-const EXPORT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60);
-
-/// The seconds since the Unix epoch.
-fn now() -> u64 {
-    telemetry::seconds(std::time::SystemTime::now())
-}
-
-/// Follows each running Workspace for the export, one task each, from when it is found running
-/// (OPS-telemetry-to-one-collector §6). `since` is the start of `brood serve`, in seconds
-/// since the Unix epoch. While no logs are sent, it follows none, and then goes on from when the
-/// last were sent (API-settings-hold-without-restart §9).
-async fn follow_for_export<B: Backend + 'static>(shared: Arc<Shared<B>>, since: u64) {
-    loop {
-        let quiet = shared.telemetry.quiet();
-        if shared.telemetry.logs_wanted() {
-            follow_until_quiet(&shared, quiet, since).await;
-        }
-        tokio::time::sleep(EXPORT_POLL).await;
-    }
-}
-
-/// Follows them until the logs are not sent for a while, also one shorter than a look at it:
-/// what the followers read then is lost, so others begin anew. `quiet` is the last such time, from
-/// which the logs go on. Lines read before a short one is noticed can arrive twice, so that none is
-/// lost. The Sessions count from `since`: one that runs on and was not found before is sent too.
-async fn follow_until_quiet<B: Backend + 'static>(
-    shared: &Arc<Shared<B>>,
-    quiet: telemetry::Quiet,
-    since: u64,
-) {
-    let followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
-    // Dropped at the end, which ends each task.
-    let mut following = tokio::task::JoinSet::new();
-    while shared.telemetry.quiet() == quiet {
-        if let Ok(all) = workspace::list(&shared.backend).await {
-            for w in all.into_iter().filter(|w| w.state == "running") {
-                if followed.lock().unwrap().insert(w.container.clone()) {
-                    following.spawn(follow_workspace(
-                        shared.clone(),
-                        shared.telemetry.clone(),
-                        followed.clone(),
-                        w,
-                        quiet.since.unwrap_or(since),
-                        since,
-                    ));
-                }
-            }
-        }
-        while following.try_join_next().is_some() {}
-        tokio::time::sleep(EXPORT_POLL).await;
-    }
-}
-
-/// Follows the Workspace `w` while it runs: its log, from `from` and then from where a stream
-/// ended, and its process Sessions that started at `since` or later. A stop that ends the log, or an engine that cut it, resumes
-/// it once the container runs again; once it no longer runs, the task ends.
-async fn follow_workspace<B: Backend + 'static>(
-    shared: Arc<Shared<B>>,
-    telemetry: Arc<telemetry::Telemetry>,
-    followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
-    w: workspace::Workspace,
-    mut from: u64,
-    since: u64,
-) {
-    // Ends with this task, also where that is ended from outside.
-    let mut sessions = tokio::task::JoinSet::new();
-    sessions.spawn(follow_sessions(
-        shared.clone(),
-        telemetry.clone(),
-        w.clone(),
-        since,
-    ));
-    loop {
-        follow_log(&shared, &telemetry, &w, from).await;
-        from = now();
-        tokio::time::sleep(EXPORT_POLL).await;
-        let running = workspace::list(&shared.backend).await.map(|all| {
-            all.iter()
-                .any(|x| x.container == w.container && x.state == "running")
-        });
-        if matches!(running, Ok(false)) {
-            break;
-        }
-    }
-    sessions.abort_all();
-    telemetry.forget(&w.container);
-    followed.lock().unwrap().remove(&w.container);
-}
-
-/// Sends each line of the engine's log of the Workspace `w` from `since`, until its stream ends.
-async fn follow_log<B: Backend>(
-    shared: &Shared<B>,
-    telemetry: &telemetry::Telemetry,
-    w: &workspace::Workspace,
-    since: u64,
-) {
-    use futures_util::StreamExt;
-    let Ok(mut parts) = shared
-        .backend
-        .follow_logs(&w.container, i64::try_from(since).unwrap_or(0))
-        .await
-    else {
-        return;
-    };
-    let mut lines = lines::Lines::default();
-    let send = |line: String, error: bool| {
-        let stream = if error { "stderr" } else { "stdout" };
-        telemetry.log(
-            None,
-            &line,
-            vec![
-                ("brood.workspace.name", w.name.clone().into()),
-                ("container.id", w.container.clone().into()),
-                ("log.iostream", stream.into()),
-            ],
-        );
-    };
-    while let Some(Ok(part)) = parts.next().await {
-        let (bytes, error) = match &part {
-            brood_core::LogPart::Stdout(bytes) => (bytes, false),
-            brood_core::LogPart::Stderr(bytes) => (bytes, true),
-        };
-        for line in lines.push(bytes, error) {
-            send(line, error);
-        }
-    }
-    for (line, error) in lines.rest() {
-        send(line, error);
-    }
-}
-
-/// Watches each process Session of the Workspace `w` that started while `brood serve` runs and
-/// is found running, every 2 seconds, and sends its output. A tunnel that fails is opened again
-/// after a wait that doubles up to a minute. The Sessions of the server it reached are
-/// forgotten, since a server started again numbers its Sessions anew.
-async fn follow_sessions<B: Backend>(
-    shared: Arc<Shared<B>>,
-    telemetry: Arc<telemetry::Telemetry>,
-    w: workspace::Workspace,
-    since: u64,
-) {
-    let mut connection = None;
-    let mut wait = EXPORT_POLL;
-    loop {
-        if connection.is_none() {
-            match connection_to(&shared, &w.container).await {
-                Ok((opened, _)) => {
-                    connection = Some(opened);
-                    wait = EXPORT_POLL;
-                }
-                Err(_) => wait = (wait * 2).min(EXPORT_BACKOFF),
-            }
-        }
-        if let Some(open) = connection.as_mut() {
-            match open.sessions().await {
-                Ok(sessions) => {
-                    for info in sessions {
-                        if info.kind != "process" || info.started < since || info.exit.is_some() {
-                            continue;
-                        }
-                        let Some(claim) = Claim::of(&telemetry, &w.container, info.id) else {
-                            continue;
-                        };
-                        if let Ok(process) = open.watch_process(info.id).await {
-                            tokio::spawn(send_process(claim, w.clone(), process));
-                        }
-                    }
-                }
-                Err(_) => {
-                    connection = None;
-                    telemetry.forget(&w.container);
-                }
-            }
-        }
-        tokio::time::sleep(wait).await;
-    }
-}
-
-/// A process Session claimed for the export, released when this goes, also where the task that
-/// holds it is ended from outside.
-struct Claim {
-    telemetry: Arc<telemetry::Telemetry>,
-    container: String,
-    id: u64,
-}
-
-impl Claim {
-    /// `None` where it is claimed already.
-    fn of(telemetry: &Arc<telemetry::Telemetry>, container: &str, id: u64) -> Option<Self> {
-        telemetry.claim(container, id).then(|| Self {
-            telemetry: telemetry.clone(),
-            container: container.to_string(),
-            id,
-        })
-    }
-}
-
-impl Drop for Claim {
-    fn drop(&mut self) {
-        self.telemetry.release(&self.container, self.id);
-    }
-}
-
-/// Sends each line `process` writes, and its exit, as records of the Session `claim` names in `w`.
-async fn send_process(claim: Claim, w: workspace::Workspace, mut process: brood_client::Process) {
-    let mut lines = SessionLines::new(&claim.telemetry, &w, claim.id);
-    while let Ok(Some(event)) = process.next().await {
-        if !lines.event(event) {
-            break;
-        }
-    }
-    lines.end();
-}
-
-/// The lines of a process Session's output, sent as records
-/// (OPS-telemetry-to-one-collector §6).
-struct SessionLines<'a> {
-    telemetry: &'a telemetry::Telemetry,
-    workspace: String,
-    container: String,
-    id: u64,
-    lines: lines::Lines,
-}
-
-impl<'a> SessionLines<'a> {
-    fn new(telemetry: &'a telemetry::Telemetry, w: &workspace::Workspace, id: u64) -> Self {
-        Self {
-            telemetry,
-            workspace: w.name.clone(),
-            container: w.container.clone(),
-            id,
-            lines: Default::default(),
-        }
+    fn backend(&self) -> &B {
+        &self.backend
     }
 
-    fn send(&self, line: &str, error: bool) {
-        let stream = if error { "stderr" } else { "stdout" };
-        self.telemetry
-            .log(None, line, self.attributes(Some(stream)));
+    fn servers(&self) -> &Servers {
+        &self.servers
     }
 
-    fn attributes(&self, stream: Option<&'static str>) -> Vec<(&'static str, telemetry::AnyValue)> {
-        let mut attributes = vec![
-            ("brood.workspace.name", self.workspace.clone().into()),
-            ("container.id", self.container.clone().into()),
-            ("brood.session.id", (self.id as i64).into()),
-        ];
-        if let Some(stream) = stream {
-            attributes.push(("log.iostream", stream.into()));
-        }
-        attributes
+    fn telemetry(&self) -> &Arc<telemetry::Telemetry> {
+        &self.telemetry
     }
 
-    /// Sends the lines `event` completes; `false` once it was the last.
-    fn event(&mut self, event: ProcessEvent) -> bool {
-        match event {
-            ProcessEvent::Stdout(data) => {
-                self.output(&data, false);
-                true
-            }
-            ProcessEvent::Stderr(data) => {
-                self.output(&data, true);
-                true
-            }
-            ProcessEvent::Exit(status) => {
-                self.end();
-                let mut attributes = self.attributes(None);
-                attributes.push(("process.exit.code", i64::from(status.code).into()));
-                if status.signal != 0 {
-                    attributes.push(("brood.exit.signal", i64::from(status.signal).into()));
-                }
-                self.telemetry.log(
-                    Some(telemetry::Severity::Info),
-                    &format!("Session {} ended with {}", self.id, status.code),
-                    attributes,
-                );
-                self.telemetry.release(&self.container, self.id);
-                false
-            }
-            ProcessEvent::TakenOver => false,
-        }
+    fn env(&self, name: &str) -> Option<String> {
+        (self.env)(name)
     }
 
-    fn output(&mut self, data: &[u8], error: bool) {
-        for line in self.lines.push(data, error) {
-            self.send(&line, error);
-        }
+    fn otlp(&self) -> Option<&str> {
+        self.otlp.as_deref()
     }
 
-    /// Sends what is left of a line.
-    fn end(&mut self) {
-        for (line, error) in self.lines.rest() {
-            self.send(&line, error);
-        }
+    fn daemon_pid(&self) -> std::pin::Pin<Box<dyn Future<Output = Option<u32>> + Send>> {
+        (self.daemon_pid)()
     }
 }
 
@@ -722,6 +394,7 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
+        .route("/api/v1/start/preview", get(start_preview::preview::<B>))
         .route("/api/v1/engine", get(engine::offers::<B>))
         .route(
             "/api/v1/settings",
@@ -1873,12 +1546,15 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
     Ok(request)
 }
 
-/// Why a start ended: its message, and what a client can allow for another start
-/// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4).
+/// Why a start ended: its message, and what a client can allow or give for another start
+/// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4,
+/// SEC-logins-sourced-per-program §4).
 struct StartError {
     message: String,
     host_command: Option<String>,
     host_access: Option<Box<brood_core::host_access::HostAccess>>,
+    /// The programs whose login the Definition reaches and the start does not give.
+    logins: Option<Vec<brood_core::claude::Login>>,
 }
 
 impl StartError {
@@ -1895,6 +1571,9 @@ impl StartError {
         if let Some(command) = &self.host_command {
             value["hostCommand"] = command.as_str().into();
         }
+        if let Some(logins) = &self.logins {
+            value["logins"] = logins.iter().map(|l| l.key()).collect::<Vec<_>>().into();
+        }
         value
     }
 }
@@ -1905,6 +1584,7 @@ impl From<String> for StartError {
             message,
             host_command: None,
             host_access: None,
+            logins: None,
         }
     }
 }
@@ -1918,16 +1598,16 @@ impl From<&str> for StartError {
 impl From<brood_core::CoreError> for StartError {
     fn from(error: brood_core::CoreError) -> Self {
         let message = error.to_string();
-        let (host_access, host_command) = match error {
-            brood_core::CoreError::HostAccess(access) => (Some(access), None),
-            brood_core::CoreError::HostCommand { command, .. } => (None, Some(command)),
-            _ => (None, None),
-        };
-        Self {
-            message,
-            host_command,
-            host_access,
+        let mut refused = Self::from(message);
+        match error {
+            brood_core::CoreError::HostAccess(access) => refused.host_access = Some(access),
+            brood_core::CoreError::HostCommand { command, .. } => {
+                refused.host_command = Some(command);
+            }
+            brood_core::CoreError::Logins { logins, .. } => refused.logins = Some(logins),
+            _ => {}
         }
+        refused
     }
 }
 
@@ -1986,6 +1666,8 @@ async fn run_start_steps<B: Backend>(
     // A program in place of `claude` needs no install.
     start.request.with_claude &= shared.claude == "claude";
     let wanted = after_start::Wanted::of(&start.request);
+    let into = start.into.clone();
+    let settled = start.settled();
     let up = match replaced {
         Some(Replaced { name, no_cache }) => {
             brood_core::rebuild::rebuild(
@@ -1993,7 +1675,7 @@ async fn run_start_steps<B: Backend>(
                 &name,
                 &shared.host_user,
                 &|name| env(name),
-                start.request,
+                settled,
                 no_cache,
                 &progress,
             )
@@ -2003,10 +1685,10 @@ async fn run_start_steps<B: Backend>(
             workspace::start(
                 || Ok(&shared.backend),
                 &request.source,
-                start.into.as_deref(),
+                into.as_deref(),
                 &shared.host_user,
                 &|name| env(name),
-                start.request,
+                settled,
                 &progress,
             )
             .await?
@@ -2138,7 +1820,7 @@ async fn claude<B: Backend>(
         let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
         let mut lines = match (telemetry, session) {
             (Some(telemetry), Some(id)) if telemetry.claim(&container, id) => {
-                Some(SessionLines::new(telemetry, &workspace, id))
+                Some(telemetry::SessionLines::new(telemetry, &workspace, id))
             }
             _ => None,
         };
@@ -2198,7 +1880,7 @@ async fn claude_detached<B: Backend>(
     let id = process.id().ok_or(brood_client::ClientError::Closed)?;
     // Claimed at once, before the look for Sessions finds it, whose watcher would take its exit.
     let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
-    let claimed = telemetry.and_then(|t| Claim::of(t, &workspace.container, id));
+    let claimed = telemetry.and_then(|t| telemetry::Claim::of(t, &workspace.container, id));
     let closed = if open {
         Ok(())
     } else {
@@ -2210,7 +1892,7 @@ async fn claude_detached<B: Backend>(
             // The connection holds the tunnel to the Brood Server until the Session ended.
             if let Ok(process) = connection.watch_process(id).await {
                 // The client that asked may attach only after the exit, and takes it.
-                send_process(claim, workspace, process.leave_exit()).await;
+                telemetry::send_process(claim, workspace, process.leave_exit()).await;
             }
         });
     }

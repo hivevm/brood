@@ -27,6 +27,13 @@ impl Lines {
             .collect()
     }
 
+    /// Whether a line of standard error where `error`, else of standard output, is begun and not
+    /// yet ended.
+    pub fn open(&self, error: bool) -> bool {
+        let buffer = if error { &self.err } else { &self.out };
+        !buffer.0.is_empty()
+    }
+
     fn buffer(&mut self, error: bool) -> &mut Buffer {
         if error { &mut self.err } else { &mut self.out }
     }

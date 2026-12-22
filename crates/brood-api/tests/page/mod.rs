@@ -17,8 +17,12 @@ use super::{FIRST, Fake, SECOND, Served, TWO, conversations};
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// How long the page may take until an expression holds.
+/// How long the page may take until an expression holds, once it has loaded.
 const WAIT: Duration = Duration::from_secs(20);
+
+/// How long the browser may take to answer a call or to load the page: a bound that only fails a
+/// run that hangs, since a loaded runner is slow and still answers.
+const HANG: Duration = Duration::from_secs(120);
 
 /// The browser the tests run, or `None` where there is none.
 fn browser() -> Option<std::path::PathBuf> {
@@ -39,6 +43,16 @@ struct Page {
     socket: Socket,
     session: Value,
     calls: u64,
+    /// How long an expression may take to hold, `WAIT` unless a test sets another.
+    wait: Duration,
+    /// What the page logged as an error: an exception, an error of its console, or of the browser.
+    errors: Vec<String>,
+    /// The URL of each request of the page by its id, until a response arrives; a failed one says
+    /// why.
+    unanswered: std::collections::BTreeMap<String, String>,
+    /// Whether the page loaded since it was opened, as the browser may say so before it answers
+    /// the call that opened it.
+    loaded: bool,
 }
 
 impl Drop for Page {
@@ -52,6 +66,12 @@ impl Drop for Page {
 impl Page {
     /// Opens the page of `served` as `brood serve` prints it, or `None` without a browser.
     async fn open(served: &Served, case: &str) -> Option<Self> {
+        let url = format!("http://{}/?token={}", served.address, served.token);
+        Self::open_url(&url, case).await
+    }
+
+    /// Opens `url`, or `None` without a browser.
+    async fn open_url(url: &str, case: &str) -> Option<Self> {
         let Some(browser) = browser() else {
             eprintln!("skipped: no Chromium on the PATH");
             return None;
@@ -90,15 +110,109 @@ impl Page {
             socket,
             session: Value::Null,
             calls: 0,
+            wait: WAIT,
+            errors: Vec::new(),
+            unanswered: Default::default(),
+            loaded: false,
         };
-        let url = format!("http://{}/?token={}", served.address, served.token);
-        let target = page
-            .call("Target.createTarget", json!({ "url": url }))
-            .await["targetId"]
-            .clone();
+        // A blank tab first, so that what the page logs and asks for is heard from its start.
+        let blank = json!({ "url": "about:blank" });
+        let target = page.call("Target.createTarget", blank).await["targetId"].clone();
         let attach = json!({ "targetId": target, "flatten": true });
         page.session = page.call("Target.attachToTarget", attach).await["sessionId"].clone();
+        for domain in ["Runtime", "Log", "Network", "Page"] {
+            page.call(&format!("{domain}.enable"), json!({})).await;
+        }
+        // The page's own clock starts once its server answered and it loaded, however long that took.
+        // A load of the blank tab is not the page's.
+        page.loaded = false;
+        let navigated = page.call("Page.navigate", json!({ "url": url })).await;
+        let refused = &navigated["errorText"];
+        assert!(refused.is_null(), "{url} did not open: {refused}");
+        while !page.loaded {
+            page.next("the load of the page").await;
+        }
         Some(page)
+    }
+
+    /// The next message of the browser, which notes what it says of the page.
+    async fn next(&mut self, waiting_for: &str) -> Value {
+        loop {
+            let message = tokio::time::timeout(HANG, self.socket.next())
+                .await
+                .unwrap_or_else(|_| panic!("{waiting_for} came not{}", self.report()))
+                .unwrap()
+                .unwrap();
+            let Ok(text) = message.to_text() else {
+                continue;
+            };
+            let Ok(message) = serde_json::from_str::<Value>(text) else {
+                continue;
+            };
+            self.note(&message);
+            return message;
+        }
+    }
+
+    /// Keeps what an event says of the page's errors and requests.
+    fn note(&mut self, event: &Value) {
+        let params = &event["params"];
+        let text = |v: &Value| {
+            v.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string())
+        };
+        match event["method"].as_str() {
+            Some("Page.loadEventFired") => self.loaded = true,
+            Some("Runtime.exceptionThrown") => {
+                let details = &params["exceptionDetails"];
+                let description = &details["exception"]["description"];
+                let said = if description.is_string() {
+                    description
+                } else {
+                    &details["text"]
+                };
+                self.errors.push(text(said));
+            }
+            Some("Runtime.consoleAPICalled")
+                if params["type"] == "error" || params["type"] == "assert" =>
+            {
+                let args = params["args"].as_array().into_iter().flatten();
+                let said = args.map(|a| {
+                    text(if a["value"].is_null() {
+                        &a["description"]
+                    } else {
+                        &a["value"]
+                    })
+                });
+                self.errors.push(said.collect::<Vec<_>>().join(" "));
+            }
+            Some("Log.entryAdded") if params["entry"]["level"] == "error" => {
+                let entry = &params["entry"];
+                self.errors
+                    .push(format!("{} {}", text(&entry["text"]), text(&entry["url"])));
+            }
+            Some("Network.requestWillBeSent") => {
+                let id = text(&params["requestId"]);
+                self.unanswered.insert(id, text(&params["request"]["url"]));
+            }
+            Some("Network.responseReceived") => {
+                self.unanswered.remove(&text(&params["requestId"]));
+            }
+            Some("Network.loadingFailed") => {
+                let id = text(&params["requestId"]);
+                if let Some(url) = self.unanswered.get_mut(&id) {
+                    *url = format!("{url} ({})", text(&params["errorText"]));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What the page logged as an error, and the requests of it no response answered.
+    fn report(&self) -> String {
+        let unanswered: Vec<&String> = self.unanswered.values().collect();
+        format!("\nerrors: {:?}\nunanswered: {unanswered:?}", self.errors)
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Value {
@@ -112,17 +226,7 @@ impl Page {
             .await
             .unwrap();
         loop {
-            let message = tokio::time::timeout(WAIT, self.socket.next())
-                .await
-                .unwrap_or_else(|_| panic!("{method} got no answer"))
-                .unwrap()
-                .unwrap();
-            let Ok(text) = message.to_text() else {
-                continue;
-            };
-            let Ok(mut answer) = serde_json::from_str::<Value>(text) else {
-                continue;
-            };
+            let mut answer = self.next(&format!("an answer to {method}")).await;
             if answer["id"] == self.calls {
                 assert!(answer["error"].is_null(), "{method}: {}", answer["error"]);
                 return answer["result"].take();
@@ -157,9 +261,10 @@ impl Page {
             if last == Ok(Value::Bool(true)) {
                 return;
             }
-            if since.elapsed() > WAIT {
+            if since.elapsed() > self.wait {
                 let shown = self.ask("document.body.innerText").await;
-                panic!("never true: {expression}\nlast: {last:?}\nshown: {shown:?}");
+                let report = self.report();
+                panic!("never true: {expression}\nlast: {last:?}\nshown: {shown:?}{report}");
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -350,6 +455,168 @@ async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_start_form_shows_what_the_api_says_of_a_source_and_its_folder() {
+    //! Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+    let (home, _, claude) = conversations("page-start-preview");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "start.cloneInto": "/src" }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-preview").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run("window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }")
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    let from = "document.getElementById('clone-from')";
+    let folder = "document.getElementById('folder')";
+    // `foo` is a folder to `brood up`, so the form offers no clone of it, and fills in no folder.
+    page.run(&typed("foo")).await;
+    page.until(&format!(
+        "{from}.validationMessage !== '' && {folder}.value === '' \
+         && !document.getElementById('start-hint').textContent.startsWith('Clones')"
+    ))
+    .await;
+    // A Git URL gets the folder of the setting, and a start as it stands names none.
+    page.run(&typed("git@example.com:me/app.git")).await;
+    page.until(&format!(
+        "{from}.validationMessage === '' && {folder}.value === '/src'"
+    ))
+    .await;
+    page.run(r#"document.getElementById("start").requestSubmit()"#)
+        .await;
+    let last = "sent.filter((m) => m.source).at(-1)";
+    page.until(&format!("{last}?.source === 'git@example.com:me/app.git'"))
+        .await;
+    assert_eq!(
+        page.ask(&format!("{last}.into")).await,
+        Ok(Value::Null),
+        "the start names the folder the setting filled in"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_submitted_at_once_waits_for_what_the_api_says_of_its_source() {
+    //! Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+    let (home, _, claude) = conversations("page-start-at-once");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-at-once").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run("window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }")
+        .await;
+    // Typed and submitted before any answer: a path in the field of the Git URL starts nothing.
+    let at_once = |source: &str, folder: &str| {
+        format!(
+            "document.getElementById('new').click(); {}; \
+             document.getElementById('folder').value = {folder:?}; \
+             document.getElementById('start').requestSubmit()",
+            typed(source)
+        )
+    };
+    page.run(&at_once("/home/me/app", "/home/me/src")).await;
+    // The answer to the text as typed marks the field as well: the submit has its answer once the
+    // form is no longer busy.
+    page.until(
+        "!document.getElementById('start').hasAttribute('aria-busy') \
+         && document.getElementById('clone-from').validationMessage !== ''",
+    )
+    .await;
+    assert_eq!(
+        page.ask("sent.filter((m) => m.source).length").await,
+        Ok(json!(0))
+    );
+    // A Git URL starts, and the start is named as Brood names the Workspace and its folder.
+    page.run(&at_once("https://example.com/me/app.git", "/home/me/src"))
+        .await;
+    let last = "sent.filter((m) => m.source).at(-1)";
+    page.until(&format!(
+        "{last}?.into === '/home/me/src' \
+         && document.getElementById('start-title').textContent === 'app' \
+         && document.getElementById('start-source').textContent === '/home/me/src/app'"
+    ))
+    .await;
+    // A URL that names no repository has no name before the start says why.
+    page.run(&at_once("https://example.com/", "")).await;
+    page.until(&format!(
+        "{last}?.source === 'https://example.com/' \
+         && document.getElementById('start-title').textContent === 'https://example.com/'"
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
+    //! Verifies: API-ui-through-local-http-api
+    let (home, _, claude) = conversations("page-start-again");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-again").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    // The answers to the submits wait until the test lets each go; `answered` counts those the
+    // form has had, once what it does with each has run.
+    page.run(
+        "window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }; \
+         window.held = []; window.answered = 0; window.holding = false; const asked = window.fetch; \
+         window.fetch = (url, ...rest) => { \
+           if (!holding || !String(url).includes('/api/v1/start/preview')) return asked(url, ...rest); \
+           return new Promise((go) => held.push(go)).then(() => asked(url, ...rest)).then((response) => { \
+             const json = response.json.bind(response); \
+             response.json = () => json().then((body) => { setTimeout(() => answered++); return body; }); \
+             return response; \
+           }); \
+         }",
+    )
+    .await;
+    let submitted = |source: &str, folder: &str| {
+        format!(
+            "document.getElementById('new').click(); {}; \
+             document.getElementById('folder').value = {folder:?}; \
+             holding = true; document.getElementById('start').requestSubmit(); holding = false",
+            typed(source)
+        )
+    };
+    let starts = "sent.filter((m) => m.source)";
+    // A path, and before its answer the Git URL meant: the URL starts.
+    page.run(&submitted("/home/me/app", "/home/me/src")).await;
+    page.run(&submitted("https://example.com/me/app.git", "/home/me/src"))
+        .await;
+    page.until("held.length === 2").await;
+    page.run("held[0](); held[1]()").await;
+    page.until(&format!(
+        "answered === 2 && !document.getElementById('start').hasAttribute('aria-busy') \
+         && {starts}.length === 1 && {starts}[0].source === 'https://example.com/me/app.git'"
+    ))
+    .await;
+    // A Git URL, and before its answer a path: the answer to the URL, come last, starts nothing.
+    page.run(&submitted("https://example.com/me/other.git", ""))
+        .await;
+    page.run(&submitted("/home/me/other", "/home/me/src")).await;
+    page.until("held.length === 4").await;
+    page.run("held[3]()").await;
+    page.until("answered === 3").await;
+    page.run("held[2]()").await;
+    page.until("answered === 4 && !document.getElementById('start').hasAttribute('aria-busy')")
+        .await;
+    assert_eq!(
+        page.ask(&format!(
+            "[{starts}.length, document.getElementById('clone-from').validationMessage !== '']"
+        ))
+        .await,
+        Ok(json!([1, true]))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
     //! Verifies: SEC-logins-sourced-per-program
     let (home, _, claude) = conversations("page-refused-login");
@@ -443,6 +710,148 @@ async fn a_refused_git_url_shows_what_it_reaches_of_the_host_and_checks_none_of_
         .await;
     page.until(&format!("{BOXES}.length === 1 && !{BOXES}[0].checked"))
         .await;
+}
+
+/// Rebuilds the Workspace `alpha` of a folder whose Definition is `definition`, with a remote where
+/// `remote` asks for it, on a page of its own; the server, the page, and the Definition's file.
+/// Without a browser, `None`.
+async fn rebuilt(
+    case: &str,
+    definition: &str,
+    remote: bool,
+) -> Option<(Served, Page, std::path::PathBuf)> {
+    let (home, _, claude) = conversations(case);
+    let source = home.join("alpha");
+    let file = source.join(".devcontainer.json");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(&file, definition).unwrap();
+    if remote {
+        // One with a remote counts as a Git URL's.
+        std::fs::create_dir_all(source.join(".git")).unwrap();
+        std::fs::write(
+            source.join(".git/config"),
+            "[remote \"origin\"]\n\turl = https://example.com/a.git\n",
+        )
+        .unwrap();
+    }
+    // A container that does not say which logins it got is rebuilt with those of the setting.
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "logins.default": "none" }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "exited")]);
+    let served = Served::start_at(fake, &claude, true, None, &home).await;
+    let mut page = Page::open(&served, case).await?;
+    let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('menu-button').click()")
+        .await;
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.until("document.getElementById('rebuild').open").await;
+    page.run("document.getElementById('rebuild-go').click()")
+        .await;
+    Some((served, page, file))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
+    //! Verifies: SEC-logins-sourced-per-program
+    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+    let Some((_served, mut page, file)) = rebuilt("page-rebuild-login", mount, false).await else {
+        return;
+    };
+    let token = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+    for (told, section) in [(".claude/x", "claude"), ("GH_TOKEN", "github")] {
+        if told == "GH_TOKEN" {
+            std::fs::write(&file, token).unwrap();
+            page.run("document.getElementById('start-again').click()")
+                .await;
+        }
+        page.until(&format!(
+            "document.getElementById('start-log').textContent.includes({told:?}) && \
+             document.getElementById('start-settings').offsetHeight > 0"
+        ))
+        .await;
+        page.run("document.getElementById('start-settings').click()")
+            .await;
+        page.until(&format!(
+            "document.getElementById('settings').open && !document.getElementById('settings-{section}').hidden"
+        ))
+        .await;
+        page.run("document.getElementById('close-settings').click()")
+            .await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_of_a_git_urls_container_refused_for_the_host_asks_for_what_it_reaches() {
+    //! Verifies: SEC-host-access-asked-each-start
+    // Refused for a login first, so that the next refusal must drop the way to the settings.
+    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+    let Some((_served, mut page, file)) = rebuilt("page-rebuild-access", mount, true).await else {
+        return;
+    };
+    page.until("document.getElementById('start-settings').offsetHeight > 0")
+        .await;
+    let reaches =
+        r#"{ "image": "debian", "mounts": [ "source=/brood-none/cache,target=/c,type=bind" ] }"#;
+    std::fs::write(&file, reaches).unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
+    page.until(
+        "!document.getElementById('start-access').hidden && \
+         document.getElementById('start-access-entries').textContent.includes('/brood-none/cache') && \
+         document.getElementById('start-settings').hidden",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_of_a_git_url_refused_for_its_command_on_the_host_shows_the_command() {
+    //! Verifies: SEC-lifecycle-and-host-commands
+    let (home, _, claude) = conversations("page-start-command");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-command").await else {
+        return;
+    };
+    // Refused for what it reaches of the host first, so that the next refusal must drop that.
+    let url = "https://example.com/team/command.git";
+    let into = super::clone_with(
+        "into-command",
+        url,
+        r#"{ "image": "debian", "mounts": [ "source=/brood-none/cache,target=/c,type=bind" ] }"#,
+    );
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.run(&typed(url)).await;
+    page.run(&format!(
+        "document.getElementById('folder').value = {:?}; \
+         document.getElementById('start').requestSubmit()",
+        into.display().to_string()
+    ))
+    .await;
+    page.until("!document.getElementById('start-access').hidden")
+        .await;
+    std::fs::write(
+        into.join("command/.devcontainer.json"),
+        r#"{ "image": "debian", "initializeCommand": "make env" }"#,
+    )
+    .unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
+    page.until(
+        "document.getElementById('start-with-command').offsetHeight > 0 && \
+         document.getElementById('start-command-text').textContent === '\"make env\"' && \
+         document.getElementById('start-settings').hidden && document.getElementById('start-access').hidden",
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1307,4 +1716,163 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
             .await,
         Ok(json!(true))
     );
+}
+
+/// A server of its own on the loopback, which answers as `app` says, and its address.
+async fn fixture(app: axum::Router) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move { axum::serve(listener, app).await });
+    address
+}
+
+/// A route that answers `body` as a page once `after` has passed.
+fn page_after(after: Duration, body: &'static str) -> axum::routing::MethodRouter {
+    axum::routing::get(move || async move {
+        tokio::time::sleep(after).await;
+        axum::response::Html(body)
+    })
+}
+
+/// What a page test that waits in vain says, with a page `wait` of one second.
+async fn failure_of(address: &str, case: &str, expression: &str) -> Option<String> {
+    use futures_util::FutureExt;
+    let mut page = Page::open_url(&format!("http://{address}/"), case).await?;
+    page.wait = Duration::from_secs(1);
+    let failed = std::panic::AssertUnwindSafe(page.until(expression))
+        .catch_unwind()
+        .await
+        .expect_err("the expression never holds");
+    let said = failed.downcast_ref::<String>().cloned();
+    Some(said.unwrap_or_else(|| failed.downcast_ref::<&str>().unwrap().to_string()))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_test_that_waits_in_vain_shows_what_the_browser_logged() {
+    let body = "<p>loaded</p><script>throw new Error('broken as it loads')</script>";
+    let address = fixture(axum::Router::new().route("/", page_after(Duration::ZERO, body))).await;
+    let Some(said) = failure_of(&address, "thrown", "window.never === true").await else {
+        return;
+    };
+    assert!(said.contains("never true:"), "{said}");
+    assert!(said.contains("broken as it loads"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_test_that_waits_in_vain_names_each_request_without_an_answer() {
+    let body = "<p>loaded</p><script>fetch('/api/v1/hangs')</script>";
+    let app = axum::Router::new()
+        .route("/", page_after(Duration::ZERO, body))
+        .route(
+            "/api/v1/hangs",
+            axum::routing::get(std::future::pending::<()>),
+        );
+    let address = fixture(app).await;
+    let Some(said) = failure_of(&address, "unanswered", "window.never === true").await else {
+        return;
+    };
+    assert!(said.contains("never true:"), "{said}");
+    assert!(
+        said.contains(&format!("http://{address}/api/v1/hangs")),
+        "{said}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_test_waits_for_its_server_to_answer_and_not_for_a_time() {
+    let body = "<p id=\"there\">loaded</p>";
+    let late = page_after(Duration::from_secs(3), body);
+    let address = fixture(axum::Router::new().route("/", late)).await;
+    let Some(mut page) = Page::open_url(&format!("http://{address}/"), "late").await else {
+        return;
+    };
+    page.wait = Duration::from_secs(1);
+    page.until("document.getElementById('there') !== null")
+        .await;
+}
+
+/// A page of its own that loads `conversations.js` of the web UI, and `tools.js` it imports, as
+/// they are, and holds what it exports as `window.conversations`.
+fn reader() -> axum::Router {
+    let script = |name: &'static str| {
+        axum::routing::get(move || async move {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("web")
+                .join(name);
+            let body = std::fs::read_to_string(path).unwrap();
+            (
+                [(axum::http::header::CONTENT_TYPE, "text/javascript")],
+                body,
+            )
+        })
+    };
+    let body = r#"<script type="module">
+        import * as conversations from "/conversations.js";
+        window.conversations = conversations;
+    </script>"#;
+    axum::Router::new()
+        .route("/", page_after(Duration::ZERO, body))
+        .route("/conversations.js", script("conversations.js"))
+        .route("/tools.js", script("tools.js"))
+}
+
+/// Whether `actual` holds what `expected` names: each key of an object, and each item of a list of
+/// the same length.
+fn holds(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Object(actual), Value::Object(expected)) => expected
+            .iter()
+            .all(|(key, value)| actual.get(key).is_some_and(|a| holds(a, value))),
+        (Value::Array(actual), Value::Array(expected)) => {
+            actual.len() == expected.len() && actual.iter().zip(expected).all(|(a, e)| holds(a, e))
+        }
+        _ => actual == expected,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_says() {
+    //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-35 G-36
+    // Each row holds lines of Claude Code, in its transcript or in its live output, and what the
+    // chat shows of them: the messages `spoken` reads of each line, as `grouped` puts them together.
+    // A row names what it must show of a message, and need not name all of it. Each line of a row
+    // must be of a kind the chat knows, so that a row that shows nothing is not passed by a line
+    // it skips unread.
+    let table: Value = serde_json::from_str(include_str!("lines.json")).unwrap();
+    let address = fixture(reader()).await;
+    let Some(mut page) = Page::open_url(&format!("http://{address}/"), "lines").await else {
+        return;
+    };
+    page.until("window.conversations !== undefined").await;
+    let shown = page
+        .ask(&format!(
+            "(() => {{ const {{ spoken, grouped, messagesOf }} = window.conversations; \
+             return {table}.map((row) => ({{ \
+               known: messagesOf(row.lines.map((line) => JSON.stringify(line)).join('\\n')).known, \
+               shows: grouped(row.lines.flatMap((line) => \
+                 spoken(line, row.from ? Date.parse(row.from) : null))) }})); }})()"
+        ))
+        .await
+        .unwrap();
+    let rows = table.as_array().unwrap();
+    assert!(!rows.is_empty());
+    let wrong: Vec<String> = rows
+        .iter()
+        .zip(shown.as_array().unwrap())
+        .filter(|(row, read)| {
+            read["known"] != json!(row["lines"].as_array().unwrap().len())
+                || !holds(&read["shows"], &row["shows"])
+        })
+        .map(|(row, read)| {
+            format!(
+                "{}:\n  knows     {} of {} lines\n  shows     {}\n  must show {}",
+                row["about"],
+                read["known"],
+                row["lines"].as_array().unwrap().len(),
+                read["shows"],
+                row["shows"]
+            )
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

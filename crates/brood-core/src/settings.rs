@@ -2,7 +2,7 @@
 //! (API-settings-hold-without-restart). The file is an object of keys such as `start.claude`.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
 use std::io::Write;
@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::profiles::Logins;
 use crate::trust::{self, Trusted};
-use crate::workspace::Request;
+use crate::workspace::{Request, Settled};
 
 pub const LOGINS_DEFAULT: &str = "logins.default";
 pub const LOGINS_TRUSTED: &str = "logins.trusted";
@@ -200,7 +200,43 @@ pub struct Asked {
 #[derive(Debug)]
 pub struct Start {
     pub into: Option<PathBuf>,
+    /// What the call asked, with the settings' `start.claude` and `start.gh` where it named none.
     pub request: Request,
+    pub filled: Filled,
+}
+
+impl Start {
+    /// The request and what the settings filled in, as a start takes them.
+    pub fn settled(self) -> Settled {
+        Settled {
+            request: self.request,
+            filled: self.filled,
+        }
+    }
+}
+
+/// What the settings fill in of a start beside the call's request. None of it protects the host
+/// (§4).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filled {
+    /// The logins a local folder gets where the call names none
+    /// (SEC-logins-sourced-per-program §7).
+    pub default_logins: Logins,
+    /// The sources whose Git URLs get logins where the call names none
+    /// (SEC-logins-given-by-trusted-sources §2).
+    pub trusted: Vec<Trusted>,
+    /// The host folder the settings clone Git URLs into, where the clones of other repositories
+    /// lie or come to lie.
+    pub clones_in: Option<PathBuf>,
+    /// The variables by which the Workspace's software sends telemetry, in a new container
+    /// (OPS-telemetry-to-one-collector §8).
+    pub telemetry: BTreeMap<String, String>,
+    /// The port of the host's loopback where the collector listens, which the brood daemon holds
+    /// for the container (OPS-telemetry-to-one-collector §9).
+    pub collector_port: Option<u16>,
+    /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
+    /// stays there (§2).
+    pub into_is_default: bool,
 }
 
 /// The settings the file holds.
@@ -399,6 +435,25 @@ impl Kept {
         (variables.collect(), port)
     }
 
+    /// The folder a start of `source` clones into, and whether the setting `start.cloneInto` gave
+    /// it: the one the call names, where it names one, and an empty one is the volume; else the
+    /// setting's, for a Git URL alone, and else none, which is the volume
+    /// (ARC-workspace-paths-and-clone-targets §5).
+    pub fn clone_into(&self, source: &str, asked: Option<&OsStr>) -> (Option<PathBuf>, bool) {
+        if let Some(asked) = asked {
+            return (
+                Some(asked).filter(|i| !i.is_empty()).map(PathBuf::from),
+                false,
+            );
+        }
+        let kept = self.text(START_CLONE_INTO);
+        let kept = kept
+            .filter(|_| crate::git::is_url(source))
+            .map(PathBuf::from);
+        let given = kept.is_some();
+        (kept, given)
+    }
+
     /// The start of `source`: what the call names, and the settings for the rest (§3). They never
     /// give what protects the host, which `asked.request` alone holds (§4); the trusted sources are
     /// matched once the clone is known.
@@ -410,27 +465,24 @@ impl Kept {
             otlp,
             mut request,
         } = asked;
+        let mut filled = Filled::default();
         // A collector named wrongly gives a Workspace none, as `brood serve` refuses it.
         if let Ok(Some(telemetry)) = self.telemetry(otlp.as_deref(), env) {
-            (request.telemetry, request.collector_port) = self.telemetry_of_workspaces(&telemetry);
+            (filled.telemetry, filled.collector_port) = self.telemetry_of_workspaces(&telemetry);
         }
-        request.default_logins = self.logins();
-        request.trusted = self.trusted();
-        request.clones_in = self.text(START_CLONE_INTO).map(PathBuf::from);
-        let into = match into {
-            Some(into) => Some(into).filter(|i| !i.is_empty()).map(PathBuf::from),
-            None => {
-                let kept = self
-                    .text(START_CLONE_INTO)
-                    .filter(|_| crate::git::is_url(source));
-                request.into_is_default = kept.is_some();
-                kept.map(PathBuf::from)
-            }
-        };
+        filled.default_logins = self.logins();
+        filled.trusted = self.trusted();
+        filled.clones_in = self.text(START_CLONE_INTO).map(PathBuf::from);
+        let (into, is_default) = self.clone_into(source, into.as_deref());
+        filled.into_is_default = is_default;
         request.with_claude =
             claude.unwrap_or_else(|| self.value(START_CLAUDE) == Value::Bool(true));
         request.with_gh = gh.unwrap_or_else(|| self.value(START_GH) == Value::Bool(true));
-        Start { into, request }
+        Start {
+            into,
+            request,
+            filled,
+        }
     }
 }
 
@@ -834,7 +886,7 @@ mod tests {
         let built_in = none.start(url, Asked::default(), &|_| None);
         assert!(built_in.request.with_claude && built_in.into.is_none());
         let kept = all.start(url, Asked::default(), &|_| None);
-        assert!(!kept.request.with_claude && kept.request.into_is_default);
+        assert!(!kept.request.with_claude && kept.filled.into_is_default);
         assert_eq!(kept.into.as_deref(), Some(Path::new("/src")));
         // Verifies: OPS-gh-installed-without-login
         let gh = |kept: &Kept, gh| {
@@ -853,7 +905,7 @@ mod tests {
             ..Asked::default()
         };
         let named = all.start(url, asked("/other"), &|_| None);
-        assert!(named.request.with_claude && !named.request.into_is_default);
+        assert!(named.request.with_claude && !named.filled.into_is_default);
         assert_eq!(named.into.as_deref(), Some(Path::new("/other")));
         assert_eq!(
             all.start(url, asked(""), &|_| None).into,
@@ -863,7 +915,7 @@ mod tests {
         // A local folder is cloned nowhere.
         let folder = all.start("/src/a", Asked::default(), &|_| None);
         assert_eq!(folder.into, None);
-        assert!(!folder.request.into_is_default);
+        assert!(!folder.filled.into_is_default);
     }
 
     #[test]
@@ -919,23 +971,25 @@ mod tests {
             })
             .collect();
         let kept = with(Value::Object(values));
-        let request = kept
+        let settled = kept
             .start("https://example.com/a.git", Asked::default(), &|_| None)
-            .request;
-        assert_eq!(request.logins_of(true), Logins::NONE);
+            .settled();
+        assert_eq!(settled.logins_of(true), Logins::NONE);
         let none = |_: &str| None;
         let sent = kept.telemetry(None, &none).unwrap().unwrap();
         let (telemetry, collector_port) = kept.telemetry_of_workspaces(&sent);
         assert_eq!(
-            request,
-            Request {
-                into_is_default: true,
-                default_logins: Logins::parse("work").unwrap(),
-                trusted: kept.trusted(),
-                clones_in: Some("/src".into()),
-                telemetry,
-                collector_port,
-                ..Request::default()
+            settled,
+            Settled {
+                request: Request::default(),
+                filled: Filled {
+                    into_is_default: true,
+                    default_logins: Logins::parse("work").unwrap(),
+                    trusted: kept.trusted(),
+                    clones_in: Some("/src".into()),
+                    telemetry,
+                    collector_port,
+                },
             }
         );
     }
@@ -1097,7 +1151,7 @@ mod tests {
         });
     }
 
-    // Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart
+    // Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart G-39
     #[test]
     fn a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on() {
         let given = |settings: Value, otlp: Option<&str>, env: &dyn Fn(&str) -> Option<String>| {
@@ -1107,8 +1161,8 @@ mod tests {
                 otlp: otlp.map(String::from),
                 ..Asked::default()
             };
-            let request = kept.start("/src", asked, env).request;
-            (request.telemetry, request.collector_port)
+            let filled = kept.start("/src", asked, env).filled;
+            (filled.telemetry, filled.collector_port)
         };
         let variables = |pairs: &[(&str, &str)]| {
             let pairs = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()));
@@ -1228,7 +1282,7 @@ mod tests {
         );
         // A container gets what the file says, whatever the host's variables say.
         let given = |env: &dyn Fn(&str) -> Option<String>| {
-            kept.start("/src", Asked::default(), env).request.telemetry
+            kept.start("/src", Asked::default(), env).filled.telemetry
         };
         assert_eq!(given(&env), given(&|_| None));
         assert_eq!(given(&env)["CLAUDE_CODE_ENABLE_TELEMETRY"], "1");
@@ -1280,7 +1334,7 @@ mod tests {
         }
     }
 
-    // Verifies: OPS-telemetry-to-one-collector
+    // Verifies: OPS-telemetry-to-one-collector G-39
     #[test]
     fn a_container_reaches_a_collector_of_the_hosts_loopback_at_its_own_localhost() {
         for (url, protocol, address, port) in [

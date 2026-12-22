@@ -148,9 +148,10 @@ Only a normalization renumbers them
 29. **G-29** — When a user runs `brood stats` or opens the UI, the system shall show each running
     Workspace's use of CPU, memory, processes, and I/O, the peaks of one Workspace, and what
     Brood's own processes use.
-30. **G-30** — When `brood serve` names a collector, it shall send its own and its Workspaces'
-    metrics, logs, and traces to it over OTLP, and serve on without an error while the
-    collector is out of reach.
+30. **G-30** — When `brood serve` names a collector, by its flag, a variable, or the settings, it
+    shall send its own and its Workspaces' metrics, logs, and traces to it over OTLP, take up a
+    change of the settings while it runs, show whether each signal arrives, and serve on without
+    an error while the collector is out of reach.
 31. **G-31** — When a user opens the UI, it shall list each container of the engine that Brood
     did not start, stopped ones included, with its state, its ports, its use of CPU and memory,
     and its logs. When the user asks there to start, stop, or remove one and confirms it, the
@@ -162,12 +163,13 @@ Only a normalization renumbers them
     stop its container with every Session and keep the container. Where Sessions run, it shall ask
     first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
 34. **G-34** — When a user starts a new Workspace, the system shall give it the login of Claude
-    Code, that of `gh`, both, or none, from the host or from a profile, as the user chooses. A mount
-    of the Definition at their place gives way, and the system shall say so. It shall install `gh`
-    and Claude Code where the Workspace has none, unless the user says otherwise, whichever logins
-    it gets. It shall start the Workspace also where that fails. Without a choice, a local folder
-    gets the default of the settings. A Git URL gets none, unless the user listed its source as
-    trusted and Brood made and recorded the clone.
+    Code, that of `gh`, both, or none, from the host or from a profile, a source for each program,
+    as the user chooses in the settings or at the start. A mount of the Definition at their place
+    gives way, and the system shall say so. It shall install `gh` and Claude Code where the
+    Workspace has none, unless the user says otherwise, whichever logins it gets. It shall start
+    the Workspace also where that fails. Without a choice, a local folder gets the default of the
+    settings. A Git URL gets none, unless the user listed its source as trusted and Brood made and
+    recorded the clone.
 35. **G-35** — When a user chats with Claude Code in the UI, the system shall keep one Claude Code
     running for the conversation, pass each prompt to it, show its answers and the tools it uses,
     and pass on each permission it asks for. It shall run on when the page closes.
@@ -175,15 +177,16 @@ Only a normalization renumbers them
     its folder with their state, let the user go on with one that ended, and offer a copy of any
     other. In the conversation the chat shows, the user can jump to each of their own prompts.
 37. **G-37** — When a user changes a setting, by the CLI or in the UI, it shall hold for the next
-    start by either. An option given at the start shall win over it.
+    start by either. An option given at the start shall win over it. A change of the telemetry
+    settings shall hold for a running `brood serve` within seconds.
 38. **G-38** — When a user runs `brood rebuild <name>` or rebuilds a Workspace in the UI, the system
     shall replace its container with a new one of its Definition as it is now, and keep its source.
     Where the Definition is refused or the build fails, the old container shall stay as it was.
     Where Sessions run, it shall ask first on a terminal or in the UI, and refuse elsewhere, unless
     the user passes `--force`.
-39. **G-39** — When telemetry is on and the settings name the collector's address for containers,
-    each new container shall get the variables by which its software, Claude Code included, sends
-    telemetry of its own. Otherwise it shall get none of them.
+39. **G-39** — When telemetry is on, each new container shall get the variables by which its
+    software, Claude Code included, sends to the same collector as `brood serve`, a collector on
+    the host's loopback included. Otherwise it shall get none of them.
 
 ## Quality Goals
 

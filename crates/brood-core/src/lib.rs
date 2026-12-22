@@ -175,7 +175,9 @@ pub trait Backend: Send + Sync {
     fn logs(&self, container: &str) -> impl Future<Output = Result<String, CoreError>> + Send;
 
     /// What the container writes to its standard output and error from `since`, in seconds since
-    /// the Unix epoch, as it writes it, until it stops (OPS-telemetry-to-one-collector §6).
+    /// the Unix epoch, as it writes it, until it stops (OPS-telemetry-to-one-collector §6). Each
+    /// part the engine gives, a line or a piece of a long one, begins with the engine's time of
+    /// it, in RFC 3339, and a space, which `stamped` reads.
     fn follow_logs(
         &self,
         container: &str,
@@ -528,6 +530,76 @@ pub enum LogPart {
     Stderr(Vec<u8>),
 }
 
+/// The engine's time of a part of `Backend::follow_logs`, in nanoseconds since the Unix epoch,
+/// and the part without it; `None` where the part begins with no such time.
+///
+/// Docker writes the time with `timestamps` as RFC 3339 in UTC with nine digits of a second, and a
+/// space: `2026-12-22T10:00:00.123456789Z `. Fewer digits, none, and an offset such as `+01:00`
+/// are read as well.
+pub fn stamped(part: &[u8]) -> Option<(i128, &[u8])> {
+    let end = part.iter().take(40).position(|b| *b == b' ')?;
+    let time = std::str::from_utf8(&part[..end]).ok()?;
+    Some((time_of(time)?, &part[end + 1..]))
+}
+
+/// The time RFC 3339 `time` names, in nanoseconds since the Unix epoch.
+fn time_of(time: &str) -> Option<i128> {
+    let b = time.as_bytes();
+    let digits = |from: usize, to: usize| -> Option<i64> {
+        let part = time.get(from..to)?;
+        part.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| part.parse().ok())?
+    };
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let (year, month, day) = (digits(0, 4)?, digits(5, 7)?, digits(8, 10)?);
+    let (hour, minute, second) = (digits(11, 13)?, digits(14, 16)?, digits(17, 19)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
+        return None;
+    }
+    let mut at = 19;
+    let mut nanos: i128 = 0;
+    if b[at] == b'.' {
+        let start = at + 1;
+        let end = start + b[start..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if end == start || end - start > 9 {
+            return None;
+        }
+        nanos = i128::from(digits(start, end)?) * 10i128.pow(9 - (end - start) as u32);
+        at = end;
+    }
+    let offset = match &time[at..] {
+        "Z" => 0,
+        zone if zone.len() == 6 && zone.as_bytes()[3] == b':' => {
+            let sign = match zone.as_bytes()[0] {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
+            sign * (digits(at + 1, at + 3)? * 3600 + digits(at + 4, at + 6)? * 60)
+        }
+        _ => return None,
+    };
+    // Days since the Unix epoch of the civil date (Howard Hinnant's `days_from_civil`).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset;
+    Some(i128::from(seconds) * 1_000_000_000 + nanos)
+}
+
 /// What a container writes, as the engine streams it.
 pub type LogStream = Pin<Box<dyn futures_util::Stream<Item = Result<LogPart, CoreError>> + Send>>;
 
@@ -556,6 +628,12 @@ pub enum CoreError {
     /// A Git URL's Definition has a command for the host that its start does not allow
     /// (SEC-lifecycle-and-host-commands §4).
     HostCommand { file: PathBuf, command: String },
+    /// A Definition reaches the host's login of each program in `logins`, which its Workspace does
+    /// not get (SEC-logins-sourced-per-program §4); `message` says how and what to do.
+    Logins {
+        logins: Vec<claude::Login>,
+        message: String,
+    },
     /// A Workspace could not be named, started, or found; the text says why and what to do.
     Workspace(String),
 }
@@ -591,7 +669,7 @@ impl fmt::Display for CoreError {
                  definition runs commands on the host unasked",
                 file.display()
             ),
-            Self::Workspace(message) => write!(f, "{message}"),
+            Self::Logins { message, .. } | Self::Workspace(message) => write!(f, "{message}"),
         }
     }
 }
@@ -602,6 +680,43 @@ impl std::error::Error for CoreError {}
 mod tests {
     use super::*;
     use crate::fake::FakeBackend;
+
+    // Verifies: OPS-telemetry-to-one-collector
+    #[test]
+    fn the_time_of_a_followed_line_is_read_as_the_engines_write_it() {
+        // 2026-12-22T10:00:00Z is 1_797_933_600 seconds since the Unix epoch.
+        let at = |s: i128, n: i128| s * 1_000_000_000 + n;
+        let cases = [
+            (
+                "2026-12-22T10:00:00.123456789Z hello",
+                Some((at(1_797_933_600, 123_456_789), "hello")),
+            ),
+            // Fewer digits of the second than Docker's nine, and none.
+            (
+                "2026-12-22T10:00:00.5Z a b",
+                Some((at(1_797_933_600, 500_000_000), "a b")),
+            ),
+            ("2026-12-22T10:00:00Z ", Some((at(1_797_933_600, 0), ""))),
+            (
+                "2026-12-22T11:00:00.25+01:00 x",
+                Some((at(1_797_933_600, 250_000_000), "x")),
+            ),
+            (
+                "2026-12-22T08:30:00-01:30 x",
+                Some((at(1_797_933_600, 0), "x")),
+            ),
+            ("1970-01-01T00:00:00Z x", Some((0, "x"))),
+            ("2024-02-29T00:00:00Z x", Some((at(1_709_164_800, 0), "x"))),
+            ("hello from the container", None),
+            ("2026-12-22 10:00:00Z x", None),
+            ("2026-12-22T10:00:00.1234567890Z x", None),
+            ("2026-12-22T10:00:00 x", None),
+        ];
+        for (line, read) in cases {
+            let read = read.map(|(time, text): (i128, &str)| (time, text.as_bytes()));
+            assert_eq!(stamped(line.as_bytes()), read, "{line}");
+        }
+    }
 
     fn spec(mounts: Vec<Mount>) -> ContainerSpec {
         ContainerSpec {

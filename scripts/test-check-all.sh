@@ -483,29 +483,39 @@ check "the checks run side by side" test "$(at_once "$d" "${#scripts[@]}")" -gt 
 d="$(repo jobs-zero)"
 CHECK_ALL_JOBS=0 expect_exit "CHECK_ALL_JOBS=0 exits 2" 2 "$d"
 
+# until_seen <pid> <command...> — wait until the command succeeds or the process has ended. The
+# bound of two minutes only ends a run that hangs; the caller's assertions decide.
+until_seen() {
+  local pid="$1" from=$SECONDS
+  shift
+  until "$@" || ! kill -0 "$pid" 2>/dev/null || ((SECONDS - from > 120)); do sleep 0.1; done
+}
+
 # stopped <name> <dir> — a runner stopped by TERM stops the checks it started and waits for them:
 # none outlives it, and one that cleans up on TERM has done so when the runner returns. Each check
 # notes its process id first and then sleeps far longer than the case runs, so a check left
-# running is found alive, however long a loaded machine takes to pass the TERM on, and a runner
-# that waited for them instead of stopping them would take a minute. A second after the runner
-# returns, a check it orphaned has noted its id too. Only the first check, the one that cleans up,
-# notes its start, once its trap stands, so the TERM never finds it without the trap.
+# running is found alive, however long a loaded machine takes to pass the TERM on. A check whose
+# sleep runs out notes that it ended, which only a runner that waited for its checks instead of
+# stopping them lets happen; how long the runner took to start or to stop decides nothing. A
+# second after the runner returns, a check it orphaned has noted its id too. Only the first check,
+# the one that cleans up, notes its start, once its trap stands, so the TERM never finds it
+# without the trap, and the TERM waits for that start, or for the runner's end.
 stopped() {
-  local name="$1" d="$2" s runner rc took started_at pid
+  local name="$1" d="$2" s runner rc pid
   local -a alive=()
   # shellcheck disable=SC2016 # the stub's variables, not this script's
-  printf 'echo $$ >> "%s/pids"; trap '\''kill $!; sleep 0.3; touch "%s/cleaned"; exit 1'\'' TERM; touch "%s/started"; sleep 60 & wait $!\n' \
-    "$d" "$d" "$d" >> "$d/${scripts[0]}"
+  printf 'echo $$ >> "%s/pids"; trap '\''kill $!; sleep 0.3; touch "%s/cleaned"; exit 1'\'' TERM; touch "%s/started"; sleep 60 & wait $!; touch "%s/ended"\n' \
+    "$d" "$d" "$d" "$d" >> "$d/${scripts[0]}"
   for s in "${scripts[@]:1}"; do
-    # shellcheck disable=SC2016 # the stub's variable, not this script's
-    printf 'echo $$ >> "%s/pids"; exec sleep 60\n' "$d" >> "$d/$s"
+    # shellcheck disable=SC2016 # the stub's variables, not this script's
+    printf 'echo $$ >> "%s/pids"; trap '\''kill $!; exit 143'\'' TERM; sleep 60 & wait $!; touch "%s/ended"\n' \
+      "$d" "$d" >> "$d/$s"
   done
-  started_at=$SECONDS
   bash "$d/scripts/check-all.sh" > /dev/null 2>&1 &
   runner=$!
-  for _ in $(seq 100); do [[ -e "$d/started" ]] && break; sleep 0.1; done
+  until_seen "$runner" test -e "$d/started"
   kill -TERM "$runner"
-  wait "$runner"; rc=$? took=$((SECONDS - started_at))
+  wait "$runner"; rc=$?
   sleep 1
   while read -r pid; do kill -0 "$pid" 2>/dev/null && alive+=("$pid"); done < <(cat "$d/pids" 2>/dev/null)
   ((${#alive[@]})) && kill "${alive[@]}" 2>/dev/null
@@ -513,7 +523,7 @@ stopped() {
   check "$name had started a check" test -e "$d/started"
   check "$name returns once a check that cleans up on TERM has done so" test -e "$d/cleaned"
   check "$name: no check it started outlives it" test "${#alive[@]}" -eq 0
-  check "$name stops its checks rather than waiting for them to end" test "$took" -lt 30
+  check "$name stops its checks rather than waiting for them to end" test ! -e "$d/ended"
 }
 stopped "a runner stopped by TERM" "$(repo stopped)"
 
@@ -549,7 +559,8 @@ done
 bash "$d/scripts/check-all.sh" > "$d/out" 2>&1 &
 runner=$!
 shown=0
-for _ in $(seq 100); do grep -qF "RAN ${scripts[0]}" "$d/out" && { shown=1; break; }; sleep 0.1; done
+until_seen "$runner" grep -qF "RAN ${scripts[0]}" "$d/out"
+grep -qF "RAN ${scripts[0]}" "$d/out" && shown=1
 kill -TERM "$runner"
 wait "$runner"
 while read -r pid; do kill "$pid" 2>/dev/null; done < <(cat "$d/pids" 2>/dev/null)

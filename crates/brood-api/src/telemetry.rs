@@ -7,8 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use brood_core::Usage;
 use brood_core::settings::Kept;
+use brood_core::{Backend as _, Usage};
 use opentelemetry::KeyValue;
 pub use opentelemetry::logs::AnyValue;
 pub use opentelemetry::logs::Severity;
@@ -286,6 +286,8 @@ pub struct Telemetry {
     /// The process Sessions whose output `brood serve` sends itself, by container and id.
     own: Mutex<std::collections::HashSet<(String, u64)>>,
     quiet: Mutex<Quiet>,
+    /// Wakes the followers of the logs at each change of the export.
+    turned: tokio::sync::Notify,
     /// Whether `brood serve` ends, after which no export begins.
     over: AtomicBool,
 }
@@ -334,6 +336,7 @@ impl Telemetry {
                 std::mem::replace(&mut *export, next)
             }
         };
+        self.turned.notify_waiters();
         if let Some(before) = before {
             let _ = std::thread::Builder::new()
                 .name("brood-telemetry-end".into())
@@ -362,6 +365,19 @@ impl Telemetry {
         *self.quiet.lock().unwrap()
     }
 
+    /// Returns once logs are sent, at once where they are.
+    async fn logs_sent(&self) {
+        loop {
+            let turned = self.turned.notified();
+            tokio::pin!(turned);
+            turned.as_mut().enable();
+            if self.logs_wanted() {
+                return;
+            }
+            turned.await;
+        }
+    }
+
     /// How often the metrics are sent, where they are.
     pub fn interval(&self) -> Option<Duration> {
         self.with(|export| export.collector.interval)
@@ -387,15 +403,18 @@ impl Telemetry {
         *self.counts.lock().unwrap() = counts;
     }
 
-    /// Sends a record of `body` with `attributes`; `severity` where it is known.
+    /// Sends a record of `body` with `attributes`; `severity` where it is known. Returns whether
+    /// logs are sent, or the record was dropped.
     pub fn log(
         &self,
         severity: Option<Severity>,
         body: &str,
         attributes: Vec<(&'static str, AnyValue)>,
-    ) {
+    ) -> bool {
         self.with(|export| {
-            let Some(logger) = &export.logger else { return };
+            let Some(logger) = &export.logger else {
+                return false;
+            };
             let mut record = logger.create_log_record();
             record.set_timestamp(SystemTime::now());
             if let Some(severity) = severity {
@@ -405,12 +424,13 @@ impl Telemetry {
             record.set_body(AnyValue::from(body.to_string()));
             record.add_attributes(attributes);
             logger.emit(record);
-        });
+            true
+        }) == Some(true)
     }
 
     /// A message `brood serve` prints itself, sent as a record as well (§6).
     pub fn message(&self, severity: Severity, text: &str) {
-        self.log(Some(severity), text, Vec::new());
+        let _ = self.log(Some(severity), text, Vec::new());
     }
 
     /// A span named `name` that ends when the returned value goes; `None` where no traces are
@@ -683,6 +703,493 @@ pub fn without_userinfo(source: &str) -> String {
         Some(at) => format!("{scheme}://{}", &rest[at + 1..]),
         None => source.to_string(),
     }
+}
+
+/// What the export reads of `brood serve` beside its `Telemetry`: the engine, the Brood Servers it
+/// places, and what names the collector. `lib.rs` gives it to `follow`.
+pub(crate) trait Served: Send + Sync + 'static {
+    /// The engine of the Workspaces.
+    type Backend: brood_core::Backend + 'static;
+    fn backend(&self) -> &Self::Backend;
+    fn servers(&self) -> &brood_core::Servers;
+    fn telemetry(&self) -> &Arc<Telemetry>;
+    /// The host's variable `name`.
+    fn env(&self, name: &str) -> Option<String>;
+    /// The collector `brood serve --otlp` names.
+    fn otlp(&self) -> Option<&str>;
+    /// The process id of the brood daemon that runs, where one does.
+    fn daemon_pid(&self) -> std::pin::Pin<Box<dyn Future<Output = Option<u32>> + Send>>;
+}
+
+/// The tasks of the export beside the SDK's: they read the counts, follow the settings, and follow
+/// each Workspace. They end when this goes.
+pub(crate) struct Following {
+    _tasks: tokio::task::JoinSet<()>,
+}
+
+/// Starts the tasks of the export of `served`, from now on.
+pub(crate) fn follow<S: Served>(served: Arc<S>) -> Following {
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(count_for_export(served.clone()));
+    tasks.spawn(follow_for_export(served.clone(), now()));
+    tasks.spawn(follow_the_setting(served));
+    Following { _tasks: tasks }
+}
+
+/// Reads each running Workspace's count, and Brood's own processes, for the export of the metrics
+/// (OPS-telemetry-to-one-collector §5). It reads them at least every 10 seconds, so that an
+/// export reads counts no older than that.
+async fn count_for_export<S: Served>(shared: Arc<S>) {
+    let telemetry = shared.telemetry();
+    loop {
+        if !telemetry.counts_wanted() {
+            tokio::time::sleep(EXPORT_POLL).await;
+            continue;
+        }
+        let mut counts = Counts::default();
+        if let Ok(all) = crate::usage::of_all(shared.backend()).await {
+            counts.workspaces = all
+                .into_iter()
+                .filter_map(|(w, counted)| Some((w.name, w.container, counted.ok()?)))
+                .collect();
+        }
+        counts
+            .processes
+            .extend(crate::usage::process(std::process::id()).map(|p| ("serve", p)));
+        if let Some(pid) = shared.daemon_pid().await {
+            counts
+                .processes
+                .extend(crate::usage::process(pid).map(|p| ("daemon", p)));
+        }
+        telemetry.set_counts(counts);
+        let every = telemetry.interval().unwrap_or(EXPORT_POLL);
+        tokio::time::sleep(every.min(std::time::Duration::from_secs(10))).await;
+    }
+}
+
+/// Exports as the settings `telemetry.*` say, from a few seconds after each change of them, by
+/// whomever. `--otlp` and the variables of the collector win over them as at the start. A file
+/// with a fault, or a collector no exporter can be built for, leaves the export as it is
+/// (API-settings-hold-without-restart §9, OPS-telemetry-to-one-collector §3).
+async fn follow_the_setting<S: Served>(shared: Arc<S>) {
+    loop {
+        tokio::time::sleep(EXPORT_POLL).await;
+        let followed = shared.clone();
+        // The client of gRPC is built within the runtime, whose connections it runs on.
+        let runtime = tokio::runtime::Handle::current();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _inside = runtime.enter();
+            let env = |name: &str| followed.env(name);
+            let Ok(kept) = brood_core::settings::Kept::read(&env) else {
+                return;
+            };
+            let flag = followed.otlp();
+            if let Ok(collector) = collector(&kept, flag, &env) {
+                let _ = followed.telemetry().turn(collector);
+            }
+        })
+        .await;
+    }
+}
+
+/// How often `brood serve` looks for Workspaces and Sessions to follow for the export.
+const EXPORT_POLL: std::time::Duration = std::time::Duration::from_secs(2);
+/// The longest wait before a tunnel that failed is opened again for the export.
+const EXPORT_BACKOFF: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The seconds since the Unix epoch.
+fn now() -> u64 {
+    seconds(std::time::SystemTime::now())
+}
+
+/// Follows each running Workspace for the export, one task each, from when it is found running
+/// (OPS-telemetry-to-one-collector §6). `since` is the start of `brood serve`, in seconds since
+/// the Unix epoch. It begins once logs are sent, and its followers go on where they were after each
+/// pause of the logs (API-settings-hold-without-restart §9).
+async fn follow_for_export<S: Served>(shared: Arc<S>, since: u64) {
+    shared.telemetry().logs_sent().await;
+    let followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
+    // Dropped at the end, which ends each task.
+    let mut following = tokio::task::JoinSet::new();
+    loop {
+        if let Ok(all) = brood_core::workspace::list(shared.backend()).await {
+            for w in all.into_iter().filter(|w| w.state == "running") {
+                if followed.lock().unwrap().insert(w.container.clone()) {
+                    following.spawn(follow_workspace(
+                        shared.clone(),
+                        shared.telemetry().clone(),
+                        followed.clone(),
+                        w,
+                        since,
+                    ));
+                }
+            }
+        }
+        while following.try_join_next().is_some() {}
+        tokio::time::sleep(EXPORT_POLL).await;
+    }
+}
+
+/// Follows the Workspace `w` while it runs: its log, from `since` and then from where it stopped,
+/// and its process Sessions that started at `since` or later. A pause of the logs stops the log
+/// where it is, until logs are sent again. A stop that ends the log, or an engine that cut it,
+/// resumes it once the container runs again; once it no longer runs, the task ends.
+async fn follow_workspace<S: Served>(
+    shared: Arc<S>,
+    telemetry: Arc<Telemetry>,
+    followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    w: brood_core::workspace::Workspace,
+    since: u64,
+) {
+    // Ends with this task, also where that is ended from outside.
+    let mut sessions = tokio::task::JoinSet::new();
+    sessions.spawn(follow_sessions(
+        shared.clone(),
+        telemetry.clone(),
+        w.clone(),
+        since,
+    ));
+    let mut at = Position {
+        from: since,
+        ..Position::default()
+    };
+    loop {
+        if follow_log(shared.as_ref(), &telemetry, &w, &mut at).await == Stopped::Paused {
+            telemetry.logs_sent().await;
+            continue;
+        }
+        if !at.timed {
+            at.from = now();
+        }
+        tokio::time::sleep(EXPORT_POLL).await;
+        let running = brood_core::workspace::list(shared.backend())
+            .await
+            .map(|all| {
+                all.iter()
+                    .any(|x| x.container == w.container && x.state == "running")
+            });
+        if matches!(running, Ok(false)) {
+            break;
+        }
+    }
+    sessions.abort_all();
+    telemetry.forget(&w.container);
+    followed.lock().unwrap().remove(&w.container);
+}
+
+/// Where the follower of a Workspace's log stands.
+#[derive(Default)]
+struct Position {
+    /// The engine's time of the last line sent of standard output, and of standard error, in
+    /// nanoseconds since the Unix epoch. The engine times its two streams apart, so that a line
+    /// of one can come after a later one of the other; each stream goes on past its own alone.
+    out: Option<i128>,
+    err: Option<i128>,
+    /// The second, since the Unix epoch, from which the engine gives a stream that sent no line
+    /// with a time.
+    from: u64,
+    /// Whether the engine gave a line with its time.
+    timed: bool,
+}
+
+impl Position {
+    /// The last line sent of the stream `error` names.
+    fn stream(&mut self, error: bool) -> &mut Option<i128> {
+        if error { &mut self.err } else { &mut self.out }
+    }
+
+    /// The second from which the engine gives the log next: the earlier of the two streams'.
+    fn since(&self) -> u64 {
+        let second = |sent: Option<i128>| {
+            sent.map_or(self.from, |sent| {
+                u64::try_from(sent.div_euclid(1_000_000_000)).unwrap_or(0)
+            })
+        };
+        second(self.out).min(second(self.err))
+    }
+}
+
+/// Why a follower of a log stopped.
+#[derive(Debug, PartialEq, Eq)]
+enum Stopped {
+    /// The engine ended the stream.
+    Ended,
+    /// A line was not sent, as no logs are sent; it and those after it are read again.
+    Paused,
+}
+
+/// Sends each line of the engine's log of the Workspace `w` from `at`, until its stream ends or a
+/// line is not sent. Each part of the log the engine gives carries its time, which is cut off. A
+/// part at or before the last one sent of its stream was sent before and is passed by. A part
+/// whose lines were all sent, with none left open, moves `at` to its time; a line not sent leaves
+/// `at` where it is, so that the engine gives it again (API-settings-hold-without-restart §9).
+async fn follow_log<S: Served>(
+    shared: &S,
+    telemetry: &Telemetry,
+    w: &brood_core::workspace::Workspace,
+    at: &mut Position,
+) -> Stopped {
+    use futures_util::StreamExt;
+    let since = i64::try_from(at.since()).unwrap_or(0);
+    let Ok(mut parts) = shared.backend().follow_logs(&w.container, since).await else {
+        return Stopped::Ended;
+    };
+    let mut lines = crate::lines::Lines::default();
+    // The time of the last part of each stream given, by whether it is standard error.
+    let mut last: [Option<i128>; 2] = [None, None];
+    while let Some(Ok(part)) = parts.next().await {
+        let (bytes, error) = match &part {
+            brood_core::LogPart::Stdout(bytes) => (bytes.as_slice(), false),
+            brood_core::LogPart::Stderr(bytes) => (bytes.as_slice(), true),
+        };
+        let (time, bytes) = match brood_core::stamped(bytes) {
+            Some((time, bytes)) => (Some(time), bytes),
+            None => (None, bytes),
+        };
+        at.timed |= time.is_some();
+        if let (Some(time), Some(sent)) = (time, *at.stream(error))
+            && time <= sent
+        {
+            continue;
+        }
+        for line in lines.push(bytes, error) {
+            if !send_line(telemetry, w, &line, error) {
+                return Stopped::Paused.after(telemetry, at);
+            }
+        }
+        last[usize::from(error)] = time;
+        if time.is_some() && !lines.open(error) {
+            *at.stream(error) = time;
+        }
+    }
+    for (line, error) in lines.rest() {
+        if !send_line(telemetry, w, &line, error) {
+            return Stopped::Paused.after(telemetry, at);
+        }
+        if let Some(time) = last[usize::from(error)] {
+            *at.stream(error) = Some(time);
+        }
+    }
+    Stopped::Ended
+}
+
+/// Sends `line` of the log of `w`; returns whether it was sent.
+fn send_line(
+    telemetry: &Telemetry,
+    w: &brood_core::workspace::Workspace,
+    line: &str,
+    error: bool,
+) -> bool {
+    let stream = if error { "stderr" } else { "stdout" };
+    let attributes = vec![
+        ("brood.workspace.name", w.name.clone().into()),
+        ("container.id", w.container.clone().into()),
+        ("log.iostream", stream.into()),
+    ];
+    telemetry.log(None, line, attributes)
+}
+
+impl Stopped {
+    /// Leaves `at` where it is. An engine that gives no time of a line goes on from the start of
+    /// the pause of the logs, as near as whole seconds come.
+    fn after(self, telemetry: &Telemetry, at: &mut Position) -> Self {
+        if !at.timed {
+            at.from = telemetry.quiet().since.unwrap_or(at.from);
+        }
+        self
+    }
+}
+
+/// Watches each process Session of the Workspace `w` that started while `brood serve` runs and
+/// is found running, every 2 seconds, and sends its output. A tunnel that fails is opened again
+/// after a wait that doubles up to a minute. The Sessions of the server it reached are
+/// forgotten, since a server started again numbers its Sessions anew. While no logs are sent, it
+/// holds no tunnel and looks for none.
+async fn follow_sessions<S: Served>(
+    shared: Arc<S>,
+    telemetry: Arc<Telemetry>,
+    w: brood_core::workspace::Workspace,
+    since: u64,
+) {
+    let mut connection = None;
+    let mut wait = EXPORT_POLL;
+    loop {
+        if !telemetry.logs_wanted() {
+            connection = None;
+            telemetry.logs_sent().await;
+        }
+        if connection.is_none() {
+            match connect(shared.as_ref(), &w.container).await {
+                Ok(opened) => {
+                    connection = Some(opened);
+                    wait = EXPORT_POLL;
+                }
+                Err(_) => wait = (wait * 2).min(EXPORT_BACKOFF),
+            }
+        }
+        if let Some(open) = connection.as_mut() {
+            match open.sessions().await {
+                Ok(sessions) => {
+                    for info in sessions {
+                        if info.kind != "process" || info.started < since || info.exit.is_some() {
+                            continue;
+                        }
+                        let Some(claim) = Claim::of(&telemetry, &w.container, info.id) else {
+                            continue;
+                        };
+                        if let Ok(process) = open.watch_process(info.id).await {
+                            tokio::spawn(send_process(claim, w.clone(), process));
+                        }
+                    }
+                }
+                Err(_) => {
+                    connection = None;
+                    telemetry.forget(&w.container);
+                }
+            }
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
+
+/// A process Session claimed for the export, released when this goes, also where the task that
+/// holds it is ended from outside.
+pub(crate) struct Claim {
+    telemetry: Arc<Telemetry>,
+    container: String,
+    id: u64,
+}
+
+impl Claim {
+    /// `None` where it is claimed already.
+    pub(crate) fn of(telemetry: &Arc<Telemetry>, container: &str, id: u64) -> Option<Self> {
+        telemetry.claim(container, id).then(|| Self {
+            telemetry: telemetry.clone(),
+            container: container.to_string(),
+            id,
+        })
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.telemetry.release(&self.container, self.id);
+    }
+}
+
+/// Sends each line `process` writes, and its exit, as records of the Session `claim` names in `w`.
+pub(crate) async fn send_process(
+    claim: Claim,
+    w: brood_core::workspace::Workspace,
+    mut process: brood_client::Process,
+) {
+    let mut lines = SessionLines::new(&claim.telemetry, &w, claim.id);
+    while let Ok(Some(event)) = process.next().await {
+        if !lines.event(event) {
+            break;
+        }
+    }
+    lines.end();
+}
+
+/// The lines of a process Session's output, sent as records
+/// (OPS-telemetry-to-one-collector §6).
+pub(crate) struct SessionLines<'a> {
+    telemetry: &'a Telemetry,
+    workspace: String,
+    container: String,
+    id: u64,
+    lines: crate::lines::Lines,
+}
+
+impl<'a> SessionLines<'a> {
+    pub(crate) fn new(
+        telemetry: &'a Telemetry,
+        w: &brood_core::workspace::Workspace,
+        id: u64,
+    ) -> Self {
+        Self {
+            telemetry,
+            workspace: w.name.clone(),
+            container: w.container.clone(),
+            id,
+            lines: Default::default(),
+        }
+    }
+
+    fn send(&self, line: &str, error: bool) {
+        let stream = if error { "stderr" } else { "stdout" };
+        self.telemetry
+            .log(None, line, self.attributes(Some(stream)));
+    }
+
+    fn attributes(&self, stream: Option<&'static str>) -> Vec<(&'static str, AnyValue)> {
+        let mut attributes = vec![
+            ("brood.workspace.name", self.workspace.clone().into()),
+            ("container.id", self.container.clone().into()),
+            ("brood.session.id", (self.id as i64).into()),
+        ];
+        if let Some(stream) = stream {
+            attributes.push(("log.iostream", stream.into()));
+        }
+        attributes
+    }
+
+    /// Sends the lines `event` completes; `false` once it was the last.
+    pub(crate) fn event(&mut self, event: brood_client::ProcessEvent) -> bool {
+        match event {
+            brood_client::ProcessEvent::Stdout(data) => {
+                self.output(&data, false);
+                true
+            }
+            brood_client::ProcessEvent::Stderr(data) => {
+                self.output(&data, true);
+                true
+            }
+            brood_client::ProcessEvent::Exit(status) => {
+                self.end();
+                let mut attributes = self.attributes(None);
+                attributes.push(("process.exit.code", i64::from(status.code).into()));
+                if status.signal != 0 {
+                    attributes.push(("brood.exit.signal", i64::from(status.signal).into()));
+                }
+                self.telemetry.log(
+                    Some(Severity::Info),
+                    &format!("Session {} ended with {}", self.id, status.code),
+                    attributes,
+                );
+                self.telemetry.release(&self.container, self.id);
+                false
+            }
+            brood_client::ProcessEvent::TakenOver => false,
+        }
+    }
+
+    fn output(&mut self, data: &[u8], error: bool) {
+        for line in self.lines.push(data, error) {
+            self.send(&line, error);
+        }
+    }
+
+    /// Sends what is left of a line.
+    fn end(&mut self) {
+        for (line, error) in self.lines.rest() {
+            self.send(&line, error);
+        }
+    }
+}
+
+/// A connection to the Brood Server of `container`, over a tunnel of its own.
+async fn connect<S: Served>(
+    served: &S,
+    container: &str,
+) -> Result<brood_client::Connection, String> {
+    let tunnel = brood_core::open_tunnel(served.backend(), container, served.servers())
+        .await
+        .map_err(|e| e.to_string())?;
+    brood_client::Connection::connect(tunnel)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

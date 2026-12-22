@@ -151,20 +151,26 @@ check "the oldest of eleven merges is not listed" \
   test "$(grep -c '^  - #' <<< "$out")" = 10 -a -z "$(grep -Fx '  - #1 fix/m1' <<< "$out")"
 
 # A run stopped while a commit's checks run stops them and leaves no worktree behind, not even
-# an entry git would call prunable.
+# an entry git would call prunable. The check notes its start, once its trap stands, and notes
+# that it ended if its sleep runs out, which only a run that waits for it lets happen; how long the
+# run takes to start or to clean up decides nothing. The TERM waits for that start, or for the
+# run's end; the bound of two minutes only ends a run that hangs.
 d5="$(repo stopped)"
 mkdir -p "$d5/scripts"
-# shellcheck disable=SC2016 # the stub's line is its own
-printf '#!/usr/bin/env bash\ntouch "$STARTED"\nexec sleep 30\n' > "$d5/scripts/check-all.sh"
+# shellcheck disable=SC2016 # the stub's lines are its own
+printf '#!/usr/bin/env bash\ntrap '\''kill $!; exit 143'\'' TERM\ntouch "$STARTED"\nsleep 30 & wait $!\ntouch "$ENDED"\n' \
+  > "$d5/scripts/check-all.sh"
 merged "$d5" 12 fix/slow "2026-11-05T08:00:00Z" "2026-11-05T09:00:00Z"
-export STARTED="$work/started"
+export STARTED="$work/started" ENDED="$work/ended"
 bash "$SENSOR" --root "$d5" > /dev/null 2>&1 &
 pid=$!
-for _ in $(seq 100); do [[ -e "$STARTED" ]] && break; sleep 0.1; done
-SECONDS=0
+from=$SECONDS
+until [[ -e "$STARTED" ]] || ! kill -0 "$pid" 2>/dev/null || ((SECONDS - from > 120)); do sleep 0.1; done
 kill -TERM "$pid"
 wait "$pid"; rc=$?
-check "a run stopped by TERM exits 143 at once" test "$rc" = 143 -a "$SECONDS" -lt 10
+check "a run stopped by TERM had started a commit's checks" test -e "$STARTED"
+check "a run stopped by TERM exits 143 and does not wait for its checks to end" \
+  test "$rc" = 143 -a ! -e "$ENDED"
 check "a stopped run leaves no worktree behind" \
   test "$(git -C "$d5" worktree list --porcelain | grep -c '^worktree ')" = 1
 
