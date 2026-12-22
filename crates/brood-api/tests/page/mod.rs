@@ -17,8 +17,12 @@ use super::{FIRST, Fake, SECOND, Served, TWO, conversations};
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-/// How long the page may take until an expression holds.
+/// How long the page may take until an expression holds, once it has loaded.
 const WAIT: Duration = Duration::from_secs(20);
+
+/// How long the browser may take to answer a call or to load the page: a bound that only fails a
+/// run that hangs, since a loaded runner is slow and still answers.
+const HANG: Duration = Duration::from_secs(120);
 
 /// The browser the tests run, or `None` where there is none.
 fn browser() -> Option<std::path::PathBuf> {
@@ -39,6 +43,13 @@ struct Page {
     socket: Socket,
     session: Value,
     calls: u64,
+    /// How long an expression may take to hold, `WAIT` unless a test sets another.
+    wait: Duration,
+    /// What the page logged as an error: an exception, an error of its console, or of the browser.
+    errors: Vec<String>,
+    /// The URL of each request of the page by its id, until a response arrives; a failed one says
+    /// why.
+    unanswered: std::collections::BTreeMap<String, String>,
 }
 
 impl Drop for Page {
@@ -52,6 +63,12 @@ impl Drop for Page {
 impl Page {
     /// Opens the page of `served` as `brood serve` prints it, or `None` without a browser.
     async fn open(served: &Served, case: &str) -> Option<Self> {
+        let url = format!("http://{}/?token={}", served.address, served.token);
+        Self::open_url(&url, case).await
+    }
+
+    /// Opens `url`, or `None` without a browser.
+    async fn open_url(url: &str, case: &str) -> Option<Self> {
         let Some(browser) = browser() else {
             eprintln!("skipped: no Chromium on the PATH");
             return None;
@@ -90,15 +107,104 @@ impl Page {
             socket,
             session: Value::Null,
             calls: 0,
+            wait: WAIT,
+            errors: Vec::new(),
+            unanswered: Default::default(),
         };
-        let url = format!("http://{}/?token={}", served.address, served.token);
-        let target = page
-            .call("Target.createTarget", json!({ "url": url }))
-            .await["targetId"]
-            .clone();
+        // A blank tab first, so that what the page logs and asks for is heard from its start.
+        let blank = json!({ "url": "about:blank" });
+        let target = page.call("Target.createTarget", blank).await["targetId"].clone();
         let attach = json!({ "targetId": target, "flatten": true });
         page.session = page.call("Target.attachToTarget", attach).await["sessionId"].clone();
+        for domain in ["Runtime", "Log", "Network", "Page"] {
+            page.call(&format!("{domain}.enable"), json!({})).await;
+        }
+        // The page's own clock starts once its server answered and it loaded, however long that took.
+        page.call("Page.navigate", json!({ "url": url })).await;
+        page.event("Page.loadEventFired").await;
         Some(page)
+    }
+
+    /// The next message of the browser, which notes what it says of the page.
+    async fn next(&mut self, waiting_for: &str) -> Value {
+        loop {
+            let message = tokio::time::timeout(HANG, self.socket.next())
+                .await
+                .unwrap_or_else(|_| panic!("{waiting_for} came not{}", self.report()))
+                .unwrap()
+                .unwrap();
+            let Ok(text) = message.to_text() else {
+                continue;
+            };
+            let Ok(message) = serde_json::from_str::<Value>(text) else {
+                continue;
+            };
+            self.note(&message);
+            return message;
+        }
+    }
+
+    /// Waits for the event `method` of the page.
+    async fn event(&mut self, method: &str) {
+        while self.next(method).await["method"] != method {}
+    }
+
+    /// Keeps what an event says of the page's errors and requests.
+    fn note(&mut self, event: &Value) {
+        let params = &event["params"];
+        let text = |v: &Value| {
+            v.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string())
+        };
+        match event["method"].as_str() {
+            Some("Runtime.exceptionThrown") => {
+                let details = &params["exceptionDetails"];
+                let description = &details["exception"]["description"];
+                let said = if description.is_string() {
+                    description
+                } else {
+                    &details["text"]
+                };
+                self.errors.push(text(said));
+            }
+            Some("Runtime.consoleAPICalled") if params["type"] == "error" => {
+                let args = params["args"].as_array().into_iter().flatten();
+                let said = args.map(|a| {
+                    text(if a["value"].is_null() {
+                        &a["description"]
+                    } else {
+                        &a["value"]
+                    })
+                });
+                self.errors.push(said.collect::<Vec<_>>().join(" "));
+            }
+            Some("Log.entryAdded") if params["entry"]["level"] == "error" => {
+                let entry = &params["entry"];
+                self.errors
+                    .push(format!("{} {}", text(&entry["text"]), text(&entry["url"])));
+            }
+            Some("Network.requestWillBeSent") => {
+                let id = text(&params["requestId"]);
+                self.unanswered.insert(id, text(&params["request"]["url"]));
+            }
+            Some("Network.responseReceived") => {
+                self.unanswered.remove(&text(&params["requestId"]));
+            }
+            Some("Network.loadingFailed") => {
+                let id = text(&params["requestId"]);
+                if let Some(url) = self.unanswered.get_mut(&id) {
+                    *url = format!("{url} ({})", text(&params["errorText"]));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What the page logged as an error, and the requests of it no response answered.
+    fn report(&self) -> String {
+        let unanswered: Vec<&String> = self.unanswered.values().collect();
+        format!("\nerrors: {:?}\nunanswered: {unanswered:?}", self.errors)
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Value {
@@ -112,17 +218,7 @@ impl Page {
             .await
             .unwrap();
         loop {
-            let message = tokio::time::timeout(WAIT, self.socket.next())
-                .await
-                .unwrap_or_else(|_| panic!("{method} got no answer"))
-                .unwrap()
-                .unwrap();
-            let Ok(text) = message.to_text() else {
-                continue;
-            };
-            let Ok(mut answer) = serde_json::from_str::<Value>(text) else {
-                continue;
-            };
+            let mut answer = self.next(&format!("an answer to {method}")).await;
             if answer["id"] == self.calls {
                 assert!(answer["error"].is_null(), "{method}: {}", answer["error"]);
                 return answer["result"].take();
@@ -157,9 +253,10 @@ impl Page {
             if last == Ok(Value::Bool(true)) {
                 return;
             }
-            if since.elapsed() > WAIT {
+            if since.elapsed() > self.wait {
                 let shown = self.ask("document.body.innerText").await;
-                panic!("never true: {expression}\nlast: {last:?}\nshown: {shown:?}");
+                let report = self.report();
+                panic!("never true: {expression}\nlast: {last:?}\nshown: {shown:?}{report}");
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -1307,4 +1404,112 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
             .await,
         Ok(json!(true))
     );
+}
+
+/// What the fixture server answers to a path.
+#[derive(Clone, Copy)]
+enum Reply {
+    /// The page `body`, once `after` has passed.
+    Page { after: Duration, body: &'static str },
+    /// Nothing, while the connection stays open.
+    Never,
+}
+
+/// A server of its own on the loopback, which answers each path as `reply` says, and its address.
+async fn fixture(reply: fn(&str) -> Reply) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let mut read = Vec::new();
+                let mut buffer = [0; 1024];
+                while !read.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buffer).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => read.extend_from_slice(&buffer[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&read);
+                let path = request.split(' ').nth(1).unwrap_or("/").to_string();
+                match reply(&path) {
+                    Reply::Never => std::future::pending::<()>().await,
+                    Reply::Page { after, body } => {
+                        tokio::time::sleep(after).await;
+                        let head = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
+                             connection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = stream.write_all(head.as_bytes()).await;
+                        let _ = stream.write_all(body.as_bytes()).await;
+                    }
+                }
+            });
+        }
+    });
+    address
+}
+
+/// What a page test that waits in vain says, with a page `wait` of one second.
+async fn failure_of(address: &str, case: &str, expression: &str) -> Option<String> {
+    use futures_util::FutureExt;
+    let mut page = Page::open_url(&format!("http://{address}/"), case).await?;
+    page.wait = Duration::from_secs(1);
+    let failed = std::panic::AssertUnwindSafe(page.until(expression))
+        .catch_unwind()
+        .await
+        .expect_err("the expression never holds");
+    let said = failed.downcast_ref::<String>().cloned();
+    Some(said.unwrap_or_else(|| failed.downcast_ref::<&str>().unwrap().to_string()))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_test_that_waits_in_vain_shows_what_the_browser_logged() {
+    let address = fixture(|_| Reply::Page {
+        after: Duration::ZERO,
+        body: "<p>loaded</p><script>throw new Error('broken as it loads')</script>",
+    })
+    .await;
+    let Some(said) = failure_of(&address, "thrown", "window.never === true").await else {
+        return;
+    };
+    assert!(said.contains("never true:"), "{said}");
+    assert!(said.contains("broken as it loads"), "{said}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_test_that_waits_in_vain_names_each_request_without_an_answer() {
+    let address = fixture(|path| match path {
+        "/api/v1/hangs" => Reply::Never,
+        _ => Reply::Page {
+            after: Duration::ZERO,
+            body: "<p>loaded</p><script>fetch('/api/v1/hangs')</script>",
+        },
+    })
+    .await;
+    let Some(said) = failure_of(&address, "unanswered", "window.never === true").await else {
+        return;
+    };
+    assert!(said.contains("never true:"), "{said}");
+    assert!(
+        said.contains(&format!("http://{address}/api/v1/hangs")),
+        "{said}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_test_waits_for_its_server_to_answer_and_not_for_a_time() {
+    let address = fixture(|_| Reply::Page {
+        after: Duration::from_secs(3),
+        body: "<p id=\"there\">loaded</p>",
+    })
+    .await;
+    let Some(mut page) = Page::open_url(&format!("http://{address}/"), "late").await else {
+        return;
+    };
+    page.wait = Duration::from_secs(1);
+    page.until("document.getElementById('there') !== null")
+        .await;
 }
