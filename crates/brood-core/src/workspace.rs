@@ -759,8 +759,6 @@ pub struct Request {
     pub with_claude: bool,
     /// Install `gh` where the Workspace lacks it (OPS-gh-installed-without-login §1).
     pub with_gh: bool,
-    /// Replace the container the Workspace has (API-workspace-rebuilt-from-its-definition).
-    pub rebuild: Option<Rebuild>,
 }
 
 /// A start's request with what the settings filled in beside it. A request alone has the
@@ -797,13 +795,14 @@ impl Settled {
 /// named, `false`; a clone in a host folder has that folder as its source either way.
 pub const FROM_URL_LABEL: &str = "brood.from-url";
 
-/// How a rebuild makes the new container (API-workspace-rebuilt-from-its-definition).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Rebuild {
-    /// Pull and build each image anew (§8).
-    pub no_cache: bool,
-    /// The source is a Git URL, or its clone in a host folder (§6).
-    pub from_url: bool,
+/// How a rebuild replaces the container of a Workspace, where a start makes none
+/// (API-workspace-rebuilt-from-its-definition).
+#[derive(Default)]
+pub(crate) struct Replacing<'a> {
+    /// The Workspace's container, which goes once the engine took one like the new one (§4).
+    pub old: Option<&'a Workspace>,
+    /// The images set aside while a build without the cache makes them anew (§8).
+    pub aside: Option<Aside>,
     /// The old container had the host's display (§5).
     pub had_display: bool,
 }
@@ -828,18 +827,33 @@ pub async fn start<'b, B: Backend + 'b>(
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
     let settled: Settled = request.into();
-    let (backend, mut plan) =
+    let (backend, plan) =
         plan_source(connect, source, into, host_user, env, settled, progress).await?;
+    let up = up_with(backend, with_programs(plan, env), progress).await?;
+    say_missing_logins(&up, env, progress);
+    Ok(up)
+}
+
+/// `plan` with the host's copies of the programs its request asks to bring.
+pub(crate) fn with_programs(mut plan: Plan, env: &(dyn Fn(&str) -> Option<String> + Sync)) -> Plan {
     let copies = |brings: bool, p| brings.then(|| Copies::of_host(p, env).ok()).flatten();
     plan.programs = Programs {
         claude: copies(plan.request.with_claude, Program::Claude),
         gh: copies(plan.request.with_gh, Program::Gh),
     };
-    let up = up_with(backend, plan, progress).await?;
+    plan
+}
+
+/// Names to `progress` each login the container of `up` has and its profile lacks
+/// (SEC-logins-sourced-per-program §9).
+pub(crate) fn say_missing_logins(
+    up: &Up,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    progress: Progress<'_>,
+) {
     if let Some(missing) = up.logins.as_ref().and_then(|has| missing_logins(has, env)) {
         progress(Phase::LoginsMissing(missing));
     }
-    Ok(up)
 }
 
 /// The plan of `start`, which carries `settled` whole for every source, and the engine `connect`
@@ -876,21 +890,13 @@ async fn plan_source<'b, B: Backend + 'b>(
         Err(refuse(format!(
             "--into clones a Git URL, and {source} is none"
         )))
-    } else if settled.request.rebuild.is_some_and(|r| r.from_url) {
-        // A clone of a Git URL in a host folder: what was allowed it must be allowed again
-        // (API-workspace-rebuilt-from-its-definition §6).
-        let backend = connect()?;
-        git::check_host_clone(Path::new(source), env)?;
-        let chosen = (settled.logins_of(true), Trust::Unasked);
-        let plan = plan_clone(backend, Path::new(source), env, settled, chosen).await?;
-        Ok((backend, plan))
     } else {
         plan_by_folder(connect, Path::new(source), env, settled).await
     }
 }
 
 /// The plan of the clone of a Git URL in the host folder `folder`, with the logins of `chosen`.
-async fn plan_clone<B: Backend>(
+pub(crate) async fn plan_clone<B: Backend>(
     backend: &B,
     folder: &Path,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -909,7 +915,7 @@ async fn plan_clone<B: Backend>(
 /// The plan for the folder `source`: a local folder's, or that of a Git URL's clone where the
 /// container the folder has already says so, since whoever works in that container can change the
 /// Definition (SEC-host-access-asked-each-start §10).
-async fn plan_by_folder<'b, B: Backend + 'b>(
+pub(crate) async fn plan_by_folder<'b, B: Backend + 'b>(
     connect: impl FnOnce() -> Result<&'b B, CoreError>,
     source: &Path,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -1128,7 +1134,7 @@ pub async fn plan_url_with<B: Backend>(
 }
 
 /// The refusal of a name the Workspace `other`, from another source, holds.
-fn taken(name: &str, other: &Workspace) -> CoreError {
+pub(crate) fn taken(name: &str, other: &Workspace) -> CoreError {
     refuse(format!(
         "a Workspace named '{name}' already exists, from {}; rename the source, or remove that \
          Workspace's container {}",
@@ -1323,12 +1329,30 @@ pub async fn up_with<B: Backend>(
     plan: Plan,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
-    let existing = list(backend)
-        .await?
-        .into_iter()
-        .find(|w| w.name == plan.name);
+    let existing = named(backend, &plan.name).await?;
     // Every refusal comes before the engine pulls, installs, or creates anything (§4).
     let decision = decide(&plan, existing.as_ref())?;
+    bring_up(backend, plan, decision, Replacing::default(), progress).await
+}
+
+/// The Workspace that has the name `name`, of whatever source.
+pub(crate) async fn named<B: Backend>(
+    backend: &B,
+    name: &str,
+) -> Result<Option<Workspace>, CoreError> {
+    Ok(list(backend).await?.into_iter().find(|w| w.name == name))
+}
+
+/// Brings the Workspace of `plan` up as `decision` says, after its refusals: it starts the
+/// container that runs or stopped, or creates one, which replaces the container of `replacing`
+/// where a rebuild names one.
+pub(crate) async fn bring_up<B: Backend>(
+    backend: &B,
+    plan: Plan,
+    decision: Decision,
+    replacing: Replacing<'_>,
+    progress: Progress<'_>,
+) -> Result<Up, CoreError> {
     for property in &plan.definition.not_acted_on {
         progress(Phase::NotApplied(format!(
             "{property} of the definition, which brood does not act on"
@@ -1405,7 +1429,9 @@ pub async fn up_with<B: Backend>(
     }
     // The host's display, read before anything is pulled or created where a new container asks
     // for it (SEC-host-display-for-workspace).
-    let display = crate::display::start(backend, &plan, &decision.step, progress).await?;
+    let had_display = replacing.had_display;
+    let display =
+        crate::display::start(backend, &plan, &decision.step, had_display, progress).await?;
     if plan.from_url
         && !plan.request.allow_host_ports
         && !plan.definition.brood.host_ports.is_empty()
@@ -1450,9 +1476,7 @@ pub async fn up_with<B: Backend>(
             (container, Outcome::Started)
         }
         Step::Create => {
-            let old = existing.as_ref();
-            let aside = plan.request.rebuild.filter(|r| r.no_cache);
-            let aside = aside.map(|_| Aside::default());
+            let (old, aside) = (replacing.old, replacing.aside);
             let command = decision.host_command.as_ref();
             let created = create(
                 backend,
@@ -1710,7 +1734,6 @@ pub struct Decision {
 pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, CoreError> {
     let step = match existing {
         Some(other) if other.source != plan.source => return Err(taken(&plan.name, other)),
-        Some(_) if plan.request.rebuild.is_some() => Step::Create,
         Some(same) if same.state == "running" => Step::Running(same.container.clone()),
         Some(same) if matches!(same.state.as_str(), "created" | "exited") => {
             Step::Start(same.container.clone())
@@ -1732,6 +1755,13 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
         }
         None => Step::Create,
     };
+    decide_step(plan, step)
+}
+
+/// The refusals of `plan` for `step`, and the host command it runs: those of a new container, or
+/// those of one that starts again or runs. A rebuild takes those of a new one, whatever state the
+/// old one is in (API-workspace-rebuilt-from-its-definition §4).
+pub(crate) fn decide_step(plan: &Plan, step: Step) -> Result<Decision, CoreError> {
     if let (Step::Create, Some(why)) = (&step, &plan.reaches_clones) {
         return Err(refuse(why.clone()));
     }
@@ -4354,18 +4384,11 @@ mod tests {
                 state: state.into(),
             };
             backend.containers.lock().unwrap().push(summary);
-            let mut request = Request {
-                rebuild: Some(Rebuild {
-                    no_cache: false,
-                    from_url: true,
-                    had_display: false,
-                }),
-                ..Request::default()
-            };
-            request.allowed.paths.push(data.clone());
-            let up = || Ok(&backend);
-            let planned = plan_source(up, &source, None, "1:1", &env, request, &|_| {}).await;
-            let mut plan = planned.unwrap().1;
+            let mut request = Settled::default();
+            request.request.allowed.paths.push(data.clone());
+            let planned =
+                crate::rebuild::plan(&backend, &source, true, "1:1", &env, request, &|_| {});
+            let mut plan = planned.await.unwrap();
             plan.volume_clone = volume_clone;
             let (from, to) = (data.clone(), home.clone());
             let swap = move || {
@@ -4373,7 +4396,8 @@ mod tests {
                 std::os::unix::fs::symlink(&to, &from).unwrap();
             };
             *backend.on_remove.lock().unwrap() = Some(("old".into(), Box::new(swap)));
-            let refused = up_with(&backend, plan, &|_| {}).await.unwrap_err();
+            let replaced = crate::rebuild::replace(&backend, plan, false, false, &|_| {});
+            let refused = replaced.await.unwrap_err();
             let said = refused.to_string();
             assert!(said.contains("since brood checked it"), "{case}: {said}");
             let calls = backend.calls.lock().unwrap().clone();
@@ -5684,7 +5708,6 @@ mod tests {
             display: true,
             with_claude: true,
             with_gh: true,
-            rebuild: None,
         };
         let filled = Filled {
             default_logins: Logins::NONE,

@@ -396,7 +396,10 @@ The files and processes services ride the same tunnel (G-7):
 
 `brood up <folder>`:
 
-1. Before it calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
+1. `workspace::start` takes the call's `workspace::Request`, which holds what the caller asked
+   alone, beside the `settings::Filled` that the module `settings` makes of the settings: the
+   default logins, the trusted sources, the folder to clone into, and the telemetry. Before it
+   calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
    its Definition. A property outside the subset ends it here. The call, else the setting
    `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
    trusted source's. The choice names a source for each program. Where a login is given, the module
@@ -578,10 +581,13 @@ The API's `POST` on `stop` does the same with `force`
 ([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
 `brood rebuild <name> [--no-cache] [--force]` asks and refuses in the same way. The module
-`rebuild` of `brood-core` then reads the old container's logins and display from its labels, and
-runs `workspace::start` on its source with them. The label `brood.from-url` tells a Git URL's clone
-in a host folder from a folder the user named, which needs no permission for the host. That start
-treats the Workspace as a new one until the image is there. It creates a container like the new one
+`rebuild` of `brood-core` then reads the old container's logins and display from its labels. It
+plans its source by the steps of a start, and brings it up by `workspace::bring_up`, the steps
+after the refusals of a start, as a new Workspace whatever state the old container is in. The
+request of a rebuild holds no mark of one: what differs reaches those steps as
+`workspace::Replacing`, the old container, the images set aside, and its display. The label
+`brood.from-url` tells a Git URL's clone in a host folder from a folder the user named, which
+needs no permission for the host. Once the image is there, it creates a container like the new one
 on trial and without the Workspace's labels, removes both it and the old one, and creates the new
 one. With `--no-cache`, the module `aside` moves the tags of its images to names
 under `brood-replaced` meanwhile, and back where the rebuild fails. The API's `POST` on `rebuild`
