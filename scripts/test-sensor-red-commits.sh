@@ -169,7 +169,7 @@ until [[ -e "$STARTED" ]] || ! kill -0 "$pid" 2>/dev/null || ((SECONDS - from > 
 kill -TERM "$pid"
 wait "$pid"; rc=$?
 check "a run stopped by TERM had started a commit's checks" test -e "$STARTED"
-check "a run stopped by TERM exits 143 and stops its checks rather than waiting for them" \
+check "a run stopped by TERM exits 143 and does not wait for its checks to end" \
   test "$rc" = 143 -a ! -e "$ENDED"
 check "a stopped run leaves no worktree behind" \
   test "$(git -C "$d5" worktree list --porcelain | grep -c '^worktree ')" = 1
