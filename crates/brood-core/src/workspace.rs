@@ -500,8 +500,8 @@ impl Checking<'_> {
     /// for the Workspace, and leaves out what Brood replaces: the engine's socket and the
     /// Definition's own mounts of a login. Gives the logins the Workspace gets and, for a Git URL's
     /// Definition whose clone lies at `clone` on the host, or in the volume without one, what it
-    /// asks of the host beyond what the start allows (SEC-logins-sourced-per-program §3, §4, SEC-engine-socket-kept-out,
-    /// SEC-host-access-asked-each-start §4).
+    /// asks of the host beyond what the start allows (SEC-logins-sourced-per-program §3, §4,
+    /// SEC-engine-socket-kept-out, SEC-host-access-asked-each-start §4).
     fn check(
         &self,
         definition: &mut Definition,
@@ -5162,6 +5162,8 @@ mod tests {
             labels.insert(LOGINS_LABEL.into(), unread.into());
             for c in backend.containers.lock().unwrap().iter_mut() {
                 c.labels = labels.clone();
+                // Stopped, so that a start that went on would start it.
+                c.state = "exited".into();
             }
             backend.info.labels = labels;
             let made = workspaces_made(&backend);
@@ -5174,10 +5176,10 @@ mod tests {
                 request(),
                 &|_| {},
             );
-            let said = second.await.map(|up| up.name).unwrap_err().to_string();
+            let said = second.await.map(|up| up.name);
             // Helpers of a clone may come and go, but no Workspace is created or started.
-            assert_eq!(workspaces_made(&backend), made, "{said}");
-            said
+            assert_eq!(workspaces_made(&backend), made, "{said:?}");
+            said.unwrap_err().to_string()
         };
         let local = folder("unread-label", "hello", IMAGE);
         let local = local.display().to_string();
