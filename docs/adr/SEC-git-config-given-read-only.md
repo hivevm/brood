@@ -22,9 +22,8 @@ whose image brings no configuration of its own:
 The maintainer asked on 2026-12-22 that git's configuration reach each Workspace, read-only, from
 the host or from a git profile chosen at the start. The settings of git and of GitHub stay strictly
 apart: GitHub's settings only say whether `gh`'s login is mounted. The sibling ADR
-[SEC-logins-given-from-host](SEC-logins-given-from-host.md), proposed,
-decides that. The sibling
-[SEC-home-mounted-by-named-folders](SEC-home-mounted-by-named-folders.md), proposed, refuses a
+[SEC-logins-given-from-host](SEC-logins-given-from-host.md) decides that. The sibling
+[SEC-home-mounted-by-named-folders](SEC-home-mounted-by-named-folders.md) refuses a
 Definition's mount of the host's git configuration like any mount of the home. Brood brings that
 configuration itself, as this ADR decides.
 
@@ -104,7 +103,7 @@ environment.
    - A rebuild of a container without that label gets the choice of a new Workspace.
    - Brood must refuse a choice other than `host` and `none` that names no git profile, by its name.
 3. **Git profiles.** The setting `git.profiles` maps each git profile's name to an object.
-   - The proposed [API-settings-file-with-program-keys](API-settings-file-with-program-keys.md)
+   - [API-settings-file-with-program-keys](API-settings-file-with-program-keys.md)
      lists `git.default` and `git.profiles` among the keys of the settings file.
    - The object holds `name` and `email`, and optionally `signingKey`.
    - A name of a git profile has 1 to 32 characters out of `a-z`, `0-9`, and `-`.
@@ -278,7 +277,7 @@ None.
   `git config --global user.name` then wrote `~/.gitconfig` and won. `git config --system` failed.
 - Visual Studio Code Dev Containers copy the host's `~/.gitconfig` into the container at its start —
   <https://code.visualstudio.com/remote/advancedcontainers/sharing-git-credentials>.
-- [SEC-logins-given-from-host](SEC-logins-given-from-host.md), proposed, whose choice, default,
+- [SEC-logins-given-from-host](SEC-logins-given-from-host.md), whose choice, default,
   label, and rebuild this ADR mirrors.
 
 ## Consequences

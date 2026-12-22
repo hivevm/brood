@@ -11,7 +11,7 @@ Today Brood binds the host's whole Claude Code folder, writable, into each Works
 host's login. It is the folder `CLAUDE_CONFIG_DIR` names, otherwise `~/.claude`
 ([SEC-logins-one-source-per-program §1, §3](SEC-logins-one-source-per-program.md), and
 `crates/brood-core/src/claude.rs`). Brood sets `CLAUDE_CONFIG_DIR` in the container to the target,
-so Claude Code keeps `.claude.json` in that folder too. The proposed successor,
+so Claude Code keeps `.claude.json` in that folder too. Its successor,
 [SEC-logins-given-from-host §3](SEC-logins-given-from-host.md), keeps that bind. So the host and
 every Workspace share all of it:
 
