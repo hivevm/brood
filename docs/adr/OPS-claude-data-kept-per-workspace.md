@@ -1,0 +1,435 @@
+# OPS-claude-data-kept-per-workspace: Each Workspace shares the host's Claude Code folder as its base, keeps the data of each use in a folder of its own, and reads the user's settings read-only
+
+- **Status:** 🟡 proposed
+- **Date:** 2026-12-22
+- **Deciders:** Brood maintainers
+- **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, the web UI's settings of Claude Code and its dialog to remove a Workspace, the setting `claude.dataFolder`, the folder it names, and the host's Claude Code folder
+
+## Context
+
+Today Brood binds the host's whole Claude Code folder, writable, into each Workspace that gets the
+host's login. It is the folder `CLAUDE_CONFIG_DIR` names, otherwise `~/.claude`
+([SEC-logins-one-source-per-program §1, §3](SEC-logins-one-source-per-program.md), and
+`crates/brood-core/src/claude.rs`). Brood sets `CLAUDE_CONFIG_DIR` in the container to the target,
+so Claude Code keeps `.claude.json` in that folder too. The proposed successor,
+[SEC-logins-given-from-host §3](SEC-logins-given-from-host.md), keeps that bind. So the host and
+every Workspace share all of it:
+
+- the login, `.credentials.json`: an access token, a refresh token, and their expiry;
+- `.claude.json`: the account, onboarding flags, user-scope MCP servers, and an entry for each
+  project path, mixed in one file;
+- the user's own settings: `settings.json`, `CLAUDE.md`, `skills/`, `agents/`, `commands/`,
+  `plugins/`, and more;
+- the data of each use: `projects/` with transcripts and auto memory, `history.jsonl`,
+  `file-history/`, `sessions/`, `session-env/`, `shell-snapshots/`, `plans/`, `tasks/`, `debug/`,
+  `paste-cache/`, `uploads/`, `backups/`, and caches.
+
+The maintainer wants the login global, without profiles, and the data of each project kept apart,
+on a disk of the user's choice, since it grows large. Their answers of 2026-12-22 bind this ADR:
+
+- One login serves the host and every Workspace, never a copy. The access token expires within
+  hours, and a renewal replaces the refresh token. So copies would make each other invalid.
+- Where one shared file cannot work, the host's folder is the base, and the data of each use is
+  laid over it per Workspace.
+- The user's own settings come from the host, read-only. A change is made on the host and holds
+  everywhere.
+- Data and caches are kept per Workspace, in a folder of its own, under a data folder the settings
+  name.
+- Removing a Workspace asks whether to keep its data.
+
+Forces:
+
+- **Each Workspace sees every other's work.** A Workspace of a Git URL that is trusted with the
+  login reads every transcript of the host, and what they hold: file contents, command output,
+  credentials a tool printed. Anthropic's documentation says so: transcripts are plaintext, and
+  "OS file permissions are the only protection" ([claude-directory][dir]).
+- **Each Workspace may change everyone's settings.** A process in a Workspace may write
+  `settings.json`, whose `hooks` and `env` act on the host's next `claude`. It may install a
+  plugin, or a skill, for all.
+- **Sessions collide.** Claude Code's `sessions/` "can't tell … whether a session on another
+  machine or in another container is running. If you share `~/.claude` between several machines or
+  containers, a running session can be missing from `claude agents --json`" ([dir]).
+  [API-conversations-listed-by-transcript §2](API-conversations-listed-by-transcript.md) reads the
+  state of a conversation from that command.
+- **Size.** Transcripts, `file-history/`, and the plugin cache grow with each use. The home's disk
+  is not always the one the user wants them on.
+- **How Claude Code writes its login.** The documentation does not say. The strings of its binary,
+  version 2.1.352, name a temp file, a rename, and two locks: `.storage-write.lock` and
+  `.oauth_refresh.lock`. They hold the messages "The login was not saved: a temp file that holds
+  the new one is left at", and "make sure .credentials.json in your Claude configuration folder is
+  writable and not in use". That points to a write by rename, under a lock that lies in the
+  configuration folder. It is evidence, not proof.
+- **A single file does not share well.** A bind of a single file pins its inode at the creation of
+  the container. A rename onto the bound file fails inside the container, with `EBUSY`. A rename on
+  the host replaces the inode, and the container keeps reading the old one. A lock in each
+  Workspace's own folder would not stop two renewals at once, and the slower one spends a refresh
+  token that is gone.
+- **No variable moves the login.** Claude Code keeps `.credentials.json` in its configuration
+  folder. The documentation names no variable for its path alone ([env-vars][env],
+  [authentication][auth]).
+- **Read-only plugins exist upstream.** `CLAUDE_CODE_PLUGIN_SEED_DIR` names a plugins folder that
+  Claude Code reads and "never writes to". It has the layout of `~/.claude/plugins`, and may be
+  mounted at another path than it was built at ([plugins for organizations][org]). Claude Code
+  writes in its own `plugins/` at each start: the data of each plugin, `mcpb/`, synced plugins, and
+  its records ([plugin loading][load]).
+- **Settings may hold secrets.** The `env` block of `settings.json` may set `ANTHROPIC_API_KEY`,
+  and `apiKeyHelper` may name a script that prints one. So the user's settings count with the login.
+- **Brood keeps no secret.** [SEC-logins-given-from-host §10](SEC-logins-given-from-host.md) keeps
+  the content of `.credentials.json` out of Brood.
+- **The home.** The proposed
+  [SEC-home-mounted-by-named-folders](SEC-home-mounted-by-named-folders.md) refuses a
+  Definition's mounts into the home but for named folders. Its clause 4 lets Brood's own login
+  mounts pass. The binds of this ADR are Brood's own, and the data folder is a named folder of
+  Brood's.
+
+The specification has criteria that touch Claude Code: G-8 starts it, G-34 gives its login, G-35
+chats with it, and G-36 lists a folder's conversations. G-14 removes a Workspace and keeps its
+clone. No criterion covers where Claude Code's data lies, or what a removal does with it. That is a
+follow-up for the human, a change of the specification
+([NUC-documents-are-fixed §2](NUC-documents-are-fixed.md)).
+
+The maintainer decided on 2026-12-22 that the Workspaces of an older Brood need not work on. A
+container from before this layout is refused until it is rebuilt, and nothing of it moves.
+
+## Decision
+
+We will lay a folder of each Workspace's own over the places of each use in Claude Code's folder.
+Where the login is given, the host's folder is the shared base, and its settings are read-only.
+
+1. **The data folder.** The setting `claude.dataFolder` names the folder that holds the folders of
+   the Workspaces. It is an absolute host path.
+   - Unset, it is `brood/claude` under `$XDG_DATA_HOME`, else under `~/.local/share`.
+   - The key joins those of
+     [API-settings-file-with-program-keys §2](API-settings-file-with-program-keys.md). It holds
+     for the next container.
+   - It stands apart from the keys of `gh` and of git. No key of theirs may name it.
+   - Brood must refuse a value that is no absolute path, or that is the home or holds it.
+   - Brood must refuse one that is, lies in, or holds the host's folder of Claude Code or of `gh`.
+   - Brood must refuse one that is, lies in, or holds a folder `brood` of the host user's
+     configuration, cache, or state. The cache holds the verified copies of the programs.
+   - Paths compare as [SEC-logins-given-from-host §4](SEC-logins-given-from-host.md) says.
+2. **A Workspace's folder.** Each Workspace has the folder `<data folder>/<name>`, after its name.
+   - Before it creates the container, `brood up` must create the folder, with the mode `0700`.
+   - The label `brood.claudeData` on the container names the folder.
+   - The target is the one [SEC-logins-given-from-host §3](SEC-logins-given-from-host.md) gives,
+     also where the login is withheld. `CLAUDE_CONFIG_DIR` names it in the container.
+   - Its refusals of two targets in one another and of `CLAUDE_CONFIG_DIR` in `remoteEnv` hold
+     then too.
+3. **Its record.** Brood must write the file `<name>.brood-source` beside the folder, in the data
+   folder, never in it. It names the Workspace's source: the local folder, or the Git URL without a
+   password.
+   - No Workspace reaches the record, so none can rewrite it.
+   - Removing the folder removes its record.
+   - A new Workspace may take up a folder that exists only where the record names its source.
+   - Brood must then name the folder in the phase `claude-data-kept`.
+   - Otherwise `brood up` must refuse before any call to the engine. The refusal names the folder,
+     both sources, and `brood claude-data rm <name>`.
+4. **The base.** Where the Workspace gets the host's login of Claude Code, the host's folder is
+   the base.
+   - Brood must bind the host's folder writable at the target, as that ADR's clause 3 says.
+   - So the host and each such Workspace share the login, its locks, and `history.jsonl`. A
+     renewal anywhere holds everywhere.
+   - They share `.claude.json` too. The host shares it only where the host sets
+     `CLAUDE_CONFIG_DIR`. Otherwise the host's own lies at `~/.claude.json`, and only the
+     Workspaces share the folder's.
+   - Brood must never copy `.credentials.json`, nor bind it alone.
+5. **The places of each use.** Over the base, Brood must bind a subfolder of the Workspace's
+   folder, writable, at each place of each use. The subfolder has the place's name.
+   - The places are `projects/`, `file-history/`, `sessions/`, `session-env/`, `shell-snapshots/`,
+     `plans/`, `tasks/`, `todos/`, `debug/`, and `paste-cache/`.
+   - They are also `image-cache/`, `uploads/`, `downloads/`, `dev-mods/`, `cache/`, `backups/`,
+     `telemetry/`, `statsig/`, `ide/`, `agent-memory/`, `jobs/`, `daemon/`, and `usage-data/`.
+   - They are also `feedback/`, `feedback-bundles/`, `seed-admin/`, and `plugins/`.
+   - They are also `rm-guard/`, whose scripts Claude Code runs in place of `rm`, and `state/`.
+   - Brood must create each subfolder before it creates a container.
+   - Where a place is missing in the host's folder, Brood must create it there first, with the
+     mode `0700`, so that the engine creates none.
+   - `brood-core` must keep this list in one place.
+6. **Read-only over the base.** Over the base, Brood must bind every other entry at the top of
+   the host's folder read-only, each at its own name. Only clause 5's places and clause 7's entries
+   are not bound so.
+   - This covers the user's settings, such as `settings.json`, `CLAUDE.md`, `skills/`, and
+     `agents/`.
+   - It covers what they name in the folder too, such as hook scripts, a status line script, and
+     the files that `CLAUDE.md` imports.
+   - It covers an entry that Brood does not know. The phase `claude-data-shared` must name it.
+   - At each creation of a container, Brood must read the names of the top-level entries, and
+     nothing else.
+   - An entry that vanishes between that reading and the engine's create fails the start. The
+     failure names it.
+   - The folder itself stays writable, so that the locks and the renewal's rename work.
+   - Where one of these is missing on the host, Brood must create it there first: the files
+     `settings.json`, `CLAUDE.md`, and `keybindings.json`.
+   - The same holds for the folders `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/`,
+     `workflows/`, and `themes/`.
+   - It creates a folder with the mode `0700`, and a file with the mode `0600`. A `.json` file
+     holds `{}`, and `CLAUDE.md` is empty.
+   - `brood up` must refuse before any call to the engine where such an entry is a symbolic link,
+     wherever it leads. The refusal names the entry.
+   - Brood must bind the host's `plugins/` read-only at `/brood/claude-plugins`. Where it is
+     missing, Brood must create it first, with the mode `0700`.
+   - The same refusal holds where the host's `plugins/` is a symbolic link.
+   - Brood must set `CLAUDE_CODE_PLUGIN_SEED_DIR` to that path in the container.
+   - Brood must refuse a Definition that mounts at `/brood/claude-plugins`. It must refuse one that
+     sets `CLAUDE_CODE_PLUGIN_SEED_DIR` in `containerEnv` or `remoteEnv`.
+7. **Shared and writable.** These entries stay in the base, shared and writable, each for its
+   reason:
+   - `.credentials.json`, the login: each renewal rewrites it by a temp file and a rename.
+   - each entry whose name ends in `.lock`: the locks of the login and its renewal.
+   - `.claude.json`: it holds the account and the onboarding that the login needs. Claude Code
+     rewrites it.
+   - `history.jsonl`: Claude Code appends each prompt to it.
+   - `.config.json`, where it is there: an older name of `.claude.json`, which Claude Code reads
+     in its place.
+   - `stats-cache.json`, `.last-cleanup`, and `.last-update-result.json`: Claude Code rewrites them
+     at a start or a use.
+   - `mcp-needs-auth-cache.json` and `mcp-event-cursors.json`, where they lie at the top: Claude
+     Code rewrites them for the MCP servers of the shared `.claude.json`. They hold no command.
+   - `remote-settings.json`, `remote-settings-consent.json`, `policy-limits.json`, and its
+     `.stamp.json`: Claude Code fetches and rewrites them, and removes them at a sign-out.
+   - `brood-core` must keep this list in one place, beside that of clause 5.
+8. **Withheld.** Where the login is withheld, Brood must bind the subfolder `config` of the
+   Workspace's folder writable at the target, and nothing of the host's folder.
+   - No place of clause 5 lies in `config`. So what such a Workspace writes never reaches a later
+     start with the login.
+   - Brood must bind nothing of clause 6, and must write no `.claude.json` into the folder.
+   - Claude Code then keeps its own `.claude.json` in `config`, and asks for a sign-in.
+   - A sign-in in such a Workspace stays in `config`.
+9. **Rebuilt.** A rebuild keeps the Workspace's folder and binds it again, as the choice of logins
+   of the new container asks.
+10. **Removed.** Removing a Workspace asks whether to keep its folder.
+    - On a terminal, `brood rm <name>` must ask. `--claude-data keep` and `--claude-data remove`
+      answer without asking.
+    - Elsewhere, without that option, `brood rm` must keep the folder.
+    - The API's removal takes `claudeData`, `keep` or `remove`. Without it, the API must keep the
+      folder.
+    - The web UI's dialog to remove a Workspace must ask, with keeping preset.
+    - Brood must remove a folder only after the container is removed. It must follow no symbolic
+      link.
+11. **Kept folders.** A folder whose Workspace is gone stays until the user removes it.
+    - `brood claude-data ls` must list each folder: its name, its source, its Workspace or none, and
+      its size.
+    - `brood claude-data rm <name>` must remove one whose Workspace is gone.
+    - It and the measure of a size must follow no symbolic link.
+    - It must refuse one whose Workspace exists.
+    - The API must offer the same list and removal. It measures a size only when asked.
+12. **Workspaces from before.** A container from before this layout is refused at its start
+    until it is rebuilt.
+    - Brood tells it by a mount of the host's Claude Code folder without the label
+      `brood.claudeData`.
+    - `brood up` must refuse its start before any call to the engine. The refusal names the
+      Workspace and `brood rebuild <name>`.
+    - Its rebuild makes it anew in this layout, with a new, empty data folder.
+    - Brood copies nothing of the host's folder into it. The host's copy stays as it is.
+13. **Named.** `brood up` and the API's start must name the Workspace's folder in the phase
+    `claude-data`. They must say whether the base and the settings come from the host.
+14. **Tested.** A ticket must test the base by hand, before it ships, with a real login.
+    - A renewal inside a Workspace must reach the host and a second Workspace.
+    - A renewal on the host must reach both Workspaces.
+    - The plugins the host installed must load in the Workspace from the seed of clause 6.
+    - It must find whether Claude Code applies `remote-settings.json` or `policy-limits.json` that a
+      Workspace wrote.
+    - Claude Code must start and run a turn in a Workspace whose settings files are read-only.
+    - Where one of these fails, the outcome must be a revision of this ADR before its acceptance.
+
+**Out of scope:**
+
+- a login of another account than the host's, a profile, and a token in a variable;
+- a login the host keeps in the macOS keychain;
+- `.claude.json` apart per Workspace, and the user-scope MCP servers in it;
+- the project's own `.claude/` folder, which lies in the Workspace folder;
+- a quota, an age limit, or a clean-up of the folders beyond `cleanupPeriodDays` of Claude Code;
+- moving the folders when `claude.dataFolder` changes;
+- the size of each folder in the web UI's settings;
+- an entry that a running Workspace swaps for a symbolic link between Brood's check and the
+  engine's create of another container.
+
+## Latitude
+
+None.
+
+## Alternatives considered
+
+- **The whole host folder, shared (today)** — every Workspace reads every transcript and may change
+  the settings for all. Sessions of several containers collide in `sessions/`. It stays as the
+  base, with the places of each use laid over it.
+- **One shared file in a folder of each Workspace's own** — the maintainer's first choice. Brood
+  would bind the host's `.credentials.json` alone into each Workspace's folder. The evidence points
+  to a write by a temp file and a rename, under a lock in the folder. A rename onto a bound file
+  fails, and one on the host leaves the Workspace with the old inode. Each folder would hold its
+  own lock, so two renewals at once could spend the refresh token. Rejected for these reasons.
+- **A copy of the login per Workspace** — a renewal replaces the refresh token. The first
+  Workspace that renews makes every other copy invalid, the host's included
+  ([env-vars][env]: "A refresh token works once").
+- **A long-lived token from `claude setup-token`** — one year, passed as `CLAUDE_CODE_OAUTH_TOKEN`.
+  It needs no shared file. The maintainer did not choose it: Brood would hold and pass a secret,
+  against [SEC-logins-given-from-host §10](SEC-logins-given-from-host.md). The token "can't
+  establish Remote Control sessions or fetch claude.ai connectors" ([auth]). Plugins synced from
+  claude.ai do not load with it ([plugin loading][load]). It stays the user's own way, through
+  `containerEnv`, where the sibling ADR lets it.
+- **A Brood-made folder that holds only the login** — Claude Code has no variable for the path of
+  `.credentials.json` alone ([env]). A symbolic link does not survive a write by rename.
+- **`.claude.json` and `history.jsonl` per Workspace too** — both lie at the top of the folder, as
+  files. A bind of a single file breaks a write by rename, as the login's does. `.claude.json` also
+  holds the account and onboarding, which the base needs shared.
+- **Data per project instead of per Workspace** — two Workspaces of one repository, such as a
+  ticket checkout `<repo>--<ticket>`, would share `sessions/` and collide again. The slug of
+  `projects/` already differs by path, so the transcripts gain nothing.
+- **Everything per Workspace, the settings included** — a change of a setting, a skill, or a plugin
+  would have to be made in each Workspace. The maintainer wants one place.
+- **The host's `plugins/` read-only in place** — simpler, one bind fewer. But Claude Code writes in
+  `plugins/` at each start, and a plugin's data folder would fail to come into being. The seed
+  folder is the upstream way to read plugins without writing them.
+- **Removing kept folders always, or keeping them always** — the first loses the transcripts and
+  auto memory of a container the user only meant to recreate. The second lets the folders grow
+  without a word. Asking costs one question.
+- **Copy nothing on the move of an old Workspace** — the overlay hides the host's `projects/`. Its
+  conversations would vanish from G-36's list after a rebuild. Copying one folder keeps them, and
+  the host keeps its own.
+- **Copy the whole host `projects/` on that move** — that is the shared history the change ends. It
+  would give a Workspace every other project's transcripts.
+
+## Sources / Prior art
+
+- Anthropic, *Authentication*, credential management, precedence, and `claude setup-token`:
+  [auth]. Verified: `.credentials.json` in the configuration folder with the mode `0600` on Linux;
+  `CLAUDE_CONFIG_DIR` moves it; the one-year token and its limits.
+- Anthropic, *Environment variables*: [env]. Verified: `CLAUDE_CONFIG_DIR` holds "all settings,
+  session history, and plugins"; `CLAUDE_CODE_OAUTH_REFRESH_TOKEN` "works once";
+  `CLAUDE_CODE_PLUGIN_SEED_DIR` and `CLAUDE_CODE_PLUGIN_CACHE_DIR`. No variable for the path of the
+  credentials alone was found.
+- Anthropic, *Explore the .claude directory*: [dir]. Verified: the list of the user's files, the
+  application data and its clean-up by `cleanupPeriodDays`, the files to keep, the warning about
+  shared `sessions/`, and that `.claude.json` moves into `CLAUDE_CONFIG_DIR`.
+- Anthropic, *Settings*: [settings]. Verified: `/config` writes `settings.json` and `.claude.json`;
+  "If you can't write to that file … the change applies to the current session and is gone in the
+  next one"; settings files reload when they change.
+- Anthropic, *Development containers*: [devc]. A volume per container, `${devcontainerId}` in its
+  name, isolates state per project.
+- Anthropic, *Manage plugins for your organization*, seed containers: [org]. *Plugin loading*:
+  [load].
+- The strings of Claude Code 2.1.352's binary on this host, read for the words above only. Not
+  verified: that it renews by rename, and where it keeps its two locks.
+- The host's Claude Code folder, by the names, sizes, inodes, and times of its entries alone. It
+  holds `telemetry/`, `ide/`, `downloads/`, `.last-cleanup`, and `.last-update-result.json`,
+  which the documentation does not list. That Claude Code rewrites the last two is not verified.
+  No login file was read.
+
+[auth]: https://code.claude.com/docs/en/authentication
+[env]: https://code.claude.com/docs/en/env-vars
+[dir]: https://code.claude.com/docs/en/claude-directory
+[settings]: https://code.claude.com/docs/en/settings
+[devc]: https://code.claude.com/docs/en/devcontainer
+[org]: https://code.claude.com/docs/en/plugins/org
+[load]: https://code.claude.com/docs/en/plugins/loading
+
+## Consequences
+
+- Positive: a Workspace reads only its own transcripts, file history, plans, and memory. A
+  Workspace of a Git URL learns nothing of other projects' transcripts.
+- Positive: one sign-in or renewal holds for the host and each Workspace with the login, under one
+  lock.
+- Positive: a process in a Workspace can no longer change the user's settings, hooks, skills, or
+  plugins for the host and the others. Neither can it change a hook script, a status line script,
+  or a file that `CLAUDE.md` imports, where it lies in the host's folder.
+- Positive: `claude agents --json` sees the sessions of its own Workspace alone, so G-36's states
+  come right.
+- Positive: the data lies on the disk the user names, and its size can be listed and removed.
+- Negative: `.claude.json` stays shared and writable. A Workspace may add a user-scope MCP server,
+  a command that every Workspace with the login then runs. The host's `claude` runs it too, where
+  the host sets `CLAUDE_CONFIG_DIR`. It may also
+  change another project's entry, its trust and its MCP servers. The maintainer accepted this, and
+  this ADR names it. Whoever does not want it turns Claude Code's login off for that Workspace. A
+  later ADR may close it, should Claude Code offer a path for the login alone.
+- Negative: `remote-settings.json` and `policy-limits.json` stay in the shared base, unverified.
+  Should Claude Code apply their cached copies, a Workspace could plant managed settings for the
+  host. The ticket of clause 14 checks it.
+- Negative: `history.jsonl` stays shared. Each Workspace's prompts, with their project paths, are
+  read by the host and every other Workspace with the login. A Workspace may also write prompts
+  into it, which the host's up-arrow then offers.
+- Negative: a Workspace may hold a shared `*.lock`, and so stall every renewal of the login.
+- Negative: an entry that a later version of Claude Code must write at the top of its folder is
+  bound read-only there. Its writes fail in a Workspace until `brood-core` knows it. The phase
+  `claude-data-shared` names it at each start.
+- Negative: a Workspace may still create a new entry at the top of the shared folder. Claude Code
+  reads some names there by itself, such as `.config.json`, which then takes the place of
+  `.claude.json`. A later start binds such an entry read-only, and the phase `claude-data-shared`
+  names it.
+- Negative: a Workspace can put a symbolic link at the top of the shared folder. Every later new
+  container with the login is then refused until the user removes the link. A link that the user
+  keeps there, such as a `settings.json` of a dotfiles repository, refuses the start too.
+- Negative: a temp file of Claude Code that vanishes between Brood's reading and the engine's
+  create fails that start. The user starts again.
+- Negative: a script that the settings name outside the host's folder stays as writable as the
+  Workspace's mounts make it.
+- Negative: Brood creates the places of clause 5 and the entries of clause 6 in the host's folder,
+  where they are missing.
+- Negative: each Workspace from before this layout must be rebuilt once before it starts again.
+  Its conversations stay in the host's folder; the new data folder starts empty.
+- Negative: the record of clause 3 and `brood claude-data ls` keep a list beside the engine.
+  [ARC-workspaces-recorded-as-container-labels §3](ARC-workspaces-recorded-as-container-labels.md)
+  bans a list of Workspaces outside the engine. The record lists folders of data, not Workspaces.
+  `ls` takes each folder's Workspace from the engine's labels.
+- Negative: `/config`, `/model` saved as default, `claude plugin install`, `/keybindings`,
+  `/memory`, and `#` edits of the user's `CLAUDE.md` fail to save in a Workspace. The change
+  holds for that session only.
+- Negative: a change on the host that rewrites a bound file by rename reaches a running Workspace
+  only at its next start. Claude Code and most editors write so.
+- Negative: a Workspace without the login starts blank and asks for a sign-in and its onboarding.
+- Negative: a folder of the same name and another source refuses the start until the user removes
+  it.
+- Follow-ups:
+  - a change of the specification for where Claude Code's data lies, and what removal does with it;
+  - the size of each folder in the web UI's settings;
+  - `.claude.json` and `history.jsonl` apart per Workspace, should Claude Code offer a way;
+  - an upstream request to Anthropic for a variable that names the credentials file and its
+    locks.
+
+## Enforcement
+
+Each test cites this ADR with a `Verifies:` marker. Tickets write them; none exists yet.
+
+- A unit test of `brood-core` refuses each `claude.dataFolder` of clause 1: a relative path, the
+  home, the host's Claude Code folder, and a folder `brood`.
+- A unit test finds the default under `$XDG_DATA_HOME`, and under `~/.local/share` without it.
+- A unit test of the mounts with the login finds the host's folder bound writable at the target.
+  It finds a writable bind of the Workspace's folder at each place of clause 5.
+- A unit test finds each top-level entry of the host's folder bound read-only, an unknown one
+  included. It finds no such bind of clause 5's places or clause 7's entries.
+- A unit test finds `CLAUDE_CODE_PLUGIN_SEED_DIR` set to the read-only bind of the host's
+  `plugins/`. It refuses a Definition that mounts there or sets that variable.
+- A unit test without the login finds no bind from the host's folder.
+- A unit test finds no bind of `.credentials.json` alone, with the login or without it.
+- A unit test names an unknown entry of the host's folder in the phase `claude-data-shared`. It
+  names no known one.
+- A test of `brood-core` reads no host file named `.credentials.json`. It runs with a file that
+  cannot be read.
+- A unit test refuses a folder whose `<name>.brood-source` names another source. It takes up one
+  that names the same, and names it in the phase `claude-data-kept`.
+- A unit test finds the record beside the folder, and no bind that reaches it.
+- A unit test creates each missing entry of clause 6 on the host, with its mode, before it binds
+  it. It creates a missing `plugins/` too.
+- A unit test refuses, before any call to the engine, an entry bound read-only that is a symbolic
+  link. It refuses one that leads into the host's folder too, and such a `plugins/`.
+- A unit test creates each missing place of clause 5 in the host's folder, with the mode `0700`.
+- A test of `brood claude-data rm` and of the size follows no symbolic link out of the folder.
+- A unit test without the login finds the subfolder `config` bound at the target, and no place of
+  clause 5.
+- A unit test finds the phase `claude-data` with the folder, and whether the base and the
+  settings come from the host.
+- A test of `brood claude-data ls` lists a kept folder with its source and no Workspace, and one
+  in use with its Workspace.
+- A test of the CLI keeps the folder on `brood rm` without a terminal and without the option. It
+  removes it with `--claude-data remove`.
+- A test of the API keeps the folder without `claudeData`, and removes it with `remove`.
+- A test of `brood claude-data rm` refuses a folder whose Workspace exists.
+- A unit test refuses the start of a container with a mount of the host's Claude Code folder and
+  without the label `brood.claudeData`. It names `brood rebuild`.
+- A unit test of the rebuild of such a container copies nothing into its new data folder.
+- An integration test with an engine writes a file by rename in `projects/` inside a Workspace. It
+  finds the file in the Workspace's folder and not in the host's.
+
+**Clause 14 by hand:** its renewals need a real login, which no test of CI may hold. Every other
+clause is decided by the tests above, which cite this ADR. The ticket runs the renewals by hand on
+a host. It compares the inode and the change time of the host's `.credentials.json`, and reads no
+content. It records the outcome and the version of Claude Code in this ADR's revision.
