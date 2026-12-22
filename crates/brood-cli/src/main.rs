@@ -616,8 +616,9 @@ fn change_settings(key: Option<String>, value: Option<String>, unset: Option<Str
 
 async fn up(source: &str, asked: settings::Asked) -> Done {
     let env = |name: &str| std::env::var(name).ok();
-    let settings::Start { into, request } = read_settings()?.start(source, asked, &env);
-    let wanted = Wanted::of(&request);
+    let start = read_settings()?.start(source, asked, &env);
+    let wanted = Wanted::of(&start.request);
+    let into = start.into.clone();
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
     // SEC-logins-sourced-per-program §3, SEC-engine-socket-kept-out §3).
@@ -635,7 +636,7 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
         into.as_deref(),
         &host_user,
         &env,
-        request,
+        start.settled(),
         &show_phase,
     )
     .await?;
@@ -652,15 +653,15 @@ async fn rebuild(name: &str, no_cache: bool, force: bool, asked: settings::Asked
     if !force {
         agreed(&found, "rebuild", "rebuilds", "Rebuild").await?;
     }
-    let settings::Start { request, .. } = read_settings()?.start(&found.source, asked, &env);
-    let wanted = Wanted::of(&request);
+    let start = read_settings()?.start(&found.source, asked, &env);
+    let wanted = Wanted::of(&start.request);
     let host_user = brood_core::git::host_user();
     let up = brood_core::rebuild::rebuild(
         &backend,
         name,
         &host_user,
         &env,
-        request,
+        start.settled(),
         no_cache,
         &show_phase,
     )

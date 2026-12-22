@@ -3,7 +3,7 @@
 
 use crate::display::has_display;
 use crate::profiles::{LOGINS_LABEL, Logins};
-use crate::workspace::{Phase, Progress, Rebuild, Request, Up, find, start};
+use crate::workspace::{Phase, Progress, Rebuild, Settled, Up, find, start};
 use crate::{Backend, CoreError, clones};
 
 /// Replaces the container of the Workspace `name` with a new one of its source and its Definition
@@ -15,17 +15,19 @@ pub async fn rebuild<B: Backend>(
     name: &str,
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
-    mut request: Request,
+    request: impl Into<Settled>,
     no_cache: bool,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
+    let mut settled: Settled = request.into();
+    let request = &mut settled.request;
     let found = find(backend, name).await?;
     let labels = backend.inspect(&found.container).await?.labels;
     let had = labels.get(LOGINS_LABEL).map(|l| Logins::parse(l));
     let had = had
         .transpose()
         .map_err(|e| CoreError::Workspace(e.to_string()))?;
-    request.logins = request.logins.or(had);
+    request.logins = request.logins.take().or(had);
     let folder = std::path::Path::new(&found.source);
     // Its container says where a source came from. One of a brood before that label does not, and
     // a repository of it counts as a Git URL's: the record may lack its clone.
@@ -52,7 +54,7 @@ pub async fn rebuild<B: Backend>(
         None,
         host_user,
         env,
-        request,
+        settled,
         progress,
     )
     .await
@@ -67,7 +69,7 @@ mod tests {
     use crate::display::DISPLAY_LABEL;
     use crate::fake::FakeBackend;
     use crate::git;
-    use crate::workspace::{FROM_URL_LABEL, Outcome};
+    use crate::workspace::{FROM_URL_LABEL, Outcome, Request};
 
     const IMAGE: &str = r#"{ "image": "debian" }"#;
     const BUILD: &str = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;

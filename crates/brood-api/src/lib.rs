@@ -1666,6 +1666,8 @@ async fn run_start_steps<B: Backend>(
     // A program in place of `claude` needs no install.
     start.request.with_claude &= shared.claude == "claude";
     let wanted = after_start::Wanted::of(&start.request);
+    let into = start.into.clone();
+    let settled = start.settled();
     let up = match replaced {
         Some(Replaced { name, no_cache }) => {
             brood_core::rebuild::rebuild(
@@ -1673,7 +1675,7 @@ async fn run_start_steps<B: Backend>(
                 &name,
                 &shared.host_user,
                 &|name| env(name),
-                start.request,
+                settled,
                 no_cache,
                 &progress,
             )
@@ -1683,10 +1685,10 @@ async fn run_start_steps<B: Backend>(
             workspace::start(
                 || Ok(&shared.backend),
                 &request.source,
-                start.into.as_deref(),
+                into.as_deref(),
                 &shared.host_user,
                 &|name| env(name),
-                start.request,
+                settled,
                 &progress,
             )
             .await?
