@@ -50,6 +50,9 @@ struct Page {
     /// The URL of each request of the page by its id, until a response arrives; a failed one says
     /// why.
     unanswered: std::collections::BTreeMap<String, String>,
+    /// Whether the page loaded since it was opened, as the browser may say so before it answers
+    /// the call that opened it.
+    loaded: bool,
 }
 
 impl Drop for Page {
@@ -110,6 +113,7 @@ impl Page {
             wait: WAIT,
             errors: Vec::new(),
             unanswered: Default::default(),
+            loaded: false,
         };
         // A blank tab first, so that what the page logs and asks for is heard from its start.
         let blank = json!({ "url": "about:blank" });
@@ -120,8 +124,14 @@ impl Page {
             page.call(&format!("{domain}.enable"), json!({})).await;
         }
         // The page's own clock starts once its server answered and it loaded, however long that took.
-        page.call("Page.navigate", json!({ "url": url })).await;
-        page.event("Page.loadEventFired").await;
+        // A load of the blank tab is not the page's.
+        page.loaded = false;
+        let navigated = page.call("Page.navigate", json!({ "url": url })).await;
+        let refused = &navigated["errorText"];
+        assert!(refused.is_null(), "{url} did not open: {refused}");
+        while !page.loaded {
+            page.next("the load of the page").await;
+        }
         Some(page)
     }
 
@@ -144,11 +154,6 @@ impl Page {
         }
     }
 
-    /// Waits for the event `method` of the page.
-    async fn event(&mut self, method: &str) {
-        while self.next(method).await["method"] != method {}
-    }
-
     /// Keeps what an event says of the page's errors and requests.
     fn note(&mut self, event: &Value) {
         let params = &event["params"];
@@ -158,6 +163,7 @@ impl Page {
                 .unwrap_or_else(|| v.to_string())
         };
         match event["method"].as_str() {
+            Some("Page.loadEventFired") => self.loaded = true,
             Some("Runtime.exceptionThrown") => {
                 let details = &params["exceptionDetails"];
                 let description = &details["exception"]["description"];
@@ -168,7 +174,9 @@ impl Page {
                 };
                 self.errors.push(text(said));
             }
-            Some("Runtime.consoleAPICalled") if params["type"] == "error" => {
+            Some("Runtime.consoleAPICalled")
+                if params["type"] == "error" || params["type"] == "assert" =>
+            {
                 let args = params["args"].as_array().into_iter().flatten();
                 let said = args.map(|a| {
                     text(if a["value"].is_null() {
@@ -1406,50 +1414,20 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     );
 }
 
-/// What the fixture server answers to a path.
-#[derive(Clone, Copy)]
-enum Reply {
-    /// The page `body`, once `after` has passed.
-    Page { after: Duration, body: &'static str },
-    /// Nothing, while the connection stays open.
-    Never,
-}
-
-/// A server of its own on the loopback, which answers each path as `reply` says, and its address.
-async fn fixture(reply: fn(&str) -> Reply) -> String {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+/// A server of its own on the loopback, which answers as `app` says, and its address.
+async fn fixture(app: axum::Router) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
-    tokio::spawn(async move {
-        while let Ok((mut stream, _)) = listener.accept().await {
-            tokio::spawn(async move {
-                let mut read = Vec::new();
-                let mut buffer = [0; 1024];
-                while !read.windows(4).any(|w| w == b"\r\n\r\n") {
-                    match stream.read(&mut buffer).await {
-                        Ok(0) | Err(_) => return,
-                        Ok(n) => read.extend_from_slice(&buffer[..n]),
-                    }
-                }
-                let request = String::from_utf8_lossy(&read);
-                let path = request.split(' ').nth(1).unwrap_or("/").to_string();
-                match reply(&path) {
-                    Reply::Never => std::future::pending::<()>().await,
-                    Reply::Page { after, body } => {
-                        tokio::time::sleep(after).await;
-                        let head = format!(
-                            "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\n\
-                             connection: close\r\n\r\n",
-                            body.len()
-                        );
-                        let _ = stream.write_all(head.as_bytes()).await;
-                        let _ = stream.write_all(body.as_bytes()).await;
-                    }
-                }
-            });
-        }
-    });
+    tokio::spawn(async move { axum::serve(listener, app).await });
     address
+}
+
+/// A route that answers `body` as a page once `after` has passed.
+fn page_after(after: Duration, body: &'static str) -> axum::routing::MethodRouter {
+    axum::routing::get(move || async move {
+        tokio::time::sleep(after).await;
+        axum::response::Html(body)
+    })
 }
 
 /// What a page test that waits in vain says, with a page `wait` of one second.
@@ -1467,11 +1445,8 @@ async fn failure_of(address: &str, case: &str, expression: &str) -> Option<Strin
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_test_that_waits_in_vain_shows_what_the_browser_logged() {
-    let address = fixture(|_| Reply::Page {
-        after: Duration::ZERO,
-        body: "<p>loaded</p><script>throw new Error('broken as it loads')</script>",
-    })
-    .await;
+    let body = "<p>loaded</p><script>throw new Error('broken as it loads')</script>";
+    let address = fixture(axum::Router::new().route("/", page_after(Duration::ZERO, body))).await;
     let Some(said) = failure_of(&address, "thrown", "window.never === true").await else {
         return;
     };
@@ -1481,14 +1456,14 @@ async fn a_page_test_that_waits_in_vain_shows_what_the_browser_logged() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_test_that_waits_in_vain_names_each_request_without_an_answer() {
-    let address = fixture(|path| match path {
-        "/api/v1/hangs" => Reply::Never,
-        _ => Reply::Page {
-            after: Duration::ZERO,
-            body: "<p>loaded</p><script>fetch('/api/v1/hangs')</script>",
-        },
-    })
-    .await;
+    let body = "<p>loaded</p><script>fetch('/api/v1/hangs')</script>";
+    let app = axum::Router::new()
+        .route("/", page_after(Duration::ZERO, body))
+        .route(
+            "/api/v1/hangs",
+            axum::routing::get(std::future::pending::<()>),
+        );
+    let address = fixture(app).await;
     let Some(said) = failure_of(&address, "unanswered", "window.never === true").await else {
         return;
     };
@@ -1501,11 +1476,9 @@ async fn a_page_test_that_waits_in_vain_names_each_request_without_an_answer() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_page_test_waits_for_its_server_to_answer_and_not_for_a_time() {
-    let address = fixture(|_| Reply::Page {
-        after: Duration::from_secs(3),
-        body: "<p id=\"there\">loaded</p>",
-    })
-    .await;
+    let body = "<p id=\"there\">loaded</p>";
+    let late = page_after(Duration::from_secs(3), body);
+    let address = fixture(axum::Router::new().route("/", late)).await;
     let Some(mut page) = Page::open_url(&format!("http://{address}/"), "late").await else {
         return;
     };
