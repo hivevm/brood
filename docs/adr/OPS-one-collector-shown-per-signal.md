@@ -117,17 +117,18 @@ settings while `brood serve` runs, and show whether each signal arrives.
      its own end, by clause 4, without waiting for it. With no collector, it sends nothing from
      then on.
    - No request of the API may wait for a change, and no Session may end by it.
-   - A follower of a Workspace's log stays through a pause of the logs, and ends with
-     `brood serve`. It reads the log with the engine's time of each line.
+   - A follower of a Workspace's log stays through a pause of the logs. It ends once the
+     Workspace no longer runs, or with `brood serve`. It reads the log with the engine's time of
+     each line.
    - Its place is the engine's time of the last line it sent. A line not sent must not move it.
    - During a pause, the follower must hold no stream of the log. Once logs are sent again, it
      must read again from the second of its place, and pass by each line at or before it.
-   - So it must neither lose nor send twice a line that the engine still holds, also across two
-     pauses.
+   - So it must neither lose nor send twice a line that carries the engine's time and that the
+     engine still holds, also across two pauses.
    - Brood must cut the engine's time off a line before it sends it. The body of the record is the
      line as the Workspace wrote it.
    - Where the engine gives a line without its time, the follower must go on from the start of the
-     pause, in whole seconds.
+     pause, in whole seconds. It may then send a line of the pause's first second twice.
 4. **No error.** The export runs beside the API, in the SDK's own tasks.
    - A collector out of reach, a refusal, or a timeout drops what was not sent.
    - Nothing is printed, and no request of the API waits for the export.
@@ -351,3 +352,13 @@ move to it. Those of `brood serve` cite G-30 too, and those of a container's var
 - A test of the daemon holds the label's port for a running Workspace.
 - Tests of the page in `crates/brood-api/tests/page/mod.rs` find each key in its section, and the
   four states of a signal on the line of its switch.
+
+The unit test `the_time_of_a_followed_line_is_read_as_the_engines_write_it` in
+`crates/brood-core/src/lib.rs` decides how the engine's time of a line is read.
+
+**Not mechanically decidable:** two parts of clause 3 have no test that decides them.
+
+- That Brood cuts the engine's time off a line before it sends it. The tests of a pause match a
+  part of the body, which holds with the time left on.
+- That a follower goes on from the start of the pause, in whole seconds, where the engine gives no
+  time. The tests of a pause give each line its time, and no test pauses a log without times.

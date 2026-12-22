@@ -181,7 +181,8 @@ None.
   [OPS-one-collector-shown-per-signal §3](OPS-one-collector-shown-per-signal.md), and its other
   clauses keep their numbers here. A marker that names the superseded ADR alone moves here alone.
   The test `a_change_of_the_collector_holds_while_serve_runs` of `crates/brood-api/tests/api.rs`
-  decides clause 3 of that ADR as well, so its marker gets that ADR by hand.
+  decides [OPS-one-collector-shown-per-signal §3](OPS-one-collector-shown-per-signal.md) as well,
+  so its marker gets that ADR by hand.
 
 ## Enforcement
 
@@ -202,14 +203,14 @@ to it.
 - Tests that decide this ADR and
   [OPS-one-collector-shown-per-signal](OPS-one-collector-shown-per-signal.md) together cite both:
   - `a_change_of_the_collector_holds_while_serve_runs` and
-    `a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds` decide clause 9;
+    `a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds` decide clause 9 here;
   - `the_next_container_gets_the_telemetrys_variables_once_it_is_on` and
     `a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on` decide clauses 2 and 9
-    for the next container;
+    here for the next container;
   - `a_line_written_in_each_of_two_pauses_within_seconds_arrives_once`,
     `no_line_written_across_a_short_pause_arrives_twice`, and
     `a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again`
-    decide clause 9: a change of the settings loses no line of a Workspace's log.
+    decide clause 9 here: a change of the settings loses no line of a Workspace's log.
 
 **Not mechanically decidable:** that the table of clause 2 names every key. No test compares it with
 the list of `brood-core`. A review compares them when a key comes or goes.
