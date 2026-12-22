@@ -1873,12 +1873,15 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
     Ok(request)
 }
 
-/// Why a start ended: its message, and what a client can allow for another start
-/// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4).
+/// Why a start ended: its message, and what a client can allow or give for another start
+/// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4,
+/// SEC-logins-sourced-per-program §4).
 struct StartError {
     message: String,
     host_command: Option<String>,
     host_access: Option<Box<brood_core::host_access::HostAccess>>,
+    /// The programs whose login the Definition reaches and the start does not give.
+    logins: Option<Vec<brood_core::claude::Login>>,
 }
 
 impl StartError {
@@ -1895,6 +1898,9 @@ impl StartError {
         if let Some(command) = &self.host_command {
             value["hostCommand"] = command.as_str().into();
         }
+        if let Some(logins) = &self.logins {
+            value["logins"] = logins.iter().map(|l| l.key()).collect::<Vec<_>>().into();
+        }
         value
     }
 }
@@ -1905,6 +1911,7 @@ impl From<String> for StartError {
             message,
             host_command: None,
             host_access: None,
+            logins: None,
         }
     }
 }
@@ -1918,16 +1925,16 @@ impl From<&str> for StartError {
 impl From<brood_core::CoreError> for StartError {
     fn from(error: brood_core::CoreError) -> Self {
         let message = error.to_string();
-        let (host_access, host_command) = match error {
-            brood_core::CoreError::HostAccess(access) => (Some(access), None),
-            brood_core::CoreError::HostCommand { command, .. } => (None, Some(command)),
-            _ => (None, None),
-        };
-        Self {
-            message,
-            host_command,
-            host_access,
+        let mut refused = Self::from(message);
+        match error {
+            brood_core::CoreError::HostAccess(access) => refused.host_access = Some(access),
+            brood_core::CoreError::HostCommand { command, .. } => {
+                refused.host_command = Some(command);
+            }
+            brood_core::CoreError::Logins { logins, .. } => refused.logins = Some(logins),
+            _ => {}
         }
+        refused
     }
 }
 

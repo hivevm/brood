@@ -551,6 +551,103 @@ async fn a_refused_git_url_shows_what_it_reaches_of_the_host_and_checks_none_of_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_refused_rebuild_and_a_refused_start_lead_to_what_each_was_refused_for() {
+    //! Verifies: SEC-logins-sourced-per-program SEC-host-access-asked-each-start SEC-lifecycle-and-host-commands
+    let (home, _, claude) = conversations("page-refused-rebuild");
+    let source = home.join("alpha");
+    let file = source.join(".devcontainer.json");
+    std::fs::create_dir_all(&source).unwrap();
+    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+    std::fs::write(&file, mount).unwrap();
+    // A container that does not say which logins it got is rebuilt with those of the setting.
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "logins.default": "none" }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "exited")]);
+    let served = Served::start_at(fake, &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "refused-rebuild").await else {
+        return;
+    };
+    let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('menu-button').click()")
+        .await;
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.until("document.getElementById('rebuild').open").await;
+    page.run("document.getElementById('rebuild-go').click()")
+        .await;
+    // Each refusal of the rebuild for a login leads to the section of its program.
+    let token = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+    for (told, section) in [(".claude/x", "claude"), ("GH_TOKEN", "github")] {
+        if told == "GH_TOKEN" {
+            std::fs::write(&file, token).unwrap();
+            page.run("document.getElementById('start-again').click()")
+                .await;
+        }
+        page.until(&format!(
+            "document.getElementById('start-log').textContent.includes({told:?}) && \
+             document.getElementById('start-settings').offsetHeight > 0"
+        ))
+        .await;
+        page.run("document.getElementById('start-settings').click()")
+            .await;
+        page.until(&format!(
+            "document.getElementById('settings').open && !document.getElementById('settings-{section}').hidden"
+        ))
+        .await;
+        page.run("document.getElementById('close-settings').click()")
+            .await;
+    }
+    // One with a remote counts as a Git URL's: what it reaches of the host is asked for.
+    std::fs::create_dir_all(source.join(".git")).unwrap();
+    std::fs::write(
+        source.join(".git/config"),
+        "[remote \"origin\"]\n\turl = https://example.com/a.git\n",
+    )
+    .unwrap();
+    let reaches =
+        r#"{ "image": "debian", "mounts": [ "source=/brood-none/cache,target=/c,type=bind" ] }"#;
+    std::fs::write(&file, reaches).unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
+    page.until(
+        "!document.getElementById('start-access').hidden && \
+         document.getElementById('start-access-entries').textContent.includes('/brood-none/cache') && \
+         document.getElementById('start-settings').hidden",
+    )
+    .await;
+
+    // A start of a Git URL is refused for its command on the host, which it shows.
+    let url = "https://example.com/team/command.git";
+    let into = super::clone_with(
+        "into-command",
+        url,
+        r#"{ "image": "debian", "initializeCommand": "make env" }"#,
+    );
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.run(&typed(url)).await;
+    page.run(&format!(
+        "document.getElementById('folder').value = {:?}; \
+         document.getElementById('start').requestSubmit()",
+        into.display().to_string()
+    ))
+    .await;
+    page.until(
+        "document.getElementById('start-with-command').offsetHeight > 0 && \
+         document.getElementById('start-command-text').textContent === '\"make env\"' && \
+         document.getElementById('start-settings').hidden && document.getElementById('start-access').hidden",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_not() {
     //! Verifies: API-workspace-rebuilt-from-its-definition G-38
     let (home, _, claude) = conversations("page-rebuild");

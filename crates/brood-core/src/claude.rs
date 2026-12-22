@@ -37,7 +37,7 @@ impl Login {
     }
 
     /// Its word in a choice of logins (§2), and the folder a profile keeps it in (§6).
-    pub(crate) fn key(self) -> &'static str {
+    pub fn key(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Gh => "gh",
@@ -337,75 +337,96 @@ fn candidate_folders(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Vec<
 /// (SEC-logins-sourced-per-program §4): a mount from the host whose source is a login folder, lies
 /// in one, or holds one, as `$HOME` does; and one whose source is no absolute path, or any such
 /// mount where no login folder can be told. The folder of Brood's settings and profiles counts too.
+/// The refusal tells the first such mount, and names each login that any of them reaches.
 fn refuse_ways(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
     kept_out: &[Login],
 ) -> Result<(), CoreError> {
-    let refuse = |mount: &Mount, why: String| {
-        CoreError::Workspace(format!(
+    let mut first: Option<(&Mount, String)> = None;
+    let mut reached: Vec<Login> = Vec::new();
+    let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
+    for mount in own {
+        let Some((why, logins)) = way_to_logins(mount, env, kept_out) else {
+            continue;
+        };
+        first.get_or_insert((mount, why));
+        reached.extend(logins);
+    }
+    let Some((mount, why)) = first else {
+        return Ok(());
+    };
+    Err(CoreError::Logins {
+        logins: Login::ALL
+            .into_iter()
+            .filter(|l| reached.contains(l))
+            .collect(),
+        message: format!(
             "{}: the mount {} → {} {why}, which this Workspace does not get; --logins (logins in \
              the API) names the logins it gets: a profile's, or with `--logins host` the host's \
              own; read the definition first",
             definition.file.display(),
             mount.source.as_deref().unwrap_or_default(),
             mount.target,
-        ))
-    };
-    let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
-    for mount in own {
-        // A mount from the host is a bind, or a volume whose source is an absolute path, by the
-        // one rule of `host_path` (§4).
-        let Some(source) = crate::host_path(mount) else {
-            continue;
-        };
-        if !source.is_absolute() {
-            return Err(refuse(
-                mount,
-                "names no absolute host path, so brood cannot tell whether it reaches a login"
-                    .into(),
-            ));
-        }
-        let source = resolved(source);
-        for login in kept_out.iter().copied() {
-            let folders = candidate_folders(login, env);
-            if folders.is_empty() {
-                return Err(refuse(
-                    mount,
+        ),
+    })
+}
+
+/// How `mount` reaches a login of `kept_out`, and each such login it reaches; `None` where it
+/// reaches none. One that brood cannot judge, and one that reaches the profiles, reaches each.
+fn way_to_logins(
+    mount: &Mount,
+    env: &dyn Fn(&str) -> Option<String>,
+    kept_out: &[Login],
+) -> Option<(String, Vec<Login>)> {
+    // A mount from the host is a bind, or a volume whose source is an absolute path, by the one
+    // rule of `host_path` (§4).
+    let source = crate::host_path(mount)?;
+    if !source.is_absolute() {
+        let why = "names no absolute host path, so brood cannot tell whether it reaches a login";
+        return Some((why.into(), kept_out.to_vec()));
+    }
+    let source = resolved(source);
+    let mut way: Option<String> = None;
+    let mut reached = Vec::new();
+    for login in kept_out.iter().copied() {
+        let folders = candidate_folders(login, env);
+        let why = if folders.is_empty() {
+            Some(format!(
+                "binds a host path, and brood finds no folder of the host's {} login to keep \
+                 out: neither {} nor HOME is set",
+                login.name(),
+                login.variable()
+            ))
+        } else {
+            folders
+                .iter()
+                .map(|f| resolved(f))
+                .find(|host| source.starts_with(host) || host.starts_with(&source))
+                .map(|host| {
                     format!(
-                        "binds a host path, and brood finds no folder of the host's {} login to \
-                         keep out: neither {} nor HOME is set",
+                        "reaches the host's {} login ({})",
                         login.name(),
-                        login.variable()
-                    ),
-                ));
-            }
-            for host in folders.iter().map(|f| resolved(f)) {
-                if source.starts_with(&host) || host.starts_with(&source) {
-                    return Err(refuse(
-                        mount,
-                        format!(
-                            "reaches the host's {} login ({})",
-                            login.name(),
-                            host.display()
-                        ),
-                    ));
-                }
-            }
-        }
-        if let Some(folder) = crate::settings::folder(env).map(|f| resolved(&f))
-            && (source.starts_with(&folder) || folder.starts_with(&source))
-        {
-            return Err(refuse(
-                mount,
-                format!(
-                    "reaches brood's settings and login profiles ({})",
-                    folder.display()
-                ),
-            ));
+                        host.display()
+                    )
+                })
+        };
+        if let Some(why) = why {
+            way.get_or_insert(why);
+            reached.push(login);
         }
     }
-    Ok(())
+    if let Some(way) = way {
+        return Some((way, reached));
+    }
+    let folder = crate::settings::folder(env).map(|f| resolved(&f))?;
+    (source.starts_with(&folder) || folder.starts_with(&source)).then(|| {
+        let why = format!(
+            "reaches brood's settings and login profiles ({})",
+            folder.display()
+        );
+        (why, kept_out.to_vec())
+    })
 }
 
 /// Refuses, whatever the choice of logins, a mount of `definition` that reaches the host's copy of

@@ -225,7 +225,13 @@ impl Trust {
     /// `error`, the refusal of a Definition for its logins, with why a matching entry gave none.
     fn explain(&self, error: CoreError) -> CoreError {
         match self {
-            Self::Withheld(why) => refuse(format!("{error}. Here, {why}")),
+            Self::Withheld(why) => match error {
+                CoreError::Logins { logins, message } => CoreError::Logins {
+                    logins,
+                    message: format!("{message}. Here, {why}"),
+                },
+                other => refuse(format!("{other}. Here, {why}")),
+            },
             _ => error,
         }
     }
@@ -471,18 +477,26 @@ impl<'a> LoginVariables<'a> {
         (self.env)(name)
     }
 
-    /// Refuses `definition` where it read a variable of a login.
+    /// Refuses `definition` where it read a variable of a login, naming the first such variable
+    /// and the login of each.
     fn refuse(&self, definition: &Definition) -> Result<(), CoreError> {
         let read = self.read.lock().unwrap();
-        match read.first() {
-            Some(name) => Err(refuse(format!(
+        let Some(name) = read.first() else {
+            return Ok(());
+        };
+        let of = |login: &Login| {
+            read.iter()
+                .any(|n| login.token_variables().contains(&n.as_str()))
+        };
+        Err(CoreError::Logins {
+            logins: Login::ALL.into_iter().filter(of).collect(),
+            message: format!(
                 "{}: ${{localEnv:{name}}} reads a login of the host, which this Workspace does not \
                  get; --logins (logins in the API) names the logins it gets, with `--logins host` \
                  the host's own; read the definition first",
                 definition.file.display()
-            ))),
-            None => Ok(()),
-        }
+            ),
+        })
     }
 }
 
@@ -4305,6 +4319,59 @@ mod tests {
             let calls = backend.calls.lock().unwrap().clone();
             assert_eq!(calls.last().unwrap(), "remove old", "{case}: {calls:?}");
             let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    // Verifies: SEC-logins-sourced-per-program
+    #[tokio::test]
+    async fn a_clone_in_the_volume_refused_for_the_logins_names_their_programs() {
+        let mount = |of: &str| format!("source=${{localEnv:HOME}}/{of}/x,target=/{of},type=bind");
+        for (definition, programs) in [
+            (
+                r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#.into(),
+                vec![Login::Gh],
+            ),
+            (
+                format!(
+                    r#"{{ "image": "debian", "mounts": [ "{}" ] }}"#,
+                    mount(".claude")
+                ),
+                vec![Login::Claude],
+            ),
+            (
+                format!(
+                    r#"{{ "image": "debian", "mounts": [ "{}", "{}" ] }}"#,
+                    mount(".config/gh"),
+                    mount(".claude")
+                ),
+                vec![Login::Claude, Login::Gh],
+            ),
+        ] {
+            let backend = volume_with(&definition);
+            let request = Request::default();
+            let started = start(|| Ok(&backend), URL, None, "1:1", &no_env, request, &|_| {});
+            match started.await {
+                Err(CoreError::Logins { logins, .. }) => {
+                    assert_eq!(logins, programs, "{definition}")
+                }
+                other => panic!("{definition}: {:?}", other.map(|_| ())),
+            }
+        }
+    }
+
+    // Verifies: SEC-logins-sourced-per-program SEC-logins-given-by-trusted-sources
+    #[test]
+    fn a_trusted_source_that_gave_no_login_keeps_the_programs_a_refusal_names() {
+        let refused = CoreError::Logins {
+            logins: vec![Login::Gh],
+            message: "refused".into(),
+        };
+        match Trust::Withheld("why".into()).explain(refused) {
+            CoreError::Logins { logins, message } => {
+                assert_eq!(logins, [Login::Gh]);
+                assert_eq!(message, "refused. Here, why");
+            }
+            other => panic!("{other:?}"),
         }
     }
 

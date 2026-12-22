@@ -274,17 +274,11 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 // Each start: its request, the folder or URL its Workspace will name as its source, its state, the
 // Workspace's name once it runs, and the list of its phases, which fills while it is not shown.
 const starts = [];
-// What Brood says where it refuses a Definition that reaches a login its Workspace does not get.
-const loginsRefused = "names the logins it gets";
-
-// The section of the settings where a start of `source` with the choice `logins` gets the login it
-// was refused for: that of
-// the program which does not have the host's. Where neither has it, `error` tells.
-function loginsAt(source, logins, error) {
+// The section of the settings where a start of `source` gets the logins of `programs`, for which
+// it was refused: a Git URL's by its source, a folder's by the program, Claude Code's first.
+function loginsAt(source, programs) {
   if (isUrl(source)) return "sources";
-  const { claude, gh } = loginSources(logins);
-  if (claude === "host") return "github";
-  return gh !== "host" && /\bgh login|localEnv:(GH|GITHUB)_/.test(error) ? "github" : "claude";
+  return programs.includes("claude") ? "claude" : "github";
 }
 // Whether `source` is a Git URL, as Brood tells one from a folder.
 const isUrl = (source) => !/^[/~.]/.test(source);
@@ -374,13 +368,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       end("done");
     } else if (message.error) {
       note(message.error, "error");
-      if (message.error.includes(loginsRefused)) {
-        start.loginsAt = loginsAt(
-          request.source ?? source,
-          (rebuild ? workspaces.find((w) => w.name === rebuild)?.logins : request.logins)
-            ?? hostSettings["logins.default"]?.value ?? "host",
-          message.error,
-        );
+      if (message.logins) {
+        start.loginsAt = loginsAt(request.source ?? source, message.logins);
         // The settings hold for a new Workspace: a rebuild keeps the choice of the old container.
         if (rebuild) {
           note(`A rebuild keeps the logins this Workspace has. This one gets others by: brood rebuild ${rebuild} --logins <choice>`);

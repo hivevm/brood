@@ -1232,21 +1232,19 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
             .contains("--logins host"),
         "{refused}"
     );
-    // By these words the web UI knows the refusal, and offers the start with the host's logins.
-    let app = include_str!("../web/app.js");
-    let words = app
-        .split("const loginsRefused = \"")
-        .nth(1)
-        .and_then(|rest| rest.split('"').next())
-        .expect("loginsRefused in app.js");
+    // By this field the web UI knows the refusal, and leads to where the login is given.
+    assert_eq!(
+        refused["logins"],
+        serde_json::json!(["claude"]),
+        "{refused}"
+    );
     let definition = clone.join(".devcontainer.json");
     let mount = std::fs::read_to_string(&definition).unwrap();
     let variable = r#"{ "image": "debian", "remoteEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
-    for reaches in [variable, &mount] {
+    for (reaches, programs) in [(variable, ["gh"]), (&mount, ["claude"])] {
         std::fs::write(&definition, reaches).unwrap();
         let (_, refused) = start_over(&served, request(false)).await;
-        let error = refused["error"].as_str().unwrap_or_default();
-        assert!(error.contains(words), "{refused}");
+        assert_eq!(refused["logins"], serde_json::json!(programs), "{refused}");
     }
     // With the login, the path takes its own permission.
     let mut shared = request(true);
@@ -1255,6 +1253,57 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     let (phases, done) = start_over(&served, shared).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
+}
+
+// Verifies: SEC-logins-sourced-per-program
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_own() {
+    let served = Served::start(Fake::default()).await;
+    let folder = scratch().join("refused-logins").join("logins");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mount = |of: &str| format!("source=${{localEnv:HOME}}/{of}/x,target=/{of},type=bind");
+    let (claude, gh) = (mount(".claude"), mount(".config/gh"));
+    let mounts = |list: &[&str]| format!(r#"{{ "image": "debian", "mounts": {list:?} }}"#);
+    let env = |names: &[&str]| {
+        let env = names
+            .iter()
+            .map(|n| (n.to_string(), format!("${{localEnv:{n}}}")));
+        let env: serde_json::Map<_, _> = env.map(|(k, v)| (k, v.into())).collect();
+        serde_json::json!({ "image": "debian", "containerEnv": env }).to_string()
+    };
+    let cases = [
+        // A mount of a login, by the program whose login the start does not give.
+        (mounts(&[&gh]), "host:claude", vec!["gh"]),
+        (mounts(&[&claude]), "host:gh", vec!["claude"]),
+        (mounts(&[&claude, &gh]), "none", vec!["claude", "gh"]),
+        (mounts(&[&gh, &claude]), "none", vec!["claude", "gh"]),
+        // A variable of a login the Definition reads from the host.
+        (env(&["GH_TOKEN"]), "host:claude", vec!["gh"]),
+        (env(&["ANTHROPIC_API_KEY"]), "host:gh", vec!["claude"]),
+        (
+            env(&["GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]),
+            "none",
+            vec!["claude", "gh"],
+        ),
+    ];
+    for (definition, logins, programs) in cases {
+        std::fs::write(folder.join(".devcontainer.json"), &definition).unwrap();
+        let request = serde_json::json!({
+            "source": folder.display().to_string(), "claude": false, "logins": logins,
+        });
+        let (_, refused) = start_over(&served, request).await;
+        assert!(refused["error"].is_string(), "{definition}: {refused}");
+        assert_eq!(
+            refused["logins"],
+            serde_json::json!(programs),
+            "{definition}: {refused}"
+        );
+    }
+    // A refusal of another kind names no logins.
+    let request = serde_json::json!({ "source": "relative/folder" });
+    let (_, refused) = start_over(&served, request).await;
+    assert!(refused["error"].is_string(), "{refused}");
+    assert!(refused.get("logins").is_none(), "{refused}");
 }
 
 // Verifies: SEC-logins-sourced-per-program

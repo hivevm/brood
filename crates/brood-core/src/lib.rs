@@ -556,6 +556,12 @@ pub enum CoreError {
     /// A Git URL's Definition has a command for the host that its start does not allow
     /// (SEC-lifecycle-and-host-commands §4).
     HostCommand { file: PathBuf, command: String },
+    /// A Definition reaches the host's login of each program in `logins`, which its Workspace does
+    /// not get (SEC-logins-sourced-per-program §4); `message` says how and what to do.
+    Logins {
+        logins: Vec<claude::Login>,
+        message: String,
+    },
     /// A Workspace could not be named, started, or found; the text says why and what to do.
     Workspace(String),
 }
@@ -591,7 +597,7 @@ impl fmt::Display for CoreError {
                  definition runs commands on the host unasked",
                 file.display()
             ),
-            Self::Workspace(message) => write!(f, "{message}"),
+            Self::Logins { message, .. } | Self::Workspace(message) => write!(f, "{message}"),
         }
     }
 }
