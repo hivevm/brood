@@ -34,6 +34,7 @@ pub const CLAUDE_TELEMETRY: &str = "claude.telemetry";
 pub const CLAUDE_TRACES: &str = "claude.telemetryTraces";
 pub const CLAUDE_LOG_INTERVAL: &str = "claude.telemetryLogInterval";
 pub const CLAUDE_REPOSITORY: &str = "claude.telemetryRepository";
+pub const CLAUDE_DATA_FOLDER: &str = "claude.dataFolder";
 
 /// The protocols of OTLP, the built-in one first.
 const PROTOCOLS: [&str; 3] = ["http/protobuf", "http/json", "grpc"];
@@ -80,6 +81,7 @@ const SETTINGS: &[(&str, Kind)] = &[
     (CLAUDE_TRACES, Kind::Flag(true)),
     (CLAUDE_LOG_INTERVAL, Kind::Interval(5000)),
     (CLAUDE_REPOSITORY, Kind::Flag(true)),
+    (CLAUDE_DATA_FOLDER, Kind::Folder),
 ];
 
 impl Kind {
@@ -281,6 +283,9 @@ pub struct Filled {
     /// The host folder the settings clone Git URLs into, where the clones of other repositories
     /// lie or come to lie.
     pub clones_in: Option<PathBuf>,
+    /// The folder of the Workspaces' folders of Claude Code's data, where `claude.dataFolder`
+    /// names one (OPS-claude-data-kept-per-workspace §1).
+    pub claude_data: Option<PathBuf>,
     /// The variables by which the Workspace's software sends telemetry, in a new container
     /// (OPS-one-collector-shown-per-signal §8).
     pub telemetry: BTreeMap<String, String>,
@@ -576,6 +581,7 @@ impl Kept {
         filled.git_default = self.git_default();
         filled.git_profiles = self.git_profiles();
         filled.clones_in = self.text(START_CLONE_INTO).map(PathBuf::from);
+        filled.claude_data = self.text(CLAUDE_DATA_FOLDER).map(PathBuf::from);
         let (into, is_default) = self.clone_into(source, into.as_deref());
         filled.into_is_default = is_default;
         request.with_claude =
@@ -716,6 +722,16 @@ pub fn change_naming(
             kind.check(value).map_err(|why| {
                 SettingsError::Refused(format!("{key} cannot be {}: {why}", kind.shown(value)))
             })?;
+            // Where Claude Code's data lies is judged against the host's folders
+            // (OPS-claude-data-kept-per-workspace §1).
+            if key == CLAUDE_DATA_FOLDER
+                && let Some(folder) = value.as_str()
+                && let Some(why) = crate::claude_data::refused_folder(Path::new(folder), env)
+            {
+                return Err(SettingsError::Refused(format!(
+                    "{key} cannot be {value}: {why}"
+                )));
+            }
         }
     }
     update(env, |values| {
@@ -1175,6 +1191,7 @@ mod tests {
                     git_default: Git::Profile("work".into()),
                     git_profiles: kept.git_profiles(),
                     clones_in: Some("/src".into()),
+                    claude_data: Some("/src".into()),
                     telemetry,
                     collector_port,
                 },

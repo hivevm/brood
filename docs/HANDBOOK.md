@@ -281,6 +281,35 @@ A local folder's Workspace shares your host's login of Claude Code and `gh`: log
 host with `claude login` and `gh auth login`, and every such Workspace uses it. Chapter 5 says
 what a Git URL's Workspace gets.
 
+#### Claude Code's data in a Workspace
+
+A Workspace with the host's login of Claude Code shares the host's folder of Claude Code,
+`~/.claude` or the one `CLAUDE_CONFIG_DIR` names, as its base. A renewal of the login anywhere holds
+everywhere, and the prompt history `history.jsonl` and `.claude.json` are shared too. Over that
+base, each Workspace keeps the data of its own use in a folder of its own, and reads your settings
+read-only ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)):
+
+- **Its own.** The conversations and auto memory in `projects/`, `sessions/`, `file-history/`,
+  `todos/`, `plans/`, the caches, `plugins/`, and the rest of the places of each use lie in
+  `<data folder>/<name>`, after the Workspace's name. The data folder is
+  `~/.local/share/brood/claude`, or under `$XDG_DATA_HOME`; `brood settings claude.dataFolder
+  <folder>` moves it for the next new container. It may not be the home, hold it, or meet the
+  folders of Claude Code, of `gh`, or Brood's own folders of configuration, cache, and state.
+- **Read-only.** `settings.json`, `CLAUDE.md`, `keybindings.json`, `skills/`, `agents/`,
+  `commands/`, a hook or status line script, and every other entry at the top of the host's folder.
+  Change them on the host; each Workspace sees the change. `brood up` creates the ones the
+  recognised list names where the host lacks them, and names in the phase `claude-data-shared`
+  each entry it does not know.
+- **Plugins.** The plugins installed on the host reach each Workspace read-only at
+  `/brood/claude-plugins`, by `CLAUDE_CODE_PLUGIN_SEED_DIR`. A definition may not mount there, nor
+  set that variable.
+
+A file `<name>.brood-source` beside the folder names the source it belongs to. A new Workspace of
+the same name and source takes up a folder that is there, and the phase `claude-data-kept` says so.
+One of another source is refused, and the refusal names the folder and how to remove it. A
+symbolic link at the top of the host's folder refuses the start: put the file or folder itself
+there.
+
 ### `gh` in a Workspace
 
 `brood up` installs `gh` too, unless the Workspace's login shell finds one
@@ -490,6 +519,7 @@ claude.telemetry             true           built-in
 claude.telemetryTraces       true           built-in
 claude.telemetryLogInterval  5000           built-in
 claude.telemetryRepository   true           built-in
+claude.dataFolder            -              built-in
 ```
 
 | Setting | What it does | The option that wins |
@@ -504,7 +534,8 @@ claude.telemetryRepository   true           built-in
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
 | `telemetry.otlp` | the collector `brood serve` and the Workspaces send to; none at first | `--otlp`, and `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | `telemetry.protocol`, `.metrics`, `.logs`, `.traces`, `.metricInterval` | how and what [`brood serve`](#telemetry-to-a-collector) and the [software in the Workspaces](#telemetry-of-the-workspaces-own-software) send | the [variable of each](#telemetry-to-a-collector) in `containerEnv`, for that container alone |
-| `claude.*` | what Claude Code in the Workspaces sends | the variable of each in `containerEnv`, for that container alone |
+| `claude.telemetry`, `.telemetryTraces`, `.telemetryLogInterval`, `.telemetryRepository` | what Claude Code in the Workspaces sends | the variable of each in `containerEnv`, for that container alone |
+| `claude.dataFolder` | the host folder that holds [each Workspace's data of Claude Code](#claude-codes-data-in-a-workspace); `brood/claude` under `~/.local/share`, or under `$XDG_DATA_HOME`, at first | none |
 
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. A start
 reads them anew, and a `brood serve` that runs takes up a change of `telemetry.*` within 10

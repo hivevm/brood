@@ -426,12 +426,30 @@ async fn reaches_clones<B: Backend>(
     }))
 }
 
+/// The folder of Claude Code's data that `claude.dataFolder` names, else its default
+/// (OPS-claude-data-kept-per-workspace §1).
+fn data_folder(filled: &Filled, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let set = filled.claude_data.clone();
+    set.or_else(|| crate::claude_data::default_folder(env))
+}
+
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
 /// folder, its name keeps the rules, its Definition holds only what Brood interprets, and it
 /// leaves room for the host's logins (SEC-logins-given-from-host §3). `env` answers
 /// `${localEnv:...}` and names the host's folders.
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
     let settled = Settled::default();
+    let chosen = settled.logins_of_folder(folder);
+    plan_folder(folder, env, false, settled, chosen)
+}
+
+/// `plan` with the settings of `settled`.
+#[cfg(test)]
+pub(crate) fn plan_settled(
+    folder: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+    settled: Settled,
+) -> Result<Plan, CoreError> {
     let chosen = settled.logins_of_folder(folder);
     plan_folder(folder, env, false, settled, chosen)
 }
@@ -465,12 +483,13 @@ fn plan_folder(
         chosen: (&choice, &trust),
         git: (git_of(&request, &filled), &filled.git_profiles),
         allowed: from_url.then_some(&request.allowed),
+        data: filled.claude_data.as_deref(),
     }
     .check(&mut definition, Some(&source))?;
     Ok(Plan {
         git_copy: crate::git_config::HostCopy::of(env),
         git_given,
-        held: crate::home::Held::of(env),
+        held: crate::home::Held::of(env).with_data(data_folder(&filled, env).as_deref()),
         name,
         source: source.display().to_string(),
         definition,
@@ -538,6 +557,9 @@ struct Checking<'a> {
         &'a BTreeMap<String, crate::git_config::Profile>,
     ),
     allowed: Option<&'a Allowed>,
+    /// The folder `claude.dataFolder` names, where it names one
+    /// (OPS-claude-data-kept-per-workspace §1).
+    data: Option<&'a Path>,
 }
 
 impl Checking<'_> {
@@ -558,10 +580,24 @@ impl Checking<'_> {
         // The socket's mount is left out first, so that the logins do not judge it.
         crate::socket::leave_out_engine_socket(definition, self.env)?;
         // The home before the logins: no choice of logins lifts its refusal, so none is offered.
-        crate::home::refuse(definition, self.env, clone)?;
+        let data = self
+            .data
+            .map(Path::to_path_buf)
+            .or_else(|| crate::claude_data::default_folder(self.env));
+        crate::home::refuse(definition, self.env, clone, data.as_deref())?;
+        crate::claude_data::refuse_seed(definition)?;
         self.refuse_logins(definition)
             .map_err(|e| trust.explain(e))?;
-        let logins = logins(definition, self.env, choice).map_err(|e| trust.explain(e))?;
+        let mut logins = logins(definition, self.env, choice).map_err(|e| trust.explain(e))?;
+        // Where the Workspace gets Claude Code's login, its data lies in a folder of its own over
+        // the host's folder (OPS-claude-data-kept-per-workspace §1, §4).
+        if let Some((host, target)) = logins.claude_base.clone() {
+            logins.claude_data = Some(crate::claude_data::Data {
+                folder: crate::claude_data::folder_of(self.data, self.env)?,
+                host,
+                target,
+            });
+        }
         // git's configuration and `gh` as its helper, beside the logins
         // (SEC-git-config-given-read-only §8, §9, §10).
         let gh = choice.gives(Login::Gh);
@@ -742,6 +778,15 @@ pub enum Phase {
     LoginsReplaced(String),
     /// The host lacks a login the Workspace gets, as a sentence (SEC-logins-given-from-host §9).
     LoginsMissing(String),
+    /// Where Claude Code keeps the new container's data, and what comes from the host, as a
+    /// sentence (OPS-claude-data-kept-per-workspace §13).
+    ClaudeData(String),
+    /// A folder of Claude Code's data of the same source was taken up, as a sentence
+    /// (OPS-claude-data-kept-per-workspace §3).
+    ClaudeDataKept(String),
+    /// The entries of the host's Claude Code folder that Brood does not know, bound read-only, as
+    /// a sentence (OPS-claude-data-kept-per-workspace §6).
+    ClaudeDataShared(String),
     /// Running a lifecycle command, by its property and the entry of an object.
     RunningCommand(String),
     /// Output of a lifecycle command, as it comes.
@@ -779,6 +824,9 @@ impl Phase {
             Self::LoginsByRemote(_) => "logins-by-remote",
             Self::LoginsReplaced(_) => "logins-replaced",
             Self::LoginsMissing(_) => "logins-missing",
+            Self::ClaudeData(_) => "claude-data",
+            Self::ClaudeDataKept(_) => "claude-data-kept",
+            Self::ClaudeDataShared(_) => "claude-data-shared",
             Self::SelinuxOff => "selinux-off",
             Self::RunningCommand(_) => "running-command",
             Self::Output(_) => "output",
@@ -806,6 +854,9 @@ impl Phase {
             | Self::LoginsByRemote(what)
             | Self::LoginsReplaced(what)
             | Self::LoginsMissing(what)
+            | Self::ClaudeData(what)
+            | Self::ClaudeDataKept(what)
+            | Self::ClaudeDataShared(what)
             | Self::RunningCommand(what)
             | Self::Output(what) => Some(what),
             Self::HostNetwork => Some(
@@ -1210,6 +1261,7 @@ pub async fn plan_url_with<B: Backend>(
         chosen: (&choice, &trust),
         git: (git_of(&request, &filled), &filled.git_profiles),
         allowed: Some(&request.allowed),
+        data: filled.claude_data.as_deref(),
     }
     .check(&mut definition, None)?;
     let own = Own::Volume(&name);
@@ -1217,7 +1269,7 @@ pub async fn plan_url_with<B: Backend>(
     Ok(Plan {
         git_copy: crate::git_config::HostCopy::of(env),
         git_given,
-        held: crate::home::Held::of(env),
+        held: crate::home::Held::of(env).with_data(data_folder(&filled, env).as_deref()),
         name,
         source: url.to_string(),
         definition,
@@ -1363,6 +1415,10 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
         ),
         (FROM_URL_LABEL.to_string(), plan.from_url.to_string()),
     ]);
+    if let Some(data) = &plan.logins.claude_data {
+        let folder = data.of(&plan.name).display().to_string();
+        labels.insert(crate::claude_data::DATA_LABEL.to_string(), folder);
+    }
     let reached = host_ports(plan);
     if !reached.is_empty() {
         let ports: Vec<String> = reached.iter().map(u16::to_string).collect();
@@ -1486,7 +1542,7 @@ pub(crate) async fn named<B: Backend>(
 /// where a rebuild names one.
 pub(crate) async fn bring_up<B: Backend>(
     backend: &B,
-    plan: Plan,
+    mut plan: Plan,
     decision: Decision,
     replacing: Replacing<'_>,
     progress: Progress<'_>,
@@ -1512,11 +1568,16 @@ pub(crate) async fn bring_up<B: Backend>(
         // A mount the home's rule refuses keeps the container from any start, before anything
         // runs in it (SEC-home-mounted-by-named-folders §5).
         let folder = crate::host_path(&plan.definition.workspace_mount).map(Path::to_path_buf);
+        let claude_data = info
+            .labels
+            .get(crate::claude_data::DATA_LABEL)
+            .map(PathBuf::from);
         plan.held.refuse(
             &plan.name,
             &plan.definition.file,
             &info.binds,
             folder.as_deref(),
+            claude_data.as_deref(),
         )?;
         let labels = info.labels;
         let has = crate::logins::logins_of_label(&labels, &plan.name, false)?;
@@ -1552,6 +1613,24 @@ pub(crate) async fn bring_up<B: Backend>(
             )));
         }
         git = has_git;
+        // The engine binds no missing source: what the binds of Claude Code's data need is made
+        // again (OPS-claude-data-kept-per-workspace §5, §6).
+        if let Some(own) = &claude_data {
+            let host = plan.logins.claude_data.as_ref().map(|d| d.host.as_path());
+            crate::claude_data::remake(host, own)?;
+            // An entry of the host's folder that went, or became a symbolic link, since the
+            // container was created fails its start by name (OPS-claude-data-kept-per-workspace
+            // §6).
+            if let Some(host) = host {
+                let at_top: Vec<PathBuf> = info
+                    .binds
+                    .iter()
+                    .map(|(source, _)| PathBuf::from(source))
+                    .filter(|source| source.parent() == Some(host))
+                    .collect();
+                crate::claude_data::still_there(&at_top)?;
+            }
+        }
         let held = port_set(host_ports_of(&labels));
         let allowed = port_set(host_ports(&plan));
         let unallowed: Vec<u16> = held
@@ -1638,6 +1717,22 @@ pub(crate) async fn bring_up<B: Backend>(
             )));
         }
     }
+    // Claude Code's data of a new container, laid out before any other call to the engine
+    // (OPS-claude-data-kept-per-workspace §2 to §7, §13); its phases follow those of the logins.
+    let mut claude_phases = Vec::new();
+    if matches!(decision.step, Step::Create)
+        && let Some(data) = plan.logins.claude_data.clone()
+    {
+        if let Some(kept) = data.take_up(&plan.name, &plan.source)? {
+            claude_phases.push(Phase::ClaudeDataKept(kept));
+        }
+        let layout = data.lay_out(&plan.name, &plan.source)?;
+        claude_phases.push(Phase::ClaudeData(layout.said()));
+        claude_phases.extend(layout.shared().map(Phase::ClaudeDataShared));
+        plan.logins.mounts.extend(layout.mounts);
+        plan.logins.env.extend(layout.env);
+        plan.logins.read_only = layout.read_only;
+    }
     // The host's display, read before anything is pulled or created where a new container asks
     // for it (SEC-host-display-for-workspace).
     let had_display = replacing.had_display;
@@ -1674,6 +1769,10 @@ pub(crate) async fn bring_up<B: Backend>(
         for replaced in &plan.logins.replaced {
             progress(Phase::LoginsReplaced(replaced.clone()));
         }
+    }
+    // What was said of Claude Code's data of a new container, after the logins.
+    for phase in claude_phases {
+        progress(phase);
     }
     let (container, outcome) = match decision.step {
         Step::Running(container) => (container, Outcome::Running),
@@ -1898,6 +1997,7 @@ async fn create<B: Backend>(
     // Each folder of a login's mount that the image lacks, the engine makes as root at the start
     // (SEC-logins-given-from-host §3).
     let made = made_by_engine(backend, &container_spec, &plan.logins.owned).await?;
+    crate::claude_data::still_there(&plan.logins.read_only)?;
     let container = backend.create(container_spec).await?;
     progress(Phase::Starting);
     backend.start(&container).await?;
@@ -2512,14 +2612,23 @@ pub(crate) mod tests {
         }
     }
 
-    /// No variable but a `HOME` of the tests' own, where the logins' folders are made.
+    /// No variable but a `HOME` of the tests' own, where the logins' folders are made, and an
+    /// `XDG_DATA_HOME` of each test's own, by the name of its thread, so that the folders of
+    /// Claude Code's data of two tests' Workspaces of one name do not meet.
     fn no_env(name: &str) -> Option<String> {
-        (name == "HOME").then(|| {
-            std::env::temp_dir()
-                .join(format!("brood-ws-home-{}", std::process::id()))
-                .display()
-                .to_string()
-        })
+        let temp = std::env::temp_dir();
+        match name {
+            "HOME" => Some(temp.join(format!("brood-ws-home-{}", std::process::id()))),
+            "XDG_DATA_HOME" => {
+                let test = std::thread::current()
+                    .name()
+                    .unwrap_or("main")
+                    .replace("::", "-");
+                Some(temp.join(format!("brood-ws-data-{}/{test}", std::process::id())))
+            }
+            _ => None,
+        }
+        .map(|path| path.display().to_string())
     }
 
     /// A fresh, canonical folder `<tmp>/<case>/<name>` holding `definition` as its
@@ -2527,6 +2636,12 @@ pub(crate) mod tests {
     fn folder(case: &str, name: &str, definition: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("brood-ws-{case}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        // A fresh source leaves no folder of Claude Code's data of its name from an earlier one
+        // of this test (OPS-claude-data-kept-per-workspace §3).
+        if let Some(data) = crate::claude_data::default_folder(&no_env) {
+            let _ = std::fs::remove_dir_all(data.join(name));
+            let _ = std::fs::remove_file(data.join(format!("{name}.brood-source")));
+        }
         let dir = root.join(name);
         std::fs::create_dir_all(dir.join(".devcontainer")).unwrap();
         std::fs::write(dir.join(".devcontainer/devcontainer.json"), definition).unwrap();
@@ -2716,6 +2831,7 @@ pub(crate) mod tests {
             *phases.lock().unwrap(),
             [
                 "logins-by-remote",
+                "claude-data",
                 "pulling",
                 "fetching-feature",
                 "installing-feature",
@@ -3337,6 +3453,8 @@ pub(crate) mod tests {
         // And the copy of the host's git configuration (SEC-git-config-given-read-only §8).
         let git = home.join(".config/brood/git/host");
         assert!(from_home.contains(&git), "{from_home:?}");
+        // And each top-level entry of Claude Code's folder, read-only over it
+        // (OPS-claude-data-kept-per-workspace §6).
         let own = |p: &PathBuf| {
             [
                 home.join(".claude"),
@@ -3344,6 +3462,7 @@ pub(crate) mod tests {
                 git.clone(),
             ]
             .contains(p)
+                || p.parent() == Some(&home.join(".claude"))
                 || p.starts_with(crate::display::state_dir(&no_env))
         };
         assert!(from_home.iter().all(own), "{from_home:?}");
@@ -4305,7 +4424,14 @@ pub(crate) mod tests {
             assert_eq!(mode(home.join(".config/gh")), 0o700);
         }
         let created = backend.created.lock().unwrap()[0].clone();
-        let targets: Vec<&str> = created.mounts.iter().map(|m| m.target.as_str()).collect();
+        // The mounts of Claude Code's data over its folder have tests of their own
+        // (OPS-claude-data-kept-per-workspace).
+        let targets: Vec<&str> = created
+            .mounts
+            .iter()
+            .map(|m| m.target.as_str())
+            .filter(|t| !t.starts_with("/brood/claude/") && *t != "/brood/claude-plugins")
+            .collect();
         assert_eq!(
             targets,
             [
@@ -4422,7 +4548,11 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let text = home.display().to_string();
-        let env = move |name: &str| (name == "HOME").then(|| text.clone());
+        let env = move |name: &str| match name {
+            "HOME" => Some(text.clone()),
+            "XDG_DATA_HOME" => no_env(name),
+            _ => None,
+        };
         (home, env)
     }
 
@@ -7004,6 +7134,7 @@ pub(crate) mod tests {
         // The host's logins it gets are missing in the test's home (SEC-logins-given-from-host §9).
         let expected = [
             "logins-by-remote",
+            "claude-data",
             "pulling",
             "creating",
             "starting",
@@ -7075,6 +7206,7 @@ pub(crate) mod tests {
             git_default: crate::git_config::Git::None,
             git_profiles: BTreeMap::new(),
             clones_in: None,
+            claude_data: None,
             telemetry: BTreeMap::from([("OTEL_LOGS_EXPORTER".into(), "otlp".into())]),
             collector_port: Some(4318),
             into_is_default: true,

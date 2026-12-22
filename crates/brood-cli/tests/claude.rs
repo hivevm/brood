@@ -11,11 +11,11 @@ use std::process::{Command, Stdio};
 use bollard::Docker;
 use bollard::query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
 
-/// The stub: it names its arguments, its folder, and the files of the configuration it sees,
-/// then ends with 7.
+/// The stub: it names its arguments, its folder, and whether it sees the host's file of the
+/// configuration, then ends with 7.
 const STUB: &str = "#!/bin/sh\n\
                     printf 'stub[%s] in %s sees [%s]\\n' \"$*\" \"$(pwd)\" \
-                    \"$(ls -A \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\" 2>/dev/null | tr '\\n' ' ')\"\n\
+                    \"$(ls -A \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\" 2>/dev/null | grep -x host-secret)\"\n\
                     exit 7\n";
 
 /// A folder of its own for one test, removed at the end with every Workspace started from it.
@@ -83,6 +83,7 @@ impl Scratch {
             .env_remove("GH_CONFIG_DIR")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_DATA_HOME")
             .stdin(Stdio::null());
         command
     }
@@ -224,7 +225,7 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(
         stdout.contains(&format!(
-            "stub[-p say hi] in /workspaces/{plain_name} sees [host-secret ]"
+            "stub[-p say hi] in /workspaces/{plain_name} sees [host-secret]"
         )),
         "{stdout}\n{stderr}"
     );
@@ -268,7 +269,7 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert_eq!(status, Some(0), "brood use failed: {stderr}");
     let (status, stdout, stderr) = scratch.brood(&["claude", "-p", "x"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
-    assert!(stdout.contains("sees [host-secret ]"), "{stdout}\n{stderr}");
+    assert!(stdout.contains("sees [host-secret]"), "{stdout}\n{stderr}");
 }
 
 /// A `curl` that answers as Anthropic's release folder does, with a Claude Code whose own install
@@ -710,4 +711,46 @@ fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_a_runnin
         stderr.contains(&format!("the container of '{name}'")),
         "{stderr}"
     );
+}
+
+// Verifies: OPS-claude-data-kept-per-workspace
+#[test]
+#[ignore = "needs a container engine"]
+fn a_write_by_rename_in_projects_lies_in_the_workspaces_folder_and_the_settings_stay_read_only() {
+    let scratch = Scratch::new("claude-data");
+    let name = format!("brood-cl-data-{}", std::process::id());
+    let home = scratch.home();
+    let folder = scratch.definition(&name, false);
+    let (status, _, stderr) = scratch.brood(&["up", folder.to_str().unwrap()]);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    let (status, _, stderr) = scratch.brood(&["use", &name]);
+    assert_eq!(status, Some(0), "brood use failed: {stderr}");
+    // Claude Code writes a transcript by a temp file and a rename.
+    let write = "mkdir -p \"$CLAUDE_CONFIG_DIR/projects/p\" && \
+                 echo x > \"$CLAUDE_CONFIG_DIR/projects/p/t.tmp\" && \
+                 mv \"$CLAUDE_CONFIG_DIR/projects/p/t.tmp\" \"$CLAUDE_CONFIG_DIR/projects/p/t.jsonl\"";
+    let (status, _, stderr) = scratch.brood(&["exec", "--", "sh", "-c", write]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let own = Path::new(&home).join(format!(
+        ".local/share/brood/claude/{name}/projects/p/t.jsonl"
+    ));
+    assert!(own.exists(), "{own:?}");
+    assert!(!Path::new(&home).join(".claude/projects/p").exists());
+    // The user's settings and an entry brood does not know are read-only; the login's folder is
+    // not.
+    for entry in ["settings.json", "host-secret"] {
+        let write = format!("echo x > \"$CLAUDE_CONFIG_DIR/{entry}\"");
+        let (status, _, _) = scratch.brood(&["exec", "--", "sh", "-c", &write]);
+        assert_ne!(status, Some(0), "{entry} was written");
+    }
+    let rename = "echo x > \"$CLAUDE_CONFIG_DIR/.c.tmp\" && \
+                  mv \"$CLAUDE_CONFIG_DIR/.c.tmp\" \"$CLAUDE_CONFIG_DIR/.credentials.json\"";
+    let (status, _, stderr) = scratch.brood(&["exec", "--", "sh", "-c", rename]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(Path::new(&home).join(".claude/.credentials.json").exists());
+    // The seed of plugins is the host's, read-only.
+    let seed = "test \"$CLAUDE_CODE_PLUGIN_SEED_DIR\" = /brood/claude-plugins && \
+                ! touch /brood/claude-plugins/x";
+    let (status, _, stderr) = scratch.brood(&["exec", "--", "sh", "-c", seed]);
+    assert_eq!(status, Some(0), "{stderr}");
 }

@@ -13,14 +13,23 @@ use crate::claude::{Login, candidate_folders, resolved};
 /// (SEC-home-mounted-by-named-folders §3, §4).
 fn brood_folders(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
-    // No module keeps data yet: the default of `claude.dataFolder` will lie in it.
+    // The default of `claude.dataFolder` lies in it (OPS-claude-data-kept-per-workspace §1).
     let data = absolute("XDG_DATA_HOME")
         .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
         .map(|data| data.join("brood"));
+    brood_folders_but_data(env)
+        .into_iter()
+        .chain(data)
+        .collect()
+}
+
+/// The folders `brood` of the host user's configuration, cache, and state, which no data folder
+/// of Claude Code may meet (OPS-claude-data-kept-per-workspace §1).
+pub(crate) fn brood_folders_but_data(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let cache = crate::host_copy::folder(crate::host_copy::Program::Claude, env)
         .and_then(|copies| copies.parent().map(Path::to_path_buf));
     let state = Some(crate::display::state_dir(env)).filter(|state| state.is_absolute());
-    [crate::settings::folder(env), cache, data, state]
+    [crate::settings::folder(env), cache, state]
         .into_iter()
         .flatten()
         .collect()
@@ -41,6 +50,7 @@ pub(crate) fn refuse(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
     workspace: Option<&Path>,
+    data: Option<&Path>,
 ) -> Result<(), CoreError> {
     let file = definition.file.display();
     let home = env("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
@@ -50,8 +60,11 @@ pub(crate) fn refuse(
         .flat_map(|l| candidate_folders(l, env))
         .map(|f| resolved(&f))
         .collect();
+    // The data folder of Claude Code that `claude.dataFolder` names, wherever it lies
+    // (OPS-claude-data-kept-per-workspace §1).
     let own: Vec<PathBuf> = brood_folders(env)
         .iter()
+        .chain(data.map(Path::to_path_buf).as_ref())
         .map(|f| resolved(f))
         .chain(logins.iter().cloned())
         .collect();
@@ -111,6 +124,9 @@ pub struct Held {
     /// Brood's state folder, where the display's cookie of each Workspace lies, one file of its
     /// own (§4).
     state: Option<PathBuf>,
+    /// The host's Claude Code folder, whose top-level entries Brood binds over the base
+    /// (OPS-claude-data-kept-per-workspace §5, §6).
+    claude: Option<PathBuf>,
 }
 
 impl Held {
@@ -138,21 +154,41 @@ impl Held {
             state: Some(crate::display::state_dir(env))
                 .filter(|s| s.is_absolute())
                 .map(|s| resolved(&s)),
+            claude: Login::Claude.host_folder(env).map(|f| resolved(&f)),
         }
+    }
+
+    /// The same, with the data folder of Claude Code `data`, which counts as Brood's own
+    /// (OPS-claude-data-kept-per-workspace §1).
+    pub(crate) fn with_data(mut self, data: Option<&Path>) -> Self {
+        self.own.extend(data.map(resolved));
+        self
     }
 
     /// Refuses the start of the existing container of the Workspace `name`, whose host binds
     /// `binds` (source, target) it keeps, where one of them is let pass by no rule of clauses 1 to
     /// 4: a container from before them, or made by hand, or one whose older Brood mounted `gh`'s
     /// whole folder. Only a rebuild applies the rule. `workspace` is the Workspace folder on the
-    /// host, and `definition` the file a rebuild reads (§5, §8).
+    /// host, `claude_data` the folder of Claude Code's data its label `brood.claudeData` names,
+    /// and `definition` the file a rebuild reads (§5, §8).
     pub(crate) fn refuse(
         &self,
         name: &str,
         definition: &Path,
         binds: &[(String, String)],
         workspace: Option<&Path>,
+        claude_data: Option<&Path>,
     ) -> Result<(), CoreError> {
+        // The folder of this Workspace's own, where it was when the container was created: the
+        // setting may have moved since (OPS-claude-data-kept-per-workspace §2).
+        // Its record lies beside it, so that no label names a folder of another kind.
+        let own_data = claude_data
+            .filter(|d| d.file_name().and_then(|n| n.to_str()) == Some(name))
+            .filter(|d| {
+                d.parent()
+                    .is_some_and(|p| p.join(format!("{name}.brood-source")).is_file())
+            })
+            .map(resolved);
         // The display's cookie of this Workspace alone: the state folder holds the others' (§4).
         let cookie = self
             .state
@@ -166,7 +202,31 @@ impl Held {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .is_some_and(|n| crate::git_config::check_name(n).is_ok());
-            self.brood_mounts.contains(&source) || cookie.as_ref() == Some(&source) || profile
+            // An entry at the top of the host's Claude Code folder, and a place of this
+            // Workspace's own folder of its data (OPS-claude-data-kept-per-workspace §5, §6).
+            // Only a container of the layout has them, each at its own name over the base, but the
+            // places and the shared entries; `plugins/` only at the seed's place.
+            let parent = source.parent();
+            let place = source.file_name().and_then(|n| n.to_str());
+            let claude = own_data.is_some()
+                && parent.is_some()
+                && parent == self.claude.as_deref()
+                && place.is_some_and(|entry| match entry {
+                    "plugins" => target == crate::claude_data::SEED_TARGET,
+                    entry => {
+                        !crate::claude_data::PLACES.contains(&entry)
+                            && !crate::claude_data::is_shared(entry)
+                            && target.ends_with(&format!("/{entry}"))
+                    }
+                });
+            let data = parent.is_some()
+                && parent == own_data.as_deref()
+                && place.is_some_and(|p| crate::claude_data::PLACES.contains(&p));
+            self.brood_mounts.contains(&source)
+                || cookie.as_ref() == Some(&source)
+                || profile
+                || claude
+                || data
         };
         let workspace = workspace.map(resolved);
         let refused: Vec<String> = binds
@@ -300,7 +360,7 @@ mod tests {
         let file = project.join(".devcontainer.json");
         let refuse = |source: &Path, target: &str| {
             let binds = [(source.display().to_string(), target.to_string())];
-            held.refuse("alpha", &file, &binds, Some(&project))
+            held.refuse("alpha", &file, &binds, Some(&project), None)
         };
         let profile = crate::git_config::PROFILE_TARGET;
         refuse(&git.join("work"), profile).unwrap();
@@ -337,9 +397,14 @@ mod tests {
             for read_only in [false, true] {
                 let mut mount = bind(&source.display().to_string(), "/m");
                 mount.read_only = read_only;
-                let error = refuse(&definition(&project, vec![mount]), &env, Some(&project))
-                    .unwrap_err()
-                    .to_string();
+                let error = refuse(
+                    &definition(&project, vec![mount]),
+                    &env,
+                    Some(&project),
+                    None,
+                )
+                .unwrap_err()
+                .to_string();
                 assert!(error.contains(why), "{}: {error}", source.display());
                 assert!(error.contains(" → /m "), "{error}");
                 assert!(error.contains(".devcontainer.json"), "{error}");
@@ -354,7 +419,7 @@ mod tests {
         let env = env_of(&home);
         let mut definition = definition(&project, Vec::new());
         definition.workspace_mount = bind(&home.join("code").display().to_string(), "/w");
-        let error = refuse(&definition, &env, Some(&project))
+        let error = refuse(&definition, &env, Some(&project), None)
             .unwrap_err()
             .to_string();
         assert!(error.contains("lies in the home"), "{error}");
@@ -362,7 +427,7 @@ mod tests {
         for login in [".claude", ".config/gh"] {
             let mut definition = self::definition(&project, Vec::new());
             definition.workspace_mount = bind(&home.join(login).display().to_string(), "/w");
-            let error = refuse(&definition, &env, Some(&project))
+            let error = refuse(&definition, &env, Some(&project), None)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains("lies in the home"), "{login}: {error}");
@@ -371,7 +436,7 @@ mod tests {
         let mut volume = bind(&home.join(".ssh").display().to_string(), "/s");
         volume.kind = MountKind::Volume;
         definition.mounts.push(volume);
-        let error = refuse(&definition, &env, Some(&project))
+        let error = refuse(&definition, &env, Some(&project), None)
             .unwrap_err()
             .to_string();
         assert!(error.contains("lies in the home"), "{error}");
@@ -380,7 +445,7 @@ mod tests {
         let mut named = bind("cache", "/c");
         named.kind = MountKind::Volume;
         definition.mounts.push(named);
-        refuse(&definition, &env, Some(&project)).unwrap();
+        refuse(&definition, &env, Some(&project), None).unwrap();
     }
 
     #[test]
@@ -394,6 +459,7 @@ mod tests {
             &definition(&project, vec![through_link]),
             &env,
             Some(&project),
+            None,
         )
         .unwrap_err()
         .to_string();
@@ -403,6 +469,7 @@ mod tests {
             &definition(&project, vec![bind(&dots, "/s")]),
             &env,
             Some(&project),
+            None,
         )
         .unwrap_err()
         .to_string();
@@ -416,6 +483,7 @@ mod tests {
             &definition(&project, vec![bind("relative/x", "/x")]),
             &env_of(&home),
             Some(&project),
+            None,
         )
         .unwrap_err()
         .to_string();
@@ -425,9 +493,14 @@ mod tests {
         );
         for empty in [None, Some(String::new())] {
             let env = move |name: &str| (name == "HOME").then(|| empty.clone()).flatten();
-            let error = refuse(&definition(&project, Vec::new()), &env, Some(&project))
-                .unwrap_err()
-                .to_string();
+            let error = refuse(
+                &definition(&project, Vec::new()),
+                &env,
+                Some(&project),
+                None,
+            )
+            .unwrap_err()
+            .to_string();
             assert!(error.contains("HOME is not set"), "{error}");
         }
     }
@@ -442,13 +515,20 @@ mod tests {
             &definition(&project, vec![inside, elsewhere]),
             &env,
             Some(&project),
+            None,
         )
         .unwrap();
         // A project in the home passes, and so do the mounts in it.
         let in_home = home.join("code/beta");
         std::fs::create_dir_all(&in_home).unwrap();
         let inside = bind(&in_home.join("x").display().to_string(), "/x");
-        refuse(&definition(&in_home, vec![inside]), &env, Some(&in_home)).unwrap();
+        refuse(
+            &definition(&in_home, vec![inside]),
+            &env,
+            Some(&in_home),
+            None,
+        )
+        .unwrap();
     }
 
     #[test]
@@ -478,7 +558,7 @@ mod tests {
         ];
         for (folder, why) in cases {
             std::fs::create_dir_all(&folder).unwrap();
-            let error = refuse(&definition(&folder, Vec::new()), &env, Some(&folder))
+            let error = refuse(&definition(&folder, Vec::new()), &env, Some(&folder), None)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains(why), "{}: {error}", folder.display());
@@ -512,9 +592,14 @@ mod tests {
             root.clone(),
         ] {
             let mount = bind(&source.display().to_string(), "/o");
-            let error = refuse(&definition(&project, vec![mount]), &env, Some(&project))
-                .unwrap_err()
-                .to_string();
+            let error = refuse(
+                &definition(&project, vec![mount]),
+                &env,
+                Some(&project),
+                None,
+            )
+            .unwrap_err()
+            .to_string();
             assert!(
                 error.contains("meets brood's own folder") || error.contains("holds the home"),
                 "{}: {error}",
@@ -523,6 +608,12 @@ mod tests {
         }
         // A folder beside them passes.
         let beside = bind(&root.join("xdg-other").display().to_string(), "/o");
-        refuse(&definition(&project, vec![beside]), &env, Some(&project)).unwrap();
+        refuse(
+            &definition(&project, vec![beside]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap();
     }
 }

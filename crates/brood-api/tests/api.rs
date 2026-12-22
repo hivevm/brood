@@ -1386,6 +1386,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
         phases,
         [
             "logins-by-remote",
+            "claude-data",
             "pulling",
             "creating",
             "starting",

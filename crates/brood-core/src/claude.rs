@@ -96,6 +96,15 @@ pub struct Shared {
     pub withheld: bool,
     /// Each mount of the Definition that was left out, and what lies there now, as a sentence (§8).
     pub replaced: Vec<String>,
+    /// The host's Claude Code folder and its target, where the Workspace gets that login
+    /// (OPS-claude-data-kept-per-workspace §4).
+    pub claude_base: Option<(PathBuf, String)>,
+    /// What the Workspace's data of Claude Code needs, where it gets that login
+    /// (OPS-claude-data-kept-per-workspace §2).
+    pub claude_data: Option<crate::claude_data::Data>,
+    /// The host's entries a new container binds read-only, which must still be there at the
+    /// engine's create (OPS-claude-data-kept-per-workspace §6).
+    pub read_only: Vec<PathBuf>,
 }
 
 /// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
@@ -272,7 +281,10 @@ pub fn apply(
             !is_replaced
         });
         match login {
-            Login::Claude => shared.mounts.push(login_mount(&folder, target)),
+            Login::Claude => {
+                shared.claude_base = Some((folder.clone(), target.clone()));
+                shared.mounts.push(login_mount(&folder, target));
+            }
             // `gh`'s login is its `hosts.yml` alone. `gh` writes it in place, so a bind of the
             // file stays shared; its folder and `config.yml` stay the Workspace's own (§3).
             Login::Gh => {

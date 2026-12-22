@@ -4,6 +4,7 @@
 mod aside;
 mod build;
 pub mod claude;
+pub mod claude_data;
 pub mod clones;
 pub mod display;
 mod docker;

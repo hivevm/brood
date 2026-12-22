@@ -36,7 +36,7 @@ fn read(file: &Path) -> Result<Map<String, Value>, CoreError> {
 /// `url` without a user or a password, which the record has no need to keep. One whose user git may
 /// read otherwise is masked, not cut: cut, the URL would name a host the clone may never have come
 /// from. What stands before an `@` behind the host is no user and stays.
-fn without_user(url: &str) -> String {
+pub(crate) fn without_user(url: &str) -> String {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url.into();
     };
