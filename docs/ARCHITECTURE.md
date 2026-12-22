@@ -6,7 +6,7 @@
 > is updated in the same change as the structure it describes
 > ([NUC-documents-are-fixed](adr/NUC-documents-are-fixed.md)).
 >
-> **Last design revision:** 2026-12-08, due after 50 changes. The number is this project's to set
+> **Last design revision:** 2026-12-22, due after 50 changes. The number is this project's to set
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
 
 ## Context
@@ -40,7 +40,12 @@ a Unix socket of the host's user
 images from their registries, and short-lived helper containers fetch Features from a registry
 and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
 Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
-([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
+([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)). It loads `gh` from the releases of
+`github.com/cli/cli` alike
+([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)).
+Where a collector is named, `brood serve` sends its own and its Workspaces' telemetry to it over
+OTLP, and each Workspace's software reaches the same collector through a port `brood daemon` holds
+([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
 
 ## Building blocks
 
@@ -86,9 +91,9 @@ The seven crates and the edges allowed between them are
   lifecycle commands, and `vscode` a Workspace's `.vscode`. It knows no engine and no async
   runtime.
 - **brood-core** — the `Backend` trait and the Docker Backend
-  ([ARC-backends-open-to-new-operations](adr/ARC-backends-open-to-new-operations.md)), and
-  `open_tunnel`, which places the Brood Server, starts it where none runs, and opens a tunnel
-  through its relay, and `restart_server`, which ends it
+  ([ARC-backends-open-to-new-operations](adr/ARC-backends-open-to-new-operations.md)), and in its
+  module `place` `open_tunnel`, which places the Brood Server, starts it where none runs, and opens
+  a tunnel through its relay, and `restart_server`, which ends it
   ([SEC-servers-placed-and-pruned](adr/SEC-servers-placed-and-pruned.md)). It takes the binary
   from `BROOD_SERVER_DIR`, from the binaries its build script embedded where
   `BROOD_EMBED_SERVER_DIR` named them, as the release build does, or from the folder
@@ -97,9 +102,22 @@ The seven crates and the edges allowed between them are
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  Its module `rebuild` replaces a Workspace's container with one of its source and Definition as
+  they are now, and its module `aside` keeps the old images while a rebuild without the cache
+  builds them anew
+  ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
   Its module `build` builds a Definition's Dockerfile
-  ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)). Its module `claude`
-  gives a Workspace its logins or withholds them, its module `profiles` keeps the login profiles,
+  ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and leaves out
+  what its `.dockerignore` names. Its module `features` fetches Features by a helper container and
+  commits them into a derived image
+  ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)), and its module
+  `ids` gives the remote user of a host folder the host user's IDs
+  ([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)). Its module
+  `host_access` names each path and variable of the host a Git URL's Definition reaches, which a
+  start allows only by name
+  ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
+  `profiles` holds the choice of a login source per program and the login profiles, its module
+  `claude` mounts the logins so chosen or withholds them,
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace ([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)),
   and its module `socket` keeps the engine's socket out of every Workspace
@@ -130,7 +148,9 @@ The seven crates and the edges allowed between them are
   the ports of the labels `brood.host-ports` and `brood.collector-port` through `reach_host`
   ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
   `brood forward --host-port` holds the ports it names through `reach_host`. `reach_host` refuses a
-  host port where a container engine answers `GET /_ping`, and otherwise knows no engine.
+  host port where a container engine answers `GET /_ping`, and otherwise knows no engine. Its
+  module `claude` asks the login shell for Claude Code, and installs it from the host's copy or by
+  Anthropic's installer ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API alone
@@ -138,7 +158,18 @@ The seven crates and the edges allowed between them are
   [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the API's start
   and for `brood up` alike: it places the server, installs Claude Code, and runs the lifecycle
   commands through a `Connection`
-  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)). Its module `usage` reads
+  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)); its module `lifecycle`
+  runs those commands
+  ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). Its module
+  `settings` reads and changes the user's settings for the page, the trusted sources among them
+  ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)), and its module
+  `logins` lists, makes, and removes the login profiles, and answers which logins a start without a
+  choice gives, and never a login
+  ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). Its module
+  `conversations` lists a Workspace's conversations with Claude Code and passes their transcripts
+  on unread
+  ([API-conversations-listed-by-transcript](adr/API-conversations-listed-by-transcript.md)). Its
+  module `usage` reads
   what a Workspace uses, for `brood stats` and the API alike: the engine's count through the
   Backend, and its peaks and the Brood Server's own share through a `Connection`, from the
   container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
@@ -173,7 +204,12 @@ The seven crates and the edges allowed between them are
   main command it asked to attach
   ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)). Its module `lines` cuts a
   process's standard output and standard error into lines, with a buffer per stream, for `run`, for
-  the log records of `telemetry`, and for the terminal's side of `brood launch`.
+  the log records of `telemetry`, and for the terminal's side of `brood launch`. The page under
+  `web/` is plain scripts without a build step: `app.js` the page, `claude.js` the chat on one open
+  Claude Code ([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)),
+  `conversations.js`, `tools.js`, and `markdown.js` what the chat shows, `markdown.js` building
+  nodes and parsing no HTML, `pick.js` the page's own menus and segments, `settings.js` the settings
+  dialog, and `vendor/` xterm and the font.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
@@ -198,8 +234,10 @@ The seven crates and the edges allowed between them are
   `scripts/check-integration.sh` wherever `docker info` answers; the Dev Container has no engine
   and skips it. The jobs `integration`, `podman`, and `kiri` of CI require it, each on its own
   engine, and the weekly workflow `idle-tunnel` runs it with `--idle`. The core is tested through a
-  fake `Backend`. `crates/brood-cli/tests/handbook.rs` holds the handbook's tables to the commands
-  and properties `brood` has.
+  fake `Backend`. The page tests of `crates/brood-api/tests/page/mod.rs`, a module of the API
+  tests, drive the page in a headless Chromium over the DevTools protocol; they skip where no
+  browser is found, and fail so in CI. `crates/brood-cli/tests/handbook.rs` holds the handbook's
+  tables to the commands and properties `brood` has.
 
 ## How it runs
 
@@ -416,13 +454,14 @@ The files and processes services ride the same tunnel (G-7):
    as root. Where such a copy is at hand, the module `features` left a Feature for `gh` out of the
    image, and one for Claude Code alike
    ([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)).
-6. Unless `--no-claude` says otherwise, the module `claude` of `brood-client` asks the login shell
+6. Unless `--no-claude` or the setting `start.claude` says otherwise, the module `claude` of
+   `brood-client` asks the login shell
    for `claude`. Where it finds none, the module `host_copy` has the host's `curl`
    load Anthropic's release into the host's cache, unless it is there, and checks its SHA-256.
    `brood-client` writes it into the Workspace, where it installs itself as the Workspace's user.
    Without such a copy, Anthropic's installer runs there, with `curl` or `wget` and `bash`
    ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
-7. It runs the create commands through the Brood Server until
+7. The module `lifecycle` of `brood-api` runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 
 `brood up <git-url>` comes first to the clone, then goes on as above:
@@ -440,10 +479,10 @@ The files and processes services ride the same tunnel (G-7):
 4. The Workspace mounts the volume with the subpath `<name>`. After the first start of a fresh
    clone, an exec as root gives the clone to the remote user.
 
-With `--into <folder>` the helper mounts that host folder and runs as the host's user, or as root
-under a rootless engine, whose root is the host's user. The Workspace then mounts the clone's folder
-as it does a local one's. No file of the clone is read through a symbolic link, and a build reads
-nothing outside it.
+With `--into <folder>`, or the setting `start.cloneInto`, the helper mounts that host folder and
+runs as the host's user, or as root under a rootless engine, whose root is the host's user. The
+Workspace then mounts the clone's folder as it does a local one's. No file of the clone is read
+through a symbolic link, and a build reads nothing outside it.
 
 `brood daemon`
 ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)):
@@ -484,9 +523,13 @@ nothing outside it.
    process Session on a WebSocket of its own, shown in the tab Run. Closing the page detaches.
 5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
    forwards each `Phase` it reports as it begins. It then calls `after_start`, as `brood up` does,
-   which places the server, installs Claude Code, and runs the lifecycle commands. The
-   endpoints for Claude Code and the files open a session per request and call
-   `run_in_login_shell`, `list_dir`, and `read_file`.
+   which places the server, installs Claude Code, and runs the lifecycle commands. The chat
+   starts Claude Code as a process Session by `run_session` and follows it by `watch_process`
+   ([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)). The endpoints for the
+   files call `list_dir` and `show_file_up_to`, and an upload calls `write_file`
+   ([API-uploads-written-into-workspace](adr/API-uploads-written-into-workspace.md)). The
+   settings dialog changes `settings.json` and the profiles through the endpoints of `settings`
+   and `logins`.
 6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
    its error, as the daemon reports them. The API holds no forward itself.
 7. Where `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT`, or the setting `telemetry.otlp` name a
