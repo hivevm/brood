@@ -195,6 +195,23 @@ impl Log {
         self.0.written.notify_waiters();
     }
 
+    /// Keeps `text` now as a part of standard output that ends its line where `ends`, as Docker
+    /// keeps the parts of a long line; returns how many parts the log holds.
+    fn write_part(&self, text: &str, ends: bool) -> usize {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let mut lines = self.0.lines.lock().unwrap();
+        let lines = lines.get_or_insert_default();
+        let last = lines.iter().map(|p| p.nanos + 1).max().unwrap_or(0);
+        lines.push(Part {
+            nanos: (now.unwrap().as_nanos() as i128).max(last),
+            text: text.to_string(),
+            error: false,
+            ends,
+        });
+        self.0.written.notify_waiters();
+        lines.len()
+    }
+
     /// Holds every reader before its next line, or lets them go on.
     fn hold(&self, held: bool) {
         self.0.held.store(held, std::sync::atomic::Ordering::SeqCst);
@@ -3541,6 +3558,33 @@ async fn a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_t
         let time = rfc3339(time);
         assert_eq!(times_logged(&received, &time), 0, "{time} was sent");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_the_engine_keeps_in_parts_across_a_pause_sends_each_part_once() {
+    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, on) = exporting_logs(fake.clone(), "a-line-in-parts-paused").await;
+    let first = "c".repeat(ENGINE_PART);
+    let rest = format!("{}-the-end-of-a-paused-long-line", "d".repeat(100));
+    fake.log.write_part(&first, false);
+    logged(&served, &received, &[&first]).await;
+
+    served.telemetry.turn(None).unwrap();
+    let parts = fake.log.write_part(&rest, true);
+    fake.log.handled(parts).await;
+    served.telemetry.turn(on).unwrap();
+    fake.log.write("after-a-paused-long-line");
+
+    logged(
+        &served,
+        &received,
+        &[&first, &rest, "after-a-paused-long-line"],
+    )
+    .await;
+    assert_eq!(times_logged(&received, &first), 1);
+    assert_eq!(times_logged(&received, &rest), 1);
+    assert_eq!(times_logged(&received, "after-a-paused-long-line"), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
