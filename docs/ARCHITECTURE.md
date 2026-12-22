@@ -114,20 +114,22 @@ The seven crates and the edges allowed between them are
   ([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)). Its module
   `host_access` names each path and variable of the host a Git URL's Definition reaches, which a
   start allows only by name
-  ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
-  `profiles` holds the choice of a login source per program and the login profiles, its module
-  `claude` mounts the logins so chosen or withholds them,
+  ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module `home`
+  keeps the host user's home from every Workspace but through its folder and its logins
+  ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). Its module
+  `logins` holds the choice of the host's login or none per program, and keeps no profiles; its
+  module `claude` mounts the logins so chosen or withholds them,
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace
   ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)),
   and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md),
+  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md),
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
-  ([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)). Its module
+  ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). Its module
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one
-  ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)). Its module
+  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
   `clones` alone tells whether a container's source is a Git URL's, for a start by folder and a
   rebuild alike
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
@@ -166,10 +168,10 @@ The seven crates and the edges allowed between them are
   runs those commands
   ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). Its module
   `settings` reads and changes the user's settings for the page, the trusted sources among them
-  ([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)), and its module
-  `logins` lists, makes, and removes the login profiles, and answers which logins a start without a
-  choice gives, and never a login
-  ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)). Its module
+  ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)), and its
+  module
+  `logins` answers which logins a start without a choice gives, and never a login
+  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
   Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
   the page works out none of them
@@ -403,16 +405,22 @@ The files and processes services ride the same tunnel (G-7):
    calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
    its Definition. A property outside the subset ends it here. The call, else the setting
    `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
-   trusted source's. The choice names a source for each program. Where a login is given, the module
-   `claude` adds a bind of the host's folder, or of the profile's that the module `profiles` keeps.
-   It leaves out the Definition's own mounts of a login's folder or at its place, and names them.
-   Where a login is withheld, a mount that still reaches it, or a `${localEnv:...}` of its variable,
-   ends it. For each source, the module `socket` takes a mount of the engine's socket out of the
-   Definition, and a mount of a folder that holds the socket ends it
-   ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md),
-   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). For a new container of a Git
-   URL, the module `host_access` then names each path of the host left in its mounts, and each
-   variable of the host it reads, that the start does not allow by name. One such ends it
+   trusted source's. The choice names the host's login or none for each program. Where a login is
+   given, the module `claude` adds a bind of the host's folder, and for `gh` of its `hosts.yml`
+   alone. It leaves out the Definition's own
+   mounts of a login's folder or at its place, and names them. Where a login is withheld, a mount
+   that still reaches it, or a `${localEnv:...}` of its variable, ends it. For each source, the
+   module `socket` takes a mount of the engine's socket out of the Definition, and a mount of a
+   folder that holds the socket ends it
+   ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md),
+   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). The module `home` then ends
+   it where the Workspace folder is the home, holds it, or meets one of Brood's folders or a
+   login's, and where a mount from the host lies in the home or holds it, but for one in the
+   Workspace folder, whatever the logins and the start allow
+   ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). For a new
+   container of a Git URL, the module `host_access` then names each path of the host left in its
+   mounts, and each variable of the host it reads, that the start does not allow by name. One
+   such ends it
    ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). The ports of
    `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only with
    `--allow-host-ports`
@@ -428,10 +436,15 @@ The files and processes services ride the same tunnel (G-7):
    such a folder up before step 1, and one with a link on the way to its Definition too
    ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). The steps of
    step 1 that check the Definition stand once, in `workspace::Checking`, for each source. One
-   function of the module `profiles` reads the label `brood.logins`. A start of an existing
-   container, a rebuild, and the removal of a login profile each refuse a label it cannot read and
-   name it. Brood refuses a name another source holds, and starts again the container of the same
-   source where it is stopped.
+   function of the module `logins` reads the label `brood.logins`. A start of an existing container
+   and a rebuild each refuse a label it cannot read, such as one that names a profile of an older
+   Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
+   container refuses, before anything runs in it, each bind its inspection shows that the module
+   `home` lets pass by no rule but as Brood's own mount: Claude Code's folder, `gh`'s `hosts.yml`,
+   and the display's cookie of that Workspace in Brood's state folder
+   ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
+   refuses a name another source holds, and starts again the container of the same source where it
+   is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
    leaves out, and builds it with the classic builder and the arguments and target. The image is
@@ -458,7 +471,13 @@ The files and processes services ride the same tunnel (G-7):
    `brood.collector-port`, and `brood.display`. Given the display, the module
    `display` adds the host's Wayland socket, X11 display with a cookie of its own, and GPU. It
    first creates a missing
-   host folder of a login with the mode `0700`, so that the engine does not create it as root.
+   host folder of a login with the mode `0700`, so that the engine does not create it as root, and
+   a missing `hosts.yml` of `gh`, empty, with the mode `0600`. Before the create, it asks the engine
+   which folders of `gh`'s target the image lacks, of a container of the image alone that mounts
+   nothing and never starts; the engine makes them as root at the start,
+   so right after the start Brood gives them to the remote user, before any process of the user
+   runs, and leaves the owner of `hosts.yml` as it is
+   ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
    Where one of its mounts binds a host path and the engine reports SELinux, the container, and
    a helper that clones into a host folder, get the security option `label=disable`
    ([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)).
@@ -467,9 +486,11 @@ The files and processes services ride the same tunnel (G-7):
    Server as for `brood ping`, and `brood-client` runs the Handshake.
 5. Unless `--no-gh` or the setting `start.gh` says otherwise, and where the login shell finds no
    `gh`, the module `host_copy` of `brood-core` has the host's `curl` load the latest release into
-   the host's cache, unless it is there, and checks its SHA-256. The module `gh` places the binary
-   as root. Where such a copy is at hand, the module `features` left a Feature for `gh` out of the
-   image, and one for Claude Code alike
+   the host's cache, unless it is there, and checks its SHA-256. It takes the first `curl` of
+   `PATH` that lies outside the home, link resolved, and none without a home
+   ([SEC-home-mounted-by-named-folders §7](adr/SEC-home-mounted-by-named-folders.md)). The module
+   `gh` places the binary as root. Where such a copy is at hand, the module `features` left a
+   Feature for `gh` out of the image, and one for Claude Code alike
    ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
 6. Unless `--no-claude` or the setting `start.claude` says otherwise, the module `claude` of
    `brood-client` asks the login shell
@@ -545,8 +566,7 @@ through a symbolic link, and a build reads nothing outside it.
    ([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)). The endpoints for the
    files call `list_dir` and `show_file_up_to`, and an upload calls `write_file`
    ([API-uploads-written-into-workspace](adr/API-uploads-written-into-workspace.md)). The
-   settings dialog changes `settings.json` and the profiles through the endpoints of `settings`
-   and `logins`.
+   settings dialog changes `settings.json` through the endpoints of `settings`.
 6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
    its error, as the daemon reports them. The API holds no forward itself.
 7. Where `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT`, or the setting `telemetry.otlp` name a
@@ -554,7 +574,7 @@ through a symbolic link, and a build reads nothing outside it.
    protocol and to the signals that `Kept::telemetry` of `brood-core` reads of the settings and
    their variables. A task reads the settings every 2 seconds, within the Tokio runtime that the
    client of gRPC needs, and a change of them ends the export and begins the next one
-   ([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md),
+   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md),
    [OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)). A layer makes a
    span of each request, and the start stream one with its phases as events. One task reads the
    counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's
@@ -669,9 +689,9 @@ places:
   the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
 - the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
   `/tmp/brood-<uid>/`;
-- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, the login profiles in
-  `$XDG_CONFIG_HOME/brood/logins/`, and the record of the clones in
-  `$XDG_CONFIG_HOME/brood/clones.json`;
+- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, and the record of the clones in
+  `$XDG_CONFIG_HOME/brood/clones.json`; the profiles of an older Brood in
+  `$XDG_CONFIG_HOME/brood/logins/` are not read;
 - the host's copies of Claude Code and `gh` in `$XDG_CACHE_HOME/brood/`, which can be deleted.
 
 The host's own logins stay in their folders.

@@ -12,12 +12,13 @@ mod fake;
 pub mod features;
 pub mod gh;
 pub mod git;
+mod home;
 pub mod host_access;
 pub mod host_copy;
 pub mod ids;
+pub mod logins;
 pub mod opener;
 mod place;
-pub mod profiles;
 pub mod rebuild;
 pub mod settings;
 mod socket;
@@ -342,6 +343,9 @@ pub struct ContainerInfo {
     /// Its labels, as the engine names them: Brood's own records of what the holder of its
     /// forwards reads, such as `appPort` (API-forwards-held-by-one-daemon §13).
     pub labels: std::collections::HashMap<String, String>,
+    /// The host paths it binds, each with its target, as the engine names them: what it was
+    /// created with, which a start of it keeps (SEC-home-mounted-by-named-folders §5).
+    pub binds: Vec<(String, String)>,
 }
 
 /// An image's id and the configuration a container of it starts with.
@@ -489,13 +493,13 @@ pub struct ContainerSpec {
 /// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
 /// absolute path; each caller decides what that means for it. The one rule of "a mount from the
 /// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the logins
-/// (SEC-logins-one-source-per-program §4), and the engine's socket (SEC-engine-socket-kept-out §1).
+/// (SEC-logins-given-from-host §4), and the engine's socket (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     mount.host_path()
 }
 
 /// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
-/// these are equal. The one rule for the place of a login (SEC-logins-one-source-per-program
+/// these are equal. The one rule for the place of a login (SEC-logins-given-from-host
 /// §3) and for a Feature's mount against the Definition's (API-subset-grown-by-accepted-adrs §11).
 /// A `..` stays as written.
 pub fn mount_target(target: &str) -> PathBuf {
@@ -629,7 +633,7 @@ pub enum CoreError {
     /// (SEC-lifecycle-and-host-commands §4).
     HostCommand { file: PathBuf, command: String },
     /// A Definition reaches the host's login of each program in `logins`, which its Workspace does
-    /// not get (SEC-logins-one-source-per-program §4); `message` says how and what to do.
+    /// not get (SEC-logins-given-from-host §4); `message` says how and what to do.
     Logins {
         logins: Vec<claude::Login>,
         message: String,
@@ -748,7 +752,7 @@ mod tests {
 
     #[test]
     fn a_bind_and_a_volume_named_by_an_absolute_path_reach_a_host_path_and_a_named_volume_none() {
-        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-one-source-per-program
+        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-given-from-host
         let bind = Mount {
             kind: MountKind::Bind,
             ..volume("/home/me/src")

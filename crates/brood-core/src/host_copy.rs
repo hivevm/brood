@@ -93,14 +93,23 @@ pub struct Copy {
 
 impl Copies {
     /// The host's: `brood/claude` or `brood/gh` under `$XDG_CACHE_HOME`, else under `~/.cache`
-    /// (§5), and the `curl` of `env`'s `PATH`.
+    /// (§5), and the first `curl` of `env`'s `PATH` that lies outside the home, none where `HOME`
+    /// is unset or empty: a Workspace that writes a folder of the home could plant one there
+    /// (SEC-home-mounted-by-named-folders §7).
     pub fn of_host(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
         let folder = folder(program, env)
             .ok_or("the host names no cache folder: neither XDG_CACHE_HOME nor HOME is set")?;
+        let home = env("HOME").filter(|h| !h.is_empty());
+        let home = home.map(|h| crate::claude::resolved(Path::new(&h)));
         let path = env("PATH").unwrap_or_default();
+        // The file compares resolved, its own link included, as a mount's source does (§2).
+        let outside = |curl: &Path| {
+            home.as_ref()
+                .is_some_and(|home| !crate::claude::resolved(curl).starts_with(home))
+        };
         let curl = std::env::split_paths(&path)
             .map(|dir| dir.join("curl"))
-            .find(|curl| curl.is_absolute() && curl.is_file());
+            .find(|curl| curl.is_absolute() && curl.is_file() && outside(curl));
         Ok(Self {
             program,
             curl: curl.map(Into::into).into_iter().collect(),
@@ -614,6 +623,61 @@ cat "$root/releases/${{1#{releases}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
         host.copies.curl = vec!["/nonexistent/curl".into()];
         let why = host.copies.get("linux-x64", || {}).await.unwrap_err();
         assert_eq!(why, "the host has no curl");
+    }
+
+    // Verifies: SEC-home-mounted-by-named-folders
+    #[tokio::test]
+    async fn no_curl_is_taken_from_the_home_and_the_kept_copy_serves_without_one() {
+        let host = Host::new("curl-home");
+        let root = std::fs::canonicalize(&host.root).unwrap();
+        let (home, usr) = (root.join("home"), root.join("usr/bin"));
+        let curl = |dir: &Path| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("curl"), "").unwrap();
+            dir.display().to_string()
+        };
+        let (bin, local) = (curl(&home.join("bin")), curl(&home.join(".local/bin")));
+        let outside = curl(&usr);
+        // A folder outside the home whose curl is a link into it.
+        let linked = root.join("opt/bin");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::os::unix::fs::symlink(home.join("bin/curl"), linked.join("curl")).unwrap();
+        let linked = linked.display().to_string();
+        let taken = |home: &str, path: &[&str]| {
+            let (home, path) = (home.to_string(), path.join(":"));
+            let env = move |name: &str| match name {
+                "HOME" => Some(home.clone()),
+                "XDG_CACHE_HOME" => Some("/cache".into()),
+                "PATH" => Some(path.clone()),
+                _ => None,
+            };
+            Copies::of_host(Program::Claude, &env).unwrap().curl
+        };
+        let home_text = home.display().to_string();
+        assert_eq!(
+            taken(&home_text, &[&bin, &local, &linked]),
+            Vec::<OsString>::new()
+        );
+        let first = taken(&home_text, &[&bin, &linked, &outside, &local]);
+        assert_eq!(first, [OsString::from(format!("{outside}/curl"))]);
+        // Without a home, none is outside it.
+        assert_eq!(taken("", &[&outside]), Vec::<OsString>::new());
+        // Without one, the kept copy serves, and none kept says the host has no curl.
+        let mut host = host;
+        host.release("2.1.345", "first").await;
+        host.copies.curl = taken(&home_text, &[&bin, &local]);
+        let why = host.copies.get("linux-x64", || {}).await.unwrap_err();
+        assert_eq!(why, "the host has no curl");
+        host.copies.curl = vec!["sh".into(), root.join("curl.sh").into()];
+        host.copies.get("linux-x64", || {}).await.unwrap();
+        host.copies.curl = taken(&home_text, &[&bin, &local]);
+        let copy = host
+            .copies
+            .get("linux-x64", || panic!("nothing loads"))
+            .await
+            .unwrap();
+        assert!(copy.unchecked.as_ref().unwrap().contains("no curl"));
+        assert_eq!(content(copy), "first");
     }
 
     #[test]

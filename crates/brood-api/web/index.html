@@ -409,19 +409,6 @@
           <label><span>Pass the login on to a local folder's new Workspace</span>
             <input type="checkbox" role="switch" data-login-switch="claude">
           </label>
-          <div class="setting"><span>Login from</span>
-            <select aria-label="Login of Claude Code from" data-login-source="claude" data-login-profiles data-segments>
-              <option value="host">This host</option>
-            </select>
-          </div>
-          <h4>Profiles</h4>
-          <p class="muted">A profile keeps a login of Claude Code apart from the host's own. Choose it above, start a Workspace, and sign in there with <code>claude</code>; each Workspace of the profile then has the login. A profile has a place for Claude Code and for GitHub.</p>
-          <ul class="profiles" data-profiles="claude"></ul>
-          <form class="with-button" data-add-profile>
-            <input aria-label="Name of a new profile" placeholder="work" required
-              maxlength="32" pattern="[a-z][a-z0-9\-]*" title="a-z, 0-9, and -, starting with a letter">
-            <button type="submit">Add profile</button>
-          </form>
           <h4>Telemetry</h4>
           <p class="muted">What Claude Code in a new container sends to the collector of the section Telemetry: its costs, its tools, and the account of its login, but no prompt and no answer. A Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
           <p class="muted" data-telemetry-note></p>
@@ -448,19 +435,6 @@
           <label><span>Pass the login on to a local folder's new Workspace</span>
             <input type="checkbox" role="switch" data-login-switch="gh">
           </label>
-          <div class="setting"><span>Login from</span>
-            <select aria-label="Login of gh from" data-login-source="gh" data-login-profiles data-segments>
-              <option value="host">This host</option>
-            </select>
-          </div>
-          <h4>Profiles</h4>
-          <p class="muted">A profile keeps a login of gh apart from the host's own. Choose it above, start a Workspace, and sign in there with <code>gh auth login</code>; each Workspace of the profile then has the login. A profile has a place for Claude Code and for GitHub.</p>
-          <ul class="profiles" data-profiles="gh"></ul>
-          <form class="with-button" data-add-profile>
-            <input aria-label="Name of a new profile" placeholder="work" required
-              maxlength="32" pattern="[a-z][a-z0-9\-]*" title="a-z, 0-9, and -, starting with a letter">
-            <button type="submit">Add profile</button>
-          </form>
         </section>
         <section id="settings-sources" aria-labelledby="settings-sources-title" hidden>
           <h3 id="settings-sources-title">Git sources</h3>
@@ -472,19 +446,19 @@
           </div>
           <h4>Trusted sources</h4>
           <p class="muted">A new Workspace from a Git URL gets no login, unless its repository or its owner is listed here. Whoever can write to such a repository can use the login.</p>
-          <ul id="trusted-sources" class="profiles"></ul>
+          <ul id="trusted-sources" class="trusted-list"></ul>
           <h4>Trust a source</h4>
           <form id="add-trusted">
             <input id="trusted-source" aria-label="Repository, or an owner's repositories" required
               placeholder="github.com/me/* or github.com/me/app" spellcheck="false" autocapitalize="none">
             <div class="setting"><span>Login of Claude Code</span>
-              <select id="trusted-claude" aria-label="Login of Claude Code it gets" data-login-profiles data-segments>
+              <select id="trusted-claude" aria-label="Login of Claude Code it gets" data-segments>
                 <option value="host">This host</option>
                 <option value="none">None</option>
               </select>
             </div>
             <div class="setting"><span>Login of GitHub</span>
-              <select id="trusted-gh" aria-label="Login of GitHub it gets" data-login-profiles data-segments>
+              <select id="trusted-gh" aria-label="Login of GitHub it gets" data-segments>
                 <option value="host">This host</option>
                 <option value="none">None</option>
               </select>

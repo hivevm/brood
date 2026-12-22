@@ -40,6 +40,8 @@ struct Fake {
     labels: Arc<Mutex<HashMap<String, String>>>,
     /// The Workspace's folder, in place of the scratch folder's `work`.
     folder: Arc<Mutex<Option<std::path::PathBuf>>>,
+    /// The host binds every container keeps, as (source, target).
+    binds: Arc<Mutex<Vec<(String, String)>>>,
     /// The URLs `brood serve` opened in the host's browser.
     opened: Arc<Mutex<Vec<String>>>,
     /// How many Exec Tunnels fail to open before one opens.
@@ -479,6 +481,7 @@ impl Backend for Fake {
                 },
             ),
             labels: self.labels.lock().unwrap().clone(),
+            binds: self.binds.lock().unwrap().clone(),
             ..Default::default()
         })
     }
@@ -938,7 +941,7 @@ async fn the_list_answers_any_client_with_the_token() {
 async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     //! Verifies: SEC-host-display-for-workspace G-26
     let fake = Fake::with(TWO);
-    for (label, value) in [("brood.display", "1"), ("brood.logins", "work")] {
+    for (label, value) in [("brood.display", "1"), ("brood.logins", "host:claude")] {
         fake.containers.lock().unwrap()[0]
             .labels
             .insert(label.into(), value.into());
@@ -953,7 +956,7 @@ async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     };
     let list = get("/api/v1/workspaces").await;
     assert_eq!(list[0]["display"], true);
-    assert_eq!(list[0]["logins"], "work");
+    assert_eq!(list[0]["logins"], "host:claude");
     assert_eq!(list[1]["display"], false);
     // The test's environment names no display.
     let host = get("/api/v1/host/display").await;
@@ -990,7 +993,7 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         ("/api/v1/workspaces/alpha/terminal", vec![]),
         ("/api/v1/workspaces/alpha/sessions", vec![]),
         ("/api/v1/settings", vec![]),
-        ("/api/v1/logins", vec![]),
+        ("/api/v1/usual-logins", vec![]),
         ("/api/v1/workspaces/alpha/process?session=1", vec![]),
         (
             "/api/v1/workspaces/alpha/sessions",
@@ -1371,9 +1374,16 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
             break message;
         }
     };
+    // The test's home holds no login of the host (SEC-logins-given-from-host §9).
     assert_eq!(
         phases,
-        ["pulling", "creating", "starting", "placing"],
+        [
+            "pulling",
+            "creating",
+            "starting",
+            "logins-missing",
+            "placing"
+        ],
         "{done}"
     );
     assert_eq!(done["done"]["name"], "gamma", "{done}");
@@ -1459,14 +1469,55 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-one-source-per-program
+// Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
-    // A clone made before into a host folder, whose Definition binds a folder inside the host's
-    // Claude Code folder: refused without shareLogins, started with it.
+    // A clone made before into a host folder, whose Definition reads a login's variable of the
+    // host: refused without shareLogins, started with it.
     let url = "https://example.com/team/shared.git";
     let into = scratch().join("into-logins");
     let clone = into.join("shared");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    std::fs::write(
+        clone.join(".git/config"),
+        format!("[remote \"origin\"]\n\turl = {url}\n"),
+    )
+    .unwrap();
+    let definition = clone.join(".devcontainer.json");
+    let claude = r#"{ "image": "debian", "remoteEnv": { "K": "${localEnv:ANTHROPIC_API_KEY}" } }"#;
+    let gh = r#"{ "image": "debian", "remoteEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+    let served = Served::start(Fake::default()).await;
+    let request = |share: bool| {
+        serde_json::json!({
+            "source": url, "into": into.display().to_string(), "claude": false,
+            "shareLogins": share,
+        })
+    };
+    for (reaches, programs) in [(gh, ["gh"]), (claude, ["claude"])] {
+        std::fs::write(&definition, reaches).unwrap();
+        let (_, refused) = start_over(&served, request(false)).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("--logins host"), "{refused}");
+        // By this field the web UI knows the refusal, and leads to where the login is given.
+        assert_eq!(refused["logins"], serde_json::json!(programs), "{refused}");
+    }
+    // With the login, the variable takes its own permission, and the start goes through.
+    let mut shared = request(true);
+    let (_, refused) = start_over(&served, shared.clone()).await;
+    if let Some(env) = refused["hostAccess"]["env"].as_array() {
+        shared["allowHostEnv"] = serde_json::json!(env);
+    }
+    let (phases, done) = start_over(&served, shared).await;
+    assert_eq!(done["done"]["name"], "shared", "{done}");
+    assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
+}
+
+// Verifies: SEC-home-mounted-by-named-folders
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_share_logins() {
+    let url = "https://example.com/team/home-shared.git";
+    let into = scratch().join("into-home-logins");
+    let clone = into.join("home-shared");
     std::fs::create_dir_all(clone.join(".git")).unwrap();
     std::fs::write(
         clone.join(".git/config"),
@@ -1479,52 +1530,27 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     )
     .unwrap();
     let served = Served::start(Fake::default()).await;
-    let request = |share: bool| {
-        serde_json::json!({
+    // No choice of logins or path lifts it, so the answer names neither.
+    for share in [false, true] {
+        let request = serde_json::json!({
             "source": url, "into": into.display().to_string(), "claude": false,
             "shareLogins": share,
-        })
-    };
-    let (_, refused) = start_over(&served, request(false)).await;
-    assert!(
-        refused["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("--logins host"),
-        "{refused}"
-    );
-    // By this field the web UI knows the refusal, and leads to where the login is given.
-    assert_eq!(
-        refused["logins"],
-        serde_json::json!(["claude"]),
-        "{refused}"
-    );
-    let definition = clone.join(".devcontainer.json");
-    let mount = std::fs::read_to_string(&definition).unwrap();
-    let variable = r#"{ "image": "debian", "remoteEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
-    for (reaches, programs) in [(variable, ["gh"]), (&mount, ["claude"])] {
-        std::fs::write(&definition, reaches).unwrap();
-        let (_, refused) = start_over(&served, request(false)).await;
-        assert_eq!(refused["logins"], serde_json::json!(programs), "{refused}");
+            "allowHostPaths": [scratch().join("home").join(".claude/x")],
+        });
+        let (_, refused) = start_over(&served, request).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("lies in the home"), "{refused}");
+        assert!(refused.get("logins").is_none(), "{refused}");
+        assert!(refused.get("hostAccess").is_none(), "{refused}");
     }
-    // With the login, the path takes its own permission.
-    let mut shared = request(true);
-    let (_, refused) = start_over(&served, shared.clone()).await;
-    shared["allowHostPaths"] = serde_json::json!([refused["hostAccess"]["paths"][0]["path"]]);
-    let (phases, done) = start_over(&served, shared).await;
-    assert_eq!(done["done"]["name"], "shared", "{done}");
-    assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
-// Verifies: SEC-logins-one-source-per-program
+// Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_own() {
     let served = Served::start(Fake::default()).await;
     let folder = scratch().join("refused-logins").join("logins");
     std::fs::create_dir_all(&folder).unwrap();
-    let mount = |of: &str| format!("source=${{localEnv:HOME}}/{of}/x,target=/{of},type=bind");
-    let (claude, gh) = (mount(".claude"), mount(".config/gh"));
-    let mounts = |list: &[&str]| format!(r#"{{ "image": "debian", "mounts": {list:?} }}"#);
     let env = |names: &[&str]| {
         let env = names
             .iter()
@@ -1533,11 +1559,6 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
         serde_json::json!({ "image": "debian", "containerEnv": env }).to_string()
     };
     let cases = [
-        // A mount of a login, by the program whose login the start does not give.
-        (mounts(&[&gh]), "host:claude", vec!["gh"]),
-        (mounts(&[&claude]), "host:gh", vec!["claude"]),
-        (mounts(&[&claude, &gh]), "none", vec!["claude", "gh"]),
-        (mounts(&[&gh, &claude]), "none", vec!["claude", "gh"]),
         // A variable of a login the Definition reads from the host.
         (env(&["GH_TOKEN"]), "host:claude", vec!["gh"]),
         (env(&["ANTHROPIC_API_KEY"]), "host:gh", vec!["claude"]),
@@ -1560,14 +1581,51 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
             "{definition}: {refused}"
         );
     }
-    // A refusal of another kind names no logins.
+    // A refusal of another kind names no logins: a mount of a login is one of the home, which no
+    // choice of logins lifts (SEC-home-mounted-by-named-folders §8).
+    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+    std::fs::write(folder.join(".devcontainer.json"), mount).unwrap();
+    let request = serde_json::json!({
+        "source": folder.display().to_string(), "claude": false, "logins": "none",
+    });
+    let (_, refused) = start_over(&served, request).await;
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("lies in the home"),
+        "{refused}"
+    );
+    assert!(refused.get("logins").is_none(), "{refused}");
     let request = serde_json::json!({ "source": "relative/folder" });
     let (_, refused) = start_over(&served, request).await;
     assert!(refused["error"].is_string(), "{refused}");
     assert!(refused.get("logins").is_none(), "{refused}");
 }
 
-// Verifies: SEC-logins-one-source-per-program
+// Verifies: SEC-home-mounted-by-named-folders
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_for_a_mount_of_the_home_says_why_and_names_no_logins() {
+    let served = Served::start(Fake::default()).await;
+    let folder = scratch().join("refused-home").join("home-mount");
+    std::fs::create_dir_all(&folder).unwrap();
+    let definition = r#"{ "image": "debian",
+        "mounts": [ "source=${localEnv:HOME}/.ssh,target=/s,type=bind,readonly" ] }"#;
+    std::fs::write(folder.join(".devcontainer.json"), definition).unwrap();
+    // No choice of logins lifts it, so the answer names none.
+    for logins in ["host", "none"] {
+        let request = serde_json::json!({
+            "source": folder.display().to_string(), "claude": false, "logins": logins,
+        });
+        let (_, refused) = start_over(&served, request).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("lies in the home"), "{logins}: {refused}");
+        assert!(error.contains("→ /s"), "{logins}: {refused}");
+        assert!(refused.get("logins").is_none(), "{logins}: {refused}");
+    }
+}
+
+// Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
     let url = "https://example.com/team/mounts.git";
@@ -1686,7 +1744,7 @@ async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
     assert!(!clone.join("RAN").exists());
 }
 
-// Verifies: OPS-one-collector-shown-per-signal API-settings-file-of-named-keys G-39
+// Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-39
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     let home = scratch().join("home-of-telemetry");
@@ -1737,7 +1795,7 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     assert_eq!(start().await, (Vec::<String>::new(), None));
 }
 
-// Verifies: SEC-logins-one-source-per-program
+// Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_of_a_login_is_not_sent() {
     // A login's file at a mount point, as a Definition may place it; every Linux host mounts this one.
@@ -1758,7 +1816,7 @@ async fn the_file_of_a_login_is_not_sent() {
     assert!(!body.contains("secret"), "{body}");
 }
 
-// Verifies: API-settings-file-of-named-keys G-37
+// Verifies: API-settings-file-with-program-keys G-37
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     let home = scratch().join("home-of-settings");
@@ -1833,7 +1891,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-one-source-per-program
+// Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url() {
     let home = scratch().join("home-of-usual-logins");
@@ -1984,68 +2042,89 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
     );
 }
 
-// Verifies: SEC-logins-one-source-per-program
+// Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
-async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
+async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
     let home = scratch().join("home-of-logins");
-    std::fs::create_dir_all(&home).unwrap();
+    // The profile of an older brood, which no endpoint lists or removes.
+    let older = home.join(".config/brood/logins/work/claude");
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("settings.json"), "{}").unwrap();
     let fake = Fake::default();
     let served = Served::start_at(fake.clone(), "claude", false, None, &home).await;
-    let json = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
-    let (status, body) = served.send("GET", "/api/v1/logins").await;
-    assert_eq!(
-        (status, json(&body)),
-        (200, serde_json::json!({ "profiles": [] }))
-    );
-    let (status, body) = served.post("/api/v1/logins", r#"{ "name": "work" }"#).await;
-    assert_eq!(status, 200);
-    let folder = home.join(".config/brood/logins/work");
-    let made = serde_json::json!({ "name": "work", "claude": false, "gh": false });
-    assert_eq!(json(&body)["profiles"], serde_json::json!([made]));
-    for wrong in [r#"{ "name": "work" }"#, r#"{ "name": "../x" }"#, "{}"] {
-        let (status, _) = served.post("/api/v1/logins", wrong).await;
-        assert_eq!(status, 400, "{wrong}");
+    for (method, path) in [
+        ("GET", "/api/v1/logins"),
+        ("POST", "/api/v1/logins"),
+        ("DELETE", "/api/v1/logins/work"),
+    ] {
+        let (status, _) = served
+            .send_json(method, path, r#"{ "name": "work" }"#)
+            .await;
+        assert!(status == 404 || status == 405, "{method} {path}: {status}");
     }
-    // What a login's file holds reaches no answer.
-    std::fs::write(folder.join("claude/.credentials.json"), "top-secret").unwrap();
-    let (_, body) = served.send("GET", "/api/v1/logins").await;
-    assert_eq!(json(&body)["profiles"][0]["claude"], true);
-    assert!(!String::from_utf8_lossy(&body).contains("top-secret"));
-
-    let source = scratch().join("src").join("with-profile");
+    let source = scratch().join("src").join("no-profiles");
     std::fs::create_dir_all(&source).unwrap();
     std::fs::write(
         source.join(".devcontainer.json"),
         r#"{ "image": "debian" }"#,
     )
     .unwrap();
-    let start = |logins: &str, share: bool| {
+    let start = |logins: &str| {
         serde_json::json!({
-            "source": source.display().to_string(), "claude": false,
-            "logins": logins, "shareLogins": share,
+            "source": source.display().to_string(), "claude": false, "logins": logins,
         })
     };
-    for (request, says) in [
-        (start("gone", false), "'gone'"),
-        (start("work", true), "shareLogins"),
-    ] {
-        let (_, refused) = start_over(&served, request).await;
+    for logins in ["work", "host:claude,work:gh"] {
+        let (_, refused) = start_over(&served, start(logins)).await;
         let error = refused["error"].as_str().unwrap_or_default();
-        assert!(error.contains(says), "{refused}");
+        assert!(
+            error.contains("keeps no profiles") && error.contains("host or none"),
+            "{refused}"
+        );
     }
-    let (phases, done) = start_over(&served, start("work", false)).await;
+    let (_, done) = start_over(&served, start("host")).await;
     assert!(done["done"].is_object(), "{done}");
-    assert!(phases.iter().any(|p| p == "logins-missing"), "{phases:?}");
-    let (status, body) = served.delete("/api/v1/logins/work").await;
-    assert_eq!(status, 400, "{}", json(&body));
-    assert!(folder.exists());
-    fake.containers.lock().unwrap().clear();
-    let (status, body) = served.delete("/api/v1/logins/work").await;
     assert_eq!(
-        (status, json(&body)),
-        (200, serde_json::json!({ "profiles": [] }))
+        std::fs::read_to_string(older.join("settings.json")).unwrap(),
+        "{}"
     );
-    assert!(!folder.exists());
+}
+
+// Verifies: SEC-home-mounted-by-named-folders
+#[tokio::test(flavor = "multi_thread")]
+async fn a_container_that_binds_the_home_is_refused_by_the_api_until_rebuilt() {
+    let home = scratch().join("home-of-held");
+    std::fs::create_dir_all(&home).unwrap();
+    let fake = Fake::default();
+    let served = Served::start_at(fake.clone(), "claude", false, None, &home).await;
+    let source = scratch().join("src").join("held");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let start = serde_json::json!({
+        "source": source.display().to_string(), "claude": false, "logins": "none",
+    });
+    let (_, done) = start_over(&served, start.clone()).await;
+    assert!(done["done"].is_object(), "{done}");
+    // Made by hand, or by a brood before the home's rule, and stopped.
+    let ssh = std::fs::canonicalize(&home).unwrap().join(".ssh");
+    let ssh = ssh.display().to_string();
+    *fake.binds.lock().unwrap() = vec![(ssh.clone(), "/root/.ssh".into())];
+    fake.set_state("held", "exited");
+    let starts = |fake: &Fake| {
+        let changes = fake.changes.lock().unwrap();
+        changes.iter().filter(|c| c.starts_with("start ")).count()
+    };
+    let before = starts(&fake);
+    let (_, refused) = start_over(&served, start).await;
+    let error = refused["error"].as_str().unwrap_or_default();
+    for named in [format!("{ssh} → /root/.ssh"), "`brood rebuild held`".into()] {
+        assert!(error.contains(&named), "{named}: {refused}");
+    }
+    assert_eq!(starts(&fake), before, "{refused}");
 }
 
 /// Sends a start request, and returns the phases reported and the last message.
@@ -2467,7 +2546,6 @@ async fn a_body_past_the_limit_is_refused_in_json() {
         ("POST", "/api/v1/workspaces/alpha/claude"),
         ("POST", "/api/v1/workspaces/alpha/run"),
         ("POST", "/api/v1/workspaces/alpha/sessions/1/kill"),
-        ("POST", "/api/v1/logins"),
         ("PATCH", "/api/v1/settings"),
     ] {
         let (status, body) = served.send_json(method, path, &large).await;
@@ -3308,7 +3386,7 @@ async fn the_api_tells_whether_each_signal_reaches_the_collector() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_of_the_collector_holds_while_serve_runs() {
-    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30 G-37
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30 G-37
     let home = scratch().join("home-of-a-changed-collector");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
@@ -3433,7 +3511,7 @@ async fn exporting_logs(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
-    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, on) = exporting_logs(fake.clone(), "two-pauses").await;
     fake.log.write("before-the-pauses");
@@ -3470,7 +3548,7 @@ async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again() {
-    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, on) =
         exporting_logs(fake.clone(), "a-pause-before-the-line-again").await;
@@ -3562,7 +3640,7 @@ async fn a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_t
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_the_engine_keeps_in_parts_across_a_pause_sends_each_part_once() {
-    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, on) = exporting_logs(fake.clone(), "a-line-in-parts-paused").await;
     let first = "c".repeat(ENGINE_PART);
@@ -3589,7 +3667,7 @@ async fn a_line_the_engine_keeps_in_parts_across_a_pause_sends_each_part_once() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn no_line_written_across_a_short_pause_arrives_twice() {
-    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, on) = exporting_logs(fake.clone(), "a-short-pause").await;
     fake.log.write("before-a-short-pause");
@@ -3620,7 +3698,7 @@ async fn no_line_written_across_a_short_pause_arrives_twice() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-settings-file-of-named-keys G-30
+    //! Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-30
     let home = scratch().join("home-of-switched-signals");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
@@ -5035,7 +5113,7 @@ fn a_new_chat_of_the_web_ui_accepts_edits() {
 /// The settings dialog asks before it trusts a source, and before one it removes falls to its
 /// owner's entry. It reads the list anew before it changes it. No test here runs the page, so each
 /// rule is looked for in its script.
-/// Verifies: SEC-logins-one-source-per-program
+/// Verifies: SEC-logins-given-from-host
 #[test]
 fn the_web_ui_asks_before_a_source_gets_more_logins() {
     let script = include_str!("../web/settings.js");

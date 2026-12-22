@@ -36,7 +36,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use brood_client::{Connection, EntryKind, Event, ProcessEvent, Size, forward};
-use brood_core::profiles::Logins;
+use brood_core::logins::Logins;
 use brood_core::workspace::{self, Workspace};
 use brood_core::{Backend, Servers, open_tunnel};
 use serde::{Deserialize, Serialize};
@@ -401,12 +401,7 @@ fn router_with<B: Backend + 'static>(
             get(settings::list::<B>).patch(settings::change::<B>),
         )
         .route("/api/v1/telemetry", get(settings::telemetry::<B>))
-        .route(
-            "/api/v1/logins",
-            get(logins::list::<B>).post(logins::make::<B>),
-        )
         .route("/api/v1/usual-logins", get(logins::usual::<B>))
-        .route("/api/v1/logins/{name}", delete(logins::remove::<B>))
         .route("/api/v1/host/disks", get(disks::list::<B>))
         .route("/api/v1/host/display", get(host_display::offered::<B>))
         .route("/api/v1/host/folders", get(host_folders::list::<B>))
@@ -1394,8 +1389,8 @@ struct StartOptions {
     allow_host_paths: Vec<std::path::PathBuf>,
     #[serde(rename = "allowHostEnv", default)]
     allow_host_env: Vec<String>,
-    /// The logins a new Workspace gets, such as `host`, `none`, or `host:claude,work:gh`
-    /// (SEC-logins-one-source-per-program §2).
+    /// The logins a new Workspace gets, such as `host`, `none`, or `host:gh`
+    /// (SEC-logins-given-from-host §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -1548,7 +1543,7 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
 
 /// Why a start ended: its message, and what a client can allow or give for another start
 /// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4,
-/// SEC-logins-one-source-per-program §4).
+/// SEC-logins-given-from-host §4).
 struct StartError {
     message: String,
     host_command: Option<String>,
@@ -1985,7 +1980,7 @@ async fn read_file<B: Backend>(
     };
     // The file is read up to the limit, and no further: a link to a large file, or a device
     // without end, costs no more than the limit.
-    // The file of a login is refused there (SEC-logins-one-source-per-program §10).
+    // The file of a login is refused there (SEC-logins-given-from-host §10).
     match connection.show_file_up_to(&path, MAX_FILE).await {
         Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,

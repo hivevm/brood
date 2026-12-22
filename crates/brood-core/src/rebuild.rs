@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::aside::Aside;
 use crate::display::has_display;
-use crate::profiles::logins_of_label;
+use crate::logins::logins_of_label;
 use crate::workspace::{
     self, Phase, Plan, Progress, Replacing, Settled, Step, Trust, Up, find, plan_url_with,
 };
@@ -29,7 +29,8 @@ pub async fn rebuild<B: Backend>(
     let mut settled: Settled = request.into();
     let found = find(backend, name).await?;
     let labels = backend.inspect(&found.container).await?.labels;
-    let had = logins_of_label(&labels, name)?;
+    // A label naming a profile is refused, but where this rebuild names a choice (§5).
+    let had = logins_of_label(&labels, name, settled.request.logins.is_some())?;
     settled.request.logins = settled.request.logins.take().or(had);
     let folder = Path::new(&found.source);
     // Its container says where a source came from. One of a brood before that label does not, and
@@ -128,7 +129,7 @@ mod tests {
     use crate::display::DISPLAY_LABEL;
     use crate::fake::FakeBackend;
     use crate::git;
-    use crate::profiles::{LOGINS_LABEL, Logins};
+    use crate::logins::{LOGINS_LABEL, Logins};
     use crate::workspace::{FROM_URL_LABEL, NAME_LABEL, Outcome, Request, SOURCE_LABEL, start};
 
     const IMAGE: &str = r#"{ "image": "debian" }"#;
@@ -214,7 +215,8 @@ mod tests {
                 "remove new1",
                 "remove new0",
                 "create",
-                "start new2"
+                "start new2",
+                "run new2"
             ]
         );
         assert_eq!(std::fs::read_to_string(alpha.join("work")).unwrap(), "mine");
@@ -241,6 +243,25 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("no space"), "{error}");
+        assert!(calls(&backend).iter().all(|c| !c.starts_with("remove")));
+        assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
+    }
+
+    // Verifies: SEC-home-mounted-by-named-folders API-workspace-rebuilt-from-its-definition
+    #[tokio::test]
+    async fn a_rebuild_whose_definition_now_mounts_the_home_is_refused_and_keeps_the_old() {
+        let (alpha, env) = source("home-mount", IMAGE);
+        let backend = started(&alpha, &env).await;
+        define(
+            &alpha,
+            r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.ssh,target=/s,type=bind" ] }"#,
+        );
+        let request = Request {
+            logins: Some(Logins::HOST),
+            ..Request::default()
+        };
+        let error = again(&backend, &env, request, false).await.unwrap_err();
+        assert!(error.to_string().contains("lies in the home"), "{error}");
         assert!(calls(&backend).iter().all(|c| !c.starts_with("remove")));
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
@@ -461,14 +482,13 @@ mod tests {
         }
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-one-source-per-program
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
     #[tokio::test]
     async fn the_logins_carry_over_and_an_option_wins() {
         let (alpha, env) = source("logins", IMAGE);
-        crate::profiles::make(&env, "work").unwrap();
         let mut backend = started(&alpha, &env).await;
         let labels = &mut backend.info.labels;
-        labels.insert(LOGINS_LABEL.into(), "work".into());
+        labels.insert(LOGINS_LABEL.into(), "host:claude".into());
         let label = |backend: &FakeBackend| {
             let created = backend.created.lock().unwrap();
             created.last().unwrap().labels[LOGINS_LABEL].clone()
@@ -476,7 +496,7 @@ mod tests {
         again(&backend, &env, Request::default(), false)
             .await
             .unwrap();
-        assert_eq!(label(&backend), Logins::parse("work").unwrap().to_string());
+        assert_eq!(label(&backend), "host:claude");
         let request = Request {
             logins: Some(Logins::HOST),
             ..Request::default()
@@ -485,20 +505,96 @@ mod tests {
         assert_eq!(label(&backend), Logins::HOST.to_string());
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-one-source-per-program
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
     #[tokio::test]
-    async fn a_label_of_the_logins_brood_cannot_read_is_refused_by_name() {
-        let (alpha, env) = source("unread-logins", IMAGE);
+    async fn a_label_brood_cannot_read_is_refused_but_made_anew_by_a_choice() {
+        // One that names a profile of an older brood, and one that is no choice at all.
+        for (case, text) in [(0, "host:claude,work:gh"), (1, "Work!")] {
+            let (alpha, env) = source(&format!("unread-label-{case}"), IMAGE);
+            let mut backend = started(&alpha, &env).await;
+            let labels = &mut backend.info.labels;
+            labels.insert(LOGINS_LABEL.into(), text.into());
+            let refused = again(&backend, &env, Request::default(), false).await;
+            let said = refused.map(|up| up.name).unwrap_err().to_string();
+            for named in [
+                LOGINS_LABEL,
+                &format!("'{text}'"),
+                "'alpha'",
+                "cannot be read",
+                "`brood rm alpha`",
+                "`brood rebuild alpha --logins <choice>`",
+            ] {
+                assert!(said.contains(named), "{named}: {said}");
+            }
+            assert!(!calls(&backend).contains(&"create".to_string()));
+            let request = Request {
+                logins: Some(Logins::parse("host:claude").unwrap()),
+                ..Request::default()
+            };
+            again(&backend, &env, request, false).await.unwrap();
+            let created = backend.created.lock().unwrap().last().unwrap().clone();
+            assert_eq!(created.labels[LOGINS_LABEL], "host:claude");
+            let targets: Vec<&str> = created.mounts.iter().map(|m| m.target.as_str()).collect();
+            assert!(targets.contains(&"/brood/claude"), "{targets:?}");
+            assert!(
+                !targets.iter().any(|t| t.starts_with("/brood/gh")),
+                "{targets:?}"
+            );
+        }
+    }
+
+    // Verifies: SEC-home-mounted-by-named-folders G-38
+    #[tokio::test]
+    async fn a_container_that_binds_the_home_is_made_anew_by_a_rebuild_without_that_mount() {
+        let (alpha, env) = source("held", IMAGE);
+        let home = alpha.parent().unwrap().to_path_buf();
         let mut backend = started(&alpha, &env).await;
-        let labels = &mut backend.info.labels;
-        labels.insert(LOGINS_LABEL.into(), "Work!".into());
-        let refused = again(&backend, &env, Request::default(), false).await;
+        let (data, gh) = (home.join("data"), home.join(".config/gh"));
+        let text = |path: &std::path::Path| path.display().to_string();
+        // Made by hand, or by an older brood that mounted gh's whole folder.
+        backend.info.binds = vec![
+            (text(&data), "/data".into()),
+            (text(&gh), "/brood/gh".into()),
+        ];
+        let with_data = format!(
+            r#"{{ "image": "debian", "mounts": ["source={},target=/data,type=bind"] }}"#,
+            data.display()
+        );
+        define(&alpha, &with_data);
+        let gh_alone = || Request {
+            logins: Some(Logins::parse("host:gh").unwrap()),
+            ..Request::default()
+        };
+        // Its Definition has the mount still: the rebuild is refused, and the old container stays.
+        let refused = again(&backend, &env, gh_alone(), false).await;
         let said = refused.map(|up| up.name).unwrap_err().to_string();
         assert!(
-            said.contains(LOGINS_LABEL) && said.contains("Work!"),
+            said.contains(&format!("{} → /data", data.display())),
             "{said}"
         );
-        assert!(!calls(&backend).contains(&"create".to_string()));
+        let made = calls(&backend);
+        assert!(
+            !made
+                .iter()
+                .any(|c| c == "create" || c.starts_with("remove")),
+            "{made:?}"
+        );
+        // Dropped there: the rebuild makes it anew, with gh's hosts.yml alone.
+        define(&alpha, IMAGE);
+        let up = again(&backend, &env, gh_alone(), false).await.unwrap();
+        assert_eq!(up.outcome, Outcome::Created);
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        let sources: Vec<&str> = created
+            .mounts
+            .iter()
+            .filter_map(|m| m.source.as_deref())
+            .collect();
+        assert!(
+            sources.contains(&text(&gh.join("hosts.yml")).as_str()),
+            "{sources:?}"
+        );
+        assert!(!sources.contains(&text(&gh).as_str()), "{sources:?}");
+        assert!(!sources.contains(&text(&data).as_str()), "{sources:?}");
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace
@@ -584,6 +680,8 @@ mod tests {
             "remove new2".into(),
             "create".into(),
             "start new4".into(),
+            // The remote user, to give `gh`'s folder to.
+            "run new4".into(),
             format!("tag {tag} {aside}"),
             format!("untag {aside}"),
         ];
@@ -626,7 +724,10 @@ mod tests {
             let case = format!("late-link-{volume_clone}");
             let (alpha, env) = source(&case, IMAGE);
             let home = alpha.parent().unwrap().to_path_buf();
-            let data = home.join("data");
+            // The data lies outside the home, which no mount reaches
+            // (SEC-home-mounted-by-named-folders §1).
+            let data = home.with_file_name(format!("{}-data", home.file_name().unwrap().display()));
+            let _ = std::fs::remove_dir_all(&data);
             std::fs::create_dir(&data).unwrap();
             let mount = format!("source={},target=/data,type=bind", data.display());
             let definition = format!(r#"{{ "image": "debian", "mounts": ["{mount}"] }}"#);
@@ -663,6 +764,8 @@ mod tests {
             let calls = backend.calls.lock().unwrap().clone();
             assert_eq!(calls.last().unwrap(), "remove old", "{case}: {calls:?}");
             let _ = std::fs::remove_dir_all(&home);
+            let _ = std::fs::remove_file(&data);
+            let _ = std::fs::remove_dir_all(&data);
         }
     }
 }

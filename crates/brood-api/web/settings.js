@@ -1,7 +1,7 @@
 // The settings dialog. What concerns this browser alone stays in its storage, and no request
 // carries it: each of its controls names its setting in `data-setting`. The host's settings, which
 // the CLI reads too, go through the API: their controls name them in `data-host-setting`
-// (API-settings-file-of-named-keys).
+// (API-settings-file-with-program-keys).
 
 const KEY = "brood.settings";
 const DEFAULTS = { theme: "system", terminalSize: 14, terminalBlink: true, promptSuggestions: true };
@@ -23,12 +23,18 @@ const listeners = [];
 // The programs whose logins a Workspace can get, as a choice of logins names them.
 const PROGRAMS = { claude: "Claude Code", gh: "GitHub" };
 
-// The source of each program's login in a choice such as `work` or `host:claude,work:gh`
-// (SEC-logins-one-source-per-program §2).
+// Whether `logins` is a choice: a container's label may hold text that is no choice
+// (SEC-logins-given-from-host §2, §5).
+export const isChoice = (logins) =>
+  /^(host|none|host:(claude|gh)(,host:(claude|gh))?)$/.test(logins ?? "");
+
+// The source of each program's login, `host` or `none`, in a choice such as `host` or `host:gh`
+// (SEC-logins-given-from-host §2).
 export function loginSources(logins) {
-  if (!logins.includes(":")) return { claude: logins, gh: logins };
-  const named = logins.split(",").map((part) => part.split(":").reverse());
-  return { claude: "none", gh: "none", ...Object.fromEntries(named) };
+  const host = (source) => (source === "host" ? "host" : "none");
+  if (!logins.includes(":")) return { claude: host(logins), gh: host(logins) };
+  const named = Object.fromEntries(logins.split(",").map((part) => part.split(":").reverse()));
+  return { claude: host(named.claude), gh: host(named.gh) };
 }
 
 // The choice that names these sources, in its shortest form.
@@ -156,9 +162,9 @@ async function request(path, method = "GET", body = undefined) {
   return answer;
 }
 
-// Makes the change `first` asks for, then reads the host's settings and login profiles; one after
-// another, so that the last answer is the last state. A change refused shows why, and leaves
-// everything as it was. It ends with whether nothing was refused.
+// Makes the change `first` asks for, then reads the host's settings; one after another, so that
+// the last answer is the last state. A change refused shows why, and leaves everything as it was.
+// It ends with whether nothing was refused.
 let asked = Promise.resolve();
 function askHost(first = async () => {}) {
   asked = asked.then(async () => {
@@ -169,7 +175,6 @@ function askHost(first = async () => {}) {
       error = e.message;
     }
     try {
-      showProfiles((await request("logins")).profiles);
       const answer = await request("settings");
       for (const setting of answer.settings) hostSettings[setting.key] = setting;
       telemetryIsOn = answer.telemetryIsOn;
@@ -185,69 +190,18 @@ function askHost(first = async () => {}) {
 
 const changeHost = (changes) => askHost(() => request("settings", "PATCH", changes));
 
-// Lists the login profiles in the dialog, and offers them in each choice of logins.
-function showProfiles(profiles) {
-  for (const select of document.querySelectorAll("[data-login-profiles]")) {
-    const chosen = select.value;
-    for (const option of select.querySelectorAll("[data-profile]")) option.remove();
-    for (const { name } of profiles) {
-      const option = new Option(`Profile ${name}`, name);
-      option.dataset.profile = "";
-      select.append(option);
-    }
-    select.value = [...select.options].some((o) => o.value === chosen) ? chosen : select.options[0].value;
-  }
-  for (const list of dialog.querySelectorAll("[data-profiles]")) {
-    const program = list.dataset.profiles;
-    list.replaceChildren(...profiles.map((profile) => {
-      const row = document.createElement("li");
-      const text = document.createElement("span");
-      const state = document.createElement("small");
-      const remove = document.createElement("button");
-      state.className = "muted";
-      state.textContent = profile[program] ? "signed in" : "no login";
-      text.append(`${profile.name} `, state);
-      remove.type = "button";
-      remove.textContent = "Remove";
-      remove.addEventListener("click", () => {
-        if (!confirm(`Remove the profile ${profile.name}, with its logins of both Claude Code and GitHub and its transcripts?`)) return;
-        askHost(() => request(`logins/${encodeURIComponent(profile.name)}`, "DELETE"));
-      });
-      row.append(text, remove);
-      return row;
-    }));
-  }
-}
-
-for (const form of dialog.querySelectorAll("[data-add-profile]")) {
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const field = form.querySelector("input");
-    // Read now: by the time it is made, the field can hold the next one.
-    const name = field.value.trim();
-    if (await askHost(() => request("logins", "POST", { name })) && field.value.trim() === name) field.value = "";
-  });
-}
-
-// The login of each program by default: a switch, and the source beside it. Both are halves of one
-// setting, so a change reads it anew and leaves the other program's half as it is
-// (SEC-logins-one-source-per-program §12).
+// The login of each program by default: a switch for each. Both are halves of one setting, so a
+// change reads it anew and leaves the other program's half as it is (SEC-logins-given-from-host
+// §12).
 const loginSwitch = (program) => dialog.querySelector(`[data-login-switch="${program}"]`);
-const loginSource = (program) => dialog.querySelector(`[data-login-source="${program}"]`);
 
 function showLogins() {
   const setting = hostSettings["logins.default"];
   const sources = loginSources(setting?.value ?? "host");
   for (const program of Object.keys(PROGRAMS)) {
-    const [isOn, from] = [loginSwitch(program), loginSource(program)];
-    const source = sources[program];
-    isOn.checked = source !== "none";
+    const isOn = loginSwitch(program);
+    isOn.checked = sources[program] === "host";
     isOn.disabled = !setting;
-    from.disabled = !setting || source === "none";
-    if (source === "none") continue;
-    from.value = source;
-    // A profile that is gone since.
-    if (from.value !== source) from.append(new Option(`Profile ${source}`, source, true, true));
   }
 }
 
@@ -260,20 +214,18 @@ const changeLogins = (changed) => askHost(async () => {
 });
 
 for (const program of Object.keys(PROGRAMS)) {
-  const [isOn, from] = [loginSwitch(program), loginSource(program)];
-  isOn.addEventListener("change", () => changeLogins({ [program]: isOn.checked ? from.value : "none" }));
-  from.addEventListener("change", () => changeLogins({ [program]: from.value }));
+  const isOn = loginSwitch(program);
+  isOn.addEventListener("change", () => changeLogins({ [program]: isOn.checked ? "host" : "none" }));
 }
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
-// (SEC-logins-one-source-per-program §14).
+// (SEC-logins-given-from-host §14).
 function loginsNamed(logins) {
   if (logins === "none") return "no login";
   const { claude, gh } = loginSources(logins);
-  const whose = (source) => (source === "host" ? "the host's own" : `the profile ${source}'s`);
-  if (claude === gh) return `${whose(claude)} logins`;
-  return Object.entries({ claude, gh }).filter(([, source]) => source !== "none")
-    .map(([program, source]) => `${whose(source)} login of ${PROGRAMS[program]}`).join(" and ");
+  if (claude === gh) return claude === "host" ? "the host's own logins" : "no login";
+  return Object.entries({ claude, gh }).filter(([, source]) => source === "host")
+    .map(([program]) => `the host's own login of ${PROGRAMS[program]}`).join(" and ");
 }
 
 // A source in the one form in which two spellings of it compare, as the API compares them.
@@ -308,7 +260,7 @@ function showTrusted() {
     remove.addEventListener("click", () => changeTrusted((now) => {
       const left = without(now, source);
       // Its owner's entry holds for it then, which may give it more
-      // (SEC-logins-one-source-per-program §16).
+      // (SEC-logins-given-from-host §16).
       const owner = sameForm(source).replace(/\/[^/]*$/, "/*");
       const wider = Object.entries(left).find(([other]) => sameForm(other) === owner);
       if (wider && !confirm(`Remove ${source}? ${wider[0]} then gives it ${loginsNamed(wider[1])}.`)) return null;
@@ -325,7 +277,7 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
   const source = field.value.trim();
   const from = (program) => document.getElementById(`trusted-${program}`).value;
   const logins = loginsOf({ claude: from("claude"), gh: from("gh") });
-  // Trust is given only where the user confirms it (SEC-logins-one-source-per-program §16).
+  // Trust is given only where the user confirms it (SEC-logins-given-from-host §16).
   if (logins !== "none" && !confirm(`Give each new Workspace from ${source} ${loginsNamed(logins)}, without asking again?\n\n`
     + (source.endsWith("/*") ? "This covers every repository there, and each one made later. " : "")
     + "Whoever can write to such a repository can then use these logins.")) return;

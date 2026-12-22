@@ -433,6 +433,7 @@ mod tests {
                 ports_attributes: Default::default(),
                 host_network: false,
                 labels: Default::default(),
+                binds: Vec::new(),
             },
             ..Default::default()
         }

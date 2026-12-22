@@ -2,7 +2,7 @@
 //! stub of the `claude` command in the Workspace and a host home of the test's own, so that the
 //! user's own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh,
 //! which builds the server binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-logins-one-source-per-program OPS-programs-brought-from-host-copies
+//! Verifies: G-8 SEC-logins-given-from-host OPS-programs-brought-from-host-copies
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -202,7 +202,10 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     let mounts = mounts_of(&plain);
     for wanted in [
         (format!("{home}/.claude"), "/brood/claude".to_string()),
-        (format!("{home}/.config/gh"), "/brood/gh".to_string()),
+        (
+            format!("{home}/.config/gh/hosts.yml"),
+            "/brood/gh/hosts.yml".to_string(),
+        ),
     ] {
         assert!(mounts.contains(&wanted), "{wanted:?} missing: {mounts:?}");
     }
@@ -251,7 +254,10 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
         "{mounts:?}"
     );
     assert!(
-        mounts.contains(&(format!("{home}/.config/gh"), "/brood/gh".into())),
+        mounts.contains(&(
+            format!("{home}/.config/gh/hosts.yml"),
+            "/brood/gh/hosts.yml".into()
+        )),
         "{mounts:?}"
     );
     let (status, _, stderr) = scratch.brood(&["use", &nuc_name]);
@@ -259,42 +265,6 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     let (status, stdout, stderr) = scratch.brood(&["claude", "-p", "x"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(stdout.contains("sees [host-secret ]"), "{stdout}\n{stderr}");
-}
-
-#[test]
-#[ignore = "needs a container engine"]
-fn a_login_made_in_one_workspace_of_a_profile_is_there_in_the_next() {
-    let scratch = Scratch::new("profile");
-    let pid = std::process::id();
-    let (status, _, stderr) = scratch.brood(&["logins", "add", "work"]);
-    assert_eq!(status, Some(0), "{stderr}");
-    let up = |name: &str, own_mount: bool| {
-        let folder = scratch.definition(name, own_mount);
-        let folder = folder.to_str().unwrap();
-        let (status, _, stderr) = scratch.brood(&["up", folder, "--logins", "work"]);
-        assert_eq!(status, Some(0), "brood up failed: {stderr}");
-        let (status, _, why) = scratch.brood(&["use", name]);
-        assert_eq!(status, Some(0), "{why}");
-        stderr
-    };
-    let shell = |line: &str| {
-        let (status, stdout, stderr) = scratch.brood(&["exec", "--", "sh", "-c", line]);
-        assert_eq!(status, Some(0), "{line}: {stderr}");
-        stdout
-    };
-    let said = up(&format!("brood-cl-one-{pid}"), false);
-    assert!(said.contains("brood: logins-missing"), "{said}");
-    shell(
-        "echo a > \"$CLAUDE_CONFIG_DIR/.credentials.json\"; echo b > \"$GH_CONFIG_DIR/hosts.yml\"",
-    );
-    // The next one mounts the host's own login itself, as a NUC project does.
-    let said = up(&format!("brood-cl-two-{pid}"), true);
-    assert!(said.contains("brood: logins-replaced"), "{said}");
-    assert!(!said.contains("logins-missing"), "{said}");
-    let seen =
-        shell("cat /root/.claude/.credentials.json \"$GH_CONFIG_DIR/hosts.yml\"; ls /root/.claude");
-    assert!(seen.starts_with("a\nb\n"), "{seen}");
-    assert!(!seen.contains("host-secret"), "{seen}");
 }
 
 /// A `curl` that answers as Anthropic's release folder does, with a Claude Code whose own install
@@ -358,6 +328,68 @@ fn every_workspace_gets_claude_code_from_the_hosts_one_copy_which_none_can_reach
 
 /// The host's `curl` without its network: each load fails.
 const NO_NETWORK: &str = "#!/bin/sh\necho 'curl: (6) no host' >&2; exit 6\n";
+
+// Verifies: SEC-logins-given-from-host
+#[test]
+#[ignore = "needs a container engine"]
+fn ghs_login_is_its_hosts_file_alone_writable_shared_and_its_folder_the_users() {
+    use std::os::unix::fs::MetadataExt;
+    let scratch = Scratch::new("gh-file");
+    let hosts = scratch.root.join("home/.config/gh/hosts.yml");
+    let before = std::fs::metadata(&hosts).unwrap();
+    let name = format!("brood-cl-ghfile-{}", std::process::id());
+    let folder = scratch.root.join("src").join(&name);
+    std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer/devcontainer.json"),
+        r#"{ "image": "debian:bookworm-slim", "remoteUser": "nobody" }"#,
+    )
+    .unwrap();
+    let source = folder.to_str().unwrap();
+    let up = [
+        "up",
+        source,
+        "--no-claude",
+        "--no-gh",
+        "--logins",
+        "host:gh",
+    ];
+    let (status, _, stderr) = scratch.brood(&up);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    let (status, _, stderr) = scratch.brood(&["use", &name]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let shell = |line: &str| {
+        let (status, stdout, stderr) = scratch.brood(&["exec", "--", "sh", "-c", line]);
+        assert_eq!(status, Some(0), "{line}: {stderr}");
+        stdout
+    };
+    // The file alone, writable; the folders the engine made are the user's. The file keeps the
+    // host's owner, checked on the host below: where the remote user takes the host user's IDs, the
+    // container names that owner as the remote user too.
+    let seen = shell(
+        "stat -c %U /brood /brood/gh; ls -A /brood/gh; \
+         echo own > /brood/gh/config.yml && echo wrote; cat /brood/gh/hosts.yml",
+    );
+    let lines: Vec<&str> = seen.lines().collect();
+    assert_eq!(lines[..3], ["nobody", "nobody", "hosts.yml"], "{seen}");
+    assert!(
+        seen.contains("wrote") && seen.contains("github.com: {}"),
+        "{seen}"
+    );
+    // Neither the owner nor the inode of the host's file changed, and `config.yml` stayed inside.
+    let after = std::fs::metadata(&hosts).unwrap();
+    assert_eq!((after.uid(), after.ino()), (before.uid(), before.ino()));
+    assert!(!hosts.with_file_name("config.yml").exists());
+    // A write in place on the host reaches the running Workspace.
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .open(&hosts)
+        .unwrap();
+    std::io::Write::write_all(&mut file, b"github.com:\n    user: carol\n").unwrap();
+    drop(file);
+    assert!(shell("cat /brood/gh/hosts.yml").contains("user: carol"));
+}
 
 #[test]
 #[ignore = "needs a container engine"]

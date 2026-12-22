@@ -1,5 +1,5 @@
 //! `GET` and `PATCH /api/v1/settings`: the user's settings, which the CLI reads too
-//! (API-settings-file-of-named-keys §8).
+//! (API-settings-file-with-program-keys §8).
 
 use std::sync::Arc;
 

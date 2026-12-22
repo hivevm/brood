@@ -1,10 +1,10 @@
 //! The trusted sources of the setting `logins.trusted`: which Git URLs get which logins without an
-//! option of the call (SEC-logins-one-source-per-program §14). An entry is `<host>/<path>`, for
+//! option of the call (SEC-logins-given-from-host §14). An entry is `<host>/<path>`, for
 //! one repository, or `<host>/<path>/*`, for each repository directly below. Only the URL the user
 //! gave is matched, and one Brood cannot read beyond doubt matches nothing.
 
 use crate::CoreError;
-use crate::profiles::Logins;
+use crate::logins::Logins;
 
 /// An entry of the list, as the user wrote it, and the logins it gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +122,7 @@ pub(crate) fn matching<'a>(list: &'a [Trusted], url: &str) -> Option<&'a Trusted
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-one-source-per-program
+    //! Verifies: SEC-logins-given-from-host
     use super::*;
 
     #[test]
@@ -207,11 +207,11 @@ mod tests {
     #[test]
     fn a_star_stands_for_one_last_segment_and_the_nearer_entry_wins() {
         let trusted = list(&[
-            ("gitlab.com/team/*", "work"),
+            ("gitlab.com/team/*", "host:claude"),
             ("gitlab.com/team/public", "none"),
         ]);
         for (path, logins) in [
-            ("team/app", Some("work")),
+            ("team/app", Some("host:claude")),
             ("team/public", Some("none")),
             ("team/group/app", None),
             ("app", None),
