@@ -29,13 +29,18 @@ Forces:
   `gh` on GitHub has an archive for each platform, of about 15 MB, and a file with their SHA-256.
   The binary of `gh` names no loader, so it runs on any C library. Claude Code has a build for
   glibc and one for musl.
+- **Claude Code installs itself only online.** `install stable` asks the release folder for the
+  version, so without network it fails, with a fixed version and `--force` as well. The same binary
+  put by hand where `install` puts it runs without network. Claude Code then takes itself for a
+  native install, and its `update` works.
 - **`brood` speaks no HTTPS.** A TLS library would bring C code into its static build. The host's
   own `curl` needs none.
 - **Programs and logins are chosen apart.** On 2026-12-20 the maintainer asked that a start choose
   whether `gh` and Claude Code are installed and say nothing of logins
   ([SEC-logins-sourced-per-program §13](SEC-logins-sourced-per-program.md)).
 - **A Workspace is trusted with nothing beyond itself.** A coding agent or a cloned repository must
-  not change the copy from which another Workspace is installed.
+  not change the copy from which another Workspace is installed. A Workspace that the user gives
+  the whole home under the host's logins is the one exception, which *Consequences* names.
 - **A Definition is the user's text.** What runs then differs from what it says, and G-11 asks that
   Brood name what it does not act on.
 - **A third program is not in sight.** The maintainer decided on 2026-12-22 that one may come in by
@@ -79,8 +84,8 @@ the Features that would install them.
    - The host user alone may write it.
    - It keeps the SHA-256 beside each file, and one version for each platform.
    - Brood must remove an older version once a newer one lies there.
-6. **Out of a Workspace's reach.** Brood must not mount the cache into a container, and nothing
-   read from a container enters it.
+6. **Out of a Workspace's reach.** Brood must not mount the cache into a container, and Brood
+   itself must write nothing into the cache that it read from a container.
    - Brood must refuse a mount of a Definition whose source lies in the cache or holds it, before
      any call to the engine.
    - A mount that holds the host user's whole home passes this clause. The choice of logins judges
@@ -123,9 +128,9 @@ the Features that would install them.
     - `ghcr.io/devcontainers/features/github-cli`, where Brood brings `gh`.
 13. **Features kept.** Brood must keep such a Feature in two cases:
     - another Feature of the Definition names it in `dependsOn`;
-    - the host cannot bring the program. For Claude Code, the host holds no copy and cannot read
-      the version of `stable`. For `gh`, the host can neither load nor hold a copy for the image's
-      platform.
+    - the host cannot bring the program. For Claude Code, the host holds no copy for any platform
+      and cannot read the version of `stable`. For `gh`, the host cannot hand over a copy for the
+      image's platform by clauses 3, 4 and 8.
 14. **Named.** The start must name each Feature left out, with the options that go with it, in the
     phase `features-replaced`. The web UI must show that phase as a warning, and so the phase
     `gh-missing`.
@@ -176,6 +181,12 @@ None.
   what the next one runs, and the host's `gh` may need the host's C library.
 - **A copy taken out of the first Workspace** — a binary from a place that is not trusted.
 - **The distribution's package** — `apt`, `apk`, and `dnf` each need a way of their own.
+- **The installer asked for the exact version, or for `latest`** — an exact version still loads
+  `latest` first. The channel `latest` saves the second download alone, and gives up the delay in
+  which Anthropic skips releases with major regressions.
+- **The binary of Claude Code always put in place by hand** — one way for both cases. It leaves out
+  what `install` records, such as the channel `stable`, so the next update moves the Workspace to
+  `latest`.
 - **No install where the version cannot be checked** — no program without network, though a
   verified copy lies there.
 
@@ -201,10 +212,28 @@ None.
 - Negative / trade-offs: the trade-offs of the two ADRs carry over. The host keeps about 300 MB of
   Claude Code and 15 MB of `gh` for each platform in use. Brood relies on the layout of two release
   folders that no document promises, and two ways to install Claude Code need tests.
-- Negative / trade-offs: on acceptance, each citation of the two ADRs moves to this one, the
-  citations of clauses by a map.
+- Negative / trade-offs: each install carries the copy through the engine's socket.
+- Negative / trade-offs: a Workspace that Claude Code's fallback of clause 8 installed follows the
+  channel `latest` with its next update.
+- Negative / trade-offs: a pinned version and an extension of the Feature `github-cli` are lost.
+  The phase names them.
+- Negative / trade-offs: an `install.sh` of another Feature that calls `gh` without naming it fails.
+- Negative / trade-offs: a Git URL's Definition loses its Feature for `gh` without a login too.
+- Negative / trade-offs: `brood` has one more dependency, to unpack gzip.
+- Negative / trade-offs: a Workspace that binds the whole home under the host's logins can write the
+  cache. Where the next start cannot read the release, the sum beside a file decides, so that
+  Workspace can choose what another one installs, `gh` as root included. It can already change the
+  host user's own files, such as the shell's startup files.
+- Negative / trade-offs: on acceptance, each citation of the two ADRs moves to this one. A map
+  moves most of them, but these need a hand:
+  - `OPS-gh-installed-without-login §2` splits into clauses 3 to 6, in
+    `crates/brood-core/src/claude.rs` and `crates/brood-core/src/gh.rs`;
+  - `crates/brood-api/src/after_start.rs` cites a range of the same ADR, its clauses 1 to 4;
+  - a bare clause number without an identifier, in `crates/brood-core/src/host_copy.rs` and
+    `crates/brood-client/src/claude.rs`, follows the old numbering and no map finds it.
 - Follow-ups: a way to keep a Feature of one's own on purpose; a mount of the whole home that
-  reaches the cache under the host's logins.
+  reaches the cache under the host's logins; how fast the binary of Claude Code crosses the Exec
+  Tunnel.
 
 ## Enforcement
 
