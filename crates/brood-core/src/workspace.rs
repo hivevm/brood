@@ -421,8 +421,9 @@ fn plan_folder(
             definition_error(&file, e)
         })?;
     check_env_names(&definition)?;
-    guard.refuse(&definition).map_err(|e| trust.explain(e))?;
+    // The socket's mount is left out first, so that the logins do not judge it.
     crate::socket::leave_out_engine_socket(&mut definition, env)?;
+    guard.refuse(&definition).map_err(|e| trust.explain(e))?;
     let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
     if from_url {
         host_access::refuse_unfollowed(&definition)?;
@@ -1063,9 +1064,11 @@ pub async fn plan_url_with<B: Backend>(
     // Read before any await: the guard holds the host's environment, which crosses no thread.
     let mut definition = {
         let guard = LoginVariables::new(env, &choice);
-        let definition =
+        let mut definition =
             brood_devcontainer::resolve_from(origin, &file, &text, &|name| guard.read(name))
                 .map_err(|e| definition_error(&file, e))?;
+        // The socket's mount is left out first, so that the logins do not judge it.
+        crate::socket::leave_out_engine_socket(&mut definition, env)?;
         guard.refuse(&definition).map_err(|e| trust.explain(e))?;
         definition
     };
@@ -1081,7 +1084,6 @@ pub async fn plan_url_with<B: Backend>(
         }
     }
     check_env_names(&definition)?;
-    crate::socket::leave_out_engine_socket(&mut definition, env)?;
     let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
     host_access::refuse_unfollowed(&definition)?;
     let host_access = host_access::beyond(&mut definition, None, &request.allowed);
@@ -4425,6 +4427,40 @@ mod tests {
                 other => panic!("{case}: {:?}", other.map(|_| ())),
             }
         }
+    }
+
+    // Verifies: SEC-logins-sourced-per-program SEC-engine-socket-kept-out
+    #[tokio::test]
+    async fn the_engines_socket_is_left_out_before_the_logins_judge_the_mounts() {
+        // The engine's socket lies in Brood's settings folder, which a Workspace without logins
+        // may not reach: its mount is left out, and so is not refused for the logins.
+        let (home, env) = env_with_profile("socket-in-settings");
+        let socket = home.join(".config/brood/engine.sock");
+        std::fs::write(&socket, "").unwrap();
+        let host = format!("unix://{}", socket.display());
+        let env = move |name: &str| match name {
+            "DOCKER_HOST" => Some(host.clone()),
+            other => env(other),
+        };
+        let definition = format!(
+            r#"{{ "image": "debian", "mounts": [ "source={},target=/var/run/docker.sock,type=bind" ] }}"#,
+            socket.display()
+        );
+        let source = folder("socket-in-settings", "alpha", &definition);
+        let choice = (Logins::NONE, Trust::Unasked);
+        let planned = plan_folder(&source, &env, false, Request::default(), choice);
+        assert!(planned.is_ok(), "{:?}", planned.map(|_| ()));
+        let backend = volume_with(&definition);
+        let started = start(
+            || Ok(&backend),
+            URL,
+            None,
+            "1:1",
+            &env,
+            Request::default(),
+            &|_| {},
+        );
+        assert!(!matches!(started.await, Err(CoreError::Logins { .. })));
     }
 
     // Verifies: SEC-logins-sourced-per-program SEC-logins-given-by-trusted-sources

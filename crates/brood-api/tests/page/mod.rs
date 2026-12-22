@@ -630,11 +630,18 @@ async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_of_a_git_urls_container_refused_for_the_host_asks_for_what_it_reaches() {
     //! Verifies: SEC-host-access-asked-each-start
-    let reaches =
-        r#"{ "image": "debian", "mounts": [ "source=/brood-none/cache,target=/c,type=bind" ] }"#;
-    let Some((_served, mut page, _)) = rebuilt("page-rebuild-access", reaches, true).await else {
+    // Refused for a login first, so that the next refusal must drop the way to the settings.
+    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+    let Some((_served, mut page, file)) = rebuilt("page-rebuild-access", mount, true).await else {
         return;
     };
+    page.until("document.getElementById('start-settings').offsetHeight > 0")
+        .await;
+    let reaches =
+        r#"{ "image": "debian", "mounts": [ "source=/brood-none/cache,target=/c,type=bind" ] }"#;
+    std::fs::write(&file, reaches).unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
     page.until(
         "!document.getElementById('start-access').hidden && \
          document.getElementById('start-access-entries').textContent.includes('/brood-none/cache') && \
@@ -651,11 +658,12 @@ async fn a_start_of_a_git_url_refused_for_its_command_on_the_host_shows_the_comm
     let Some(mut page) = Page::open(&served, "start-command").await else {
         return;
     };
+    // Refused for what it reaches of the host first, so that the next refusal must drop that.
     let url = "https://example.com/team/command.git";
     let into = super::clone_with(
         "into-command",
         url,
-        r#"{ "image": "debian", "initializeCommand": "make env" }"#,
+        r#"{ "image": "debian", "mounts": [ "source=/brood-none/cache,target=/c,type=bind" ] }"#,
     );
     page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
         .await;
@@ -667,6 +675,15 @@ async fn a_start_of_a_git_url_refused_for_its_command_on_the_host_shows_the_comm
         into.display().to_string()
     ))
     .await;
+    page.until("!document.getElementById('start-access').hidden")
+        .await;
+    std::fs::write(
+        into.join("command/.devcontainer.json"),
+        r#"{ "image": "debian", "initializeCommand": "make env" }"#,
+    )
+    .unwrap();
+    page.run("document.getElementById('start-again').click()")
+        .await;
     page.until(
         "document.getElementById('start-with-command').offsetHeight > 0 && \
          document.getElementById('start-command-text').textContent === '\"make env\"' && \
