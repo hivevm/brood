@@ -1,5 +1,5 @@
 //! The logins a Workspace gets: the configuration folders of Claude Code and of `gh`, the host's
-//! own or a profile's, or none (SEC-logins-given-from-host). They take the place of what the
+//! own, or none (SEC-logins-given-from-host). They take the place of what the
 //! Definition mounts for them.
 
 use std::path::{Component, Path, PathBuf};
@@ -8,7 +8,7 @@ use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
 use crate::host_copy::{self, Program};
-use crate::profiles::{Logins, Source};
+use crate::logins::{Logins, Source};
 
 /// A configuration folder that holds a login.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +36,7 @@ impl Login {
         }
     }
 
-    /// Its word in a choice of logins (§2), and the folder a profile keeps it in (§6).
+    /// Its word in a choice of logins (§2).
     pub fn key(self) -> &'static str {
         match self {
             Self::Claude => "claude",
@@ -175,14 +175,7 @@ pub fn apply(
 ) -> Result<Shared, CoreError> {
     let file = definition.file.display().to_string();
     let refuse = |why: String| CoreError::Workspace(format!("{file}: {why}"));
-    // A profile that does not exist is refused before anything else.
-    for name in choice.profiles() {
-        crate::profiles::folder(env, name)?;
-    }
-    let whose = |login: Login| match choice.source(login).profile() {
-        Some(name) => format!("the {} login of the profile '{name}'", login.name()),
-        None => format!("the host's {} login", login.name()),
-    };
+    let whose = |login: Login| format!("the host's {} login", login.name());
     // The mounts of the host's own folders, each with its login.
     let mut own: Vec<(Login, Mount)> = Vec::new();
     for mount in std::mem::take(&mut definition.mounts) {
@@ -222,10 +215,7 @@ pub fn apply(
                 login.name()
             )));
         }
-        let folder = match choice.source(login).profile() {
-            Some(name) => crate::profiles::folder(env, name)?.join(login.key()),
-            None => host_login(login, env)?,
-        };
+        let folder = host_login(login, env)?;
         // Made where it is missing: the engine binds no missing source.
         shared.folders.push(folder.clone());
         let named = definition.container_env.get(login.variable());
@@ -340,8 +330,8 @@ pub(crate) fn candidate_folders(
 /// Refuses, before any call to the engine, each way of `definition` to the host's logins of `kept_out`
 /// (SEC-logins-given-from-host §4): a mount from the host whose source is a login folder,
 /// lies in one, or holds one, as `$HOME` does; and one whose source is no absolute path, or any
-/// such mount where no login folder can be told. The folder of Brood's settings and profiles counts
-/// too. The refusal tells the first such mount, and names each login that any of them reaches.
+/// such mount where no login folder can be told. The folder of Brood's settings, which holds the
+/// profiles of an older Brood, counts too (§6). The refusal tells the first such mount, and names each login that any of them reaches.
 fn refuse_ways(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
@@ -367,8 +357,8 @@ fn refuse_ways(
             .collect(),
         message: format!(
             "{}: the mount {} → {} {why}, which this Workspace does not get; --logins (logins in \
-             the API) names the logins it gets: a profile's, or with `--logins host` the host's \
-             own; read the definition first",
+             the API) names the logins it gets, as `--logins host` the host's own; read the \
+             definition first",
             definition.file.display(),
             mount.source.as_deref().unwrap_or_default(),
             mount.target,
@@ -377,8 +367,8 @@ fn refuse_ways(
 }
 
 /// How `mount` reaches a login of `kept_out`, and each such login it reaches; `None` where it
-/// reaches none. One that brood cannot judge, and one that reaches the profiles, reaches each
-/// login kept out.
+/// reaches none. One that brood cannot judge, and one that reaches the profiles of an older
+/// Brood, reaches each login kept out.
 fn way_to_logins(
     mount: &Mount,
     env: &dyn Fn(&str) -> Option<String>,
@@ -421,7 +411,8 @@ fn way_to_logins(
             reached.push(login);
         }
     }
-    // The profiles hold a login of each program, so a way to them reaches each one kept out.
+    // The profiles of an older Brood hold a login of each program, so a way to them reaches each
+    // one kept out (§6).
     if let Some(folder) = crate::settings::folder(env).map(|f| resolved(&f))
         && (source.starts_with(&folder) || folder.starts_with(&source))
     {
@@ -652,6 +643,35 @@ mod tests {
         assert!(d.mounts.is_empty() && shared.replaced[0].contains("login at /cfg"));
     }
 
+    // Verifies: SEC-logins-given-from-host
+    #[test]
+    fn a_mount_of_broods_settings_reaches_each_login_withheld() {
+        // The settings lie outside the home here, so the home's rule cannot stand in for this one:
+        // the folder `brood` holds the profiles of an older Brood, with a login of each program (§6).
+        let env = host(&[
+            ("HOME", "/nonexistent/home/u"),
+            ("XDG_CONFIG_HOME", "/nonexistent/c"),
+        ]);
+        for source in [
+            "/nonexistent/c/brood",
+            "/nonexistent/c/brood/settings.json",
+            "/nonexistent/c/brood/logins",
+            "/nonexistent/c/brood/logins/work/gh",
+        ] {
+            for choice in [Logins::NONE, Logins::parse("host:claude").unwrap()] {
+                let mut d = definition(vec![bind(source, "/x")], &[]);
+                let error = apply(&mut d, &env, &choice).unwrap_err().to_string();
+                assert!(
+                    error.contains("→ /x") && error.contains("brood's settings"),
+                    "{source} {choice}: {error}"
+                );
+            }
+            // With both logins, nothing is withheld that it could reach.
+            let mut d = definition(vec![bind(source, "/x")], &[]);
+            apply(&mut d, &env, &Logins::HOST).unwrap();
+        }
+    }
+
     #[test]
     fn a_choice_of_one_program_gives_its_login_and_withholds_the_other() {
         let mounts = || {
@@ -773,95 +793,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The environment of a home of the test's own, with the profile `work`, and its folder.
-    fn with_profile(case: &str) -> (PathBuf, impl Fn(&str) -> Option<String> + use<>, PathBuf) {
-        let home = std::env::temp_dir().join(format!("brood-give-{case}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(&home).unwrap();
-        let env = host(&[("HOME", home.to_str().unwrap())]);
-        crate::profiles::make(&env, "work").unwrap();
-        let work = home.join(".config/brood/logins/work");
-        (home, env, work)
-    }
-
-    // Verifies: SEC-logins-given-from-host
-    #[test]
-    fn each_login_comes_from_its_own_source() {
-        let (home, env, work) = with_profile("sources");
-        let path = |p: PathBuf| p.display().to_string();
-        let claude = path(home.join(".claude"));
-        let mut d = definition(vec![bind(&claude, "/home/vscode/.claude")], &[]);
-        let shared = apply(&mut d, &env, &choice("host:claude,work:gh")).unwrap();
-        assert_eq!(
-            shown(&shared.mounts),
-            [
-                (claude.as_str(), "/home/vscode/.claude"),
-                (path(work.join("gh")).as_str(), "/brood/gh"),
-            ]
-        );
-        assert!(!shared.withheld);
-        // The host's login that the choice does not take stays out of reach.
-        let gh = path(home.join(".config/gh/x"));
-        let error = apply(
-            &mut definition(vec![bind(&gh, "/x")], &[]),
-            &env,
-            &choice("host:claude,work:gh"),
-        );
-        let error = error.unwrap_err().to_string();
-        assert!(error.contains("the host's gh login"), "{error}");
-        let absent = apply(
-            &mut definition(vec![], &[]),
-            &env,
-            &choice("host:claude,no:gh"),
-        );
-        assert!(absent.unwrap_err().to_string().contains("'no'"));
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn a_profile_takes_the_place_of_each_mount_of_the_hosts_logins() {
-        let (home, env, work) = with_profile("replace");
-        let path = |p: PathBuf| p.display().to_string();
-        let mut d = definition(
-            vec![
-                bind("/data", "/data"),
-                Mount {
-                    kind: MountKind::Volume,
-                    read_only: true,
-                    ..bind(&path(home.join(".claude")), "/home/vscode/.claude")
-                },
-                bind(
-                    &path(home.join(".config/x/../gh")),
-                    "/home/vscode/.config/gh",
-                ),
-            ],
-            &[],
-        );
-        let shared = apply(&mut d, &env, &choice("work")).unwrap();
-        assert_eq!(shared.env, []);
-        assert_eq!(shared.replaced.len(), 2, "{:?}", shared.replaced);
-        assert_eq!(d.mounts, [bind("/data", "/data")]);
-        assert_eq!(
-            shared.mounts,
-            [
-                bind(&path(work.join("claude")), "/home/vscode/.claude"),
-                bind(&path(work.join("gh")), "/home/vscode/.config/gh"),
-            ]
-        );
-        // Without such a mount, they lie where the host's would.
-        let mut plain = definition(vec![], &[]);
-        let shared = apply(&mut plain, &env, &choice("work")).unwrap();
-        assert_eq!(
-            shown(&shared.mounts),
-            [
-                (path(work.join("claude")).as_str(), "/brood/claude"),
-                (path(work.join("gh")).as_str(), "/brood/gh"),
-            ]
-        );
-        assert!(shared.replaced.is_empty() && !shared.withheld);
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
     #[test]
     fn the_hosts_copy_of_claude_code_is_mounted_by_no_definition() {
         let env = host(HOME);
@@ -889,46 +820,6 @@ mod tests {
         }
         let elsewhere = host(&[("HOME", "/h"), ("XDG_CACHE_HOME", "/c")]);
         refuse_copy(&definition(vec![bind("/c", "/x")], &[]), &elsewhere).unwrap_err();
-    }
-
-    #[test]
-    fn what_remains_beside_a_profile_may_reach_no_login() {
-        let (home, env, work) = with_profile("remains");
-        for source in [
-            home.clone(),
-            home.join(".claude/projects"),
-            home.join(".config"),
-            home.join(".config/brood/settings.json"),
-            work.join("claude"),
-            work.parent().unwrap().to_path_buf(),
-        ] {
-            let source = source.display().to_string();
-            let mut d = definition(vec![bind(&source, "/x")], &[]);
-            let error = apply(&mut d, &env, &choice("work"))
-                .unwrap_err()
-                .to_string();
-            assert!(
-                error.contains("→ /x") && error.contains("--logins"),
-                "{error}"
-            );
-            // Nor may it where the logins are withheld.
-            let mut d = definition(vec![bind(&source, "/x")], &[]);
-            apply(&mut d, &env, &Logins::NONE).unwrap_err();
-        }
-        // The folder of the Workspace itself is replaced by nothing.
-        let mut d = definition(vec![], &[]);
-        d.workspace_mount = bind(home.join(".claude").to_str().unwrap(), "/w");
-        apply(&mut d, &env, &choice("work")).unwrap_err();
-        let mut d = definition(vec![], &[]);
-        d.remote_env.insert("GH_CONFIG_DIR".into(), None);
-        apply(&mut d, &env, &choice("work")).unwrap_err();
-        let error = apply(&mut definition(vec![], &[]), &env, &choice("gone"));
-        let error = error.unwrap_err().to_string();
-        assert!(
-            error.contains("no login profile is named 'gone'"),
-            "{error}"
-        );
-        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

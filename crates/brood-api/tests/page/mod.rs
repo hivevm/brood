@@ -760,6 +760,41 @@ async fn rebuilt(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_anew() {
+    //! Verifies: SEC-logins-given-from-host
+    let (home, _, claude) = conversations("page-profile-label");
+    let source = home.join("alpha");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "exited")]);
+    let mut labels = fake.containers.lock().unwrap()[0].labels.clone();
+    labels.insert("brood.logins".into(), "host:claude,work:gh".into());
+    fake.containers.lock().unwrap()[0].labels = labels.clone();
+    *fake.labels.lock().unwrap() = labels;
+    let served = Served::start_at(fake, &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "profile-label").await else {
+        return;
+    };
+    let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('start-workspace').click()")
+        .await;
+    // The start reads the label itself, so the refusal names the label and what to do.
+    page.until(
+        "['brood.logins', 'keeps no profiles', 'brood rebuild alpha --logins'].every((said) => \
+         document.getElementById('start-log').textContent.includes(said))",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
     //! Verifies: SEC-logins-given-from-host
     // A variable of a login is what a login lifts: a mount of one is refused as one of the home.
@@ -1800,29 +1835,6 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
                 & Node.DOCUMENT_POSITION_FOLLOWING); })()";
     assert_eq!(page.ask(last).await, Ok(json!(true)));
 
-    page.run("document.getElementById('open-settings').click()")
-        .await;
-    page.run("document.querySelector('[data-settings-section=github]').click()")
-        .await;
-    // One source and few stand side by side, and a fourth makes a menu of them.
-    let from = "document.querySelector('[data-login-source=gh]')";
-    page.until(&format!(
-        "!{from}.disabled && !{from}.parentElement.querySelector('.segments').hidden"
-    ))
-    .await;
-    for (n, name) in ["a", "b", "work"].into_iter().enumerate() {
-        page.run(&format!(
-            "(() => {{ const form = document.querySelector('#settings-github [data-add-profile]'); \
-             form.querySelector('input').value = '{name}'; form.requestSubmit(); }})()"
-        ))
-        .await;
-        // Either section lists it.
-        page.until(&format!(
-            "[...document.querySelectorAll('[data-profiles]')].every((l) => l.children.length === {})",
-            n + 1
-        ))
-        .await;
-    }
     let file = home.join(".config/brood/settings.json");
     let kept = async |key: &str, value: &str| {
         let since = Instant::now();
@@ -1831,20 +1843,38 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .is_some_and(|kept| kept[key] == value)
         {
-            assert!(since.elapsed() < WAIT, "{key} was not kept as {value}");
+            let text = std::fs::read_to_string(&file).unwrap_or_default();
+            assert!(
+                since.elapsed() < WAIT,
+                "{key} was not kept as {value}: {text}"
+            );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     };
 
+    // Few options stand side by side, and a fourth makes a menu of them. No choice of the page
+    // has four now that brood keeps no profiles, so the test adds them to one.
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run("document.querySelector('[data-settings-section=sources]').click()")
+        .await;
+    let select = "document.getElementById('trusted-gh')";
+    let segments = format!("{select}.parentElement.querySelector('.segments')");
+    page.until(&format!("!{segments}.hidden")).await;
+    page.run(&format!(
+        "{select}.append(new Option('Third', 'c'), new Option('Fourth', 'd'))"
+    ))
+    .await;
+    page.until(&format!("{segments}.hidden")).await;
     // The menu opens at the value, and the keyboard chooses another.
-    let button = "document.querySelector('[data-login-source=gh] ~ .pick')";
+    let button = format!("{select}.parentElement.querySelector('.pick')");
     page.run(&format!("{button}.focus(); {button}.click()"))
         .await;
     page.until("document.activeElement.textContent === 'This host'")
         .await;
-    for key in ["ArrowUp", "Enter"] {
+    for key in ["ArrowDown", "Enter"] {
         for kind in ["keyDown", "keyUp"] {
-            let code = if key == "Enter" { 13 } else { 38 };
+            let code = if key == "Enter" { 13 } else { 40 };
             let text = if key == "Enter" && kind == "keyDown" {
                 "\r"
             } else {
@@ -1858,12 +1888,14 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         }
     }
     page.until(&format!(
-        "{button}.textContent === 'Profile work' && document.activeElement === {button} \
-         && !document.querySelector('.choices:popover-open')"
+        "{button}.textContent === 'None' && {select}.value === 'none' \
+         && document.activeElement === {button} && !document.querySelector('.choices:popover-open')"
     ))
     .await;
-    // Claude Code's login stays as it was.
-    kept("logins.default", "host:claude,work:gh").await;
+    page.run(&format!(
+        "{select}.querySelectorAll('[value=c], [value=d]').forEach((o) => o.remove())"
+    ))
+    .await;
 
     // Few options stand side by side.
     page.run("document.querySelector('[data-settings-section=telemetry]').click()")
@@ -1872,18 +1904,30 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     kept("telemetry.protocol", "grpc").await;
 
-    // Switched off, the one login goes and the other stays, also after a change by the CLI.
+    // Each login is a switch of its own, and no section offers a profile.
     page.run("document.querySelector('[data-settings-section=claude]').click()")
         .await;
-    page.run("document.querySelector('[data-login-switch=claude]').click()")
+    let offered = "document.querySelector('#settings [data-add-profile], #settings [data-login-source]') === null \
+                   && ['claude', 'github'].every((s) => \
+                   !document.getElementById(`settings-${s}`).textContent.includes('Profile'))";
+    assert_eq!(page.ask(offered).await, Ok(json!(true)));
+    // Switched off, the one login goes and the other stays.
+    page.until("!document.querySelector('[data-login-switch=claude]').disabled")
         .await;
-    kept("logins.default", "work:gh").await;
-    page.until("document.querySelector('[data-login-source=claude]').disabled")
-        .await;
-    std::fs::write(&file, r#"{ "logins.default": "a:gh" }"#).unwrap();
-    page.run("document.querySelector('[data-login-switch=claude]').click()")
-        .await;
-    kept("logins.default", "host:claude,a:gh").await;
+    // Each switch is set as the user leaves it: a reading of the settings still on its way, from
+    // the change before, may show the switch as it was until it arrives.
+    let switch = |program: &str, on: bool| {
+        format!(
+            "(() => {{ const s = document.querySelector('[data-login-switch={program}]'); \
+             s.checked = {on}; s.dispatchEvent(new Event('change')); }})()"
+        )
+    };
+    page.run(&switch("claude", false)).await;
+    kept("logins.default", "host:gh").await;
+    page.run(&switch("gh", false)).await;
+    kept("logins.default", "none").await;
+    page.run(&switch("claude", true)).await;
+    kept("logins.default", "host:claude").await;
 
     // The start tells them.
     page.run("document.getElementById('close-settings').click()")
@@ -1891,7 +1935,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     page.run("document.getElementById('new').click()").await;
     page.until(
         "document.getElementById('logins-note').textContent === \
-         'Claude Code gets the login of this host, and GitHub gets the login of the profile a.'",
+         'Claude Code gets the login of this host, and GitHub gets no login.'",
     )
     .await;
 
@@ -1904,17 +1948,17 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         "window.confirm = (text) => { window.confirmed = text; return true; }; \
          document.getElementById('trusted-source').value = 'example.com/me/*'; \
          document.getElementById('trusted-claude').value = 'none'; \
-         document.getElementById('trusted-gh').value = 'work'; \
+         document.getElementById('trusted-gh').value = 'host'; \
          document.getElementById('add-trusted').requestSubmit()",
     )
     .await;
     page.until("document.querySelectorAll('#trusted-sources li').length === 1")
         .await;
-    page.until("confirmed.includes(\"the profile work's login of GitHub\")")
+    page.until("confirmed.includes(\"the host's own login of GitHub\")")
         .await;
     let text = std::fs::read_to_string(&file).unwrap();
     let kept: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(kept["logins.trusted"]["example.com/me/*"], "work:gh");
+    assert_eq!(kept["logins.trusted"]["example.com/me/*"], "host:gh");
 }
 
 #[tokio::test(flavor = "multi_thread")]

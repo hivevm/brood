@@ -105,27 +105,27 @@ fn an_unknown_key_is_named_once() {
     assert_eq!(stderr.matches("later.key").count(), 1, "{stderr}");
 }
 
+// Verifies: SEC-logins-given-from-host
 #[test]
-fn login_profiles_are_added_listed_and_never_removed_unasked() {
+fn brood_keeps_no_profiles_and_names_host_and_none() {
     let home = Home::new("logins");
-    let (ok, _, stderr) = home.brood(&["logins", "add", "work"]);
-    assert!(ok, "{stderr}");
-    let folder = home.0.join(".config/brood/logins/work");
-    std::fs::write(folder.join("gh/hosts.yml"), "oauth_token: secret").unwrap();
-    let (ok, listed, stderr) = home.brood(&["logins"]);
-    assert!(ok, "{stderr}");
-    assert_eq!(row(&listed, "work"), ["-", "signed", "in"]);
-    assert!(!listed.contains("secret"), "{listed}");
-    let (ok, _, stderr) = home.brood(&["logins", "add", "host"]);
-    assert!(!ok && stderr.contains("'host'"), "{stderr}");
-    // Standard input is no terminal here, so nothing can be asked.
-    let (ok, _, stderr) = home.brood(&["logins", "rm", "work"]);
-    assert!(!ok && stderr.contains("--force"), "{stderr}");
-    assert!(folder.exists());
-    let (ok, listed, _) = home.brood(&["settings", "logins.default", "work"]);
-    assert!(ok);
-    assert_eq!(row(&listed, "logins.default"), ["work", "file"]);
-    // The profile is looked up before the engine is.
+    for args in [
+        &["logins", "add", "work"][..],
+        &["logins", "ls"],
+        &["logins", "rm", "work"],
+    ] {
+        let (ok, _, stderr) = home.brood(args);
+        assert!(
+            !ok && stderr.contains("unrecognized subcommand"),
+            "{args:?}: {stderr}"
+        );
+    }
+    let (_, help, _) = home.brood(&["logins", "--help"]);
+    assert!(
+        !help.contains("add") && !help.contains("profile "),
+        "{help}"
+    );
+    // The choice is read before the engine is.
     let source = home.0.join("src/alpha");
     std::fs::create_dir_all(&source).unwrap();
     std::fs::write(
@@ -134,8 +134,18 @@ fn login_profiles_are_added_listed_and_never_removed_unasked() {
     )
     .unwrap();
     let source = source.to_str().unwrap();
-    let (ok, _, stderr) = home.brood(&["up", source, "--logins", "gone"]);
-    assert!(!ok && stderr.contains("'gone'"), "{stderr}");
+    for args in [
+        &["up", source, "--logins", "work"][..],
+        &["up", source, "--logins", "host:claude,work:gh"],
+        &["logins", "trust", "github.com/hivevm/x", "work"],
+        &["settings", "logins.default", "work"],
+    ] {
+        let (ok, _, stderr) = home.brood(args);
+        assert!(
+            !ok && stderr.contains("keeps no profiles") && stderr.contains("host or none"),
+            "{args:?}: {stderr}"
+        );
+    }
 }
 
 // Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
@@ -149,7 +159,7 @@ fn a_source_is_trusted_and_taken_off_the_list() {
     assert_eq!(listed(), r#"{"github.com/hivevm/*":"host"} file"#);
     for (args, says) in [
         (["github.com/*", "host"], "no trusted source"),
-        (["github.com/hivevm/x", "absent"], "no login profile"),
+        (["github.com/hivevm/x", "absent"], "keeps no profiles"),
     ] {
         let (ok, _, stderr) = home.brood(&["logins", "trust", args[0], args[1]]);
         assert!(!ok && stderr.contains(says), "{stderr}");

@@ -9,7 +9,7 @@ import { Held, isHeld, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import "/pick.js";
 import { isImage } from "/tools.js";
-import { hostSettings, loginSources, onChange, openSettings, settings } from "/settings.js";
+import { hostSettings, isChoice, loginSources, onChange, openSettings, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
 const list = $("workspaces");
@@ -421,10 +421,15 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     } else if (went === "gone") {
       // The container went meanwhile, or a rebuild before lost it, so a start makes the new one.
       const { noCache, ...rest } = request;
-      startOver({ ...rest, source, into: "", logins: request.logins ?? had?.logins, display: request.display || had?.display || false });
+      startOver({ ...rest, source, into: "", logins: request.logins ?? asChoice(had?.logins), display: request.display || had?.display || false });
     } else closed();
   }, closed);
 }
+
+// The label of a Workspace's logins as a choice to send again, or undefined where it is none: one
+// that cannot be read, such as one that names a profile of an older Brood, is left to the start,
+// which refuses it by the label and says what to do (SEC-logins-given-from-host §5).
+const asChoice = (label) => (isChoice(label) ? label : undefined);
 
 // Whether `logins`, as a Workspace names them, give Claude Code its login.
 const hasClaude = (logins) => loginSources(logins).claude !== "none";
@@ -650,7 +655,7 @@ let usualAsked = 0;
 function showLogins(logins, url, trusted = null) {
   const { claude, gh } = loginSources(logins);
   const from = (name, source) => `${name} ${source === "none" ? "gets no login"
-    : `gets the login of ${source === "host" ? "this host" : `the profile ${source}`}`}`;
+    : "gets the login of this host"}`;
   // Remote Control needs the login of a Claude subscription.
   $("start-remote").disabled = claude === "none";
   if (claude === "none") $("start-remote").checked = false;
@@ -3375,7 +3380,7 @@ $("stop-workspace").addEventListener("click", async () => {
 function startWorkspace() {
   if ($("menu").matches(":popover-open")) $("menu").hidePopover();
   const workspace = workspaces.find((w) => w.name === selected?.name);
-  if (workspace) begin({ source: workspace.source, into: null, logins: workspace.logins }, workspace.source, workspace.name);
+  if (workspace) begin({ source: workspace.source, into: null, logins: asChoice(workspace.logins) }, workspace.source, workspace.name);
 }
 $("start-workspace").addEventListener("click", startWorkspace);
 $("locked-start").addEventListener("click", startWorkspace);

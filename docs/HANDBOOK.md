@@ -423,7 +423,7 @@ claude.telemetryRepository   true           built-in
 
 | Setting | What it does | The option that wins |
 |---|---|---|
-| `logins.default` | the [logins](#login-profiles) of a local folder's Workspace: `host` at first, `none`, or a profile, also one for each program, as in `host:claude,work:gh` | `--logins` |
+| `logins.default` | the [logins](#logins) of a local folder's Workspace: `host` at first, `none`, `host:claude`, or `host:gh` | `--logins` |
 | `logins.trusted` | the [trusted sources](#trusted-sources), whose Git URLs get a login; none at first | `--logins` |
 | `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
 | `start.gh` | whether a start installs `gh`; `true` at first | `--gh`, `--no-gh` |
@@ -474,10 +474,9 @@ the host's access from it unless you ask
   folder, else at `/brood/claude` and `/brood/gh`. A missing host folder is created. Every agent in
   such a Workspace can read these credentials.
 - **Each program by itself.** `--logins host:gh` gives the login of `gh` and withholds that of
-  Claude Code, and `host:claude` the other way round. `host:claude,work:gh` takes each from a source
-  of its own.
+  Claude Code, and `host:claude` the other way round. `host:claude,host:gh` is the same as `host`.
 - **In the web UI.** The dialog *Settings* has a section for each program, *Claude Code* and
-  *GitHub*. Each says whether a local folder's new Workspace gets the login, and whose. *Start a
+  *GitHub*. Each says whether a local folder's new Workspace gets the login. *Start a
   Workspace* asks for no login: it says which ones the new Workspace gets, and leads to the
   settings. Its switches *GitHub CLI (gh)* and *Claude Code* only decide what Brood installs.
 - **The definition's own mounts are replaced.** A definition may mount a login folder itself, as a
@@ -539,35 +538,32 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 - A variable that stands only in the source of a mount needs no option of its own, since the path
   shows its value. A mount of what lies in the clone needs none either.
 
-### Login profiles
+### Logins
 
-A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
-account or a GitHub token with few rights
+A Workspace gets the host's login of Claude Code and of `gh`, or none, each program apart
 ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)):
 
 ```console
-$ brood logins add work
-$ brood up https://github.com/team/hello.git --logins work
-$ brood shell
-$ gh auth login
+$ brood up ~/src/hello --logins host:claude
+$ brood up https://github.com/team/hello.git --logins none
 ```
 
-- `claude` and `gh auth login` sign in inside a Workspace of the profile, and each of its Workspaces
-  has the login from then on. `brood up` names what is missing in the phase `logins-missing`.
-- `--logins <name>` chooses it for a new Workspace, `--logins host` the host's own, and
-  `--logins none` none. `--logins <name>:gh` gives the login of `gh` alone. `--share-logins` is the
-  same as `--logins host`. Where a start is refused because the definition reaches a login, the web
-  UI leads to the settings.
-- `brood settings logins.default <name>` gives it to each local folder that names no other. The web
-  UI's *Settings* do so for each program, and make and remove profiles there. A Git
-  URL gets a login only where you name it at its start or trust its source.
-- A definition's own mount of `~/.claude` or of gh's folder gives way to the profile's folder. Any
+- `--logins host` gives both, `--logins none` neither, and `--logins host:claude` or
+  `--logins host:gh` that program's alone. `--share-logins` is the same as `--logins host`. Where a
+  start is refused because the definition reaches a login, the web UI leads to the settings.
+- `brood settings logins.default <choice>` gives it to each local folder that names no other. The
+  web UI's *Settings* do so with a switch for each program. A Git URL gets a login only where you
+  name it at its start or trust its source.
+- Sign in on the host, or inside a Workspace with the host's login, with `claude` and
+  `gh auth login`; each Workspace with that login has it then. Where the host holds no login of a
+  program a Workspace gets, `brood up` says so in the phase `logins-missing`.
+- A definition's own mount of `~/.claude` or of gh's folder gives way to the host's login. Any
   other mount that reaches a login is refused.
-- A profile has settings, plugins, and transcripts of its own, which its Workspaces share. Every
-  process in them can read its logins.
-- `brood logins` lists the profiles, and `brood logins rm <name>` removes one that no Workspace has.
-  They are folders under `~/.config/brood/logins`, or under `$XDG_CONFIG_HOME`. A name takes 1 to 32
-  characters of `a-z`, `0-9`, and `-`, starts with a letter, and is neither `host` nor `none`.
+- Brood keeps no profiles of logins. A choice that names one is refused. Brood does not read the
+  profiles of an older Brood in `~/.config/brood/logins`; delete them when you like. A container
+  whose label names a profile is refused at its start; `brood rebuild <name> --logins <choice>`
+  makes it anew, or `brood rm <name>` removes it. A settings file whose `logins.default` or trusted
+  entry names a profile is refused, naming the key: set it to a choice of `host` or `none`.
 
 ### Trusted sources
 
@@ -583,8 +579,8 @@ $ brood up https://github.com/hivevm/nectar.git
 - A source is one repository, `<host>/<path>`. With `/*` at its end it is each repository directly
   below a path. Quote the `*` for your shell. The source that names the repository itself wins, so
   `none` leaves one out.
-- It gives the host's logins with `host`, or a [profile's](#login-profiles), or each program its own
-  source, as in `host:claude,work:gh`. The start names the trusted source in the phase
+- It gives the host's logins with `host`, none with `none`, or one program's alone with
+  `host:claude` or `host:gh`. The start names the trusted source in the phase
   `logins-trusted`. `--logins` wins over it.
 - **Whom you trust.** Whoever can write to such a repository, or make one under that owner, can use
   the login. Only the logins are trusted: the host command, the host's ports, and the display still
@@ -1023,7 +1019,7 @@ one to go to its place in the chat. *Show earlier prompts* reads the ones before
 - **One that ended** takes your next prompt.
 - **Where nobody knows,** as with a Claude Code too old for `claude agents --json`, the chat goes on
   in a copy alone. The line above the prompt offers it.
-- **Another container is not seen.** With the host's logins or a profile's, a Claude Code on the
+- **Another container is not seen.** With the host's logins, a Claude Code on the
   host or in another container can have the same conversation open, where its folder has the same
   path. The chat says so before your first prompt in a conversation you opened.
 
@@ -1040,7 +1036,7 @@ in this browser alone. The sections *Claude Code*, *GitHub*, *Git sources*, and 
 the [settings](#settings) of the host, which `brood` reads too:
 
 - *Claude Code* and *GitHub*: whether Brood installs the program, whether a local folder's new
-  Workspace gets its login, whose login it is, and the [profiles](#login-profiles).
+  Workspace gets the host's [login](#logins).
 - *Git sources*: the folder a Git URL is cloned into, and the [trusted sources](#trusted-sources)
   with the login of each program.
 - *Telemetry*: the collector, the protocol, each signal with whether it
@@ -1253,9 +1249,6 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood daemon` | hold the forwards in the foreground |
 | `brood daemon status` | list the forwards the daemon holds |
 | `brood daemon stop` | end the daemon and its forwards |
-| `brood logins` | list the login profiles |
-| `brood logins add <name>` | make a login profile |
-| `brood logins rm <name>` | remove a login profile; `--force` |
 | `brood logins trust <source> <choice>` | give the Git URLs of a source a login |
 | `brood logins untrust <source>` | take a source off the list |
 | `brood settings [<key> <value>]` | list the settings, or set one; `--unset` |

@@ -117,8 +117,8 @@ The seven crates and the edges allowed between them are
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module `home`
   keeps the host user's home from every Workspace but through its folder and its logins
   ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). Its module
-  `profiles` holds the choice of a login source per program and the login profiles, its module
-  `claude` mounts the logins so chosen or withholds them,
+  `logins` holds the choice of the host's login or none per program, and keeps no profiles; its
+  module `claude` mounts the logins so chosen or withholds them,
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace
   ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)),
@@ -170,8 +170,7 @@ The seven crates and the edges allowed between them are
   `settings` reads and changes the user's settings for the page, the trusted sources among them
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)), and its
   module
-  `logins` lists, makes, and removes the login profiles, and answers which logins a start without a
-  choice gives, and never a login
+  `logins` answers which logins a start without a choice gives, and never a login
   ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
   Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
@@ -406,12 +405,12 @@ The files and processes services ride the same tunnel (G-7):
    calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
    its Definition. A property outside the subset ends it here. The call, else the setting
    `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
-   trusted source's. The choice names a source for each program. Where a login is given, the module
-   `claude` adds a bind of the host's folder, or of the profile's that the module `profiles` keeps.
-   It leaves out the Definition's own mounts of a login's folder or at its place, and names them.
-   Where a login is withheld, a mount that still reaches it, or a `${localEnv:...}` of its variable,
-   ends it. For each source, the module `socket` takes a mount of the engine's socket out of the
-   Definition, and a mount of a folder that holds the socket ends it
+   trusted source's. The choice names the host's login or none for each program. Where a login is
+   given, the module `claude` adds a bind of the host's folder. It leaves out the Definition's own
+   mounts of a login's folder or at its place, and names them. Where a login is withheld, a mount
+   that still reaches it, or a `${localEnv:...}` of its variable, ends it. For each source, the
+   module `socket` takes a mount of the engine's socket out of the Definition, and a mount of a
+   folder that holds the socket ends it
    ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md),
    [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). The module `home` then ends
    it where the Workspace folder is the home, holds it, or meets one of Brood's folders or a
@@ -436,10 +435,10 @@ The files and processes services ride the same tunnel (G-7):
    such a folder up before step 1, and one with a link on the way to its Definition too
    ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). The steps of
    step 1 that check the Definition stand once, in `workspace::Checking`, for each source. One
-   function of the module `profiles` reads the label `brood.logins`. A start of an existing
-   container, a rebuild, and the removal of a login profile each refuse a label it cannot read and
-   name it. Brood refuses a name another source holds, and starts again the container of the same
-   source where it is stopped.
+   function of the module `logins` reads the label `brood.logins`. A start of an existing container
+   and a rebuild each refuse a label it cannot read, such as one that names a profile of an older
+   Brood, and name it; a rebuild that names a choice makes it anew. Brood refuses a name another
+   source holds, and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
    leaves out, and builds it with the classic builder and the arguments and target. The image is
@@ -553,8 +552,7 @@ through a symbolic link, and a build reads nothing outside it.
    ([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)). The endpoints for the
    files call `list_dir` and `show_file_up_to`, and an upload calls `write_file`
    ([API-uploads-written-into-workspace](adr/API-uploads-written-into-workspace.md)). The
-   settings dialog changes `settings.json` and the profiles through the endpoints of `settings`
-   and `logins`.
+   settings dialog changes `settings.json` through the endpoints of `settings`.
 6. The list of the Workspaces shows each forward, with its host port, label, and protocol, or
    its error, as the daemon reports them. The API holds no forward itself.
 7. Where `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT`, or the setting `telemetry.otlp` name a
@@ -677,9 +675,9 @@ places:
   the display in `$XDG_STATE_HOME/brood/display/<name>.xauth`;
 - the running `brood daemon`, with its socket, lock, and log in `$XDG_RUNTIME_DIR/brood/` or
   `/tmp/brood-<uid>/`;
-- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, the login profiles in
-  `$XDG_CONFIG_HOME/brood/logins/`, and the record of the clones in
-  `$XDG_CONFIG_HOME/brood/clones.json`;
+- the settings in `$XDG_CONFIG_HOME/brood/settings.json`, and the record of the clones in
+  `$XDG_CONFIG_HOME/brood/clones.json`; the profiles of an older Brood in
+  `$XDG_CONFIG_HOME/brood/logins/` are not read;
 - the host's copies of Claude Code and `gh` in `$XDG_CACHE_HOME/brood/`, which can be deleted.
 
 The host's own logins stay in their folders.

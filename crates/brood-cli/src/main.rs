@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use brood_api::after_start::Wanted;
 use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Connection, Size};
-use brood_core::profiles::{self, Logins};
+use brood_core::logins::Logins;
 use brood_core::workspace::{self, Outcome};
 use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, servers, settings};
 use clap::{Parser, Subcommand};
@@ -61,11 +61,11 @@ enum Command {
         #[arg(long, value_name = "KEY", conflicts_with = "key")]
         unset: Option<String>,
     },
-    /// List the login profiles, or add or remove one: logins of Claude Code and gh that brood keeps
-    /// apart from the host's own, for the Workspaces started with --logins.
+    /// Trust a source, or take it off the list: which Git URLs get the host's logins without
+    /// --logins. brood keeps no profiles of logins.
     Logins {
         #[command(subcommand)]
-        action: Option<LoginsAction>,
+        action: LoginsAction,
     },
     /// Serve the local API and the web UI on 127.0.0.1, and print the UI's URL with a token
     /// that is new at each start. Runs until it is stopped.
@@ -255,32 +255,17 @@ enum Command {
     },
 }
 
-/// What `brood logins` does with a profile.
+/// What `brood logins` does with the trusted sources.
 #[derive(Subcommand)]
 enum LoginsAction {
-    /// Make an empty profile; sign in inside a Workspace started with it.
-    Add {
-        /// Its name, of a-z, 0-9, and -.
-        name: String,
-    },
-    /// Remove a profile with its logins, its settings, and its transcripts. brood asks first on a
-    /// terminal and refuses elsewhere, unless --force is given, and refuses while a Workspace has
-    /// it.
-    Rm {
-        /// Its name.
-        name: String,
-        /// Remove it without a question.
-        #[arg(long)]
-        force: bool,
-    },
     /// Trust a source: each new Workspace from a Git URL that matches gets these logins without
     /// --logins. Whoever can write to the repository can then use them.
     Trust {
         /// One repository, such as github.com/hivevm/brood, or an owner's, such as
         /// 'github.com/hivevm/*'.
         source: String,
-        /// host for the host's own, the name of a profile, none to leave one repository out, or a
-        /// source for each program, as in host:claude,work:gh.
+        /// host for the host's logins, none to leave one repository out, or host:claude or
+        /// host:gh for that program's alone.
         choice: String,
     },
     /// Take a source off the list of trusted ones. A container that exists keeps its logins.
@@ -308,9 +293,8 @@ struct StartOptions {
     /// Run the initializeCommand of a Git URL's definition on this host; read it first.
     #[arg(long)]
     allow_host_command: bool,
-    /// The logins of Claude Code and gh a new Workspace gets: host for the host's own, none, or
-    /// the name of a profile `brood logins` lists. With :claude or :gh behind it, as in
-    /// host:gh, only that program gets its login; host:claude,work:gh gives each its own source.
+    /// The logins of Claude Code and gh a new Workspace gets: host for the host's own, or none.
+    /// With :claude or :gh behind it, as in host:gh, only that program gets the host's login.
     /// Without the option, a local folder's gets what the setting logins.default says, and a Git
     /// URL's what a trusted source gives, else none; read its definition first.
     #[arg(long, value_name = "CHOICE")]
@@ -517,47 +501,11 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: lists the profiles, or makes or removes one (SEC-logins-given-from-host
-/// §11), or changes the list of trusted sources (SEC-logins-given-from-host §16).
-async fn logins(action: Option<LoginsAction>) -> Done {
+/// `brood logins`: changes the list of trusted sources (SEC-logins-given-from-host §11, §14).
+async fn logins(action: LoginsAction) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
-        None => {
-            let profiles = profiles::list(&env)?;
-            let width = profiles.iter().map(|p| p.name.len()).max().unwrap_or(0);
-            let width = width.max(4);
-            let signed = |has: bool| if has { "signed in" } else { "-" };
-            println!("{:width$}  {:11}  GH", "NAME", "CLAUDE CODE");
-            for p in &profiles {
-                println!(
-                    "{:width$}  {:11}  {}",
-                    p.name,
-                    signed(p.claude),
-                    signed(p.gh)
-                );
-            }
-        }
-        Some(LoginsAction::Add { name }) => {
-            profiles::make(&env, &name)?;
-            println!(
-                "made the login profile {name}; `brood up <folder or url> --logins {name}` starts \
-                 a Workspace with it, where `claude` and `gh auth login` sign in"
-            );
-        }
-        Some(LoginsAction::Rm { name, force }) => {
-            if !force {
-                let what = format!("the login profile '{name}' with its logins and transcripts");
-                if !rustix::termios::isatty(std::io::stdin()) {
-                    return Err(format!("`brood logins rm {name} --force` removes {what}").into());
-                }
-                if !confirmed(format!("Remove {what}? [y/N] ")).await? {
-                    return Err(format!("the login profile '{name}' stays").into());
-                }
-            }
-            profiles::remove(&DockerBackend::connect()?, &env, &name).await?;
-            println!("removed the login profile {name}");
-        }
-        Some(LoginsAction::Trust { source, choice }) => {
+        LoginsAction::Trust { source, choice } => {
             let logins = Logins::parse(&choice)?;
             settings::trust(&env, &source, Some(&logins))?;
             println!(
@@ -565,7 +513,7 @@ async fn logins(action: Option<LoginsAction>) -> Done {
                  `brood settings` lists the trusted sources"
             );
         }
-        Some(LoginsAction::Untrust { source }) => {
+        LoginsAction::Untrust { source } => {
             settings::trust(&env, &source, None)?;
             println!("{source} is off the list of trusted sources");
         }

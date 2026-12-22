@@ -85,7 +85,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `state` | The engine's state of its container: `running`, `exited`, `created`, `paused`, and so on. |
 | `container` | The id of its container. |
 | `display` | Whether its container was created with the host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). |
-| `logins` | The logins its container was created with: `host`, `none`, or a profile's name; null where it records none. |
+| `logins` | The logins its container was created with, as its label says: `host`, `none`, `host:claude`, or `host:gh`, or the text of an older Brood; null where it records none. |
 | `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
 
 Status `502` with an error says the container engine could not be reached.
@@ -479,14 +479,6 @@ Over `grpc`, each signal's `url` is the collector's base URL
 `arrived` and `at` are the seconds since 1970 of the last export that arrived and of the last one
 that failed. The status begins anew with each collector.
 
-### `GET /api/v1/logins`
-
-The login profiles Brood keeps, by name, and which logins each one holds. No answer carries a login:
-
-```json
-{ "profiles": [ { "name": "work", "claude": true, "gh": false } ] }
-```
-
 ### `GET /api/v1/usual-logins?url=<url>`
 
 The logins a start without a choice gives a new Workspace of the Git URL, or of a local folder where
@@ -495,21 +487,6 @@ The logins a start without a choice gives a new Workspace of the Git URL, or of 
 ```json
 { "logins": "host:gh", "trusted": "github.com/me/*" }
 ```
-
-### `POST /api/v1/logins`
-
-Makes an empty profile and answers as `GET` does. A name that breaks the
-[rule](HANDBOOK.md#login-profiles), or that a profile has, gets `400`:
-
-```json
-{ "name": "work" }
-```
-
-### `DELETE /api/v1/logins/{name}`
-
-Removes a profile with its logins, settings, and transcripts, and answers as `GET` does. It gets
-`400` where a Workspace's container names the profile, running or not, where the setting
-`logins.default` or a trusted source does, and where no profile has the name.
 
 ### `GET /api/v1/host/disks`
 
@@ -621,10 +598,9 @@ another by then, the start is refused with that one. `allowHostPaths` and
 `allowHostEnv` are optional lists: the paths of the host that a Git URL's Definition may mount, and
 the variables that it may read, for a new container or in the commands of one that exists
 ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). `logins` is optional:
-`host`, `none`, or the name of a login profile, for a new Workspace. With `:claude` or `:gh` behind
-it, as in `host:gh`, only that program gets its login. Two such words with a comma, as in
-`host:claude,work:gh`, give each program a source of its own
-([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
+`host` or `none` for a new Workspace. With `:claude` or `:gh` behind `host`, as in `host:gh`, only
+that program gets the host's login. Brood keeps no profiles: a choice that names one is refused,
+and the refusal says so ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
 Where it is left out or `null`, a local folder gets what the setting `logins.default` says. A Git
 URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
@@ -646,7 +622,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`; the sentence says why, where a trusted source matches. |
 | `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | A mount of the Definition is left out, since it is a login's folder or lies at a login's place; the sentence says what lies there now. One for each such mount. |
-| `{"phase":"logins-missing","detail":"<sentence>"}` | The Workspace's login profile holds no login of Claude Code, of `gh`, or of both; sign in inside the Workspace. It comes after `starting`. |
+| `{"phase":"logins-missing","detail":"<sentence>"}` | The host holds no login of Claude Code, of `gh`, or of both, that the Workspace gets; sign in on the host or inside the Workspace. It comes after `starting`. |
 | `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)). |
 | `{"phase":"loading-gh","detail":null}` | Loading the latest release of `gh` on the host, which had no copy of it. |
 | `{"phase":"installing-gh","detail":"<sentence>"}` | Installing `gh`, which the Workspace lacked. `detail` is `null`, or says why the host's copy was not checked for a newer version. |

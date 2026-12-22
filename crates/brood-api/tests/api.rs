@@ -938,7 +938,7 @@ async fn the_list_answers_any_client_with_the_token() {
 async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     //! Verifies: SEC-host-display-for-workspace G-26
     let fake = Fake::with(TWO);
-    for (label, value) in [("brood.display", "1"), ("brood.logins", "work")] {
+    for (label, value) in [("brood.display", "1"), ("brood.logins", "host:claude")] {
         fake.containers.lock().unwrap()[0]
             .labels
             .insert(label.into(), value.into());
@@ -953,7 +953,7 @@ async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     };
     let list = get("/api/v1/workspaces").await;
     assert_eq!(list[0]["display"], true);
-    assert_eq!(list[0]["logins"], "work");
+    assert_eq!(list[0]["logins"], "host:claude");
     assert_eq!(list[1]["display"], false);
     // The test's environment names no display.
     let host = get("/api/v1/host/display").await;
@@ -990,7 +990,7 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         ("/api/v1/workspaces/alpha/terminal", vec![]),
         ("/api/v1/workspaces/alpha/sessions", vec![]),
         ("/api/v1/settings", vec![]),
-        ("/api/v1/logins", vec![]),
+        ("/api/v1/usual-logins", vec![]),
         ("/api/v1/workspaces/alpha/process?session=1", vec![]),
         (
             "/api/v1/workspaces/alpha/sessions",
@@ -1371,9 +1371,16 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
             break message;
         }
     };
+    // The test's home holds no login of the host (SEC-logins-given-from-host §9).
     assert_eq!(
         phases,
-        ["pulling", "creating", "starting", "placing"],
+        [
+            "pulling",
+            "creating",
+            "starting",
+            "logins-missing",
+            "placing"
+        ],
         "{done}"
     );
     assert_eq!(done["done"]["name"], "gamma", "{done}");
@@ -2034,66 +2041,50 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
 
 // Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
-async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
+async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
     let home = scratch().join("home-of-logins");
-    std::fs::create_dir_all(&home).unwrap();
+    // The profile of an older brood, which no endpoint lists or removes.
+    let older = home.join(".config/brood/logins/work/claude");
+    std::fs::create_dir_all(&older).unwrap();
+    std::fs::write(older.join("settings.json"), "{}").unwrap();
     let fake = Fake::default();
     let served = Served::start_at(fake.clone(), "claude", false, None, &home).await;
-    let json = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
-    let (status, body) = served.send("GET", "/api/v1/logins").await;
-    assert_eq!(
-        (status, json(&body)),
-        (200, serde_json::json!({ "profiles": [] }))
-    );
-    let (status, body) = served.post("/api/v1/logins", r#"{ "name": "work" }"#).await;
-    assert_eq!(status, 200);
-    let folder = home.join(".config/brood/logins/work");
-    let made = serde_json::json!({ "name": "work", "claude": false, "gh": false });
-    assert_eq!(json(&body)["profiles"], serde_json::json!([made]));
-    for wrong in [r#"{ "name": "work" }"#, r#"{ "name": "../x" }"#, "{}"] {
-        let (status, _) = served.post("/api/v1/logins", wrong).await;
-        assert_eq!(status, 400, "{wrong}");
+    for (method, path) in [
+        ("GET", "/api/v1/logins"),
+        ("POST", "/api/v1/logins"),
+        ("DELETE", "/api/v1/logins/work"),
+    ] {
+        let (status, _) = served
+            .send_json(method, path, r#"{ "name": "work" }"#)
+            .await;
+        assert!(status == 404 || status == 405, "{method} {path}: {status}");
     }
-    // What a login's file holds reaches no answer.
-    std::fs::write(folder.join("claude/.credentials.json"), "top-secret").unwrap();
-    let (_, body) = served.send("GET", "/api/v1/logins").await;
-    assert_eq!(json(&body)["profiles"][0]["claude"], true);
-    assert!(!String::from_utf8_lossy(&body).contains("top-secret"));
-
-    let source = scratch().join("src").join("with-profile");
+    let source = scratch().join("src").join("no-profiles");
     std::fs::create_dir_all(&source).unwrap();
     std::fs::write(
         source.join(".devcontainer.json"),
         r#"{ "image": "debian" }"#,
     )
     .unwrap();
-    let start = |logins: &str, share: bool| {
+    let start = |logins: &str| {
         serde_json::json!({
-            "source": source.display().to_string(), "claude": false,
-            "logins": logins, "shareLogins": share,
+            "source": source.display().to_string(), "claude": false, "logins": logins,
         })
     };
-    for (request, says) in [
-        (start("gone", false), "'gone'"),
-        (start("work", true), "shareLogins"),
-    ] {
-        let (_, refused) = start_over(&served, request).await;
+    for logins in ["work", "host:claude,work:gh"] {
+        let (_, refused) = start_over(&served, start(logins)).await;
         let error = refused["error"].as_str().unwrap_or_default();
-        assert!(error.contains(says), "{refused}");
+        assert!(
+            error.contains("keeps no profiles") && error.contains("host or none"),
+            "{refused}"
+        );
     }
-    let (phases, done) = start_over(&served, start("work", false)).await;
+    let (_, done) = start_over(&served, start("host")).await;
     assert!(done["done"].is_object(), "{done}");
-    assert!(phases.iter().any(|p| p == "logins-missing"), "{phases:?}");
-    let (status, body) = served.delete("/api/v1/logins/work").await;
-    assert_eq!(status, 400, "{}", json(&body));
-    assert!(folder.exists());
-    fake.containers.lock().unwrap().clear();
-    let (status, body) = served.delete("/api/v1/logins/work").await;
     assert_eq!(
-        (status, json(&body)),
-        (200, serde_json::json!({ "profiles": [] }))
+        std::fs::read_to_string(older.join("settings.json")).unwrap(),
+        "{}"
     );
-    assert!(!folder.exists());
 }
 
 /// Sends a start request, and returns the phases reported and the last message.
@@ -2515,7 +2506,6 @@ async fn a_body_past_the_limit_is_refused_in_json() {
         ("POST", "/api/v1/workspaces/alpha/claude"),
         ("POST", "/api/v1/workspaces/alpha/run"),
         ("POST", "/api/v1/workspaces/alpha/sessions/1/kill"),
-        ("POST", "/api/v1/logins"),
         ("PATCH", "/api/v1/settings"),
     ] {
         let (status, body) = served.send_json(method, path, &large).await;

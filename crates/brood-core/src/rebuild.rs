@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::aside::Aside;
 use crate::display::has_display;
-use crate::profiles::logins_of_label;
+use crate::logins::logins_of_label;
 use crate::workspace::{
     self, Phase, Plan, Progress, Replacing, Settled, Step, Trust, Up, find, plan_url_with,
 };
@@ -29,7 +29,8 @@ pub async fn rebuild<B: Backend>(
     let mut settled: Settled = request.into();
     let found = find(backend, name).await?;
     let labels = backend.inspect(&found.container).await?.labels;
-    let had = logins_of_label(&labels, name)?;
+    // A label naming a profile is refused, but where this rebuild names a choice (§5).
+    let had = logins_of_label(&labels, name, settled.request.logins.is_some())?;
     settled.request.logins = settled.request.logins.take().or(had);
     let folder = Path::new(&found.source);
     // Its container says where a source came from. One of a brood before that label does not, and
@@ -128,7 +129,7 @@ mod tests {
     use crate::display::DISPLAY_LABEL;
     use crate::fake::FakeBackend;
     use crate::git;
-    use crate::profiles::{LOGINS_LABEL, Logins};
+    use crate::logins::{LOGINS_LABEL, Logins};
     use crate::workspace::{FROM_URL_LABEL, NAME_LABEL, Outcome, Request, SOURCE_LABEL, start};
 
     const IMAGE: &str = r#"{ "image": "debian" }"#;
@@ -484,10 +485,9 @@ mod tests {
     #[tokio::test]
     async fn the_logins_carry_over_and_an_option_wins() {
         let (alpha, env) = source("logins", IMAGE);
-        crate::profiles::make(&env, "work").unwrap();
         let mut backend = started(&alpha, &env).await;
         let labels = &mut backend.info.labels;
-        labels.insert(LOGINS_LABEL.into(), "work".into());
+        labels.insert(LOGINS_LABEL.into(), "host:claude".into());
         let label = |backend: &FakeBackend| {
             let created = backend.created.lock().unwrap();
             created.last().unwrap().labels[LOGINS_LABEL].clone()
@@ -495,7 +495,7 @@ mod tests {
         again(&backend, &env, Request::default(), false)
             .await
             .unwrap();
-        assert_eq!(label(&backend), Logins::parse("work").unwrap().to_string());
+        assert_eq!(label(&backend), "host:claude");
         let request = Request {
             logins: Some(Logins::HOST),
             ..Request::default()
@@ -506,18 +506,40 @@ mod tests {
 
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
     #[tokio::test]
-    async fn a_label_of_the_logins_brood_cannot_read_is_refused_by_name() {
-        let (alpha, env) = source("unread-logins", IMAGE);
-        let mut backend = started(&alpha, &env).await;
-        let labels = &mut backend.info.labels;
-        labels.insert(LOGINS_LABEL.into(), "Work!".into());
-        let refused = again(&backend, &env, Request::default(), false).await;
-        let said = refused.map(|up| up.name).unwrap_err().to_string();
-        assert!(
-            said.contains(LOGINS_LABEL) && said.contains("Work!"),
-            "{said}"
-        );
-        assert!(!calls(&backend).contains(&"create".to_string()));
+    async fn a_label_brood_cannot_read_is_refused_but_made_anew_by_a_choice() {
+        // One that names a profile of an older brood, and one that is no choice at all.
+        for (case, text) in [(0, "host:claude,work:gh"), (1, "Work!")] {
+            let (alpha, env) = source(&format!("unread-label-{case}"), IMAGE);
+            let mut backend = started(&alpha, &env).await;
+            let labels = &mut backend.info.labels;
+            labels.insert(LOGINS_LABEL.into(), text.into());
+            let refused = again(&backend, &env, Request::default(), false).await;
+            let said = refused.map(|up| up.name).unwrap_err().to_string();
+            for named in [
+                LOGINS_LABEL,
+                &format!("'{text}'"),
+                "'alpha'",
+                "cannot be read",
+                "`brood rm alpha`",
+                "`brood rebuild alpha --logins <choice>`",
+            ] {
+                assert!(said.contains(named), "{named}: {said}");
+            }
+            assert!(!calls(&backend).contains(&"create".to_string()));
+            let request = Request {
+                logins: Some(Logins::parse("host:claude").unwrap()),
+                ..Request::default()
+            };
+            again(&backend, &env, request, false).await.unwrap();
+            let created = backend.created.lock().unwrap().last().unwrap().clone();
+            assert_eq!(created.labels[LOGINS_LABEL], "host:claude");
+            let targets: Vec<&str> = created.mounts.iter().map(|m| m.target.as_str()).collect();
+            assert!(targets.contains(&"/brood/claude"), "{targets:?}");
+            assert!(
+                !targets.iter().any(|t| t.starts_with("/brood/gh")),
+                "{targets:?}"
+            );
+        }
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace

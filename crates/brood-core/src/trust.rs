@@ -4,7 +4,7 @@
 //! gave is matched, and one Brood cannot read beyond doubt matches nothing.
 
 use crate::CoreError;
-use crate::profiles::Logins;
+use crate::logins::Logins;
 
 /// An entry of the list, as the user wrote it, and the logins it gives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,11 +207,11 @@ mod tests {
     #[test]
     fn a_star_stands_for_one_last_segment_and_the_nearer_entry_wins() {
         let trusted = list(&[
-            ("gitlab.com/team/*", "work"),
+            ("gitlab.com/team/*", "host:claude"),
             ("gitlab.com/team/public", "none"),
         ]);
         for (path, logins) in [
-            ("team/app", Some("work")),
+            ("team/app", Some("host:claude")),
             ("team/public", Some("none")),
             ("team/group/app", None),
             ("app", None),

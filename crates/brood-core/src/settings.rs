@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::profiles::Logins;
+use crate::logins::Logins;
 use crate::trust::{self, Trusted};
 use crate::workspace::{Request, Settled};
 
@@ -37,7 +37,7 @@ const PROTOCOLS: [&str; 3] = ["http/protobuf", "http/json", "grpc"];
 /// What a setting takes, with its built-in value.
 #[derive(Clone, Copy)]
 enum Kind {
-    /// The choice of logins for a local folder: `host`, `none`, or a profile's name.
+    /// The choice of logins for a local folder: `host`, `none`, `host:claude`, or `host:gh`.
     Logins,
     /// The trusted sources, each with the logins it gives a Git URL's Workspace.
     Trusted,
@@ -82,7 +82,8 @@ impl Kind {
         }
     }
 
-    /// What is wrong with `value`, where it is not allowed.
+    /// What is wrong with `value`, where it is not allowed. A profile an older Brood wrote is no
+    /// choice (SEC-logins-given-from-host §6, §14).
     fn check(self, value: &Value) -> Result<(), String> {
         let allowed = match (self, value) {
             (Kind::Logins, value) => value.as_str().is_some_and(|t| Logins::parse(t).is_ok()),
@@ -97,8 +98,8 @@ impl Kind {
         let takes = match self {
             Kind::Trusted => return trusted(value).map(|_| ()),
             Kind::Logins => {
-                "it takes host, none, or the name of a login profile, with :claude or :gh after it \
-                 for that login alone, or one of each as in host:claude,work:gh"
+                "it takes host or none, or host:claude or host:gh for one login alone; brood \
+                 keeps no profiles"
             }
             Kind::Flag(_) => "it takes true or false",
             Kind::Folder => "it takes an absolute folder of the host",
@@ -125,11 +126,12 @@ fn after_scheme<'a>(url: &'a str, scheme: &str) -> Option<&'a str> {
     start.eq_ignore_ascii_case(scheme).then_some(rest)
 }
 
-/// The trusted sources `value` holds, or what is wrong with it.
+/// The trusted sources `value` holds, or what is wrong with it, such as an entry of an older Brood
+/// that names a profile (SEC-logins-given-from-host §14).
 fn trusted(value: &Value) -> Result<Vec<Trusted>, String> {
     let entries = value.as_object().ok_or(
         "it takes an object that gives each source, such as github.com/hivevm/brood or \
-         github.com/hivevm/*, host, none, or the name of a login profile",
+         github.com/hivevm/*, host or none, or host:claude or host:gh",
     )?;
     let mut list: Vec<Trusted> = Vec::new();
     for (source, logins) in entries {
@@ -140,12 +142,13 @@ fn trusted(value: &Value) -> Result<Vec<Trusted>, String> {
                 twice.source
             ));
         }
-        let logins = logins.as_str().ok_or_else(|| {
-            format!("'{source}' takes host, none, or the name of a login profile")
-        })?;
+        let logins = logins
+            .as_str()
+            .ok_or_else(|| format!("'{source}' takes host or none"))?;
+        let logins = Logins::parse(logins).map_err(|e| format!("'{source}': {e}"))?;
         list.push(Trusted {
             source: source.clone(),
-            logins: Logins::parse(logins).map_err(|e| format!("'{source}': {e}"))?,
+            logins,
         });
     }
     Ok(list)
@@ -277,8 +280,17 @@ impl Kept {
             match kind(key) {
                 None => unknown.push(key.clone()),
                 Some(kind) => kind.check(value).map_err(|why| {
+                    // One trusted entry is mended alone, the others kept.
+                    let one = match kind {
+                        Kind::Trusted => {
+                            ", or `brood logins trust <source> <choice>` or `brood logins untrust \
+                             <source>` mends one entry"
+                        }
+                        _ => "",
+                    };
                     SettingsError::File(format!(
-                        "{}: {key} is {value}; {why}. `brood settings --unset {key}` takes it back",
+                        "{}: {key} is {value}; {why}. `brood settings --unset {key}` takes it \
+                         back{one}",
                         file.display()
                     ))
                 })?,
@@ -585,21 +597,6 @@ pub fn change(
         if let Some(value) = value {
             kind.check(value)
                 .map_err(|why| SettingsError::Refused(format!("{key} cannot be {value}: {why}")))?;
-            // A profile that does not exist would make each start that gets it refuse.
-            let named = match kind {
-                Kind::Logins => Logins::parse(value.as_str().unwrap_or_default())
-                    .into_iter()
-                    .collect(),
-                Kind::Trusted => trusted(value)
-                    .into_iter()
-                    .flatten()
-                    .map(|t| t.logins)
-                    .collect(),
-                _ => Vec::new(),
-            };
-            for logins in &named {
-                profile_exists(env, key, logins)?;
-            }
         }
     }
     update(env, |values| {
@@ -613,18 +610,6 @@ pub fn change(
     })
 }
 
-fn profile_exists(
-    env: &dyn Fn(&str) -> Option<String>,
-    key: &str,
-    logins: &Logins,
-) -> Result<(), SettingsError> {
-    for name in logins.profiles() {
-        crate::profiles::folder(env, name)
-            .map_err(|e| SettingsError::Refused(format!("{key}: {e}")))?;
-    }
-    Ok(())
-}
-
 /// Gives the trusted source `source` the choice `logins`, or takes it off the list with `None`,
 /// and leaves every other one as it is (§7).
 pub fn trust(
@@ -634,9 +619,6 @@ pub fn trust(
 ) -> Result<Kept, SettingsError> {
     let refused = |e: crate::CoreError| SettingsError::Refused(e.to_string());
     trust::check(source).map_err(refused)?;
-    if let Some(logins) = logins {
-        profile_exists(env, LOGINS_TRUSTED, logins)?;
-    }
     update(env, |values| {
         let list = values
             .entry(LOGINS_TRUSTED)
@@ -960,7 +942,7 @@ mod tests {
             .iter()
             .map(|(key, kind)| {
                 let value = match kind {
-                    Kind::Logins => json!("work"),
+                    Kind::Logins => json!("none"),
                     Kind::Trusted => json!({ "example.com/team/*": "host" }),
                     Kind::Flag(built_in) => json!(!built_in),
                     Kind::Folder => json!("/src"),
@@ -985,7 +967,7 @@ mod tests {
                 request: Request::default(),
                 filled: Filled {
                     into_is_default: true,
-                    default_logins: Logins::parse("work").unwrap(),
+                    default_logins: Logins::NONE,
                     trusted: kept.trusted(),
                     clones_in: Some("/src".into()),
                     telemetry,
@@ -1034,7 +1016,44 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.file()).unwrap(), "{");
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+    #[test]
+    fn a_profile_an_older_brood_wrote_is_a_value_not_allowed() {
+        let home = Home::new("older-profiles");
+        let env = home.env();
+        for (key, text) in [
+            (
+                LOGINS_DEFAULT,
+                r#"{ "logins.default": "host:claude,work:gh" }"#,
+            ),
+            (
+                LOGINS_TRUSTED,
+                r#"{ "logins.trusted": { "example.com/team/*": "host:gh,work:claude" } }"#,
+            ),
+        ] {
+            // Read, the file is refused by its key.
+            home.write(text);
+            let error = Kept::read(&env).unwrap_err().to_string();
+            let file = home.file().display().to_string();
+            for said in [file.as_str(), key, "keeps no profiles"] {
+                assert!(error.contains(said), "{said}: {error}");
+            }
+            let mends = error.contains("`brood logins untrust <source>` mends one entry");
+            assert_eq!(mends, key == LOGINS_TRUSTED, "{error}");
+        }
+        for (key, value) in [
+            (LOGINS_DEFAULT, json!("work")),
+            (
+                LOGINS_TRUSTED,
+                json!({ "example.com/b": "host:claude,work:gh" }),
+            ),
+        ] {
+            home.write("{}");
+            let error = change(&env, &set(key, value)).unwrap_err().to_string();
+            assert!(error.contains("keeps no profiles"), "{error}");
+        }
+    }
+
     #[test]
     fn a_change_not_allowed_changes_nothing() {
         let home = Home::new("refused");
@@ -1097,7 +1116,6 @@ mod tests {
         );
         for (source, logins) in [
             ("github.com/*", Some(Logins::HOST)),
-            ("github.com/a/b", Some(Logins::parse("absent").unwrap())),
             ("github.com/a/b", None),
         ] {
             let error = trust(&env, source, logins.as_ref()).unwrap_err();
