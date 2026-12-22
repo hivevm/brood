@@ -16,8 +16,9 @@ The label `brood.logins` (`LOGINS_LABEL`) is read in three places by three rules
   so a profile that container may still use can go.
 
 The design revision of 2026-12-22 found the planners reworked: 5eddd37 had to add the host's
-access to both. The three reads of the label differ today, which no review caught; hand-off c860c85
-found in its first round that "the choice of logins outlived its repository".
+access to both. The three reads of the label differ today, and the removal of a profile passes
+by a container whose label it cannot read; hand-off c860c85 found in its first round that "the
+choice of logins outlived its repository".
 
 One function checks a Definition for both planners. One function reads the label of the logins, and
 each caller meets an unreadable label the same way.
