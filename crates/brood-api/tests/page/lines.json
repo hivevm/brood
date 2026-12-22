@@ -94,5 +94,19 @@
       { "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "<task-notification>\n<task-id>b-1</task-id>\n<status>failed</status>\n<summary>Background command \"cargo test\" failed</summary>\n<result>exit code 101</result>\n</task-notification>" }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-notification" }
     ],
     "shows": [{ "role": "report", "about": "Background command \"cargo test\" failed", "text": "exit code 101", "failed": true, "uuid": "l-notification" }]
+  },
+  {
+    "about": "a prompt in which the user pasted a report and asked about it, in the transcript",
+    "lines": [
+      { "parentUuid": "t-prompt", "isSidechain": false, "userType": "external", "cwd": "/workspaces/alpha", "sessionId": "s-1", "version": "2.1.0", "type": "user", "message": { "role": "user", "content": "<task-notification>\n<task-id>b-1</task-id>\n<status>failed</status>\n<summary>Background command \"cargo test\" failed</summary>\n<result>exit code 101</result>\n</task-notification>\n\nWhat does this mean?" }, "uuid": "t-pasted", "timestamp": "2026-12-20T00:00:08.000Z" }
+    ],
+    "shows": [{ "role": "user", "text": "<task-notification>\n<task-id>b-1</task-id>\n<status>failed</status>\n<summary>Background command \"cargo test\" failed</summary>\n<result>exit code 101</result>\n</task-notification>\n\nWhat does this mean?", "uuid": "t-pasted" }]
+  },
+  {
+    "about": "a prompt in which the user pasted a report and asked about it, live",
+    "lines": [
+      { "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "<task-notification>\n<task-id>b-1</task-id>\n<status>failed</status>\n<summary>Background command \"cargo test\" failed</summary>\n<result>exit code 101</result>\n</task-notification>\n\nWhat does this mean?" }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-pasted" }
+    ],
+    "shows": [{ "role": "user", "text": "<task-notification>\n<task-id>b-1</task-id>\n<status>failed</status>\n<summary>Background command \"cargo test\" failed</summary>\n<result>exit code 101</result>\n</task-notification>\n\nWhat does this mean?", "uuid": "l-pasted" }]
   }
 ]
