@@ -317,17 +317,20 @@ $ brood up ~/src/hello
 $ brood up ~/src/hello --git none
 ```
 
-- With `--git host`, the default, Brood copies what git reads as global on the host:
-  `~/.config/git/config`, `~/.gitconfig`, `ignore`, and `attributes`. It never reads
-  `credentials` or `~/.git-credentials`. The copy lies in `~/.config/brood/git/host`, written anew
-  before each start, and the Workspace reads it at `/brood/git/host` at git's system level.
+- With `--git host`, the default unless `git.default` names another, Brood copies what git reads
+  as global on the host: `~/.config/git/config`, `~/.gitconfig`, `ignore`, and `attributes`. It
+  never reads `credentials` or `~/.git-credentials`. The copy lies in `~/.config/brood/git/host`,
+  written anew before each start, and the Workspace reads it at `/brood/git/host` at git's system
+  level.
 - `git config --global` in the Workspace writes the Workspace's own file, which wins over the
   host's. Nothing a Workspace does reaches your files.
 - `--git none` gives git nothing of the host. A definition that sets `GIT_CONFIG_SYSTEM` or
   `GIT_CONFIG_NOSYSTEM`, or mounts at `/brood/git`, starts only with `--git none`.
 - Where the Workspace gets `gh`'s login, `gh` is git's only credential helper for
   `https://github.com` and `https://gist.github.com`, whichever `--git` you chose. A helper of your
-  own, such as the keychain's, never runs there for GitHub.
+  own, such as the keychain's, never runs there for GitHub. A definition that sets
+  `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, or `GIT_CONFIG_VALUE_*` starts only without `gh`'s
+  login.
 - A container keeps the choice it was created with, which its label `brood.git` names.
   `brood rebuild <name>` keeps it too, and `brood rebuild <name> --git <choice>` changes it.
 - Under SELinux, the copy is a bind of a host folder, so the Workspace runs with
@@ -624,8 +627,8 @@ $ brood up https://github.com/team/hello.git --logins none
   start is refused because the definition reaches a login, the web UI leads to the settings.
 - `brood settings logins.claude off` and `brood settings logins.gh off` keep a login from each
   local folder that names no choice, and `on` gives it. The web UI's *Settings* do so with a switch
-  for each program. A Git URL gets a login only where you name it at its start or trust its
-  source.
+  for Claude Code and a choice of three for GitHub. A Git URL gets a login only where you name it
+  at its start or trust its source.
 - `logins.gh` is `auto` at first: a local folder's Workspace gets `gh`'s login where its
   repository has a remote on `github.com`, in `url` or `pushurl`, as `.git/config` states it.
   Brood reads that file and runs no git, hook, or program. `brood up` names the remote in the phase
@@ -940,6 +943,10 @@ leave it, or turn it back, and Brood decides. A Git URL that no trusted source m
 switch and no login. A Workspace started again keeps the logins its container has, and so does a
 rebuild.
 
+The start form also offers the [git configuration](#git-in-a-workspace), for a local folder and a
+Git URL alike: the host's, none, or a git profile. It stands at `git.default`; choose another, and
+the start names it, as `--git` does. A Workspace started again names the choice its container has.
+
 Each start stands in the list at once and shows there what it reports, so several may run at the
 same time. A start that failed stays until you start it again or dismiss it, and the menu of a
 Workspace shows its start again. A reload of the page forgets these reports, while the starts go on.
@@ -1119,13 +1126,17 @@ shows the history.
 *Settings*, in the menu at the foot of the sidebar, opens a dialog. It sets the colours, light,
 dark, or as the system has them, the text size and the cursor of the terminals, and whether the chat
 suggests the next prompt. Each such change holds at once, also in a terminal that is open, and stays
-in this browser alone. The sections *Claude Code*, *GitHub*, *Git sources*, and *Telemetry* change
-the [settings](#settings) of the host, which `brood` reads too:
+in this browser alone. The sections *Claude Code*, *GitHub*, *Git*, *Git sources*, and *Telemetry*
+change the [settings](#settings) of the host, which `brood` reads too:
 
 - *Claude Code* and *GitHub*: whether Brood installs the program, and whether a local folder's new
   Workspace gets the host's [login](#logins). Claude Code's is a switch of `logins.claude`.
   GitHub's is a choice of `logins.gh`: with a GitHub remote, always, or never. Each leaves the
   other as it is.
+- *Git*: the git configuration of a new Workspace, `git.default`, and a form for each
+  [git profile](#git-in-a-workspace), with its name, address, and signing key, kept in
+  `git.profiles`. A git profile that `git.default` or a container names is not removed: the dialog
+  says what names it.
 - *Git sources*: the folder a Git URL is cloned into, and the [trusted sources](#trusted-sources)
   with the login of each program. A new entry gives `gh`'s login where its host is `github.com`, and
   withholds it elsewhere, until you choose otherwise.

@@ -930,9 +930,9 @@ async fn the_list_answers_any_client_with_the_token() {
         list,
         serde_json::json!([
             { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha",
-              "display": false, "logins": null, "forwards": [] },
+              "display": false, "logins": null, "git": null, "forwards": [] },
             { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta",
-              "display": false, "logins": null, "forwards": [] }
+              "display": false, "logins": null, "git": null, "forwards": [] }
         ])
     );
 }
@@ -941,7 +941,11 @@ async fn the_list_answers_any_client_with_the_token() {
 async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     //! Verifies: SEC-host-display-for-workspace G-26
     let fake = Fake::with(TWO);
-    for (label, value) in [("brood.display", "1"), ("brood.logins", "host:claude")] {
+    for (label, value) in [
+        ("brood.display", "1"),
+        ("brood.logins", "host:claude"),
+        ("brood.git", "work"),
+    ] {
         fake.containers.lock().unwrap()[0]
             .labels
             .insert(label.into(), value.into());
@@ -957,6 +961,9 @@ async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     let list = get("/api/v1/workspaces").await;
     assert_eq!(list[0]["display"], true);
     assert_eq!(list[0]["logins"], "host:claude");
+    // Verifies: SEC-git-config-given-read-only
+    assert_eq!(list[0]["git"], "work");
+    assert_eq!(list[1]["git"], serde_json::Value::Null);
     assert_eq!(list[1]["display"], false);
     // The test's environment names no display.
     let host = get("/api/v1/host/display").await;

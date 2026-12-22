@@ -565,6 +565,9 @@ pub struct WorkspaceView {
     pub display: bool,
     /// The logins its container was created with, so that a client can create it anew with them.
     pub logins: Option<String>,
+    /// The choice of git its container was created with, so that a client can start it with it
+    /// (SEC-git-config-given-read-only §11, §14).
+    pub git: Option<String>,
     /// The ports the daemon forwards for it, each with the error that keeps it closed.
     pub forwards: Vec<ForwardView>,
 }
@@ -609,6 +612,7 @@ impl From<Workspace> for WorkspaceView {
             container: w.container,
             display: w.display,
             logins: w.logins,
+            git: w.git,
             forwards: Vec::new(),
         }
     }
@@ -1804,6 +1808,7 @@ async fn claude<B: Backend>(
         container: container.clone(),
         display: false,
         logins: None,
+        git: None,
     };
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);

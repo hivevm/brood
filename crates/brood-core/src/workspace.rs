@@ -2222,6 +2222,9 @@ pub struct Workspace {
     pub display: bool,
     /// The logins its container was created with, as its label says.
     pub logins: Option<String>,
+    /// The choice of git its container was created with, as its label says
+    /// (SEC-git-config-given-read-only §11).
+    pub git: Option<String>,
 }
 
 /// The Workspaces on the engine, by name (ARC-workspaces-recorded-as-container-labels §2).
@@ -2238,6 +2241,7 @@ pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> 
                 container: c.id,
                 display: has_display(&c.labels),
                 logins: c.labels.get(LOGINS_LABEL).cloned(),
+                git: c.labels.get(crate::git_config::GIT_LABEL).cloned(),
             })
         })
         .collect();
@@ -2892,6 +2896,7 @@ pub(crate) mod tests {
             container: "c1".into(),
             display: false,
             logins: None,
+            git: None,
         }
     }
 
@@ -5258,6 +5263,7 @@ pub(crate) mod tests {
             container: "c1".into(),
             display: false,
             logins: None,
+            git: None,
         };
         for (from_url, volume_clone) in [(false, false), (true, true), (true, false)] {
             (plan.from_url, plan.volume_clone) = (from_url, volume_clone);

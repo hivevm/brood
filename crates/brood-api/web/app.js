@@ -9,7 +9,7 @@ import { Held, isHeld, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import "/pick.js";
 import { isImage } from "/tools.js";
-import { hostSettings, isChoice, loginSources, loginsOf, onChange, openSettings, settings } from "/settings.js";
+import { fillGitChoices, hostSettings, isChoice, isGitChoice, loginSources, loginsOf, onChange, openSettings, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
 const list = $("workspaces");
@@ -422,7 +422,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     } else if (went === "gone") {
       // The container went meanwhile, or a rebuild before lost it, so a start makes the new one.
       const { noCache, ...rest } = request;
-      startOver({ ...rest, source, into: "", logins: request.logins ?? asChoice(had?.logins), display: request.display || had?.display || false });
+      startOver({ ...rest, source, into: "", logins: request.logins ?? asChoice(had?.logins), git: request.git ?? asGit(had?.git), display: request.display || had?.display || false });
     } else closed();
   }, closed);
 }
@@ -431,6 +431,9 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
 // that cannot be read, such as one that names a profile of an older Brood, is left to the start,
 // which refuses it by the label and says what to do (SEC-logins-given-from-host §5).
 const asChoice = (label) => (isChoice(label) ? label : undefined);
+// The label of a container's choice of git, to send again; undefined where it is none
+// (SEC-git-config-given-read-only §11, §14).
+const asGit = (label) => (isGitChoice(label) ? label : undefined);
 
 // Whether `logins`, as a Workspace names them, give Claude Code its login.
 const hasClaude = (logins) => loginSources(logins).claude !== "none";
@@ -645,6 +648,22 @@ $("start-remote").addEventListener("change", () => {
 installs.claude.addEventListener("change", () => {
   if (!installs.claude.checked) $("start-remote").checked = false;
 });
+
+// The choice of git of the start, for a local folder and a Git URL alike. It stands at
+// `git.default` and names nothing until the user chooses another, so that the settings decide
+// (SEC-git-config-given-read-only §14).
+let gitChosen = false;
+const gitChoice = $("start-git");
+const gitPreset = () => hostSettings["git.default"]?.value ?? "host";
+function showGitChoice() {
+  const was = gitChoice.value;
+  fillGitChoices(gitChoice);
+  // A chosen git profile that the settings removed meanwhile is no choice of the user any more.
+  if (gitChoice.value !== was) gitChosen = false;
+  if (!gitChosen) gitChoice.value = gitPreset();
+}
+gitChoice.addEventListener("change", () => { gitChosen = gitChoice.value !== gitPreset(); });
+onChange(showGitChoice);
 
 // The logins Brood gives the Workspace where the start names none: for a local folder, those of
 // the settings, gh's by its GitHub remote; for a Git URL, those of a trusted source whose clone it
@@ -874,6 +893,7 @@ $("start").addEventListener("submit", async (event) => {
   // A choice only where the user turned the switch; otherwise Brood decides (§12).
   const logins = chosenLogins();
   if (logins) request.logins = logins;
+  if (gitChosen) request.git = gitChoice.value;
   // As the Workspace will name its source: a clone in a host folder names its folder there.
   const source = told?.clonesTo ?? (url || path);
   $("clone-from").value = "";
@@ -882,6 +902,8 @@ $("start").addEventListener("submit", async (event) => {
   showInstalls();
   usualOf = null;
   ghTurned = false;
+  gitChosen = false;
+  showGitChoice();
   $("start-remote").checked = false;
   fillIn();
   begin(request, source, told?.name ?? null);
@@ -3426,7 +3448,7 @@ $("stop-workspace").addEventListener("click", async () => {
 function startWorkspace() {
   if ($("menu").matches(":popover-open")) $("menu").hidePopover();
   const workspace = workspaces.find((w) => w.name === selected?.name);
-  if (workspace) begin({ source: workspace.source, into: null, logins: asChoice(workspace.logins) }, workspace.source, workspace.name);
+  if (workspace) begin({ source: workspace.source, into: null, logins: asChoice(workspace.logins), git: asGit(workspace.git) }, workspace.source, workspace.name);
 }
 $("start-workspace").addEventListener("click", startWorkspace);
 $("locked-start").addEventListener("click", startWorkspace);
@@ -3465,7 +3487,7 @@ $("rebuild-workspace").addEventListener("click", () => {
   };
   $("rebuild").showModal();
 });
-const hadBy = ({ logins, display }) => ({ logins, display });
+const hadBy = ({ logins, display, git }) => ({ logins, display, git });
 $("rebuild-cancel").addEventListener("click", () => $("rebuild").close());
 
 // Rebuilds the Workspace selected with the host's display, which a container gets only when it is
