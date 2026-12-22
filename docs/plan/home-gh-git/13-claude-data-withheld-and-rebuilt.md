@@ -10,9 +10,8 @@
 - A container from before has an older Brood's mount of Claude Code's whole folder. Brood tells it
   by a mount of the host's Claude Code folder without the label `brood.claudeData`, and refuses
   its start, from any source, until it is rebuilt. So each such Workspace is rebuilt once. Its
-  rebuild moves it to the layout, and copies the host's `projects/-workspaces-<name>` into the
-  new folder's `projects/` where the new folder has none, and nothing else. The phase
-  `claude-data-moved` says what was copied.
+  rebuild makes it anew in the layout, with a new, empty data folder: Brood copies nothing of the
+  host's folder, since the Workspaces of an older Brood need not work on.
 
 ## Acceptance criteria
 
@@ -27,19 +26,16 @@
       is kept and bound as for a withheld login; rebuilt again with `host`, its data of each use is
       bound again (OPS-claude-data-kept-per-workspace §9).
 - [ ] Given a container without `brood.claudeData` and a host `projects/-workspaces-<name>`, when it
-      is rebuilt, then the new folder's `projects/` holds a copy of it alone, the host's copy is
-      unchanged, and `claude-data-moved` names it; where the new folder has a `projects/` already,
-      nothing is copied (OPS-claude-data-kept-per-workspace §12).
+      is rebuilt, then the new data folder holds nothing of the host's folder, and the host's copy
+      is unchanged (OPS-claude-data-kept-per-workspace §12).
 - [ ] Given such a container, when `brood up` or the API starts it by any source, then the start
       is refused before the engine starts it or anything runs in it, naming the Workspace and
       `brood rebuild <name>`
       (OPS-claude-data-kept-per-workspace §12; SEC-home-mounted-by-named-folders §4, §5).
 - [ ] Given a container that ticket 12's layout made, with the label `brood.claudeData`, when it
       starts again, then it starts (SEC-home-mounted-by-named-folders §4).
-- [ ] Given a moved Workspace, when its conversations are listed, then those of its folder from
-      before are there (G-36).
 - [ ] Each test carries `Verifies: OPS-claude-data-kept-per-workspace`; the handbook's *Rebuild a
-      Workspace* names the move.
+      Workspace* says that the conversations from before stay in the host's folder.
 
 ## Read first
 

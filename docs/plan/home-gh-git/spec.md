@@ -67,10 +67,10 @@ What changes, and the tests that pin it today:
   keep what they check: the default, the choice per program, the refusals of clause 3 and 4, the
   file endpoint, the label kept, the trusted sources and clones.
 - **Old records.** A label `brood.logins`, a trusted entry, or `logins.default` may name a profile.
-  A label with a profile is refused for a start and for a rebuild without a choice, and a rebuild
-  with a choice makes the container anew. A trusted entry with a profile withholds that login and
-  names the entry. `logins.default` is read where neither new key stands, a profile in it as
-  `off`, and the first write of a login key removes it. The folder `brood/logins` stays untouched.
+  The containers and settings of an older Brood need not work on (the maintainer, 2026-12-22). A
+  label that is no choice is refused for a start and for a rebuild without a choice, and a rebuild
+  with a choice makes the container anew. A trusted entry with a profile is a value not allowed.
+  `logins.default` is a key Brood does not know. The folder `brood/logins` is not read.
 - **`gh`'s login.** Brood binds the host's whole `gh` folder today. After this work it binds the
   host's `hosts.yml` alone. An existing container with the old mount of the whole folder, told by
   its source, is refused at its start until it is rebuilt, as a mount of the home is. So each such
@@ -81,8 +81,8 @@ What changes, and the tests that pin it today:
   `claude_runs_with_the_hosts_logins_in_every_workspace` and the mount tests of the module `claude`
   pin the target and the variable; they change to the layout of the base with its overlays. An
   existing container with the whole folder, told by its source and the missing label of the data
-  folder, is refused at its start until it is rebuilt. Its rebuild copies its own project's
-  transcripts into its new folder, so G-36's list keeps them.
+  folder, is refused at its start until it is rebuilt. Its rebuild makes it anew with an empty data
+  folder; its conversations from before stay in the host's folder.
 - **Settings.** `brood settings`, `GET`/`PATCH /api/v1/settings`, and the dialog's sections of
   Claude Code, GitHub, Git sources, and Telemetry stay. `logins.default` goes from the list of
   keys; `logins.claude`, `logins.gh`, `git.default`, `git.profiles`, and `claude.dataFolder` come.
@@ -126,8 +126,8 @@ What changes, and the tests that pin it today:
 8. As a user, I want a sign-in or renewal of `gh` in a Workspace to reach the host and the others,
    so that I sign in where I work.
 9. As a user, I want no Workspace to set the aliases or programs my host's `gh` runs.
-10. As a user whose older Brood kept profiles, I want my old settings read without widening a
-    login, and a container of a profile refused with how to rebuild it.
+10. As a user whose older Brood kept profiles, I want a container of a profile refused with how to
+    rebuild it, and an old setting refused by its key, so that no login is widened.
 11. As a user, I want my git identity in each Workspace, so that commits carry my name and address.
 12. As a user with work and private repositories, I want git profiles chosen at the start, so that
     identities stay apart.
@@ -162,8 +162,8 @@ What changes, and the tests that pin it today:
   the host folders of both programs. It must tell Brood's own mounts from the Definition's, also on
   an existing container.
 - **The choice of logins** keeps its grammar with `host` and `none` alone. The reading of the label
-  `brood.logins` stays in one function, with a refusal that tells a profile apart. The module
-  `profiles` goes. The settings gain the two login keys and read `logins.default` once.
+  `brood.logins` stays in one function, with a refusal that names how to rebuild. The module
+  `profiles` goes. The settings gain the two login keys; `logins.default` is not read.
 - **A GitHub remote** is read from the repository's own configuration files, without running git
   hooks or programs the repository names, before any `insteadOf`.
 - **`gh`'s login** is one file bind at `hosts.yml` in the target folder. The engine makes that

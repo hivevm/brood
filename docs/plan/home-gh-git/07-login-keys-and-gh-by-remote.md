@@ -8,8 +8,8 @@ Workspace gets `gh`'s login where its folder's repository has a GitHub remote, a
 `logins-by-remote` names the remote it found, or that it found none. A Git URL gets no login by
 either key.
 
-The CLI and the API set them. An older `logins.default` is read where neither key stands, and
-the first write of either key writes both and removes it. The web UI's sections follow in
+The CLI and the API set them. A `logins.default` of an older Brood is a key Brood does not know,
+and is not read: the settings of an older Brood need not work on. The web UI's sections follow in
 ticket 08.
 
 ## Acceptance criteria
@@ -28,12 +28,10 @@ ticket 08.
       when Brood reads its remotes, then it runs none of them (SEC-logins-given-from-host §18).
 - [ ] Given `logins.claude` `on`, `logins.gh` `on`, and a GitHub Git URL, when it starts without a
       choice, then the request holds no login (API-settings-file-with-program-keys §4).
-- [ ] Given a file with `logins.default: "host:claude"` and neither new key, when it is read, then
-      `logins.claude` is `on` and `logins.gh` `off`, each listed as coming from `logins.default`,
-      no key named unknown; a profile in it reads as `off` (SEC-logins-given-from-host §7;
-      API-settings-file-with-program-keys §6, §7).
-- [ ] Given that file, when `brood settings logins.gh on` runs, then the file holds both new keys
-      and no `logins.default`, and every other key as it was (SEC-logins-given-from-host §7).
+- [ ] Given a file with `logins.default: "none"` and neither new key, when it is read, then
+      `logins.claude` is `on` and `logins.gh` `auto`, each built-in, and `logins.default` is named
+      as a key Brood does not know (SEC-logins-given-from-host §7;
+      API-settings-file-with-program-keys §6).
 - [ ] Given `brood settings logins.default host` or a `PATCH` of `logins.default`, when it runs,
       then it is refused, the API with status 400, and the file is unchanged
       (API-settings-file-with-program-keys §7, §8).
