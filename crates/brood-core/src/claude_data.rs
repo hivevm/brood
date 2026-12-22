@@ -179,8 +179,9 @@ pub fn recorded(source: &str) -> String {
 pub struct Data {
     /// The data folder, which holds the folder of each Workspace (§1).
     pub folder: PathBuf,
-    /// The host's Claude Code folder, the base (§4).
-    pub host: PathBuf,
+    /// The host's Claude Code folder, the base, where the Workspace gets the login (§4); `None`
+    /// where it is withheld (§8).
+    pub host: Option<PathBuf>,
     /// Where the base lies in the container (§2).
     pub target: String,
 }
@@ -237,60 +238,55 @@ impl Data {
         )))
     }
 
-    /// Lays the data of the Workspace `name` of `source` out for a new container (§2 to §7): it
-    /// reads the names of the host's top-level entries, refuses a symbolic link among them, creates
-    /// what is missing on the host and the Workspace's folder with its record, and gives the
-    /// mounts over the base, the seed's variable, and the entries it does not know.
+    /// Lays the data of the Workspace `name` of `source` out for a new container (§2 to §8): it
+    /// creates the Workspace's folder with its record, and gives what the container binds of it.
+    /// With the login, it reads the names of the host's top-level entries, refuses a symbolic link
+    /// among them, creates what is missing on the host, and gives the mounts over the base, the
+    /// seed's variable, and the entries it does not know. Without it, it gives the subfolder
+    /// `config` alone at the target.
     pub fn lay_out(&self, name: &str, source: &str) -> Result<Layout, CoreError> {
-        crate::claude::create_missing(std::slice::from_ref(&self.host))?;
-        let mut entries = self.names()?;
-        if let Some(link) = entries.iter().find(|(_, link)| *link) {
-            return Err(CoreError::Workspace(format!(
-                "the entry {} of the host's Claude Code folder {} is a symbolic link, which brood \
-                 binds into no Workspace, wherever it leads; put the file or folder itself there",
-                link.0,
-                self.host.display()
-            )));
-        }
-        self.make_missing()?;
-        for made in PLACES
-            .iter()
-            .chain(SETTINGS_FOLDERS)
-            .chain(SETTINGS_FILES.iter().map(|(f, _)| f))
-        {
-            if !entries.iter().any(|(n, _)| n == made) {
-                entries.push(((*made).to_string(), false));
-            }
-        }
-        entries.sort();
+        let entries = match &self.host {
+            Some(host) => Some(base_entries(host)?),
+            None => None,
+        };
         // The record first, so that no folder of a Workspace lies there without one (§3).
         crate::claude::create_missing(std::slice::from_ref(&self.folder))?;
         std::fs::write(self.record(name), format!("{}\n", recorded(source)))
             .map_err(CoreError::Io)?;
         let own = self.of(name);
         crate::claude::create_missing(std::slice::from_ref(&own))?;
-        let places: Vec<PathBuf> = PLACES.iter().map(|p| own.join(p)).collect();
-        crate::claude::create_missing(&places)?;
-        let at = |entry: &str| format!("{}/{entry}", self.target.trim_end_matches('/'));
         let mut layout = Layout {
             folder: own.clone(),
             ..Layout::default()
         };
+        let (Some(host), Some(entries)) = (&self.host, entries) else {
+            // Withheld: nothing of the host's folder, and no place of each use (§8).
+            let config = own.join(CONFIG);
+            crate::claude::create_missing(std::slice::from_ref(&config))?;
+            layout
+                .mounts
+                .push(bind(&config, self.target.clone(), false));
+            layout.withheld = true;
+            return Ok(layout);
+        };
+        let places: Vec<PathBuf> = PLACES.iter().map(|p| own.join(p)).collect();
+        crate::claude::create_missing(&places)?;
+        let at = |entry: &str| format!("{}/{entry}", self.target.trim_end_matches('/'));
         for place in PLACES {
             layout.mounts.push(bind(&own.join(place), at(place), false));
         }
-        for (entry, _) in &entries {
+        for entry in &entries {
             if PLACES.contains(&entry.as_str()) || is_shared(entry) {
                 continue;
             }
-            let source = self.host.join(entry);
+            let source = host.join(entry);
             layout.mounts.push(bind(&source, at(entry), true));
             layout.read_only.push(source);
             if !is_known(entry) {
                 layout.unknown.push(entry.clone());
             }
         }
-        let plugins = self.host.join("plugins");
+        let plugins = host.join("plugins");
         layout
             .mounts
             .push(bind(&plugins, SEED_TARGET.to_string(), true));
@@ -300,51 +296,84 @@ impl Data {
             .push((SEED_VARIABLE.to_string(), SEED_TARGET.to_string()));
         Ok(layout)
     }
+}
 
-    /// The names of the host folder's top-level entries, each with whether it is a symbolic link.
-    /// Nothing else of them is read (§6; SEC-logins-given-from-host §10).
-    fn names(&self) -> Result<Vec<(String, bool)>, CoreError> {
-        let unreadable = |e: std::io::Error| {
-            CoreError::Workspace(format!(
-                "brood cannot read the names in the host's Claude Code folder {}: {e}",
-                self.host.display()
-            ))
-        };
-        let mut names = Vec::new();
-        for entry in std::fs::read_dir(&self.host).map_err(unreadable)? {
-            let entry = entry.map_err(unreadable)?;
-            let link = entry.file_type().map_err(unreadable)?.is_symlink();
-            names.push((entry.file_name().to_string_lossy().into_owned(), link));
-        }
-        Ok(names)
-    }
+/// The subfolder of a Workspace's folder that a Workspace without the login gets as its folder of
+/// Claude Code (§8).
+pub const CONFIG: &str = "config";
 
-    /// Creates on the host each place, settings folder, and settings file that is missing, so that
-    /// the engine creates none (§5, §6).
-    fn make_missing(&self) -> Result<(), CoreError> {
-        let folders: Vec<PathBuf> = PLACES
-            .iter()
-            .chain(SETTINGS_FOLDERS)
-            .map(|f| self.host.join(f))
-            .filter(|f| std::fs::symlink_metadata(f).is_err())
-            .collect();
-        crate::claude::create_missing(&folders)?;
-        for (file, content) in SETTINGS_FILES {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-            let made = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(self.host.join(file));
-            match made {
-                Ok(mut made) => made.write_all(content.as_bytes()).map_err(CoreError::Io)?,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(CoreError::Io(e)),
-            }
-        }
-        Ok(())
+/// The names of the top-level entries of the host's folder `host`, made first where it is
+/// missing, with what the host lacks of the places and the settings; a symbolic link among them is
+/// refused (§5, §6).
+fn base_entries(host: &Path) -> Result<Vec<String>, CoreError> {
+    crate::claude::create_missing(&[host.to_path_buf()])?;
+    let mut entries = names(host)?;
+    if let Some(link) = entries.iter().find(|(_, link)| *link) {
+        return Err(CoreError::Workspace(format!(
+            "the entry {} of the host's Claude Code folder {} is a symbolic link, which brood \
+             binds into no Workspace, wherever it leads; put the file or folder itself there",
+            link.0,
+            host.display()
+        )));
     }
+    make_missing(host)?;
+    for made in PLACES
+        .iter()
+        .chain(SETTINGS_FOLDERS)
+        .chain(SETTINGS_FILES.iter().map(|(f, _)| f))
+    {
+        if !entries.iter().any(|(n, _)| n == made) {
+            entries.push(((*made).to_string(), false));
+        }
+    }
+    let mut entries: Vec<String> = entries.into_iter().map(|(n, _)| n).collect();
+    entries.sort();
+    Ok(entries)
+}
+
+/// The names of the top-level entries of the host's folder `host`, each with whether it is a
+/// symbolic link. Nothing else of them is read (§6; SEC-logins-given-from-host §10).
+fn names(host: &Path) -> Result<Vec<(String, bool)>, CoreError> {
+    let unreadable = |e: std::io::Error| {
+        CoreError::Workspace(format!(
+            "brood cannot read the names in the host's Claude Code folder {}: {e}",
+            host.display()
+        ))
+    };
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir(host).map_err(unreadable)? {
+        let entry = entry.map_err(unreadable)?;
+        let link = entry.file_type().map_err(unreadable)?.is_symlink();
+        names.push((entry.file_name().to_string_lossy().into_owned(), link));
+    }
+    Ok(names)
+}
+
+/// Creates in the host's folder `host` each place, settings folder, and settings file that is
+/// missing, so that the engine creates none (§5, §6).
+fn make_missing(host: &Path) -> Result<(), CoreError> {
+    let folders: Vec<PathBuf> = PLACES
+        .iter()
+        .chain(SETTINGS_FOLDERS)
+        .map(|f| host.join(f))
+        .filter(|f| std::fs::symlink_metadata(f).is_err())
+        .collect();
+    crate::claude::create_missing(&folders)?;
+    for (file, content) in SETTINGS_FILES {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(host.join(file));
+        match made {
+            Ok(mut made) => made.write_all(content.as_bytes()).map_err(CoreError::Io)?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(CoreError::Io(e)),
+        }
+    }
+    Ok(())
 }
 
 /// What a new container gets of Claude Code's data beside the base.
@@ -352,7 +381,7 @@ impl Data {
 pub struct Layout {
     /// The Workspace's folder (§2).
     pub folder: PathBuf,
-    /// The mounts over the base, and the seed (§5, §6).
+    /// The mounts over the base, and the seed (§5, §6); or the subfolder `config` alone (§8).
     pub mounts: Vec<Mount>,
     /// The seed's variable (§6).
     pub env: Vec<(String, String)>,
@@ -360,16 +389,25 @@ pub struct Layout {
     pub read_only: Vec<PathBuf>,
     /// The top-level entries Brood does not know, bound read-only (§6).
     pub unknown: Vec<String>,
+    /// The login is withheld (§8).
+    pub withheld: bool,
 }
 
 impl Layout {
     /// The sentence of the phase `claude-data` (§13).
     pub fn said(&self) -> String {
-        format!(
-            "Claude Code keeps this Workspace's data in {}; the login, the base, and the settings \
-             come from the host, the settings read-only",
-            self.folder.display()
-        )
+        match self.withheld {
+            false => format!(
+                "Claude Code keeps this Workspace's data in {}; the login, the base, and the \
+                 settings come from the host, the settings read-only",
+                self.folder.display()
+            ),
+            true => format!(
+                "Claude Code keeps this Workspace's data and configuration in {}; neither the \
+                 login, nor the base, nor the settings come from the host",
+                self.folder.join(CONFIG).display()
+            ),
+        }
     }
 
     /// The sentence of the phase `claude-data-shared`, where an entry is unknown (§6).
@@ -386,19 +424,17 @@ impl Layout {
 
 /// Makes again, for a start of a container whose own folder of data is `own`, what its binds need
 /// and that folder or the host's folder `host` lost since: the engine binds no missing source (§5,
-/// §6).
+/// §6, §8). `host` is `None` for a container without the login.
 pub fn remake(host: Option<&Path>, own: &Path) -> Result<(), CoreError> {
-    if let Some(host) = host {
-        let data = Data {
-            folder: PathBuf::new(),
-            host: host.to_path_buf(),
-            target: String::new(),
-        };
-        crate::claude::create_missing(std::slice::from_ref(&data.host))?;
-        data.make_missing()?;
-    }
-    let places: Vec<PathBuf> = PLACES.iter().map(|p| own.join(p)).collect();
-    crate::claude::create_missing(&places)
+    let folders: Vec<PathBuf> = match host {
+        Some(host) => {
+            crate::claude::create_missing(&[host.to_path_buf()])?;
+            make_missing(host)?;
+            PLACES.iter().map(|p| own.join(p)).collect()
+        }
+        None => vec![own.join(CONFIG)],
+    };
+    crate::claude::create_missing(&folders)
 }
 
 /// Fails the start where an entry of `read_only`, read for it, has vanished, or became a symbolic
@@ -732,7 +768,7 @@ mod tests {
         // A name never takes the place of a record.
         let data = Data {
             folder: host.data(),
-            host: host.claude(),
+            host: Some(host.claude()),
             target: "/brood/claude".into(),
         };
         let error = data.take_up("alpha.brood-source", "/src").unwrap_err();
@@ -1174,5 +1210,296 @@ mod tests {
                 .iter()
                 .all(|c| !c.starts_with("start"))
         );
+    }
+
+    /// The request of a start or rebuild with the logins of `text`.
+    fn with_logins(text: &str) -> Request {
+        Request {
+            logins: Some(crate::logins::Logins::parse(text).unwrap()),
+            ..Request::default()
+        }
+    }
+
+    /// Rebuilds `alpha` on `backend`, whose container is the last one created, with `request`.
+    async fn rebuilt(
+        host: &Host,
+        backend: &mut FakeBackend,
+        request: Request,
+    ) -> (
+        Result<crate::workspace::Up, CoreError>,
+        Vec<(String, String)>,
+    ) {
+        backend.info.labels = created(backend).labels;
+        let phases = Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            let detail = p.detail().unwrap_or_default().to_string();
+            phases.lock().unwrap().push((p.key().to_string(), detail));
+        };
+        let env = host.env();
+        let up = crate::rebuild::rebuild(
+            &*backend,
+            "alpha",
+            "1000:1000",
+            &env,
+            request,
+            false,
+            &progress,
+        )
+        .await;
+        (up, phases.into_inner().unwrap())
+    }
+
+    /// Asserts that `spec` binds the Workspace's own `config` alone of Claude Code, at the target,
+    /// as a container without the login does (§8).
+    fn bound_withheld(host: &Host, spec: &ContainerSpec) {
+        let config = host.data().join("alpha/config");
+        let binds = binds(spec);
+        let of_claude: Vec<_> = binds
+            .iter()
+            .filter(|(from, target, _)| {
+                target.starts_with("/brood/claude")
+                    || from.starts_with(host.claude().to_str().unwrap())
+            })
+            .collect();
+        assert_eq!(
+            of_claude,
+            [&(config.display().to_string(), "/brood/claude".into(), false)],
+            "{binds:?}"
+        );
+        assert!(
+            spec.env
+                .contains(&"CLAUDE_CONFIG_DIR=/brood/claude".to_string())
+        );
+        assert!(spec.env.iter().all(|e| !e.starts_with(SEED_VARIABLE)));
+        assert_eq!(
+            spec.labels[DATA_LABEL],
+            host.data().join("alpha").display().to_string()
+        );
+    }
+
+    #[tokio::test]
+    async fn without_the_login_the_workspace_gets_its_own_config_and_nothing_of_the_hosts_folder() {
+        let host = Host::new("withheld");
+        std::fs::write(host.claude().join("settings.json"), "{}").unwrap();
+        let source = host.source("src", IMAGE);
+        let backend = FakeBackend::default();
+        let settled = Settled {
+            request: with_logins("host:gh"),
+            filled: Filled::default(),
+        };
+        let phases = Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            let detail = p.detail().unwrap_or_default().to_string();
+            phases.lock().unwrap().push((p.key().to_string(), detail));
+        };
+        let env = host.env();
+        start(
+            || Ok(&backend),
+            source.to_str().unwrap(),
+            None,
+            "1000:1000",
+            &env,
+            settled,
+            &progress,
+        )
+        .await
+        .unwrap();
+        let spec = created(&backend);
+        bound_withheld(&host, &spec);
+        let own = host.data().join("alpha");
+        let config = own.join("config");
+        assert_eq!(mode(&config), 0o700);
+        // No place lies in `config`, and Brood writes no `.claude.json` there; nothing of the host's
+        // folder is made either.
+        assert_eq!(std::fs::read_dir(&config).unwrap().count(), 0);
+        let made: Vec<_> = std::fs::read_dir(&own)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(made, ["config"]);
+        assert!(!host.claude().join("projects").exists());
+        // The phase says that neither the base nor the settings come from the host.
+        let phases = phases.into_inner().unwrap();
+        let said = phases.iter().find(|(k, _)| k == "claude-data");
+        assert!(
+            said.is_some_and(|(_, d)| d.contains(&config.display().to_string())
+                && d.contains("neither the login, nor the base, nor the settings")),
+            "{phases:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rebuild_keeps_the_folder_and_binds_it_as_the_new_logins_ask() {
+        let host = Host::new("rebuild");
+        let source = host.source("src", IMAGE);
+        let mut backend = FakeBackend::default();
+        host.start(&backend, &source, Filled::default())
+            .await
+            .0
+            .unwrap();
+        let own = host.data().join("alpha");
+        std::fs::write(own.join("projects/kept.jsonl"), "").unwrap();
+        // Without the login: the folder stays, and `config` alone is bound.
+        let (up, phases) = rebuilt(&host, &mut backend, with_logins("host:gh")).await;
+        up.unwrap();
+        bound_withheld(&host, &created(&backend));
+        assert!(
+            phases.iter().any(|(k, _)| k == "claude-data-kept"),
+            "{phases:?}"
+        );
+        assert!(own.join("projects/kept.jsonl").exists());
+        // With it again: the data of each use is bound again.
+        let (up, _) = rebuilt(&host, &mut backend, with_logins("host")).await;
+        up.unwrap();
+        let binds = binds(&created(&backend));
+        let projects = own.join("projects").display().to_string();
+        assert!(
+            binds.contains(&(projects, "/brood/claude/projects".into(), false)),
+            "{binds:?}"
+        );
+        assert!(own.join("projects/kept.jsonl").exists());
+    }
+
+    /// A backend whose Workspace `alpha` of `source` an older Brood made: the host's whole Claude
+    /// Code folder bound, without the label `brood.claudeData`.
+    fn from_before(host: &Host, source: &Path) -> FakeBackend {
+        let labels: std::collections::HashMap<String, String> = [
+            (
+                crate::workspace::NAME_LABEL.to_string(),
+                "alpha".to_string(),
+            ),
+            (
+                crate::workspace::SOURCE_LABEL.to_string(),
+                source.display().to_string(),
+            ),
+            (crate::logins::LOGINS_LABEL.to_string(), "host".to_string()),
+        ]
+        .into();
+        FakeBackend {
+            info: crate::ContainerInfo {
+                labels: labels.clone(),
+                binds: vec![(host.claude().display().to_string(), "/brood/claude".into())],
+                ..Default::default()
+            },
+            containers: Mutex::new(vec![crate::ContainerSummary {
+                id: "old".into(),
+                labels,
+                state: "exited".into(),
+            }]),
+            ..FakeBackend::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_container_from_before_is_refused_until_rebuilt_and_its_rebuild_copies_nothing() {
+        let host = Host::new("before");
+        let source = host.source("src", IMAGE);
+        let transcripts = host.claude().join("projects/-workspaces-alpha");
+        std::fs::create_dir_all(&transcripts).unwrap();
+        std::fs::write(transcripts.join("t.jsonl"), "x").unwrap();
+        // Its start is refused before the engine starts it, by its name and the rebuild.
+        let backend = from_before(&host, &source);
+        let (up, _) = host.start(&backend, &source, Filled::default()).await;
+        let error = up.unwrap_err().to_string();
+        for named in [
+            "'alpha'",
+            "`brood rebuild alpha`",
+            &host.claude().display().to_string(),
+        ] {
+            assert!(error.contains(named), "{named}: {error}");
+        }
+        assert!(
+            backend
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|c| !c.starts_with("start"))
+        );
+        // Its rebuild makes it anew in the layout, with a new, empty folder.
+        let mut backend = from_before(&host, &source);
+        let env = host.env();
+        crate::rebuild::rebuild(
+            &backend,
+            "alpha",
+            "1000:1000",
+            &env,
+            Request::default(),
+            false,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        let own = host.data().join("alpha");
+        assert_eq!(std::fs::read_dir(own.join("projects")).unwrap().count(), 0);
+        assert_eq!(
+            std::fs::read_to_string(transcripts.join("t.jsonl")).unwrap(),
+            "x"
+        );
+        let spec = created(&backend);
+        assert_eq!(spec.labels[DATA_LABEL], own.display().to_string());
+        // And the new container starts again.
+        backend.info.labels = spec.labels.clone();
+        backend.info.binds = binds(&spec).into_iter().map(|(s, t, _)| (s, t)).collect();
+        for c in backend.containers.lock().unwrap().iter_mut() {
+            c.state = "exited".into();
+        }
+        let planned = plan(&source, &host.env()).unwrap();
+        up_with(&backend, planned, &|_| {}).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_container_without_the_login_starts_again() {
+        let host = Host::new("withheld-again");
+        let source = host.source("src", IMAGE);
+        let backend = FakeBackend::default();
+        let settled = Settled {
+            request: with_logins("none"),
+            filled: Filled::default(),
+        };
+        let env = host.env();
+        start(
+            || Ok(&backend),
+            source.to_str().unwrap(),
+            None,
+            "1000:1000",
+            &env,
+            settled,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        let spec = created(&backend);
+        std::fs::remove_dir_all(host.data().join("alpha/config")).unwrap();
+        let backend = FakeBackend {
+            info: crate::ContainerInfo {
+                labels: spec.labels.clone(),
+                binds: binds(&spec).into_iter().map(|(s, t, _)| (s, t)).collect(),
+                ..Default::default()
+            },
+            containers: Mutex::new(vec![crate::ContainerSummary {
+                id: "c1".into(),
+                labels: spec.labels.clone(),
+                state: "exited".into(),
+            }]),
+            ..FakeBackend::default()
+        };
+        let planned = plan(&source, &host.env()).unwrap();
+        up_with(&backend, planned, &|_| {}).await.unwrap();
+        // Its own `config` is made again, and nothing of the host's places.
+        assert!(host.data().join("alpha/config").is_dir());
+        assert!(!host.data().join("alpha/projects").exists());
+        // Beside its own `config`, the host's whole folder is no mount of Brood's.
+        let planned = plan(&source, &host.env()).unwrap();
+        let mut with_base: Vec<(String, String)> =
+            binds(&spec).into_iter().map(|(s, t, _)| (s, t)).collect();
+        with_base.push((host.claude().display().to_string(), "/x".into()));
+        let label = PathBuf::from(&spec.labels[DATA_LABEL]);
+        let file = &planned.definition.file;
+        let error = planned
+            .held
+            .refuse("alpha", file, &with_base, Some(&source), Some(&label))
+            .unwrap_err();
+        assert!(error.to_string().contains("/.claude → /x"), "{error}");
     }
 }

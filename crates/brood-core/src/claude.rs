@@ -96,9 +96,9 @@ pub struct Shared {
     pub withheld: bool,
     /// Each mount of the Definition that was left out, and what lies there now, as a sentence (§8).
     pub replaced: Vec<String>,
-    /// The host's Claude Code folder and its target, where the Workspace gets that login
-    /// (OPS-claude-data-kept-per-workspace §4).
-    pub claude_base: Option<(PathBuf, String)>,
+    /// The host's Claude Code folder, where the Workspace gets that login, and the target of
+    /// Claude Code's folder (OPS-claude-data-kept-per-workspace §2, §4).
+    pub claude_base: Option<(Option<PathBuf>, String)>,
     /// What the Workspace's data of Claude Code needs, where it gets that login
     /// (OPS-claude-data-kept-per-workspace §2).
     pub claude_data: Option<crate::claude_data::Data>,
@@ -217,22 +217,32 @@ pub fn apply(
     let mut shared = Shared::default();
     for login in Login::ALL {
         let own = || own.iter().filter(|(l, _)| *l == login).map(|(_, m)| m);
-        if !choice.gives(login) {
+        let given = choice.gives(login);
+        if !given && login == Login::Gh {
             let now = || format!("the Workspace gets no login of {}", login.name());
             shared.replaced.extend(own().map(|m| left_out(m, now())));
             continue;
         }
+        // Without its login, Claude Code still gets a folder of the Workspace's own at the same
+        // place (OPS-claude-data-kept-per-workspace §2, §8).
+        let what = match given {
+            true => "login",
+            false => "folder",
+        };
         if definition.remote_env.contains_key(login.variable()) {
             return Err(refuse(format!(
-                "remoteEnv: {} would hide the {} login this Workspace gets; \
+                "remoteEnv: {} would hide the {} {what} this Workspace gets; \
                  set it in containerEnv instead",
                 login.variable(),
                 login.name()
             )));
         }
-        let folder = host_login(login, env)?;
+        let folder = match given {
+            true => Some(host_login(login, env)?),
+            false => None,
+        };
         // Made where it is missing: the engine binds no missing source.
-        shared.folders.push(folder.clone());
+        shared.folders.extend(folder.clone());
         let named = definition.container_env.get(login.variable());
         let target = match named.filter(|target| !target.is_empty()) {
             Some(target) => target.clone(),
@@ -255,7 +265,7 @@ pub fn apply(
         };
         if lies_there(&definition.workspace_mount) {
             return Err(refuse(format!(
-                "the Workspace's folder takes the place where it gets the {} login ({target}); \
+                "the Workspace's folder takes the place where it gets the {} {what} ({target}); \
                  point {} in containerEnv elsewhere",
                 login.name(),
                 login.variable()
@@ -271,7 +281,13 @@ pub fn apply(
                 added.target, target
             )));
         }
-        let now = || format!("the Workspace gets {} at {target}", whose(login));
+        let now = || match given {
+            true => format!("the Workspace gets {} at {target}", whose(login)),
+            false => format!(
+                "the Workspace gets no login of {}, and a folder of its own at {target}",
+                login.name()
+            ),
+        };
         shared.replaced.extend(own().map(|m| left_out(m, now())));
         definition.mounts.retain(|mount| {
             let is_replaced = lies_there(mount);
@@ -282,12 +298,17 @@ pub fn apply(
         });
         match login {
             Login::Claude => {
-                shared.claude_base = Some((folder.clone(), target.clone()));
-                shared.mounts.push(login_mount(&folder, target));
+                // Withheld, the Workspace's own folder is bound there when its container is
+                // created (OPS-claude-data-kept-per-workspace §8).
+                if let Some(folder) = &folder {
+                    shared.mounts.push(login_mount(folder, target.clone()));
+                }
+                shared.claude_base = Some((folder, target));
             }
             // `gh`'s login is its `hosts.yml` alone. `gh` writes it in place, so a bind of the
             // file stays shared; its folder and `config.yml` stay the Workspace's own (§3).
             Login::Gh => {
+                let Some(folder) = folder else { continue };
                 let file = folder.join(login.file());
                 let at = Path::new(&target).join(login.file());
                 shared.files.push(file.clone());
@@ -786,8 +807,15 @@ pub(crate) mod tests {
             ("host:claude", Login::Claude, Login::Gh),
         ] {
             let mut d = definition(mounts(), &[]);
-            // The variable of a login that is withheld hides nothing.
+            // The variable of `gh`'s login withheld hides nothing; Claude Code's folder hides its
+            // own folder, which a Workspace without the login gets
+            // (OPS-claude-data-kept-per-workspace §2).
             d.remote_env.insert(withheld.variable().into(), None);
+            if withheld == Login::Claude {
+                let error = apply(&mut d.clone(), &host(HOME), &choice(text)).unwrap_err();
+                assert!(error.to_string().contains("Claude Code folder"), "{error}");
+                d.remote_env.clear();
+            }
             let shared = apply(&mut d, &host(HOME), &choice(text)).unwrap();
             assert!(d.mounts.is_empty() && !shared.withheld, "{text}");
             let folder = given.host_folder(&host(HOME)).unwrap();

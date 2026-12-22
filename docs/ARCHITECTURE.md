@@ -452,15 +452,19 @@ The files and processes services ride the same tunnel (G-7):
    and a rebuild each refuse a label it cannot read, such as one that names a profile of an older
    Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
    container refuses, before anything runs in it, each bind its inspection shows that the module
-   `home` lets pass by no rule but as Brood's own mount: Claude Code's folder and each entry at
-   its top, the places of that Workspace's own folder of Claude Code's data, `gh`'s `hosts.yml`,
+   `home` lets pass by no rule but as Brood's own mount: for a container labelled
+   `brood.claudeData`, Claude Code's folder and each entry at its top and the places or `config`
+   of that Workspace's own folder of Claude Code's data, so that one of an older Brood, which
+   mounted Claude Code's whole folder, is refused until its rebuild; `gh`'s `hosts.yml`,
    the copy of git's configuration, and the display's cookie of that Workspace in Brood's state
    folder
    ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
    refuses a name another source holds, and starts again the container of the same source where it
    is stopped.
-3. For a new Workspace with Claude Code's login, the module `claude_data` first refuses a folder
-   `<data folder>/<name>` whose record `<name>.brood-source` names another source, reads the names
+3. For a new Workspace, the module `claude_data` first refuses a folder
+   `<data folder>/<name>` whose record `<name>.brood-source` names another source. Without Claude
+   Code's login, it binds the folder's `config` alone at Claude Code's place. With it, it reads the
+   names
    at the top of the host's Claude Code folder, refuses a symbolic link among them, creates what
    the host lacks of the places and the settings, the Workspace's folder, and its record, and
    gives the binds over the base, the seed of plugins at `/brood/claude-plugins`, and the phases

@@ -366,8 +366,10 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       start.name = message.done.name;
       if (rebuild) {
         forgetRuns(start.name);
-        // Without a login of Claude Code from outside, its conversations lay in the container.
-        if (!hasClaude(had?.logins || "none")) forgetChat(start.name);
+        // Its conversations stay in its folder of Claude Code's data, and so does its chat. Those of
+        // a container from before stay in the host's folder, which the new one does not get
+        // (OPS-claude-data-kept-per-workspace §12).
+        if (!had?.claudeData) forgetChat(start.name);
       }
       // Its container stood still before this start, so that a terminal from then is gone. One
       // opened while the start went on runs, and stays.
@@ -441,9 +443,6 @@ const asChoice = (label) => (isChoice(label) ? label : undefined);
 // The label of a container's choice of git, to send again; undefined where it is none
 // (SEC-git-config-given-read-only §11, §14).
 const asGit = (label) => (isGitChoice(label) ? label : undefined);
-
-// Whether `logins`, as a Workspace names them, give Claude Code its login.
-const hasClaude = (logins) => loginSources(logins).claude !== "none";
 
 // Asks `brood serve` to rebuild the Workspace `name`, and the user where Sessions run in it. Hands
 // each line of the answer to `told`. It ends with `declined` where the user keeps the container, and
@@ -3504,7 +3503,9 @@ $("rebuild-workspace").addEventListener("click", () => {
   if (!workspace) return;
   $("rebuild-title").textContent = `Rebuild ${workspace.name}?`;
   $("rebuild-source").textContent = workspace.source;
-  $("rebuild-conversations").hidden = hasClaude(workspace.logins || "none");
+  $("rebuild-conversations").textContent = workspace.claudeData
+    ? "Its conversations with Claude Code stay in its folder of Claude Code's data on the host, which the new container gets again."
+    : "Its conversations with Claude Code from before stay in the host's Claude Code folder, where Claude Code on the host finds them; the new container starts with an empty folder of its own.";
   $("rebuild-anew").checked = false;
   $("rebuild-go").onclick = () => {
     $("rebuild").close();
@@ -3512,7 +3513,7 @@ $("rebuild-workspace").addEventListener("click", () => {
   };
   $("rebuild").showModal();
 });
-const hadBy = ({ logins, display, git }) => ({ logins, display, git });
+const hadBy = ({ logins, display, git, claudeData }) => ({ logins, display, git, claudeData });
 $("rebuild-cancel").addEventListener("click", () => $("rebuild").close());
 
 // Rebuilds the Workspace selected with the host's display, which a container gets only when it is

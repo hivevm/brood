@@ -115,8 +115,9 @@ pub struct Held {
     home: Option<PathBuf>,
     /// Brood's own folders and the host's login folders.
     own: Vec<PathBuf>,
-    /// Brood's own mounts of today, which pass: Claude Code's folder until its data folder takes
-    /// its place, `gh`'s `hosts.yml` alone, and the copy of git's configuration (§4).
+    /// Brood's own mounts of today, which pass: `gh`'s `hosts.yml` alone, and the copy of git's
+    /// configuration (§4). Claude Code's folder passes only as the base of a container labelled
+    /// `brood.claudeData` (OPS-claude-data-kept-per-workspace §12).
     brood_mounts: Vec<PathBuf>,
     /// The folder `brood/git`, whose git profiles' folders pass where bound at
     /// `/brood/git/profile` (SEC-git-config-given-read-only §8).
@@ -134,7 +135,6 @@ impl Held {
         let logins = Login::ALL
             .into_iter()
             .flat_map(|l| candidate_folders(l, env));
-        let claude = Login::Claude.host_folder(env);
         let hosts = Login::Gh.host_folder(env).map(|f| f.join(Login::Gh.file()));
         Self {
             home: env("HOME").filter(|h| !h.is_empty()).map(PathBuf::from),
@@ -145,7 +145,9 @@ impl Held {
                 .collect(),
             // The copy of the host's git configuration, bound read-only
             // (SEC-git-config-given-read-only §8).
-            brood_mounts: [claude, hosts, crate::git_config::host_copy(env)]
+            // Claude Code's whole folder passes only as the base of a container of the layout
+            // (OPS-claude-data-kept-per-workspace §12).
+            brood_mounts: [hosts, crate::git_config::host_copy(env)]
                 .into_iter()
                 .flatten()
                 .map(|f| resolved(&f))
@@ -158,6 +160,11 @@ impl Held {
         }
     }
 
+    /// The host's Claude Code folder, its links resolved.
+    pub(crate) fn claude(&self) -> Option<&Path> {
+        self.claude.as_deref()
+    }
+
     /// The same, with the data folder of Claude Code `data`, which counts as Brood's own
     /// (OPS-claude-data-kept-per-workspace §1).
     pub(crate) fn with_data(mut self, data: Option<&Path>) -> Self {
@@ -168,7 +175,7 @@ impl Held {
     /// Refuses the start of the existing container of the Workspace `name`, whose host binds
     /// `binds` (source, target) it keeps, where one of them is let pass by no rule of clauses 1 to
     /// 4: a container from before them, or made by hand, or one whose older Brood mounted `gh`'s
-    /// whole folder. Only a rebuild applies the rule. `workspace` is the Workspace folder on the
+    /// whole folder, or Claude Code's whole folder without the label `brood.claudeData`. Only a rebuild applies the rule. `workspace` is the Workspace folder on the
     /// host, `claude_data` the folder of Claude Code's data its label `brood.claudeData` names,
     /// and `definition` the file a rebuild reads (§5, §8).
     pub(crate) fn refuse(
@@ -194,6 +201,12 @@ impl Held {
             .state
             .as_ref()
             .map(|state| resolved(&crate::display::cookie_file(state, name)));
+        let config = own_data
+            .as_ref()
+            .map(|d| d.join(crate::claude_data::CONFIG));
+        let withheld = binds
+            .iter()
+            .any(|(source, _)| Some(resolved(Path::new(source))) == config);
         let brood_own = |source: &Path, target: &str| {
             let source = resolved(source);
             let profile = target == crate::git_config::PROFILE_TARGET
@@ -221,8 +234,13 @@ impl Held {
                 });
             let data = parent.is_some()
                 && parent == own_data.as_deref()
-                && place.is_some_and(|p| crate::claude_data::PLACES.contains(&p));
+                && place.is_some_and(|p| {
+                    crate::claude_data::PLACES.contains(&p) || p == crate::claude_data::CONFIG
+                });
+            // Never for a container without the login, which binds its own `config` instead.
+            let base = !withheld && own_data.is_some() && Some(&source) == self.claude.as_ref();
             self.brood_mounts.contains(&source)
+                || base
                 || cookie.as_ref() == Some(&source)
                 || profile
                 || claude

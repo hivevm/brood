@@ -218,17 +218,21 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
   of the new one can still fail, or the engine itself. Then put it right and run `brood up`, or
   *Start again* in the web UI. A clone made by `--into` that has no container left then starts as
   your own local folder, so read its definition first.
-- **Conversations.** Without a login of Claude Code from outside, they lie in the container, and go
-  with it.
+- **Conversations.** They lie in the Workspace's own [folder of Claude Code's
+  data](#claude-codes-data-in-a-workspace), which a rebuild keeps and binds again, with the login
+  or without it, as the new container's logins ask.
 - **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
   rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
   again, such as `--allow-host-command` or `--allow-host-path`. The web UI offers the paths and the
   variables, and shows the `initializeCommand` with a button that runs this one on the host.
 - **Each Workspace from before is rebuilt once.** A container that mounts a folder of the home
   other than the Workspace folder and Brood's own mounts, such as one made by hand, or one whose
-  older Brood mounted `gh`'s whole folder, starts no more. `brood up` names each such mount and
-  `brood rebuild <name>`. The rebuild makes it anew, with `gh`'s `hosts.yml` alone, and is refused
-  while its definition still has such a mount; drop it there, or move its folder out of the home.
+  older Brood mounted `gh`'s whole folder or Claude Code's whole folder, starts no more. `brood up`
+  names each such mount and `brood rebuild <name>`. The rebuild makes it anew, with `gh`'s
+  `hosts.yml` alone and Claude Code's data in a new, empty folder of its own, and is refused while
+  its definition still has such a mount; drop it there, or move its folder out of the home. The
+  conversations from before stay in the host's Claude Code folder, where `claude` on the host still
+  finds them; Brood copies nothing of them.
 - **A container of an older Brood** does not say whether its folder came from a Git URL. Its first
   rebuild treats a folder with a git remote as if it did, and asks for what it reaches of the host.
   It carries over no display of a Git URL either, so name `--display` again. `brood rm` and `brood
@@ -303,6 +307,9 @@ read-only ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-wor
 - **Plugins.** The plugins installed on the host reach each Workspace read-only at
   `/brood/claude-plugins`, by `CLAUDE_CODE_PLUGIN_SEED_DIR`. A definition may not mount there, nor
   set that variable.
+
+A Workspace without the login gets the subfolder `config` of its folder as its whole folder of
+Claude Code, and nothing of the host's: Claude Code asks for a sign-in there, and keeps it there.
 
 A file `<name>.brood-source` beside the folder names the source it belongs to. A new Workspace of
 the same name and source takes up a folder that is there, and the phase `claude-data-kept` says so.

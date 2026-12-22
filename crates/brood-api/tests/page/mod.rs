@@ -1089,6 +1089,13 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         text.contains("Sessions") && text.contains("installed in it by hand goes"),
         "{text}"
     );
+    // A container from before, without its folder of Claude Code's data, leaves its conversations
+    // in the host's folder (OPS-claude-data-kept-per-workspace §12).
+    assert!(
+        text.contains("from before stay in the host's Claude Code folder")
+            && !text.contains("which the new container gets again"),
+        "{text}"
+    );
     assert_eq!(held(), "id-alpha");
     // Declined, the Workspace shows again as it was.
     let shell = "document.getElementById('status').textContent.includes('Session')";
