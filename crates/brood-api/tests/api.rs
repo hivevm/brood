@@ -40,6 +40,8 @@ struct Fake {
     labels: Arc<Mutex<HashMap<String, String>>>,
     /// The Workspace's folder, in place of the scratch folder's `work`.
     folder: Arc<Mutex<Option<std::path::PathBuf>>>,
+    /// The host binds every container keeps, as (source, target).
+    binds: Arc<Mutex<Vec<(String, String)>>>,
     /// The URLs `brood serve` opened in the host's browser.
     opened: Arc<Mutex<Vec<String>>>,
     /// How many Exec Tunnels fail to open before one opens.
@@ -479,6 +481,7 @@ impl Backend for Fake {
                 },
             ),
             labels: self.labels.lock().unwrap().clone(),
+            binds: self.binds.lock().unwrap().clone(),
             ..Default::default()
         })
     }
@@ -2085,6 +2088,43 @@ async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
         std::fs::read_to_string(older.join("settings.json")).unwrap(),
         "{}"
     );
+}
+
+// Verifies: SEC-home-mounted-by-named-folders
+#[tokio::test(flavor = "multi_thread")]
+async fn a_container_that_binds_the_home_is_refused_by_the_api_until_rebuilt() {
+    let home = scratch().join("home-of-held");
+    std::fs::create_dir_all(&home).unwrap();
+    let fake = Fake::default();
+    let served = Served::start_at(fake.clone(), "claude", false, None, &home).await;
+    let source = scratch().join("src").join("held");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let start = serde_json::json!({
+        "source": source.display().to_string(), "claude": false, "logins": "none",
+    });
+    let (_, done) = start_over(&served, start.clone()).await;
+    assert!(done["done"].is_object(), "{done}");
+    // Made by hand, or by a brood before the home's rule, and stopped.
+    let ssh = std::fs::canonicalize(&home).unwrap().join(".ssh");
+    let ssh = ssh.display().to_string();
+    *fake.binds.lock().unwrap() = vec![(ssh.clone(), "/root/.ssh".into())];
+    fake.set_state("held", "exited");
+    let starts = |fake: &Fake| {
+        let changes = fake.changes.lock().unwrap();
+        changes.iter().filter(|c| c.starts_with("start ")).count()
+    };
+    let before = starts(&fake);
+    let (_, refused) = start_over(&served, start).await;
+    let error = refused["error"].as_str().unwrap_or_default();
+    for named in [format!("{ssh} → /root/.ssh"), "`brood rebuild held`".into()] {
+        assert!(error.contains(&named), "{named}: {refused}");
+    }
+    assert_eq!(starts(&fake), before, "{refused}");
 }
 
 /// Sends a start request, and returns the phases reported and the last message.

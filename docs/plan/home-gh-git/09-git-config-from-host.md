@@ -68,6 +68,7 @@ this ticket's tests.
 
 - Touches: a new module of `crates/brood-core/src/` for git's configuration,
   `crates/brood-core/src/workspace.rs`, `crates/brood-core/src/rebuild.rs`,
+  `crates/brood-core/src/home.rs` (`Held`, whose list of Brood's own mounts takes the snapshot's),
   `crates/brood-core/src/lib.rs`, `crates/brood-api/src/lib.rs`, `crates/brood-cli/src/main.rs`,
   `crates/brood-cli/tests/` (an engine test), `crates/brood-api/tests/api.rs`, `docs/HANDBOOK.md`
   (*Agentic work*), `docs/ARCHITECTURE.md` (the modules of `brood-core`, step 3 of `brood up

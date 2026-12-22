@@ -543,6 +543,60 @@ mod tests {
         }
     }
 
+    // Verifies: SEC-home-mounted-by-named-folders G-38
+    #[tokio::test]
+    async fn a_container_that_binds_the_home_is_made_anew_by_a_rebuild_without_that_mount() {
+        let (alpha, env) = source("held", IMAGE);
+        let home = alpha.parent().unwrap().to_path_buf();
+        let mut backend = started(&alpha, &env).await;
+        let (data, gh) = (home.join("data"), home.join(".config/gh"));
+        let text = |path: &std::path::Path| path.display().to_string();
+        // Made by hand, or by an older brood that mounted gh's whole folder.
+        backend.info.binds = vec![
+            (text(&data), "/data".into()),
+            (text(&gh), "/brood/gh".into()),
+        ];
+        let with_data = format!(
+            r#"{{ "image": "debian", "mounts": ["source={},target=/data,type=bind"] }}"#,
+            data.display()
+        );
+        define(&alpha, &with_data);
+        let gh_alone = || Request {
+            logins: Some(Logins::parse("host:gh").unwrap()),
+            ..Request::default()
+        };
+        // Its Definition has the mount still: the rebuild is refused, and the old container stays.
+        let refused = again(&backend, &env, gh_alone(), false).await;
+        let said = refused.map(|up| up.name).unwrap_err().to_string();
+        assert!(
+            said.contains(&format!("{} → /data", data.display())),
+            "{said}"
+        );
+        let made = calls(&backend);
+        assert!(
+            !made
+                .iter()
+                .any(|c| c == "create" || c.starts_with("remove")),
+            "{made:?}"
+        );
+        // Dropped there: the rebuild makes it anew, with gh's hosts.yml alone.
+        define(&alpha, IMAGE);
+        let up = again(&backend, &env, gh_alone(), false).await.unwrap();
+        assert_eq!(up.outcome, Outcome::Created);
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        let sources: Vec<&str> = created
+            .mounts
+            .iter()
+            .filter_map(|m| m.source.as_deref())
+            .collect();
+        assert!(
+            sources.contains(&text(&gh.join("hosts.yml")).as_str()),
+            "{sources:?}"
+        );
+        assert!(!sources.contains(&text(&gh).as_str()), "{sources:?}");
+        assert!(!sources.contains(&text(&data).as_str()), "{sources:?}");
+    }
+
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace
     #[tokio::test]
     async fn the_display_carries_over_and_its_lack_is_named() {

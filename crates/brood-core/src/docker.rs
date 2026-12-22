@@ -311,6 +311,13 @@ impl Backend for DockerBackend {
         .await
         .map_err(engine)?;
         let id = inspect.id.unwrap_or_else(|| container.to_string());
+        let binds = inspect
+            .mounts
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| m.typ.as_deref() == Some("bind"))
+            .filter_map(|m| Some((m.source?, m.destination?)))
+            .collect();
         let host_network = inspect
             .host_config
             .as_ref()
@@ -347,6 +354,7 @@ impl Backend for DockerBackend {
             ports_attributes,
             host_network,
             labels: labels.into_iter().collect(),
+            binds,
         })
     }
 

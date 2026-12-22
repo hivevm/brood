@@ -163,6 +163,9 @@ pub struct Plan {
     /// The host user's IDs, which the remote user takes where the source is bound from a host
     /// folder (ARC-host-ids-gated-per-engine §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
+    /// What the home's rule needs to judge the container that exists
+    /// (SEC-home-mounted-by-named-folders §5).
+    pub held: crate::home::Held,
 }
 
 /// The host's copies of the programs Brood brings into a Workspace; `None` for one it does not
@@ -420,6 +423,7 @@ fn plan_folder(
     }
     .check(&mut definition, Some(&source))?;
     Ok(Plan {
+        held: crate::home::Held::of(env),
         name,
         source: source.display().to_string(),
         definition,
@@ -1135,6 +1139,7 @@ pub async fn plan_url_with<B: Backend>(
     let own = Own::Volume(&name);
     let reaches_clones = reaches_clones(backend, &definition, own, &choice, &filled, env).await?;
     Ok(Plan {
+        held: crate::home::Held::of(env),
         name,
         source: url.to_string(),
         definition,
@@ -1388,7 +1393,17 @@ pub(crate) async fn bring_up<B: Backend>(
     // container lacks.
     let mut logins = Some(plan.choice.clone());
     if let Step::Start(container) | Step::Running(container) = &decision.step {
-        let labels = backend.inspect(container).await?.labels;
+        let info = backend.inspect(container).await?;
+        // A mount the home's rule refuses keeps the container from any start, before anything
+        // runs in it (SEC-home-mounted-by-named-folders §5).
+        let folder = crate::host_path(&plan.definition.workspace_mount).map(Path::to_path_buf);
+        plan.held.refuse(
+            &plan.name,
+            &plan.definition.file,
+            &info.binds,
+            folder.as_deref(),
+        )?;
+        let labels = info.labels;
         let has = crate::logins::logins_of_label(&labels, &plan.name, false)?;
         // An entry speaks up only where the container has no login: one with another was asked for.
         let bare = has.as_ref().is_none_or(|has| *has == Logins::NONE);
@@ -5325,6 +5340,135 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("container engine's socket"), "{error}");
+    }
+
+    // Verifies: SEC-home-mounted-by-named-folders
+    #[tokio::test]
+    async fn a_container_that_binds_the_home_is_refused_from_every_source_until_rebuilt() {
+        let (home, env) = env_with_home("held");
+        let home = std::fs::canonicalize(home).unwrap();
+        let gh = home.join(".config/gh");
+        let at = |path: &Path, target: &str| (path.display().to_string(), target.to_string());
+        // The home itself, an older brood's mount of gh's whole folder, and brood's own mounts of
+        // today beside the Workspace folder, which pass.
+        let held = at(&home, "/home/me");
+        let whole_gh = at(&gh, "/brood/gh");
+        let state = home.join(".local/state/brood");
+        let own = [
+            at(&home.join(".claude"), "/brood/claude"),
+            at(&gh.join("hosts.yml"), "/brood/gh/hosts.yml"),
+            at(&state.join("display/hello.xauth"), "/tmp/.brood-xauth"),
+        ];
+        // The state folder, and another Workspace's cookie in it.
+        let states = at(&state, "/state");
+        let other = at(&state.join("display/other.xauth"), "/tmp/.brood-xauth");
+        for (case, binds, refused) in [
+            (0, vec![held.clone()], Some(&held)),
+            (1, vec![own[0].clone(), whole_gh.clone()], Some(&whole_gh)),
+            (2, own.to_vec(), None),
+            (3, vec![own[2].clone(), states.clone()], Some(&states)),
+            (4, vec![own[2].clone(), other.clone()], Some(&other)),
+        ] {
+            // The Workspaces created, and each start of one.
+            let workspaces_made = |backend: &FakeBackend| {
+                let created = backend.created.lock().unwrap();
+                let made = created
+                    .iter()
+                    .filter(|c| c.labels.contains_key(NAME_LABEL))
+                    .count();
+                let containers = backend.containers.lock().unwrap();
+                let ids = containers
+                    .iter()
+                    .filter(|c| c.labels.contains_key(NAME_LABEL));
+                let ids: Vec<String> = ids.map(|c| format!("start {}", c.id)).collect();
+                let calls = backend.calls.lock().unwrap();
+                let started = calls.iter().filter(|call| ids.contains(call)).count();
+                (made, started)
+            };
+            // Started once by `first`, then stopped with `binds` beside its own, and started again
+            // by `second`.
+            let again = async |mut backend: FakeBackend,
+                               first: (&str, Option<&Path>),
+                               second: (&str, Option<&Path>)| {
+                let request = Request::default;
+                let (source, into) = first;
+                let up = start(
+                    || Ok(&backend),
+                    source,
+                    into,
+                    "1:1",
+                    &env,
+                    request(),
+                    &|_| {},
+                );
+                up.await.unwrap();
+                let made = backend.created.lock().unwrap().last().unwrap().clone();
+                let mut kept: Vec<(String, String)> = made
+                    .mounts
+                    .iter()
+                    .filter(|m| m.kind == MountKind::Bind)
+                    .filter_map(|m| Some((m.source.clone()?, m.target.clone())))
+                    .collect();
+                kept.extend(binds.iter().cloned());
+                for c in backend.containers.lock().unwrap().iter_mut() {
+                    // Stopped, so that a start that went on would start it.
+                    c.state = "exited".into();
+                }
+                backend.info.labels = made.labels;
+                backend.info.binds = kept;
+                let before = workspaces_made(&backend);
+                let calls = backend.calls.lock().unwrap().len();
+                let up = start(
+                    || Ok(&backend),
+                    second.0,
+                    second.1,
+                    "1:1",
+                    &env,
+                    request(),
+                    &|_| {},
+                );
+                let said = up.await.map(|up| up.name);
+                if said.is_err() {
+                    // Helpers of a clone may come and go, but nothing runs in the Workspace.
+                    assert_eq!(workspaces_made(&backend), before, "{said:?}");
+                    let calls = &backend.calls.lock().unwrap()[calls..];
+                    assert!(!calls.iter().any(|c| c.starts_with("exec")), "{calls:?}");
+                }
+                said.map_err(|e| e.to_string())
+            };
+            let local = folder(&format!("held-{case}"), "hello", IMAGE);
+            let local = local.display().to_string();
+            let by_folder = again(FakeBackend::default(), (&local, None), (&local, None)).await;
+            let volume = again(volume_with(IMAGE), (URL, None), (URL, None)).await;
+            let root = cloned_into(&format!("held-into-{case}"), IMAGE);
+            let into = (URL, Some(root.as_path()));
+            let into = again(FakeBackend::default(), into, into).await;
+            // A clone in a host folder, started again by its folder.
+            let root = cloned_into(&format!("held-clone-{case}"), IMAGE);
+            let clone = root.join("hello").display().to_string();
+            let first = (URL, Some(root.as_path()));
+            let by_clone = again(FakeBackend::default(), first, (&clone, None)).await;
+            for said in [by_folder, volume, into, by_clone] {
+                match refused {
+                    Some((source, target)) => {
+                        let said = said.unwrap_err();
+                        for named in [
+                            format!("{source} → {target}"),
+                            "`brood rebuild hello`".to_string(),
+                            "devcontainer.json".to_string(),
+                        ] {
+                            assert!(said.contains(&named), "{case}: {named}: {said}");
+                        }
+                        // Brood's own mounts are no mounts of the home's rule.
+                        for (own, _) in &own {
+                            assert!(!said.contains(&format!("{own} →")), "{said}");
+                        }
+                    }
+                    None => assert_eq!(said.unwrap(), "hello", "{case}"),
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     // Verifies: SEC-logins-given-from-host

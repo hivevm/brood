@@ -438,8 +438,13 @@ The files and processes services ride the same tunnel (G-7):
    step 1 that check the Definition stand once, in `workspace::Checking`, for each source. One
    function of the module `logins` reads the label `brood.logins`. A start of an existing container
    and a rebuild each refuse a label it cannot read, such as one that names a profile of an older
-   Brood, and name it; a rebuild that names a choice makes it anew. Brood refuses a name another
-   source holds, and starts again the container of the same source where it is stopped.
+   Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
+   container refuses, before anything runs in it, each bind its inspection shows that the module
+   `home` lets pass by no rule but as Brood's own mount: Claude Code's folder, `gh`'s `hosts.yml`,
+   and the display's cookie of that Workspace in Brood's state folder
+   ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
+   refuses a name another source holds, and starts again the container of the same source where it
+   is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
    leaves out, and builds it with the classic builder and the arguments and target. The image is
@@ -481,9 +486,11 @@ The files and processes services ride the same tunnel (G-7):
    Server as for `brood ping`, and `brood-client` runs the Handshake.
 5. Unless `--no-gh` or the setting `start.gh` says otherwise, and where the login shell finds no
    `gh`, the module `host_copy` of `brood-core` has the host's `curl` load the latest release into
-   the host's cache, unless it is there, and checks its SHA-256. The module `gh` places the binary
-   as root. Where such a copy is at hand, the module `features` left a Feature for `gh` out of the
-   image, and one for Claude Code alike
+   the host's cache, unless it is there, and checks its SHA-256. It takes the first `curl` of
+   `PATH` that lies outside the home, link resolved, and none without a home
+   ([SEC-home-mounted-by-named-folders §7](adr/SEC-home-mounted-by-named-folders.md)). The module
+   `gh` places the binary as root. Where such a copy is at hand, the module `features` left a
+   Feature for `gh` out of the image, and one for Claude Code alike
    ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
 6. Unless `--no-claude` or the setting `start.claude` says otherwise, the module `claude` of
    `brood-client` asks the login shell

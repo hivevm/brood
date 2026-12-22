@@ -39,8 +39,10 @@ those of the [glossary](GLOSSARY.md).
 - A container engine with a Docker-compatible API: Docker, Podman, or Kiri. Rootless engines work.
 - Containers on x86_64 or aarch64. Each image needs nothing of Brood's.
 - Network access for pulling images, Features, Claude Code, and `gh`.
-- `curl` on the host, so that Claude Code and `gh` are loaded once for all Workspaces. Without it,
-  each Workspace loads its own Claude Code, and gets no `gh`.
+- `curl` on the host, in a folder of `PATH` outside the home, so that Claude Code and `gh` are
+  loaded once for all Workspaces. Brood takes none from `~/bin` or `~/.local/bin`, where a
+  Workspace could plant one. Without it, each Workspace loads its own Claude Code, and gets no
+  `gh`.
 
 Each pull request tests `brood` on a Linux host on x86_64, against containers on x86_64. The
 tests run on Docker, rootful and rootless Podman, and Kiri. That is what the specification's
@@ -221,6 +223,11 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
   rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
   again, such as `--allow-host-command` or `--allow-host-path`. The web UI offers the paths and the
   variables, and shows the `initializeCommand` with a button that runs this one on the host.
+- **Each Workspace from before is rebuilt once.** A container that mounts a folder of the home
+  other than the Workspace folder and Brood's own mounts, such as one made by hand, or one whose
+  older Brood mounted `gh`'s whole folder, starts no more. `brood up` names each such mount and
+  `brood rebuild <name>`. The rebuild makes it anew, with `gh`'s `hosts.yml` alone, and is refused
+  while its definition still has such a mount; drop it there, or move its folder out of the home.
 - **A container of an older Brood** does not say whether its folder came from a Git URL. Its first
   rebuild treats a folder with a git remote as if it did, and asks for what it reaches of the host.
   It carries over no display of a Git URL either, so name `--display` again. `brood rm` and `brood

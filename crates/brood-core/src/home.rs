@@ -94,6 +94,104 @@ pub(crate) fn refuse(
     Ok(())
 }
 
+/// What the home's rule needs of the host to judge a container that exists, read where the start
+/// is planned: the start itself reads no variable of the host (SEC-home-mounted-by-named-folders
+/// §5).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    home: Option<PathBuf>,
+    /// Brood's own folders and the host's login folders.
+    own: Vec<PathBuf>,
+    /// Brood's own mounts of today, which pass: Claude Code's folder until its data folder takes
+    /// its place, and `gh`'s `hosts.yml` alone (§4).
+    brood_mounts: Vec<PathBuf>,
+    /// Brood's state folder, where the display's cookie of each Workspace lies, one file of its
+    /// own (§4).
+    state: Option<PathBuf>,
+}
+
+impl Held {
+    pub(crate) fn of(env: &dyn Fn(&str) -> Option<String>) -> Self {
+        let logins = Login::ALL
+            .into_iter()
+            .flat_map(|l| candidate_folders(l, env));
+        let claude = Login::Claude.host_folder(env);
+        let hosts = Login::Gh.host_folder(env).map(|f| f.join(Login::Gh.file()));
+        Self {
+            home: env("HOME").filter(|h| !h.is_empty()).map(PathBuf::from),
+            own: brood_folders(env)
+                .into_iter()
+                .chain(logins)
+                .map(|f| resolved(&f))
+                .collect(),
+            brood_mounts: [claude, hosts]
+                .into_iter()
+                .flatten()
+                .map(|f| resolved(&f))
+                .collect(),
+            state: Some(crate::display::state_dir(env))
+                .filter(|s| s.is_absolute())
+                .map(|s| resolved(&s)),
+        }
+    }
+
+    /// Refuses the start of the existing container of the Workspace `name`, whose host binds
+    /// `binds` (source, target) it keeps, where one of them is let pass by no rule of clauses 1 to
+    /// 4: a container from before them, or made by hand, or one whose older Brood mounted `gh`'s
+    /// whole folder. Only a rebuild applies the rule. `workspace` is the Workspace folder on the
+    /// host, and `definition` the file a rebuild reads (§5, §8).
+    pub(crate) fn refuse(
+        &self,
+        name: &str,
+        definition: &Path,
+        binds: &[(String, String)],
+        workspace: Option<&Path>,
+    ) -> Result<(), CoreError> {
+        // The display's cookie of this Workspace alone: the state folder holds the others' (§4).
+        let cookie = self
+            .state
+            .as_ref()
+            .map(|state| resolved(&crate::display::cookie_file(state, name)));
+        let brood_own = |source: &Path| {
+            let source = resolved(source);
+            self.brood_mounts.contains(&source) || cookie.as_ref() == Some(&source)
+        };
+        let workspace = workspace.map(resolved);
+        let refused: Vec<String> = binds
+            .iter()
+            .filter(|(source, _)| !brood_own(Path::new(source)))
+            .filter_map(|(source, target)| {
+                let mount = Mount {
+                    kind: brood_devcontainer::MountKind::Bind,
+                    source: Some(source.clone()),
+                    target: target.clone(),
+                    read_only: false,
+                    subpath: None,
+                    tmpfs: Default::default(),
+                };
+                let why = refused(
+                    &mount,
+                    self.home.as_deref(),
+                    workspace.as_deref(),
+                    &self.own,
+                )?;
+                Some(format!("{source} → {target} {why}"))
+            })
+            .collect();
+        if refused.is_empty() {
+            return Ok(());
+        }
+        Err(CoreError::Workspace(format!(
+            "the container of '{name}' was created with mounts that no Workspace may have now: \
+             {}; it starts no more, since only a new container applies the rule: `brood rebuild \
+             {name}` makes it anew from {}, where such a mount is refused by name; drop it there, \
+             or move its folder out of the home",
+            refused.join("; "),
+            definition.display()
+        )))
+    }
+}
+
 /// Why `mount` may not reach the host, or `None` where it may: it is no mount from the host, or
 /// it lies in the Workspace folder, or apart from the home and Brood's own folders.
 fn refused(

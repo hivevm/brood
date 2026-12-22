@@ -343,6 +343,9 @@ pub struct ContainerInfo {
     /// Its labels, as the engine names them: Brood's own records of what the holder of its
     /// forwards reads, such as `appPort` (API-forwards-held-by-one-daemon §13).
     pub labels: std::collections::HashMap<String, String>,
+    /// The host paths it binds, each with its target, as the engine names them: what it was
+    /// created with, which a start of it keeps (SEC-home-mounted-by-named-folders §5).
+    pub binds: Vec<(String, String)>,
 }
 
 /// An image's id and the configuration a container of it starts with.

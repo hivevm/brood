@@ -31,7 +31,8 @@
       unchanged, and `claude-data-moved` names it; where the new folder has a `projects/` already,
       nothing is copied (OPS-claude-data-kept-per-workspace §12).
 - [ ] Given such a container, when `brood up` or the API starts it by any source, then the start
-      is refused before any call to the engine, naming the Workspace and `brood rebuild <name>`
+      is refused before the engine starts it or anything runs in it, naming the Workspace and
+      `brood rebuild <name>`
       (OPS-claude-data-kept-per-workspace §12; SEC-home-mounted-by-named-folders §4, §5).
 - [ ] Given a container that ticket 12's layout made, with the label `brood.claudeData`, when it
       starts again, then it starts (SEC-home-mounted-by-named-folders §4).
@@ -43,6 +44,7 @@
 ## Read first
 
 - Touches: the module of Claude Code's data that ticket 12 made, `crates/brood-core/src/claude.rs`,
+  `crates/brood-core/src/home.rs` (`Held`, which no longer lets Claude Code's whole folder pass),
   `crates/brood-core/src/rebuild.rs`, `crates/brood-core/src/workspace.rs`,
   `crates/brood-api/web/app.js` (the label of the phase), `docs/HANDBOOK.md`,
   `docs/ARCHITECTURE.md`.

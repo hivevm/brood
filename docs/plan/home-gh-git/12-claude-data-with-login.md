@@ -85,6 +85,7 @@ folders that ticket 03 refuses as a mount and as a Workspace folder.
 - Touches: a new module of `crates/brood-core/src/` for Claude Code's data,
   `crates/brood-core/src/claude.rs`, `crates/brood-core/src/workspace.rs`,
   `crates/brood-core/src/settings.rs`, `crates/brood-core/src/lib.rs`,
+  `crates/brood-core/src/home.rs` (`Held`, whose list of Brood's own mounts takes the new ones),
   `crates/brood-api/src/settings.rs`, `crates/brood-api/src/lib.rs`, `crates/brood-api/web/app.js`
   (the labels of the new phases), `crates/brood-cli/tests/claude.rs`, `docs/HANDBOOK.md` (*Agentic
   work*), `docs/ARCHITECTURE.md` (the modules, step 3 of `brood up <folder>`, the labels).
