@@ -71,7 +71,8 @@ settings while `brood serve` runs, and show whether each signal arrives.
 1. **The collector.** One base URL names the collector.
    - `brood serve --otlp <url>` names it first, then the variable `OTEL_EXPORTER_OTLP_ENDPOINT`,
      then the setting `telemetry.otlp`.
-   - Without any of them, telemetry is off. `OTEL_SDK_DISABLED=true` turns it off as well.
+   - Without any of them, telemetry is off.
+   - `OTEL_SDK_DISABLED=true` turns it off, whatever names the collector, `--otlp` included.
    - Brood must refuse a URL whose scheme is not `http` by name. `brood serve` refuses it as it
      starts, and the settings refuse it as a value not allowed.
    - Brood must not read the variables `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` and
@@ -300,6 +301,10 @@ are as known; their links were not opened again for this record.
   in a Workspace can send false data to the collector. A Workspace keeps the old values until a
   rebuild. The output of a process Session reaches the collector, with any secret it prints.
 - Follow-ups: `https`, where a collector asks for it.
+- Follow-ups: at the acceptance, the citations of the superseded ADRs move by a map. Clauses 1 to
+  12 keep their numbers. The clauses 1, 2, 3, and 5 of the status move to clauses 13, 14, 15,
+  and 16. Its clause 4 is split: that no failure prints a line or fails a request is clause 4,
+  and that the status never goes to the collector is clause 16. A citation of it goes to clause 4.
 
 ## Enforcement
 
@@ -320,6 +325,8 @@ move to it. Those of `brood serve` cite G-30 too, and those of a container's var
   collector receives what came in its time, and every request in between is answered. A switch
   turned off in the file stops its signal. With a faulty file, the old export stays. With
   `--otlp`, the collector stays.
+- These tests wait up to 20 seconds for a change to arrive. They do not decide the bound of 10
+  seconds of clause 3, only that a change holds within seconds.
 - A test there finds each line of a Workspace's log once across a pause of the logs.
 - A test with a collector out of reach finds every request of the API answered.
 - A test of the API finds each signal as arrived at a collector of its own. It finds a failure with

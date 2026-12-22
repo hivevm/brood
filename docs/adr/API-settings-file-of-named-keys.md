@@ -46,7 +46,7 @@ this ADR names. The CLI and the API share it, and each change holds without a ne
    - Where the file is a symbolic link, Brood must write the file it links to. The link stays.
    - Without the file, each setting has its built-in value. Brood must not make the file before a
      setting changes.
-2. **Settings.** These keys exist, and no other:
+2. **Settings.** These keys exist:
 
    | Key | Value | Built-in | Holds for |
    |---|---|---|---|
@@ -75,10 +75,11 @@ this ADR names. The CLI and the API share it, and each change holds without a ne
    - *The next container* is the next one Brood creates, by a start or a rebuild.
    - A further key may come without an ADR only where it gives a default to an option that exists.
      Any other key needs an ADR.
+   - `brood-core` lists every key, this table's and those that came as mere defaults.
 3. **Precedence.** An option of the call wins over a variable, a variable over the file, and the
    file over the built-in value.
-   - Only `telemetry.otlp` has a variable: `OTEL_EXPORTER_OTLP_ENDPOINT` names the collector, and
-     `OTEL_SDK_DISABLED=true` turns it off.
+   - Only `telemetry.otlp` has a variable: `OTEL_EXPORTER_OTLP_ENDPOINT` names the collector.
+   - `OTEL_SDK_DISABLED=true` turns telemetry off, and wins over `--otlp` too.
    - No variable of the host sets another key.
 4. **No protection by default.** No setting may stand in for `--allow-host-command`,
    `--allow-host-ports`, or `--display`. No setting but `logins.trusted` may give a login to a Git
@@ -166,6 +167,7 @@ None.
 
 - Positive: a default holds for the CLI, the web UI, and any other client of the API.
 - Positive: a reader finds every key in one table, with when it holds.
+- Positive: a collector named in the dialog gets data without a new start.
 - Positive: the list says where each value comes from, so a variable that wins is no riddle.
 - Negative / trade-offs: a new key that is no mere default costs a superseding ADR, since the table
   of an accepted ADR does not change.
@@ -174,7 +176,12 @@ None.
 - Negative / trade-offs: each key is a public interface, which a later version keeps or moves.
 - Negative / trade-offs: two clients that change `logins.trusted` through the API at once can lose
   an entry, since each sends the whole object.
-- Follow-ups: none.
+- Follow-ups: at the acceptance, the citations of the superseded ADR move by a map. Its clause 9
+  moves to
+  [OPS-one-collector-shown-per-signal §3](OPS-one-collector-shown-per-signal.md), and its other
+  clauses keep their numbers here. A marker that names the superseded ADR alone moves here alone.
+  The test `a_change_of_the_collector_holds_while_serve_runs` of `crates/brood-api/tests/api.rs`
+  decides clause 3 of that ADR as well, so its marker gets that ADR by hand.
 
 ## Enforcement
 
@@ -192,6 +199,13 @@ to it.
 - A test of the API in `crates/brood-api/tests/api.rs` reads and changes the settings, and refuses a
   wrong one without a change of the file.
 - `crates/brood-cli/tests/handbook.rs` holds the handbook's table of commands to `brood settings`.
+- Tests that decide this ADR and
+  [OPS-one-collector-shown-per-signal](OPS-one-collector-shown-per-signal.md) together cite both:
+  - `a_change_of_the_collector_holds_while_serve_runs` and
+    `a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds` decide clause 9;
+  - `the_next_container_gets_the_telemetrys_variables_once_it_is_on` and
+    `a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on` decide clauses 2 and 9
+    for the next container.
 
 **Not mechanically decidable:** that the table of clause 2 names every key. No test compares it with
 the list of `brood-core`. A review compares them when a key comes or goes.
