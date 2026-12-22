@@ -176,7 +176,8 @@ pub trait Backend: Send + Sync {
 
     /// What the container writes to its standard output and error from `since`, in seconds since
     /// the Unix epoch, as it writes it, until it stops (OPS-telemetry-to-one-collector §6). Each
-    /// line begins with the engine's time of it, in RFC 3339, and a space, which `stamped` reads.
+    /// part the engine gives, a line or a piece of a long one, begins with the engine's time of
+    /// it, in RFC 3339, and a space, which `stamped` reads.
     fn follow_logs(
         &self,
         container: &str,
@@ -529,13 +530,20 @@ pub enum LogPart {
     Stderr(Vec<u8>),
 }
 
-/// The engine's time of a line of `Backend::follow_logs`, in nanoseconds since the Unix epoch,
-/// and the line without it; `None` where the line begins with no such time.
+/// The engine's time of a part of `Backend::follow_logs`, in nanoseconds since the Unix epoch,
+/// and the part without it; `None` where the part begins with no such time.
 ///
-/// The time is RFC 3339 with up to nine digits of a second, as Docker's and Podman's
-/// `timestamps` write it: `2026-12-22T10:00:00.123456789Z`, or with an offset such as `+01:00`.
-pub fn stamped(line: &str) -> Option<(i128, &str)> {
-    let (time, text) = line.split_once(' ')?;
+/// Docker writes the time with `timestamps` as RFC 3339 in UTC with nine digits of a second, and a
+/// space: `2026-12-22T10:00:00.123456789Z `. Fewer digits, none, and an offset such as `+01:00`
+/// are read as well.
+pub fn stamped(part: &[u8]) -> Option<(i128, &[u8])> {
+    let end = part.iter().take(40).position(|b| *b == b' ')?;
+    let time = std::str::from_utf8(&part[..end]).ok()?;
+    Some((time_of(time)?, &part[end + 1..]))
+}
+
+/// The time RFC 3339 `time` names, in nanoseconds since the Unix epoch.
+fn time_of(time: &str) -> Option<i128> {
     let b = time.as_bytes();
     let digits = |from: usize, to: usize| -> Option<i64> {
         let part = time.get(from..to)?;
@@ -589,7 +597,7 @@ pub fn stamped(line: &str) -> Option<(i128, &str)> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146_097 + doe - 719_468;
     let seconds = days * 86_400 + hour * 3600 + minute * 60 + second - offset;
-    Some((i128::from(seconds) * 1_000_000_000 + nanos, text))
+    Some(i128::from(seconds) * 1_000_000_000 + nanos)
 }
 
 /// What a container writes, as the engine streams it.
@@ -683,7 +691,7 @@ mod tests {
                 "2026-12-22T10:00:00.123456789Z hello",
                 Some((at(1_797_933_600, 123_456_789), "hello")),
             ),
-            // Docker drops the trailing zeros of the second's fraction, and all of a whole one.
+            // Fewer digits of the second than Docker's nine, and none.
             (
                 "2026-12-22T10:00:00.5Z a b",
                 Some((at(1_797_933_600, 500_000_000), "a b")),
@@ -705,7 +713,8 @@ mod tests {
             ("2026-12-22T10:00:00 x", None),
         ];
         for (line, read) in cases {
-            assert_eq!(stamped(line), read, "{line}");
+            let read = read.map(|(time, text): (i128, &str)| (time, text.as_bytes()));
+            assert_eq!(stamped(line.as_bytes()), read, "{line}");
         }
     }
 

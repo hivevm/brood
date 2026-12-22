@@ -74,16 +74,17 @@ struct Fake {
     log: Log,
 }
 
-/// A container's log as the engine keeps it: each line with the time it was written at, in
-/// nanoseconds since the Unix epoch. A reader gets the lines from a second on, each after its time
-/// as `timestamps` writes it, and then waits for the next.
+/// A container's log as the engine keeps it: each part of a line with its stream and the time the
+/// engine gave it, in nanoseconds since the Unix epoch. A reader gets the parts of a second and
+/// later, in the order they were kept, each after its time as `timestamps` writes it, and then
+/// waits for the next.
 #[derive(Clone, Default)]
 struct Log(Arc<LogState>);
 
 #[derive(Default)]
 struct LogState {
     /// `None` until the first line is written.
-    lines: Mutex<Option<Vec<(i128, String)>>>,
+    lines: Mutex<Option<Vec<Part>>>,
     /// How many lines some reader took and then asked for the next, or let go of.
     handled: std::sync::atomic::AtomicUsize,
     /// How many readers are open, and how many were opened.
@@ -100,8 +101,21 @@ fn seconds_now() -> i64 {
     now.unwrap().as_secs() as i64
 }
 
-/// `nanos` since the Unix epoch in RFC 3339, as Docker's `timestamps` writes it: UTC, with the
-/// trailing zeros of the second's fraction dropped.
+/// A part of a line of a `Log`.
+#[derive(Clone)]
+struct Part {
+    nanos: i128,
+    text: String,
+    error: bool,
+    /// Whether the line ends with it.
+    ends: bool,
+}
+
+/// The longest part of a line Docker keeps; a longer line is kept in parts.
+const ENGINE_PART: usize = 16 * 1024;
+
+/// `nanos` since the Unix epoch in RFC 3339, as Docker's `timestamps` writes it: UTC, with nine
+/// digits of the second.
 fn rfc3339(nanos: i128) -> String {
     let (seconds, fraction) = (
         nanos.div_euclid(1_000_000_000),
@@ -118,11 +132,8 @@ fn rfc3339(nanos: i128) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i128::from(month <= 2);
-    let digits = format!("{fraction:09}");
-    let digits = digits.trim_end_matches('0');
-    let dot = if digits.is_empty() { "" } else { "." };
     format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}{dot}{digits}Z",
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{fraction:09}Z",
         rest / 3600,
         rest / 60 % 60,
         rest % 60
@@ -133,17 +144,55 @@ impl Log {
     /// Writes `line` now, and returns how many lines the log holds, with the second it was written
     /// in.
     fn write(&self, line: &str) -> (usize, i64) {
+        let times = self.write_parts(line, false);
+        let lines = self.0.lines.lock().unwrap().as_ref().unwrap().len();
+        (lines, times[0].div_euclid(1_000_000_000) as i64)
+    }
+
+    /// Writes `line` to standard error where `error`, else to standard output, now, in parts of at
+    /// most 16 KiB, as Docker keeps a long one; returns the time of each part.
+    fn write_parts(&self, line: &str, error: bool) -> Vec<i128> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
         let mut nanos = now.unwrap().as_nanos() as i128;
         let mut lines = self.0.lines.lock().unwrap();
         let lines = lines.get_or_insert_default();
-        // Each line has a time of its own, after the one before.
-        if let Some((last, _)) = lines.last() {
+        // Each part has a time of its own, after the one before.
+        if let Some(last) = lines.iter().map(|p| p.nanos).max() {
             nanos = nanos.max(last + 1);
         }
-        lines.push((nanos, line.to_string()));
+        let texts: Vec<&str> = if line.is_empty() {
+            vec![""]
+        } else {
+            (0..line.len())
+                .step_by(ENGINE_PART)
+                .map(|at| &line[at..line.len().min(at + ENGINE_PART)])
+                .collect()
+        };
+        let mut times = Vec::new();
+        for (n, text) in texts.iter().enumerate() {
+            lines.push(Part {
+                nanos: nanos + n as i128,
+                text: text.to_string(),
+                error,
+                ends: n + 1 == texts.len(),
+            });
+            times.push(nanos + n as i128);
+        }
         self.0.written.notify_waiters();
-        (lines.len(), nanos.div_euclid(1_000_000_000) as i64)
+        times
+    }
+
+    /// Keeps `line` of standard error where `error`, else of standard output, with the time
+    /// `nanos`, after every part kept before, whatever their times.
+    fn write_at(&self, nanos: i128, line: &str, error: bool) {
+        let mut lines = self.0.lines.lock().unwrap();
+        lines.get_or_insert_default().push(Part {
+            nanos,
+            text: line.to_string(),
+            error,
+            ends: true,
+        });
+        self.0.written.notify_waiters();
     }
 
     /// Holds every reader before its next line, or lets them go on.
@@ -180,15 +229,10 @@ impl Log {
 
     /// A reader of the lines written in `since` or later, once a line was written.
     fn read_from(&self, since: i64) -> Option<brood_core::LogStream> {
-        let lines = self.0.lines.lock().unwrap();
-        let at = lines
-            .as_ref()?
-            .iter()
-            .take_while(|(nanos, _)| nanos.div_euclid(1_000_000_000) < i128::from(since))
-            .count();
+        self.0.lines.lock().unwrap().as_ref()?;
         let reader = Reader {
             log: self.clone(),
-            at,
+            at: 0,
         };
         self.0
             .readers
@@ -198,7 +242,7 @@ impl Log {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Some(Box::pin(futures_util::stream::unfold(
             reader,
-            |mut reader| async move {
+            move |mut reader| async move {
                 reader.done();
                 loop {
                     let log = reader.log.0.clone();
@@ -208,10 +252,19 @@ impl Log {
                     let next = (!log.held.load(std::sync::atomic::Ordering::SeqCst))
                         .then(|| log.lines.lock().unwrap().as_ref()?.get(reader.at).cloned())
                         .flatten();
-                    if let Some((nanos, line)) = next {
+                    if let Some(next) = next {
                         reader.at += 1;
-                        let line = format!("{} {line}\n", rfc3339(nanos));
-                        let part = brood_core::LogPart::Stdout(line.into_bytes());
+                        if next.nanos.div_euclid(1_000_000_000) < i128::from(since) {
+                            continue;
+                        }
+                        let end = if next.ends { "\n" } else { "" };
+                        let bytes = format!("{} {}{end}", rfc3339(next.nanos), next.text);
+                        let bytes = bytes.into_bytes();
+                        let part = if next.error {
+                            brood_core::LogPart::Stderr(bytes)
+                        } else {
+                            brood_core::LogPart::Stdout(bytes)
+                        };
                         return Some((Ok(part), reader));
                     }
                     written.await;
@@ -3436,6 +3489,58 @@ async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_i
         .map(|line| (line, times_logged(&received, line)))
         .to_vec();
     assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_of_one_stream_timed_before_one_of_the_other_kept_before_it_arrives() {
+    //! Verifies: OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, _) = exporting_logs(fake.clone(), "two-streams-timed-apart").await;
+    fake.log.write("before-the-two-streams");
+    logged(&served, &received, &["before-the-two-streams"]).await;
+
+    // The engine times each stream on its own, and keeps the later time first.
+    let [now, ..] = fake.log.write_parts("between-the-two-streams", false)[..] else {
+        unreachable!()
+    };
+    fake.log
+        .write_at(now + 2_000_000, "stdout-timed-later", false);
+    fake.log
+        .write_at(now + 1_000_000, "stderr-timed-earlier", true);
+    fake.log.write("after-the-two-streams");
+
+    let lines = [
+        "before-the-two-streams",
+        "between-the-two-streams",
+        "stdout-timed-later",
+        "stderr-timed-earlier",
+        "after-the-two-streams",
+    ];
+    logged(&served, &received, &lines).await;
+    let times: Vec<_> = lines
+        .map(|line| (line, times_logged(&received, line)))
+        .to_vec();
+    assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_times() {
+    //! Verifies: OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, _) = exporting_logs(fake.clone(), "a-line-in-parts").await;
+    let first = "a".repeat(ENGINE_PART);
+    let rest = format!("{}-the-end-of-a-long-line", "b".repeat(100));
+    let times = fake.log.write_parts(&format!("{first}{rest}"), false);
+    assert_eq!(times.len(), 2);
+    fake.log.write("after-a-long-line");
+
+    logged(&served, &received, &[&first, &rest, "after-a-long-line"]).await;
+    assert_eq!(times_logged(&received, &first), 1);
+    assert_eq!(times_logged(&received, &rest), 1);
+    for time in times {
+        let time = rfc3339(time);
+        assert_eq!(times_logged(&received, &time), 0, "{time} was sent");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

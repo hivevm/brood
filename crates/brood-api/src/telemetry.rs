@@ -858,7 +858,7 @@ async fn follow_workspace<S: Served>(
             telemetry.logs_sent().await;
             continue;
         }
-        if at.sent.is_none() {
+        if !at.timed {
             at.from = now();
         }
         tokio::time::sleep(EXPORT_POLL).await;
@@ -880,22 +880,32 @@ async fn follow_workspace<S: Served>(
 /// Where the follower of a Workspace's log stands.
 #[derive(Default)]
 struct Position {
-    /// The engine's time of the last line sent, in nanoseconds since the Unix epoch. The log goes
-    /// on from its second, past each line at or before it.
-    sent: Option<i128>,
-    /// The second, since the Unix epoch, from which the engine gives the log next, while no line
-    /// with a time was sent.
+    /// The engine's time of the last line sent of standard output, and of standard error, in
+    /// nanoseconds since the Unix epoch. The engine times its two streams apart, so that a line
+    /// of one can come after a later one of the other; each stream goes on past its own alone.
+    out: Option<i128>,
+    err: Option<i128>,
+    /// The second, since the Unix epoch, from which the engine gives a stream that sent no line
+    /// with a time.
     from: u64,
     /// Whether the engine gave a line with its time.
     timed: bool,
 }
 
 impl Position {
-    /// The second from which the engine gives the log next.
+    /// The last line sent of the stream `error` names.
+    fn stream(&mut self, error: bool) -> &mut Option<i128> {
+        if error { &mut self.err } else { &mut self.out }
+    }
+
+    /// The second from which the engine gives the log next: the earlier of the two streams'.
     fn since(&self) -> u64 {
-        self.sent.map_or(self.from, |sent| {
-            u64::try_from(sent.div_euclid(1_000_000_000)).unwrap_or(0)
-        })
+        let second = |sent: Option<i128>| {
+            sent.map_or(self.from, |sent| {
+                u64::try_from(sent.div_euclid(1_000_000_000)).unwrap_or(0)
+            })
+        };
+        second(self.out).min(second(self.err))
     }
 }
 
@@ -909,9 +919,10 @@ enum Stopped {
 }
 
 /// Sends each line of the engine's log of the Workspace `w` from `at`, until its stream ends or a
-/// line is not sent. Each line sent moves `at` to the engine's time of it; a line at or before
-/// `at` was sent before and is passed by. A line not sent leaves `at` where it is, so that the
-/// engine gives it again (API-settings-hold-without-restart §9).
+/// line is not sent. Each part of the log the engine gives carries its time, which is cut off. A
+/// part at or before the last one sent of its stream was sent before and is passed by. A part
+/// whose lines were all sent, with none left open, moves `at` to its time; a line not sent leaves
+/// `at` where it is, so that the engine gives it again (API-settings-hold-without-restart §9).
 async fn follow_log<S: Served>(
     shared: &S,
     telemetry: &Telemetry,
@@ -924,66 +935,69 @@ async fn follow_log<S: Served>(
         return Stopped::Ended;
     };
     let mut lines = crate::lines::Lines::default();
+    // The time of the last part of each stream given, by whether it is standard error.
+    let mut last: [Option<i128>; 2] = [None, None];
     while let Some(Ok(part)) = parts.next().await {
         let (bytes, error) = match &part {
-            brood_core::LogPart::Stdout(bytes) => (bytes, false),
-            brood_core::LogPart::Stderr(bytes) => (bytes, true),
+            brood_core::LogPart::Stdout(bytes) => (bytes.as_slice(), false),
+            brood_core::LogPart::Stderr(bytes) => (bytes.as_slice(), true),
         };
+        let (time, bytes) = match brood_core::stamped(bytes) {
+            Some((time, bytes)) => (Some(time), bytes),
+            None => (None, bytes),
+        };
+        at.timed |= time.is_some();
+        if let (Some(time), Some(sent)) = (time, *at.stream(error))
+            && time <= sent
+        {
+            continue;
+        }
         for line in lines.push(bytes, error) {
-            if !send_line(telemetry, w, at, &line, error) {
-                return paused(telemetry, at);
+            if !send_line(telemetry, w, &line, error) {
+                return Stopped::Paused.after(telemetry, at);
             }
+        }
+        last[usize::from(error)] = time;
+        if time.is_some() && !lines.open(error) {
+            *at.stream(error) = time;
         }
     }
     for (line, error) in lines.rest() {
-        if !send_line(telemetry, w, at, &line, error) {
-            return paused(telemetry, at);
+        if !send_line(telemetry, w, &line, error) {
+            return Stopped::Paused.after(telemetry, at);
+        }
+        if let Some(time) = last[usize::from(error)] {
+            *at.stream(error) = Some(time);
         }
     }
     Stopped::Ended
 }
 
-/// Sends `line` of the log of `w` without the engine's time of it, but where that time is at or
-/// before `at`. Returns whether it was sent, or was sent before.
+/// Sends `line` of the log of `w`; returns whether it was sent.
 fn send_line(
     telemetry: &Telemetry,
     w: &brood_core::workspace::Workspace,
-    at: &mut Position,
     line: &str,
     error: bool,
 ) -> bool {
-    let (time, text) = match brood_core::stamped(line) {
-        Some((time, text)) => (Some(time), text),
-        None => (None, line),
-    };
-    at.timed |= time.is_some();
-    if let (Some(time), Some(sent)) = (time, at.sent)
-        && time <= sent
-    {
-        return true;
-    }
     let stream = if error { "stderr" } else { "stdout" };
     let attributes = vec![
         ("brood.workspace.name", w.name.clone().into()),
         ("container.id", w.container.clone().into()),
         ("log.iostream", stream.into()),
     ];
-    if !telemetry.log(None, text, attributes) {
-        return false;
-    }
-    if time.is_some() {
-        at.sent = time;
-    }
-    true
+    telemetry.log(None, line, attributes)
 }
 
-/// Leaves `at` where it is. An engine that gives no time of a line goes on from the start of the
-/// pause of the logs, as near as whole seconds come.
-fn paused(telemetry: &Telemetry, at: &mut Position) -> Stopped {
-    if !at.timed {
-        at.from = telemetry.quiet().since.unwrap_or(at.from);
+impl Stopped {
+    /// Leaves `at` where it is. An engine that gives no time of a line goes on from the start of
+    /// the pause of the logs, as near as whole seconds come.
+    fn after(self, telemetry: &Telemetry, at: &mut Position) -> Self {
+        if !at.timed {
+            at.from = telemetry.quiet().since.unwrap_or(at.from);
+        }
+        self
     }
-    Stopped::Paused
 }
 
 /// Watches each process Session of the Workspace `w` that started while `brood serve` runs and
