@@ -303,6 +303,11 @@ struct StartOptions {
     /// The same as --logins host.
     #[arg(long, conflicts_with = "logins")]
     share_logins: bool,
+    /// The git configuration a new Workspace gets: host for a read-only copy of this host's,
+    /// read at git's system level, or none. Without the option, host; a rebuild keeps the old
+    /// container's.
+    #[arg(long, value_name = "CHOICE")]
+    git: Option<String>,
     /// Let a Git URL's Workspace reach the ports of this host's loopback that its
     /// definition's customizations.brood.hostPorts names; read its definition first.
     #[arg(long)]
@@ -327,6 +332,8 @@ impl StartOptions {
     fn asked(self, into: Option<std::ffi::OsString>) -> Result<settings::Asked, String> {
         let logins = self.logins.map(|text| Logins::parse(&text)).transpose();
         let logins = logins.map_err(|e| e.to_string())?;
+        let git = self.git.as_deref().map(brood_core::git_config::Git::parse);
+        let git = git.transpose().map_err(|e| e.to_string())?;
         Ok(settings::Asked {
             into,
             claude: (self.claude || self.no_claude).then_some(self.claude),
@@ -335,6 +342,7 @@ impl StartOptions {
             request: workspace::Request {
                 allow_host_command: self.allow_host_command,
                 logins: logins.or(self.share_logins.then_some(Logins::HOST)),
+                git,
                 allow_host_ports: self.allow_host_ports,
                 allowed: brood_core::host_access::Allowed {
                     paths: self.allow_host_path,

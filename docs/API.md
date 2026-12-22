@@ -607,6 +607,9 @@ and the refusal says so ([SEC-logins-given-from-host](adr/SEC-logins-given-from-
 Where it is left out or `null`, a local folder gets what the settings `logins.claude` and
 `logins.gh` say. A Git URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
+`git` is optional: `host` for a read-only copy of the host's git configuration, the default, or
+`none` ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). Another word is
+refused. A rebuild without it keeps the old container's.
 `display` is optional and false where left out: with it, a new container shows its windows on the
 host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
 relative path is refused, since the server runs in no folder the client knows. A first message

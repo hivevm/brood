@@ -1513,6 +1513,42 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
+// Verifies: SEC-git-config-given-read-only
+#[tokio::test(flavor = "multi_thread")]
+async fn the_field_git_chooses_the_git_configuration_of_a_start() {
+    let folder = scratch().join("src").join("git-field");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let fake = Fake::default();
+    let served = Served::start(fake.clone()).await;
+    let source = folder.display().to_string();
+    let (_, refused) = start_over(
+        &served,
+        serde_json::json!({ "source": source, "claude": false, "git": "work" }),
+    )
+    .await;
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(error.contains("'work' is no choice of git"), "{refused}");
+    for (git, label, system) in [(None, "host", true), (Some("none"), "none", false)] {
+        fake.containers.lock().unwrap().clear();
+        let mut request = serde_json::json!({ "source": source, "claude": false });
+        if let Some(git) = git {
+            request["git"] = git.into();
+        }
+        let (_, done) = start_over(&served, request).await;
+        assert!(done["done"].is_object(), "{done}");
+        let labels = fake.containers.lock().unwrap()[0].labels.clone();
+        assert_eq!(labels["brood.git"], label);
+        let env = fake.created.lock().unwrap().last().unwrap().clone();
+        let has = env.contains(&"GIT_CONFIG_SYSTEM=/brood/git/host/system".to_string());
+        assert_eq!(has, system, "{env:?}");
+    }
+}
+
 // Verifies: SEC-home-mounted-by-named-folders
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_share_logins() {

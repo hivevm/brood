@@ -27,7 +27,7 @@ fn brood_folders(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
 }
 
 /// Whether `a` and `b` are one path, or one lies in the other.
-fn overlap(a: &Path, b: &Path) -> bool {
+pub(crate) fn overlap(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
@@ -103,7 +103,7 @@ pub struct Held {
     /// Brood's own folders and the host's login folders.
     own: Vec<PathBuf>,
     /// Brood's own mounts of today, which pass: Claude Code's folder until its data folder takes
-    /// its place, and `gh`'s `hosts.yml` alone (§4).
+    /// its place, `gh`'s `hosts.yml` alone, and the copy of git's configuration (§4).
     brood_mounts: Vec<PathBuf>,
     /// Brood's state folder, where the display's cookie of each Workspace lies, one file of its
     /// own (§4).
@@ -124,7 +124,9 @@ impl Held {
                 .chain(logins)
                 .map(|f| resolved(&f))
                 .collect(),
-            brood_mounts: [claude, hosts]
+            // The copy of the host's git configuration, bound read-only
+            // (SEC-git-config-given-read-only §8).
+            brood_mounts: [claude, hosts, crate::git_config::host_copy(env)]
                 .into_iter()
                 .flatten()
                 .map(|f| resolved(&f))

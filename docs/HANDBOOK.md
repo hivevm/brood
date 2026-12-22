@@ -307,6 +307,32 @@ The phase `features-replaced` names each with its options, such as a pinned vers
 does not hold. The web UI shows it as a warning. Brood keeps the Feature where another one needs it,
 and where the host has no copy to place.
 
+### git in a Workspace
+
+Each new Workspace gets your git configuration, read-only
+([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)):
+
+```console
+$ brood up ~/src/hello
+$ brood up ~/src/hello --git none
+```
+
+- With `--git host`, the default, Brood copies what git reads as global on the host:
+  `~/.config/git/config`, `~/.gitconfig`, `ignore`, and `attributes`. It never reads
+  `credentials` or `~/.git-credentials`. The copy lies in `~/.config/brood/git/host`, written anew
+  before each start, and the Workspace reads it at `/brood/git/host` at git's system level.
+- `git config --global` in the Workspace writes the Workspace's own file, which wins over the
+  host's. Nothing a Workspace does reaches your files.
+- `--git none` gives git nothing of the host. A definition that sets `GIT_CONFIG_SYSTEM` or
+  `GIT_CONFIG_NOSYSTEM`, or mounts at `/brood/git`, starts only with `--git none`.
+- Where the Workspace gets `gh`'s login, `gh` is git's only credential helper for
+  `https://github.com` and `https://gist.github.com`, whichever `--git` you chose. A helper of your
+  own, such as the keychain's, never runs there for GitHub.
+- A container keeps the choice it was created with, which its label `brood.git` names.
+  `brood rebuild <name>` keeps it too, and `brood rebuild <name> --git <choice>` changes it.
+- Under SELinux, the copy is a bind of a host folder, so the Workspace runs with
+  `label=disable` as for any such bind; `--git none` leaves it out.
+
 ### Sessions run on
 
 Each terminal and each command is a Session in the container, and runs on when `brood` ends.

@@ -32,6 +32,10 @@ pub async fn rebuild<B: Backend>(
     // A label naming a profile is refused, but where this rebuild names a choice (§5).
     let had = logins_of_label(&labels, name, settled.request.logins.is_some())?;
     settled.request.logins = settled.request.logins.take().or(had);
+    // The git configuration carries over the same way; one without the label gets a new
+    // Workspace's (SEC-git-config-given-read-only §2, §11).
+    let had_git = crate::git_config::git_of_label(&labels, name, settled.request.git.is_some())?;
+    settled.request.git = settled.request.git.take().or(had_git);
     let folder = Path::new(&found.source);
     // Its container says where a source came from. One of a brood before that label does not, and
     // a repository of it counts as a Git URL's: the record may lack its clone.
@@ -502,6 +506,51 @@ mod tests {
         };
         again(&backend, &env, request, false).await.unwrap();
         assert_eq!(label(&backend), Logins::HOST.to_string());
+    }
+
+    // Verifies: SEC-git-config-given-read-only
+    #[tokio::test]
+    async fn the_git_configuration_carries_over_and_an_option_wins() {
+        use crate::git_config::{GIT_LABEL, Git};
+        let (alpha, env) = source("git", IMAGE);
+        let mut backend = started(&alpha, &env).await;
+        let label = |backend: &FakeBackend| {
+            let created = backend.created.lock().unwrap();
+            created.last().unwrap().labels[GIT_LABEL].clone()
+        };
+        // A container without the label gets a new Workspace's choice.
+        backend.info.labels.remove(GIT_LABEL);
+        again(&backend, &env, Request::default(), false)
+            .await
+            .unwrap();
+        assert_eq!(label(&backend), "host");
+        backend.info.labels.insert(GIT_LABEL.into(), "none".into());
+        again(&backend, &env, Request::default(), false)
+            .await
+            .unwrap();
+        assert_eq!(label(&backend), "none");
+        let request = Request {
+            git: Some(Git::Host),
+            ..Request::default()
+        };
+        again(&backend, &env, request, false).await.unwrap();
+        assert_eq!(label(&backend), "host");
+        // A label that is no choice is refused by its text, and made anew by a choice.
+        backend.info.labels.insert(GIT_LABEL.into(), "work".into());
+        let said = again(&backend, &env, Request::default(), false)
+            .await
+            .map(|up| up.name)
+            .unwrap_err()
+            .to_string();
+        for named in [GIT_LABEL, "'work'", "brood rm alpha", "--git <choice>"] {
+            assert!(said.contains(named), "{named}: {said}");
+        }
+        let request = Request {
+            git: Some(Git::None),
+            ..Request::default()
+        };
+        again(&backend, &env, request, false).await.unwrap();
+        assert_eq!(label(&backend), "none");
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host

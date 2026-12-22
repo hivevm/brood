@@ -1395,6 +1395,9 @@ struct StartOptions {
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
     share_logins: bool,
+    /// The git configuration a new Workspace gets, `host` or `none`; the host's where left out
+    /// (SEC-git-config-given-read-only §2).
+    git: Option<String>,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     #[serde(default)]
     display: bool,
@@ -1630,6 +1633,11 @@ async fn run_start_steps<B: Backend>(
     if options.share_logins && logins != Some(Logins::HOST) {
         return Err("shareLogins asks for the host's logins, and logins for others".into());
     }
+    let git = options
+        .git
+        .as_deref()
+        .map(brood_core::git_config::Git::parse);
+    let git = git.transpose().map_err(|e| e.to_string())?;
     let env = shared.env.clone();
     let read = env.clone();
     let kept =
@@ -1648,6 +1656,7 @@ async fn run_start_steps<B: Backend>(
                 allow_host_command: options.allow_host_command,
                 host_command: options.host_command,
                 logins,
+                git,
                 allowed: brood_core::host_access::Allowed {
                     paths: options.allow_host_paths,
                     env: options.allow_host_env,
