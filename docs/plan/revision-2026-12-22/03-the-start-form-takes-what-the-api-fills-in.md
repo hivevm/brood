@@ -23,6 +23,8 @@ The API answers what a start of a given source would take: whether it is a Git U
 clones into and whether a setting filled it in, and the Workspace's name and source. The form shows
 that answer and computes none of it.
 
+It waits for ticket 02, since both change `begin()` and the start request.
+
 ## Acceptance criteria
 
 - [ ] Given the source `foo`, when the form asks the API, then the answer says it is a folder, as
@@ -45,8 +47,7 @@ that answer and computes none of it.
 
 ## Blocked by
 
-- docs/plan/revision-2026-12-22/02-a-refused-start-names-its-kind.md (both change `begin()` and the
-  start request)
+- docs/plan/revision-2026-12-22/02-a-refused-start-names-its-kind.md
 
 ## Mode
 

@@ -20,6 +20,9 @@ The page tests of `crates/brood-api/tests/page/mod.rs` run the page's scripts in
 for each line what the chat shows. No Node.js runs
 ([API-ui-through-local-http-api](../../adr/API-ui-through-local-http-api.md)).
 
+It waits for the ticket of page tests that find an empty page, since the harness these tests run
+on must say first why a page stays empty.
+
 ## Acceptance criteria
 
 - [ ] Given a table of lines of both dialects, each with what the chat must show, when a page test
@@ -43,8 +46,7 @@ for each line what the chat shows. No Node.js runs
 
 ## Blocked by
 
-- docs/plan/page-tests-find-empty-page/01-page-tests-find-empty-page.md (the harness these tests
-  run on must say why a page stays empty first)
+- docs/plan/page-tests-find-empty-page/01-page-tests-find-empty-page.md
 
 ## Mode
 

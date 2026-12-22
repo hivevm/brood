@@ -23,6 +23,8 @@ A rebuild is a function of its own that reuses the steps of a start, not a flag 
 request of a start holds what the caller asked; what the settings fill in comes in as a value of its
 own, made by `settings`.
 
+It waits for ticket 06, since both move how a rebuild reads its container.
+
 ## Acceptance criteria
 
 - [ ] Given the change, when the suite runs, then every test of the rebuild and the start passes
@@ -46,8 +48,7 @@ own, made by `settings`.
 
 ## Blocked by
 
-- docs/plan/revision-2026-12-22/06-one-rule-tells-a-git-urls-container.md (both move how a rebuild
-  reads its container)
+- docs/plan/revision-2026-12-22/06-one-rule-tells-a-git-urls-container.md
 
 ## Mode
 
