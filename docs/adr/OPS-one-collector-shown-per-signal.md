@@ -117,9 +117,17 @@ settings while `brood serve` runs, and show whether each signal arrives.
      its own end, by clause 4, without waiting for it. With no collector, it sends nothing from
      then on.
    - No request of the API may wait for a change, and no Session may end by it.
-   - A follower of a Workspace's log must stop at the first line that a pause of the logs leaves
-     unsent. Once logs are sent again, it must go on from the start of that pause. It must neither
-     lose nor send twice a line that the engine still holds.
+   - A follower of a Workspace's log stays through a pause of the logs, and ends with
+     `brood serve`. It reads the log with the engine's time of each line.
+   - Its place is the engine's time of the last line it sent. A line not sent must not move it.
+   - During a pause, the follower must hold no stream of the log. Once logs are sent again, it
+     must read again from the second of its place, and pass by each line at or before it.
+   - So it must neither lose nor send twice a line that the engine still holds, also across two
+     pauses.
+   - Brood must cut the engine's time off a line before it sends it. The body of the record is the
+     line as the Workspace wrote it.
+   - Where the engine gives a line without its time, the follower must go on from the start of the
+     pause, in whole seconds.
 4. **No error.** The export runs beside the API, in the SDK's own tasks.
    - A collector out of reach, a refusal, or a timeout drops what was not sent.
    - Nothing is printed, and no request of the API waits for the export.
@@ -327,7 +335,10 @@ move to it. Those of `brood serve` cite G-30 too, and those of a container's var
   `--otlp`, the collector stays.
 - These tests wait up to 20 seconds for a change to arrive. They do not decide the bound of 10
   seconds of clause 3, only that a change holds within seconds.
-- A test there finds each line of a Workspace's log once across a pause of the logs.
+- Tests there find each line of a Workspace's log once across pauses of the logs:
+  - `a_line_written_in_each_of_two_pauses_within_seconds_arrives_once`;
+  - `no_line_written_across_a_short_pause_arrives_twice`;
+  - `a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again`.
 - A test with a collector out of reach finds every request of the API answered.
 - A test of the API finds each signal as arrived at a collector of its own. It finds a failure with
   a reason at one that refuses and at one out of reach. It finds no user or password in the
