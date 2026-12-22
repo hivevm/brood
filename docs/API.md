@@ -576,6 +576,21 @@ link that would answer can be missing as well.
 | `500` | The folder could not be read for another reason. |
 | `504` | The folder did not answer within 10 seconds, such as one on a network mount. |
 
+### `GET /api/v1/start/preview?source=<source>`
+
+What a start of `source` takes where its request names no `into`, as the start below decides it,
+without starting anything:
+
+```json
+{ "gitUrl": true, "into": "/home/me/src", "intoFromSetting": true }
+```
+
+`gitUrl` says whether `source` is a Git URL: one with a scheme, such as `https://`, or one of the
+form `user@host:path`. Any other source is a folder, `foo` included, as `brood up` takes it. `into`
+is the host folder a Git URL is cloned into, or `null` for the volume `dc-projects` and for a
+folder. `intoFromSetting` says whether the setting `start.cloneInto` gave `into`. A request without
+`source` gets `400`, and settings that cannot be read get `500`.
+
 ### `GET /api/v1/start`
 
 Starts a local folder or a Git URL as a Workspace, as `brood up` does, and reports each step as

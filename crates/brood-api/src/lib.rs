@@ -20,6 +20,7 @@ mod host_display;
 mod host_folders;
 mod lifecycle;
 mod logins;
+mod start_preview;
 mod storage;
 mod volumes_networks;
 
@@ -393,6 +394,7 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/workspaces/{name}/process", get(process::<B>))
         .route("/api/v1/start", get(start::<B>))
+        .route("/api/v1/start/preview", get(start_preview::preview::<B>))
         .route("/api/v1/engine", get(engine::offers::<B>))
         .route(
             "/api/v1/settings",

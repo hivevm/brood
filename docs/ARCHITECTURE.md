@@ -169,6 +169,9 @@ The seven crates and the edges allowed between them are
   `logins` lists, makes, and removes the login profiles, and answers which logins a start without a
   choice gives, and never a login
   ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). Its module
+  `start_preview` answers whether a source is a Git URL and the folder the settings clone it into,
+  as `brood-core` decides both for a start, so that the start form of the page works out neither
+  ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). Its module
   `conversations` lists a Workspace's conversations with Claude Code and passes their transcripts
   on unread
   ([API-conversations-listed-by-transcript](adr/API-conversations-listed-by-transcript.md)). Its

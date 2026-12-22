@@ -455,6 +455,52 @@ async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_start_form_shows_what_the_api_says_of_a_source_and_its_folder() {
+    //! Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+    let (home, _, claude) = conversations("page-start-preview");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "start.cloneInto": "/src" }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-preview").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run("window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }")
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    let from = "document.getElementById('clone-from')";
+    let folder = "document.getElementById('folder')";
+    // `foo` is a folder to `brood up`, so the form offers no clone of it, and fills in no folder.
+    page.run(&typed("foo")).await;
+    page.until(&format!(
+        "{from}.validationMessage !== '' && {folder}.value === '' \
+         && !document.getElementById('start-hint').textContent.startsWith('Clones')"
+    ))
+    .await;
+    // A Git URL gets the folder of the setting, and a start as it stands names none.
+    page.run(&typed("git@example.com:me/app.git")).await;
+    page.until(&format!(
+        "{from}.validationMessage === '' && {folder}.value === '/src'"
+    ))
+    .await;
+    page.run(r#"document.getElementById("start").requestSubmit()"#)
+        .await;
+    let last = "sent.filter((m) => m.source).at(-1)";
+    page.until(&format!("{last}?.source === 'git@example.com:me/app.git'"))
+        .await;
+    assert_eq!(
+        page.ask(&format!("{last}.into")).await,
+        Ok(Value::Null),
+        "the start names the folder the setting filled in"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
     //! Verifies: SEC-logins-sourced-per-program
     let (home, _, claude) = conversations("page-refused-login");

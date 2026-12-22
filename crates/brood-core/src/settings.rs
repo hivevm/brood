@@ -399,6 +399,14 @@ impl Kept {
         (variables.collect(), port)
     }
 
+    /// The folder a start of `source` clones into where the call names none: the one the setting
+    /// `start.cloneInto` names, for a Git URL alone, else none, which is the volume
+    /// (ARC-workspace-paths-and-clone-targets §5).
+    pub fn clone_into(&self, source: &str) -> Option<PathBuf> {
+        let kept = self.text(START_CLONE_INTO)?;
+        crate::git::is_url(source).then(|| PathBuf::from(kept))
+    }
+
     /// The start of `source`: what the call names, and the settings for the rest (§3). They never
     /// give what protects the host, which `asked.request` alone holds (§4); the trusted sources are
     /// matched once the clone is known.
@@ -420,11 +428,9 @@ impl Kept {
         let into = match into {
             Some(into) => Some(into).filter(|i| !i.is_empty()).map(PathBuf::from),
             None => {
-                let kept = self
-                    .text(START_CLONE_INTO)
-                    .filter(|_| crate::git::is_url(source));
+                let kept = self.clone_into(source);
                 request.into_is_default = kept.is_some();
-                kept.map(PathBuf::from)
+                kept
             }
         };
         request.with_claude =

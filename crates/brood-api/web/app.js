@@ -274,14 +274,20 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 // Each start: its request, the folder or URL its Workspace will name as its source, its state, the
 // Workspace's name once it runs, and the list of its phases, which fills while it is not shown.
 const starts = [];
+// What a start of `source` would take, as Brood answers it: whether it is a Git URL, and the folder
+// it clones into (API-ui-through-local-http-api §1).
+async function previewOf(source) {
+  const response = await fetch(`/api/v1/start/preview?source=${encodeURIComponent(source)}`);
+  if (!response.ok) throw new Error(`the preview was refused with ${response.status}`);
+  return response.json();
+}
 // The section of the settings where a start of `source` gets the logins of `programs`, for which
 // it was refused: a Git URL's by its source, a folder's by the program, Claude Code's first.
-function loginsAt(source, programs) {
-  if (isUrl(source)) return "sources";
+async function loginsAt(source, programs) {
+  const { gitUrl } = await previewOf(source).catch(() => ({ gitUrl: false }));
+  if (gitUrl) return "sources";
   return programs.includes("claude") ? "claude" : "github";
 }
-// Whether `source` is a Git URL, as Brood tells one from a folder.
-const isUrl = (source) => !/^[/~.]/.test(source);
 // The start the middle shows.
 let shownStart = null;
 
@@ -369,7 +375,10 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     } else if (message.error) {
       note(message.error, "error");
       if (message.logins) {
-        start.loginsAt = loginsAt(request.source ?? source, message.logins);
+        loginsAt(request.source ?? source, message.logins).then((at) => {
+          start.loginsAt = at;
+          render();
+        });
         // The settings hold for a new Workspace: a rebuild keeps the choice of the old container.
         if (rebuild) {
           note(`A rebuild keeps the logins this Workspace has. This one gets others by: brood rebuild ${rebuild} --logins <choice>`);
@@ -556,18 +565,44 @@ $("show-start").addEventListener("click", () => {
   showStart(start);
 });
 
+// What Brood answered for the text of the field of the Git URL: whether it is one, and the folder
+// the settings clone it into. Until the answer for the text as it stands, the text counts as a URL.
+let sourceTold = { source: "", gitUrl: false, into: null };
+let sourceAsked = 0;
+
+// Asks Brood what a start of the text of the field of the Git URL would take, and fills the form
+// in by the answer. A slow answer that another question overtook is dropped.
+async function askSource() {
+  const source = $("clone-from").value.trim();
+  const asked = ++sourceAsked;
+  let answer = { gitUrl: false, into: null };
+  if (source) {
+    try {
+      answer = await previewOf(source);
+    } catch {
+      // The form stays as it is, and Brood decides at the start.
+      return;
+    }
+  }
+  if (asked !== sourceAsked) return;
+  sourceTold = { ...answer, source };
+  fillIn();
+}
+
 // Says what a start does with the two fields as they are: a Git URL is cloned, into the folder
 // where one is given and into Brood's volume otherwise; a folder alone is the project itself.
 function showStartHint() {
   const from = $("clone-from");
-  const url = from.value.trim();
+  const typed = from.value.trim();
+  const isFolder = sourceTold.source === typed && !sourceTold.gitUrl;
+  const url = isFolder ? "" : typed;
   const folder = $("folder");
   const path = folder.value.trim();
   $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
   folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
   showUsualLogins(url);
-  from.setCustomValidity(/^[/~.]/.test(url) ? "Give a Git URL here, and a folder below." : "");
+  from.setCustomValidity(typed && isFolder ? "Give a Git URL here, and a folder below." : "");
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
   $("start-hint").textContent = !url ? "Starts the project in this folder."
     : path ? "Clones the repository into a subfolder of this folder, and starts it."
@@ -722,26 +757,29 @@ $("chooser-choose").addEventListener("click", () => {
   $("folder-chooser").close();
 });
 
-// A Git URL fills in the folder the settings clone into, once for each start. As long as the field
-// holds what was filled in, the start names no folder and the settings decide; emptied, it names
-// the volume.
+// A Git URL fills in the folder Brood answers it clones into, once for each start. As long as the
+// field holds what was filled in, the start names no folder and the settings decide; emptied, it
+// names the volume.
 let filledIn = "";
 function fillIn() {
   const folder = $("folder");
-  const kept = hostSettings["start.cloneInto"]?.value ?? "";
-  if (!$("clone-from").value.trim()) {
+  const typed = $("clone-from").value.trim();
+  if (!typed || (sourceTold.source === typed && !sourceTold.gitUrl)) {
     if (filledIn && folder.value === filledIn) folder.value = "";
     filledIn = "";
-  } else if (filledIn ? folder.value === filledIn : !folder.value) {
-    // Still as filled in, or not filled in yet: the folder the settings name now.
-    folder.value = filledIn = kept;
+  } else if (sourceTold.source === typed && (filledIn ? folder.value === filledIn : !folder.value)) {
+    // Still as filled in, or not filled in yet: the folder Brood answers now.
+    folder.value = filledIn = sourceTold.into ?? "";
   }
   showStartHint();
 }
-$("clone-from").addEventListener("input", fillIn);
+$("clone-from").addEventListener("input", () => {
+  fillIn();
+  askSource();
+});
 $("folder").addEventListener("input", showStartHint);
 onChange(() => {
-  fillIn();
+  askSource();
   showInstalls();
   showUsualLogins($("clone-from").value.trim(), true);
 });

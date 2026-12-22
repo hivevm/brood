@@ -1730,6 +1730,71 @@ async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_u
     }
 }
 
+// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_setting_clones_it() {
+    let json = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
+    let preview = |source: &str| {
+        format!(
+            "/api/v1/start/preview?source={}",
+            source
+                .replace('@', "%40")
+                .replace(':', "%3A")
+                .replace('/', "%2F")
+        )
+    };
+    let url = "https://example.com/me/app.git";
+    let scp = "git@example.com:me/app.git";
+    // Without the setting, a Git URL clones into the volume.
+    let served = Served::start(Fake::default()).await;
+    let (status, body) = served.send("GET", &preview(url)).await;
+    assert_eq!(
+        (status, json(&body)),
+        (
+            200,
+            serde_json::json!({ "gitUrl": true, "into": null, "intoFromSetting": false })
+        )
+    );
+
+    let home = scratch().join("home-of-preview");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "start.cloneInto": "/src" }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::default(), "claude", false, None, &home).await;
+    // `foo` is a folder to `brood up`, as are a path and a home's; the setting fills in no folder.
+    for folder in ["foo", "/home/me/app", "~/app", "./app"] {
+        let (status, body) = served.send("GET", &preview(folder)).await;
+        assert_eq!(
+            (status, json(&body)),
+            (
+                200,
+                serde_json::json!({ "gitUrl": false, "into": null, "intoFromSetting": false })
+            ),
+            "{folder}"
+        );
+    }
+    for url in [url, scp] {
+        let (status, body) = served.send("GET", &preview(url)).await;
+        assert_eq!(
+            (status, json(&body)),
+            (
+                200,
+                serde_json::json!({ "gitUrl": true, "into": "/src", "intoFromSetting": true })
+            ),
+            "{url}"
+        );
+    }
+    let (status, body) = served.send("GET", "/api/v1/start/preview").await;
+    assert_eq!(status, 400);
+    assert!(
+        json(&body)["error"].as_str().unwrap().contains("source"),
+        "{body:?}"
+    );
+}
+
 // Verifies: SEC-logins-sourced-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
