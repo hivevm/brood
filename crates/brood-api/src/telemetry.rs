@@ -1294,6 +1294,7 @@ mod tests {
         assert_eq!(collector(&file, None, &vars).unwrap(), Some(c));
     }
 
+    // Verifies: OPS-one-collector-shown-per-signal G-30
     #[test]
     fn nothing_named_or_disabled_sends_nothing() {
         let none = Kept::default();
