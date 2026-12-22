@@ -429,8 +429,8 @@ The files and processes services ride the same tunnel (G-7):
    step 1 that check the Definition stand once, in `workspace::Checking`, for each source. One
    function of the module `profiles` reads the label `brood.logins`. A start of an existing
    container, a rebuild, and the removal of a login profile each refuse a label it cannot read and
-   name it. It refuses a
-   name another source holds, and starts again the container of the same source where it is stopped.
+   name it. Brood refuses a name another source holds, and starts again the container of the same
+   source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
    leaves out, and builds it with the classic builder and the arguments and target. The image is
