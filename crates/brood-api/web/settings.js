@@ -38,7 +38,7 @@ export function loginSources(logins) {
 }
 
 // The choice that names these sources, in its shortest form.
-function loginsOf({ claude, gh }) {
+export function loginsOf({ claude, gh }) {
   if (claude === gh) return claude;
   return Object.entries({ claude, gh }).filter(([, source]) => source !== "none")
     .map(([program, source]) => `${source}:${program}`).join(",");
@@ -72,6 +72,7 @@ function apply() {
   }
   showTrusted();
   showLogins();
+  showGit();
   showTelemetry();
   for (const control of hostControls) applyHost(control, hostSettings[control.dataset.hostSetting]);
   for (const listener of listeners) listener(settings);
@@ -190,33 +191,18 @@ function askHost(first = async () => {}) {
 
 const changeHost = (changes) => askHost(() => request("settings", "PATCH", changes));
 
-// The login of each program by default: a switch for each. Both are halves of one setting, so a
-// change reads it anew and leaves the other program's half as it is (SEC-logins-given-from-host
-// §12).
-const loginSwitch = (program) => dialog.querySelector(`[data-login-switch="${program}"]`);
+// The login of Claude Code by default: a switch of `logins.claude`, which leaves `logins.gh`, a
+// choice of the section of GitHub, as it is (SEC-logins-given-from-host §12). On is the built-in
+// value, which is not written down.
+const claudeLogin = dialog.querySelector('[data-login-switch="claude"]');
 
 function showLogins() {
-  const setting = hostSettings["logins.default"];
-  const sources = loginSources(setting?.value ?? "host");
-  for (const program of Object.keys(PROGRAMS)) {
-    const isOn = loginSwitch(program);
-    isOn.checked = sources[program] === "host";
-    isOn.disabled = !setting;
-  }
+  const setting = hostSettings["logins.claude"];
+  claudeLogin.checked = setting?.value !== "off";
+  claudeLogin.disabled = !setting;
 }
 
-const changeLogins = (changed) => askHost(async () => {
-  const { settings: now } = await request("settings");
-  const sources = loginSources(now.find((s) => s.key === "logins.default").value);
-  const logins = loginsOf({ ...sources, ...changed });
-  // The built-in value is not written down.
-  await request("settings", "PATCH", { "logins.default": logins === "host" ? null : logins });
-});
-
-for (const program of Object.keys(PROGRAMS)) {
-  const isOn = loginSwitch(program);
-  isOn.addEventListener("change", () => changeLogins({ [program]: isOn.checked ? "host" : "none" }));
-}
+claudeLogin.addEventListener("change", () => changeHost({ "logins.claude": claudeLogin.checked ? null : "off" }));
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
 // (SEC-logins-given-from-host §14).
@@ -271,6 +257,16 @@ function showTrusted() {
   }));
 }
 
+// A new entry gives gh's login where its host is github.com, and withholds it elsewhere, until the
+// user chooses gh's login of the entry by hand (SEC-logins-given-from-host §12).
+let trustedGhChosen = false;
+document.getElementById("trusted-gh").addEventListener("change", () => { trustedGhChosen = true; });
+document.getElementById("trusted-source").addEventListener("input", (event) => {
+  if (trustedGhChosen) return;
+  const host = event.target.value.trim().split("/")[0].toLowerCase();
+  document.getElementById("trusted-gh").value = host === "github.com" ? "host" : "none";
+});
+
 document.getElementById("add-trusted").addEventListener("submit", async (event) => {
   event.preventDefault();
   const field = document.getElementById("trusted-source");
@@ -281,8 +277,111 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
   if (logins !== "none" && !confirm(`Give each new Workspace from ${source} ${loginsNamed(logins)}, without asking again?\n\n`
     + (source.endsWith("/*") ? "This covers every repository there, and each one made later. " : "")
     + "Whoever can write to such a repository can then use these logins.")) return;
-  if (await changeTrusted((now) => ({ ...without(now, source), [source]: logins }))) field.value = "";
+  if (await changeTrusted((now) => ({ ...without(now, source), [source]: logins }))) {
+    field.value = "";
+    document.getElementById("trusted-gh").value = "none";
+    trustedGhChosen = false;
+  }
 });
+
+// The choices of git: the host's configuration, none, and each git profile
+// (SEC-git-config-given-read-only §2, §14).
+export function gitChoices() {
+  const profiles = hostSettings["git.profiles"]?.value ?? {};
+  return [["host", "This host's"], ["none", "None"],
+    ...Object.keys(profiles).map((name) => [name, `Git profile ${name}`])];
+}
+
+// Whether `git` is a choice of git as a container's label may name it.
+export const isGitChoice = (git) => /^[a-z][a-z0-9-]{0,31}$/.test(git ?? "");
+
+// Gives `select` the choices of git, and keeps its value where it is one still.
+export function fillGitChoices(select) {
+  const choices = gitChoices();
+  if ([...select.options].map((o) => o.value).join() === choices.map(([value]) => value).join()) return;
+  const was = select.value;
+  select.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
+  select.value = choices.some(([value]) => value === was) ? was : "host";
+}
+
+// The section of git: the choice of `git.default`, and a form for each git profile, which the API
+// takes as a whole in `git.profiles` (SEC-git-config-given-read-only §3, §14).
+const gitDefault = document.getElementById("git-default");
+const profileForm = document.getElementById("git-profile");
+const profileField = (name) => document.getElementById(`git-profile-${name}`);
+// The git profile the form changes; none while it adds one.
+let editing = null;
+
+function showGit() {
+  fillGitChoices(gitDefault);
+  const profiles = hostSettings["git.profiles"]?.value ?? {};
+  document.getElementById("git-profiles").replaceChildren(...Object.entries(profiles).map(([id, profile]) => {
+    const row = document.createElement("li");
+    const text = document.createElement("span");
+    const who = document.createElement("small");
+    who.className = "muted";
+    who.textContent = `${profile.name} <${profile.email}>${profile.signingKey ? ", with a signing key" : ""}`;
+    text.append(`${id} `, who);
+    const edit = document.createElement("button");
+    edit.type = "button";
+    edit.textContent = "Edit";
+    edit.ariaLabel = `Edit git profile ${id}`;
+    edit.addEventListener("click", () => editProfile(id, profile));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.ariaLabel = `Remove git profile ${id}`;
+    // A git profile in use stays: the API says what names it (§12).
+    remove.addEventListener("click", () => changeProfiles((now) => {
+      const { [id]: _, ...left } = now;
+      return left;
+    }).then((done) => { if (done && editing === id) editProfile(null); }));
+    row.append(text, edit, remove);
+    return row;
+  }));
+}
+
+function editProfile(id, profile = {}) {
+  editing = id;
+  profileField("id").value = id ?? "";
+  profileField("id").readOnly = id !== null;
+  profileField("name").value = profile.name ?? "";
+  profileField("email").value = profile.email ?? "";
+  profileField("key").value = profile.signingKey ?? "";
+  document.getElementById("git-profile-title").textContent = id ? `Change git profile ${id}` : "Add a git profile";
+  document.getElementById("git-profile-save").textContent = id ? "Save" : "Add";
+  document.getElementById("git-profile-cancel").hidden = id === null;
+  if (id !== null) profileField("name").focus();
+}
+
+// Changes the git profiles. The API takes them as a whole, so they are read anew first: one
+// removed elsewhere must not come back.
+const changeProfiles = (change) => askHost(async () => {
+  const { settings: now } = await request("settings");
+  const profiles = change(now.find((s) => s.key === "git.profiles").value ?? {});
+  if (profiles) await request("settings", "PATCH", { "git.profiles": profiles });
+});
+
+profileForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const id = profileField("id").value.trim();
+  const key = profileField("key").value.trim();
+  const profile = {
+    name: profileField("name").value.trim(),
+    email: profileField("email").value.trim(),
+    ...(key && { signingKey: key }),
+  };
+  const done = await changeProfiles((now) => {
+    if (editing === null && id in now) {
+      throw new Error(`A git profile named ${id} is there already; Edit changes it.`);
+    }
+    // One removed elsewhere while it was changed here does not come back.
+    if (editing !== null && !(id in now)) throw new Error(`Git profile ${id} was removed meanwhile.`);
+    return { ...now, [id]: profile };
+  });
+  if (done) editProfile(null);
+});
+document.getElementById("git-profile-cancel").addEventListener("click", () => editProfile(null));
 
 for (const control of hostControls) {
   control.addEventListener("change", () => {
@@ -317,8 +416,7 @@ function resetSection() {
   if (own.length) change(Object.fromEntries(own.map((name) => [name, DEFAULTS[name]])));
   const host = shownOf(hostControls).map((control) => control.dataset.hostSetting);
   if (host.length) changeHost(Object.fromEntries(host.map((key) => [key, null])));
-  const logins = shownOf([...dialog.querySelectorAll("[data-login-switch]")]);
-  if (logins.length) changeLogins(Object.fromEntries(logins.map((s) => [s.dataset.loginSwitch, "host"])));
+  if (section.contains(claudeLogin)) changeHost({ "logins.claude": null });
 }
 
 for (const button of sections) {

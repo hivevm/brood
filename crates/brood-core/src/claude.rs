@@ -526,7 +526,7 @@ pub fn create_missing_files(files: &[PathBuf]) -> Result<(), CoreError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! Verifies: SEC-logins-given-from-host OPS-programs-brought-from-host-copies
     use super::*;
     use std::collections::{BTreeMap, HashMap};
@@ -542,7 +542,7 @@ mod tests {
         }
     }
 
-    fn definition(mounts: Vec<Mount>, env: &[(&str, &str)]) -> Definition {
+    pub(crate) fn definition(mounts: Vec<Mount>, env: &[(&str, &str)]) -> Definition {
         Definition {
             file: PathBuf::from("/src/alpha/.devcontainer/devcontainer.json"),
             name: None,

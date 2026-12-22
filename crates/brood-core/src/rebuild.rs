@@ -32,6 +32,21 @@ pub async fn rebuild<B: Backend>(
     // A label naming a profile is refused, but where this rebuild names a choice (§5).
     let had = logins_of_label(&labels, name, settled.request.logins.is_some())?;
     settled.request.logins = settled.request.logins.take().or(had);
+    // The git configuration carries over the same way; one without the label gets a new
+    // Workspace's (SEC-git-config-given-read-only §2, §11).
+    let had_git = crate::git_config::git_of_label(&labels, name, settled.request.git.is_some())?;
+    // A git profile the settings no longer hold is made anew only by a choice (§11).
+    if let Some(crate::git_config::Git::Profile(gone)) = &had_git
+        && settled.request.git.is_none()
+        && !settled.filled.git_profiles.contains_key(gone)
+    {
+        return Err(CoreError::Workspace(format!(
+            "the container of '{name}' has the git profile '{gone}', which the setting \
+             git.profiles no longer holds; `brood rebuild {name} --git <choice>` makes it anew \
+             with a choice"
+        )));
+    }
+    settled.request.git = settled.request.git.take().or(had_git);
     let folder = Path::new(&found.source);
     // Its container says where a source came from. One of a brood before that label does not, and
     // a repository of it counts as a Git URL's: the record may lack its clone.
@@ -86,7 +101,7 @@ async fn plan<B: Backend>(
         plan_url_with(backend, source, None, host_user, env, settled, progress).await
     } else if from_url {
         git::check_host_clone(Path::new(source), env)?;
-        let chosen = (settled.logins_of(true), Trust::Unasked);
+        let chosen = (settled.logins_of_url(), Trust::Unasked);
         workspace::plan_clone(backend, Path::new(source), env, settled, chosen).await
     } else {
         let connect = || Ok(backend);
@@ -215,8 +230,7 @@ mod tests {
                 "remove new1",
                 "remove new0",
                 "create",
-                "start new2",
-                "run new2"
+                "start new2"
             ]
         );
         assert_eq!(std::fs::read_to_string(alpha.join("work")).unwrap(), "mine");
@@ -505,6 +519,113 @@ mod tests {
         assert_eq!(label(&backend), Logins::HOST.to_string());
     }
 
+    // Verifies: SEC-git-config-given-read-only
+    #[tokio::test]
+    async fn the_git_configuration_carries_over_and_an_option_wins() {
+        use crate::git_config::{GIT_LABEL, Git};
+        let (alpha, env) = source("git", IMAGE);
+        let mut backend = started(&alpha, &env).await;
+        let label = |backend: &FakeBackend| {
+            let created = backend.created.lock().unwrap();
+            created.last().unwrap().labels[GIT_LABEL].clone()
+        };
+        // A container without the label gets a new Workspace's choice.
+        backend.info.labels.remove(GIT_LABEL);
+        again(&backend, &env, Request::default(), false)
+            .await
+            .unwrap();
+        assert_eq!(label(&backend), "host");
+        backend.info.labels.insert(GIT_LABEL.into(), "none".into());
+        again(&backend, &env, Request::default(), false)
+            .await
+            .unwrap();
+        assert_eq!(label(&backend), "none");
+        let request = Request {
+            git: Some(Git::Host),
+            ..Request::default()
+        };
+        again(&backend, &env, request, false).await.unwrap();
+        assert_eq!(label(&backend), "host");
+        // A label that is no choice is refused by its text, and made anew by a choice.
+        backend.info.labels.insert(GIT_LABEL.into(), "Work!".into());
+        let said = again(&backend, &env, Request::default(), false)
+            .await
+            .map(|up| up.name)
+            .unwrap_err()
+            .to_string();
+        for named in [GIT_LABEL, "'Work!'", "brood rm alpha", "--git <choice>"] {
+            assert!(said.contains(named), "{named}: {said}");
+        }
+        let request = Request {
+            git: Some(Git::None),
+            ..Request::default()
+        };
+        again(&backend, &env, request, false).await.unwrap();
+        assert_eq!(label(&backend), "none");
+    }
+
+    // Verifies: SEC-git-config-given-read-only
+    #[tokio::test]
+    async fn a_git_profile_carries_over_and_one_that_is_gone_is_made_anew_only_by_a_choice() {
+        use crate::git_config::{GIT_LABEL, Git};
+        use crate::settings::Filled;
+        let (alpha, env) = source("git-profile", IMAGE);
+        let mut backend = started(&alpha, &env).await;
+        backend.info.labels.insert(GIT_LABEL.into(), "work".into());
+        let settled = |git: Option<Git>, profiles: serde_json::Value| Settled {
+            request: Request {
+                git,
+                ..Request::default()
+            },
+            filled: Filled {
+                git_profiles: crate::git_config::profiles_of(&profiles).unwrap(),
+                ..Filled::default()
+            },
+        };
+        let rebuilt = |settled: Settled| {
+            rebuild(
+                &backend,
+                "alpha",
+                "1000:1000",
+                &env,
+                settled,
+                false,
+                &|_| {},
+            )
+        };
+        let label = || {
+            let created = backend.created.lock().unwrap();
+            created.last().unwrap().labels[GIT_LABEL].clone()
+        };
+        let work = serde_json::json!({ "work": { "name": "Me", "email": "me@work" } });
+        // The settings hold it, which a start reads its file from.
+        crate::settings::change(
+            &env,
+            &[(crate::settings::GIT_PROFILES.into(), Some(work.clone()))],
+        )
+        .unwrap();
+        rebuilt(settled(None, work)).await.unwrap();
+        assert_eq!(label(), "work");
+        let count = backend.created.lock().unwrap().len();
+        let said = rebuilt(settled(None, serde_json::json!({})))
+            .await
+            .map(|up| up.name)
+            .unwrap_err()
+            .to_string();
+        for named in [
+            "'work'",
+            "git.profiles",
+            "brood rebuild alpha --git <choice>",
+        ] {
+            assert!(said.contains(named), "{named}: {said}");
+        }
+        assert_eq!(backend.created.lock().unwrap().len(), count);
+        rebuilt(settled(Some(Git::Host), serde_json::json!({})))
+            .await
+            .unwrap();
+        assert_eq!(label(), "host");
+    }
+
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
     #[tokio::test]
     async fn a_label_brood_cannot_read_is_refused_but_made_anew_by_a_choice() {
@@ -680,8 +801,6 @@ mod tests {
             "remove new2".into(),
             "create".into(),
             "start new4".into(),
-            // The remote user, to give `gh`'s folder to.
-            "run new4".into(),
             format!("tag {tag} {aside}"),
             format!("untag {aside}"),
         ];

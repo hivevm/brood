@@ -390,20 +390,111 @@ async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_
         .await;
     let note = "document.getElementById('logins-note').textContent";
     page.until(&format!(
-        "{note} === 'Claude Code gets the login of this host, and GitHub gets the login of this host.'"
+        "{note} === 'Claude Code gets the login of this host, and GitHub gets no login.'"
     ))
     .await;
-    // A trusted source gives what its entry says, and any other repository nothing.
+    // A folder whose repository has a GitHub remote gets gh's login by `logins.gh` `auto`.
+    let repository = home.join("on-github");
+    std::fs::create_dir_all(repository.join(".git")).unwrap();
+    std::fs::write(
+        repository.join(".git/config"),
+        "[remote \"origin\"]\n\turl = git@github.com:me/app.git\n",
+    )
+    .unwrap();
+    let folder = |path: &str| {
+        format!(
+            "(() => {{ const f = document.getElementById('folder'); f.value = {path:?}; \
+             f.dispatchEvent(new Event('input')); }})()"
+        )
+    };
+    page.run(&folder(repository.to_str().unwrap())).await;
+    page.until(&format!(
+        "{note}.startsWith('Claude Code gets the login of this host, and GitHub gets the login of \
+         this host.') && {note}.includes('GitHub remote origin (git@github.com:me/app.git)')"
+    ))
+    .await;
+    // The switch of gh's login stands as the remote gives it; turned, the start names the whole
+    // choice.
+    // Offered is drawn, not merely not hidden by its attribute.
+    let row = "document.getElementById('start-gh-login').checkVisibility()";
+    let gh_on = "document.getElementById('start-gh-login').checked";
+    assert_eq!(
+        page.ask(&format!("{row} && {gh_on}")).await,
+        Ok(json!(true))
+    );
+    page.run("document.getElementById('start-gh-login').click()")
+        .await;
+    page.until(&format!(
+        "{note}.includes('GitHub gets no login') && {note}.includes('You chose')"
+    ))
+    .await;
+    let submitted = r#"document.getElementById("start").requestSubmit()"#;
+    page.run(submitted).await;
+    let sent_last = "sent.filter((m) => m.source).at(-1)";
+    page.until(&format!("{sent_last}?.source.includes('on-github')"))
+        .await;
+    assert_eq!(
+        page.ask(&format!("{sent_last}.logins")).await,
+        Ok(json!("host:claude"))
+    );
+    // Left as it stands, or turned back to it, the switch names no choice, and Brood decides.
+    let sent_count = "sent.filter((m) => m.source).length";
+    let untouched = async |page: &mut Page, turns: usize| {
+        let before = page.ask(sent_count).await.unwrap();
+        for _ in 0..turns {
+            page.run("document.getElementById('start-gh-login').click()")
+                .await;
+        }
+        page.run(r#"document.getElementById("start").requestSubmit()"#)
+            .await;
+        page.until(&format!("{sent_count} > {before}")).await;
+        assert_eq!(
+            page.ask(&format!("'logins' in {sent_last}")).await,
+            Ok(json!(false)),
+            "{turns}"
+        );
+        page.run(r#"document.getElementById("new").click()"#).await;
+    };
+    for turns in [0, 2] {
+        // A folder of its own each: a start of one that still starts only shows that start.
+        let again = home.join(format!("on-github-{turns}"));
+        std::fs::create_dir_all(again.join(".git")).unwrap();
+        std::fs::copy(repository.join(".git/config"), again.join(".git/config")).unwrap();
+        page.run(r#"document.getElementById("new").click()"#).await;
+        page.run(&folder(again.to_str().unwrap())).await;
+        page.until(&format!(
+            "{note}.includes('GitHub remote origin') && {row} && {gh_on}"
+        ))
+        .await;
+        untouched(&mut page, turns).await;
+    }
+    // Without a GitHub remote, it is off and says that none was found.
+    let elsewhere = home.join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join(".git")).unwrap();
+    std::fs::write(
+        elsewhere.join(".git/config"),
+        "[remote \"origin\"]\n\turl = https://example.com/me/app.git\n",
+    )
+    .unwrap();
+    page.run(&folder(elsewhere.to_str().unwrap())).await;
+    page.until(&format!(
+        "{note}.includes('No GitHub remote') && {row} && !{gh_on}"
+    ))
+    .await;
+    page.run(&folder("")).await;
+    // A trusted source gives what its entry says, with the switch preset by it, and any other
+    // repository nothing, without a switch.
     page.run(&typed("https://example.com/me/app.git")).await;
     page.until(&format!(
         "{note}.startsWith('Claude Code gets no login, and GitHub gets the login of this host.') \
-         && {note}.includes('example.com/me/*')"
+         && {note}.includes('example.com/me/*') && {row} && {gh_on}"
     ))
     .await;
+    untouched(&mut page, 0).await;
     page.run(&typed("https://example.com/other/app.git")).await;
     page.until(&format!(
         "{note}.includes('GitHub gets no login') && {note}.includes('no trusted source') \
-         && document.getElementById('start-remote').disabled"
+         && document.getElementById('start-remote').disabled && !({row})"
     ))
     .await;
     let submit = r#"document.getElementById("start").requestSubmit()"#;
@@ -623,7 +714,7 @@ async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
         home.join(".config/brood/settings.json"),
-        r#"{ "logins.default": "host:claude" }"#,
+        r#"{ "logins.gh": "off" }"#,
     )
     .unwrap();
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
@@ -738,7 +829,7 @@ async fn rebuilt(
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
         home.join(".config/brood/settings.json"),
-        r#"{ "logins.default": "none" }"#,
+        r#"{ "logins.claude": "off", "logins.gh": "off" }"#,
     )
     .unwrap();
     let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "exited")]);
@@ -792,6 +883,71 @@ async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_
          document.getElementById('start-log').textContent.includes(said))",
     )
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none() {
+    //! Verifies: SEC-logins-given-from-host
+    let (home, _, claude) = conversations("page-again-logins");
+    let source = home.join("alpha");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "exited")]);
+    let mut labels = fake.containers.lock().unwrap()[0].labels.clone();
+    labels.insert("brood.logins".into(), "host:claude".into());
+    labels.insert("brood.git".into(), "none".into());
+    fake.containers.lock().unwrap()[0].labels = labels.clone();
+    *fake.labels.lock().unwrap() = labels;
+    let served = Served::start_at(fake, &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "again-logins").await else {
+        return;
+    };
+    // What the page asks of a start and of a rebuild is kept, and nothing goes out.
+    page.run(
+        "window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }; \
+         const fetched = window.fetch; window.fetch = (url, init) => { \
+           if (String(url).includes('/rebuild')) { sent.push({ rebuild: JSON.parse(init.body) }); \
+             return Promise.resolve(new Response('{\"error\":\"kept\"}', { status: 500 })); } \
+           return fetched(url, init); }",
+    )
+    .await;
+    let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('menu-button').click()")
+        .await;
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.until("document.getElementById('rebuild').open").await;
+    page.run("document.getElementById('rebuild-go').click()")
+        .await;
+    page.until("sent.some((m) => m.rebuild)").await;
+    assert_eq!(
+        page.ask("'logins' in sent.find((m) => m.rebuild).rebuild")
+            .await,
+        Ok(json!(false))
+    );
+    page.until("document.getElementById('start-log').textContent.includes('kept')")
+        .await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('start-workspace').click()")
+        .await;
+    // Verifies: SEC-git-config-given-read-only
+    page.until("sent.some((m) => m.source && m.logins === 'host:claude' && m.git === 'none')")
+        .await;
+    assert_eq!(
+        page.ask("'git' in sent.find((m) => m.rebuild).rebuild")
+            .await,
+        Ok(json!(false))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -899,6 +1055,13 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
     std::fs::write(&file, r#"{ "image": "debian", "postAttachCommand": "x" }"#).unwrap();
     let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "running")]);
+    // Its container was made without git's configuration, which a start of it anew keeps.
+    for labels in [
+        &mut fake.containers.lock().unwrap()[0].labels,
+        &mut *fake.labels.lock().unwrap(),
+    ] {
+        labels.insert("brood.git".into(), "none".into());
+    }
     let served = Served::start_at(fake.clone(), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "rebuild").await else {
         return;
@@ -1016,6 +1179,13 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         assert!(since.elapsed() < WAIT, "nothing was started");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    // Verifies: SEC-git-config-given-read-only
+    // The start names the choice of git the lost container had.
+    let env = fake.created.lock().unwrap().last().unwrap().clone();
+    assert!(
+        env.iter().all(|e| !e.starts_with("GIT_CONFIG_SYSTEM=")),
+        "{env:?}"
+    );
 }
 
 /// A Claude Code in `home` that speaks the protocol of the chat: it asks to run `ls /srv` for each
@@ -1836,7 +2006,8 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     assert_eq!(page.ask(last).await, Ok(json!(true)));
 
     let file = home.join(".config/brood/settings.json");
-    let kept = async |key: &str, value: &str| {
+    // A value of `null` waits for the key to be gone.
+    let kept = async |key: &str, value: Value| {
         let since = Instant::now();
         while !std::fs::read_to_string(&file)
             .ok()
@@ -1858,7 +2029,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     page.run("document.querySelector('[data-settings-section=sources]').click()")
         .await;
-    let select = "document.getElementById('trusted-gh')";
+    let select = "document.getElementById('trusted-claude')";
     let segments = format!("{select}.parentElement.querySelector('.segments')");
     page.until(&format!("!{segments}.hidden")).await;
     page.run(&format!(
@@ -1902,7 +2073,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     page.run("document.querySelector('#settings-telemetry .segments [value=grpc]').click()")
         .await;
-    kept("telemetry.protocol", "grpc").await;
+    kept("telemetry.protocol", json!("grpc")).await;
 
     // Each login is a switch of its own, and no section offers a profile.
     page.run("document.querySelector('[data-settings-section=claude]').click()")
@@ -1923,11 +2094,37 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         )
     };
     page.run(&switch("claude", false)).await;
-    kept("logins.default", "host:gh").await;
-    page.run(&switch("gh", false)).await;
-    kept("logins.default", "none").await;
+    kept("logins.claude", json!("off")).await;
+    // The section of GitHub offers `logins.gh` as a choice of three, and leaves `logins.claude`.
+    page.run("document.querySelector('[data-settings-section=github]').click()")
+        .await;
+    let gh = "#settings-github .segments";
+    assert_eq!(
+        page.ask(&format!(
+            "[...document.querySelectorAll('{gh} input')].map((i) => i.value).join() + ':' \
+             + document.querySelector('{gh} input:checked').value"
+        ))
+        .await,
+        Ok(json!("auto,on,off:auto"))
+    );
+    page.run(&format!(
+        "document.querySelector('{gh} [value=off]').click()"
+    ))
+    .await;
+    kept("logins.gh", json!("off")).await;
+    kept("logins.claude", json!("off")).await;
+    page.run("document.querySelector('[data-settings-section=claude]').click()")
+        .await;
     page.run(&switch("claude", true)).await;
-    kept("logins.default", "host:claude").await;
+    kept("logins.claude", Value::Null).await;
+    kept("logins.gh", json!("off")).await;
+    // The section's reset takes `logins.claude` back, and leaves GitHub's.
+    page.run(&switch("claude", false)).await;
+    kept("logins.claude", json!("off")).await;
+    page.run("document.getElementById('reset-settings').click()")
+        .await;
+    kept("logins.claude", Value::Null).await;
+    kept("logins.gh", json!("off")).await;
 
     // The start tells them.
     page.run("document.getElementById('close-settings').click()")
@@ -1944,6 +2141,26 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     page.run("document.querySelector('[data-settings-section=sources]').click()")
         .await;
+    // A new entry presets gh's login by its host: given for github.com alone.
+    let preset = |source: &str| {
+        format!(
+            "(() => {{ const f = document.getElementById('trusted-source'); f.value = {source:?}; \
+             f.dispatchEvent(new Event('input')); \
+             return document.getElementById('trusted-gh').value; }})()"
+        )
+    };
+    assert_eq!(
+        page.ask(&preset("GitHub.com/me/*")).await,
+        Ok(json!("host"))
+    );
+    assert_eq!(
+        page.ask(&preset("gitlab.com/me/*")).await,
+        Ok(json!("none"))
+    );
+    assert_eq!(
+        page.ask(&preset("github.com.evil.example/me")).await,
+        Ok(json!("none"))
+    );
     page.run(
         "window.confirm = (text) => { window.confirmed = text; return true; }; \
          document.getElementById('trusted-source').value = 'example.com/me/*'; \
@@ -1959,6 +2176,220 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     let text = std::fs::read_to_string(&file).unwrap();
     let kept: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(kept["logins.trusted"]["example.com/me/*"], "host:gh");
+}
+
+/// The settings file of `home`, once `holds` says it holds what a change wrote.
+async fn kept_when(home: &std::path::Path, holds: impl Fn(&Value) -> bool) -> Value {
+    let file = home.join(".config/brood/settings.json");
+    let mut kept = Value::Null;
+    for _ in 0..50 {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            kept = serde_json::from_str(&text).unwrap();
+            if holds(&kept) {
+                return kept;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the settings never held it: {kept}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_the_default() {
+    //! Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    let (home, _, claude) = conversations("page-git-section");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "start.gh": false, "logins.gh": "off",
+             "git.profiles": { "play": { "name": "Me", "email": "me@play" } } }"#,
+    )
+    .unwrap();
+    // A container of alpha names the git profile play.
+    let fake = Fake::with(TWO);
+    fake.containers.lock().unwrap()[0]
+        .labels
+        .insert("brood.git".into(), "play".into());
+    let served = Served::start_at(fake, &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "git-section").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    // GitHub's section holds no setting of git, and git's section is one of its own.
+    assert_eq!(
+        page.ask(
+            "document.getElementById('settings-github').querySelector('[data-host-setting^=\"git.\"], #git-profile') === null"
+        )
+        .await,
+        Ok(json!(true))
+    );
+    page.run("document.querySelector('[data-settings-section=git]').click()")
+        .await;
+    let default = "document.getElementById('git-default')";
+    page.until(&format!(
+        "!{default}.disabled && [...{default}.options].map((o) => o.value).join() === 'host,none,play'"
+    ))
+    .await;
+    page.until("document.getElementById('git-profiles').textContent.includes('Me <me@play>')")
+        .await;
+    // A git profile added is kept in git.profiles, and the keys of the other sections as they were.
+    let fill = |id: &str, name: &str, email: &str, key: &str| {
+        format!(
+            "(() => {{ const f = (n, v) => {{ document.getElementById(`git-profile-${{n}}`).value = v; }}; \
+             f('id', {id:?}); f('name', {name:?}); f('email', {email:?}); f('key', {key:?}); \
+             document.getElementById('git-profile').requestSubmit(); }})()"
+        )
+    };
+    page.run(&fill(
+        "work",
+        "Me",
+        "me@work",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample",
+    ))
+    .await;
+    let kept = kept_when(&home, |kept| kept["git.profiles"].get("work").is_some()).await;
+    assert_eq!(
+        kept["git.profiles"]["work"],
+        json!({ "name": "Me", "email": "me@work", "signingKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample" })
+    );
+    assert_eq!(kept["start.gh"], json!(false));
+    assert_eq!(kept["logins.gh"], json!("off"));
+    assert_eq!(kept["git.profiles"]["play"]["email"], json!("me@play"));
+    assert!(home.join(".config/brood/git/work/config").is_file());
+    // The new git profile is a choice of git.default, which the menu sets.
+    page.until(&format!(
+        "[...{default}.options].some((o) => o.value === 'work')"
+    ))
+    .await;
+    page.run(&format!(
+        "{default}.value = 'work'; {default}.dispatchEvent(new Event('change'))"
+    ))
+    .await;
+    kept_when(&home, |kept| kept["git.default"] == json!("work")).await;
+    // Edit changes one, and its name stays.
+    page.run(
+        "[...document.querySelectorAll('#git-profiles li')].find((li) => li.textContent.startsWith('work ')).querySelector('button').click()",
+    )
+    .await;
+    page.until("document.getElementById('git-profile-id').readOnly && document.getElementById('git-profile-email').value === 'me@work'")
+        .await;
+    page.run(
+        "document.getElementById('git-profile-name').value = 'Other'; document.getElementById('git-profile').requestSubmit()",
+    )
+    .await;
+    let kept = kept_when(&home, |kept| {
+        kept["git.profiles"]["work"]["name"] == json!("Other")
+    })
+    .await;
+    assert_eq!(kept["git.profiles"]["work"]["email"], json!("me@work"));
+    // Adding one of a name there is already is refused, and changes it not.
+    let error = "document.getElementById('settings-error').textContent";
+    page.run(&fill("play", "Thief", "x@x", "")).await;
+    page.until(&format!("{error}.includes('play is there already')"))
+        .await;
+    let kept = kept_when(&home, |_| true).await;
+    assert_eq!(kept["git.profiles"]["play"]["name"], json!("Me"));
+    // A git profile in use stays, and the page says what names it.
+    let remove = |id: &str| {
+        format!(
+            "[...document.querySelectorAll('#git-profiles li')].find((li) => li.textContent.startsWith('{id} ')).querySelectorAll('button')[1].click()"
+        )
+    };
+    page.run(&remove("play")).await;
+    page.until(&format!(
+        "{error}.includes(\"'play'\") && {error}.includes(\"'alpha'\")"
+    ))
+    .await;
+    page.run(&remove("work")).await;
+    page.until(&format!(
+        "{error}.includes(\"'work'\") && {error}.includes('git.default')"
+    ))
+    .await;
+    let kept = kept_when(&home, |_| true).await;
+    assert_eq!(kept["git.profiles"].as_object().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_start_form_offers_each_choice_of_git_and_names_one_only_where_the_user_chose() {
+    //! Verifies: SEC-git-config-given-read-only G-40
+    let (home, _, claude) = conversations("page-start-git");
+    std::fs::create_dir_all(home.join(".config/brood")).unwrap();
+    std::fs::write(
+        home.join(".config/brood/settings.json"),
+        r#"{ "git.default": "work", "git.profiles": {
+             "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } } }"#,
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-git").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run("window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }")
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    // It offers the host's, none, and each git profile, and stands at git.default.
+    let choice = "document.getElementById('start-git')";
+    page.until(&format!(
+        "[...{choice}.options].map((o) => o.value).join() === 'host,none,play,work' && {choice}.value === 'work'"
+    ))
+    .await;
+    let shown = "document.getElementById('start-git-row').checkVisibility()";
+    assert_eq!(page.ask(shown).await, Ok(json!(true)));
+    // A Git URL is offered it alike.
+    page.run(
+        "(() => { const f = document.getElementById('clone-from'); f.value = 'https://example.com/me/app.git'; f.dispatchEvent(new Event('input')); })()",
+    )
+    .await;
+    assert_eq!(page.ask(shown).await, Ok(json!(true)));
+    page.run(
+        "(() => { const f = document.getElementById('clone-from'); f.value = ''; f.dispatchEvent(new Event('input')); })()",
+    )
+    .await;
+    let folder = |name: &str| {
+        let path = home.join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        format!(
+            "(() => {{ const f = document.getElementById('folder'); f.value = {:?}; \
+             f.dispatchEvent(new Event('input')); }})()",
+            path.display().to_string()
+        )
+    };
+    let sent_last = "sent.filter((m) => m.source).at(-1)";
+    let sent_count = "sent.filter((m) => m.source).length";
+    // Unchanged, the start names no git, and git.default decides; chosen, it names the choice.
+    for (name, chosen) in [
+        ("untouched", None),
+        ("chosen", Some("play")),
+        // After a start that chose, the next names none again until the user chooses.
+        ("untouched-after", None),
+        ("back", Some("work")),
+    ] {
+        let before = page.ask(sent_count).await.unwrap();
+        page.run(r#"document.getElementById("new").click()"#).await;
+        page.run(&folder(name)).await;
+        if let Some(chosen) = chosen {
+            page.run(&format!(
+                "{choice}.value = '{chosen}'; {choice}.dispatchEvent(new Event('change'))"
+            ))
+            .await;
+        }
+        page.run(r#"document.getElementById("start").requestSubmit()"#)
+            .await;
+        page.until(&format!("{sent_count} > {before}")).await;
+        let named = page.ask(&format!("{sent_last}.git ?? null")).await.unwrap();
+        let expected = match chosen {
+            Some("play") => json!("play"),
+            _ => Value::Null,
+        };
+        assert_eq!(named, expected, "{name}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

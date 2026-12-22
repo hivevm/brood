@@ -118,7 +118,11 @@ The seven crates and the edges allowed between them are
   keeps the host user's home from every Workspace but through its folder and its logins
   ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). Its module
   `logins` holds the choice of the host's login or none per program, and keeps no profiles; its
-  module `claude` mounts the logins so chosen or withholds them,
+  module `claude` mounts the logins so chosen or withholds them, its module `git_config` copies the
+  host's git configuration into `brood/git/host` and binds it read-only at git's system level,
+  writes each git profile of the settings into `brood/git/<name>` and binds the one a start chose
+  beside it, with `gh` as git's helper for GitHub where `gh`'s login is given
+  ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)),
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace
   ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)),
@@ -170,8 +174,9 @@ The seven crates and the edges allowed between them are
   `settings` reads and changes the user's settings for the page, the trusted sources among them
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)), and its
   module
-  `logins` answers which logins a start without a choice gives, and never a login
-  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
+  `logins` answers which logins a start without a choice gives, and why: the trusted source, or a
+  local folder's GitHub remote, which presets the start form's switch of `gh`'s login. It never
+  answers a login ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
   Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
   the page works out none of them
@@ -403,9 +408,11 @@ The files and processes services ride the same tunnel (G-7):
    alone, beside the `settings::Filled` that the module `settings` makes of the settings: the
    default logins, the trusted sources, the folder to clone into, and the telemetry. Before it
    calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
-   its Definition. A property outside the subset ends it here. The call, else the setting
-   `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
-   trusted source's. The choice names the host's login or none for each program. Where a login is
+   its Definition. A property outside the subset ends it here. The call, else the settings
+   `logins.claude` and `logins.gh` for a local folder, chooses the logins. With `logins.gh` `auto`,
+   `git::github_remote` reads the folder's `.git/config` as text for a GitHub remote, and the
+   phase `logins-by-remote` names what it found. A Git URL gets none unasked, but for a trusted
+   source's. The choice names the host's login or none for each program. Where a login is
    given, the module `claude` adds a bind of the host's folder, and for `gh` of its `hosts.yml`
    alone. It leaves out the Definition's own
    mounts of a login's folder or at its place, and names them. Where a login is withheld, a mount
@@ -436,12 +443,14 @@ The files and processes services ride the same tunnel (G-7):
    such a folder up before step 1, and one with a link on the way to its Definition too
    ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). The steps of
    step 1 that check the Definition stand once, in `workspace::Checking`, for each source. One
-   function of the module `logins` reads the label `brood.logins`. A start of an existing container
+   function of the module `logins` reads the label `brood.logins`, and one of `git_config` the
+   label `brood.git`. A start of an existing container
    and a rebuild each refuse a label it cannot read, such as one that names a profile of an older
    Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
    container refuses, before anything runs in it, each bind its inspection shows that the module
    `home` lets pass by no rule but as Brood's own mount: Claude Code's folder, `gh`'s `hosts.yml`,
-   and the display's cookie of that Workspace in Brood's state folder
+   the copy of git's configuration, and the display's cookie of that Workspace in Brood's state
+   folder
    ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
    refuses a name another source holds, and starts again the container of the same source where it
    is stopped.
@@ -466,7 +475,7 @@ The files and processes services ride the same tunnel (G-7):
    the Definition's mounts, user, environment, and working directory, the run arguments of the
    named list
    ([API-run-args-named-or-refused](adr/API-run-args-named-or-refused.md)), and the labels
-   `brood.workspace`, `brood.source`, `brood.logins`, `brood.from-url`, and
+   `brood.workspace`, `brood.source`, `brood.logins`, `brood.git`, `brood.from-url`, and
    `devcontainer.metadata`, and where they apply `brood.app-ports`, `brood.host-ports`,
    `brood.collector-port`, and `brood.display`. Given the display, the module
    `display` adds the host's Wayland socket, X11 display with a cookie of its own, and GPU. It
@@ -606,7 +615,8 @@ The API's `POST` on `stop` does the same with `force`
 ([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
 `brood rebuild <name> [--no-cache] [--force]` asks and refuses in the same way. The module
-`rebuild` of `brood-core` then reads the old container's logins and display from its labels. It
+`rebuild` of `brood-core` then reads the old container's logins, git configuration, and display
+from its labels. It
 plans its source by the steps of a start, and brings it up by `workspace::bring_up`, the steps
 after the refusals of a start, as a new Workspace whatever state the old container is in. The
 request of a rebuild holds no mark of one: what differs reaches those steps as

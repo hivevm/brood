@@ -1,7 +1,7 @@
 //! The user's settings: one JSON file on the host, which gives options their defaults
 //! (API-settings-file-with-program-keys). The file is an object of keys such as `start.claude`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
@@ -11,12 +11,16 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::logins::Logins;
+use crate::git_config::{self, Git, Profile};
+use crate::logins::{Defaults, GhDefault, Logins};
 use crate::trust::{self, Trusted};
 use crate::workspace::{Request, Settled};
 
-pub const LOGINS_DEFAULT: &str = "logins.default";
+pub const LOGINS_CLAUDE: &str = "logins.claude";
+pub const LOGINS_GH: &str = "logins.gh";
 pub const LOGINS_TRUSTED: &str = "logins.trusted";
+pub const GIT_DEFAULT: &str = "git.default";
+pub const GIT_PROFILES: &str = "git.profiles";
 pub const START_CLAUDE: &str = "start.claude";
 pub const START_GH: &str = "start.gh";
 pub const START_CLONE_INTO: &str = "start.cloneInto";
@@ -37,8 +41,8 @@ const PROTOCOLS: [&str; 3] = ["http/protobuf", "http/json", "grpc"];
 /// What a setting takes, with its built-in value.
 #[derive(Clone, Copy)]
 enum Kind {
-    /// The choice of logins for a local folder: `host`, `none`, `host:claude`, or `host:gh`.
-    Logins,
+    /// One of the words, the first of them built in.
+    Words(&'static [&'static str]),
     /// The trusted sources, each with the logins it gives a Git URL's Workspace.
     Trusted,
     Flag(bool),
@@ -49,12 +53,20 @@ enum Kind {
     Protocol,
     /// Milliseconds, at least 1000.
     Interval(u64),
+    /// The choice of git a start without one makes: `host`, `none`, or a git profile's name
+    /// (SEC-git-config-given-read-only §2).
+    Git,
+    /// The git profiles, each by its name (SEC-git-config-given-read-only §3).
+    Profiles,
 }
 
 /// Every setting (§2, and OPS-one-collector-shown-per-signal §2).
 const SETTINGS: &[(&str, Kind)] = &[
-    (LOGINS_DEFAULT, Kind::Logins),
+    (LOGINS_CLAUDE, Kind::Words(&["on", "off"])),
+    (LOGINS_GH, Kind::Words(&["auto", "on", "off"])),
     (LOGINS_TRUSTED, Kind::Trusted),
+    (GIT_DEFAULT, Kind::Git),
+    (GIT_PROFILES, Kind::Profiles),
     (START_CLAUDE, Kind::Flag(true)),
     (START_GH, Kind::Flag(true)),
     (START_CLONE_INTO, Kind::Folder),
@@ -73,8 +85,9 @@ const SETTINGS: &[(&str, Kind)] = &[
 impl Kind {
     fn built_in(self) -> Value {
         match self {
-            Kind::Logins => Logins::default().to_string().into(),
-            Kind::Trusted => Map::new().into(),
+            Kind::Words(words) => words[0].into(),
+            Kind::Trusted | Kind::Profiles => Map::new().into(),
+            Kind::Git => "host".into(),
             Kind::Flag(value) => value.into(),
             Kind::Folder | Kind::Collector => Value::Null,
             Kind::Protocol => PROTOCOLS[0].into(),
@@ -82,11 +95,20 @@ impl Kind {
         }
     }
 
+    /// `value` as a refusal names it: the git profiles not at all, which may hold what a user
+    /// pasted by mistake, such as a private key (SEC-git-config-given-read-only §3).
+    fn shown(self, value: &Value) -> String {
+        match self {
+            Kind::Profiles => "that object".into(),
+            _ => value.to_string(),
+        }
+    }
+
     /// What is wrong with `value`, where it is not allowed. A profile an older Brood wrote is no
     /// choice (SEC-logins-given-from-host §6, §14).
     fn check(self, value: &Value) -> Result<(), String> {
         let allowed = match (self, value) {
-            (Kind::Logins, value) => value.as_str().is_some_and(|t| Logins::parse(t).is_ok()),
+            (Kind::Words(words), value) => value.as_str().is_some_and(|t| words.contains(&t)),
             (Kind::Flag(_), value) => value.is_boolean(),
             (Kind::Protocol, value) => value.as_str().is_some_and(|t| PROTOCOLS.contains(&t)),
             (Kind::Interval(_), value) => value.as_u64().is_some_and(|ms| ms >= 1000),
@@ -97,9 +119,18 @@ impl Kind {
         };
         let takes = match self {
             Kind::Trusted => return trusted(value).map(|_| ()),
-            Kind::Logins => {
-                "it takes host or none, or host:claude or host:gh for one login alone; brood \
-                 keeps no profiles"
+            Kind::Profiles => return git_config::profiles_of(value).map(|_| ()),
+            Kind::Git => {
+                return value
+                    .as_str()
+                    .ok_or("it takes host, none, or a git profile's name".to_string())
+                    .and_then(|text| Git::parse(text).map_err(|e| e.to_string()))
+                    .map(|_| ());
+            }
+            Kind::Words(words) => {
+                return allowed
+                    .then_some(())
+                    .ok_or(format!("it takes {}", words.join(" or ")));
             }
             Kind::Flag(_) => "it takes true or false",
             Kind::Folder => "it takes an absolute folder of the host",
@@ -165,12 +196,25 @@ pub enum SettingsError {
     Refused(String),
     /// The file cannot be read or written, or holds what is not allowed.
     File(String),
+    /// The change removes a git profile that `git.default` or a container names; the file is as it
+    /// was (SEC-git-config-given-read-only §12).
+    InUse(String),
+    /// The change removes a git profile, and the engine could not say which containers name it;
+    /// the file is as it was.
+    Unasked(String),
+    /// The change removes a git profile, and the engine was not asked which containers name it;
+    /// the file is as it was, and the caller asks the engine and changes again.
+    AsksEngine(String),
 }
 
 impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Refused(why) | Self::File(why) => f.write_str(why),
+            Self::Refused(why)
+            | Self::File(why)
+            | Self::InUse(why)
+            | Self::Unasked(why)
+            | Self::AsksEngine(why) => f.write_str(why),
         }
     }
 }
@@ -224,10 +268,16 @@ impl Start {
 pub struct Filled {
     /// The logins a local folder gets where the call names none
     /// (SEC-logins-given-from-host §7).
-    pub default_logins: Logins,
+    pub default_logins: Defaults,
     /// The sources whose Git URLs get logins where the call names none
     /// (SEC-logins-given-from-host §14).
     pub trusted: Vec<Trusted>,
+    /// The choice of git of a start that names none, `git.default`
+    /// (SEC-git-config-given-read-only §2).
+    pub git_default: Git,
+    /// The git profiles, of which a start mounts the one it chose
+    /// (SEC-git-config-given-read-only §3, §8).
+    pub git_profiles: BTreeMap<String, Profile>,
     /// The host folder the settings clone Git URLs into, where the clones of other repositories
     /// lie or come to lie.
     pub clones_in: Option<PathBuf>,
@@ -240,6 +290,16 @@ pub struct Filled {
     /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
     /// stays there (§2).
     pub into_is_default: bool,
+}
+
+/// The logins a start without a choice gives, and what gives them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Usual {
+    pub logins: Logins,
+    /// The trusted source that gives a Git URL's logins.
+    pub trusted: Option<String>,
+    /// Why a local folder gets `gh`'s login or not, where `logins.gh` is `auto`.
+    pub by_remote: Option<String>,
 }
 
 /// The settings the file holds.
@@ -289,9 +349,10 @@ impl Kept {
                         _ => "",
                     };
                     SettingsError::File(format!(
-                        "{}: {key} is {value}; {why}. `brood settings --unset {key}` takes it \
+                        "{}: {key} is {}; {why}. `brood settings --unset {key}` takes it \
                          back{one}",
-                        file.display()
+                        file.display(),
+                        kind.shown(value)
                     ))
                 })?,
             }
@@ -335,11 +396,30 @@ impl Kept {
         }
     }
 
-    /// The choice of logins for a local folder that names none
+    /// The logins of a local folder that names none: `logins.claude` and `logins.gh`
     /// (SEC-logins-given-from-host §7).
-    pub fn logins(&self) -> Logins {
-        let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
-        Logins::parse(&text).unwrap_or_default()
+    pub fn defaults(&self) -> Defaults {
+        let gh = match self.text(LOGINS_GH).as_deref() {
+            Some("on") => GhDefault::On,
+            Some("off") => GhDefault::Off,
+            _ => GhDefault::Auto,
+        };
+        Defaults {
+            claude: self.text(LOGINS_CLAUDE).as_deref() != Some("off"),
+            gh,
+        }
+    }
+
+    /// The choice of git of a start that names none (SEC-git-config-given-read-only §2).
+    pub fn git_default(&self) -> Git {
+        self.text(GIT_DEFAULT)
+            .and_then(|text| Git::parse(&text).ok())
+            .unwrap_or_default()
+    }
+
+    /// The git profiles, each by its name (SEC-git-config-given-read-only §3).
+    pub fn git_profiles(&self) -> BTreeMap<String, Profile> {
+        git_config::profiles_of(&self.value(GIT_PROFILES)).unwrap_or_default()
     }
 
     /// The trusted sources, which give a Git URL's Workspace its logins
@@ -348,17 +428,25 @@ impl Kept {
         trusted(&self.value(LOGINS_TRUSTED)).unwrap_or_default()
     }
 
-    /// The logins a new Workspace gets where its start names none, and the trusted source that gives
-    /// them: those of the Git URL `url`, or of a local folder without one
-    /// (SEC-logins-given-from-host §2). A clone that Brood does not know gets none all the
-    /// same.
-    pub fn usual_logins(&self, url: Option<&str>) -> (Logins, Option<String>) {
+    /// The logins a new Workspace gets where its start names none, and what gives them: the
+    /// trusted source of the Git URL `url`; or, for the local folder `folder`, the sentence of
+    /// `logins.gh` `auto` (SEC-logins-given-from-host §2, §18). A clone that Brood does not know
+    /// gets none all the same.
+    pub fn usual_logins(&self, url: Option<&str>, folder: Option<&Path>) -> Usual {
         let Some(url) = url else {
-            return (self.logins(), None);
+            let (logins, by_remote) = self.defaults().of_folder(folder);
+            return Usual {
+                logins,
+                trusted: None,
+                by_remote,
+            };
         };
-        match trust::matching(&self.trusted(), url) {
-            Some(entry) => (entry.logins.clone(), Some(entry.source.clone())),
-            None => (Logins::NONE, None),
+        let trusted = self.trusted();
+        let entry = trust::matching(&trusted, url);
+        Usual {
+            logins: entry.map_or(Logins::NONE, |entry| entry.logins.clone()),
+            trusted: entry.map(|entry| entry.source.clone()),
+            by_remote: None,
         }
     }
 
@@ -483,8 +571,10 @@ impl Kept {
         if let Ok(Some(telemetry)) = self.telemetry(otlp.as_deref(), env) {
             (filled.telemetry, filled.collector_port) = self.telemetry_of_workspaces(&telemetry);
         }
-        filled.default_logins = self.logins();
+        filled.default_logins = self.defaults();
         filled.trusted = self.trusted();
+        filled.git_default = self.git_default();
+        filled.git_profiles = self.git_profiles();
         filled.clones_in = self.text(START_CLONE_INTO).map(PathBuf::from);
         let (into, is_default) = self.clone_into(source, into.as_deref());
         filled.into_is_default = is_default;
@@ -575,7 +665,9 @@ pub fn parse(key: &str, text: &str) -> Value {
         (Some(Kind::Flag(_)), "true") => true.into(),
         (Some(Kind::Flag(_)), "false") => false.into(),
         (Some(Kind::Interval(_)), text) => text.parse::<u64>().map_or(text.into(), Value::from),
-        (Some(Kind::Trusted), text) => serde_json::from_str(text).unwrap_or_else(|_| text.into()),
+        (Some(Kind::Trusted | Kind::Profiles), text) => {
+            serde_json::from_str(text).unwrap_or_else(|_| text.into())
+        }
         _ => text.into(),
     }
 }
@@ -586,6 +678,32 @@ pub fn change(
     env: &dyn Fn(&str) -> Option<String>,
     changes: &[(String, Option<Value>)],
 ) -> Result<Kept, SettingsError> {
+    change_naming(env, changes, Named::NotAsked)
+}
+
+/// What the engine said of the containers whose labels name a git profile, each with its
+/// Workspace, at a change of the settings (SEC-git-config-given-read-only §12).
+#[derive(Clone, Debug)]
+pub enum Named {
+    /// The engine was not asked: a change that removes a git profile is refused with
+    /// [`SettingsError::AsksEngine`], and the caller asks it and changes again.
+    NotAsked,
+    Asked(Vec<(String, String)>),
+    /// The engine could not say why.
+    Failed(String),
+}
+
+/// Changes the settings as [`change`] does, where `named` holds what the engine said of the
+/// containers that name a git profile. Whether the change removes one is decided under the lock, by
+/// the file as it is: one that `git.default` or a container names stays, and one the engine was
+/// not asked of, or could not say, too. A `git.default` that names no git profile of the same
+/// change is refused. Each changed git profile's file is written, and a removed one's folder goes
+/// (§6, §8, §9; SEC-git-config-given-read-only §6, §12).
+pub fn change_naming(
+    env: &dyn Fn(&str) -> Option<String>,
+    changes: &[(String, Option<Value>)],
+    named: Named,
+) -> Result<Kept, SettingsError> {
     for (key, value) in changes {
         let kind = kind(key).ok_or_else(|| {
             let keys: Vec<&str> = SETTINGS.iter().map(|(k, _)| *k).collect();
@@ -595,18 +713,100 @@ pub fn change(
             ))
         })?;
         if let Some(value) = value {
-            kind.check(value)
-                .map_err(|why| SettingsError::Refused(format!("{key} cannot be {value}: {why}")))?;
+            kind.check(value).map_err(|why| {
+                SettingsError::Refused(format!("{key} cannot be {}: {why}", kind.shown(value)))
+            })?;
         }
     }
     update(env, |values| {
+        let of = |values: &Map<String, Value>| {
+            Kept {
+                values: values.clone(),
+                unknown: Vec::new(),
+            }
+            .git_profiles()
+        };
+        // Each name the file holds, also where a hand changed it into what is not allowed.
+        let names = |values: &Map<String, Value>| -> BTreeSet<String> {
+            values
+                .get(GIT_PROFILES)
+                .and_then(Value::as_object)
+                .map(|o| o.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        let before = names(values);
         for (key, value) in changes {
             match value {
                 Some(value) => values.insert(key.clone(), value.clone()),
                 None => values.remove(key),
             };
         }
-        Ok(())
+        let now = of(values);
+        let default = Kept {
+            values: values.clone(),
+            unknown: Vec::new(),
+        }
+        .git_default();
+        // A file whose git.profiles went wrong by hand reads as none, which no change of another
+        // key acts on: only a change of git.profiles then removes or writes a git profile.
+        let names_key = |key: &str| changes.iter().any(|(k, _)| k == key);
+        let parses = values
+            .get(GIT_PROFILES)
+            .is_none_or(|v| git_config::profiles_of(v).is_ok());
+        let touches = names_key(GIT_PROFILES) || parses;
+        let gone = before.iter().filter(|n| touches && !now.contains_key(*n));
+        for gone in gone {
+            if default == Git::Profile(gone.clone()) {
+                return Err(SettingsError::InUse(format!(
+                    "git profile '{gone}' is in use by {GIT_DEFAULT}, so {GIT_PROFILES} keeps it; \
+                     set {GIT_DEFAULT} to another choice first"
+                )));
+            }
+            let named = match &named {
+                Named::Asked(named) => named,
+                Named::NotAsked => {
+                    return Err(SettingsError::AsksEngine(format!(
+                        "the change removes git profile '{gone}', so brood must ask the engine \
+                         which containers name it"
+                    )));
+                }
+                Named::Failed(why) => {
+                    return Err(SettingsError::Unasked(format!(
+                        "git profile '{gone}' is kept, since brood cannot ask the engine which \
+                         containers name it: {why}"
+                    )));
+                }
+            };
+            let by: Vec<String> = named
+                .iter()
+                .filter(|(profile, _)| profile == gone)
+                .map(|(_, workspace)| format!("the container of '{workspace}'"))
+                .collect();
+            if !by.is_empty() {
+                return Err(SettingsError::InUse(format!(
+                    "git profile '{gone}' is in use by {}, so {GIT_PROFILES} keeps it; `brood rm` \
+                     the container, or `brood rebuild <name> --git <choice>`, first",
+                    by.join(" and ")
+                )));
+            }
+        }
+        if let Git::Profile(name) = &default
+            && (names_key(GIT_DEFAULT) || names_key(GIT_PROFILES))
+            && !now.contains_key(name)
+        {
+            return Err(SettingsError::Refused(format!(
+                "{GIT_DEFAULT} names '{name}', and {GIT_PROFILES} holds no git profile of that \
+                 name"
+            )));
+        }
+        // Written under the lock and before the settings file, so that a fault of theirs leaves
+        // the settings file as it was; a fault of the settings file leaves them changed, and the
+        // next change of a file whose git.profiles is valid writes them again by their text.
+        if !touches {
+            return Ok(());
+        }
+        git_config::write_changed_profiles(env, &before, &now)
+            .map_err(|e| SettingsError::File(e.to_string()))
     })
 }
 
@@ -942,13 +1142,15 @@ mod tests {
             .iter()
             .map(|(key, kind)| {
                 let value = match kind {
-                    Kind::Logins => json!("none"),
+                    Kind::Words(words) => json!(words[words.len() - 1]),
                     Kind::Trusted => json!({ "example.com/team/*": "host" }),
                     Kind::Flag(built_in) => json!(!built_in),
                     Kind::Folder => json!("/src"),
                     Kind::Collector => json!("http://localhost:4318"),
                     Kind::Protocol => json!("grpc"),
                     Kind::Interval(_) => json!(60000),
+                    Kind::Git => json!("work"),
+                    Kind::Profiles => json!({ "work": { "name": "Me", "email": "me@work" } }),
                 };
                 (key.to_string(), value)
             })
@@ -957,7 +1159,7 @@ mod tests {
         let settled = kept
             .start("https://example.com/a.git", Asked::default(), &|_| None)
             .settled();
-        assert_eq!(settled.logins_of(true), Logins::NONE);
+        assert_eq!(settled.logins_of_url(), Logins::NONE);
         let none = |_: &str| None;
         let sent = kept.telemetry(None, &none).unwrap().unwrap();
         let (telemetry, collector_port) = kept.telemetry_of_workspaces(&sent);
@@ -967,8 +1169,11 @@ mod tests {
                 request: Request::default(),
                 filled: Filled {
                     into_is_default: true,
-                    default_logins: Logins::NONE,
+                    default_logins: Defaults::NONE,
                     trusted: kept.trusted(),
+                    // A choice of git, which protects the host from no Git URL's Definition.
+                    git_default: Git::Profile("work".into()),
+                    git_profiles: kept.git_profiles(),
                     clones_in: Some("/src".into()),
                     telemetry,
                     collector_port,
@@ -1021,37 +1226,21 @@ mod tests {
     fn a_profile_an_older_brood_wrote_is_a_value_not_allowed() {
         let home = Home::new("older-profiles");
         let env = home.env();
-        for (key, text) in [
-            (
-                LOGINS_DEFAULT,
-                r#"{ "logins.default": "host:claude,work:gh" }"#,
-            ),
-            (
-                LOGINS_TRUSTED,
-                r#"{ "logins.trusted": { "example.com/team/*": "host:gh,work:claude" } }"#,
-            ),
-        ] {
-            // Read, the file is refused by its key.
-            home.write(text);
-            let error = Kept::read(&env).unwrap_err().to_string();
-            let file = home.file().display().to_string();
-            for said in [file.as_str(), key, "keeps no profiles"] {
-                assert!(error.contains(said), "{said}: {error}");
-            }
-            let mends = error.contains("`brood logins untrust <source>` mends one entry");
-            assert_eq!(mends, key == LOGINS_TRUSTED, "{error}");
+        // Read, the file is refused by its key.
+        home.write(r#"{ "logins.trusted": { "example.com/team/*": "host:gh,work:claude" } }"#);
+        let error = Kept::read(&env).unwrap_err().to_string();
+        let file = home.file().display().to_string();
+        for said in [file.as_str(), LOGINS_TRUSTED, "keeps no profiles"] {
+            assert!(error.contains(said), "{said}: {error}");
         }
-        for (key, value) in [
-            (LOGINS_DEFAULT, json!("work")),
-            (
-                LOGINS_TRUSTED,
-                json!({ "example.com/b": "host:claude,work:gh" }),
-            ),
-        ] {
-            home.write("{}");
-            let error = change(&env, &set(key, value)).unwrap_err().to_string();
-            assert!(error.contains("keeps no profiles"), "{error}");
-        }
+        assert!(
+            error.contains("`brood logins untrust <source>` mends one entry"),
+            "{error}"
+        );
+        home.write("{}");
+        let value = json!({ "example.com/b": "host:claude,work:gh" });
+        let error = change(&env, &set(LOGINS_TRUSTED, value)).unwrap_err();
+        assert!(error.to_string().contains("keeps no profiles"), "{error}");
     }
 
     #[test]
@@ -1060,10 +1249,13 @@ mod tests {
         let env = home.env();
         for (key, value) in [
             ("start.unknown", json!(true)),
-            (LOGINS_DEFAULT, json!("No Name")),
-            (LOGINS_DEFAULT, json!("no-such-profile")),
-            (LOGINS_DEFAULT, json!("host:claude,no-such-profile:gh")),
-            (LOGINS_DEFAULT, json!("host:gh,host:gh")),
+            ("logins.default", json!("host")),
+            ("logins.default", json!(null)),
+            (LOGINS_CLAUDE, json!("host")),
+            (LOGINS_CLAUDE, json!(true)),
+            (LOGINS_CLAUDE, json!("auto")),
+            (LOGINS_GH, json!("host:gh")),
+            (LOGINS_GH, json!("Auto")),
             (LOGINS_TRUSTED, json!(["github.com/a/b"])),
             (LOGINS_TRUSTED, json!({ "github.com/*": "host" })),
             (LOGINS_TRUSTED, json!({ "github.com/a/b": true })),
@@ -1094,6 +1286,92 @@ mod tests {
             );
             assert!(!home.file().exists(), "{key}");
         }
+    }
+
+    // Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+    #[test]
+    fn the_logins_of_a_folder_are_two_keys_and_logins_default_is_unknown() {
+        let home = Home::new("login-keys");
+        let env = home.env();
+        let of = |kept: &Kept, key: &str| {
+            let listed = kept.list(&|_| None);
+            let found = listed.into_iter().find(|l| l.key == key);
+            found.map(|l| (l.value, l.from))
+        };
+        let built_in = |value: &str| Some((json!(value), "built-in".to_string()));
+        for text in ["{}", r#"{ "logins.default": "none" }"#] {
+            home.write(text);
+            let kept = Kept::read(&env).unwrap();
+            assert_eq!(of(&kept, LOGINS_CLAUDE), built_in("on"), "{text}");
+            assert_eq!(of(&kept, LOGINS_GH), built_in("auto"), "{text}");
+            assert_eq!(of(&kept, "logins.default"), None, "{text}");
+            assert_eq!(kept.defaults(), Defaults::default(), "{text}");
+            let unknown: &[&str] = if text == "{}" {
+                &[]
+            } else {
+                &["logins.default"]
+            };
+            assert_eq!(kept.unknown, unknown, "{text}");
+        }
+        // A change of one key leaves the other, and the unknown one, as it was.
+        change(&env, &set(LOGINS_CLAUDE, json!("off"))).unwrap();
+        change(&env, &set(LOGINS_GH, json!("on"))).unwrap();
+        let kept = Kept::read(&env).unwrap();
+        let file = "file".to_string();
+        assert_eq!(of(&kept, LOGINS_CLAUDE), Some((json!("off"), file.clone())));
+        assert_eq!(of(&kept, LOGINS_GH), Some((json!("on"), file)));
+        change(&env, &[(LOGINS_GH.into(), None)]).unwrap();
+        let kept = Kept::read(&env).unwrap();
+        assert_eq!(of(&kept, LOGINS_CLAUDE).unwrap().0, json!("off"));
+        assert_eq!(of(&kept, LOGINS_GH), built_in("auto"));
+        assert_eq!(kept.unknown, ["logins.default"]);
+        // Neither the CLI nor the API sets the old key, and the file stays as it is.
+        let before = std::fs::read_to_string(home.file()).unwrap();
+        for value in [json!("host"), json!("none")] {
+            let error = change(&env, &set("logins.default", value)).unwrap_err();
+            assert!(matches!(error, SettingsError::Refused(_)), "{error}");
+        }
+        assert_eq!(std::fs::read_to_string(home.file()).unwrap(), before);
+    }
+
+    // Verifies: SEC-logins-given-from-host
+    #[test]
+    fn gh_follows_a_github_remote_where_logins_gh_is_auto_and_never_for_a_git_url() {
+        let repo =
+            std::env::temp_dir().join(format!("brood-settings-remote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let remote = |url: &str| {
+            let config = format!("[remote \"origin\"]\n\turl = {url}\n");
+            std::fs::write(repo.join(".git/config"), config).unwrap();
+        };
+        let usual = |kept: &Kept, url: Option<&str>| {
+            let usual = kept.usual_logins(url, Some(&repo));
+            (usual.logins.to_string(), usual.by_remote)
+        };
+        let auto = with(json!({}));
+        remote("git@github.com:me/x.git");
+        let (logins, why) = usual(&auto, None);
+        assert_eq!(logins, "host");
+        assert!(why.unwrap().contains("origin (git@github.com:me/x.git)"));
+        remote("https://gitlab.com/me/x.git");
+        let (logins, why) = usual(&auto, None);
+        assert_eq!(logins, "host:claude");
+        assert!(why.unwrap().contains("no GitHub remote"));
+        // `on` and `off` ask no remote.
+        let on = with(json!({ "logins.gh": "on", "logins.claude": "off" }));
+        assert_eq!(usual(&on, None), ("host:gh".into(), None));
+        let off = with(json!({ "logins.gh": "off" }));
+        remote("https://github.com/me/x");
+        assert_eq!(usual(&off, None), ("host:claude".into(), None));
+        // A Git URL gets no login by either key.
+        let all = with(json!({ "logins.gh": "on", "logins.claude": "on" }));
+        let url = "https://github.com/me/x.git";
+        assert_eq!(usual(&all, Some(url)), ("none".into(), None));
+        assert_eq!(usual(&auto, Some(url)), ("none".into(), None));
+        let settled = all.start(url, Asked::default(), &|_| None).settled();
+        assert_eq!(settled.logins_of_url(), Logins::NONE);
+        let _ = std::fs::remove_dir_all(repo);
     }
 
     // Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host
@@ -1132,6 +1410,189 @@ mod tests {
             json!({ "github.com/a/b": "none" })
         );
         assert_eq!(parse(LOGINS_TRUSTED, "host"), json!("host"));
+    }
+
+    // Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    #[test]
+    fn git_profiles_are_set_whole_their_files_follow_and_one_in_use_stays() {
+        let home = Home::new("git-profiles");
+        let env = home.env();
+        let brood = home.0.join(".config/brood/git");
+        let text = r#"{ "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } }"#;
+        let both = parse(GIT_PROFILES, text);
+        assert_eq!(both["work"]["email"], "me@work");
+        change(&env, &set(GIT_PROFILES, both.clone())).unwrap();
+        for name in ["work", "play"] {
+            let file = std::fs::read_to_string(brood.join(name).join("config")).unwrap();
+            assert!(file.contains(&format!("me@{name}")), "{file}");
+        }
+        // A changed git profile's file is written anew in the same change, a removed one's goes.
+        let work = json!({ "work": { "name": "Other", "email": "me@work" } });
+        let nobody = || Named::Asked(Vec::new());
+        change_naming(&env, &set(GIT_PROFILES, work.clone()), nobody()).unwrap();
+        let file = std::fs::read_to_string(brood.join("work/config")).unwrap();
+        assert!(file.contains("\"Other\""), "{file}");
+        assert!(!brood.join("play").exists());
+        // git.default names a git profile of the same change, or is refused naming both keys.
+        let error = change(&env, &set(GIT_DEFAULT, json!("play"))).unwrap_err();
+        assert!(matches!(error, SettingsError::Refused(_)), "{error}");
+        for said in [GIT_DEFAULT, GIT_PROFILES, "'play'"] {
+            assert!(error.to_string().contains(said), "{said}: {error}");
+        }
+        change(
+            &env,
+            &[
+                (GIT_PROFILES.into(), Some(both.clone())),
+                (GIT_DEFAULT.into(), Some(json!("play"))),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            Kept::read(&env).unwrap().git_default(),
+            Git::Profile("play".into())
+        );
+        // A git profile that git.default names stays, and so does one a container names.
+        let error = change(&env, &set(GIT_PROFILES, work.clone())).unwrap_err();
+        assert!(matches!(error, SettingsError::InUse(_)), "{error}");
+        for said in ["'play'", GIT_DEFAULT] {
+            assert!(error.to_string().contains(said), "{said}: {error}");
+        }
+        change(&env, &set(GIT_DEFAULT, json!("none"))).unwrap();
+        let named = [("play".to_string(), "alpha".to_string())];
+        let error = change_naming(
+            &env,
+            &set(GIT_PROFILES, work.clone()),
+            Named::Asked(named.to_vec()),
+        )
+        .unwrap_err();
+        assert!(matches!(error, SettingsError::InUse(_)), "{error}");
+        for said in ["'play'", "the container of 'alpha'"] {
+            assert!(error.to_string().contains(said), "{said}: {error}");
+        }
+        // Where the engine cannot say, a git profile is not removed, but one is added.
+        let failed = || Named::Failed("down".into());
+        let error = change_naming(&env, &set(GIT_PROFILES, work.clone()), failed());
+        assert!(matches!(error, Err(SettingsError::Unasked(_))), "{error:?}");
+        // Unasked, the engine is asked for first; and a change that removes none needs it not.
+        let error = change(&env, &set(GIT_PROFILES, work.clone()));
+        assert!(
+            matches!(error, Err(SettingsError::AsksEngine(_))),
+            "{error:?}"
+        );
+        assert!(brood.join("play/config").is_file());
+        let three = json!({
+            "work": { "name": "Me", "email": "me@work" },
+            "play": { "name": "Me", "email": "me@play" },
+            "home": { "name": "Me", "email": "me@home" },
+        });
+        change(&env, &set(GIT_PROFILES, three.clone())).unwrap();
+        assert!(brood.join("home/config").is_file() && brood.join("play").exists());
+        change_naming(
+            &env,
+            &set(GIT_PROFILES, work.clone()),
+            Named::Asked(Vec::new()),
+        )
+        .unwrap();
+        assert!(!brood.join("play").exists());
+        // Whether a change removes one is the file's to say, as it is, also where another key of
+        // it holds what is not allowed.
+        change(&env, &set(GIT_PROFILES, three)).unwrap();
+        let mut values = read_object(&home.file()).unwrap();
+        values.insert(START_CLAUDE.into(), json!("maybe"));
+        write_whole(&home.file(), &values).unwrap();
+        let error = change(&env, &set(GIT_PROFILES, work.clone()));
+        assert!(
+            matches!(error, Err(SettingsError::AsksEngine(_))),
+            "{error:?}"
+        );
+        let named = Named::Asked(vec![("home".to_string(), "beta".to_string())]);
+        let error = change_naming(&env, &set(GIT_PROFILES, work), named);
+        assert!(matches!(error, Err(SettingsError::InUse(_))), "{error:?}");
+        assert!(brood.join("home/config").is_file());
+    }
+
+    // Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    #[test]
+    fn a_change_of_another_key_leaves_the_git_profiles_of_a_faulty_file_alone() {
+        let home = Home::new("git-faulty");
+        let env = home.env();
+        change(
+            &env,
+            &set(
+                GIT_PROFILES,
+                json!({ "work": { "name": "Me", "email": "me@work" } }),
+            ),
+        )
+        .unwrap();
+        let work = home.0.join(".config/brood/git/work/config");
+        assert!(work.is_file());
+        let mut values = read_object(&home.file()).unwrap();
+        values[GIT_PROFILES]["bad"] = json!({ "name": "" });
+        write_whole(&home.file(), &values).unwrap();
+        let error = change(&env, &set(START_CLAUDE, json!(false))).unwrap_err();
+        assert!(
+            matches!(&error, SettingsError::File(why) if why.contains("one fault is left")),
+            "{error:?}"
+        );
+        // git.default that names a git profile of the faulty file refuses no change of another key.
+        let mut values = read_object(&home.file()).unwrap();
+        values.insert(GIT_DEFAULT.into(), json!("work"));
+        write_whole(&home.file(), &values).unwrap();
+        let error = change(&env, &set(START_GH, json!(false))).unwrap_err();
+        assert!(matches!(&error, SettingsError::File(_)), "{error:?}");
+        assert!(work.is_file());
+        // Mended, any change writes the files anew by their text.
+        let mut values = read_object(&home.file()).unwrap();
+        values[GIT_PROFILES].as_object_mut().unwrap().remove("bad");
+        write_whole(&home.file(), &values).unwrap();
+        std::fs::remove_file(&work).unwrap();
+        change(&env, &set(START_GH, json!(true))).unwrap();
+        assert!(work.is_file());
+        assert_eq!(
+            read_object(&home.file()).unwrap()[START_CLAUDE],
+            json!(false)
+        );
+    }
+
+    // Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    #[test]
+    fn a_key_of_git_names_no_login_and_no_wrong_git_profile() {
+        let home = Home::new("git-refused");
+        let env = home.env();
+        let private = "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----";
+        for (key, value) in [
+            (GIT_DEFAULT, json!("claude")),
+            (GIT_DEFAULT, json!("gh")),
+            (GIT_DEFAULT, json!("host:gh")),
+            (GIT_DEFAULT, json!(true)),
+            (
+                GIT_PROFILES,
+                json!({ "gh": { "name": "Me", "email": "me@x" } }),
+            ),
+            (
+                GIT_PROFILES,
+                json!({ "work": { "name": "", "email": "me@x" } }),
+            ),
+            (
+                GIT_PROFILES,
+                json!({ "work": { "name": "Me", "email": "a\u{7}b" } }),
+            ),
+            (
+                GIT_PROFILES,
+                json!({ "work": { "name": "Me", "email": "me@x", "signingKey": private } }),
+            ),
+            (LOGINS_CLAUDE, json!("work")),
+            (LOGINS_GH, json!("work")),
+            (LOGINS_TRUSTED, json!({ "github.com/a/b": "work" })),
+        ] {
+            let error = change(&env, &set(key, value.clone())).unwrap_err();
+            assert!(
+                matches!(error, SettingsError::Refused(_)),
+                "{key} {value}: {error}"
+            );
+            assert!(!error.to_string().contains("abc"), "{error}");
+        }
+        assert!(!home.file().exists());
     }
 
     #[test]

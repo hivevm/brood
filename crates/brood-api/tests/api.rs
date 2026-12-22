@@ -930,9 +930,9 @@ async fn the_list_answers_any_client_with_the_token() {
         list,
         serde_json::json!([
             { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha",
-              "display": false, "logins": null, "forwards": [] },
+              "display": false, "logins": null, "git": null, "forwards": [] },
             { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta",
-              "display": false, "logins": null, "forwards": [] }
+              "display": false, "logins": null, "git": null, "forwards": [] }
         ])
     );
 }
@@ -941,7 +941,11 @@ async fn the_list_answers_any_client_with_the_token() {
 async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     //! Verifies: SEC-host-display-for-workspace G-26
     let fake = Fake::with(TWO);
-    for (label, value) in [("brood.display", "1"), ("brood.logins", "host:claude")] {
+    for (label, value) in [
+        ("brood.display", "1"),
+        ("brood.logins", "host:claude"),
+        ("brood.git", "work"),
+    ] {
         fake.containers.lock().unwrap()[0]
             .labels
             .insert(label.into(), value.into());
@@ -957,6 +961,9 @@ async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     let list = get("/api/v1/workspaces").await;
     assert_eq!(list[0]["display"], true);
     assert_eq!(list[0]["logins"], "host:claude");
+    // Verifies: SEC-git-config-given-read-only
+    assert_eq!(list[0]["git"], "work");
+    assert_eq!(list[1]["git"], serde_json::Value::Null);
     assert_eq!(list[1]["display"], false);
     // The test's environment names no display.
     let host = get("/api/v1/host/display").await;
@@ -1378,6 +1385,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     assert_eq!(
         phases,
         [
+            "logins-by-remote",
             "pulling",
             "creating",
             "starting",
@@ -1510,6 +1518,177 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     let (phases, done) = start_over(&served, shared).await;
     assert_eq!(done["done"]["name"], "shared", "{done}");
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
+}
+
+// Verifies: SEC-git-config-given-read-only
+#[tokio::test(flavor = "multi_thread")]
+async fn the_field_git_chooses_the_git_configuration_of_a_start() {
+    let folder = scratch().join("src").join("git-field");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let fake = Fake::default();
+    let served = Served::start(fake.clone()).await;
+    let source = folder.display().to_string();
+    let (_, refused) = start_over(
+        &served,
+        serde_json::json!({ "source": source, "claude": false, "git": "work" }),
+    )
+    .await;
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("no git profile is named 'work'"),
+        "{refused}"
+    );
+    for (git, label, system) in [(None, "host", true), (Some("none"), "none", false)] {
+        fake.containers.lock().unwrap().clear();
+        let mut request = serde_json::json!({ "source": source, "claude": false });
+        if let Some(git) = git {
+            request["git"] = git.into();
+        }
+        let (_, done) = start_over(&served, request).await;
+        assert!(done["done"].is_object(), "{done}");
+        let labels = fake.containers.lock().unwrap()[0].labels.clone();
+        assert_eq!(labels["brood.git"], label);
+        let env = fake.created.lock().unwrap().last().unwrap().clone();
+        let has = env.contains(&"GIT_CONFIG_SYSTEM=/brood/git/host/system".to_string());
+        assert_eq!(has, system, "{env:?}");
+    }
+}
+
+// Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+#[tokio::test(flavor = "multi_thread")]
+async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
+    let home = scratch().join("home-of-git-profiles");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let brood = home.join(".config/brood/git");
+    let fake = Fake::default();
+    let claude = "claude".to_string();
+    let served = Served::start_at(fake.clone(), &claude, false, None, &home).await;
+    let patch = async |json: &str| {
+        let (status, body) = served.send_json("PATCH", "/api/v1/settings", json).await;
+        (status, String::from_utf8_lossy(&body).into_owned())
+    };
+    let both = r#"{ "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } }"#;
+    let (status, body) = patch(&format!(r#"{{ "git.profiles": {both} }}"#)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(brood.join("work/config").is_file() && brood.join("play/config").is_file());
+    // What breaks the rules is answered with 400, the private key unnamed.
+    for (wrong, says) in [
+        (
+            r#"{ "git.profiles": { "Work": { "name": "Me", "email": "me@x" } } }"#,
+            "a-z",
+        ),
+        (
+            r#"{ "git.profiles": { "work": { "name": "", "email": "me@x" } } }"#,
+            "needs a name",
+        ),
+        (
+            r#"{ "git.profiles": { "work": { "name": "Me", "email": "me@x", "signingKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nabc" } } }"#,
+            "private key",
+        ),
+        (r#"{ "git.default": "home" }"#, "git.profiles"),
+        (r#"{ "git.default": "gh" }"#, "'gh'"),
+    ] {
+        let (status, body) = patch(wrong).await;
+        assert_eq!(status, 400, "{wrong}: {body}");
+        assert!(
+            body.contains(says) && !body.contains("abc"),
+            "{wrong}: {body}"
+        );
+    }
+    // A git profile git.default names, or a container's label, running or not, stays with 409.
+    let work = r#"{ "git.profiles": { "work": { "name": "Me", "email": "me@work" } } }"#;
+    let (status, _) = patch(r#"{ "git.default": "play" }"#).await;
+    assert_eq!(status, 200);
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.contains("'play'") && body.contains("git.default"),
+        "{body}"
+    );
+    let (status, _) = patch(r#"{ "git.default": null }"#).await;
+    assert_eq!(status, 200);
+    fake.containers.lock().unwrap().push(ContainerSummary {
+        id: "c-play".into(),
+        labels: HashMap::from([
+            ("brood.workspace".to_string(), "alpha".to_string()),
+            ("brood.git".to_string(), "play".to_string()),
+        ]),
+        state: "exited".into(),
+    });
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.contains("'play'") && body.contains("'alpha'"),
+        "{body}"
+    );
+    assert!(brood.join("play/config").is_file());
+    // Where the engine cannot say, the removal is answered with 502.
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 502, "{body}");
+    fake.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    fake.containers.lock().unwrap().clear();
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!brood.join("play").exists());
+
+    // The field git chooses a git profile; without it, git.default does.
+    let folder = scratch().join("src").join("git-profile-field");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let source = folder.display().to_string();
+    let (status, _) = patch(r#"{ "git.default": "work" }"#).await;
+    assert_eq!(status, 200);
+    for (git, label) in [(None, "work"), (Some("host"), "host")] {
+        fake.containers.lock().unwrap().clear();
+        let mut request = serde_json::json!({ "source": source, "claude": false });
+        if let Some(git) = git {
+            request["git"] = git.into();
+        }
+        let (_, done) = start_over(&served, request).await;
+        assert!(done["done"].is_object(), "{done}");
+        let labels = fake.containers.lock().unwrap()[0].labels.clone();
+        assert_eq!(labels["brood.git"], label);
+    }
+    let (_, refused) = start_over(
+        &served,
+        serde_json::json!({ "source": source, "claude": false, "git": "home" }),
+    )
+    .await;
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("no git profile is named 'home'"),
+        "{refused}"
+    );
+    // A wrong value of another key keeps no container's git profile from being asked for.
+    let file = home.join(".config/brood/settings.json");
+    std::fs::write(
+        &file,
+        r#"{ "start.claude": "maybe", "git.profiles": {
+             "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } } }"#,
+    )
+    .unwrap();
+    fake.containers.lock().unwrap().push(ContainerSummary {
+        id: "c-play".into(),
+        labels: HashMap::from([
+            ("brood.workspace".to_string(), "alpha".to_string()),
+            ("brood.git".to_string(), "play".to_string()),
+        ]),
+        state: "running".into(),
+    });
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("me@play"));
 }
 
 // Verifies: SEC-home-mounted-by-named-folders
@@ -1842,10 +2021,19 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     assert_eq!(value(&body, "start.claude")["value"], false);
     assert_eq!(value(&body, "start.cloneInto")["from"], "file");
+    // Each login of a local folder is its own key, and a change of one leaves the other.
+    assert_eq!(value(&body, "logins.claude")["value"], "on");
+    assert_eq!(value(&body, "logins.gh")["value"], "auto");
+    let (status, body) = patch(r#"{ "logins.gh": "off" }"#).await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(value(&body, "logins.gh")["from"], "file");
+    assert_eq!(value(&body, "logins.claude")["from"], "built-in");
     let kept = std::fs::read_to_string(&file).unwrap();
 
     // A change not allowed is refused whole.
     for (wrong, says) in [
+        (r#"{ "logins.default": "host" }"#, "'logins.default'"),
+        (r#"{ "logins.gh": "host" }"#, "logins.gh"),
         (
             r#"{ "start.cloneInto": "/other", "start.claude": 1 }"#,
             "start.claude",
@@ -1898,32 +2086,59 @@ async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_u
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
         home.join(".config/brood/settings.json"),
-        r#"{ "logins.default": "host:claude", "logins.trusted": { "example.com/me/*": "host" } }"#,
+        r#"{ "logins.trusted": { "example.com/me/*": "host" } }"#,
     )
     .unwrap();
+    // A folder whose repository has a GitHub remote, and one whose has none.
+    let repository = |name: &str, url: &str| {
+        let folder = scratch().join("src").join(name);
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        let config = format!("[remote \"origin\"]\n\turl = {url}\n");
+        std::fs::write(folder.join(".git/config"), config).unwrap();
+        format!("?folder={}", folder.display())
+    };
+    let on_github = repository("usual-github", "git@github.com:me/app.git");
+    let elsewhere = repository("usual-elsewhere", "https://example.com/me/app.git");
     let served = Served::start_at(Fake::default(), "claude", false, None, &home).await;
-    for (query, logins, trusted) in [
-        ("", "host:claude", None),
+    let found = "the GitHub remote origin (git@github.com:me/app.git)";
+    for (query, logins, trusted, by_remote) in [
+        (on_github.as_str(), "host", None, Some(found)),
+        (
+            elsewhere.as_str(),
+            "host:claude",
+            None,
+            Some("no GitHub remote"),
+        ),
+        // No folder named, no remote asked.
+        ("", "host:claude", None, None),
+        ("?folder=src/relative", "host:claude", None, None),
         (
             "?url=https://example.com/me/app.git",
             "host",
             Some("example.com/me/*"),
+            None,
         ),
-        ("?url=https://example.com/other/app.git", "none", None),
-        ("?url=https://example.com.evil.test/me/app", "none", None),
+        ("?url=https://example.com/other/app.git", "none", None, None),
+        (
+            "?url=https://example.com.evil.test/me/app",
+            "none",
+            None,
+            None,
+        ),
+        ("?url=https://github.com/me/app.git", "none", None, None),
     ] {
         let (status, body) = served
             .send("GET", &format!("/api/v1/usual-logins{query}"))
             .await;
         let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            (status, answer),
-            (
-                200,
-                serde_json::json!({ "logins": logins, "trusted": trusted })
-            ),
-            "{query}"
-        );
+        assert_eq!(status, 200, "{query}");
+        assert_eq!(answer["logins"], logins, "{query}");
+        assert_eq!(answer["trusted"].as_str(), trusted, "{query}");
+        let told = answer["byRemote"].as_str();
+        match by_remote {
+            Some(says) => assert!(told.is_some_and(|t| t.contains(says)), "{query}: {answer}"),
+            None => assert_eq!(told, None, "{query}"),
+        }
     }
 }
 

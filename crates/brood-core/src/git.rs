@@ -432,6 +432,120 @@ fn value_of(config: &str, section: &str, wanted: &str) -> Option<String> {
     None
 }
 
+/// The first GitHub remote of the repository that holds `folder`, as `(remote, URL)`, its URL
+/// without what stands before an `@` of a URL with a scheme. Brood reads each `url` and `pushurl`
+/// of a `remote` section as the file states it, before any `insteadOf`. It reads the text of the
+/// repository's `config`, and so runs no hook and no program the configuration names. A folder in
+/// no repository, or a `config` that cannot be read, has none (SEC-logins-given-from-host §18).
+/// The folder is looked up by its real path, so that neither `..` nor a link leads to the
+/// repository of another folder.
+pub(crate) fn github_remote(folder: &Path) -> Option<(String, String)> {
+    let folder = std::fs::canonicalize(folder).ok()?;
+    let config = std::fs::read_to_string(config_of_repository(&folder)?).ok()?;
+    remotes_of(&config)
+        .into_iter()
+        .find_map(|(remote, url)| github_url(&url).map(|shown| (remote, shown)))
+}
+
+/// The `config` of the repository that holds `folder`: in the `.git` folder of `folder` or of the
+/// nearest folder above it, or where the `.git` file of a linked worktree leads.
+fn config_of_repository(folder: &Path) -> Option<PathBuf> {
+    let (above, dot_git) = folder
+        .ancestors()
+        .map(|above| (above, above.join(".git")))
+        .find(|(_, dot_git)| dot_git.symlink_metadata().is_ok())?;
+    if dot_git.is_dir() {
+        return Some(dot_git.join("config"));
+    }
+    let text = std::fs::read_to_string(&dot_git).ok()?;
+    let git_dir = above.join(text.trim().strip_prefix("gitdir:")?.trim());
+    let common = std::fs::read_to_string(git_dir.join("commondir"))
+        .map(|common| git_dir.join(common.trim()))
+        .unwrap_or(git_dir);
+    Some(common.join("config"))
+}
+
+/// Each `url` and `pushurl` of each `remote` section in the text of a git `config`, with the name
+/// of its remote.
+fn remotes_of(config: &str) -> Vec<(String, String)> {
+    let mut remote: Option<String> = None;
+    let mut found = Vec::new();
+    for line in config.lines() {
+        let mut line = line.trim();
+        if let Some(header) = line.strip_prefix('[') {
+            let Some((inside, rest)) = header.split_once(']') else {
+                remote = None;
+                continue;
+            };
+            remote = inside
+                .trim()
+                .split_once(char::is_whitespace)
+                .filter(|(section, _)| section.eq_ignore_ascii_case("remote"))
+                .and_then(|(_, name)| {
+                    let name = name.trim();
+                    name.strip_prefix('"')?.strip_suffix('"').map(String::from)
+                });
+            line = rest.trim();
+        }
+        let Some(name) = &remote else { continue };
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("url") || key.eq_ignore_ascii_case("pushurl") {
+            found.push((name.clone(), value_of_line(value)));
+        }
+    }
+    found
+}
+
+/// A value of a git `config` line: without a comment, and without its quotes.
+fn value_of_line(value: &str) -> String {
+    let mut text = String::new();
+    let mut quoted = false;
+    let mut chars = value.trim().chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => quoted = !quoted,
+            '#' | ';' if !quoted => break,
+            '\\' => text.extend(chars.next()),
+            _ => text.push(c),
+        }
+    }
+    text.trim().to_string()
+}
+
+/// `url` as Brood names it, where it is GitHub's: an `https://` or `ssh://` URL, or the form
+/// `user@host:path`, whose host is `github.com` in any case. A URL with a scheme is named without
+/// what stands before its `@` and without its query or fragment, which can hold a token; its host
+/// ends at the first `/`, `?`, `#`, or `\`. The form `user@host:path` is GitHub's only with no `/`
+/// before its `:`, which git reads as a local path (SEC-logins-given-from-host §18).
+fn github_url(url: &str) -> Option<String> {
+    let is_github = |host: &str| host.eq_ignore_ascii_case("github.com");
+    for scheme in ["https://", "ssh://"] {
+        let Some(rest) = url
+            .get(..scheme.len())
+            .filter(|s| s.eq_ignore_ascii_case(scheme))
+            .map(|_| &url[scheme.len()..])
+        else {
+            continue;
+        };
+        let end = rest.find(['/', '?', '#', '\\']).unwrap_or(rest.len());
+        let (authority, path) = rest.split_at(end);
+        let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+        let host = host_port.split(':').next().unwrap_or_default();
+        let path = path.split(['?', '#']).next().unwrap_or_default();
+        return is_github(host).then(|| format!("{scheme}{host_port}{path}"));
+    }
+    if url.contains("://") {
+        return None;
+    }
+    let (user_host, _) = url.split_once(':')?;
+    let (user, host) = user_host.split_once('@')?;
+    let plain = !user.is_empty() && !user_host.contains('/');
+    (plain && is_github(host)).then(|| url.to_string())
+}
+
 /// Whether two URLs name the same repository: equal up to a trailing `/` or `.git`.
 pub(crate) fn same_repository(a: &str, b: &str) -> bool {
     let plain = |url: &str| {
@@ -647,6 +761,147 @@ mod tests {
             "https://example.com/other/hello.git"
         ));
         assert_eq!(origin_of("[core]\n"), None);
+    }
+
+    /// A repository the test writes, with `config` as its git configuration, and a folder inside
+    /// it.
+    fn repository(name: &str, config: &str) -> (PathBuf, PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("brood-remotes-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join("src/deep")).unwrap();
+        std::fs::write(root.join(".git/config"), config).unwrap();
+        (root.clone(), root.join("src/deep"))
+    }
+
+    #[test]
+    fn a_github_remote_is_found_in_url_or_pushurl_in_each_form() {
+        for (config, remote, shown) in [
+            (
+                "[remote \"origin\"]\n\turl = https://github.com/me/x.git\n",
+                "origin",
+                "https://github.com/me/x.git",
+            ),
+            (
+                "[remote \"up\"]\n\turl = https://example.com/x\n\tpushurl = ssh://git@github.com/me/x\n",
+                "up",
+                "ssh://github.com/me/x",
+            ),
+            (
+                "[Remote \"o\"]\n\tURL = \"git@GitHub.com:me/x.git\" # a comment\n",
+                "o",
+                "git@GitHub.com:me/x.git",
+            ),
+            (
+                "[remote \"t\"] url = https://me:ghp_secret@github.com:443/me/x\n",
+                "t",
+                "https://github.com:443/me/x",
+            ),
+            (
+                "[remote \"q\"] url = https://github.com/me/x?access_token=secret#f\n",
+                "q",
+                "https://github.com/me/x",
+            ),
+        ] {
+            let (root, inside) = repository("found", config);
+            assert_eq!(
+                github_remote(&inside),
+                Some((remote.to_string(), shown.to_string())),
+                "{config}"
+            );
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn no_github_remote_is_found_for_another_host_an_instead_of_or_no_repository() {
+        for config in [
+            "[remote \"origin\"]\n\turl = https://gitlab.com/me/x\n",
+            "[remote \"origin\"]\n\turl = https://github.com.evil.example/me/x\n",
+            "[remote \"origin\"]\n\turl = http://github.com/me/x\n",
+            "[remote \"origin\"]\n\turl = git://github.com/me/x\n",
+            "[remote \"origin\"]\n\turl = gh:me/x\n\
+             [url \"https://github.com/\"]\n\tinsteadOf = gh:\n",
+            "[core]\n\turl = https://github.com/me/x\n",
+            "[remote \"origin\"]\n\t# url = https://github.com/me/x\n",
+            "[remote \"origin\"]\n\turl = https://evil.example#@github.com/x\n",
+            "[remote \"origin\"]\n\turl = https://evil.example?@github.com/x\n",
+            "[remote \"origin\"]\n\turl = https://evil.example\\\\@github.com/x\n",
+            "[remote \"origin\"]\n\turl = a/b@github.com:x\n",
+        ] {
+            let (root, inside) = repository("none", config);
+            assert_eq!(github_remote(&inside), None, "{config}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+        let (root, inside) = repository("unreadable", "");
+        std::fs::remove_file(root.join(".git/config")).unwrap();
+        std::fs::create_dir(root.join(".git/config")).unwrap();
+        assert_eq!(github_remote(&inside), None);
+        let _ = std::fs::remove_dir_all(root);
+        let lone = std::env::temp_dir().join(format!("brood-remotes-lone-{}", std::process::id()));
+        std::fs::create_dir_all(&lone).unwrap();
+        assert_eq!(github_remote(&lone), None);
+        let _ = std::fs::remove_dir_all(lone);
+    }
+
+    #[test]
+    fn a_folder_is_looked_up_by_its_real_path() {
+        let (root, inside) = repository(
+            "real-path",
+            "[remote \"origin\"]\n\turl = https://github.com/me/x\n",
+        );
+        // Beside the repository, by a path through it: in no repository.
+        let lone = root.with_file_name(format!("brood-remotes-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&lone).unwrap();
+        let through = inside.join("../../..").join(lone.file_name().unwrap());
+        assert_eq!(github_remote(&through), None);
+        // A link into the repository is the repository's.
+        let link = lone.join("link");
+        std::os::unix::fs::symlink(&inside, &link).unwrap();
+        assert!(github_remote(&link).is_some());
+        let _ = std::fs::remove_dir_all(lone);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_remotes_of_a_linked_worktree_are_those_of_its_repository() {
+        let (root, _) = repository(
+            "worktree",
+            "[remote \"origin\"]\n\turl = https://github.com/me/x\n",
+        );
+        let linked = root.join(".git/worktrees/w");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(linked.join("commondir"), "../..\n").unwrap();
+        let tree = root.join("tree");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join(".git"), format!("gitdir: {}\n", linked.display())).unwrap();
+        assert_eq!(
+            github_remote(&tree).map(|(remote, _)| remote),
+            Some("origin".into())
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn reading_the_remotes_runs_no_hook_or_program_of_the_configuration() {
+        let (root, inside) = repository("programs", "");
+        let ran = root.join("ran");
+        let program = format!("touch {}", ran.display());
+        let config = format!(
+            "[core]\n\tfsmonitor = {program}\n\tsshCommand = {program}\n\
+             [alias]\n\tx = !{program}\n\
+             [remote \"origin\"]\n\turl = https://github.com/me/x\n"
+        );
+        std::fs::write(root.join(".git/config"), config).unwrap();
+        let hooks = root.join(".git/hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        for hook in ["post-checkout", "pre-commit", "fsmonitor-watchman"] {
+            std::fs::write(hooks.join(hook), format!("#!/bin/sh\n{program}\n")).unwrap();
+        }
+        assert!(github_remote(&inside).is_some());
+        assert!(!ran.exists());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

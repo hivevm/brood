@@ -27,7 +27,7 @@ fn brood_folders(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
 }
 
 /// Whether `a` and `b` are one path, or one lies in the other.
-fn overlap(a: &Path, b: &Path) -> bool {
+pub(crate) fn overlap(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
 }
 
@@ -103,8 +103,11 @@ pub struct Held {
     /// Brood's own folders and the host's login folders.
     own: Vec<PathBuf>,
     /// Brood's own mounts of today, which pass: Claude Code's folder until its data folder takes
-    /// its place, and `gh`'s `hosts.yml` alone (§4).
+    /// its place, `gh`'s `hosts.yml` alone, and the copy of git's configuration (§4).
     brood_mounts: Vec<PathBuf>,
+    /// The folder `brood/git`, whose git profiles' folders pass where bound at
+    /// `/brood/git/profile` (SEC-git-config-given-read-only §8).
+    git: Option<PathBuf>,
     /// Brood's state folder, where the display's cookie of each Workspace lies, one file of its
     /// own (§4).
     state: Option<PathBuf>,
@@ -124,11 +127,14 @@ impl Held {
                 .chain(logins)
                 .map(|f| resolved(&f))
                 .collect(),
-            brood_mounts: [claude, hosts]
+            // The copy of the host's git configuration, bound read-only
+            // (SEC-git-config-given-read-only §8).
+            brood_mounts: [claude, hosts, crate::git_config::host_copy(env)]
                 .into_iter()
                 .flatten()
                 .map(|f| resolved(&f))
                 .collect(),
+            git: crate::git_config::host_copy(env).and_then(|host| host.parent().map(resolved)),
             state: Some(crate::display::state_dir(env))
                 .filter(|s| s.is_absolute())
                 .map(|s| resolved(&s)),
@@ -152,14 +158,20 @@ impl Held {
             .state
             .as_ref()
             .map(|state| resolved(&crate::display::cookie_file(state, name)));
-        let brood_own = |source: &Path| {
+        let brood_own = |source: &Path, target: &str| {
             let source = resolved(source);
-            self.brood_mounts.contains(&source) || cookie.as_ref() == Some(&source)
+            let profile = target == crate::git_config::PROFILE_TARGET
+                && source.parent() == self.git.as_deref()
+                && source
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| crate::git_config::check_name(n).is_ok());
+            self.brood_mounts.contains(&source) || cookie.as_ref() == Some(&source) || profile
         };
         let workspace = workspace.map(resolved);
         let refused: Vec<String> = binds
             .iter()
-            .filter(|(source, _)| !brood_own(Path::new(source)))
+            .filter(|(source, target)| !brood_own(Path::new(source), target))
             .filter_map(|(source, target)| {
                 let mount = Mount {
                     kind: brood_devcontainer::MountKind::Bind,
@@ -273,6 +285,35 @@ mod tests {
     fn env_of(home: &Path) -> impl Fn(&str) -> Option<String> {
         let home = home.display().to_string();
         move |name: &str| (name == "HOME").then(|| home.clone())
+    }
+
+    // Verifies: SEC-git-config-given-read-only
+    #[test]
+    fn a_git_profiles_folder_passes_as_broods_own_only_where_bound_at_its_target() {
+        let (home, project, _root) = scratch("git-profile");
+        let env = env_of(&home);
+        let git = home.join(".config/brood/git");
+        for folder in ["host", "work", "work/sub", "Work"] {
+            std::fs::create_dir_all(git.join(folder)).unwrap();
+        }
+        let held = Held::of(&env);
+        let file = project.join(".devcontainer.json");
+        let refuse = |source: &Path, target: &str| {
+            let binds = [(source.display().to_string(), target.to_string())];
+            held.refuse("alpha", &file, &binds, Some(&project))
+        };
+        let profile = crate::git_config::PROFILE_TARGET;
+        refuse(&git.join("work"), profile).unwrap();
+        refuse(&git.join("host"), crate::git_config::HOST_TARGET).unwrap();
+        for (source, target) in [
+            (git.join("work"), "/elsewhere"),
+            (git.join("work/sub"), profile),
+            (git.join("Work"), profile),
+            (git.clone(), profile),
+        ] {
+            let error = refuse(&source, target).unwrap_err().to_string();
+            assert!(error.contains(&source.display().to_string()), "{error}");
+        }
     }
 
     #[test]

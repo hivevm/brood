@@ -295,13 +295,19 @@ struct StartOptions {
     allow_host_command: bool,
     /// The logins of Claude Code and gh a new Workspace gets: host for the host's own, or none.
     /// With :claude or :gh behind it, as in host:gh, only that program gets the host's login.
-    /// Without the option, a local folder's gets what the setting logins.default says, and a Git
-    /// URL's what a trusted source gives, else none; read its definition first.
+    /// Without the option, a local folder's gets what the settings logins.claude and logins.gh
+    /// say, gh's by a GitHub remote of its repository where logins.gh is auto; a Git URL's gets
+    /// what a trusted source gives, else none; read its definition first.
     #[arg(long, value_name = "CHOICE")]
     logins: Option<String>,
     /// The same as --logins host.
     #[arg(long, conflicts_with = "logins")]
     share_logins: bool,
+    /// The git configuration a new Workspace gets: host for a read-only copy of this host's,
+    /// read at git's system level, none, or the name of a git profile of the settings. Without
+    /// the option, the setting git.default; a rebuild keeps the old container's.
+    #[arg(long, value_name = "CHOICE")]
+    git: Option<String>,
     /// Let a Git URL's Workspace reach the ports of this host's loopback that its
     /// definition's customizations.brood.hostPorts names; read its definition first.
     #[arg(long)]
@@ -326,6 +332,8 @@ impl StartOptions {
     fn asked(self, into: Option<std::ffi::OsString>) -> Result<settings::Asked, String> {
         let logins = self.logins.map(|text| Logins::parse(&text)).transpose();
         let logins = logins.map_err(|e| e.to_string())?;
+        let git = self.git.as_deref().map(brood_core::git_config::Git::parse);
+        let git = git.transpose().map_err(|e| e.to_string())?;
         Ok(settings::Asked {
             into,
             claude: (self.claude || self.no_claude).then_some(self.claude),
@@ -334,6 +342,7 @@ impl StartOptions {
             request: workspace::Request {
                 allow_host_command: self.allow_host_command,
                 logins: logins.or(self.share_logins.then_some(Logins::HOST)),
+                git,
                 allow_host_ports: self.allow_host_ports,
                 allowed: brood_core::host_access::Allowed {
                     paths: self.allow_host_path,
@@ -378,7 +387,7 @@ async fn main() -> ExitCode {
             Err(error) => Err(error.into()),
         },
         Command::Logins { action } => logins(action).await,
-        Command::Settings { key, value, unset } => change_settings(key, value, unset),
+        Command::Settings { key, value, unset } => change_settings(key, value, unset).await,
         Command::Ls => ls().await,
         Command::Serve { port, otlp } => serve(port, otlp.as_deref()).await,
         Command::Use { name } => use_workspace(&name).await,
@@ -534,7 +543,11 @@ async fn confirmed(question: String) -> Result<bool, Box<dyn std::error::Error>>
 
 /// `brood settings`: lists the settings, or changes one first
 /// (API-settings-file-with-program-keys §7).
-fn change_settings(key: Option<String>, value: Option<String>, unset: Option<String>) -> Done {
+async fn change_settings(
+    key: Option<String>,
+    value: Option<String>,
+    unset: Option<String>,
+) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     let change = match (key, value) {
         (Some(key), Some(value)) => {
@@ -544,7 +557,24 @@ fn change_settings(key: Option<String>, value: Option<String>, unset: Option<Str
         _ => unset.map(|key| (key, None)),
     };
     if let Some(change) = change {
-        settings::change(&env, &[change])?;
+        let changes = [change];
+        // A git profile a container names stays (SEC-git-config-given-read-only §12): where the
+        // change removes one, the engine is asked, and the change is made again.
+        match settings::change_naming(&env, &changes, settings::Named::NotAsked) {
+            Err(settings::SettingsError::AsksEngine(_)) => {
+                let named = match DockerBackend::connect() {
+                    Ok(backend) => brood_core::git_config::profiles_named(&backend)
+                        .await
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                };
+                let named = named.map_or_else(settings::Named::Failed, settings::Named::Asked);
+                settings::change_naming(&env, &changes, named)?;
+            }
+            done => {
+                done?;
+            }
+        }
     }
     let listed = read_settings()?.list(&env);
     let text = |value: &serde_json::Value| match value.as_str() {

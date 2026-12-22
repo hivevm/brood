@@ -68,13 +68,13 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 ```json
 [
   { "name": "brood", "source": "/home/me/src/brood", "state": "running", "container": "3f2a9c81d0e4…",
-    "display": true, "logins": "host",
+    "display": true, "logins": "host", "git": "host",
     "forwards": [
       { "port": 8000, "host_port": 8000, "label": "App", "protocol": "http", "found": false, "error": null },
       { "port": 5173, "host_port": 5174, "label": null, "protocol": null, "found": true, "error": null }
     ] },
   { "name": "hello", "source": "https://github.com/team/hello.git", "state": "exited", "container": "9be0…",
-    "display": false, "logins": "none", "forwards": [] }
+    "display": false, "logins": "none", "git": "work", "forwards": [] }
 ]
 ```
 
@@ -86,6 +86,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `container` | The id of its container. |
 | `display` | Whether its container was created with the host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). |
 | `logins` | The logins its container was created with, as its label says: `host`, `none`, `host:claude`, or `host:gh`, or the text of an older Brood; null where it records none. |
+| `git` | The choice of git its container was created with, as its label says: `host`, `none`, or a git profile's name, or other text, which a start refuses ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)); null where it records none. |
 | `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
 
 Status `502` with an error says the container engine could not be reached.
@@ -450,8 +451,14 @@ back to its built-in value:
 ```
 
 `logins.trusted` is an object of sources and their logins, such as `{ "github.com/me/*": "host" }`,
-and a change replaces it as a whole. An unknown key or a value not allowed gets `400`, and nothing
-changes. Where the file holds another
+and a change replaces it as a whole. So does one of `git.profiles`, an object of git profiles such
+as `{ "work": { "name": "Me", "email": "me@example.com", "signingKey": "ssh-ed25519 AAAA…" } }`;
+each changed git profile's file is written in the same change. An unknown key or a value not
+allowed gets `400`, and nothing changes, as does a `git.default` that names no git profile. A
+change that removes a git profile that `git.default` or a container's label names gets `409`
+naming both, and one that cannot ask the engine which containers name it gets `502`
+([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). Where the file holds
+another
 wrong value besides, the change is made, and the answer is `500` with the fault that is left. No
 change waits for a new start of `brood serve`: it takes up one of `telemetry.*` within 10
 seconds. Where `--otlp` or a variable names the collector, a change of `telemetry.otlp` has no
@@ -479,13 +486,16 @@ Over `grpc`, each signal's `url` is the collector's base URL
 `arrived` and `at` are the seconds since 1970 of the last export that arrived and of the last one
 that failed. The status begins anew with each collector.
 
-### `GET /api/v1/usual-logins?url=<url>`
+### `GET /api/v1/usual-logins?url=<url>` or `?folder=<path>`
 
-The logins a start without a choice gives a new Workspace of the Git URL, or of a local folder where
-`url` is left out. `trusted` names the trusted source that gives them, else it is `null`:
+The logins a start without a choice gives a new Workspace of the Git URL, or of the local folder at
+the absolute `path`. `trusted` names the trusted source that gives a Git URL's logins, else it is
+`null`. Where `logins.gh` is `auto`, `byRemote` says which GitHub remote of the folder's repository
+gives `gh`'s login, or that none was found; else it is `null`. Without an absolute folder, `auto`
+withholds `gh`'s login and `byRemote` is `null`:
 
 ```json
-{ "logins": "host:gh", "trusted": "github.com/me/*" }
+{ "logins": "host:gh", "trusted": "github.com/me/*", "byRemote": null }
 ```
 
 ### `GET /api/v1/host/disks`
@@ -601,9 +611,14 @@ the variables that it may read, for a new container or in the commands of one th
 `host` or `none` for a new Workspace. With `:claude` or `:gh` behind `host`, as in `host:gh`, only
 that program gets the host's login. Brood keeps no profiles: a choice that names one is refused,
 and the refusal says so ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
-Where it is left out or `null`, a local folder gets what the setting `logins.default` says. A Git
-URL gets what a trusted source of `logins.trusted` gives, else none.
+Where it is left out or `null`, a local folder gets what the settings `logins.claude` and
+`logins.gh` say. A Git URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
+`git` is optional: `host` for a read-only copy of the host's git configuration, `none`, or the name
+of a git profile of `git.profiles`
+([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). Where it is left out, the
+setting `git.default` chooses. A name of no git profile is refused by its name. A rebuild without
+it keeps the old container's, and one whose git profile is gone is refused.
 `display` is optional and false where left out: with it, a new container shows its windows on the
 host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
 relative path is refused, since the server runs in no folder the client knows. A first message
@@ -621,6 +636,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"host-requirements","detail":"<sentence>"}` | The engine offers fewer CPUs or less memory than `hostRequirements` asks; the Workspace starts all the same. |
 | `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`; the sentence says why, where a trusted source matches. |
 | `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
+| `{"phase":"logins-by-remote","detail":"<sentence>"}` | `logins.gh` is `auto`: the sentence names the GitHub remote of the local folder's repository that gives the new Workspace `gh`'s login, or says that none was found. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | A mount of the Definition is left out, since it is a login's folder or lies at a login's place; the sentence says what lies there now. One for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The host holds no login of Claude Code, of `gh`, or of both, that the Workspace gets; sign in on the host or inside the Workspace. It comes after `starting`. |
 | `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)). |

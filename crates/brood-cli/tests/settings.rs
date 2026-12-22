@@ -82,6 +82,47 @@ fn settings_are_listed_set_and_taken_back() {
     assert!(!ok && stderr.contains("<VALUE>"), "{stderr}");
 }
 
+// Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+#[test]
+fn the_logins_of_a_folder_are_set_apart_and_logins_default_is_unknown() {
+    let home = Home::new("login-keys");
+    let (ok, listed, _) = home.brood(&["settings"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "logins.claude"), ["on", "built-in"]);
+    assert_eq!(row(&listed, "logins.gh"), ["auto", "built-in"]);
+    assert!(!listed.contains("logins.default"), "{listed}");
+    let (ok, listed, _) = home.brood(&["settings", "logins.gh", "off"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "logins.gh"), ["off", "file"]);
+    assert_eq!(row(&listed, "logins.claude"), ["on", "built-in"]);
+    let (ok, listed, _) = home.brood(&["settings", "logins.claude", "off"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "logins.gh"), ["off", "file"]);
+    let (ok, _, stderr) = home.brood(&["settings", "logins.gh", "host"]);
+    assert!(!ok && stderr.contains("auto or on or off"), "{stderr}");
+    // The key of an older Brood is set by neither, and the file stays as it is.
+    let file = home.0.join(".config/brood/settings.json");
+    let before = std::fs::read_to_string(&file).unwrap();
+    for value in ["host", "none"] {
+        let (ok, _, stderr) = home.brood(&["settings", "logins.default", value]);
+        assert!(
+            !ok && stderr.contains("no setting is named 'logins.default'"),
+            "{stderr}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    // A file that holds it is read with the two keys built in, and names it.
+    home.write(r#"{ "logins.default": "none" }"#);
+    let (ok, listed, stderr) = home.brood(&["settings"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "logins.claude"), ["on", "built-in"]);
+    assert_eq!(row(&listed, "logins.gh"), ["auto", "built-in"]);
+    assert!(
+        stderr.contains("'logins.default', which this brood does not know"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn each_command_that_reads_a_faulty_file_names_it_before_the_engine() {
     let home = Home::new("fault");
@@ -138,7 +179,6 @@ fn brood_keeps_no_profiles_and_names_host_and_none() {
         &["up", source, "--logins", "work"][..],
         &["up", source, "--logins", "host:claude,work:gh"],
         &["logins", "trust", "github.com/hivevm/x", "work"],
-        &["settings", "logins.default", "work"],
     ] {
         let (ok, _, stderr) = home.brood(args);
         assert!(
@@ -168,4 +208,69 @@ fn a_source_is_trusted_and_taken_off_the_list() {
     assert!(!ok && stderr.contains("not on the list"), "{stderr}");
     assert!(home.brood(&["logins", "untrust", "github.com/hivevm/*"]).0);
     assert_eq!(listed(), "{} built-in");
+}
+
+// Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+#[test]
+fn git_profiles_are_set_whole_and_one_in_use_is_kept() {
+    let home = Home::new("git-profiles");
+    let brood = home.0.join(".config/brood/git");
+    let both = r#"{"work": {"name": "Me", "email": "me@work"}, "play": {"name": "Me", "email": "me@play", "signingKey": "0x3AA5C34371567BD2"}}"#;
+    let (ok, listed, stderr) = home.brood(&["settings", "git.profiles", both]);
+    assert!(ok, "{stderr}");
+    assert_eq!(row(&listed, "git.profiles")[1..], ["file"]);
+    let play = std::fs::read_to_string(brood.join("play/config")).unwrap();
+    assert!(
+        play.contains("format = openpgp") && !play.contains("gpgSign"),
+        "{play}"
+    );
+    let (ok, listed, _) = home.brood(&["settings", "git.default", "work"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "git.default"), ["work", "file"]);
+    // What breaks the rules is refused, and a private key is never shown.
+    let private = r#"{"work": {"name": "Me", "email": "me@work", "signingKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n"}}"#;
+    for (key, value, says) in [
+        ("git.default", "home", "git.profiles"),
+        ("git.default", "claude", "'claude'"),
+        ("git.profiles", private, "private key"),
+        (
+            "git.profiles",
+            r#"{"work": {"name": "Me"}}"#,
+            "needs an email",
+        ),
+        ("logins.gh", "work", "logins.gh"),
+    ] {
+        let (ok, _, stderr) = home.brood(&["settings", key, value]);
+        assert!(!ok && stderr.contains(says), "{key} {value}: {stderr}");
+        assert!(!stderr.contains("b3BlbnNzaC1rZXk"), "{stderr}");
+    }
+    // The git profile git.default names stays; another stays while the engine cannot say who
+    // names it.
+    let one = r#"{"play": {"name": "Me", "email": "me@play"}}"#;
+    let (ok, _, stderr) = home.brood(&["settings", "git.profiles", one]);
+    assert!(
+        !ok && stderr.contains("'work'") && stderr.contains("git.default"),
+        "{stderr}"
+    );
+    let (ok, _, _) = home.brood(&["settings", "git.default", "none"]);
+    assert!(ok);
+    let (ok, _, stderr) = home.brood(&["settings", "git.profiles", one]);
+    assert!(
+        !ok && stderr.contains("'work'") && stderr.contains("engine"),
+        "{stderr}"
+    );
+    assert!(brood.join("work/config").is_file());
+    // A choice of no git profile is refused by its name, before the engine.
+    let folder = home.0.join("src/alpha");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let (ok, _, stderr) = home.brood(&["up", folder.to_str().unwrap(), "--git", "home"]);
+    assert!(
+        !ok && stderr.contains("no git profile is named 'home'"),
+        "{stderr}"
+    );
 }

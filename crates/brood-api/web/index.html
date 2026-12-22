@@ -75,7 +75,15 @@
         </fieldset>
         <div id="start-logins">
           <p id="logins-note" class="muted" aria-live="polite"></p>
+          <label class="toggle" id="start-gh-login-row" hidden>GitHub login of this host <input type="checkbox" role="switch" id="start-gh-login"></label>
           <button type="button" id="change-logins" class="small" aria-haspopup="dialog">Change in the settings…</button>
+        </div>
+        <div id="start-git-row" class="setting">
+          <span>Git configuration</span>
+          <select id="start-git" aria-label="Git configuration of the new Workspace">
+            <option value="host">This host's</option>
+            <option value="none">None</option>
+          </select>
         </div>
         <label class="toggle" title="Shares the chat with claude.ai and the Claude app as soon as the Workspace runs">
           Open Claude Code with Remote Control <input type="checkbox" role="switch" id="start-remote">
@@ -355,6 +363,10 @@
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="3.8" r="1.6"/><circle cx="4.5" cy="12.2" r="1.6"/><circle cx="11.5" cy="12.2" r="1.6"/><path d="M4.5 5.4v5.2M8 3.8h2a1.5 1.5 0 0 1 1.5 1.5v5.3"/></svg>
           GitHub
         </button>
+        <button type="button" class="item" data-settings-section="git" aria-current="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/></svg>
+          Git
+        </button>
         <button type="button" class="item" data-settings-section="sources" aria-current="false">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7M5.2 6.8 8 9.6l2.8-2.8M2.5 10.5v3h11v-3"/></svg>
           Git sources
@@ -432,9 +444,42 @@
           </label>
           <h4>Login</h4>
           <p class="muted">Every process in a Workspace can use the login it gets. A new Workspace from a Git URL gets one only as the section <em>Git sources</em> says. One that exists keeps what it has.</p>
-          <label><span>Pass the login on to a local folder's new Workspace</span>
-            <input type="checkbox" role="switch" data-login-switch="gh">
-          </label>
+          <div class="setting"><span>Pass the login on to a local folder's new Workspace <small></small></span>
+            <select aria-label="Pass gh's login on to a local folder's new Workspace" data-host-setting="logins.gh" data-segments>
+              <option value="auto">With a GitHub remote</option>
+              <option value="on">Always</option>
+              <option value="off">Never</option>
+            </select>
+          </div>
+          <p class="muted">With a GitHub remote, a Workspace gets the login where its folder's repository has a remote on github.com. The start form says which one it found.</p>
+        </section>
+        <section id="settings-git" aria-labelledby="settings-git-title" hidden>
+          <h3 id="settings-git-title">Git</h3>
+          <p class="muted">A new Workspace reads your git configuration, read-only, or none, or a git profile: another name and address on top of your configuration. One that exists keeps what it has.</p>
+          <div class="setting"><span>Git configuration of a new Workspace <small></small></span>
+            <select id="git-default" aria-label="Git configuration of a new Workspace" data-host-setting="git.default">
+              <option value="host">This host's</option>
+              <option value="none">None</option>
+            </select>
+          </div>
+          <h4>Git profiles</h4>
+          <ul id="git-profiles" class="trusted-list"></ul>
+          <h4 id="git-profile-title">Add a git profile</h4>
+          <form id="git-profile">
+            <input id="git-profile-id" aria-label="Name of the git profile" required
+              placeholder="work" pattern="[a-z][a-z0-9\-]{0,31}" spellcheck="false" autocapitalize="none"
+              title="1 to 32 of a-z, 0-9, and -, beginning with a letter">
+            <input id="git-profile-name" aria-label="Name in its commits" required placeholder="Your Name">
+            <input id="git-profile-email" aria-label="Address in its commits" required placeholder="you@example.com"
+              spellcheck="false" autocapitalize="none">
+            <input id="git-profile-key" aria-label="Signing key, optional: a public key"
+              placeholder="ssh-ed25519 AAAA… or an OpenPGP key ID (optional)" spellcheck="false" autocapitalize="none">
+            <p class="muted">Signing stays off: git signs where you ask it to, with <code>git commit -S</code>.</p>
+            <div class="row">
+              <button type="button" id="git-profile-cancel" hidden>Cancel</button>
+              <button type="submit" id="git-profile-save">Add</button>
+            </div>
+          </form>
         </section>
         <section id="settings-sources" aria-labelledby="settings-sources-title" hidden>
           <h3 id="settings-sources-title">Git sources</h3>
@@ -460,7 +505,7 @@
             <div class="setting"><span>Login of GitHub</span>
               <select id="trusted-gh" aria-label="Login of GitHub it gets" data-segments>
                 <option value="host">This host</option>
-                <option value="none">None</option>
+                <option value="none" selected>None</option>
               </select>
             </div>
             <button type="submit">Trust</button>

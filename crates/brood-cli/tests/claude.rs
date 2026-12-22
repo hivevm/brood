@@ -66,6 +66,10 @@ impl Scratch {
             self.root.join("stub").display()
         );
         std::fs::write(folder.join(".devcontainer/devcontainer.json"), text).unwrap();
+        // A GitHub remote gives it `gh`'s login, as `logins.gh` `auto` says.
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        let config = "[remote \"origin\"]\n\turl = https://github.com/me/app.git\n";
+        std::fs::write(folder.join(".git/config"), config).unwrap();
         folder
     }
 
@@ -524,7 +528,7 @@ fn up_refuses_a_login_inside_the_other_before_the_engine() {
     )
     .unwrap();
     let output = scratch
-        .command(&["up", folder.to_str().unwrap()])
+        .command(&["up", folder.to_str().unwrap(), "--logins", "host"])
         .env("DOCKER_HOST", "unix:///nonexistent/brood.sock")
         .output()
         .expect("run brood");
@@ -532,4 +536,178 @@ fn up_refuses_a_login_inside_the_other_before_the_engine() {
     assert!(!output.status.success(), "brood up accepted the places");
     assert!(stderr.contains("which overlap"), "{stderr}");
     assert!(!stderr.contains("container engine"), "{stderr}");
+}
+
+// Verifies: SEC-git-config-given-read-only
+#[test]
+fn up_refuses_a_choice_of_git_or_a_definition_that_sets_its_system_level_before_the_engine() {
+    let scratch = Scratch::new("git-refused");
+    let folder = scratch.root.join("src").join("alpha");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer.json"),
+        r#"{ "image": "debian", "containerEnv": { "GIT_CONFIG_SYSTEM": "/x" } }"#,
+    )
+    .unwrap();
+    let up = |extra: &[&str]| {
+        let mut args = vec!["up", folder.to_str().unwrap()];
+        args.extend_from_slice(extra);
+        let output = scratch
+            .command(&args)
+            .env("DOCKER_HOST", "unix:///nonexistent/brood.sock")
+            .output()
+            .expect("run brood");
+        String::from_utf8_lossy(&output.stderr).into_owned()
+    };
+    let said = up(&["--git", "Work"]);
+    assert!(said.contains("'Work' is no choice of git"), "{said}");
+    let said = up(&["--git", "work"]);
+    assert!(said.contains("no git profile is named 'work'"), "{said}");
+    let said = up(&[]);
+    assert!(
+        said.contains("GIT_CONFIG_SYSTEM") && said.contains("--git none"),
+        "{said}"
+    );
+    assert!(!said.contains("container engine"), "{said}");
+    // With none, it gets as far as the engine.
+    let said = up(&["--git", "none"]);
+    assert!(said.contains("container engine"), "{said}");
+}
+
+// Verifies: SEC-git-config-given-read-only G-40
+#[test]
+#[ignore = "needs a container engine"]
+fn git_reads_the_hosts_configuration_read_only_at_the_system_level_and_asks_gh_alone() {
+    let scratch = Scratch::new("git-levels");
+    let home = scratch.root.join("home");
+    // The host's own files, with a helper of its own that must never run for GitHub.
+    let gitconfig = "[user]\n\tname = Host Name\n\
+                     [credential]\n\thelper = \"!f() { echo host >> /tmp/host-helper; }; f\"\n";
+    std::fs::write(home.join(".gitconfig"), gitconfig).unwrap();
+    std::fs::create_dir_all(home.join(".config/git")).unwrap();
+    std::fs::write(home.join(".config/git/ignore"), "*.log\n").unwrap();
+    // A stub of gh in the PATH answers git's question.
+    let stub = scratch.root.join("stub");
+    std::fs::write(
+        stub.join("gh"),
+        "#!/bin/sh\necho \"gh $*\" >> /tmp/gh-called\n\
+         [ \"$1 $2 $3\" = \"auth git-credential get\" ] && printf 'username=x\\npassword=from-gh\\n'\n\
+         exit 0\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(stub.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let name = format!("brood-cl-git-{}", std::process::id());
+    let folder = scratch.root.join("src").join(&name);
+    std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer/devcontainer.json"),
+        format!(
+            r#"{{ "image": "mcr.microsoft.com/devcontainers/base:debian", "remoteUser": "vscode",
+                 "mounts": [ "source={},target=/opt/stub,type=bind,readonly" ],
+                 "remoteEnv": {{ "PATH": "/opt/stub:${{containerEnv:PATH}}" }} }}"#,
+            stub.display()
+        ),
+    )
+    .unwrap();
+    let up = [
+        "up",
+        folder.to_str().unwrap(),
+        "--no-claude",
+        "--no-gh",
+        "--logins",
+        "host:gh",
+    ];
+    let (status, _, stderr) = scratch.brood(&up);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    assert_eq!(scratch.brood(&["use", &name]).0, Some(0));
+    let shell = |line: &str| scratch.brood(&["exec", "--", "sh", "-c", line]);
+    // The host's name, read at the system level.
+    let (_, stdout, stderr) = shell("git config --show-scope --get user.name");
+    assert!(
+        stdout.contains("system") && stdout.contains("Host Name"),
+        "{stdout}{stderr}"
+    );
+    let (_, stdout, _) = shell("git config --get core.excludesFile");
+    assert_eq!(stdout.trim(), "/brood/git/host/ignore");
+    // The Workspace's own global file is writable, and wins.
+    let (status, _, stderr) = shell("git config --global user.name Mine");
+    assert_eq!(status, Some(0), "{stderr}");
+    let (_, stdout, _) = shell("git config --get user.name");
+    assert_eq!(stdout.trim(), "Mine");
+    // Nothing of /brood/git can be written.
+    let (status, _, _) = shell("echo x > /brood/git/host/gitconfig");
+    assert_ne!(status, Some(0));
+    // GitHub's credentials come from gh alone.
+    let (_, stdout, stderr) = shell(
+        "printf 'protocol=https\\nhost=github.com\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill; \
+         cat /tmp/gh-called; ls /tmp/host-helper 2>&1",
+    );
+    assert!(stdout.contains("password=from-gh"), "{stdout}{stderr}");
+    assert!(stdout.contains("gh auth git-credential get"), "{stdout}");
+    assert!(
+        stdout.contains("No such file"),
+        "the host's helper ran: {stdout}"
+    );
+    // The host's own file is as it was.
+    assert_eq!(
+        std::fs::read_to_string(home.join(".gitconfig")).unwrap(),
+        gitconfig
+    );
+}
+
+// Verifies: SEC-git-config-given-read-only G-40
+#[test]
+#[ignore = "needs a container engine"]
+fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_a_running_workspace() {
+    let scratch = Scratch::new("git-profile");
+    let home = scratch.root.join("home");
+    std::fs::write(
+        home.join(".gitconfig"),
+        "[core]\n\teditor = host-editor\n[user]\n\tname = Host Name\n",
+    )
+    .unwrap();
+    let profiles =
+        |name: &str| format!(r#"{{"work": {{"name": "{name}", "email": "me@work.example"}}}}"#);
+    let (status, _, stderr) = scratch.brood(&["settings", "git.profiles", &profiles("Work Name")]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let name = format!("brood-cl-git-profile-{}", std::process::id());
+    let folder = scratch.root.join("src").join(&name);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer.json"),
+        r#"{ "image": "mcr.microsoft.com/devcontainers/base:debian", "remoteUser": "vscode" }"#,
+    )
+    .unwrap();
+    let up = [
+        "up",
+        folder.to_str().unwrap(),
+        "--no-claude",
+        "--no-gh",
+        "--git",
+        "work",
+    ];
+    let (status, _, stderr) = scratch.brood(&up);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    assert_eq!(scratch.brood(&["use", &name]).0, Some(0));
+    let shell = |line: &str| scratch.brood(&["exec", "--", "sh", "-c", line]);
+    // The git profile's identity, over the host's configuration that it includes.
+    let (_, stdout, stderr) = shell("git config --get user.name; git config --get core.editor");
+    assert_eq!(stdout, "Work Name\nhost-editor\n", "{stderr}");
+    let (_, stdout, _) = shell("git config --get user.email; git config --get commit.gpgSign");
+    assert_eq!(stdout, "me@work.example\n");
+    // Only the chosen git profile's folder is bound, read-only.
+    let (status, _, _) = shell("echo x > /brood/git/profile/config");
+    assert_ne!(status, Some(0));
+    // A change of the settings reaches the running Workspace without a new start.
+    let (status, _, stderr) = scratch.brood(&["settings", "git.profiles", &profiles("New Name")]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let (_, stdout, _) = shell("git config --get user.name");
+    assert_eq!(stdout.trim(), "New Name");
+    // A git profile the container names stays.
+    let (status, _, stderr) = scratch.brood(&["settings", "git.profiles", "{}"]);
+    assert_ne!(status, Some(0));
+    assert!(
+        stderr.contains(&format!("the container of '{name}'")),
+        "{stderr}"
+    );
 }
