@@ -123,7 +123,7 @@ settings while `brood serve` runs, and show whether each signal arrives.
    - Each stream, standard output and standard error, has a place of its own: the engine's time
      of the last line of that stream it sent. A line not sent must not move it.
    - During a pause, the follower must hold no stream of the log. Once logs are sent again, it
-     must read again from the earlier second of the two places, and pass by each line at or
+     must read again from the earlier second of the two places. It must pass by each line at or
      before the place of its stream.
    - So it must neither lose nor send twice a line that carries the engine's time and that the
      engine still holds, also across two pauses.
