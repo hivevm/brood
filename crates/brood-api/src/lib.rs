@@ -1395,8 +1395,8 @@ struct StartOptions {
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
     share_logins: bool,
-    /// The git configuration a new Workspace gets, `host` or `none`; the host's where left out
-    /// (SEC-git-config-given-read-only §2).
+    /// The git configuration a new Workspace gets: `host`, `none`, or a git profile's name;
+    /// `git.default` where left out (SEC-git-config-given-read-only §2).
     git: Option<String>,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     #[serde(default)]

@@ -2,7 +2,7 @@
 //! through the Backend (API-subset-grown-by-accepted-adrs), and their record as container
 //! labels with the current one in a file (ARC-workspaces-recorded-as-container-labels).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
@@ -175,11 +175,20 @@ pub struct Plan {
 }
 
 impl Plan {
-    /// The git configuration a new container of the plan gets: the call's, else the host's
+    /// The git configuration a new container of the plan gets: the call's, else `git.default`
     /// (SEC-git-config-given-read-only §2).
     pub fn git(&self) -> crate::git_config::Git {
-        self.request.git.clone().unwrap_or_default()
+        git_of(&self.request, &self.filled)
     }
+}
+
+/// The choice of git of a start: the call's, else the settings' `git.default`
+/// (SEC-git-config-given-read-only §2).
+fn git_of(request: &Request, filled: &Filled) -> crate::git_config::Git {
+    request
+        .git
+        .clone()
+        .unwrap_or_else(|| filled.git_default.clone())
 }
 
 /// The host's copies of the programs Brood brings into a Workspace; `None` for one it does not
@@ -438,7 +447,7 @@ fn plan_folder(
         env,
         read: guard.into_read(),
         chosen: (&choice, &trust),
-        git: request.git.clone().unwrap_or_default(),
+        git: (git_of(&request, &filled), &filled.git_profiles),
         allowed: from_url.then_some(&request.allowed),
     }
     .check(&mut definition, Some(&source))?;
@@ -506,8 +515,12 @@ struct Checking<'a> {
     env: &'a dyn Fn(&str) -> Option<String>,
     read: Vec<String>,
     chosen: (&'a Logins, &'a Trust),
-    /// The git configuration the Workspace gets (SEC-git-config-given-read-only §2).
-    git: crate::git_config::Git,
+    /// The git configuration the Workspace gets, and the git profiles of the settings
+    /// (SEC-git-config-given-read-only §2).
+    git: (
+        crate::git_config::Git,
+        &'a BTreeMap<String, crate::git_config::Profile>,
+    ),
     allowed: Option<&'a Allowed>,
 }
 
@@ -536,7 +549,7 @@ impl Checking<'_> {
         // git's configuration and `gh` as its helper, beside the logins
         // (SEC-git-config-given-read-only §8, §9, §10).
         let gh = choice.gives(Login::Gh);
-        let git = crate::git_config::apply(definition, self.env, &self.git, gh)?;
+        let git = crate::git_config::apply(definition, self.env, (&self.git.0, self.git.1), gh)?;
         let Some(allowed) = self.allowed else {
             return Ok((logins, git, None));
         };
@@ -1176,7 +1189,7 @@ pub async fn plan_url_with<B: Backend>(
         env,
         read,
         chosen: (&choice, &trust),
-        git: request.git.clone().unwrap_or_default(),
+        git: (git_of(&request, &filled), &filled.git_profiles),
         allowed: Some(&request.allowed),
     }
     .check(&mut definition, None)?;
@@ -1576,8 +1589,8 @@ pub(crate) async fn bring_up<B: Backend>(
         Step::Start(container) => {
             // The engine starts no bind of a missing source.
             make_login_folders(&plan)?;
-            if git == Some(crate::git_config::Git::Host) {
-                plan.git_copy.write()?;
+            if let Some(git) = &git {
+                plan.git_copy.write_for(git, &plan.name)?;
             }
             display.refresh();
             if let Some(command) = &decision.host_command {
@@ -1697,9 +1710,7 @@ async fn create<B: Backend>(
         progress(Phase::NotApplied(line));
     }
     make_login_folders(plan)?;
-    if plan.git() == crate::git_config::Git::Host {
-        plan.git_copy.write()?;
-    }
+    plan.git_copy.write_for(&plan.git(), &plan.name)?;
     if let Some(command) = host_command {
         run_on_host(command, plan.host_folder.as_deref(), progress).await?;
     }
@@ -4232,7 +4243,145 @@ pub(crate) mod tests {
         (home, env)
     }
 
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-given-read-only G-40
+    #[tokio::test]
+    async fn each_source_gets_the_git_profile_chosen_by_the_call_else_by_git_default() {
+        use crate::git_config::{GIT_LABEL, Git, PROFILE_TARGET};
+        let (home, env) = env_with_home("git-profile");
+        let value = serde_json::json!({
+            "work": { "name": "Me", "email": "me@work" },
+            "play": { "name": "Me", "email": "me@play" },
+        });
+        let profiles = crate::git_config::profiles_of(&value).unwrap();
+        let brood = home.join(".config/brood/git");
+        let settled = |git: Option<&str>, default: Git| Settled {
+            request: Request {
+                git: git.map(|g| Git::parse(g).unwrap()),
+                ..Request::default()
+            },
+            filled: Filled {
+                git_default: default,
+                git_profiles: profiles.clone(),
+                ..Filled::default()
+            },
+        };
+        let local = folder("git-profile", "alpha", IMAGE);
+        let local = local.display().to_string();
+        let root = cloned_into("git-profile-into", IMAGE);
+        // The call wins over git.default, and git.default over the host's.
+        for (git, default, chosen) in [
+            (Some("work"), Git::Profile("play".into()), "work"),
+            (None, Git::Profile("play".into()), "play"),
+            (Some("host"), Git::Profile("play".into()), "host"),
+            (None, Git::Host, "host"),
+        ] {
+            for (case, source, into, backend) in [
+                ("local", local.as_str(), None, FakeBackend::default()),
+                ("volume", URL, None, volume_with_definition(false)),
+                ("into", URL, Some(root.as_path()), FakeBackend::default()),
+            ] {
+                let _ = std::fs::remove_dir_all(&brood);
+                // The settings hold the git profiles, which a start reads its file from.
+                crate::settings::change(
+                    &env,
+                    &[(crate::settings::GIT_PROFILES.into(), Some(value.clone()))],
+                )
+                .unwrap();
+                start(
+                    || Ok(&backend),
+                    source,
+                    into,
+                    "1000:1000",
+                    &env,
+                    settled(git, default.clone()),
+                    &|_| {},
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{case} {chosen}: {e}"));
+                let created = backend.created.lock().unwrap().last().unwrap().clone();
+                assert_eq!(created.labels[GIT_LABEL], chosen, "{case}");
+                let bound: Vec<_> = created
+                    .mounts
+                    .iter()
+                    .filter(|m| m.target.starts_with("/brood/git"))
+                    .map(|m| (m.source.clone().unwrap(), m.target.clone(), m.read_only))
+                    .collect();
+                let system = created
+                    .env
+                    .iter()
+                    .find_map(|v| v.strip_prefix("GIT_CONFIG_SYSTEM="))
+                    .map(str::to_string);
+                let host = (
+                    brood.join("host").display().to_string(),
+                    "/brood/git/host".into(),
+                    true,
+                );
+                if chosen == "host" {
+                    assert_eq!(bound, [host], "{case}");
+                    assert_eq!(system.as_deref(), Some("/brood/git/host/system"), "{case}");
+                    continue;
+                }
+                // The chosen git profile alone, its file written before the start.
+                let profile = (
+                    brood.join(chosen).display().to_string(),
+                    PROFILE_TARGET.to_string(),
+                    true,
+                );
+                assert_eq!(bound, [host, profile], "{case}");
+                assert_eq!(
+                    system.as_deref(),
+                    Some("/brood/git/profile/config"),
+                    "{case}"
+                );
+                let text = std::fs::read_to_string(brood.join(chosen).join("config")).unwrap();
+                assert!(text.contains(&format!("me@{chosen}")), "{case}: {text}");
+                assert!(brood.join("host/system").is_file(), "{case}");
+                // Its container starts again: the home's rule lets its binds pass as Brood's own.
+                let mut backend = backend;
+                backend.info.labels = created.labels.clone();
+                backend.info.binds = created
+                    .mounts
+                    .iter()
+                    .filter(|m| m.kind == brood_devcontainer::MountKind::Bind)
+                    .map(|m| (m.source.clone().unwrap(), m.target.clone()))
+                    .collect();
+                for container in backend.containers.lock().unwrap().iter_mut() {
+                    container.state = "exited".into();
+                }
+                start(
+                    || Ok(&backend),
+                    source,
+                    into,
+                    "1000:1000",
+                    &env,
+                    settled(git, default.clone()),
+                    &|_| {},
+                )
+                .await
+                .unwrap_or_else(|e| panic!("{case} {chosen} again: {e}"));
+            }
+        }
+        // A name of no git profile is refused by its name, before the engine.
+        let backend = FakeBackend::default();
+        let error = start(
+            || Ok(&backend),
+            &local,
+            None,
+            "1000:1000",
+            &env,
+            settled(Some("home"), Git::Host),
+            &|_| {},
+        )
+        .await
+        .map(|up| up.name)
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("'home'"), "{error}");
+        assert!(backend.created.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-git-config-given-read-only G-40
     #[tokio::test]
     async fn each_source_gets_the_hosts_git_configuration_and_a_container_keeps_its_own() {
         use crate::git_config::{GIT_LABEL, Git};
@@ -4274,25 +4423,40 @@ pub(crate) mod tests {
                 && d.contains("--git none")),
             "{phases:?}"
         );
-        // A label that is no choice is refused by its text, with `brood rm`.
-        backend.info.labels.insert(GIT_LABEL.into(), "work".into());
-        let error = start(
-            || Ok(&backend),
-            local.to_str().unwrap(),
-            None,
-            "1000:1000",
-            &env,
-            Request::default(),
-            &|_| {},
-        )
-        .await
-        .map(|up| up.name)
-        .unwrap_err()
-        .to_string();
-        assert!(
-            error.contains("'work'") && error.contains("brood rm alpha"),
-            "{error}"
-        );
+        // A label that is no choice is refused by its text, with `brood rm`; one whose git
+        // profile is gone, with the rebuild that makes it anew (§11).
+        for (label, says) in [
+            ("Work!", "brood rm alpha"),
+            ("work", "brood rebuild alpha --git"),
+        ] {
+            backend.info.labels.insert(GIT_LABEL.into(), label.into());
+            let calls = backend.calls.lock().unwrap().len();
+            for container in backend.containers.lock().unwrap().iter_mut() {
+                container.state = "exited".into();
+            }
+            let error = start(
+                || Ok(&backend),
+                local.to_str().unwrap(),
+                None,
+                "1000:1000",
+                &env,
+                Request::default(),
+                &|_| {},
+            )
+            .await
+            .map(|up| up.name)
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.contains(&format!("'{label}'")) && error.contains(says),
+                "{error}"
+            );
+            let after = backend.calls.lock().unwrap();
+            assert!(
+                after[calls..].iter().all(|c| !c.starts_with("start ")),
+                "{label}: {after:?}"
+            );
+        }
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -6695,6 +6859,8 @@ pub(crate) mod tests {
         let filled = Filled {
             default_logins: crate::logins::Defaults::NONE,
             trusted: Vec::new(),
+            git_default: crate::git_config::Git::None,
+            git_profiles: BTreeMap::new(),
             clones_in: None,
             telemetry: BTreeMap::from([("OTEL_LOGS_EXPORTER".into(), "otlp".into())]),
             collector_port: Some(4318),

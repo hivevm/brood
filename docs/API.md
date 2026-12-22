@@ -450,8 +450,14 @@ back to its built-in value:
 ```
 
 `logins.trusted` is an object of sources and their logins, such as `{ "github.com/me/*": "host" }`,
-and a change replaces it as a whole. An unknown key or a value not allowed gets `400`, and nothing
-changes. Where the file holds another
+and a change replaces it as a whole. So does one of `git.profiles`, an object of git profiles such
+as `{ "work": { "name": "Me", "email": "me@example.com", "signingKey": "ssh-ed25519 AAAA…" } }`;
+each changed git profile's file is written in the same change. An unknown key or a value not
+allowed gets `400`, and nothing changes, as does a `git.default` that names no git profile. A
+change that removes a git profile that `git.default` or a container's label names gets `409`
+naming both, and one that cannot ask the engine which containers name it gets `502`
+([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). Where the file holds
+another
 wrong value besides, the change is made, and the answer is `500` with the fault that is left. No
 change waits for a new start of `brood serve`: it takes up one of `telemetry.*` within 10
 seconds. Where `--otlp` or a variable names the collector, a change of `telemetry.otlp` has no
@@ -607,9 +613,11 @@ and the refusal says so ([SEC-logins-given-from-host](adr/SEC-logins-given-from-
 Where it is left out or `null`, a local folder gets what the settings `logins.claude` and
 `logins.gh` say. A Git URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
-`git` is optional: `host` for a read-only copy of the host's git configuration, the default, or
-`none` ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). Another word is
-refused. A rebuild without it keeps the old container's.
+`git` is optional: `host` for a read-only copy of the host's git configuration, `none`, or the name
+of a git profile of `git.profiles`
+([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). Where it is left out, the
+setting `git.default` chooses. A name of no git profile is refused by its name. A rebuild without
+it keeps the old container's, and one whose git profile is gone is refused.
 `display` is optional and false where left out: with it, a new container shows its windows on the
 host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
 relative path is refused, since the server runs in no folder the client knows. A first message

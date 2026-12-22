@@ -119,8 +119,9 @@ The seven crates and the edges allowed between them are
   ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). Its module
   `logins` holds the choice of the host's login or none per program, and keeps no profiles; its
   module `claude` mounts the logins so chosen or withholds them, its module `git_config` copies the
-  host's git configuration into `brood/git/host` and binds it read-only at git's system level, with
-  `gh` as git's helper for GitHub where `gh`'s login is given
+  host's git configuration into `brood/git/host` and binds it read-only at git's system level,
+  writes each git profile of the settings into `brood/git/<name>` and binds the one a start chose
+  beside it, with `gh` as git's helper for GitHub where `gh`'s login is given
   ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)),
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace

@@ -209,3 +209,68 @@ fn a_source_is_trusted_and_taken_off_the_list() {
     assert!(home.brood(&["logins", "untrust", "github.com/hivevm/*"]).0);
     assert_eq!(listed(), "{} built-in");
 }
+
+// Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+#[test]
+fn git_profiles_are_set_whole_and_one_in_use_is_kept() {
+    let home = Home::new("git-profiles");
+    let brood = home.0.join(".config/brood/git");
+    let both = r#"{"work": {"name": "Me", "email": "me@work"}, "play": {"name": "Me", "email": "me@play", "signingKey": "0x3AA5C34371567BD2"}}"#;
+    let (ok, listed, stderr) = home.brood(&["settings", "git.profiles", both]);
+    assert!(ok, "{stderr}");
+    assert_eq!(row(&listed, "git.profiles")[1..], ["file"]);
+    let play = std::fs::read_to_string(brood.join("play/config")).unwrap();
+    assert!(
+        play.contains("format = openpgp") && !play.contains("gpgSign"),
+        "{play}"
+    );
+    let (ok, listed, _) = home.brood(&["settings", "git.default", "work"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "git.default"), ["work", "file"]);
+    // What breaks the rules is refused, and a private key is never shown.
+    let private = r#"{"work": {"name": "Me", "email": "me@work", "signingKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXk\n"}}"#;
+    for (key, value, says) in [
+        ("git.default", "home", "git.profiles"),
+        ("git.default", "claude", "'claude'"),
+        ("git.profiles", private, "private key"),
+        (
+            "git.profiles",
+            r#"{"work": {"name": "Me"}}"#,
+            "needs an email",
+        ),
+        ("logins.gh", "work", "logins.gh"),
+    ] {
+        let (ok, _, stderr) = home.brood(&["settings", key, value]);
+        assert!(!ok && stderr.contains(says), "{key} {value}: {stderr}");
+        assert!(!stderr.contains("b3BlbnNzaC1rZXk"), "{stderr}");
+    }
+    // The git profile git.default names stays; another stays while the engine cannot say who
+    // names it.
+    let one = r#"{"play": {"name": "Me", "email": "me@play"}}"#;
+    let (ok, _, stderr) = home.brood(&["settings", "git.profiles", one]);
+    assert!(
+        !ok && stderr.contains("'work'") && stderr.contains("git.default"),
+        "{stderr}"
+    );
+    let (ok, _, _) = home.brood(&["settings", "git.default", "none"]);
+    assert!(ok);
+    let (ok, _, stderr) = home.brood(&["settings", "git.profiles", one]);
+    assert!(
+        !ok && stderr.contains("'work'") && stderr.contains("engine"),
+        "{stderr}"
+    );
+    assert!(brood.join("work/config").is_file());
+    // A choice of no git profile is refused by its name, before the engine.
+    let folder = home.0.join("src/alpha");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let (ok, _, stderr) = home.brood(&["up", folder.to_str().unwrap(), "--git", "home"]);
+    assert!(
+        !ok && stderr.contains("no git profile is named 'home'"),
+        "{stderr}"
+    );
+}

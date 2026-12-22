@@ -333,6 +333,29 @@ $ brood up ~/src/hello --git none
 - Under SELinux, the copy is a bind of a host folder, so the Workspace runs with
   `label=disable` as for any such bind; `--git none` leaves it out.
 
+A git profile gives a Workspace another identity than your host's, such as the one of your work,
+on top of your configuration. You set them as a whole, in JSON:
+
+```console
+$ brood settings git.profiles '{"work": {"name": "Me", "email": "me@work.example", "signingKey": "ssh-ed25519 AAAA…"}}'
+$ brood up ~/src/hello --git work
+$ brood settings git.default work
+```
+
+- A git profile's name has 1 to 32 characters out of `a-z`, `0-9`, and `-`, begins with a letter,
+  and is neither `host` nor `none`, nor a login's name. `name` and `email` are needed.
+  `signingKey` takes an SSH public key, or an OpenPGP key ID or fingerprint, never a private key.
+- Each change writes the file of each changed git profile, `~/.config/brood/git/<name>/config`.
+  It includes your configuration first, then sets `user.name`, `user.email`, and the signing key
+  with `gpg.format`. It never turns signing on: `git commit -S` or `commit.gpgSign` in the
+  Workspace does.
+- `--git work` binds that git profile's folder alone, read-only, at `/brood/git/profile` beside
+  the copy of your configuration. A Workspace that runs sees a change at once.
+- `--git` wins over `git.default`. A git profile that `git.default` or a container names, running
+  or not, is not removed; `brood rm` the container or rebuild it with another `--git` first. A
+  container whose git profile is gone starts no more: `brood rebuild <name> --git <choice>` makes
+  it anew.
+
 ### Sessions run on
 
 Each terminal and each command is a Session in the container, and runs on when `brood` ends.
@@ -448,6 +471,8 @@ KEY                          VALUE          FROM
 logins.claude                on             built-in
 logins.gh                    auto           built-in
 logins.trusted               {}             built-in
+git.default                  host           built-in
+git.profiles                 {}             built-in
 start.claude                 false          file
 start.gh                     true           built-in
 start.cloneInto              -              built-in
@@ -468,6 +493,8 @@ claude.telemetryRepository   true           built-in
 | `logins.claude` | whether a local folder's Workspace gets Claude Code's [login](#logins): `on` at first, or `off` | `--logins` |
 | `logins.gh` | whether a local folder's Workspace gets `gh`'s login: `auto` at first, by a GitHub remote of its repository; `on`; or `off` | `--logins` |
 | `logins.trusted` | the [trusted sources](#trusted-sources), whose Git URLs get a login; none at first | `--logins` |
+| `git.default` | the [git configuration](#git-in-a-workspace) of a new Workspace: `host` at first, `none`, or a git profile's name | `--git` |
+| `git.profiles` | the [git profiles](#git-in-a-workspace), each with its `name`, `email`, and optional `signingKey`; none at first | `--git` |
 | `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
 | `start.gh` | whether a start installs `gh`; `true` at first | `--gh`, `--no-gh` |
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |

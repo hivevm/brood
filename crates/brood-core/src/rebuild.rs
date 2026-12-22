@@ -35,6 +35,17 @@ pub async fn rebuild<B: Backend>(
     // The git configuration carries over the same way; one without the label gets a new
     // Workspace's (SEC-git-config-given-read-only §2, §11).
     let had_git = crate::git_config::git_of_label(&labels, name, settled.request.git.is_some())?;
+    // A git profile the settings no longer hold is made anew only by a choice (§11).
+    if let Some(crate::git_config::Git::Profile(gone)) = &had_git
+        && settled.request.git.is_none()
+        && !settled.filled.git_profiles.contains_key(gone)
+    {
+        return Err(CoreError::Workspace(format!(
+            "the container of '{name}' has the git profile '{gone}', which the setting \
+             git.profiles no longer holds; `brood rebuild {name} --git <choice>` makes it anew \
+             with a choice"
+        )));
+    }
     settled.request.git = settled.request.git.take().or(had_git);
     let folder = Path::new(&found.source);
     // Its container says where a source came from. One of a brood before that label does not, and
@@ -536,13 +547,13 @@ mod tests {
         again(&backend, &env, request, false).await.unwrap();
         assert_eq!(label(&backend), "host");
         // A label that is no choice is refused by its text, and made anew by a choice.
-        backend.info.labels.insert(GIT_LABEL.into(), "work".into());
+        backend.info.labels.insert(GIT_LABEL.into(), "Work!".into());
         let said = again(&backend, &env, Request::default(), false)
             .await
             .map(|up| up.name)
             .unwrap_err()
             .to_string();
-        for named in [GIT_LABEL, "'work'", "brood rm alpha", "--git <choice>"] {
+        for named in [GIT_LABEL, "'Work!'", "brood rm alpha", "--git <choice>"] {
             assert!(said.contains(named), "{named}: {said}");
         }
         let request = Request {
@@ -551,6 +562,68 @@ mod tests {
         };
         again(&backend, &env, request, false).await.unwrap();
         assert_eq!(label(&backend), "none");
+    }
+
+    // Verifies: SEC-git-config-given-read-only
+    #[tokio::test]
+    async fn a_git_profile_carries_over_and_one_that_is_gone_is_made_anew_only_by_a_choice() {
+        use crate::git_config::{GIT_LABEL, Git};
+        use crate::settings::Filled;
+        let (alpha, env) = source("git-profile", IMAGE);
+        let mut backend = started(&alpha, &env).await;
+        backend.info.labels.insert(GIT_LABEL.into(), "work".into());
+        let settled = |git: Option<Git>, profiles: serde_json::Value| Settled {
+            request: Request {
+                git,
+                ..Request::default()
+            },
+            filled: Filled {
+                git_profiles: crate::git_config::profiles_of(&profiles).unwrap(),
+                ..Filled::default()
+            },
+        };
+        let rebuilt = |settled: Settled| {
+            rebuild(
+                &backend,
+                "alpha",
+                "1000:1000",
+                &env,
+                settled,
+                false,
+                &|_| {},
+            )
+        };
+        let label = || {
+            let created = backend.created.lock().unwrap();
+            created.last().unwrap().labels[GIT_LABEL].clone()
+        };
+        let work = serde_json::json!({ "work": { "name": "Me", "email": "me@work" } });
+        // The settings hold it, which a start reads its file from.
+        crate::settings::change(
+            &env,
+            &[(crate::settings::GIT_PROFILES.into(), Some(work.clone()))],
+        )
+        .unwrap();
+        rebuilt(settled(None, work)).await.unwrap();
+        assert_eq!(label(), "work");
+        let count = backend.created.lock().unwrap().len();
+        let said = rebuilt(settled(None, serde_json::json!({})))
+            .await
+            .map(|up| up.name)
+            .unwrap_err()
+            .to_string();
+        for named in [
+            "'work'",
+            "git.profiles",
+            "brood rebuild alpha --git <choice>",
+        ] {
+            assert!(said.contains(named), "{named}: {said}");
+        }
+        assert_eq!(backend.created.lock().unwrap().len(), count);
+        rebuilt(settled(Some(Git::Host), serde_json::json!({})))
+            .await
+            .unwrap();
+        assert_eq!(label(), "host");
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host

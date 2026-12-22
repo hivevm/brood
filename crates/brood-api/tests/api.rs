@@ -1532,7 +1532,10 @@ async fn the_field_git_chooses_the_git_configuration_of_a_start() {
     )
     .await;
     let error = refused["error"].as_str().unwrap_or_default();
-    assert!(error.contains("'work' is no choice of git"), "{refused}");
+    assert!(
+        error.contains("no git profile is named 'work'"),
+        "{refused}"
+    );
     for (git, label, system) in [(None, "host", true), (Some("none"), "none", false)] {
         fake.containers.lock().unwrap().clear();
         let mut request = serde_json::json!({ "source": source, "claude": false });
@@ -1547,6 +1550,138 @@ async fn the_field_git_chooses_the_git_configuration_of_a_start() {
         let has = env.contains(&"GIT_CONFIG_SYSTEM=/brood/git/host/system".to_string());
         assert_eq!(has, system, "{env:?}");
     }
+}
+
+// Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+#[tokio::test(flavor = "multi_thread")]
+async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
+    let home = scratch().join("home-of-git-profiles");
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let brood = home.join(".config/brood/git");
+    let fake = Fake::default();
+    let claude = "claude".to_string();
+    let served = Served::start_at(fake.clone(), &claude, false, None, &home).await;
+    let patch = async |json: &str| {
+        let (status, body) = served.send_json("PATCH", "/api/v1/settings", json).await;
+        (status, String::from_utf8_lossy(&body).into_owned())
+    };
+    let both = r#"{ "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } }"#;
+    let (status, body) = patch(&format!(r#"{{ "git.profiles": {both} }}"#)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(brood.join("work/config").is_file() && brood.join("play/config").is_file());
+    // What breaks the rules is answered with 400, the private key unnamed.
+    for (wrong, says) in [
+        (
+            r#"{ "git.profiles": { "Work": { "name": "Me", "email": "me@x" } } }"#,
+            "a-z",
+        ),
+        (
+            r#"{ "git.profiles": { "work": { "name": "", "email": "me@x" } } }"#,
+            "needs a name",
+        ),
+        (
+            r#"{ "git.profiles": { "work": { "name": "Me", "email": "me@x", "signingKey": "-----BEGIN OPENSSH PRIVATE KEY-----\nabc" } } }"#,
+            "private key",
+        ),
+        (r#"{ "git.default": "home" }"#, "git.profiles"),
+        (r#"{ "git.default": "gh" }"#, "'gh'"),
+    ] {
+        let (status, body) = patch(wrong).await;
+        assert_eq!(status, 400, "{wrong}: {body}");
+        assert!(
+            body.contains(says) && !body.contains("abc"),
+            "{wrong}: {body}"
+        );
+    }
+    // A git profile git.default names, or a container's label, running or not, stays with 409.
+    let work = r#"{ "git.profiles": { "work": { "name": "Me", "email": "me@work" } } }"#;
+    let (status, _) = patch(r#"{ "git.default": "play" }"#).await;
+    assert_eq!(status, 200);
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.contains("'play'") && body.contains("git.default"),
+        "{body}"
+    );
+    let (status, _) = patch(r#"{ "git.default": null }"#).await;
+    assert_eq!(status, 200);
+    fake.containers.lock().unwrap().push(ContainerSummary {
+        id: "c-play".into(),
+        labels: HashMap::from([
+            ("brood.workspace".to_string(), "alpha".to_string()),
+            ("brood.git".to_string(), "play".to_string()),
+        ]),
+        state: "exited".into(),
+    });
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body.contains("'play'") && body.contains("'alpha'"),
+        "{body}"
+    );
+    assert!(brood.join("play/config").is_file());
+    // Where the engine cannot say, the removal is answered with 502.
+    fake.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 502, "{body}");
+    fake.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    fake.containers.lock().unwrap().clear();
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(!brood.join("play").exists());
+
+    // The field git chooses a git profile; without it, git.default does.
+    let folder = scratch().join("src").join("git-profile-field");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let source = folder.display().to_string();
+    let (status, _) = patch(r#"{ "git.default": "work" }"#).await;
+    assert_eq!(status, 200);
+    for (git, label) in [(None, "work"), (Some("host"), "host")] {
+        fake.containers.lock().unwrap().clear();
+        let mut request = serde_json::json!({ "source": source, "claude": false });
+        if let Some(git) = git {
+            request["git"] = git.into();
+        }
+        let (_, done) = start_over(&served, request).await;
+        assert!(done["done"].is_object(), "{done}");
+        let labels = fake.containers.lock().unwrap()[0].labels.clone();
+        assert_eq!(labels["brood.git"], label);
+    }
+    let (_, refused) = start_over(
+        &served,
+        serde_json::json!({ "source": source, "claude": false, "git": "home" }),
+    )
+    .await;
+    let error = refused["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("no git profile is named 'home'"),
+        "{refused}"
+    );
+    // A wrong value of another key keeps no container's git profile from being asked for.
+    let file = home.join(".config/brood/settings.json");
+    std::fs::write(
+        &file,
+        r#"{ "start.claude": "maybe", "git.profiles": {
+             "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } } }"#,
+    )
+    .unwrap();
+    fake.containers.lock().unwrap().push(ContainerSummary {
+        id: "c-play".into(),
+        labels: HashMap::from([
+            ("brood.workspace".to_string(), "alpha".to_string()),
+            ("brood.git".to_string(), "play".to_string()),
+        ]),
+        state: "running".into(),
+    });
+    let (status, body) = patch(work).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("me@play"));
 }
 
 // Verifies: SEC-home-mounted-by-named-folders

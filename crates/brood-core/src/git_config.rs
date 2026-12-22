@@ -2,7 +2,7 @@
 //! git's system level, or none; and `gh` as git's credential helper for GitHub where the Workspace
 //! gets `gh`'s login (SEC-git-config-given-read-only).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -28,23 +28,31 @@ const COPIES: [&str; 4] = ["config", "gitconfig", "ignore", "attributes"];
 /// The variables by which Brood sets `gh` as git's helper for GitHub (§10).
 const HELPER_URLS: [&str; 2] = ["https://github.com", "https://gist.github.com"];
 
-/// A choice of git: the host's configuration, or none (§2). Git profiles follow.
+/// A choice of git: the host's configuration, none, or a git profile by its name (§2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Git {
     #[default]
     Host,
     None,
+    Profile(String),
 }
 
 impl Git {
-    /// The choice `text` names: `host` or `none`. Any other word is refused by its name (§2).
+    /// The choice `text` names: `host`, `none`, or the name of a git profile. A word that can be
+    /// no git profile's name is refused by its name (§2, §3). Whether the git profile exists is the
+    /// settings' to say.
     pub fn parse(text: &str) -> Result<Self, CoreError> {
         match text {
             "host" => Ok(Self::Host),
             "none" => Ok(Self::None),
-            _ => Err(CoreError::Workspace(format!(
-                "'{text}' is no choice of git: it takes host or none"
-            ))),
+            _ => check_name(text)
+                .map(|()| Self::Profile(text.into()))
+                .map_err(|why| {
+                    CoreError::Workspace(format!(
+                        "'{text}' is no choice of git: it takes host, none, or a git profile's \
+                     name; {why}"
+                    ))
+                }),
         }
     }
 }
@@ -54,9 +62,259 @@ impl fmt::Display for Git {
         f.write_str(match self {
             Self::Host => "host",
             Self::None => "none",
+            Self::Profile(name) => name,
         })
     }
 }
+
+/// What is wrong with `name` as a git profile's: 1 to 32 characters out of `a-z`, `0-9`, and
+/// `-`, beginning with a letter, and neither `host` nor `none`. Nor may it name a login or `gh`,
+/// so that no key of git names one (§3, §4).
+pub(crate) fn check_name(name: &str) -> Result<(), String> {
+    let shaped = (1..=32).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if !shaped {
+        return Err(
+            "a git profile's name has 1 to 32 characters out of a-z, 0-9, and -, and \
+                    begins with a letter"
+                .into(),
+        );
+    }
+    if ["host", "none", "claude", "gh"].contains(&name) {
+        return Err(format!("'{name}' cannot name a git profile"));
+    }
+    Ok(())
+}
+
+/// A git profile: the identity it gives git, and the key it signs with (§3).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub name: String,
+    pub email: String,
+    pub signing_key: Option<String>,
+}
+
+/// The git profiles of the value of `git.profiles`, each by its name, or what is wrong with it
+/// (§3; API-settings-file-with-program-keys §5).
+pub(crate) fn profiles_of(value: &serde_json::Value) -> Result<BTreeMap<String, Profile>, String> {
+    let entries = value.as_object().ok_or(
+        "it takes an object that gives each git profile's name its name, email, and optional \
+         signingKey",
+    )?;
+    let mut profiles = BTreeMap::new();
+    for (profile, fields) in entries {
+        check_name(profile)?;
+        let fields = fields
+            .as_object()
+            .ok_or(format!("git profile '{profile}' takes an object"))?;
+        if let Some(other) = fields
+            .keys()
+            .find(|k| !["name", "email", "signingKey"].contains(&k.as_str()))
+        {
+            return Err(format!("git profile '{profile}' has no field '{other}'"));
+        }
+        let text = |field: &str| -> Result<Option<String>, String> {
+            match fields.get(field) {
+                None | Some(serde_json::Value::Null) => Ok(None),
+                // Named before its lines' breaks, and never shown.
+                Some(serde_json::Value::String(text)) if text.contains("PRIVATE KEY") => {
+                    Err(format!(
+                        "the {field} of git profile '{profile}' holds a private key, which brood keeps nowhere"
+                    ))
+                }
+                Some(serde_json::Value::String(text)) if text.chars().any(char::is_control) => Err(
+                    format!("the {field} of git profile '{profile}' holds a control character"),
+                ),
+                Some(serde_json::Value::String(text)) => Ok(Some(text.trim().to_string())),
+                Some(_) => Err(format!(
+                    "the {field} of git profile '{profile}' takes a text"
+                )),
+            }
+        };
+        let required = |field: &str| {
+            text(field)?.filter(|t| !t.is_empty()).ok_or(format!(
+                "git profile '{profile}' needs {}",
+                if field == "email" {
+                    "an email"
+                } else {
+                    "a name"
+                }
+            ))
+        };
+        let signing_key = text("signingKey")?.filter(|k| !k.is_empty());
+        if let Some(key) = &signing_key {
+            check_signing_key(key).map_err(|why| format!("the signingKey of '{profile}' {why}"))?;
+        }
+        profiles.insert(
+            profile.clone(),
+            Profile {
+                name: required("name")?,
+                email: required("email")?,
+                signing_key,
+            },
+        );
+    }
+    Ok(profiles)
+}
+
+/// Whether `key` is an SSH public key, else an OpenPGP key ID or fingerprint; `None` for neither.
+fn ssh_key(key: &str) -> Option<bool> {
+    const TYPES: [&str; 8] = [
+        "ssh-ed25519",
+        "ssh-rsa",
+        "ssh-dss",
+        "ecdsa-sha2-nistp256",
+        "ecdsa-sha2-nistp384",
+        "ecdsa-sha2-nistp521",
+        "sk-ssh-ed25519@openssh.com",
+        "sk-ecdsa-sha2-nistp256@openssh.com",
+    ];
+    let mut words = key.split_whitespace();
+    let ssh = words.next().is_some_and(|kind| TYPES.contains(&kind))
+        && words.next().is_some_and(|body| {
+            body.len() >= 16
+                && body
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+/=".contains(c))
+        });
+    // gpg shows a fingerprint in groups of four, which counts as written without the spaces.
+    let joined: String = key.split_whitespace().collect();
+    let hex = joined.strip_prefix("0x").unwrap_or(&joined);
+    let openpgp =
+        [8, 16, 40, 64].contains(&hex.len()) && hex.chars().all(|c| c.is_ascii_hexdigit());
+    match (ssh, openpgp) {
+        (true, _) => Some(true),
+        (_, true) => Some(false),
+        _ => None,
+    }
+}
+
+/// What is wrong with `key` as a signing key: it holds a private key, or is neither an SSH public
+/// key nor an OpenPGP key ID or fingerprint (§3).
+fn check_signing_key(key: &str) -> Result<(), String> {
+    if key.contains("PRIVATE KEY") {
+        return Err("holds a private key, which brood keeps nowhere".into());
+    }
+    ssh_key(key).map(|_| ()).ok_or(
+        "takes an SSH public key, such as ssh-ed25519 AAAA…, or an OpenPGP key ID or fingerprint"
+            .into(),
+    )
+}
+
+/// The text of a git profile's `config`: the host's `system` first, then the identity, and the
+/// signing key with its format; never `commit.gpgSign` or `tag.gpgSign` (§6).
+fn profile_text(profile: &Profile) -> String {
+    let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut text = format!(
+        "[include]\n\tpath = {HOST_TARGET}/system\n[user]\n\tname = {}\n\temail = {}\n",
+        quoted(&profile.name),
+        quoted(&profile.email)
+    );
+    if let Some(key) = &profile.signing_key {
+        let (key, format) = match ssh_key(key) {
+            Some(true) => (format!("key::{key}"), "ssh"),
+            // gpg takes an ID or a fingerprint without its spaces in every form.
+            _ => (key.split_whitespace().collect(), "openpgp"),
+        };
+        text.push_str(&format!(
+            "\tsigningKey = {}\n[gpg]\n\tformat = {format}\n",
+            quoted(&key)
+        ));
+    }
+    text
+}
+
+/// Writes the file of the git profile `name` anew, by a rename, in a folder of the mode `0700`
+/// (§6, §7).
+pub(crate) fn write_profile(git: &Path, name: &str, profile: &Profile) -> Result<(), CoreError> {
+    let refused = |e: std::io::Error| {
+        CoreError::Workspace(format!(
+            "cannot write the file of git profile '{name}': {e}"
+        ))
+    };
+    let dir = git.join(name);
+    for dir in [git, dir.as_path()] {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(refused)?;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(refused)?;
+    }
+    write_by_rename(&dir.join("config"), profile_text(profile).as_bytes()).map_err(refused)
+}
+
+/// Writes the file of each git profile in `now` whose text differs from what it holds, and removes
+/// the folder of each one of `before` that `now` lacks (§6; API-settings-file-with-program-keys
+/// §9).
+pub(crate) fn write_changed_profiles(
+    env: &dyn Fn(&str) -> Option<String>,
+    before: &std::collections::BTreeSet<String>,
+    now: &BTreeMap<String, Profile>,
+) -> Result<(), CoreError> {
+    let Some(git) = folder(env) else {
+        return Ok(());
+    };
+    for (name, profile) in now {
+        let held = std::fs::read_to_string(git.join(name).join("config")).ok();
+        if held.as_deref() != Some(profile_text(profile).as_str()) {
+            write_profile(&git, name, profile)?;
+        }
+    }
+    // Only a name a git profile may have names a folder of one, never `host`.
+    for name in before
+        .iter()
+        .filter(|n| !now.contains_key(*n) && check_name(n).is_ok())
+    {
+        match std::fs::remove_dir_all(git.join(name)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(CoreError::Workspace(format!(
+                    "cannot remove the folder of git profile '{name}': {e}"
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Each git profile the label of a container of Brood names, running or not, with its Workspace
+/// (§12).
+pub async fn profiles_named<B: crate::Backend>(
+    backend: &B,
+) -> Result<Vec<(String, String)>, CoreError> {
+    let containers = backend.list(crate::workspace::NAME_LABEL).await?;
+    Ok(containers
+        .into_iter()
+        .filter_map(|c| {
+            let Ok(Git::Profile(profile)) = Git::parse(c.labels.get(GIT_LABEL)?) else {
+                return None;
+            };
+            let workspace = c.labels.get(crate::workspace::NAME_LABEL)?.clone();
+            Some((profile, workspace))
+        })
+        .collect())
+}
+
+/// The refusal of a choice of the git profile `name`, which the settings do not hold (§2).
+fn no_profile(name: &str, profiles: &BTreeMap<String, Profile>) -> CoreError {
+    let held = if profiles.is_empty() {
+        "holds none".to_string()
+    } else {
+        let names: Vec<&str> = profiles.keys().map(String::as_str).collect();
+        format!("holds {}", names.join(", "))
+    };
+    CoreError::Workspace(format!(
+        "no git profile is named '{name}': the setting git.profiles {held}; `brood settings \
+         git.profiles <json>` sets them"
+    ))
+}
+
+/// The target in a container of the folder of the git profile it chose (§8).
+pub const PROFILE_TARGET: &str = "/brood/git/profile";
 
 /// The choice of git that the label of a container names; `None` where Brood made it before the
 /// label. A label that is no choice is refused by its text, with `brood rm <name>`, unless a
@@ -159,6 +417,42 @@ impl HostCopy {
     pub(crate) fn write(&self) -> Result<PathBuf, CoreError> {
         write_copy(self.git.as_deref(), &self.files)
     }
+
+    /// Writes what a start of a container with the choice `git` binds: the copy for `host` and for
+    /// a git profile, and the git profile's file. That one is read from the settings as they are,
+    /// under their lock, so that a start never writes back what a change replaced or brings back
+    /// what it removed. Where they hold it no longer, the container `workspace` is refused, naming
+    /// the rebuild that makes it anew (§5, §6, §11).
+    pub(crate) fn write_for(&self, git: &Git, workspace: &str) -> Result<(), CoreError> {
+        let Git::Profile(name) = git else {
+            return match git {
+                Git::None => Ok(()),
+                _ => self.write().map(|_| ()),
+            };
+        };
+        let folder = self.git.as_deref().ok_or_else(|| {
+            CoreError::Workspace("cannot write the file of a git profile: no HOME".into())
+        })?;
+        let brood = folder.parent().unwrap_or(folder);
+        let _lock = crate::settings::lock(brood, "settings.lock").map_err(|e| {
+            CoreError::Workspace(format!("cannot read the git profile '{name}': {e}"))
+        })?;
+        let values = crate::settings::read_object(&brood.join("settings.json"))
+            .map_err(|e| CoreError::Workspace(e.to_string()))?;
+        let profiles = values
+            .get(crate::settings::GIT_PROFILES)
+            .and_then(|value| profiles_of(value).ok())
+            .unwrap_or_default();
+        let profile = profiles.get(name).ok_or_else(|| {
+            CoreError::Workspace(format!(
+                "the container of '{workspace}' has the git profile '{name}', which the setting \
+                 git.profiles no longer holds; `brood rebuild {workspace} --git <choice>` makes \
+                 it anew with a choice"
+            ))
+        })?;
+        self.write()?;
+        write_profile(folder, name, profile)
+    }
 }
 
 fn write_copy(git: Option<&Path>, files: &[(&'static str, PathBuf)]) -> Result<PathBuf, CoreError> {
@@ -256,7 +550,7 @@ pub struct Given {
 pub(crate) fn apply(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,
-    git: &Git,
+    (git, profiles): (&Git, &BTreeMap<String, Profile>),
     gh: bool,
 ) -> Result<Given, CoreError> {
     let file = definition.file.display();
@@ -271,7 +565,12 @@ pub(crate) fn apply(
     };
     let mut mounts = Vec::new();
     let mut variables = Vec::new();
-    if *git == Git::Host {
+    if let Git::Profile(name) = git
+        && !profiles.contains_key(name)
+    {
+        return Err(no_profile(name, profiles));
+    }
+    if *git != Git::None {
         if let Some(name) = ["GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM"]
             .into_iter()
             .find(|n| set(n))
@@ -305,10 +604,24 @@ pub(crate) fn apply(
             subpath: None,
             tmpfs: Default::default(),
         });
-        variables.push((
-            "GIT_CONFIG_SYSTEM".to_string(),
-            format!("{HOST_TARGET}/system"),
-        ));
+        let bind = |source: PathBuf, target: &str| Mount {
+            kind: MountKind::Bind,
+            source: Some(source.display().to_string()),
+            target: target.into(),
+            read_only: true,
+            subpath: None,
+            tmpfs: Default::default(),
+        };
+        let system = match git {
+            // The git profile's folder alone, beside the host's copy that it includes (§8, §13).
+            Git::Profile(name) => {
+                let folder = host.with_file_name(name);
+                mounts.push(bind(folder, PROFILE_TARGET));
+                format!("{PROFILE_TARGET}/config")
+            }
+            _ => format!("{HOST_TARGET}/system"),
+        };
+        variables.push(("GIT_CONFIG_SYSTEM".to_string(), system));
     }
     if gh {
         if let Some(name) = names().find(|n| is_helper_variable(n)) {
@@ -374,18 +687,21 @@ mod tests {
     fn a_choice_is_host_or_none_and_another_word_is_refused_by_name() {
         assert_eq!(Git::parse("host").unwrap(), Git::Host);
         assert_eq!(Git::parse("none").unwrap(), Git::None);
-        let error = Git::parse("work").unwrap_err().to_string();
-        assert!(error.contains("'work'"), "{error}");
+        assert_eq!(Git::parse("work").unwrap(), Git::Profile("work".into()));
+        for word in ["Work", "9to5", "claude", "gh", "a_b", ""] {
+            let error = Git::parse(word).unwrap_err().to_string();
+            assert!(error.contains(&format!("'{word}'")), "{error}");
+        }
         assert_eq!(Git::default().to_string(), "host");
     }
 
     #[test]
     fn an_unreadable_label_is_refused_with_brood_rm_unless_a_rebuild_chooses() {
-        let labels = HashMap::from([(GIT_LABEL.to_string(), "work".to_string())]);
+        let labels = HashMap::from([(GIT_LABEL.to_string(), "Work!".to_string())]);
         let error = git_of_label(&labels, "alpha", false)
             .unwrap_err()
             .to_string();
-        for said in [GIT_LABEL, "'work'", "brood rm alpha", "--git <choice>"] {
+        for said in [GIT_LABEL, "'Work!'", "brood rm alpha", "--git <choice>"] {
             assert!(error.contains(said), "{said}: {error}");
         }
         assert_eq!(git_of_label(&labels, "alpha", true).unwrap(), None);
@@ -509,7 +825,13 @@ mod tests {
         let Given {
             mounts,
             env: variables,
-        } = apply(&definition(&[], &[]), &env, &Git::Host, false).unwrap();
+        } = apply(
+            &definition(&[], &[]),
+            &env,
+            (&Git::Host, &BTreeMap::new()),
+            false,
+        )
+        .unwrap();
         assert_eq!(mounts.len(), 1);
         let mount = &mounts[0];
         assert_eq!(mount.target, HOST_TARGET);
@@ -527,7 +849,13 @@ mod tests {
         let Given {
             mounts,
             env: variables,
-        } = apply(&definition(&[], &[]), &env, &Git::None, false).unwrap();
+        } = apply(
+            &definition(&[], &[]),
+            &env,
+            (&Git::None, &BTreeMap::new()),
+            false,
+        )
+        .unwrap();
         assert!(mounts.is_empty() && variables.is_empty());
     }
 
@@ -549,19 +877,24 @@ mod tests {
             (definition(&[], &["/brood"]), "at /brood "),
             (definition(&[], &["/"]), "at / "),
         ] {
-            let error = apply(&d, &env, &Git::Host, false).unwrap_err().to_string();
+            let error = apply(&d, &env, (&Git::Host, &BTreeMap::new()), false)
+                .unwrap_err()
+                .to_string();
             assert!(
                 error.contains(says) && error.contains("--git none"),
                 "{error}"
             );
-            assert!(apply(&d, &env, &Git::None, false).is_ok(), "{says}");
+            assert!(
+                apply(&d, &env, (&Git::None, &BTreeMap::new()), false).is_ok(),
+                "{says}"
+            );
         }
         // A remoteEnv counts as well, and a mount beside it passes.
         let mut d = definition(&[], &["/brood/gitx", "/data"]);
-        assert!(apply(&d, &env, &Git::Host, false).is_ok());
+        assert!(apply(&d, &env, (&Git::Host, &BTreeMap::new()), false).is_ok());
         d.remote_env
             .insert("GIT_CONFIG_SYSTEM".into(), Some("/x".into()));
-        assert!(apply(&d, &env, &Git::Host, false).is_err());
+        assert!(apply(&d, &env, (&Git::Host, &BTreeMap::new()), false).is_err());
     }
 
     #[test]
@@ -588,22 +921,256 @@ mod tests {
         .map(|(n, v)| (n.to_string(), v.to_string()));
         for git in [Git::Host, Git::None] {
             let Given { env: variables, .. } =
-                apply(&definition(&[], &[]), &env, &git, true).unwrap();
+                apply(&definition(&[], &[]), &env, (&git, &BTreeMap::new()), true).unwrap();
             let helper: Vec<_> = variables
                 .into_iter()
                 .filter(|(n, _)| is_helper_variable(n))
                 .collect();
             assert_eq!(helper, expected, "{git}");
             let Given { env: without, .. } =
-                apply(&definition(&[], &[]), &env, &git, false).unwrap();
+                apply(&definition(&[], &[]), &env, (&git, &BTreeMap::new()), false).unwrap();
             assert!(without.iter().all(|(n, _)| !is_helper_variable(n)), "{git}");
         }
         // A Definition that sets one of them is refused where Brood sets them, and starts without.
         for name in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_7"] {
             let d = definition(&[(name, "x")], &[]);
-            let error = apply(&d, &env, &Git::None, true).unwrap_err().to_string();
+            let error = apply(&d, &env, (&Git::None, &BTreeMap::new()), true)
+                .unwrap_err()
+                .to_string();
             assert!(error.contains(name), "{error}");
-            assert!(apply(&d, &env, &Git::None, false).is_ok());
+            assert!(apply(&d, &env, (&Git::None, &BTreeMap::new()), false).is_ok());
         }
+    }
+
+    const SSH: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample me@host";
+
+    fn profiles(value: serde_json::Value) -> BTreeMap<String, Profile> {
+        profiles_of(&value).unwrap()
+    }
+
+    #[test]
+    fn a_profiles_file_includes_the_host_sets_the_identity_and_the_key_and_never_signs() {
+        let of = |key: Option<&str>| {
+            profile_text(&Profile {
+                name: "Me \"Work\"".into(),
+                email: "me@work.example".into(),
+                signing_key: key.map(Into::into),
+            })
+        };
+        let bare = of(None);
+        assert!(
+            bare.starts_with("[include]\n\tpath = /brood/git/host/system\n[user]\n"),
+            "{bare}"
+        );
+        assert!(bare.contains("\tname = \"Me \\\"Work\\\"\"\n"), "{bare}");
+        assert!(bare.contains("\temail = \"me@work.example\"\n"), "{bare}");
+        assert!(
+            !bare.contains("signingKey") && !bare.contains("[gpg]"),
+            "{bare}"
+        );
+        let ssh = of(Some(SSH));
+        assert!(
+            ssh.contains(&format!("\tsigningKey = \"key::{SSH}\"\n")),
+            "{ssh}"
+        );
+        assert!(ssh.contains("[gpg]\n\tformat = ssh\n"), "{ssh}");
+        let openpgp = of(Some("0x3AA5C34371567BD2"));
+        assert!(
+            openpgp.contains("\tsigningKey = \"0x3AA5C34371567BD2\"\n"),
+            "{openpgp}"
+        );
+        assert!(openpgp.contains("\tformat = openpgp\n"), "{openpgp}");
+        for text in [bare, ssh, openpgp] {
+            assert!(!text.to_lowercase().contains("gpgsign"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_profile_that_breaks_the_rules_is_refused_by_what_is_wrong() {
+        use serde_json::json;
+        let fine =
+            profiles(json!({ "work": { "name": "Me", "email": "me@x", "signingKey": SSH } }));
+        assert_eq!(fine["work"].signing_key.as_deref(), Some(SSH));
+        // A fingerprint as gpg shows it, in groups of four.
+        let spaced = "3AA5 C343 7156 7BD2 3AA5  C343 7156 7BD2 3AA5 C343";
+        let key = json!({ "work": { "name": "Me", "email": "me@x", "signingKey": spaced } });
+        assert!(profiles_of(&key).is_ok());
+        let spaced = Profile {
+            name: "Me".into(),
+            email: "me@x".into(),
+            signing_key: Some("3AA5 C343  7156 7BD2".into()),
+        };
+        let text = profile_text(&spaced);
+        assert!(
+            text.contains("\tsigningKey = \"3AA5C34371567BD2\"\n"),
+            "{text}"
+        );
+        let private = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n-----END \
+                       OPENSSH PRIVATE KEY-----";
+        for (value, says) in [
+            (json!([]), "takes an object"),
+            (json!({ "Work": { "name": "Me", "email": "me@x" } }), "a-z"),
+            (
+                json!({ "host": { "name": "Me", "email": "me@x" } }),
+                "'host'",
+            ),
+            (json!({ "gh": { "name": "Me", "email": "me@x" } }), "'gh'"),
+            (
+                json!({ "claude": { "name": "Me", "email": "me@x" } }),
+                "'claude'",
+            ),
+            (
+                json!({ "work": { "name": "", "email": "me@x" } }),
+                "needs a name",
+            ),
+            (json!({ "work": { "name": "Me" } }), "needs an email"),
+            (
+                json!({ "work": { "name": "Me\n[core]", "email": "me@x" } }),
+                "control character",
+            ),
+            (
+                json!({ "work": { "name": "Me", "email": "me@x", "signingKey": private } }),
+                "private key",
+            ),
+            (
+                json!({ "work": { "name": "Me", "email": "me@x", "signingKey": "hello" } }),
+                "SSH public key",
+            ),
+            (
+                json!({ "work": { "name": "Me", "email": "me@x", "gpgSign": true } }),
+                "'gpgSign'",
+            ),
+            (
+                json!({ "work": { "name": 1, "email": "me@x" } }),
+                "takes a text",
+            ),
+        ] {
+            let error = profiles_of(&value).unwrap_err();
+            assert!(error.contains(says), "{says}: {error}");
+            assert!(!error.contains("b3BlbnNzaC1rZXktdjEAAAAA"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_profile_binds_its_folder_alone_beside_the_copy_and_names_its_config() {
+        use serde_json::json;
+        let home = Home::new("profile");
+        let env = home.env();
+        let known = profiles(json!({
+            "work": { "name": "Me", "email": "me@work" },
+            "play": { "name": "Me", "email": "me@play" },
+        }));
+        let work = Git::Profile("work".into());
+        let Given {
+            mounts,
+            env: variables,
+        } = apply(&definition(&[], &[]), &env, (&work, &known), false).unwrap();
+        let brood = home.0.join(".config/brood/git");
+        let bound: Vec<_> = mounts
+            .iter()
+            .map(|m| (m.source.clone().unwrap(), m.target.as_str(), m.read_only))
+            .collect();
+        assert_eq!(
+            bound,
+            [
+                (brood.join("host").display().to_string(), HOST_TARGET, true),
+                (
+                    brood.join("work").display().to_string(),
+                    PROFILE_TARGET,
+                    true
+                ),
+            ]
+        );
+        assert_eq!(
+            variables,
+            [(
+                "GIT_CONFIG_SYSTEM".to_string(),
+                "/brood/git/profile/config".to_string()
+            )]
+        );
+        // A name of no git profile is refused by its name, and names those there are.
+        let error = apply(
+            &definition(&[], &[]),
+            &env,
+            (&Git::Profile("home".into()), &known),
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        for said in ["'home'", "git.profiles", "play, work"] {
+            assert!(error.contains(said), "{said}: {error}");
+        }
+        // A git profile reads the host's configuration too, so what conflicts with it conflicts.
+        let d = definition(&[("GIT_CONFIG_SYSTEM", "/x")], &[]);
+        assert!(apply(&d, &env, (&work, &known), false).is_err());
+    }
+
+    #[test]
+    fn a_change_writes_each_changed_profile_and_removes_a_removed_ones_folder() {
+        use serde_json::json;
+        let home = Home::new("changed");
+        let env = home.env();
+        let brood = home.0.join(".config/brood/git");
+        let before = profiles(json!({
+            "work": { "name": "Me", "email": "me@work" },
+            "play": { "name": "Me", "email": "me@play" },
+        }));
+        let names = |p: &BTreeMap<String, Profile>| p.keys().cloned().collect();
+        write_changed_profiles(&env, &Default::default(), &before).unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&brood.join("work")), 0o700);
+        assert_eq!(mode(&brood.join("work/config")), 0o600);
+        // The folder a container binds stays the same folder, so that it sees the new file.
+        let inode = |p: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(p).unwrap());
+        let folder = inode(&brood.join("work"));
+        let now = profiles(json!({ "work": { "name": "Other", "email": "me@work" } }));
+        write_changed_profiles(&env, &names(&before), &now).unwrap();
+        assert_eq!(inode(&brood.join("work")), folder);
+        let text = std::fs::read_to_string(brood.join("work/config")).unwrap();
+        assert!(text.contains("name = \"Other\""), "{text}");
+        assert!(!brood.join("play").exists());
+        // A file that went astray is written anew though the settings did not change.
+        std::fs::remove_file(brood.join("work/config")).unwrap();
+        write_changed_profiles(&env, &names(&now), &now).unwrap();
+        assert!(brood.join("work/config").is_file());
+        // A name no git profile may have names no folder of one: the host's copy stays.
+        std::fs::create_dir_all(brood.join("host")).unwrap();
+        let odd = ["host".to_string()].into_iter().collect();
+        write_changed_profiles(&env, &odd, &now).unwrap();
+        assert!(brood.join("host").is_dir());
+    }
+
+    #[test]
+    fn a_start_writes_the_git_profile_the_settings_hold_now_and_none_they_removed() {
+        use serde_json::json;
+        let home = Home::new("start-reads");
+        let env = home.env();
+        let set = |profiles: serde_json::Value| {
+            let changes = [(crate::settings::GIT_PROFILES.to_string(), Some(profiles))];
+            crate::settings::change_naming(
+                &env,
+                &changes,
+                crate::settings::Named::Asked(Vec::new()),
+            )
+            .unwrap();
+        };
+        set(json!({ "work": { "name": "Now", "email": "me@work" } }));
+        let work = Git::Profile("work".into());
+        // What the plan read before the change counts not: the file is the settings' of now.
+        let config = home.0.join(".config/brood/git/work/config");
+        std::fs::write(&config, "stale").unwrap();
+        HostCopy::of(&env).write_for(&work, "alpha").unwrap();
+        let text = std::fs::read_to_string(&config).unwrap();
+        assert!(text.contains("\"Now\""), "{text}");
+        set(json!({}));
+        let error = HostCopy::of(&env)
+            .write_for(&work, "alpha")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("brood rebuild alpha --git <choice>"),
+            "{error}"
+        );
+        assert!(!config.parent().unwrap().exists());
     }
 }

@@ -7,8 +7,8 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use brood_core::Backend;
-use brood_core::settings::{self, Kept, SettingsError};
+use brood_core::settings::{self, Kept, Named, SettingsError};
+use brood_core::{Backend, git_config};
 use serde_json::{Map, Value, json};
 
 use crate::{Body, Shared, error};
@@ -34,7 +34,27 @@ pub(crate) async fn change<B: Backend + 'static>(
         .into_iter()
         .map(|(key, value)| (key, Some(value).filter(|v| !v.is_null())))
         .collect();
-    answer(shared, move |env| settings::change(env, &changes)).await
+    // A git profile a container names stays (SEC-git-config-given-read-only §12). The change is
+    // made without the engine first; where it removes a git profile, the engine is asked, and it
+    // is made again, which decides anew under the lock.
+    let env = shared.env.clone();
+    let first = changes.clone();
+    let tried = tokio::task::spawn_blocking(move || {
+        settings::change_naming(&|name: &str| env(name), &first, Named::NotAsked)
+    })
+    .await
+    .unwrap_or_else(|e| Err(SettingsError::File(e.to_string())));
+    if !matches!(tried, Err(SettingsError::AsksEngine(_))) {
+        return answer(shared, move |_| tried).await;
+    }
+    let named = match git_config::profiles_named(&shared.backend).await {
+        Ok(named) => Named::Asked(named),
+        Err(e) => Named::Failed(e.to_string()),
+    };
+    answer(shared, move |env| {
+        settings::change_naming(env, &changes, named)
+    })
+    .await
 }
 
 /// `GET /api/v1/telemetry`: whether `brood serve` exports, what named the collector, and what became
@@ -93,6 +113,8 @@ async fn answer<B: Backend + 'static>(
     match done {
         Ok(Ok(settings)) => Json(settings).into_response(),
         Ok(Err(e @ SettingsError::Refused(_))) => error(StatusCode::BAD_REQUEST, e),
+        Ok(Err(e @ SettingsError::InUse(_))) => error(StatusCode::CONFLICT, e),
+        Ok(Err(e @ SettingsError::Unasked(_))) => error(StatusCode::BAD_GATEWAY, e),
         Ok(Err(e)) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
