@@ -132,6 +132,11 @@ the settings or a trusted source. That login takes the place of what the Definit
    - Where the call asks an existing container for another choice, `brood up` must name it in the
      phase `not-applied`, with how to start anew.
    - So must it where a trusted entry gives a choice to an existing container without logins.
+   - Brood may find a label of an existing container that is no choice of clause 2. Then it must
+     refuse a start of that container from any source. It must refuse its rebuild, and the
+     removal of any profile, too.
+   - That refusal names the label, its text, and the Workspace. It says that `brood rm <name>`
+     removes the container.
 6. **Profiles.** A profile is the folder `brood/logins/<name>` under `$XDG_CONFIG_HOME`, else under
    `~/.config`. It holds the folders `claude` and `gh`, each with the mode `0700`. A name has 1 to
    32 characters out of `a-z`, `0-9`, and `-`, starts with a letter, and is neither `host` nor
@@ -395,7 +400,7 @@ None.
 
 Each test cites this ADR with a `Verifies:` marker once it is accepted, in place of the two it
 supersedes. They lie in `crates/brood-core/src/claude.rs`, `crates/brood-core/src/lib.rs`,
-`crates/brood-core/src/profiles.rs`,
+`crates/brood-core/src/profiles.rs`, `crates/brood-core/src/rebuild.rs`,
 `crates/brood-core/src/trust.rs`, `crates/brood-core/src/clones.rs`,
 `crates/brood-core/src/workspace.rs`, `crates/brood-server/src/files.rs`,
 `crates/brood-api/tests/api.rs`, `crates/brood-api/tests/page/mod.rs`,
@@ -417,6 +422,13 @@ supersedes. They lie in `crates/brood-core/src/claude.rs`, `crates/brood-core/sr
 - an existing container keeps its logins, and the phase `not-applied` names another choice that
   the call asks of it;
 - a profile in use is not removed, and neither is a profile that an entry names;
+- a label of the logins that Brood cannot read is refused by name. Three tests decide it, for a
+  start from every source, a rebuild, and the removal of a profile:
+  `a_container_whose_label_of_the_logins_brood_cannot_read_is_refused_from_every_source` in
+  `crates/brood-core/src/workspace.rs`, `a_label_of_the_logins_brood_cannot_read_is_refused_by_name`
+  in `crates/brood-core/src/rebuild.rs`, and
+  `a_profile_is_not_removed_while_a_containers_label_of_the_logins_cannot_be_read` in
+  `crates/brood-core/src/profiles.rs`;
 - a table of URLs and entries holds each form that matches;
 - the same table holds those that must not match: `https://github.com@evil.example/hivevm/x`,
   `https://github.com.evil.example/hivevm/x`, a port, a `..`, and a path one level below the `*`;
