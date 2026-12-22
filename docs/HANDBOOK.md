@@ -435,7 +435,7 @@ claude.telemetryRepository   true           built-in
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. A start
 reads them anew, and a `brood serve` that runs takes up a change of `telemetry.*` within 10
 seconds. They are in `~/.config/brood/settings.json`, or under `$XDG_CONFIG_HOME`
-([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)). A Git URL whose
+([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). A Git URL whose
 clone is in the volume already stays there, whatever `start.cloneInto` says. But for
 `logins.trusted`, no setting stands in for an option that lets a repository at your host, such as
 `--allow-host-command`.
@@ -444,7 +444,7 @@ clone is in the volume already stays there, whatever `start.cloneInto` says. But
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md),
+([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -535,7 +535,7 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 
 A profile keeps a login of Claude Code and one of `gh` apart from the host's own, such as for a work
 account or a GitHub token with few rights
-([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)):
+([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)):
 
 ```console
 $ brood logins add work
@@ -564,7 +564,7 @@ $ gh auth login
 ### Trusted sources
 
 A trusted source gives each new Workspace from its Git URLs a login without `--logins`
-([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)):
+([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)):
 
 ```console
 $ brood logins trust 'github.com/hivevm/*' host
@@ -1108,7 +1108,7 @@ runs takes up a change of `telemetry.*` within 10 seconds, without a new start. 
 `OTEL_EXPORTER_OTLP_ENDPOINT` win over `telemetry.otlp`: where either names the collector, a change
 of the address waits until `brood serve` runs without it, while the protocol and the signals still
 follow the settings
-([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)).
+([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)).
 
 **Whether it arrives.** The same section shows the switch of the metrics, the logs, and the traces,
 each with how its last export of `brood serve` went: off, nothing sent yet, arrives, or fails with

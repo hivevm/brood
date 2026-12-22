@@ -1,5 +1,5 @@
 //! The user's settings: one JSON file on the host, which gives options their defaults
-//! (API-settings-file-of-named-keys). The file is an object of keys such as `start.claude`.
+//! (API-settings-file-with-program-keys). The file is an object of keys such as `start.claude`.
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -220,10 +220,10 @@ impl Start {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filled {
     /// The logins a local folder gets where the call names none
-    /// (SEC-logins-one-source-per-program §7).
+    /// (SEC-logins-given-from-host §7).
     pub default_logins: Logins,
     /// The sources whose Git URLs get logins where the call names none
-    /// (SEC-logins-one-source-per-program §14).
+    /// (SEC-logins-given-from-host §14).
     pub trusted: Vec<Trusted>,
     /// The host folder the settings clone Git URLs into, where the clones of other repositories
     /// lie or come to lie.
@@ -324,21 +324,21 @@ impl Kept {
     }
 
     /// The choice of logins for a local folder that names none
-    /// (SEC-logins-one-source-per-program §7).
+    /// (SEC-logins-given-from-host §7).
     pub fn logins(&self) -> Logins {
         let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
         Logins::parse(&text).unwrap_or_default()
     }
 
     /// The trusted sources, which give a Git URL's Workspace its logins
-    /// (SEC-logins-one-source-per-program §14).
+    /// (SEC-logins-given-from-host §14).
     pub fn trusted(&self) -> Vec<Trusted> {
         trusted(&self.value(LOGINS_TRUSTED)).unwrap_or_default()
     }
 
     /// The logins a new Workspace gets where its start names none, and the trusted source that gives
     /// them: those of the Git URL `url`, or of a local folder without one
-    /// (SEC-logins-one-source-per-program §2). A clone that Brood does not know gets none all the
+    /// (SEC-logins-given-from-host §2). A clone that Brood does not know gets none all the
     /// same.
     pub fn usual_logins(&self, url: Option<&str>) -> (Logins, Option<String>) {
         let Some(url) = url else {
@@ -752,7 +752,7 @@ pub(crate) fn write_whole(file: &Path, values: &Map<String, Value>) -> std::io::
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-settings-file-of-named-keys
+    //! Verifies: API-settings-file-with-program-keys
     use super::*;
     use serde_json::json;
     use std::os::unix::fs::PermissionsExt;
@@ -952,7 +952,7 @@ mod tests {
         );
     }
 
-    // Verifies: API-settings-file-of-named-keys
+    // Verifies: API-settings-file-with-program-keys
     #[test]
     fn a_git_url_gets_nothing_that_protects_the_host_from_the_settings() {
         // Every setting there is, set.
@@ -1034,7 +1034,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.file()).unwrap(), "{");
     }
 
-    // Verifies: SEC-logins-one-source-per-program
+    // Verifies: SEC-logins-given-from-host
     #[test]
     fn a_change_not_allowed_changes_nothing() {
         let home = Home::new("refused");
@@ -1077,7 +1077,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-settings-file-of-named-keys SEC-logins-one-source-per-program
+    // Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host
     #[test]
     fn one_trusted_source_is_set_and_taken_off_beside_the_others() {
         let home = Home::new("trust");
@@ -1153,7 +1153,7 @@ mod tests {
         });
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal API-settings-file-of-named-keys G-39
+    // Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-39
     #[test]
     fn a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on() {
         let given = |settings: Value, otlp: Option<&str>, env: &dyn Fn(&str) -> Option<String>| {

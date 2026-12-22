@@ -461,7 +461,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-one-source-per-program
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
     #[tokio::test]
     async fn the_logins_carry_over_and_an_option_wins() {
         let (alpha, env) = source("logins", IMAGE);
@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(label(&backend), Logins::HOST.to_string());
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-one-source-per-program
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
     #[tokio::test]
     async fn a_label_of_the_logins_brood_cannot_read_is_refused_by_name() {
         let (alpha, env) = source("unread-logins", IMAGE);

@@ -18,8 +18,8 @@ follow in ticket 10.
 - Where the Workspace gets `gh`'s login, the environment sets `gh` as git's only credential helper
   for `https://github.com` and `https://gist.github.com`, for each choice of git.
 
-The status line of SEC-git-config-given-read-only flips with this ticket's tests, where the
-maintainer did not flip it in ticket 02.
+The maintainer accepted SEC-git-config-given-read-only on 2026-12-22. Its status line flips with
+this ticket's tests.
 
 ## Acceptance criteria
 

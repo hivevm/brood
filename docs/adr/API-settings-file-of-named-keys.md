@@ -1,6 +1,6 @@
 # API-settings-file-of-named-keys: Brood keeps the user's settings in one JSON file on the host, under named keys, each of which holds without a new start of brood serve
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [API-settings-file-with-program-keys](API-settings-file-with-program-keys.md)
 - **Date:** 2026-12-22
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the command `brood serve`, the file `brood/settings.json` in the host user's configuration, the settings dialog of the web UI

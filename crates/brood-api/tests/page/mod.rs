@@ -367,7 +367,7 @@ fn typed(url: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_ask_for() {
-    //! Verifies: SEC-logins-one-source-per-program OPS-programs-brought-from-host-copies G-34
+    //! Verifies: SEC-logins-given-from-host OPS-programs-brought-from-host-copies G-34
     let (home, _, claude) = conversations("page-start");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -618,7 +618,7 @@ async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
-    //! Verifies: SEC-logins-one-source-per-program
+    //! Verifies: SEC-logins-given-from-host
     let (home, _, claude) = conversations("page-refused-login");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -761,7 +761,7 @@ async fn rebuilt(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
-    //! Verifies: SEC-logins-one-source-per-program
+    //! Verifies: SEC-logins-given-from-host
     let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
     let Some((_served, mut page, file)) = rebuilt("page-rebuild-login", mount, false).await else {
         return;
@@ -1766,7 +1766,7 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_holds() {
-    //! Verifies: API-settings-file-of-named-keys SEC-logins-one-source-per-program
+    //! Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host
     let (home, _, claude) = conversations("page-picks");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "picks").await else {
@@ -1918,7 +1918,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders() {
-    //! Verifies: API-host-folders-listed-by-name API-settings-file-of-named-keys
+    //! Verifies: API-host-folders-listed-by-name API-settings-file-with-program-keys
     let (home, _, claude) = conversations("page-clone-into");
     let into = home.join("clones");
     std::fs::create_dir_all(&into).unwrap();

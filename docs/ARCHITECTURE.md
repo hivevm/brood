@@ -121,13 +121,13 @@ The seven crates and the edges allowed between them are
   second in a Workspace
   ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)),
   and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md),
+  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md),
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
-  ([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)). Its module
+  ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). Its module
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one
-  ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)). Its module
+  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
   `clones` alone tells whether a container's source is a Git URL's, for a start by folder and a
   rebuild alike
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
@@ -166,10 +166,11 @@ The seven crates and the edges allowed between them are
   runs those commands
   ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). Its module
   `settings` reads and changes the user's settings for the page, the trusted sources among them
-  ([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)), and its module
+  ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)), and its
+  module
   `logins` lists, makes, and removes the login profiles, and answers which logins a start without a
   choice gives, and never a login
-  ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)). Its module
+  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
   Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
   the page works out none of them
@@ -409,7 +410,7 @@ The files and processes services ride the same tunnel (G-7):
    Where a login is withheld, a mount that still reaches it, or a `${localEnv:...}` of its variable,
    ends it. For each source, the module `socket` takes a mount of the engine's socket out of the
    Definition, and a mount of a folder that holds the socket ends it
-   ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md),
+   ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md),
    [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). For a new container of a Git
    URL, the module `host_access` then names each path of the host left in its mounts, and each
    variable of the host it reads, that the start does not allow by name. One such ends it
@@ -554,7 +555,7 @@ through a symbolic link, and a build reads nothing outside it.
    protocol and to the signals that `Kept::telemetry` of `brood-core` reads of the settings and
    their variables. A task reads the settings every 2 seconds, within the Tokio runtime that the
    client of gRPC needs, and a change of them ends the export and begins the next one
-   ([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md),
+   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md),
    [OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)). A layer makes a
    span of each request, and the start stream one with its phases as events. One task reads the
    counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's

@@ -209,7 +209,7 @@ the permission bits, `modified` the seconds since the Unix epoch.
 The content of a file, as `application/octet-stream`, up to 20 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
 writes no file but an upload. A file that holds a login gets `403`, whatever link or path leads to
-it ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)).
+it ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
 A Brood Server older than 0.7.0 cannot tell such a file, so each file of its Workspace gets
 `502` until `brood restart-server`.
 
@@ -421,7 +421,7 @@ It is `null` where the engine reports none. An engine that fails is answered wit
 ### `GET /api/v1/settings`
 
 The user's settings, which give options of `brood` and of this API their defaults
-([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)). The
+([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). The
 [handbook](HANDBOOK.md#settings) tells what each one does.
 
 ```json
@@ -624,7 +624,7 @@ the variables that it may read, for a new container or in the commands of one th
 `host`, `none`, or the name of a login profile, for a new Workspace. With `:claude` or `:gh` behind
 it, as in `host:gh`, only that program gets its login. Two such words with a comma, as in
 `host:claude,work:gh`, give each program a source of its own
-([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)).
+([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
 Where it is left out or `null`, a local folder gets what the setting `logins.default` says. A Git
 URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
@@ -665,7 +665,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 | `{"error":"…","hostCommand":"\"make env\""}` | The start was refused for the `initializeCommand` of a Git URL's Definition. `hostCommand` is the command on one line, a string, an array, or an object as in the Definition. Its variables are filled in, so it may hold the value of one. |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
-| `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a mount or a variable such as `GH_TOKEN` ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)). `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
+| `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a mount or a variable such as `GH_TOKEN` ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
 runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude

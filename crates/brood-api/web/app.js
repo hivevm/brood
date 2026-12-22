@@ -534,7 +534,7 @@ $("start-open").addEventListener("click", () => {
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source, shownStart.label));
 // A start gives no login of its own: the settings do, and *Start again* of a new one takes them up
-// (SEC-logins-one-source-per-program §12).
+// (SEC-logins-given-from-host §12).
 $("start-settings").addEventListener("click", () => openSettings(shownStart.loginsAt));
 // The command runs on the host only where the user asks for it, and only the one shown: where the
 // definition changed meanwhile, the start is refused with the new one (SEC-lifecycle-and-host-commands §4).
@@ -641,7 +641,7 @@ installs.claude.addEventListener("change", () => {
 });
 
 // The logins Brood gives the Workspace, which the start shows and does not choose: for a Git URL,
-// those of a trusted source whose clone it knows (SEC-logins-one-source-per-program §2, §12). The
+// those of a trusted source whose clone it knows (SEC-logins-given-from-host §2, §12). The
 // URL they are shown for, and the number of the last question, so that a slow answer another
 // overtook is dropped.
 let usualOf = null;

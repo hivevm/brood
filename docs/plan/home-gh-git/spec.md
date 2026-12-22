@@ -216,7 +216,9 @@ What changes, and the tests that pin it today:
 
 ## ADR impact
 
-New, proposed for this work, accepted by the maintainer in ticket 02:
+New for this work, accepted by the maintainer on 2026-12-22 (ticket 02). The two superseding ADRs
+are accepted. The status line of each of the three new ones flips with tickets 03, 09, and 12.
+OPS-claude-data-kept-per-workspace stands as ticket 01 leaves it:
 
 - SEC-home-mounted-by-named-folders;
 - SEC-logins-given-from-host, superseding SEC-logins-one-source-per-program;

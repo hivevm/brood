@@ -1,5 +1,5 @@
 //! `/api/v1/logins`: the login profiles of the host, which a start chooses by name
-//! (SEC-logins-one-source-per-program §11). No answer carries a login, only whether there is one
+//! (SEC-logins-given-from-host §11). No answer carries a login, only whether there is one
 //! (§10).
 
 use std::sync::Arc;

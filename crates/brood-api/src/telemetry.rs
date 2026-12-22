@@ -1197,7 +1197,7 @@ mod tests {
     //! Verifies: OPS-one-collector-shown-per-signal G-30
     use super::*;
 
-    // Verifies: OPS-one-collector-shown-per-signal API-settings-file-of-named-keys
+    // Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys
     #[tokio::test]
     async fn no_export_begins_once_it_is_shut_down_and_each_pause_of_the_logs_is_known() {
         let to = |url| collector(&Kept::default(), Some(url), &env(&[])).unwrap();

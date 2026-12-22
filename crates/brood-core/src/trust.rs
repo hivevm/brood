@@ -1,5 +1,5 @@
 //! The trusted sources of the setting `logins.trusted`: which Git URLs get which logins without an
-//! option of the call (SEC-logins-one-source-per-program §14). An entry is `<host>/<path>`, for
+//! option of the call (SEC-logins-given-from-host §14). An entry is `<host>/<path>`, for
 //! one repository, or `<host>/<path>/*`, for each repository directly below. Only the URL the user
 //! gave is matched, and one Brood cannot read beyond doubt matches nothing.
 
@@ -122,7 +122,7 @@ pub(crate) fn matching<'a>(list: &'a [Trusted], url: &str) -> Option<&'a Trusted
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-one-source-per-program
+    //! Verifies: SEC-logins-given-from-host
     use super::*;
 
     #[test]

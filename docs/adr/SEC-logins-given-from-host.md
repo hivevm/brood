@@ -1,6 +1,6 @@
 # SEC-logins-given-from-host: Each program's login in a new Workspace is the host's or none, chosen by the call, the settings, a GitHub remote, or a trusted source
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-22
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, `crates/brood-server/`, `crates/brood-client/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code

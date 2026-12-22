@@ -77,8 +77,8 @@ folders that ticket 03 refuses as a mount and as a Workspace folder.
 - [ ] Given SEC-home-mounted-by-named-folders §4 and §5, when such a container starts again, then
       it starts.
 - [ ] Each test carries `Verifies: OPS-claude-data-kept-per-workspace`, and its status line flips
-      with this ticket, as ticket 02 recorded; the handbook's *Claude Code in a Workspace* tells
-      the layout.
+      with this ticket: the maintainer accepted it on 2026-12-22, as ticket 01 left it; the
+      handbook's *Claude Code in a Workspace* tells the layout.
 
 ## Read first
 

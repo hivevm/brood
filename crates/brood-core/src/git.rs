@@ -73,7 +73,7 @@ pub struct Cloned {
     /// It was cloned now, not found from before.
     pub fresh: bool,
     /// Whether Brood's record knows it as a clone of its URL
-    /// (SEC-logins-one-source-per-program §17).
+    /// (SEC-logins-given-from-host §17).
     pub origin: Provenance,
     /// The clone's folder on the host, for a clone into a host folder.
     pub folder: Option<PathBuf>,
@@ -382,7 +382,7 @@ pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<b
 }
 
 /// Refuses the clone in the host folder `folder` where its `origin` was changed since Brood made it
-/// (SEC-logins-one-source-per-program §17).
+/// (SEC-logins-given-from-host §17).
 pub(crate) fn check_host_clone(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,

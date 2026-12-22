@@ -65,7 +65,7 @@ const IN_HOME: [&str; 2] = [".claude/.credentials.json", ".config/gh/hosts.yml"]
 
 /// Every place in the container where the file of a login may lie: where the environment of the
 /// Workspace's user names it, where Brood mounts it, and at each mount point, since a Definition may
-/// name a place of its own (SEC-logins-one-source-per-program §3, §10).
+/// name a place of its own (SEC-logins-given-from-host §3, §10).
 fn login_files(env: &dyn Fn(&str) -> Option<String>, mountinfo: &str) -> Vec<PathBuf> {
     let folder = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let mut files = vec![
@@ -111,7 +111,7 @@ fn is_one_of(file: &std::fs::Metadata, logins: &[PathBuf]) -> bool {
 }
 
 /// `read` for a file that is shown to a person: the file of a login is refused
-/// (SEC-logins-one-source-per-program §10).
+/// (SEC-logins-given-from-host §10).
 pub(crate) async fn show(path: String) -> Result<ReadFileStream, Status> {
     let mountinfo = std::fs::read_to_string("/proc/self/mountinfo")
         .map_err(|e| Status::internal(format!("the mounts cannot be read to tell a login: {e}")))?;
@@ -265,7 +265,7 @@ pub(crate) async fn list(path: String) -> Result<Vec<DirEntry>, Status> {
 mod tests {
     use super::*;
 
-    // Verifies: SEC-logins-one-source-per-program
+    // Verifies: SEC-logins-given-from-host
     #[tokio::test]
     async fn a_logins_file_is_shown_by_no_path_and_by_no_link() {
         let root = std::env::temp_dir().join(format!("brood-show-{}", std::process::id()));

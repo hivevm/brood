@@ -12,8 +12,8 @@ refused as mounts and as a Workspace folder, wherever they lie.
 The data folder of Claude Code has no setting before ticket 12. Here it is its default, which lies
 in the folder `brood` of the data; ticket 12 adds the folder that `claude.dataFolder` names.
 
-The status line of SEC-home-mounted-by-named-folders flips with this ticket's tests, where the
-maintainer did not flip it in ticket 02.
+The maintainer accepted SEC-home-mounted-by-named-folders on 2026-12-22. Its status line flips
+with this ticket's tests.
 
 ## Acceptance criteria
 
