@@ -18,9 +18,9 @@ the code:
   ADR superseded twice since. That grammar has no source for each program. The code reads an
   entry's choice as it reads `--logins`, so an entry such as `host:claude,work:gh` passes.
 - The first one's title says that no start dialog asks for the logins, while G-34 lets the user
-  choose "in the settings or at the start". The code settles it: `brood up --logins`,
-  `brood rebuild --logins`, and the API's `logins` choose for one start. The web UI's start form
-  shows the logins and chooses none.
+  choose "in the settings or at the start". This ADR reads "at the start" as the call's option:
+  `brood up --logins`, `brood rebuild --logins`, and the API's `logins` choose for one start. The
+  web UI's start form shows the logins and chooses none, as the code does.
 - The Brood Server and the client hold the refusal of a login's file, and neither crate stood in
   the *Applies to*.
 
@@ -115,8 +115,9 @@ the settings or a trusted source. That login takes the place of what the Definit
      cause and `--logins`:
      - a mount from the host whose source lies in a login folder, or holds one. A mount from the
        host is a bind, or a volume whose source is an absolute path. Each folder of clause 1 counts,
-       the one a variable names and the default beside it. So does the folder of the profiles
-       (clause 6). Paths compare with `..` removed and the symbolic links of their deepest existing
+       the one a variable names and the default beside it. So does the folder `brood` of the host
+       user's configuration, which holds the settings, `clones.json`, and the profiles (clause 6).
+       Paths compare with `..` removed and the symbolic links of their deepest existing
        folder resolved;
      - such a mount whose source is no absolute path, since the engine's view of it is unknown;
      - such a mount where no login folder can be told, since neither its variable nor `HOME` is set;
@@ -128,13 +129,19 @@ the settings or a trusted source. That login takes the place of what the Definit
 5. **Kept.** A Workspace keeps the mounts its container was created with. A start of an existing
    container changes none, whatever it is asked. The label `brood.logins` on the container names the
    choice it was created with. A changed setting or trusted entry changes no container that exists.
+   - Where the call asks an existing container for another choice, `brood up` must name it in the
+     phase `not-applied`, with how to start anew.
+   - So must it where a trusted entry gives a choice to an existing container without logins.
 6. **Profiles.** A profile is the folder `brood/logins/<name>` under `$XDG_CONFIG_HOME`, else under
    `~/.config`. It holds the folders `claude` and `gh`, each with the mode `0700`. A name has 1 to
    32 characters out of `a-z`, `0-9`, and `-`, starts with a letter, and is neither `host` nor
    `none`. Brood must make a profile only where the user asks for it. A choice that names no profile
    must be refused by name. A profile stays a pair, also where a choice takes one login of it.
 7. **Default.** The setting `logins.default` names the default choice for a local folder. Unset, it
-   is `host`. Brood must refuse to set it to a choice that names a profile that does not exist.
+   is `host`. The settings file is the one of
+   [API-settings-hold-without-restart](API-settings-hold-without-restart.md), which the proposed
+   [API-settings-file-of-named-keys](API-settings-file-of-named-keys.md) would restate.
+   Brood must refuse to set it to a choice that names a profile that does not exist.
 8. **Replaced and named.** The phase `logins-replaced` must name each mount of the Definition that
    Brood leaves out, with its source, its target, and what lies there now. The web UI must show that
    phase as a warning. Brood must not edit the `devcontainer.json`. With a profile, its folders are
@@ -159,7 +166,8 @@ the settings or a trusted source. That login takes the place of what the Definit
     - The start form must offer no choice of logins. It must show which login each program gets,
       and the trusted source that gives it, or that a Git URL is no trusted source. It must lead to
       the settings.
-    - The web UI must name no choice for a new Workspace, so that clause 2 decides.
+    - The web UI must name no choice for a new Workspace, so that clause 2 decides. Where it starts
+      a Workspace again or rebuilds it, it names the choice of the old container.
     - Where Brood refuses a Definition for a withheld login, the web UI must lead to the settings.
       For a Git URL, it leads to the trusted sources, else to the section of the program. It must
       not offer to start with the host's logins.
@@ -212,7 +220,8 @@ the settings or a trusted source. That login takes the place of what the Definit
       that volume or of another recorded clone. The same holds for the folder around its own clone
       and for the one `start.cloneInto` names. With the host's logins, a Workspace may mount the
       whole home, which holds `clones.json` itself.
-    - Clause 4 keeps `clones.json` from a Workspace as it keeps the settings.
+    - Clause 4 keeps `clones.json` from a Workspace, as it lies in the folder `brood` of the host
+      user's configuration.
 
 **Out of scope:**
 
@@ -253,6 +262,8 @@ None.
   repository gets the user's full access or asks for a login that is lost with its container.
 - **The question at each start of a Git URL** — an earlier decision. The user confirms it for each
   repository of their own until they no longer read it.
+- **Single repositories alone, without `*`** — the narrowest list, with one entry for each
+  repository.
 - **Remember the consent for one repository** — nobody writes a pattern. An owner with many
   repositories answers once for each, and an entry without `*` does the same.
 - **A trusted source counts as a local folder** — one rule for both, but its `initializeCommand`
@@ -267,6 +278,12 @@ None.
 - **A setting for each program in place of `logins.default`** — each section of the settings would
   change a key of its own. But `--logins`, the trusted sources, and the label need one word for
   both all the same.
+- **The settings' logins for each Git URL too** — no list to keep. Code nobody read would reach the
+  user's accounts.
+- **A second default for Git URLs** — fewer words at each start, but code nobody read gets an access
+  without a question.
+- **Leave the mounts to the Definition, isolate on request** — a Definition without the mounts asks
+  for a login in every Workspace.
 - **Two options, one for each program** — the CLI reads well. The settings, the trusted sources, and
   the label would each need a second value.
 - **No login without the installed program** — one switch for both. But an image that brings its own
@@ -291,9 +308,22 @@ None.
 ## Sources / Prior art
 
 - [SEC-logins-sourced-per-program](SEC-logins-sourced-per-program.md) and
-  [SEC-logins-given-by-trusted-sources](SEC-logins-given-by-trusted-sources.md), with their sources:
-  Claude Code's *Authentication*, `gh help environment`, the XDG Base Directory Specification, VS
-  Code's *Workspace Trust*, git's `safe.directory`, and the GPG verification of GitHub Codespaces.
+  [SEC-logins-given-by-trusted-sources](SEC-logins-given-by-trusted-sources.md).
+- Claude Code, *Authentication*: a folder for each account, where a login lies, and `claude
+  setup-token` — <https://code.claude.com/docs/en/authentication>, read on 2026-12-17.
+- GitHub CLI, `gh help environment`: `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, and the variables of a
+  token — <https://cli.github.com/manual/gh_help_environment>.
+- The XDG Base Directory Specification, `$XDG_CONFIG_HOME` —
+  <https://specifications.freedesktop.org/basedir-spec/latest/>.
+- Visual Studio Code, *Workspace Trust*: a trusted parent folder covers its subfolders —
+  <https://code.visualstudio.com/docs/editing/workspaces/workspace-trust>, read on 2026-12-19.
+- Git, `safe.directory`: a list of the user's alone, which a repository cannot change, where a
+  trailing `/*` covers the repositories below — <https://git-scm.com/docs/git-config>, read on
+  2026-12-19.
+- GitHub Codespaces, *GPG verification*: a selected list of trusted repositories is recommended over
+  all —
+  <https://docs.github.com/en/codespaces/managing-your-codespaces/managing-gpg-verification-for-github-codespaces>,
+  read on 2026-12-19.
 - The code that decides the logins, read on 2026-12-22: `crates/brood-core/src/profiles.rs`,
   `crates/brood-core/src/trust.rs`, `crates/brood-core/src/settings.rs`,
   `crates/brood-core/src/clones.rs`, `crates/brood-core/src/workspace.rs`,
@@ -313,6 +343,12 @@ None.
 - Positive: work and private accounts stay apart, and a repository can get a GitHub token with few
   rights.
 - Positive: a NUC project of a trusted owner starts by its URL without a further option.
+- Positive: a Workspace of a profile sees neither the transcripts nor the settings of the host's own
+  Claude Code.
+- Positive: a repository that needs `gh` alone gets no login of Claude Code.
+- Positive: a Git URL whose Definition binds a login starts without it, where it was refused.
+- Positive: a clone with a forged `origin` is refused for `--logins host` too, while it keeps its
+  mark. Without a mark it passes there, since older clones have none.
 - Negative / trade-offs: each process of a Workspace can read its profile and send it away. A
   profile limits the damage and does not prevent it.
 - Negative / trade-offs: the Workspaces of one profile share its transcripts and settings, and one
@@ -332,7 +368,17 @@ None.
 - Negative / trade-offs: two clients that change one half of `logins.default`, or the list, at once
   can lose a change.
 - Negative / trade-offs: a Git URL's Definition may still bind other folders of the host. One that
-  binds an engine's own files can reach any clone.
+  binds an engine's own files can reach any clone. One that binds a folder first named by `--into`
+  later can reach the clones made there.
+- Negative / trade-offs: a bind from within a clone on the host is resolved by the engine at each
+  start of the container. An agent can put a symbolic link there meanwhile.
+- Negative / trade-offs: a Git URL's Definition that mounts the whole volume, as one written for VS
+  Code may, no longer starts. A container made before keeps its mounts until it is removed.
+- Negative / trade-offs: an older `brood` cannot read a choice with two sources, neither in the
+  settings nor on a label.
+- Negative / trade-offs: a Workspace with a login and a Brood Server of an older version shows no
+  file in the UI until it starts again.
+- Negative / trade-offs: a new profile starts without the user's settings and plugins.
 - Negative / trade-offs: an entry names no user of an `ssh` URL. On a host where a path lies in the
   user's home, the same entry covers each user's repository.
 - Follow-ups: a broker that keeps the tokens on the host, and a check of a container's binds before
@@ -341,7 +387,8 @@ None.
 ## Enforcement
 
 Each test cites this ADR with a `Verifies:` marker once it is accepted, in place of the two it
-supersedes. They lie in `crates/brood-core/src/claude.rs`, `crates/brood-core/src/profiles.rs`,
+supersedes. They lie in `crates/brood-core/src/claude.rs`, `crates/brood-core/src/lib.rs`,
+`crates/brood-core/src/profiles.rs`,
 `crates/brood-core/src/trust.rs`, `crates/brood-core/src/clones.rs`,
 `crates/brood-core/src/workspace.rs`, `crates/brood-server/src/files.rs`,
 `crates/brood-api/tests/api.rs`, `crates/brood-api/tests/page/mod.rs`,
@@ -360,7 +407,9 @@ supersedes. They lie in `crates/brood-core/src/claude.rs`, `crates/brood-core/sr
   API's refusal names its programs;
 - a profile takes the place of the host's folders, and is made for its user alone;
 - the file endpoint refuses a login's file by its path, by a symbolic link, and by a hard link;
-- an existing container keeps its logins, and a profile in use is not removed;
+- an existing container keeps its logins, and the phase `not-applied` names another choice asked
+  of it;
+- a profile in use is not removed, and neither is a profile that an entry names;
 - a table of URLs and entries holds each form that matches;
 - the same table holds those that must not match: `https://github.com@evil.example/hivevm/x`,
   `https://github.com.evil.example/hivevm/x`, a port, a `..`, and a path one level below the `*`;
@@ -375,3 +424,14 @@ supersedes. They lie in `crates/brood-core/src/claude.rs`, `crates/brood-core/sr
 - a Git URL's Definition that mounts the whole volume, another clone's subpath, or the folder of
   another clone on the host is refused;
 - the web UI's script asks before it adds an entry.
+
+Three rules are decided by tests that cite other ADRs today. Each cites this one too once it is
+accepted:
+
+- a setting that names a profile that does not exist is refused:
+  `a_change_not_allowed_changes_nothing` in `crates/brood-core/src/settings.rs`;
+- a rebuild keeps the choice of the old container, and an option wins:
+  `the_logins_carry_over_and_an_option_wins` in `crates/brood-core/src/rebuild.rs`;
+- `brood logins trust` replaces an entry that covers the same source:
+  `one_trusted_source_is_set_and_taken_off_beside_the_others` in
+  `crates/brood-core/src/settings.rs`.
