@@ -167,7 +167,8 @@ the settings or a trusted source. That login takes the place of what the Definit
       and the trusted source that gives it, or that a Git URL is no trusted source. It must lead to
       the settings.
     - The web UI must name no choice for a new Workspace, so that clause 2 decides. Where it starts
-      a Workspace again or rebuilds it, it names the choice of the old container.
+      a Workspace again, it names the choice of the old container. A rebuild names none, and
+      clause 2 keeps it.
     - Where Brood refuses a Definition for a withheld login, the web UI must lead to the settings.
       For a Git URL, it leads to the trusted sources, else to the section of the program. It must
       not offer to start with the host's logins.
@@ -264,8 +265,9 @@ None.
   repository of their own until they no longer read it.
 - **Single repositories alone, without `*`** — the narrowest list, with one entry for each
   repository.
-- **Remember the consent for one repository** — nobody writes a pattern. An owner with many
-  repositories answers once for each, and an entry without `*` does the same.
+- **Remember the consent for one repository** — nobody writes a pattern, and nothing new is trusted
+  unseen. An owner with many repositories answers once for each, and an entry without `*` does
+  the same.
 - **A trusted source counts as a local folder** — one rule for both, but its `initializeCommand`
   would run on the host unasked, as the user.
 - **A trusted source gets `logins.default`** — no choice for each entry, so work and private
@@ -289,21 +291,26 @@ None.
 - **No login without the installed program** — one switch for both. But an image that brings its own
   `gh` would lose the login once Brood is told not to install one.
 - **Keep the Definition's mounts, or refuse a Definition that mounts a withheld login** — earlier
-  decisions. Each NUC project cloned by its URL is refused until the user gives it the login.
+  decisions. The maintainer wants one rule for where a login comes from. A refusal also keeps each
+  NUC project cloned by its URL from starting until the user gives it the login.
 - **Refuse a login's file by its path** — no change of the Brood Server. A symbolic link in the
   Workspace gets around it.
 - **The user sets `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR` before `brood`** — it works for one
   account at a time. A Definition that binds `~/.claude` is refused then, as two mounts meet.
 - **An empty profile as the default** — the host's own folder is shared with nobody unasked. But
   each user signs in again after the update.
-- **Tokens in a settings file, given as variables, or copied** — whoever asks the engine about the
-  container reads them, and a copy outlives its revocation on the host.
+- **Tokens in a settings file, given as variables, or copied** — `claude setup-token`
+  makes one for a year. Whoever asks the engine about the container reads it, and neither program
+  renews it. A copy outlives its revocation on the host, and a login in one Workspace would not
+  reach the others.
 - **Only the credentials file shared, the settings apart** — a file replaced by a rename cannot
   replace a mount point, so a token refresh may not survive it.
 - **Brood runs the login on the host** — it needs `claude` and `gh` there, which a host without them
   does not have.
 - **A broker on the host that lends the use of a token, or a firewall in each Workspace** — the
-  first needs a proxy for Claude Code, and the second `NET_ADMIN` and a list of hosts to keep.
+  token never enters the Workspace. But a broker needs a proxy for Claude Code and a credential
+  helper for git, and whether a subscription's login works through a proxy is not known. A
+  firewall needs `NET_ADMIN` and a list of hosts to keep.
 
 ## Sources / Prior art
 
@@ -407,8 +414,8 @@ supersedes. They lie in `crates/brood-core/src/claude.rs`, `crates/brood-core/sr
   API's refusal names its programs;
 - a profile takes the place of the host's folders, and is made for its user alone;
 - the file endpoint refuses a login's file by its path, by a symbolic link, and by a hard link;
-- an existing container keeps its logins, and the phase `not-applied` names another choice asked
-  of it;
+- an existing container keeps its logins, and the phase `not-applied` names another choice that
+  the call asks of it;
 - a profile in use is not removed, and neither is a profile that an entry names;
 - a table of URLs and entries holds each form that matches;
 - the same table holds those that must not match: `https://github.com@evil.example/hivevm/x`,
@@ -425,8 +432,8 @@ supersedes. They lie in `crates/brood-core/src/claude.rs`, `crates/brood-core/sr
   another clone on the host is refused;
 - the web UI's script asks before it adds an entry.
 
-Three rules are decided by tests that cite other ADRs today. Each cites this one too once it is
-accepted:
+Three rules are decided by tests that do not cite this ADR yet. The first carries no marker, and
+the other two cite other ADRs. Each cites this one too once it is accepted:
 
 - a setting that names a profile that does not exist is refused:
   `a_change_not_allowed_changes_nothing` in `crates/brood-core/src/settings.rs`;
@@ -435,3 +442,8 @@ accepted:
 - `brood logins trust` replaces an entry that covers the same source:
   `one_trusted_source_is_set_and_taken_off_beside_the_others` in
   `crates/brood-core/src/settings.rs`.
+
+**Not mechanically decidable:** no test decides the phase `not-applied` of clause 5 yet for a
+trusted entry. Its case is a choice given to an existing container without logins. The call's
+case is decided by `a_container_keeps_the_logins_it_was_created_with_and_the_start_says_so` in
+`crates/brood-core/src/workspace.rs`.
