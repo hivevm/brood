@@ -522,8 +522,13 @@ async fn a_start_submitted_at_once_waits_for_what_the_api_says_of_its_source() {
         )
     };
     page.run(&at_once("/home/me/app", "/home/me/src")).await;
-    page.until("document.getElementById('clone-from').validationMessage !== ''")
-        .await;
+    // The answer to the text as typed marks the field as well: the submit has its answer once the
+    // form is no longer busy.
+    page.until(
+        "!document.getElementById('start').hasAttribute('aria-busy') \
+         && document.getElementById('clone-from').validationMessage !== ''",
+    )
+    .await;
     assert_eq!(
         page.ask("sent.filter((m) => m.source).length").await,
         Ok(json!(0))
@@ -545,6 +550,53 @@ async fn a_start_submitted_at_once_waits_for_what_the_api_says_of_its_source() {
          && document.getElementById('start-title').textContent === 'https://example.com/'"
     ))
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
+    //! Verifies: API-ui-through-local-http-api
+    let (home, _, claude) = conversations("page-start-again");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-again").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    // The answers to the submits wait until the test lets each go.
+    page.run(
+        "window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }; \
+         window.held = []; const asked = window.fetch; \
+         window.fetch = (url, ...rest) => String(url).includes('into=') \
+           ? new Promise((go) => held.push(go)).then(() => asked(url, ...rest)) \
+           : asked(url, ...rest)",
+    )
+    .await;
+    let submitted = |source: &str| {
+        format!(
+            "document.getElementById('new').click(); {}; \
+             document.getElementById('folder').value = '/home/me/src'; \
+             document.getElementById('start').requestSubmit()",
+            typed(source)
+        )
+    };
+    // A path, and before its answer the Git URL meant: the answer to the path is dropped, and the
+    // URL starts.
+    page.run(&submitted("/home/me/app")).await;
+    page.until("held.length === 1").await;
+    page.run(&submitted("https://example.com/me/app.git")).await;
+    page.until("held.length === 2").await;
+    page.run("held[0]()").await;
+    page.run("held[1]()").await;
+    page.until(
+        "sent.filter((m) => m.source).at(-1)?.source === 'https://example.com/me/app.git' \
+         && !document.getElementById('start').hasAttribute('aria-busy')",
+    )
+    .await;
+    assert_eq!(
+        page.ask("[sent.filter((m) => m.source).length, document.getElementById('clone-from').validationMessage]")
+            .await,
+        Ok(json!([1, ""]))
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

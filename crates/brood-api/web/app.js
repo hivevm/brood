@@ -796,19 +796,22 @@ showInstalls();
 showStartHint();
 
 // A start waits for what Brood says of its source, and goes ahead by that, so that one submitted at
-// once is no other than one submitted after the form showed the answer. One at a time.
-let submitting = false;
+// once is no other than one submitted after the form showed the answer. The last submit counts: one
+// submitted again while an earlier one waits drops the earlier, whose fields may since have changed,
+// and the form is busy until the last has its answer.
+let submitted = 0;
 $("start").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (submitting) return;
+  const submit = ++submitted;
   const url = $("clone-from").value.trim();
   const folder = $("folder").value.trim();
   const into = url && folder !== filledIn ? folder : null;
   const path = folder.replace(/(.)\/+$/, "$1");
-  submitting = true;
+  $("start").ariaBusy = "true";
   // Without an answer, the start decides.
   const told = await previewOf(url || folder, into).catch(() => null);
-  submitting = false;
+  if (submit !== submitted) return;
+  $("start").ariaBusy = null;
   if (url && told && !told.gitUrl) {
     sourceTold = { ...told, source: url };
     fillIn();
