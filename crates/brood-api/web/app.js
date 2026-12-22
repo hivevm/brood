@@ -1766,9 +1766,10 @@ async function showEarlier(button, history) {
 }
 
 // What Claude Code asks and waits for (§8). Each question is built once, so that an answer typed in
-// part stays while the chat goes on.
+// part stays while the chat goes on. Below them, a badge says that the chat waits for the user.
 
 const questionNodes = new WeakMap();
+const needsInput = element("div", { className: "needs-input", textContent: "Needs your input" });
 
 function renderQuestions() {
   const claude = held[selected.name];
@@ -1776,9 +1777,9 @@ function renderQuestions() {
     if (!questionNodes.has(request)) questionNodes.set(request, questionNode(claude, id, request));
     return questionNodes.get(request);
   });
-  const shown = [...$("questions").children];
+  const shown = [...$("questions").children].filter((node) => node !== needsInput);
   if (shown.length === nodes.length && nodes.every((node, i) => node === shown[i])) return;
-  $("questions").replaceChildren(...nodes);
+  $("questions").replaceChildren(...nodes, ...(nodes.length ? [needsInput] : []));
   // Where one left, the next moves under the pointer; a double click must not answer it unread.
   if (nodes.length && shown.some((node) => !nodes.includes(node))) {
     $("questions").inert = true;
@@ -1795,57 +1796,165 @@ function questionNode(claude, id, request) {
       alert(e.message);
     }
   };
-  const button = (textContent, onClick) => {
-    const made = element("button", { type: "button", textContent });
+  const button = (textContent, onClick, className = "") => {
+    const made = element("button", { type: "button", textContent, className });
     made.addEventListener("click", onClick);
     return made;
   };
-  const deny = (label) => button(label, () => respond({ behavior: "deny", message: "The user declined it." }));
-  const parts = [];
+  const deny = (label) => button(label, () => respond({ behavior: "deny", message: "The user declined it." }), "quiet");
   if (request.tool_name === "AskUserQuestion" && Array.isArray(input.questions)) {
-    const asked = input.questions.map((question, n) => choiceOf(question, `${id}-${n}`));
-    parts.push(...asked.map(({ node }) => node), element("div", { className: "answers" },
-      button("Answer", () => {
-        const answers = Object.fromEntries(asked.map(({ question, value }) => [question, value()]));
-        const open = Object.entries(answers).find(([, value]) => !value);
-        if (open) return alert(`No answer is chosen for: ${open[0]}`);
-        respond({ behavior: "allow", updatedInput: { ...input, answers } });
-      }), deny("Decline")));
-  } else {
-    const { tool_name: tool, display_name: title } = request;
-    parts.push(element("strong", { textContent: `Claude Code asks to use ${title && title !== tool ? `${title} (${tool})` : tool}` }));
-    if (request.description) parts.push(element("div", { textContent: request.description }));
-    if (request.decision_reason) parts.push(element("div", { textContent: request.decision_reason }));
-    // All of the input shows, since all of it is allowed. A plan and a command read better as such.
-    const { plan, command: line, ...rest } = input;
-    const isPlan = tool === "ExitPlanMode" && typeof plan === "string";
-    const isCommand = tool === "Bash" && typeof line === "string" && plan === undefined;
-    if (isPlan) parts.push(element("div", { className: "markdown" }, markdown(plan)));
-    if (isCommand) parts.push(element("pre", { textContent: line }));
-    const others = isPlan ? { ...rest, ...(line === undefined ? {} : { command: line }) } : isCommand ? rest : input;
-    if (!(isPlan || isCommand) || Object.keys(others).length) parts.push(element("pre", { textContent: JSON.stringify(others, null, 2) }));
-    parts.push(element("div", { className: "answers" }, button("Allow", () => respond({ behavior: "allow", updatedInput: input })), deny("Deny")));
+    return askingNode(input, (answers) => respond({ behavior: "allow", updatedInput: { ...input, answers } }), deny("Decline"));
   }
-  return element("div", { className: "question", role: "group", ariaLabel: "A question of Claude Code" }, ...parts);
+  const { tool_name: tool, display_name: title } = request;
+  const parts = [element("div", { className: "ask", textContent: `Claude Code asks to use ${title && title !== tool ? `${title} (${tool})` : tool}` })];
+  if (request.description) parts.push(element("div", { textContent: request.description }));
+  if (request.decision_reason) parts.push(element("div", { className: "about", textContent: request.decision_reason }));
+  // All of the input shows, since all of it is allowed. A plan and a command read better as such.
+  const { plan, command: line, ...rest } = input;
+  const isPlan = tool === "ExitPlanMode" && typeof plan === "string";
+  const isCommand = tool === "Bash" && typeof line === "string" && plan === undefined;
+  if (isPlan) parts.push(element("div", { className: "markdown" }, markdown(plan)));
+  if (isCommand) parts.push(element("pre", { textContent: line }));
+  const others = isPlan ? { ...rest, ...(line === undefined ? {} : { command: line }) } : isCommand ? rest : input;
+  if (!(isPlan || isCommand) || Object.keys(others).length) parts.push(element("pre", { textContent: JSON.stringify(others, null, 2) }));
+  return element("div", { className: "question", role: "group", ariaLabel: "A question of Claude Code" },
+    element("div", { className: "body" }, ...parts),
+    element("div", { className: "footer" }, deny("Deny"), element("span", { className: "spacer" }),
+      button("Allow", () => respond({ behavior: "allow", updatedInput: input }), "primary")));
 }
 
-// One question with its options and a field for another answer: its node, and what is chosen.
-function choiceOf({ question, header, options, multiSelect }, group) {
-  const kind = multiSelect ? "checkbox" : "radio";
-  const boxes = (Array.isArray(options) ? options : []).map((option) => {
-    const box = element("input", { type: kind, name: group, value: option.label });
-    return { box, node: element("label", {}, box, element("span", {}, element("strong", { textContent: option.label }),
-      ...(option.description ? [element("span", { className: "about", textContent: option.description })] : []))) };
+// The questions of `AskUserQuestion` as one card, as Claude's own: one question at a time, its
+// options as rows with a letter, and "Something else" last, which opens a field below it. A footer
+// pages between the questions and sends them all once each has an answer.
+function askingNode(input, send, decline) {
+  const asked = input.questions.map((question, n) => choiceOf(question, n, () => moved(n)));
+  let at = 0;
+  const count = element("span", { className: "count" });
+  const previous = element("button", { type: "button", className: "icon", textContent: "‹", ariaLabel: "Previous question" });
+  const next = element("button", { type: "button", className: "icon", textContent: "›", ariaLabel: "Next question" });
+  const pager = element("div", { className: "pager", hidden: asked.length < 2 }, previous, count, next);
+  const sendButton = element("button", { type: "button", className: "primary send-answers", textContent: asked.length > 1 ? "Send all" : "Send" });
+  const card = element("div", { className: "question asking", role: "group", ariaLabel: "A question of Claude Code", tabIndex: -1 },
+    ...asked.map(({ node }) => node),
+    element("div", { className: "footer" }, decline, element("span", { className: "spacer" }), pager, sendButton));
+  // A choice and Enter in the field take the focus into the question shown (`into`); the pager
+  // keeps it where it is, unless the page it was on hides or its button turns disabled.
+  const show = (n, into = false) => {
+    const within = card.contains(document.activeElement);
+    at = Math.max(0, Math.min(asked.length - 1, n));
+    asked.forEach(({ node }, i) => { node.hidden = i !== at; });
+    count.textContent = `${at + 1} of ${asked.length}`;
+    previous.disabled = at === 0;
+    next.disabled = at === asked.length - 1;
+    if (!within) return;
+    if (into) asked[at].focus();
+    else if (!card.contains(document.activeElement) || document.activeElement.closest("[hidden]") || document.activeElement.disabled) card.focus();
+  };
+  const update = () => { sendButton.disabled = asked.some(({ value }) => !value()); };
+  // The next question without an answer after the nth, the nth itself last.
+  const open = (n) => [...asked.keys()].map((i) => (n + 1 + i) % asked.length).find((i) => !asked[i].value());
+  // A single choice moves on to the next question without an answer, where there is one.
+  function moved(n) {
+    update();
+    if (asked[n].multiSelect || asked[n].isOther()) return;
+    if (open(n) !== undefined) show(open(n), true);
+  }
+  previous.addEventListener("click", () => show(at - 1));
+  next.addEventListener("click", () => show(at + 1));
+  card.addEventListener("input", update);
+  sendButton.addEventListener("click", () => {
+    if (asked.some(({ value }) => !value())) return;
+    send(Object.fromEntries(asked.map(({ question, value }) => [question, value()])));
   });
-  const other = element("input", { type: "text", placeholder: "Another answer", ariaLabel: `Another answer: ${question}` });
-  // Another answer takes the place of a single choice.
-  other.addEventListener("input", () => { if (!multiSelect && other.value.trim()) for (const { box } of boxes) box.checked = false; });
-  for (const { box } of boxes) box.addEventListener("change", () => { if (!multiSelect && box.checked) other.value = ""; });
+  // Its letter chooses a row, and the arrows page, unless the focus is in a field. Enter in the
+  // field goes on to the next question without an answer, and sends where none is left.
+  card.addEventListener("keydown", (event) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target.matches("input, textarea")) {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      const left = open(at);
+      if (left === undefined) sendButton.click();
+      else if (left !== at) show(left, true);
+      return;
+    }
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      show(at + (event.key === "ArrowLeft" ? -1 : 1));
+    } else if (/^[a-z]$/i.test(event.key)) {
+      const row = asked[at].rows[event.key.toLowerCase().charCodeAt(0) - 97];
+      if (!row) return;
+      row.click();
+    } else {
+      return;
+    }
+    event.preventDefault();
+  });
+  show(0);
+  update();
+  return card;
+}
+
+// One question: its node, the rows that choose, and what is chosen. "Something else" takes the
+// place of a single choice, and stands beside several; chosen off, it keeps its text unsent. The
+// rows of a single choice are one stop of Tab, as radio buttons are; the up and down arrows move
+// the focus between the rows of either kind.
+function choiceOf({ question, header, options, multiSelect }, n, changed) {
+  const role = multiSelect ? "checkbox" : "radio";
+  const letter = (i) => element("span", { className: "letter", ariaHidden: "true", textContent: String.fromCharCode(65 + i) });
+  const mark = () => element("span", { className: "mark", ariaHidden: "true", textContent: "✓" });
+  const listed = Array.isArray(options) ? options : [];
+  const rows = listed.map((option, i) => element("div", { className: "option", role, ariaChecked: "false", tabIndex: 0 },
+    letter(i), element("span", { className: "text" }, element("span", { className: "label", textContent: option.label }),
+      ...(option.description ? [element("span", { className: "about", textContent: option.description })] : [])), mark()));
+  rows.forEach((row, i) => { row.dataset.value = listed[i].label; });
+  const field = element("input", { type: "text", hidden: true, placeholder: "Your answer", ariaLabel: `Something else: ${question}` });
+  // The field stands beside its row, not in it: a radio's or a checkbox's children are not read.
+  const other = element("div", { className: "option other", role, ariaChecked: "false", tabIndex: 0 },
+    letter(rows.length), element("span", { className: "text" }, element("span", { className: "label", textContent: "Something else" })), mark());
+  const all = [...rows, other];
+  const isChecked = (row) => row.ariaChecked === "true";
+  const check = (row, on) => {
+    row.ariaChecked = String(on);
+    if (row !== other) return;
+    field.hidden = !on;
+    if (on) field.focus();
+  };
+  // The row that Tab reaches in a single choice: the one last focused or chosen, else the first.
+  const rove = (to) => { if (!multiSelect) for (const row of all) row.tabIndex = row === to ? 0 : -1; };
+  rove(all[0]);
+  for (const row of all) {
+    const choose = () => {
+      if (multiSelect) check(row, !isChecked(row));
+      else for (const each of all) check(each, each === row);
+      rove(row);
+      changed();
+    };
+    row.addEventListener("click", choose);
+    row.addEventListener("focus", () => rove(row));
+    row.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        all[(all.indexOf(row) + (event.key === "ArrowDown" ? 1 : all.length - 1)) % all.length].focus();
+        return;
+      }
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      event.stopPropagation();
+      choose();
+    });
+  }
+  const groupRole = multiSelect ? "group" : "radiogroup";
   return {
     question,
-    value: () => [...boxes.filter(({ box }) => box.checked).map(({ box }) => box.value), other.value.trim()].filter(Boolean).join(", "),
-    node: element("fieldset", {}, element("legend", { textContent: header ? `${header}: ${question}` : question }),
-      ...boxes.map(({ node }) => node), other),
+    multiSelect,
+    rows: all,
+    isOther: () => isChecked(other),
+    focus: () => (all.find(isChecked) ?? all[0]).focus(),
+    value: () => [...rows.filter(isChecked).map((row) => row.dataset.value), isChecked(other) ? field.value.trim() : ""].filter(Boolean).join(", "),
+    node: element("div", { className: "page", role: "group", ariaLabel: `Question ${n + 1}: ${question}` },
+      ...(header ? [element("span", { className: "chip", textContent: header })] : []),
+      element("div", { className: "ask", textContent: question }),
+      element("div", { className: "options", role: groupRole, ariaLabel: question }, ...all, field)),
   };
 }
 

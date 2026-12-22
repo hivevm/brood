@@ -986,6 +986,19 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
 /// prompt, and answers once that is allowed. It writes its arguments to `started` and the answers
 /// it gets to `answered`.
 fn speaking(home: &std::path::Path, claude: &str) {
+    speaking_with(
+        home,
+        claude,
+        "Bash",
+        &json!({ "command": "ls /srv", "description": "List the folder" }),
+    );
+}
+
+/// A Claude Code as `speaking`, which asks to use `tool` with `input` for each prompt. The input
+/// must hold no `'`, since the script quotes it so.
+fn speaking_with(home: &std::path::Path, claude: &str, tool: &str, input: &Value) {
+    let input = input.to_string();
+    assert!(!input.contains('\''), "{input}");
     let script = r##"#!/bin/sh
 cd "$(dirname "$0")" || exit 1
 if [ "$1" = agents ]; then cat agents.json; exit; fi
@@ -1008,9 +1021,9 @@ while read -r line; do
       printf '%s\n' "$line" | sed "s/\"session_id\":\"\"/\"session_id\":\"$id\",\"isReplay\":true/"
       say '{"type":"text","text":"I look at the folder first."}'
       tool=tool-$n
-      input='{"command":"ls /srv","description":"List the folder"}'
-      say '{"type":"tool_use","id":"'$tool'","name":"Bash","input":'"$input"'}'
-      echo '{"type":"control_request","request_id":"may-'$tool'","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"'$tool'","input":'"$input"'}}';;
+      input='@INPUT@'
+      say '{"type":"tool_use","id":"'$tool'","name":"@TOOL@","input":'"$input"'}'
+      echo '{"type":"control_request","request_id":"may-'$tool'","request":{"subtype":"can_use_tool","tool_name":"@TOOL@","tool_use_id":"'$tool'","input":'"$input"'}}';;
     *'"type":"control_response"'*)
       printf '%s\n' "$line" >>answered
       printf '{"type":"user","session_id":"%s","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"one-file"}]}}\n' "$id" "$tool"
@@ -1018,7 +1031,9 @@ while read -r line; do
       printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"The folder holds one file."}\n' "$id";;
   esac
 done
-"##;
+"##
+    .replace("@TOOL@", tool)
+    .replace("@INPUT@", &input);
     std::fs::write(claude, script).unwrap();
     std::fs::write(home.join("agents.json"), "[]").unwrap();
 }
@@ -1091,6 +1106,461 @@ async fn the_chat_shows_the_answers_and_the_tools_and_passes_a_permission_on() {
     // Both prompts went to one Claude Code.
     let started = std::fs::read_to_string(home.join("started")).unwrap();
     assert_eq!(started.lines().count(), 1, "{started}");
+}
+
+/// The page of a question of `AskUserQuestion` that shows, and its rows.
+const SHOWN: &str = "document.querySelector('#questions .question .page:not([hidden])')";
+
+/// The row of the shown page whose label is `label`, or the row "Something else".
+fn row(label: &str) -> String {
+    format!(
+        "[...{SHOWN}.querySelectorAll('[role=\"radio\"], [role=\"checkbox\"]')]\
+         .find((r) => r.querySelector('.label').textContent === '{label}')"
+    )
+}
+
+/// The button of the card that sends the answers.
+const SEND: &str = "document.querySelector('#questions .question .send-answers')";
+
+/// Opens the chat of `alpha` where Claude Code asks `questions` by `AskUserQuestion` for the first
+/// prompt, and waits for the card. The server must outlive the page.
+async fn asked(case: &str, questions: Value) -> Option<(Page, std::path::PathBuf, Served)> {
+    let (home, _, claude) = conversations(case);
+    speaking_with(
+        &home,
+        &claude,
+        "AskUserQuestion",
+        &json!({ "questions": questions }),
+    );
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let mut page = Page::open(&served, case).await?;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    // A dialog would stop the page; what it says shows in the failure.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
+        .await;
+    prompt(&mut page, "Ask me.").await;
+    page.until(&format!("{SHOWN} !== null")).await;
+    // While Claude Code waits, a badge says so.
+    page.until(
+        "document.querySelector('#questions .needs-input')?.textContent === 'Needs your input'",
+    )
+    .await;
+    Some((page, home, served))
+}
+
+/// What Claude Code was answered, once it was.
+async fn answered(page: &mut Page, home: &std::path::Path) -> Value {
+    page.until(&format!("{QUESTION} === null")).await;
+    // The badge goes with the card it stood under.
+    page.until("document.querySelector('#questions .needs-input') === null")
+        .await;
+    let since = Instant::now();
+    loop {
+        if let Ok(text) = std::fs::read_to_string(home.join("answered"))
+            && let Some(line) = text.lines().next()
+        {
+            let answer: Value = serde_json::from_str(line).unwrap();
+            return answer["response"]["response"].clone();
+        }
+        assert!(since.elapsed() < WAIT, "Claude Code got no answer");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// A key pressed and let go on what has the focus.
+async fn press(page: &mut Page, key: &str) {
+    let (code, text, number) = match key {
+        "ArrowLeft" => (key.to_string(), String::new(), 37),
+        "ArrowUp" => (key.to_string(), String::new(), 38),
+        "ArrowRight" => (key.to_string(), String::new(), 39),
+        "ArrowDown" => (key.to_string(), String::new(), 40),
+        "Enter" => (key.to_string(), "\r".to_string(), 13),
+        letter => (
+            format!("Key{}", letter.to_uppercase()),
+            letter.to_string(),
+            u32::from(letter.to_uppercase().as_bytes()[0]),
+        ),
+    };
+    for kind in ["keyDown", "keyUp"] {
+        let text = if kind == "keyDown" { text.as_str() } else { "" };
+        page.call(
+            "Input.dispatchKeyEvent",
+            json!({ "type": kind, "key": key, "code": code, "windowsVirtualKeyCode": number, "text": text }),
+        )
+        .await;
+    }
+}
+
+fn two_questions() -> Value {
+    json!([
+        { "question": "Which database?", "header": "Store", "multiSelect": false, "options": [
+            { "label": "Postgres", "description": "A server of its own" },
+            { "label": "SQLite", "description": "A file" },
+        ] },
+        { "question": "Which port?", "header": "Port", "multiSelect": false, "options": [
+            { "label": "5432", "description": "The usual one" },
+            { "label": "8080", "description": "Another" },
+        ] },
+    ])
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_question_card_pages_between_its_questions_and_a_choice_moves_to_the_next() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let Some((mut page, home, _served)) = asked("ask-pages", two_questions()).await else {
+        return;
+    };
+    let count = format!("{QUESTION}.querySelector('.pager .count').textContent");
+    let asks = format!("{SHOWN}.querySelector('.ask').textContent");
+    let previous = format!("{QUESTION}.querySelector('.pager [aria-label=\"Previous question\"]')");
+    let next = format!("{QUESTION}.querySelector('.pager [aria-label=\"Next question\"]')");
+    // One question shows at a time, with its header and its own label for the rows.
+    page.until(&format!(
+        "{count} === '1 of 2' && {asks} === 'Which database?' && {previous}.disabled && \
+         {SHOWN}.querySelector('.chip').textContent === 'Store' && \
+         {SHOWN}.querySelector('[role=\"radiogroup\"]').ariaLabel === 'Which database?' && \
+         {QUESTION}.querySelectorAll('.page:not([hidden])').length === 1"
+    ))
+    .await;
+    page.run(&format!("{next}.click()")).await;
+    page.until(&format!(
+        "{count} === '2 of 2' && {asks} === 'Which port?' && {next}.disabled"
+    ))
+    .await;
+    page.run(&format!("{previous}.click()")).await;
+    page.until(&format!(
+        "{count} === '1 of 2' && {asks} === 'Which database?'"
+    ))
+    .await;
+    // A single choice moves on to the question not answered yet.
+    page.run(&format!("{}.click()", row("SQLite"))).await;
+    page.until(&format!("{count} === '2 of 2' && {asks} === 'Which port?'"))
+        .await;
+    page.run(&format!("{previous}.click()")).await;
+    page.until(&format!(
+        "{}.ariaChecked === 'true' && {}.ariaChecked === 'false' && \
+         {}.querySelector('.letter').textContent === 'B'",
+        row("SQLite"),
+        row("Postgres"),
+        row("SQLite")
+    ))
+    .await;
+    page.run(&format!("{next}.click()")).await;
+    page.run(&format!("{}.click()", row("8080"))).await;
+    // All are answered, so it stays where it is.
+    page.until(&format!(
+        "{count} === '2 of 2' && {}.ariaChecked === 'true'",
+        row("8080")
+    ))
+    .await;
+    page.run(&format!("{SEND}.click()")).await;
+    let response = answered(&mut page, &home).await;
+    assert_eq!(response["behavior"], "allow", "{response}");
+    assert_eq!(
+        response["updatedInput"],
+        json!({
+            "questions": two_questions(),
+            "answers": { "Which database?": "SQLite", "Which port?": "8080" },
+        })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn send_all_stays_disabled_until_every_question_has_an_answer_and_decline_denies() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let Some((mut page, home, _served)) = asked("ask-send-all", two_questions()).await else {
+        return;
+    };
+    page.until(&format!(
+        "{SEND}.textContent === 'Send all' && {SEND}.disabled"
+    ))
+    .await;
+    page.run(&format!("{}.click()", row("Postgres"))).await;
+    page.until(&format!(
+        "{SHOWN}.querySelector('.ask').textContent === 'Which port?'"
+    ))
+    .await;
+    assert_eq!(page.ask(&format!("{SEND}.disabled")).await, Ok(json!(true)));
+    // A click on it sends nothing.
+    page.run(&format!("{SEND}.click()")).await;
+    page.run(&format!("{}.click()", row("5432"))).await;
+    page.until(&format!("!{SEND}.disabled")).await;
+    assert!(!home.join("answered").exists());
+    // The user may still decline it all.
+    page.run(&format!(
+        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Decline').click()"
+    ))
+    .await;
+    let response = answered(&mut page, &home).await;
+    assert_eq!(
+        response,
+        json!({ "behavior": "deny", "message": "The user declined it." })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn something_else_becomes_a_field_whose_text_is_sent_in_place_of_a_choice() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let questions = json!([{ "question": "Which cache?", "header": "Cache", "multiSelect": false, "options": [
+        { "label": "None", "description": "No cache" },
+        { "label": "Memory", "description": "In the process" },
+    ] }]);
+    let Some((mut page, home, _served)) = asked("ask-else", questions.clone()).await else {
+        return;
+    };
+    let field = format!("{SHOWN}.querySelector('.other + input')");
+    // One question has no pages, and its button sends it alone.
+    page.until(&format!(
+        "{SEND}.textContent === 'Send' && {QUESTION}.querySelector('.pager').hidden && \
+         {}.querySelector('.letter').textContent === 'C' && {field}.hidden",
+        row("Something else")
+    ))
+    .await;
+    page.run(&format!("{}.click()", row("Memory"))).await;
+    page.until(&format!("!{SEND}.disabled")).await;
+    page.run(&format!("{}.click()", row("Something else")))
+        .await;
+    // It takes the place of the choice, and waits for its text.
+    page.until(&format!(
+        "!{field}.hidden && document.activeElement === {field} && \
+         {field}.ariaLabel === 'Something else: Which cache?' && \
+         {}.ariaChecked === 'false' && {}.ariaChecked === 'true' && {SEND}.disabled",
+        row("Memory"),
+        row("Something else")
+    ))
+    .await;
+    page.run(&format!(
+        "{field}.value = ' Redis '; {field}.dispatchEvent(new Event('input', {{ bubbles: true }}))"
+    ))
+    .await;
+    page.until(&format!("!{SEND}.disabled")).await;
+    page.run(&format!("{SEND}.click()")).await;
+    let response = answered(&mut page, &home).await;
+    assert_eq!(
+        response["updatedInput"],
+        json!({ "questions": questions, "answers": { "Which cache?": "Redis" } })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_multi_select_question_takes_several_options_and_something_else_beside_them() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let questions = json!([{ "question": "What runs?", "header": "Checks", "multiSelect": true, "options": [
+        { "label": "Lint", "description": "" },
+        { "label": "Test", "description": "" },
+        { "label": "Build", "description": "" },
+    ] }]);
+    let Some((mut page, home, _served)) = asked("ask-multi", questions.clone()).await else {
+        return;
+    };
+    page.until(&format!(
+        "{SHOWN}.querySelector('[role=\"group\"]').ariaLabel === 'What runs?' && \
+         {SHOWN}.querySelectorAll('[role=\"checkbox\"]').length === 4 && \
+         {SHOWN}.querySelectorAll('[role=\"radio\"]').length === 0"
+    ))
+    .await;
+    for label in ["Build", "Lint", "Test", "Test"] {
+        page.run(&format!("{}.click()", row(label))).await;
+    }
+    page.run(&format!("{}.click()", row("Something else")))
+        .await;
+    let field = format!("{SHOWN}.querySelector('.other + input')");
+    page.until(&format!(
+        "{}.ariaChecked === 'true' && {}.ariaChecked === 'true' && {}.ariaChecked === 'false' && \
+         !{field}.hidden",
+        row("Lint"),
+        row("Build"),
+        row("Test")
+    ))
+    .await;
+    page.run(&format!(
+        "{field}.value = 'Docs'; {field}.dispatchEvent(new Event('input', {{ bubbles: true }}))"
+    ))
+    .await;
+    page.run(&format!("{SEND}.click()")).await;
+    let response = answered(&mut page, &home).await;
+    assert_eq!(
+        response["updatedInput"],
+        json!({ "questions": questions, "answers": { "What runs?": "Lint, Build, Docs" } })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_letter_keys_choose_an_option_and_the_arrow_keys_page() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let Some((mut page, home, _served)) = asked("ask-keys", two_questions()).await else {
+        return;
+    };
+    let asks = format!("{SHOWN}.querySelector('.ask').textContent");
+    page.run(&format!("{QUESTION}.focus()")).await;
+    press(&mut page, "ArrowRight").await;
+    page.until(&format!("{asks} === 'Which port?'")).await;
+    press(&mut page, "ArrowLeft").await;
+    page.until(&format!("{asks} === 'Which database?'")).await;
+    press(&mut page, "b").await;
+    page.until(&format!("{asks} === 'Which port?'")).await;
+    // The letter of "Something else" opens its field, where a letter is text.
+    press(&mut page, "c").await;
+    let field = format!("{SHOWN}.querySelector('.other + input')");
+    page.until(&format!("document.activeElement === {field}"))
+        .await;
+    press(&mut page, "a").await;
+    page.until(&format!(
+        "{field}.value === 'a' && {}.ariaChecked === 'false' && !{SEND}.disabled",
+        row("5432")
+    ))
+    .await;
+    page.run(&format!("{SEND}.click()")).await;
+    let response = answered(&mut page, &home).await;
+    assert_eq!(
+        response["updatedInput"]["answers"],
+        json!({ "Which database?": "SQLite", "Which port?": "a" })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_focus_moves_into_the_next_question_and_its_rows_are_one_tab_stop() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let Some((mut page, home, _served)) = asked("ask-focus", two_questions()).await else {
+        return;
+    };
+    let asks = format!("{SHOWN}.querySelector('.ask').textContent");
+    let stops = format!("{SHOWN}.querySelectorAll('[role=\"radio\"][tabindex=\"0\"]').length");
+    // A group of radio rows is one stop of Tab, as a group of radio buttons is.
+    page.until(&format!("{stops} === 1")).await;
+    page.run(&format!("{QUESTION}.focus()")).await;
+    press(&mut page, "b").await;
+    // The choice moves on, and the focus with it, into the next question's first row.
+    page.until(&format!(
+        "{asks} === 'Which port?' && document.activeElement === {} && {stops} === 1",
+        row("5432")
+    ))
+    .await;
+    // The arrow keys move the focus between the rows, and choose none.
+    press(&mut page, "ArrowDown").await;
+    page.until(&format!(
+        "document.activeElement === {} && {}.ariaChecked === 'false' && \
+         {SHOWN}.querySelector('[tabindex=\"0\"]') === {}",
+        row("8080"),
+        row("8080"),
+        row("8080")
+    ))
+    .await;
+    press(&mut page, "ArrowUp").await;
+    page.until(&format!("document.activeElement === {}", row("5432")))
+        .await;
+    press(&mut page, "a").await;
+    page.run(&format!("{SEND}.click()")).await;
+    let response = answered(&mut page, &home).await;
+    assert_eq!(
+        response["updatedInput"]["answers"],
+        json!({ "Which database?": "SQLite", "Which port?": "5432" })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pager_keeps_the_focus_where_it_is() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let mut three = two_questions();
+    three.as_array_mut().unwrap().push(json!(
+        { "question": "Which user?", "header": "User", "multiSelect": false, "options": [
+            { "label": "root", "description": "" },
+        ] }
+    ));
+    let Some((mut page, _home, _served)) = asked("ask-pager-focus", three).await else {
+        return;
+    };
+    let count = format!("{QUESTION}.querySelector('.pager .count').textContent");
+    let next = format!("{QUESTION}.querySelector('.pager [aria-label=\"Next question\"]')");
+    page.run(&format!("{next}.focus()")).await;
+    // Enter on › pages, and a second Enter pages again rather than choosing a row.
+    press(&mut page, "Enter").await;
+    page.until(&format!(
+        "{count} === '2 of 3' && document.activeElement === {next}"
+    ))
+    .await;
+    press(&mut page, "Enter").await;
+    page.until(&format!(
+        "{count} === '3 of 3' && {SHOWN}.querySelector('[aria-checked=\"true\"]') === null"
+    ))
+    .await;
+    // › is disabled on the last page; the focus stays in the card, so the keys still act there.
+    page.until(&format!(
+        "{QUESTION}.contains(document.activeElement) && !document.activeElement.disabled"
+    ))
+    .await;
+    press(&mut page, "ArrowLeft").await;
+    page.until(&format!("{count} === '2 of 3'")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enter_in_the_field_goes_on_to_the_open_question_and_sends_the_last() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let Some((mut page, home, _served)) = asked("ask-enter", two_questions()).await else {
+        return;
+    };
+    let asks = format!("{SHOWN}.querySelector('.ask').textContent");
+    let field = format!("{SHOWN}.querySelector('.other + input')");
+    page.run(&format!("{QUESTION}.focus()")).await;
+    press(&mut page, "c").await;
+    page.until(&format!("document.activeElement === {field}"))
+        .await;
+    press(&mut page, "m").await;
+    press(&mut page, "Enter").await;
+    // Enter in the field goes on to the question without an answer.
+    page.until(&format!(
+        "{asks} === 'Which port?' && document.activeElement === {}",
+        row("5432")
+    ))
+    .await;
+    press(&mut page, "c").await;
+    page.until(&format!("document.activeElement === {field}"))
+        .await;
+    press(&mut page, "x").await;
+    assert!(!home.join("answered").exists());
+    // Where every question has an answer, it sends them.
+    press(&mut page, "Enter").await;
+    let response = answered(&mut page, &home).await;
+    assert_eq!(
+        response["updatedInput"]["answers"],
+        json!({ "Which database?": "m", "Which port?": "x" })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn something_else_keeps_its_text_when_it_is_chosen_off_and_on_again() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let questions = json!([{ "question": "What runs?", "header": "Checks", "multiSelect": true, "options": [
+        { "label": "Lint", "description": "" },
+    ] }]);
+    let Some((mut page, home, _served)) = asked("ask-else-kept", questions.clone()).await else {
+        return;
+    };
+    let field = format!("{SHOWN}.querySelector('.other + input')");
+    let other = row("Something else");
+    page.run(&format!("{other}.click()")).await;
+    page.run(&format!(
+        "{field}.value = 'Docs'; {field}.dispatchEvent(new Event('input', {{ bubbles: true }}))"
+    ))
+    .await;
+    page.until(&format!("!{SEND}.disabled")).await;
+    // A stray click chooses it off: its text no longer counts, and comes back with it.
+    page.run(&format!("{other}.click()")).await;
+    page.until(&format!("{field}.hidden && {SEND}.disabled"))
+        .await;
+    page.run(&format!("{other}.click()")).await;
+    page.until(&format!(
+        "!{field}.hidden && {field}.value === 'Docs' && !{SEND}.disabled"
+    ))
+    .await;
+    page.run(&format!("{SEND}.click()")).await;
+    let response = answered(&mut page, &home).await;
+    assert_eq!(
+        response["updatedInput"],
+        json!({ "questions": questions, "answers": { "What runs?": "Docs" } })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
