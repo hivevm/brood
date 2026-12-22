@@ -1719,7 +1719,9 @@ async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_s
     //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-35 G-36
     // Each row holds lines of Claude Code, in its transcript or in its live output, and what the
     // chat shows of them: the messages `spoken` reads of each line, as `grouped` puts them together.
-    // A row names what it must show of a message, and need not name all of it.
+    // A row names what it must show of a message, and need not name all of it. Each line of a row
+    // must be of a kind the chat knows, so that a row that shows nothing is not passed by a line
+    // it skips unread.
     let table: Value = serde_json::from_str(include_str!("lines.json")).unwrap();
     let address = fixture(reader()).await;
     let Some(mut page) = Page::open_url(&format!("http://{address}/"), "lines").await else {
@@ -1728,9 +1730,11 @@ async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_s
     page.until("window.conversations !== undefined").await;
     let shown = page
         .ask(&format!(
-            "(() => {{ const {{ spoken, grouped }} = window.conversations; \
-             return {table}.map((row) => grouped(row.lines.flatMap((line) => \
-               spoken(line, row.from ? Date.parse(row.from) : null)))); }})()"
+            "(() => {{ const {{ spoken, grouped, messagesOf }} = window.conversations; \
+             return {table}.map((row) => ({{ \
+               known: messagesOf(row.lines.map((line) => JSON.stringify(line)).join('\\n')).known, \
+               shows: grouped(row.lines.flatMap((line) => \
+                 spoken(line, row.from ? Date.parse(row.from) : null))) }})); }})()"
         ))
         .await
         .unwrap();
@@ -1739,11 +1743,18 @@ async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_s
     let wrong: Vec<String> = rows
         .iter()
         .zip(shown.as_array().unwrap())
-        .filter(|(row, shown)| !holds(shown, &row["shows"]))
-        .map(|(row, shown)| {
+        .filter(|(row, read)| {
+            read["known"] != json!(row["lines"].as_array().unwrap().len())
+                || !holds(&read["shows"], &row["shows"])
+        })
+        .map(|(row, read)| {
             format!(
-                "{}:\n  shows    {shown}\n  must show {}",
-                row["about"], row["shows"]
+                "{}:\n  knows     {} of {} lines\n  shows     {}\n  must show {}",
+                row["about"],
+                read["known"],
+                row["lines"].as_array().unwrap().len(),
+                read["shows"],
+                row["shows"]
             )
         })
         .collect();

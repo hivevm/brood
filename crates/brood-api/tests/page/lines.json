@@ -36,7 +36,7 @@
     "shows": [{ "role": "tools", "tools": [{ "id": "toolu-t1", "name": "Bash", "about": "List the folder", "result": { "id": "toolu-t1", "text": "one-file", "failed": false } }] }]
   },
   {
-    "about": "a tool call and its failed result, live",
+    "about": "a tool call and its failed result, live. The result line has a uuid here, and the fake speaking() of mod.rs gives it none: claude.js speaks no live line without a uuid, so such a result never reaches spoken",
     "lines": [
       { "type": "assistant", "message": { "id": "msg-2", "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu-l1", "name": "Read", "input": { "file_path": "/srv/gone.txt" } }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-tool" },
       { "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu-l1", "content": [{ "type": "text", "text": "File does not exist." }], "is_error": true }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-result" }
