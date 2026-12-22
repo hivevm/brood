@@ -425,7 +425,11 @@ The files and processes services ride the same tunnel (G-7):
    label `brood.from-url` that it is of a Git URL, step 1 runs again by the rules of one. A
    container without that label counts as such where `clones.json` names the folder. Brood looks
    such a folder up before step 1, and one with a link on the way to its Definition too
-   ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). It refuses a
+   ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). The steps of
+   step 1 that check the Definition stand once, in `workspace::Checking`, for each source. One
+   function of the module `profiles` reads the label `brood.logins`. A start of an existing
+   container, a rebuild, and the removal of a login profile each refuse a label it cannot read and
+   name it. It refuses a
    name another source holds, and starts again the container of the same source where it is stopped.
 3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`

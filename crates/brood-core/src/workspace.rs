@@ -407,10 +407,10 @@ fn plan_folder(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
     from_url: bool,
-    settled: impl Into<Settled>,
+    settled: Settled,
     (choice, trust): (Logins, Trust),
 ) -> Result<Plan, CoreError> {
-    let Settled { request, filled } = settled.into();
+    let Settled { request, filled } = settled;
     // One spelling per folder: a trailing slash, `..`, or a symbolic link names the same source.
     let source = std::fs::canonicalize(folder)
         .map_err(|e| refuse(format!("{} is no folder: {e}", folder.display())))?;
@@ -424,17 +424,13 @@ fn plan_folder(
             let file = brood_devcontainer::find(&source).unwrap_or_else(|_| source.clone());
             definition_error(&file, e)
         })?;
-    check_env_names(&definition)?;
-    // The socket's mount is left out first, so that the logins do not judge it.
-    crate::socket::leave_out_engine_socket(&mut definition, env)?;
-    guard.refuse(&definition).map_err(|e| trust.explain(e))?;
-    let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
-    if from_url {
-        host_access::refuse_unfollowed(&definition)?;
+    let (logins, host_access) = Checking {
+        env,
+        read: guard.into_read(),
+        chosen: (&choice, &trust),
+        allowed: from_url.then_some(&request.allowed),
     }
-    let host_access = from_url
-        .then(|| host_access::beyond(&mut definition, Some(&source), &request.allowed))
-        .flatten();
+    .check(&mut definition, Some(&source))?;
     Ok(Plan {
         name,
         source: source.display().to_string(),
@@ -472,6 +468,11 @@ impl<'a> LoginVariables<'a> {
         }
     }
 
+    /// The variables of a login that the Definition read.
+    fn into_read(self) -> Vec<String> {
+        self.read.into_inner().unwrap()
+    }
+
     fn read(&self, name: &str) -> Option<String> {
         let withheld = Login::ALL
             .into_iter()
@@ -482,12 +483,49 @@ impl<'a> LoginVariables<'a> {
         }
         (self.env)(name)
     }
+}
+
+/// What the check of a Definition knows of its start: the host's environment, the variables of a
+/// login the Definition read, the logins chosen and why, and for a Git URL's Definition what the
+/// start allows of the host.
+struct Checking<'a> {
+    env: &'a dyn Fn(&str) -> Option<String>,
+    read: Vec<String>,
+    chosen: (&'a Logins, &'a Trust),
+    allowed: Option<&'a Allowed>,
+}
+
+impl Checking<'_> {
+    /// Checks `definition` by the same steps for every source, before the engine makes anything,
+    /// and leaves out what Brood replaces: the engine's socket and the Definition's own mounts of
+    /// a login. Gives the logins the Workspace gets and, for a Git URL's Definition whose clone
+    /// lies at `clone` on the host, or in the volume without one, what it asks of the host beyond
+    /// what the start allows (SEC-logins-sourced-per-program §3, §4, SEC-engine-socket-kept-out,
+    /// SEC-host-access-asked-each-start §4).
+    fn check(
+        &self,
+        definition: &mut Definition,
+        clone: Option<&Path>,
+    ) -> Result<(Shared, Option<HostAccess>), CoreError> {
+        let (choice, trust) = self.chosen;
+        check_env_names(definition)?;
+        // The socket's mount is left out first, so that the logins do not judge it.
+        crate::socket::leave_out_engine_socket(definition, self.env)?;
+        self.refuse_logins(definition)
+            .map_err(|e| trust.explain(e))?;
+        let logins = logins(definition, self.env, choice).map_err(|e| trust.explain(e))?;
+        let Some(allowed) = self.allowed else {
+            return Ok((logins, None));
+        };
+        host_access::refuse_unfollowed(definition)?;
+        Ok((logins, host_access::beyond(definition, clone, allowed)))
+    }
 
     /// Refuses `definition` where it read a variable of a login, or where a mount of it reaches
     /// one, before any call to the engine. The refusal tells the first cause, a variable before a
     /// mount, and names each login that any of them reaches.
-    fn refuse(&self, definition: &Definition) -> Result<(), CoreError> {
-        let read = self.read.lock().unwrap();
+    fn refuse_logins(&self, definition: &Definition) -> Result<(), CoreError> {
+        let (read, choice) = (&self.read, self.chosen.0);
         let of = |login: &Login| {
             read.iter()
                 .any(|n| login.token_variables().contains(&n.as_str()))
@@ -505,7 +543,7 @@ impl<'a> LoginVariables<'a> {
             )
         });
         // The mounts as `logins` judges them, on a copy: it takes mounts out of what it changes.
-        let mounts = match claude::apply(&mut definition.clone(), self.env, self.choice) {
+        let mounts = match claude::apply(&mut definition.clone(), self.env, choice) {
             Err(CoreError::Logins { logins, message }) => Some((message, logins)),
             _ => None,
         };
@@ -736,8 +774,9 @@ impl Phase {
     }
 }
 
-/// What the caller asks of a start beyond the defaults, and nothing the settings fill in: those
-/// come as `Filled`, made by `settings` (API-settings-hold-without-restart §3).
+/// What the caller asks of a start, with `start.claude` and `start.gh` where it names none; the
+/// rest the settings fill in comes as `Filled`, made by `settings`
+/// (API-settings-hold-without-restart §3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Request {
     /// Run a Git URL's `initializeCommand` on the host (SEC-lifecycle-and-host-commands §4).
@@ -864,10 +903,9 @@ async fn plan_source<'b, B: Backend + 'b>(
     into: Option<&Path>,
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
-    settled: impl Into<Settled>,
+    settled: Settled,
     progress: Progress<'_>,
 ) -> Result<(&'b B, Plan), CoreError> {
-    let settled: Settled = settled.into();
     if git::is_url(source) {
         let backend = connect()?;
         // Nothing is cloned for a URL that has its clone in the volume already.
@@ -919,9 +957,8 @@ pub(crate) async fn plan_by_folder<'b, B: Backend + 'b>(
     connect: impl FnOnce() -> Result<&'b B, CoreError>,
     source: &Path,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
-    settled: impl Into<Settled>,
+    settled: Settled,
 ) -> Result<(&'b B, Plan), CoreError> {
-    let settled: Settled = settled.into();
     let local = |settled: Settled| {
         let chosen = (settled.logins_of(false), Trust::Unasked);
         plan_folder(source, env, false, settled, chosen)
@@ -989,8 +1026,8 @@ async fn plan_again<B: Backend>(
         .map_err(|e| refuse(format!("cannot open {}: {e}", source.display())))?;
     git::check_host_clone(&folder, env)
         .map_err(|e| refuse(format!("{e}. {}", host_access::made_local(&folder))))?;
-    let has = container.labels.get(LOGINS_LABEL);
-    let has = has.and_then(|l| Logins::parse(l).ok());
+    let name = container.labels.get(NAME_LABEL).unwrap_or(&container.id);
+    let has = crate::profiles::logins_of_label(&container.labels, name)?;
     settled.request.logins = settled.request.logins.or(has);
     let chosen = (settled.logins_of(true), Trust::Unasked);
     plan_clone(backend, &folder, env, settled, chosen).await
@@ -1085,15 +1122,12 @@ pub async fn plan_url_with<B: Backend>(
         name: &name,
     };
     // Read before any await: the guard holds the host's environment, which crosses no thread.
-    let mut definition = {
+    let (mut definition, read) = {
         let guard = LoginVariables::new(env, &choice);
-        let mut definition =
+        let definition =
             brood_devcontainer::resolve_from(origin, &file, &text, &|name| guard.read(name))
                 .map_err(|e| definition_error(&file, e))?;
-        // The socket's mount is left out first, so that the logins do not judge it.
-        crate::socket::leave_out_engine_socket(&mut definition, env)?;
-        guard.refuse(&definition).map_err(|e| trust.explain(e))?;
-        definition
+        (definition, guard.into_read())
     };
     if !definition.features.is_empty() {
         // The lockfile beside the Definition, as a path in the clone.
@@ -1106,11 +1140,15 @@ pub async fn plan_url_with<B: Backend>(
                 .map_err(|e| definition_error(&lock, e))?;
         }
     }
-    check_env_names(&definition)?;
-    let logins = logins(&mut definition, env, &choice).map_err(|e| trust.explain(e))?;
-    host_access::refuse_unfollowed(&definition)?;
     let Settled { request, filled } = settled;
-    let host_access = host_access::beyond(&mut definition, None, &request.allowed);
+    // A temporary: the check holds the host's environment, which crosses no await.
+    let (logins, host_access) = Checking {
+        env,
+        read,
+        chosen: (&choice, &trust),
+        allowed: Some(&request.allowed),
+    }
+    .check(&mut definition, None)?;
     let own = Own::Volume(&name);
     let reaches_clones = reaches_clones(backend, &definition, own, &choice, &filled, env).await?;
     Ok(Plan {
@@ -1369,7 +1407,7 @@ pub(crate) async fn bring_up<B: Backend>(
     if let Step::Start(container) | Step::Running(container) = &decision.step {
         let labels = backend.inspect(container).await?.labels;
         let has = labels.get(LOGINS_LABEL);
-        logins = has.and_then(|l| Logins::parse(l).ok());
+        logins = crate::profiles::logins_of_label(&labels, &plan.name)?;
         // An entry speaks up only where the container has no login: one with another was asked for.
         let bare = has.is_none_or(|has| *has == Logins::NONE.to_string());
         let given = (bare && matches!(plan.trust, Trust::Given(_))).then_some(&plan.choice);
@@ -3168,7 +3206,7 @@ mod tests {
                 target,
                 "1000:1000",
                 &no_env,
-                request,
+                request.into(),
                 &|_| {},
             )
             .await
@@ -4025,7 +4063,7 @@ mod tests {
         );
         // A profile removed between the plan and the creation is not made again.
         let chosen = (Logins::parse("work").unwrap(), Trust::Unasked);
-        let mut planned = plan_folder(&local, &env, false, work(), chosen).unwrap();
+        let mut planned = plan_folder(&local, &env, false, work().into(), chosen).unwrap();
         planned.host_ids = None;
         std::fs::remove_dir_all(home.join(".config/brood/logins/work")).unwrap();
         let error = up(&FakeBackend::default(), planned).await.unwrap_err();
@@ -4358,54 +4396,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-host-access-asked-each-start API-workspace-rebuilt-from-its-definition
-    #[tokio::test]
-    async fn a_link_changed_until_the_old_container_is_gone_reaches_nothing() {
-        // A clone in the volume, whose running container is not held still, and one on the host
-        // whose container was stopped when the rebuild began and started since.
-        for (volume_clone, state) in [(true, "running"), (false, "exited")] {
-            let case = format!("late-link-{volume_clone}");
-            let (home, env) = env_with_profile(&case);
-            let data = home.join("data");
-            std::fs::create_dir(&data).unwrap();
-            let mount = format!("source={},target=/data,type=bind", data.display());
-            let definition = format!(r#"{{ "image": "debian", "mounts": ["{mount}"] }}"#);
-            let root = cloned_into(&case, &definition);
-            let source = root.join("hello").display().to_string();
-            let backend = FakeBackend::default();
-            let labels = [
-                (NAME_LABEL, "hello"),
-                (SOURCE_LABEL, &source),
-                (FROM_URL_LABEL, "true"),
-            ];
-            let summary = crate::ContainerSummary {
-                id: "old".into(),
-                labels: labels.map(|(k, v)| (k.to_string(), v.to_string())).into(),
-                state: state.into(),
-            };
-            backend.containers.lock().unwrap().push(summary);
-            let mut request = Settled::default();
-            request.request.allowed.paths.push(data.clone());
-            let planned =
-                crate::rebuild::plan(&backend, &source, true, "1:1", &env, request, &|_| {});
-            let mut plan = planned.await.unwrap();
-            plan.volume_clone = volume_clone;
-            let (from, to) = (data.clone(), home.clone());
-            let swap = move || {
-                std::fs::remove_dir(&from).unwrap();
-                std::os::unix::fs::symlink(&to, &from).unwrap();
-            };
-            *backend.on_remove.lock().unwrap() = Some(("old".into(), Box::new(swap)));
-            let replaced = crate::rebuild::replace(&backend, plan, false, false, &|_| {});
-            let refused = replaced.await.unwrap_err();
-            let said = refused.to_string();
-            assert!(said.contains("since brood checked it"), "{case}: {said}");
-            let calls = backend.calls.lock().unwrap().clone();
-            assert_eq!(calls.last().unwrap(), "remove old", "{case}: {calls:?}");
-            let _ = std::fs::remove_dir_all(&home);
-        }
-    }
-
     // Verifies: SEC-logins-sourced-per-program
     #[tokio::test]
     async fn a_clone_in_the_volume_refused_for_the_logins_names_their_programs() {
@@ -4483,7 +4473,13 @@ mod tests {
                 &format!(r#"{{ "image": "debian", {property} }}"#),
             );
             let request = Request::default();
-            match plan_folder(&source, &env, false, request, (choice, Trust::Unasked)) {
+            match plan_folder(
+                &source,
+                &env,
+                false,
+                request.into(),
+                (choice, Trust::Unasked),
+            ) {
                 Err(CoreError::Logins { logins, .. }) => assert_eq!(logins, programs, "{case}"),
                 other => panic!("{case}: {:?}", other.map(|_| ())),
             }
@@ -4509,7 +4505,7 @@ mod tests {
         );
         let source = folder("socket-in-settings", "alpha", &definition);
         let choice = (Logins::NONE, Trust::Unasked);
-        let planned = plan_folder(&source, &env, false, Request::default(), choice);
+        let planned = plan_folder(&source, &env, false, Request::default().into(), choice);
         assert!(planned.is_ok(), "{:?}", planned.map(|_| ()));
         let backend = volume_with(&definition);
         let started = start(
@@ -4631,7 +4627,7 @@ mod tests {
             };
             backend.containers.lock().unwrap().push(summary);
             let up = || Ok(&backend);
-            let plan = plan_source(up, &source, None, "1:1", &env, request, &|_| {}).await;
+            let plan = plan_source(up, &source, None, "1:1", &env, request.into(), &|_| {}).await;
             plan.map(|(_, plan)| plan)
         };
         // The container's logins carry over, and those the request names win.
@@ -5116,6 +5112,170 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("container engine's socket"), "{error}");
+    }
+
+    // Verifies: SEC-logins-sourced-per-program
+    #[tokio::test]
+    async fn a_container_whose_label_of_the_logins_brood_cannot_read_is_refused_from_every_source()
+    {
+        let (home, env) = env_with_profile("unread-label");
+        let unread = "Work!";
+        // Started once, then with the label of its container changed.
+        let again = async |mut backend: FakeBackend, source: &str, into: Option<&Path>| {
+            let request = Request::default;
+            let first = start(
+                || Ok(&backend),
+                source,
+                into,
+                "1:1",
+                &env,
+                request(),
+                &|_| {},
+            );
+            first.await.unwrap();
+            let mut labels = backend
+                .created
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .labels
+                .clone();
+            labels.insert(LOGINS_LABEL.into(), unread.into());
+            for c in backend.containers.lock().unwrap().iter_mut() {
+                c.labels = labels.clone();
+            }
+            backend.info.labels = labels;
+            let second = start(
+                || Ok(&backend),
+                source,
+                into,
+                "1:1",
+                &env,
+                request(),
+                &|_| {},
+            );
+            second.await.map(|up| up.name).unwrap_err().to_string()
+        };
+        let local = folder("unread-label", "hello", IMAGE);
+        let local = local.display().to_string();
+        let by_folder = again(FakeBackend::default(), &local, None).await;
+        let volume = again(volume_with(IMAGE), URL, None).await;
+        let root = cloned_into("unread-label-into", IMAGE);
+        let into = again(FakeBackend::default(), URL, Some(&root)).await;
+        // A clone in a host folder, started again by its folder.
+        let clone = root.join("hello").display().to_string();
+        let backend = FakeBackend::default();
+        let labels = [
+            (NAME_LABEL, "hello"),
+            (SOURCE_LABEL, clone.as_str()),
+            (FROM_URL_LABEL, "true"),
+            (LOGINS_LABEL, unread),
+        ];
+        backend
+            .containers
+            .lock()
+            .unwrap()
+            .push(crate::ContainerSummary {
+                id: "old".into(),
+                labels: labels.map(|(k, v)| (k.to_string(), v.to_string())).into(),
+                state: "exited".into(),
+            });
+        let planned = plan_source(
+            || Ok(&backend),
+            &clone,
+            None,
+            "1:1",
+            &env,
+            Settled::default(),
+            &|_| {},
+        );
+        let clone = planned.await.map(|_| ()).unwrap_err().to_string();
+        for said in [by_folder, volume, into, clone] {
+            assert!(
+                said.contains(LOGINS_LABEL) && said.contains(unread),
+                "{said}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-logins-sourced-per-program SEC-engine-socket-kept-out
+    #[tokio::test]
+    async fn each_source_refuses_a_definition_with_the_same_message() {
+        let (home, env) = env_with_profile("same-refusal");
+        let named = r#""containerEnv": { "A=B": "x" }"#;
+        let token = r#""remoteEnv": { "T": "${localEnv:GH_TOKEN}" }"#;
+        let mount = r#""mounts": [ "source=${localEnv:HOME}/.config/gh/x,target=/gh,type=bind" ]"#;
+        // A Definition that two checks refuse is refused by the same one from every source.
+        let properties = [
+            named.to_string(),
+            token.to_string(),
+            mount.to_string(),
+            format!("{named}, {token}"),
+            format!("{token}, {named}"),
+            format!("{mount}, {named}"),
+        ];
+        // The path of the Definition differs by source, and the rest of the message does not.
+        let without_file = |error: CoreError| {
+            let said = error.to_string();
+            let words = said.split(' ');
+            let words = words.map(|w| {
+                if w.contains(".devcontainer") {
+                    "<file>"
+                } else {
+                    w
+                }
+            });
+            words.collect::<Vec<_>>().join(" ")
+        };
+        for (n, property) in properties.iter().enumerate() {
+            let definition = format!(r#"{{ "image": "debian", {property} }}"#);
+            let request = || Request {
+                logins: Some(Logins::NONE),
+                ..Request::default()
+            };
+            let local = folder(&format!("same-refusal-{n}"), "hello", &definition);
+            let local = local.display().to_string();
+            let empty = FakeBackend::default();
+            let planned = plan_source(
+                || Ok(&empty),
+                &local,
+                None,
+                "1:1",
+                &env,
+                request().into(),
+                &|_| {},
+            );
+            let local = without_file(planned.await.err().expect(property));
+            let backend = volume_with(&definition);
+            let planned = plan_source(
+                || Ok(&backend),
+                URL,
+                None,
+                "1:1",
+                &env,
+                request().into(),
+                &|_| {},
+            );
+            let volume = without_file(planned.await.err().expect(property));
+            let root = cloned_into(&format!("same-refusal-into-{n}"), &definition);
+            let empty = FakeBackend::default();
+            let into = Some(root.as_path());
+            let planned = plan_source(
+                || Ok(&empty),
+                URL,
+                into,
+                "1:1",
+                &env,
+                request().into(),
+                &|_| {},
+            );
+            let host = without_file(planned.await.err().expect(property));
+            assert_eq!(local, volume, "{property}");
+            assert_eq!(local, host, "{property}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     // Verifies: SEC-engine-socket-kept-out API-run-args-named-or-refused Q-1 G-11
