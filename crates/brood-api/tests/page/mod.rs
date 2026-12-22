@@ -1142,12 +1142,20 @@ async fn asked(case: &str, questions: Value) -> Option<(Page, std::path::PathBuf
         .await;
     prompt(&mut page, "Ask me.").await;
     page.until(&format!("{SHOWN} !== null")).await;
+    // While Claude Code waits, a badge says so.
+    page.until(
+        "document.querySelector('#questions .needs-input')?.textContent === 'Needs your input'",
+    )
+    .await;
     Some((page, home, served))
 }
 
 /// What Claude Code was answered, once it was.
 async fn answered(page: &mut Page, home: &std::path::Path) -> Value {
     page.until(&format!("{QUESTION} === null")).await;
+    // The badge goes with the card it stood under.
+    page.until("document.querySelector('#questions .needs-input') === null")
+        .await;
     let since = Instant::now();
     loop {
         if let Ok(text) = std::fs::read_to_string(home.join("answered"))
@@ -1299,7 +1307,7 @@ async fn something_else_becomes_a_field_whose_text_is_sent_in_place_of_a_choice(
     let Some((mut page, home, _served)) = asked("ask-else", questions.clone()).await else {
         return;
     };
-    let field = format!("{SHOWN}.querySelector('.other input')");
+    let field = format!("{SHOWN}.querySelector('.other + input')");
     // One question has no pages, and its button sends it alone.
     page.until(&format!(
         "{SEND}.textContent === 'Send' && {QUESTION}.querySelector('.pager').hidden && \
@@ -1355,7 +1363,7 @@ async fn a_multi_select_question_takes_several_options_and_something_else_beside
     }
     page.run(&format!("{}.click()", row("Something else")))
         .await;
-    let field = format!("{SHOWN}.querySelector('.other input')");
+    let field = format!("{SHOWN}.querySelector('.other + input')");
     page.until(&format!(
         "{}.ariaChecked === 'true' && {}.ariaChecked === 'true' && {}.ariaChecked === 'false' && \
          !{field}.hidden",
@@ -1392,7 +1400,7 @@ async fn the_letter_keys_choose_an_option_and_the_arrow_keys_page() {
     page.until(&format!("{asks} === 'Which port?'")).await;
     // The letter of "Something else" opens its field, where a letter is text.
     press(&mut page, "c").await;
-    let field = format!("{SHOWN}.querySelector('.other input')");
+    let field = format!("{SHOWN}.querySelector('.other + input')");
     page.until(&format!("document.activeElement === {field}"))
         .await;
     press(&mut page, "a").await;

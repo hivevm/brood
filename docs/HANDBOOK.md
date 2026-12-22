@@ -945,10 +945,12 @@ until then.
 
 **Questions.** In any mode that asks, the chat shows what Claude Code wants to do, with *Allow* and
 *Deny*, and a question of its own with its choices. Claude Code waits for your answer, and a badge
-*Needs your input* says so. Its own questions show one at a time, each choice with a letter; the
-letter key or a click chooses it, and *Something else* takes an answer of your own. The arrows
-‹ › or the arrow keys go between several questions, and *Send all* sends them once each has an
-answer. *Decline* answers none.
+*Needs your input* says so. Its own questions show one at a time, each choice with a letter. A
+click chooses it, and so does its letter key once the card has the focus, after a click into it or
+a Tab. *Something else* takes an answer of your own. A single choice moves on to the next question
+without an answer. The arrows ‹ › or, in the card, the arrow keys go between several questions,
+and *Send all*, or *Send* for one question, sends them once each has an answer. *Decline* answers
+none.
 
 **Commands.** A `/` lists commands. These act in the page:
 

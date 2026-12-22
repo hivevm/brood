@@ -1824,8 +1824,8 @@ function questionNode(claude, id, request) {
 }
 
 // The questions of `AskUserQuestion` as one card, as Claude's own: one question at a time, its
-// options as rows with a letter, and "Something else" last, which becomes a field. A footer pages
-// between the questions and sends them all once each has an answer.
+// options as rows with a letter, and "Something else" last, which opens a field below it. A footer
+// pages between the questions and sends them all once each has an answer.
 function askingNode(input, send, decline) {
   const asked = input.questions.map((question, n) => choiceOf(question, n, () => moved(n)));
   let at = 0;
@@ -1892,16 +1892,15 @@ function choiceOf({ question, header, options, multiSelect }, n, changed) {
       ...(option.description ? [element("span", { className: "about", textContent: option.description })] : [])), mark()));
   rows.forEach((row, i) => { row.dataset.value = listed[i].label; });
   const field = element("input", { type: "text", hidden: true, placeholder: "Your answer", ariaLabel: `Something else: ${question}` });
-  const otherLabel = element("span", { className: "label", textContent: "Something else" });
+  // The field stands beside its row, not in it: a radio's or a checkbox's children are not read.
   const other = element("div", { className: "option other", role, ariaChecked: "false", tabIndex: 0 },
-    letter(rows.length), element("span", { className: "text" }, otherLabel, field), mark());
+    letter(rows.length), element("span", { className: "text" }, element("span", { className: "label", textContent: "Something else" })), mark());
   const all = [...rows, other];
   const isChecked = (row) => row.ariaChecked === "true";
   const check = (row, on) => {
     row.ariaChecked = String(on);
     if (row !== other) return;
     field.hidden = !on;
-    otherLabel.hidden = on;
     if (on) field.focus();
     else field.value = "";
   };
@@ -1930,7 +1929,7 @@ function choiceOf({ question, header, options, multiSelect }, n, changed) {
     node: element("div", { className: "page", role: "group", ariaLabel: `Question ${n + 1}: ${question}` },
       ...(header ? [element("span", { className: "chip", textContent: header })] : []),
       element("div", { className: "ask", textContent: question }),
-      element("div", { className: "options", role: groupRole, ariaLabel: question }, ...all)),
+      element("div", { className: "options", role: groupRole, ariaLabel: question }, ...all, field)),
   };
 }
 

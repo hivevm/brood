@@ -593,13 +593,14 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 .question .chip { align-self: flex-start; padding: 0.05rem 0.5rem; font-size: 0.75rem; color: var(--muted); background: var(--sunken); border: 1px solid var(--line); border-radius: 1rem; }
 .question .options { display: flex; flex-direction: column; gap: 0.15rem; margin: 0.2rem -0.4rem 0; }
 .question .option { display: flex; align-items: flex-start; gap: 0.7rem; padding: 0.5rem 0.5rem; border-radius: 0.5rem; cursor: pointer; }
-.question .option:hover, .question .option:focus-visible, .question .option:focus-within { background: var(--hover); outline: none; }
+.question .option:hover, .question .option:focus-visible { background: var(--hover); outline: none; }
+.question .option:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
 .question .letter { flex: none; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; font-size: 0.75rem; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: 0.3rem; background: var(--bg); }
 .question .option[aria-checked="true"] .letter { color: var(--text); border-color: var(--muted); }
 .question .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; padding-top: 0.12rem; }
 .question .label { font-weight: 500; }
-.question .label[hidden], .question .text input[hidden] { display: none; }
-.question .text input { width: 100%; margin: -0.2rem 0; padding: 0.25rem 0.5rem; font: inherit; }
+.question .options > input[hidden] { display: none; }
+.question .options > input { width: calc(100% - 2.7rem); margin: 0 0.5rem 0.3rem 2.7rem; padding: 0.25rem 0.5rem; font: inherit; }
 .question .mark { flex: none; width: 1rem; padding-top: 0.12rem; color: var(--check); font-weight: 600; visibility: hidden; }
 .question .option[aria-checked="true"] .mark { visibility: visible; }
 .question .footer { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem 0.75rem 0.6rem; }
