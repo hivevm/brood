@@ -6,7 +6,9 @@ The design revision of 2026-12-22 read the accepted ADRs on telemetry against th
 have grown into one decision, and one of them no longer says what the code does:
 
 - API-settings-hold-without-restart §2 says "These exist" and lists five keys; `brood-core`'s
-  settings hold fifteen, `start.gh`, `telemetry.*`, and `claude.*` among them.
+  settings hold fifteen, `start.gh`, `telemetry.*`, and `claude.*` among them. The clause lets a
+  setting that only gives a default to an existing option come without an ADR, so the keys of
+  telemetry that are no such default are the conflict.
 - [API-settings-hold-without-restart §9](../../adr/API-settings-hold-without-restart.md) says
   `brood serve` takes up a change of `telemetry.otlp` alone, while
   [OPS-telemetry-to-one-collector §3](../../adr/OPS-telemetry-to-one-collector.md) and the code
@@ -30,8 +32,8 @@ settings and their keys.
       key of telemetry the settings hold and when each holds, and cites no superseded ADR.
 - [ ] Given the proposal, when `scripts/check-all.sh` runs, then the index of the record and every
       citation of the ADRs it would supersede pass.
-- [ ] Given ticket 01 of this revision, when both are worked, then the wording of G-30, G-37, and
-      G-39 and the proposal say the same.
+- [ ] Given the wording of G-30, G-37, and G-39 that ticket 01 landed, when the proposal is
+      read, then it says the same.
 
 ## Read first
 
@@ -44,7 +46,7 @@ settings and their keys.
 
 ## Blocked by
 
-- None (can start immediately)
+- docs/plan/revision-2026-12-22/01-specification-telemetry-and-logins.md
 
 ## Mode
 

@@ -3,9 +3,9 @@
 ## What to build
 
 `plan_folder` and `plan_url_with` of `crates/brood-core/src/workspace.rs` each check a Definition
-by the same steps in the same order: the guard of login variables, `check_env_names`,
-`leave_out_engine_socket`, the logins, `refuse_unfollowed`, and `host_access::beyond`. Each ends in
-its own literal of `Plan`.
+by the same steps: the guard of login variables, `check_env_names`, `leave_out_engine_socket`,
+the logins, `refuse_unfollowed`, and `host_access::beyond`, the first two in a different order.
+Each ends in its own literal of `Plan`.
 
 The label `brood.logins` (`LOGINS_LABEL`) is read in three places by three rules:
 
@@ -15,10 +15,9 @@ The label `brood.logins` (`LOGINS_LABEL`) is read in three places by three rules
 - the removal of a login profile (`profiles.rs`) passes by a container whose label it cannot read,
   so a profile that container may still use can go.
 
-The design revision of 2026-12-22 found both reworked: 5eddd37 had to add the host's access to both
-planners, and the logins took the fixes 3149162, 7804aef, and f950665 after the four rounds of #80
-(hand-off dc8a046); hand-off c860c85 found in its first round that "the choice of logins outlived
-its repository".
+The design revision of 2026-12-22 found the planners reworked: 5eddd37 had to add the host's
+access to both. The three reads of the label differ today, which no review caught; hand-off c860c85
+found in its first round that "the choice of logins outlived its repository".
 
 One function checks a Definition for both planners. One function reads the label of the logins, and
 each caller meets an unreadable label the same way.

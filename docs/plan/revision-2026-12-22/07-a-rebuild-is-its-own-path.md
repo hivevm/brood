@@ -9,7 +9,8 @@ to 15. It mixes three kinds of thing:
   `with_claude`, `with_gh`;
 - what the settings fill in: `default_logins`, `trusted`, `clones_in`, `telemetry`,
   `collector_port`, `into_is_default`;
-- the mode of a rebuild: `rebuild: Option<Rebuild>`.
+- the mode of a rebuild: `rebuild: Option<Rebuild>`;
+- a permission of the CLI alone: `allow_host_ports`.
 
 `crates/brood-core/src/rebuild.rs` holds about 50 lines before its tests. It works out where the
 source came from and calls `start` with `Request.rebuild` set, so the rebuild's own behaviour runs
@@ -23,7 +24,8 @@ A rebuild is a function of its own that reuses the steps of a start, not a flag 
 request of a start holds what the caller asked; what the settings fill in comes in as a value of its
 own, made by `settings`.
 
-It waits for ticket 06, since both move how a rebuild reads its container.
+It waits for ticket 06, since both move how a rebuild reads its container, and for ticket 02,
+since both change the start request of the API.
 
 ## Acceptance criteria
 
@@ -48,6 +50,7 @@ It waits for ticket 06, since both move how a rebuild reads its container.
 
 ## Blocked by
 
+- docs/plan/revision-2026-12-22/02-a-refused-start-names-its-kind.md
 - docs/plan/revision-2026-12-22/06-one-rule-tells-a-git-urls-container.md
 
 ## Mode

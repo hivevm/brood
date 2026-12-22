@@ -37,7 +37,7 @@ SEC-logins-sourced-per-program and SEC-logins-given-by-trusted-sources.
 
 ## Blocked by
 
-- None (can start immediately)
+- docs/plan/revision-2026-12-22/01-specification-telemetry-and-logins.md
 
 ## Mode
 

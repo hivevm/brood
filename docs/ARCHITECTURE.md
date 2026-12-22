@@ -161,9 +161,10 @@ The seven crates and the edges allowed between them are
   ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)); its module `lifecycle`
   runs those commands
   ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). Its module
-  `settings` reads and changes the user's settings for the page
+  `settings` reads and changes the user's settings for the page, the trusted sources among them
   ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)), and its module
-  `logins` lists the login profiles and the trusted sources, and never a login
+  `logins` lists, makes, and removes the login profiles, and answers which logins a start without a
+  choice gives, and never a login
   ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). Its module
   `conversations` lists a Workspace's conversations with Claude Code and passes their transcripts
   on unread
@@ -460,7 +461,7 @@ The files and processes services ride the same tunnel (G-7):
    `brood-client` writes it into the Workspace, where it installs itself as the Workspace's user.
    Without such a copy, Anthropic's installer runs there, with `curl` or `wget` and `bash`
    ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
-7. Its module `lifecycle` runs the create commands through the Brood Server until
+7. The module `lifecycle` of `brood-api` runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 
 `brood up <git-url>` comes first to the clone, then goes on as above:

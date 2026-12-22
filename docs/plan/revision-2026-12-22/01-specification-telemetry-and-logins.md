@@ -34,7 +34,8 @@ ADRs it moves, and lands only what the human accepts.
       it adds.
 - [ ] Given an accepted ADR whose decision the new wording moves, such as
       API-settings-hold-without-restart §2 and §9 or OPS-telemetry-export-status-shown, when the
-      ticket closes, then a `proposed` ADR supersedes it or the hand-off says why none is due.
+      ticket closes, then its hand-off names each such ADR for tickets 09 and 10 of this revision,
+      which propose the ADRs that supersede them.
 
 ## Read first
 

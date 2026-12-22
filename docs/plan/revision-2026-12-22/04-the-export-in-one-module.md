@@ -43,6 +43,5 @@ two changes within seconds each send every log line once.
 
 ## Mode
 
-unattended, under NUC-large-work-is-planned §10: the behaviour is decided by the criteria above,
-no decision of the human is open, and the session stops and hands off after two attempts at the
-first criterion that leave it red, or once the move breaks a telemetry test it cannot explain.
+with the human: it moves about 350 lines of `lib.rs` and fixes a defect in the same change, so a
+wrong result costs more than one revert.
