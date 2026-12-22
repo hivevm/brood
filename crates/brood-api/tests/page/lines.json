@@ -1,0 +1,98 @@
+[
+  {
+    "about": "a prompt the user typed, in the transcript",
+    "lines": [
+      { "parentUuid": null, "isSidechain": false, "userType": "external", "cwd": "/workspaces/alpha", "sessionId": "s-1", "version": "2.1.0", "type": "user", "message": { "role": "user", "content": "What is in /srv?" }, "uuid": "t-prompt", "timestamp": "2026-12-20T00:00:00.000Z" }
+    ],
+    "shows": [{ "role": "user", "text": "What is in /srv?", "files": [], "images": [], "uuid": "t-prompt" }]
+  },
+  {
+    "about": "a prompt the user typed, live",
+    "lines": [
+      { "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "What is in /srv?" }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-prompt" }
+    ],
+    "shows": [{ "role": "user", "text": "What is in /srv?", "uuid": "l-prompt" }]
+  },
+  {
+    "about": "the text of a skill Claude Code tells itself as the user, in the transcript (isMeta)",
+    "lines": [
+      { "parentUuid": "t-prompt", "isSidechain": false, "userType": "external", "cwd": "/workspaces/alpha", "sessionId": "s-1", "version": "2.1.0", "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "Base directory for this skill: /home/user/.claude/skills/review\n\n# Review\n\nReview the diff in a fresh context." }] }, "isMeta": true, "uuid": "t-meta", "timestamp": "2026-12-20T00:00:01.000Z" }
+    ],
+    "shows": []
+  },
+  {
+    "about": "the text of a skill Claude Code tells itself as the user, live (isSynthetic)",
+    "lines": [
+      { "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "Base directory for this skill: /home/user/.claude/skills/review\n\n# Review\n\nReview the diff in a fresh context." }] }, "isSynthetic": true, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-synthetic" }
+    ],
+    "shows": []
+  },
+  {
+    "about": "a tool call and its result, in the transcript",
+    "lines": [
+      { "parentUuid": "t-prompt", "isSidechain": false, "userType": "external", "cwd": "/workspaces/alpha", "sessionId": "s-1", "version": "2.1.0", "type": "assistant", "message": { "id": "msg-1", "role": "assistant", "model": "claude", "content": [{ "type": "tool_use", "id": "toolu-t1", "name": "Bash", "input": { "command": "ls /srv", "description": "List the folder" } }] }, "uuid": "t-tool", "timestamp": "2026-12-20T00:00:02.000Z" },
+      { "parentUuid": "t-tool", "isSidechain": false, "userType": "external", "cwd": "/workspaces/alpha", "sessionId": "s-1", "version": "2.1.0", "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu-t1", "content": "one-file", "is_error": false }] }, "toolUseResult": { "stdout": "one-file", "stderr": "" }, "uuid": "t-result", "timestamp": "2026-12-20T00:00:03.000Z" }
+    ],
+    "shows": [{ "role": "tools", "tools": [{ "id": "toolu-t1", "name": "Bash", "about": "List the folder", "result": { "id": "toolu-t1", "text": "one-file", "failed": false } }] }]
+  },
+  {
+    "about": "a tool call and its failed result, live",
+    "lines": [
+      { "type": "assistant", "message": { "id": "msg-2", "role": "assistant", "content": [{ "type": "tool_use", "id": "toolu-l1", "name": "Read", "input": { "file_path": "/srv/gone.txt" } }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-tool" },
+      { "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": "toolu-l1", "content": [{ "type": "text", "text": "File does not exist." }], "is_error": true }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-result" }
+    ],
+    "shows": [{ "role": "tools", "tools": [{ "id": "toolu-l1", "name": "Read", "about": "/srv/gone.txt", "result": { "id": "toolu-l1", "text": "File does not exist.", "failed": true } }] }]
+  },
+  {
+    "about": "a thought with its text and the time it took, in the transcript",
+    "from": "2026-12-20T00:00:00.000Z",
+    "lines": [
+      { "parentUuid": "t-prompt", "isSidechain": false, "userType": "external", "cwd": "/workspaces/alpha", "sessionId": "s-1", "version": "2.1.0", "type": "assistant", "message": { "id": "msg-3", "role": "assistant", "content": [{ "type": "thinking", "thinking": "The folder may be empty.", "signature": "c2lnbmVk" }] }, "uuid": "t-thought", "timestamp": "2026-12-20T00:00:07.000Z" }
+    ],
+    "shows": [{ "role": "thought", "text": "The folder may be empty.", "seconds": 7, "uuid": "t-thought" }]
+  },
+  {
+    "about": "a thought whose text Claude Code kept to itself, in the transcript",
+    "from": "2026-12-20T00:00:00.000Z",
+    "lines": [
+      { "parentUuid": "t-prompt", "isSidechain": false, "userType": "external", "cwd": "/workspaces/alpha", "sessionId": "s-1", "version": "2.1.0", "type": "assistant", "message": { "id": "msg-4", "role": "assistant", "content": [{ "type": "thinking", "thinking": "", "signature": "c2lnbmVk" }] }, "uuid": "t-hidden", "timestamp": "2026-12-20T00:00:04.000Z" }
+    ],
+    "shows": [{ "role": "thought", "text": "", "seconds": 4 }]
+  },
+  {
+    "about": "a thought, live, whose line has no time",
+    "from": "2026-12-20T00:00:00.000Z",
+    "lines": [
+      { "type": "assistant", "message": { "id": "msg-5", "role": "assistant", "content": [{ "type": "thinking", "thinking": "The folder may be empty.", "signature": "c2lnbmVk" }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-thought" }
+    ],
+    "shows": [{ "role": "thought", "text": "The folder may be empty.", "seconds": null, "uuid": "l-thought" }]
+  },
+  {
+    "about": "an agent's report that waited, in the transcript",
+    "lines": [
+      { "parentUuid": "t-tool", "isSidechain": false, "userType": "external", "cwd": "/workspaces/alpha", "sessionId": "s-1", "version": "2.1.0", "type": "attachment", "attachment": { "type": "queued_command", "prompt": "<task-notification>\n<task-id>a-1</task-id>\n<status>completed</status>\n<summary>Agent \"Look at the tests\" completed</summary>\n<result>The tests pass.</result>\n</task-notification>", "origin": { "kind": "task-notification" }, "source_uuid": "q-report" }, "uuid": "t-attachment", "timestamp": "2026-12-20T00:00:05.000Z" }
+    ],
+    "shows": [{ "role": "report", "about": "Agent \"Look at the tests\" completed", "text": "The tests pass.", "failed": false, "uuid": "q-report", "isQueued": true }]
+  },
+  {
+    "about": "an agent's hand-back, in the transcript",
+    "lines": [
+      { "parentUuid": "t-tool", "isSidechain": false, "userType": "external", "cwd": "/workspaces/alpha", "sessionId": "s-1", "version": "2.1.0", "type": "user", "message": { "role": "user", "content": "<agent-message from=\"reviewer\">\n[Subagent hand-back] The agent reviewer reports:\n  The diff is fine.\n  One doubt stays.\n</agent-message>" }, "uuid": "t-handback", "timestamp": "2026-12-20T00:00:06.000Z" }
+    ],
+    "shows": [{ "role": "report", "about": "Report of an agent", "text": "The diff is fine.\nOne doubt stays.", "failed": false, "uuid": "t-handback" }]
+  },
+  {
+    "about": "an agent's hand-back, live",
+    "lines": [
+      { "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "<agent-message from=\"reviewer\">\n[Subagent hand-back] The agent reviewer reports:\n  The diff is fine.\n  One doubt stays.\n</agent-message>" }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-handback" }
+    ],
+    "shows": [{ "role": "report", "about": "Report of an agent", "text": "The diff is fine.\nOne doubt stays.", "failed": false, "uuid": "l-handback" }]
+  },
+  {
+    "about": "a command in the background that failed, live",
+    "lines": [
+      { "type": "user", "message": { "role": "user", "content": [{ "type": "text", "text": "<task-notification>\n<task-id>b-1</task-id>\n<status>failed</status>\n<summary>Background command \"cargo test\" failed</summary>\n<result>exit code 101</result>\n</task-notification>" }] }, "parent_tool_use_id": null, "session_id": "s-1", "uuid": "l-notification" }
+    ],
+    "shows": [{ "role": "report", "about": "Background command \"cargo test\" failed", "text": "exit code 101", "failed": true, "uuid": "l-notification" }]
+  }
+]

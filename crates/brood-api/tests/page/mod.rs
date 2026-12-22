@@ -1674,3 +1674,78 @@ async fn a_page_test_waits_for_its_server_to_answer_and_not_for_a_time() {
     page.until("document.getElementById('there') !== null")
         .await;
 }
+
+/// A page of its own that loads `conversations.js` of the web UI, and `tools.js` it imports, as
+/// they are, and holds what it exports as `window.conversations`.
+fn reader() -> axum::Router {
+    let script = |name: &'static str| {
+        axum::routing::get(move || async move {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("web")
+                .join(name);
+            let body = std::fs::read_to_string(path).unwrap();
+            (
+                [(axum::http::header::CONTENT_TYPE, "text/javascript")],
+                body,
+            )
+        })
+    };
+    let body = r#"<script type="module">
+        import * as conversations from "/conversations.js";
+        window.conversations = conversations;
+    </script>"#;
+    axum::Router::new()
+        .route("/", page_after(Duration::ZERO, body))
+        .route("/conversations.js", script("conversations.js"))
+        .route("/tools.js", script("tools.js"))
+}
+
+/// Whether `actual` holds what `expected` names: each key of an object, and each item of a list of
+/// the same length.
+fn holds(actual: &Value, expected: &Value) -> bool {
+    match (actual, expected) {
+        (Value::Object(actual), Value::Object(expected)) => expected
+            .iter()
+            .all(|(key, value)| actual.get(key).is_some_and(|a| holds(a, value))),
+        (Value::Array(actual), Value::Array(expected)) => {
+            actual.len() == expected.len() && actual.iter().zip(expected).all(|(a, e)| holds(a, e))
+        }
+        _ => actual == expected,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_says() {
+    //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-35 G-36
+    // Each row holds lines of Claude Code, in its transcript or in its live output, and what the
+    // chat shows of them: the messages `spoken` reads of each line, as `grouped` puts them together.
+    // A row names what it must show of a message, and need not name all of it.
+    let table: Value = serde_json::from_str(include_str!("lines.json")).unwrap();
+    let address = fixture(reader()).await;
+    let Some(mut page) = Page::open_url(&format!("http://{address}/"), "lines").await else {
+        return;
+    };
+    page.until("window.conversations !== undefined").await;
+    let shown = page
+        .ask(&format!(
+            "(() => {{ const {{ spoken, grouped }} = window.conversations; \
+             return {table}.map((row) => grouped(row.lines.flatMap((line) => \
+               spoken(line, row.from ? Date.parse(row.from) : null)))); }})()"
+        ))
+        .await
+        .unwrap();
+    let rows = table.as_array().unwrap();
+    assert!(!rows.is_empty());
+    let wrong: Vec<String> = rows
+        .iter()
+        .zip(shown.as_array().unwrap())
+        .filter(|(row, shown)| !holds(shown, &row["shows"]))
+        .map(|(row, shown)| {
+            format!(
+                "{}:\n  shows    {shown}\n  must show {}",
+                row["about"], row["shows"]
+            )
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
