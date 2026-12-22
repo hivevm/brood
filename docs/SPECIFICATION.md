@@ -151,7 +151,8 @@ Only a normalization renumbers them
 30. **G-30** — When `brood serve` names a collector, by its flag, a variable, or the settings, it
     shall send its own and its Workspaces' metrics, logs, and traces to it over OTLP, take up a
     change of the settings while it runs, show whether each signal arrives, and serve on without
-    an error while the collector is out of reach.
+    an error while the collector is out of reach. `OTEL_SDK_DISABLED=true` turns the export off,
+    whatever names the collector.
 31. **G-31** — When a user opens the UI, it shall list each container of the engine that Brood
     did not start, stopped ones included, with its state, its ports, its use of CPU and memory,
     and its logs. When the user asks there to start, stop, or remove one and confirms it, the
@@ -164,12 +165,12 @@ Only a normalization renumbers them
     first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
 34. **G-34** — When a user starts a new Workspace, the system shall give it the login of Claude
     Code, that of `gh`, both, or none, from the host or from a profile, a source for each program,
-    as the user chooses in the settings or at the start. A mount of the Definition at their place
-    gives way, and the system shall say so. It shall install `gh` and Claude Code where the
-    Workspace has none, unless the user says otherwise, whichever logins it gets. It shall start
-    the Workspace also where that fails. Without a choice, a local folder gets the default of the
-    settings. A Git URL gets none, unless the user listed its source as trusted and Brood made and
-    recorded the clone.
+    as the user chooses in the settings, or at the start by the CLI or the API. A mount of the
+    Definition at their place gives way, and the system shall say so. It shall install `gh` and
+    Claude Code where the Workspace has none, unless the user says otherwise, whichever logins it
+    gets. It shall start the Workspace also where that fails. Without a choice, a local folder gets
+    the default of the settings. A Git URL gets none, unless the user listed its source as trusted
+    and Brood made and recorded the clone.
 35. **G-35** — When a user chats with Claude Code in the UI, the system shall keep one Claude Code
     running for the conversation, pass each prompt to it, show its answers and the tools it uses,
     and pass on each permission it asks for. It shall run on when the page closes.
