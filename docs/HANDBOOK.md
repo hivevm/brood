@@ -944,7 +944,11 @@ mode. A chat your browser kept from before *Accept edits* became the first mode 
 until then.
 
 **Questions.** In any mode that asks, the chat shows what Claude Code wants to do, with *Allow* and
-*Deny*, and a question of its own with its choices. Claude Code waits for your answer.
+*Deny*, and a question of its own with its choices. Claude Code waits for your answer, and a badge
+*Needs your input* says so. Its own questions show one at a time, each choice with a letter; the
+letter key or a click chooses it, and *Something else* takes an answer of your own. The arrows
+‹ › or the arrow keys go between several questions, and *Send all* sends them once each has an
+answer. *Decline* answers none.
 
 **Commands.** A `/` lists commands. These act in the page:
 
