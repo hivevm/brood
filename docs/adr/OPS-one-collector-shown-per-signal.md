@@ -120,13 +120,15 @@ settings while `brood serve` runs, and show whether each signal arrives.
    - A follower of a Workspace's log stays through a pause of the logs. It ends once the
      Workspace no longer runs, or with `brood serve`. It reads the log with the engine's time of
      each line.
-   - Its place is the engine's time of the last line it sent. A line not sent must not move it.
+   - Each stream, standard output and standard error, has a place of its own: the engine's time
+     of the last line of that stream it sent. A line not sent must not move it.
    - During a pause, the follower must hold no stream of the log. Once logs are sent again, it
-     must read again from the second of its place, and pass by each line at or before it.
+     must read again from the earlier second of the two places, and pass by each line at or
+     before the place of its stream.
    - So it must neither lose nor send twice a line that carries the engine's time and that the
      engine still holds, also across two pauses.
-   - Brood must cut the engine's time off a line before it sends it. The body of the record is the
-     line as the Workspace wrote it.
+   - Brood must cut the engine's time off each part the engine gives before it sends it. The body
+     of the record is the line as the Workspace wrote it.
    - Where the engine gives a line without its time, the follower must go on from the start of the
      pause, in whole seconds. It may then send a line of the pause's first second twice.
 4. **No error.** The export runs beside the API, in the SDK's own tasks.
@@ -339,7 +341,8 @@ move to it. Those of `brood serve` cite G-30 too, and those of a container's var
 - Tests there find each line of a Workspace's log once across pauses of the logs:
   - `a_line_written_in_each_of_two_pauses_within_seconds_arrives_once`;
   - `no_line_written_across_a_short_pause_arrives_twice`;
-  - `a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again`.
+  - `a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again`;
+  - `a_line_of_one_stream_timed_before_one_of_the_other_kept_before_it_arrives`.
 - A test with a collector out of reach finds every request of the API answered.
 - A test of the API finds each signal as arrived at a collector of its own. It finds a failure with
   a reason at one that refuses and at one out of reach. It finds no user or password in the
@@ -358,7 +361,7 @@ The unit test `the_time_of_a_followed_line_is_read_as_the_engines_write_it` in
 
 **Not mechanically decidable:** two parts of clause 3 have no test that decides them.
 
-- That Brood cuts the engine's time off a line before it sends it. The tests of a pause match a
-  part of the body, which holds with the time left on.
+- That Brood cuts the engine's time off each part the engine gives before it sends it. The tests
+  of a pause match a part of the body, which holds with the time left on.
 - That a follower goes on from the start of the pause, in whole seconds, where the engine gives no
   time. The tests of a pause give each line its time, and no test pauses a log without times.
