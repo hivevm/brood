@@ -13,9 +13,12 @@ Whether a Workspace's container is a Git URL's decides what its Definition reach
   has a git remote, is marked, or is recorded.
 
 So a container from before the label, whose clone has a remote but no record, is a local folder's
-to a start by folder, which then fills in variables and runs an `initializeCommand` of the host
-unasked, and a Git URL's to a rebuild. The same fact then travels as `Plan.from_url`,
-`Plan.volume_clone`, and `Rebuild.from_url`, and `display.rs` reads it once more.
+to a start by folder and a Git URL's to a rebuild. Both rules stand:
+[SEC-host-access-asked-each-start §10](../../adr/SEC-host-access-asked-each-start.md) decides the
+start's, and its *Alternatives considered* rejected the rebuild's rule for a start, since every
+older local folder of a repository would be asked at each start. The maintainer kept both on
+2026-12-22. The same fact then travels as `Plan.from_url`, `Plan.volume_clone`, and
+`Rebuild.from_url`, and `display.rs` reads it once more.
 
 The design revision of 2026-12-22 found this concept reworked after a release:
 
@@ -25,25 +28,25 @@ The design revision of 2026-12-22 found this concept reworked after a release:
   after a failed rebuild.
 - 5eddd37 and b21930f rework ea366b4. Hand-off c860c85, five rounds, disagrees: "the label
   `brood.from-url` could tell it".
-- Hand-off 08a254c: treating a folder with a git remote as a Git URL's "needs a new ADR".
 
 One function of `brood-core` answers whether a container is a Git URL's, from its labels, the
-folder, and the record. A start, a rebuild, and the display ask it alone. Which way the case without
-a label goes is the human's to decide, by a `proposed` ADR where it moves an accepted one.
+folder, Brood's record, and whether a start or a rebuild asks. A start, a rebuild, and the display
+ask it alone. The behaviour stays as it is; tests pin it before the move.
 
 ## Acceptance criteria
 
 - [ ] Given a container without the label `brood.from-url` whose host folder has a git remote and no
-      record, when the user starts it by its folder and rebuilds it, then both treat it alike, as
-      the human decided, and a test per path decides it.
+      record, when the user starts it by its folder, then the start treats it as a local folder's,
+      and when the user rebuilds it, then the rebuild treats it as a Git URL's. A test per path pins
+      it before the change and passes after it.
 - [ ] Given a container whose label `brood.from-url` reads `false` and whose folder is marked as
-      Brood's clone, when the user starts it by its folder and rebuilds it, then both treat it
-      alike.
+      Brood's clone, when the user starts it by its folder, then the start treats it as a local
+      folder's, and when the user rebuilds it, then the rebuild treats it as a Git URL's, each
+      pinned as above.
+- [ ] Given a container labelled `true`, and one without the label whose clone Brood recorded, when
+      the user starts either by its folder or rebuilds it, then both treat it as a Git URL's.
 - [ ] Given the change, when `brood-core` is searched for reads of `FROM_URL_LABEL`, then only the
       one function reads it to decide where a source came from.
-- [ ] Given the decision moves SEC-host-access-asked-each-start or
-      ARC-workspaces-recorded-as-container-labels, when the ticket closes, then a `proposed` ADR
-      supersedes it.
 
 ## Read first
 
@@ -61,5 +64,5 @@ a label goes is the human's to decide, by a `proposed` ADR where it moves an acc
 
 ## Mode
 
-with the human: the case without a label is a decision on what reaches the host, and may need an
-ADR.
+with the human: the move touches what reaches the host, and the engine tests that decide a rebuild
+run in CI alone.
