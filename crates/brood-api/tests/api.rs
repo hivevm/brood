@@ -70,6 +70,118 @@ struct Fake {
     data_folders: Arc<Mutex<Vec<std::path::PathBuf>>>,
     /// The CPUs the engine reports; 0 where it reports none.
     cpus: Arc<std::sync::atomic::AtomicU64>,
+    /// The log of `id-alpha`, once the test writes a line to it; until then, each log is one line.
+    log: Log,
+}
+
+/// A container's log as the engine keeps it: each line with the second it was written in. A
+/// reader gets the lines from a second on, and then waits for the next.
+#[derive(Clone, Default)]
+struct Log(Arc<LogState>);
+
+#[derive(Default)]
+struct LogState {
+    /// `None` until the first line is written.
+    lines: Mutex<Option<Vec<(i64, String)>>>,
+    /// How many lines some reader took and then asked for the next, or let go of.
+    handled: std::sync::atomic::AtomicUsize,
+    /// How many readers are open.
+    readers: std::sync::atomic::AtomicUsize,
+    written: tokio::sync::Notify,
+}
+
+/// The seconds since the Unix epoch.
+fn seconds_now() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.unwrap().as_secs() as i64
+}
+
+impl Log {
+    /// Writes `line` now, and returns how many lines the log holds, with the second it was written
+    /// in.
+    fn write(&self, line: &str) -> (usize, i64) {
+        let second = seconds_now();
+        let mut lines = self.0.lines.lock().unwrap();
+        let lines = lines.get_or_insert_default();
+        lines.push((second, line.to_string()));
+        self.0.written.notify_waiters();
+        (lines.len(), second)
+    }
+
+    /// A reader of the lines written in `since` or later, once a line was written.
+    fn read_from(&self, since: i64) -> Option<brood_core::LogStream> {
+        let lines = self.0.lines.lock().unwrap();
+        let at = lines
+            .as_ref()?
+            .iter()
+            .take_while(|(s, _)| *s < since)
+            .count();
+        let reader = Reader {
+            log: self.clone(),
+            at,
+        };
+        let readers = &self.0.readers;
+        readers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(Box::pin(futures_util::stream::unfold(
+            reader,
+            |mut reader| async move {
+                reader.done();
+                loop {
+                    let log = reader.log.0.clone();
+                    let written = log.written.notified();
+                    tokio::pin!(written);
+                    written.as_mut().enable();
+                    let next = reader
+                        .log
+                        .0
+                        .lines
+                        .lock()
+                        .unwrap()
+                        .as_ref()?
+                        .get(reader.at)
+                        .cloned();
+                    if let Some((_, line)) = next {
+                        reader.at += 1;
+                        let part = brood_core::LogPart::Stdout(format!("{line}\n").into_bytes());
+                        return Some((Ok(part), reader));
+                    }
+                    written.await;
+                }
+            },
+        )))
+    }
+
+    /// Waits until some reader has handled the first `lines` lines, or none is open to read them.
+    async fn handled(&self, lines: usize) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let state = &self.0;
+        let open = || state.readers.load(std::sync::atomic::Ordering::SeqCst) > 0;
+        while open() && state.handled.load(std::sync::atomic::Ordering::SeqCst) < lines {
+            assert!(Instant::now() < deadline, "no reader handled {lines} lines");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+}
+
+/// A reader of a `Log`, past the lines before `at`.
+struct Reader {
+    log: Log,
+    at: usize,
+}
+
+impl Reader {
+    fn done(&self) {
+        let handled = &self.log.0.handled;
+        handled.fetch_max(self.at, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.done();
+        let readers = &self.log.0.readers;
+        readers.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 impl Fake {
@@ -288,8 +400,18 @@ impl Backend for Fake {
     async fn logs(&self, _: &str) -> Result<String, CoreError> {
         Ok(self.helper.lock().unwrap().1.clone())
     }
-    async fn follow_logs(&self, _: &str, since: i64) -> Result<brood_core::LogStream, CoreError> {
+    async fn follow_logs(
+        &self,
+        container: &str,
+        since: i64,
+    ) -> Result<brood_core::LogStream, CoreError> {
         self.followed_since.lock().unwrap().push(since);
+        if let Some(read) = (container == "id-alpha")
+            .then(|| self.log.read_from(since))
+            .flatten()
+        {
+            return Ok(read);
+        }
         let line = brood_core::LogPart::Stdout(b"hello from the container\n".to_vec());
         Ok(Box::pin(futures_util::stream::iter([Ok(line)])))
     }
@@ -3001,6 +3123,126 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     tokio::time::sleep(Duration::from_secs(5)).await;
     let answer = telemetry_once(&served, |_| true).await;
     assert_eq!(answer["signals"]["logs"]["url"], format!("{first}/v1/logs"));
+}
+
+/// How often `needle` arrived at the collector's logs, over every body.
+fn times_logged(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, needle: &str) -> usize {
+    let received = received.lock().unwrap();
+    let bodies = received.iter().filter(|(path, _)| path == "/v1/logs");
+    bodies
+        .map(|(_, body)| {
+            body.windows(needle.len())
+                .filter(|w| *w == needle.as_bytes())
+                .count()
+        })
+        .sum()
+}
+
+/// Waits until the collector has received each of `needles` in its logs.
+async fn logged(served: &Served, received: &Received, needles: &[&str]) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let flushed = served.telemetry.clone();
+        tokio::task::spawn_blocking(move || flushed.flush())
+            .await
+            .unwrap();
+        let missing: Vec<_> = needles
+            .iter()
+            .filter(|needle| times_logged(received, needle) == 0)
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the collector lacks {missing:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// A `brood serve` over `fake` that sends to a collector of the test's own, as `--otlp` names it,
+/// with what the collector received, and the export to turn on again after a pause.
+async fn exporting_logs(
+    fake: Fake,
+    case: &str,
+) -> (Served, Received, Option<brood_api::telemetry::Collector>) {
+    let home = scratch().join(format!("home-of-{case}"));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).unwrap();
+    let (url, received) = collector().await;
+    let program = stub().display().to_string();
+    let served = Served::start_at(fake, &program, false, Some(&url), &home).await;
+    let home = home.display().to_string();
+    let env = move |name: &str| (name == "HOME").then(|| home.clone());
+    let kept = brood_core::settings::Kept::read(&env).unwrap_or_default();
+    let on = brood_api::telemetry::collector(&kept, Some(&url), &env).unwrap();
+    (served, received, on)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
+    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, on) = exporting_logs(fake.clone(), "two-pauses").await;
+    fake.log.write("before-the-pauses");
+    logged(&served, &received, &["before-the-pauses"]).await;
+
+    served.telemetry.turn(None).unwrap();
+    let (first, second) = fake.log.write("in-the-first-pause");
+    fake.log.handled(first).await;
+    served.telemetry.turn(on.clone()).unwrap();
+    // The second pause begins in a later second, by which the engine's log is read anew.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while seconds_now() <= second {
+        assert!(Instant::now() < deadline, "the clock stands");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    served.telemetry.turn(None).unwrap();
+    let (then, _) = fake.log.write("in-the-second-pause");
+    fake.log.handled(then).await;
+    served.telemetry.turn(on).unwrap();
+    fake.log.write("after-the-pauses");
+
+    let lines = [
+        "before-the-pauses",
+        "in-the-first-pause",
+        "in-the-second-pause",
+        "after-the-pauses",
+    ];
+    logged(&served, &received, &lines).await;
+    let times: Vec<_> = lines
+        .map(|line| (line, times_logged(&received, line)))
+        .to_vec();
+    assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_line_written_across_a_short_pause_arrives_twice() {
+    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    let fake = Fake::with(TWO);
+    let (served, received, on) = exporting_logs(fake.clone(), "a-short-pause").await;
+    fake.log.write("before-a-short-pause");
+    logged(&served, &received, &["before-a-short-pause"]).await;
+
+    served.telemetry.turn(None).unwrap();
+    let (during, _) = fake.log.write("in-a-short-pause");
+    fake.log.handled(during).await;
+    served.telemetry.turn(on).unwrap();
+    let (after, _) = fake.log.write("after-a-short-pause");
+    fake.log.handled(after).await;
+    logged(&served, &received, &["in-a-short-pause"]).await;
+    // Written once the pause is over and done with, so it arrives after any line sent again.
+    fake.log.write("once-the-short-pause-is-over");
+
+    let lines = [
+        "before-a-short-pause",
+        "in-a-short-pause",
+        "after-a-short-pause",
+        "once-the-short-pause-is-over",
+    ];
+    logged(&served, &received, &lines).await;
+    let times: Vec<_> = lines
+        .map(|line| (line, times_logged(&received, line)))
+        .to_vec();
+    assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
 }
 
 #[tokio::test(flavor = "multi_thread")]

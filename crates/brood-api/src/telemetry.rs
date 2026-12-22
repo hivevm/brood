@@ -286,6 +286,8 @@ pub struct Telemetry {
     /// The process Sessions whose output `brood serve` sends itself, by container and id.
     own: Mutex<std::collections::HashSet<(String, u64)>>,
     quiet: Mutex<Quiet>,
+    /// Wakes the followers of the logs at each change of the export.
+    turned: tokio::sync::Notify,
     /// Whether `brood serve` ends, after which no export begins.
     over: AtomicBool,
 }
@@ -334,6 +336,7 @@ impl Telemetry {
                 std::mem::replace(&mut *export, next)
             }
         };
+        self.turned.notify_waiters();
         if let Some(before) = before {
             let _ = std::thread::Builder::new()
                 .name("brood-telemetry-end".into())
@@ -362,6 +365,19 @@ impl Telemetry {
         *self.quiet.lock().unwrap()
     }
 
+    /// Returns once logs are sent, at once where they are.
+    async fn logs_sent(&self) {
+        loop {
+            let turned = self.turned.notified();
+            tokio::pin!(turned);
+            turned.as_mut().enable();
+            if self.logs_wanted() {
+                return;
+            }
+            turned.await;
+        }
+    }
+
     /// How often the metrics are sent, where they are.
     pub fn interval(&self) -> Option<Duration> {
         self.with(|export| export.collector.interval)
@@ -387,15 +403,18 @@ impl Telemetry {
         *self.counts.lock().unwrap() = counts;
     }
 
-    /// Sends a record of `body` with `attributes`; `severity` where it is known.
+    /// Sends a record of `body` with `attributes`; `severity` where it is known. Returns whether
+    /// logs are sent, or the record was dropped.
     pub fn log(
         &self,
         severity: Option<Severity>,
         body: &str,
         attributes: Vec<(&'static str, AnyValue)>,
-    ) {
+    ) -> bool {
         self.with(|export| {
-            let Some(logger) = &export.logger else { return };
+            let Some(logger) = &export.logger else {
+                return false;
+            };
             let mut record = logger.create_log_record();
             record.set_timestamp(SystemTime::now());
             if let Some(severity) = severity {
@@ -405,12 +424,13 @@ impl Telemetry {
             record.set_body(AnyValue::from(body.to_string()));
             record.add_attributes(attributes);
             logger.emit(record);
-        });
+            true
+        }) == Some(true)
     }
 
     /// A message `brood serve` prints itself, sent as a record as well (§6).
     pub fn message(&self, severity: Severity, text: &str) {
-        self.log(Some(severity), text, Vec::new());
+        let _ = self.log(Some(severity), text, Vec::new());
     }
 
     /// A span named `name` that ends when the returned value goes; `None` where no traces are
@@ -783,28 +803,15 @@ fn now() -> u64 {
 }
 
 /// Follows each running Workspace for the export, one task each, from when it is found running
-/// (OPS-telemetry-to-one-collector §6). `since` is the start of `brood serve`, in seconds
-/// since the Unix epoch. While no logs are sent, it follows none, and then goes on from when the
-/// last were sent (API-settings-hold-without-restart §9).
+/// (OPS-telemetry-to-one-collector §6). `since` is the start of `brood serve`, in seconds since
+/// the Unix epoch. It begins once logs are sent, and its followers go on where they were after each
+/// pause of the logs (API-settings-hold-without-restart §9).
 async fn follow_for_export<S: Served>(shared: Arc<S>, since: u64) {
-    loop {
-        let quiet = shared.telemetry().quiet();
-        if shared.telemetry().logs_wanted() {
-            follow_until_quiet(&shared, quiet, since).await;
-        }
-        tokio::time::sleep(EXPORT_POLL).await;
-    }
-}
-
-/// Follows them until the logs are not sent for a while, also one shorter than a look at it:
-/// what the followers read then is lost, so others begin anew. `quiet` is the last such time, from
-/// which the logs go on. Lines read before a short one is noticed can arrive twice, so that none is
-/// lost. The Sessions count from `since`: one that runs on and was not found before is sent too.
-async fn follow_until_quiet<S: Served>(shared: &Arc<S>, quiet: Quiet, since: u64) {
+    shared.telemetry().logs_sent().await;
     let followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
     // Dropped at the end, which ends each task.
     let mut following = tokio::task::JoinSet::new();
-    while shared.telemetry().quiet() == quiet {
+    loop {
         if let Ok(all) = brood_core::workspace::list(shared.backend()).await {
             for w in all.into_iter().filter(|w| w.state == "running") {
                 if followed.lock().unwrap().insert(w.container.clone()) {
@@ -813,7 +820,6 @@ async fn follow_until_quiet<S: Served>(shared: &Arc<S>, quiet: Quiet, since: u64
                         shared.telemetry().clone(),
                         followed.clone(),
                         w,
-                        quiet.since.unwrap_or(since),
                         since,
                     ));
                 }
@@ -824,15 +830,15 @@ async fn follow_until_quiet<S: Served>(shared: &Arc<S>, quiet: Quiet, since: u64
     }
 }
 
-/// Follows the Workspace `w` while it runs: its log, from `from` and then from where a stream
-/// ended, and its process Sessions that started at `since` or later. A stop that ends the log, or an engine that cut it, resumes
-/// it once the container runs again; once it no longer runs, the task ends.
+/// Follows the Workspace `w` while it runs: its log, from `since` and then from where it stopped,
+/// and its process Sessions that started at `since` or later. A pause of the logs stops the log
+/// where it is, until logs are sent again. A stop that ends the log, or an engine that cut it,
+/// resumes it once the container runs again; once it no longer runs, the task ends.
 async fn follow_workspace<S: Served>(
     shared: Arc<S>,
     telemetry: Arc<Telemetry>,
     followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     w: brood_core::workspace::Workspace,
-    mut from: u64,
     since: u64,
 ) {
     // Ends with this task, also where that is ended from outside.
@@ -843,9 +849,16 @@ async fn follow_workspace<S: Served>(
         w.clone(),
         since,
     ));
+    let mut at = Position {
+        from: since,
+        ..Position::default()
+    };
     loop {
-        follow_log(shared.as_ref(), &telemetry, &w, from).await;
-        from = now();
+        if follow_log(shared.as_ref(), &telemetry, &w, &mut at).await == Stopped::Paused {
+            telemetry.logs_sent().await;
+            continue;
+        }
+        at.from = now();
         tokio::time::sleep(EXPORT_POLL).await;
         let running = brood_core::workspace::list(shared.backend())
             .await
@@ -862,52 +875,115 @@ async fn follow_workspace<S: Served>(
     followed.lock().unwrap().remove(&w.container);
 }
 
-/// Sends each line of the engine's log of the Workspace `w` from `since`, until its stream ends.
+/// Where the follower of a Workspace's log stands.
+#[derive(Default)]
+struct Position {
+    /// The second, since the Unix epoch, from which the engine gives the log next.
+    from: u64,
+    /// The last second in which lines were sent, and those lines with their stream. The engine
+    /// gives them again from that second, and they are passed by.
+    second: u64,
+    sent: Vec<(String, bool)>,
+}
+
+/// Why a follower of a log stopped.
+#[derive(Debug, PartialEq, Eq)]
+enum Stopped {
+    /// The engine ended the stream.
+    Ended,
+    /// A line was not sent, as no logs are sent; it and those after it are read again.
+    Paused,
+}
+
+/// Sends each line of the engine's log of the Workspace `w` from `at`, until its stream ends or a
+/// line is not sent. A line not sent moves `at` to the start of the pause of the logs, so that the
+/// engine gives it again; the lines sent before it in that second are not sent twice.
 async fn follow_log<S: Served>(
     shared: &S,
     telemetry: &Telemetry,
     w: &brood_core::workspace::Workspace,
-    since: u64,
-) {
+    at: &mut Position,
+) -> Stopped {
     use futures_util::StreamExt;
     let Ok(mut parts) = shared
         .backend()
-        .follow_logs(&w.container, i64::try_from(since).unwrap_or(0))
+        .follow_logs(&w.container, i64::try_from(at.from).unwrap_or(0))
         .await
     else {
-        return;
+        return Stopped::Ended;
     };
+    // How many of the lines sent in `at.second` came again so far, while each came as it was sent.
+    let mut again = (at.second >= at.from).then_some(0);
     let mut lines = crate::lines::Lines::default();
-    let send = |line: String, error: bool| {
-        let stream = if error { "stderr" } else { "stdout" };
-        telemetry.log(
-            None,
-            &line,
-            vec![
-                ("brood.workspace.name", w.name.clone().into()),
-                ("container.id", w.container.clone().into()),
-                ("log.iostream", stream.into()),
-            ],
-        );
-    };
     while let Some(Ok(part)) = parts.next().await {
         let (bytes, error) = match &part {
             brood_core::LogPart::Stdout(bytes) => (bytes, false),
             brood_core::LogPart::Stderr(bytes) => (bytes, true),
         };
         for line in lines.push(bytes, error) {
-            send(line, error);
+            if !send_line(telemetry, w, at, &mut again, line, error) {
+                return paused(telemetry, at);
+            }
         }
     }
     for (line, error) in lines.rest() {
-        send(line, error);
+        if !send_line(telemetry, w, at, &mut again, line, error) {
+            return paused(telemetry, at);
+        }
     }
+    Stopped::Ended
+}
+
+/// Sends `line` of the log of `w`, but where it is the next of those sent in `at.second`, which
+/// `again` counts. Returns whether it was sent, or was sent before.
+fn send_line(
+    telemetry: &Telemetry,
+    w: &brood_core::workspace::Workspace,
+    at: &mut Position,
+    again: &mut Option<usize>,
+    line: String,
+    error: bool,
+) -> bool {
+    let sent = (line, error);
+    if let Some(n) = *again {
+        if at.sent.get(n) == Some(&sent) {
+            *again = Some(n + 1);
+            return true;
+        }
+        // The rest did not come again, so they are not the lines this stream sent.
+        at.sent.truncate(n);
+        *again = None;
+    }
+    let stream = if error { "stderr" } else { "stdout" };
+    let attributes = vec![
+        ("brood.workspace.name", w.name.clone().into()),
+        ("container.id", w.container.clone().into()),
+        ("log.iostream", stream.into()),
+    ];
+    if !telemetry.log(None, &sent.0, attributes) {
+        return false;
+    }
+    let second = now();
+    if second != at.second {
+        at.second = second;
+        at.sent.clear();
+    }
+    at.sent.push(sent);
+    true
+}
+
+/// Moves `at` to the start of the pause of the logs, from which the engine gives the line not sent
+/// again.
+fn paused(telemetry: &Telemetry, at: &mut Position) -> Stopped {
+    at.from = telemetry.quiet().since.unwrap_or_else(now);
+    Stopped::Paused
 }
 
 /// Watches each process Session of the Workspace `w` that started while `brood serve` runs and
 /// is found running, every 2 seconds, and sends its output. A tunnel that fails is opened again
 /// after a wait that doubles up to a minute. The Sessions of the server it reached are
-/// forgotten, since a server started again numbers its Sessions anew.
+/// forgotten, since a server started again numbers its Sessions anew. While no logs are sent, it
+/// holds no tunnel and looks for none.
 async fn follow_sessions<S: Served>(
     shared: Arc<S>,
     telemetry: Arc<Telemetry>,
@@ -917,6 +993,10 @@ async fn follow_sessions<S: Served>(
     let mut connection = None;
     let mut wait = EXPORT_POLL;
     loop {
+        if !telemetry.logs_wanted() {
+            connection = None;
+            telemetry.logs_sent().await;
+        }
         if connection.is_none() {
             match connect(shared.as_ref(), &w.container).await {
                 Ok(opened) => {

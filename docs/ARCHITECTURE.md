@@ -546,8 +546,8 @@ through a symbolic link, and a build reads nothing outside it.
    [OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). A layer makes a
    span of each request, and the start stream one with its phases as events. One task reads the
    counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's
-   log stream, resumed after a stop, and each process Session found running through a watcher on a
-   tunnel of its own
+   log stream, resumed after a stop, and after a pause of the logs from the line not sent, and each
+   process Session found running through a watcher on a tunnel of its own
    ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
    running and paused Workspaces and the daemon, which run on, with the command that ends each.
