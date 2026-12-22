@@ -76,9 +76,9 @@ folders that ticket 03 refuses as a mount and as a Workspace folder.
       in the Workspace's folder and not in the host's; an engine test decides it (*Enforcement*).
 - [ ] Given SEC-home-mounted-by-named-folders §4 and §5, when such a container starts again, then
       it starts.
-- [ ] Each test carries `Verifies: OPS-claude-data-kept-per-workspace`, and its status line flips
-      with this ticket: the maintainer accepted it on 2026-12-22, as ticket 01 left it; the
-      handbook's *Claude Code in a Workspace* tells the layout.
+- [ ] Each test carries `Verifies: OPS-claude-data-kept-per-workspace`, whose status line flips
+      with ticket 01, which checks this layout by hand afterwards; the handbook's *Claude Code in
+      a Workspace* tells the layout.
 
 ## Read first
 
@@ -89,7 +89,7 @@ folders that ticket 03 refuses as a mount and as a Workspace folder.
   `crates/brood-api/src/settings.rs`, `crates/brood-api/src/lib.rs`, `crates/brood-api/web/app.js`
   (the labels of the new phases), `crates/brood-cli/tests/claude.rs`, `docs/HANDBOOK.md` (*Agentic
   work*), `docs/ARCHITECTURE.md` (the modules, step 3 of `brood up <folder>`, the labels).
-- OPS-claude-data-kept-per-workspace §1, §2, §3, §4, §5, §6, §7, §13, and the revision of ticket 01;
+- OPS-claude-data-kept-per-workspace §1, §2, §3, §4, §5, §6, §7, §13;
   SEC-logins-given-from-host §3, §4, §10; SEC-home-mounted-by-named-folders §3, §4;
   ARC-workspaces-recorded-as-container-labels §3 for the record beside the folder.
 - Glossary: *Workspace*, *Login*, *Conversation*.
@@ -101,7 +101,6 @@ folders that ticket 03 refuses as a mount and as a Workspace folder.
 
 ## Blocked by
 
-- docs/plan/home-gh-git/01-verify-claude-base-by-hand.md
 - docs/plan/home-gh-git/03-home-mounts-refused.md
 - docs/plan/home-gh-git/05-logins-without-profiles.md
 

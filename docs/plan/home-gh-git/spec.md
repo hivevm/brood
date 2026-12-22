@@ -148,13 +148,15 @@ What changes, and the tests that pin it today:
 
 ## Implementation decisions
 
-- **Acceptance first.** The five ADRs are proposed. No ticket but 01 and 02 starts before the
+- **Acceptance first.** The five ADRs are proposed. No ticket but 02 starts before the
   maintainer accepts them in ticket 02. That change flips the two superseded ADRs and moves their
   citations by the map lines `SEC-logins-one-source-per-program SEC-logins-given-from-host` and
   `API-settings-file-of-named-keys API-settings-file-with-program-keys`, by the steps of
   `propose-adr` for a superseding ADR. An accepted ADR that no test cites fails the traceability
   check. So the status line of each of the three new ADRs, which have no test yet, flips with the
-  first ticket whose tests cite it: tickets 03, 09, and 12.
+  first ticket whose tests cite it: tickets 03 and 09. That of OPS-claude-data-kept-per-workspace
+  flips with ticket 01, which, on the maintainer's word of 2026-12-22, checks by hand the
+  Workspaces that tickets 12 to 14 make, before their pull request ships.
 - **The home's rule** sits in `brood-core` beside the existing refusals of the logins and the
   engine's socket, in the one place where a Definition is checked for each source. It compares
   paths with `..` removed and every symbolic link resolved, the source's own included. It knows
@@ -201,8 +203,8 @@ What changes, and the tests that pin it today:
   those run in CI.
 - `gh`'s in-place write: a new engine-free test of `brood-cli` that runs `gh auth switch` on a
   stand-in `hosts.yml` and asserts its inode.
-- The renewals of Claude Code's login: by hand, with a real login, in ticket 01, since no test of
-  CI may hold a login.
+- The renewals of Claude Code's login: by hand, with a real login, in ticket 01, after tickets 12
+  to 14, since no test of CI may hold a login.
 
 ## Out of scope
 
@@ -217,7 +219,7 @@ What changes, and the tests that pin it today:
 ## ADR impact
 
 New for this work, accepted by the maintainer on 2026-12-22 (ticket 02). The two superseding ADRs
-are accepted. The status line of each of the three new ones flips with tickets 03, 09, and 12.
+are accepted. The status line of each of the three new ones flips with tickets 03, 09, and 01.
 OPS-claude-data-kept-per-workspace stands as ticket 01 leaves it:
 
 - SEC-home-mounted-by-named-folders;
@@ -242,5 +244,6 @@ ticket, among others:
 - OPS-agents-work-tickets-in-parallel, which keeps the mounts of credentials, the ADRs, and the
   specification with the maintainer.
 
-No further ADR is needed. A finding of ticket 01 revises OPS-claude-data-kept-per-workspace before
-ticket 12 flips its status line.
+No further ADR is needed. A finding of ticket 01 revises OPS-claude-data-kept-per-workspace, and
+the code of tickets 12 to 14 with it, before their pull request ships and before ticket 01 flips
+its status line.
