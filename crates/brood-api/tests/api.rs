@@ -1734,25 +1734,28 @@ async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_u
 #[tokio::test(flavor = "multi_thread")]
 async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_setting_clones_it() {
     let json = |body: &[u8]| serde_json::from_slice::<serde_json::Value>(body).unwrap();
-    let preview = |source: &str| {
-        format!(
-            "/api/v1/start/preview?source={}",
-            source
-                .replace('@', "%40")
-                .replace(':', "%3A")
-                .replace('/', "%2F")
-        )
+    let escaped = |text: &str| {
+        text.replace('@', "%40")
+            .replace(':', "%3A")
+            .replace('/', "%2F")
+    };
+    let preview = |source: &str, into: Option<&str>| {
+        let into = into.map_or(String::new(), |i| format!("&into={}", escaped(i)));
+        format!("/api/v1/start/preview?source={}{into}", escaped(source))
     };
     let url = "https://example.com/me/app.git";
     let scp = "git@example.com:me/app.git";
     // Without the setting, a Git URL clones into the volume.
     let served = Served::start(Fake::default()).await;
-    let (status, body) = served.send("GET", &preview(url)).await;
+    let (status, body) = served.send("GET", &preview(url, None)).await;
     assert_eq!(
         (status, json(&body)),
         (
             200,
-            serde_json::json!({ "gitUrl": true, "into": null, "intoFromSetting": false })
+            serde_json::json!({
+                "gitUrl": true, "into": null, "intoFromSetting": false, "name": "app",
+                "clonesTo": null,
+            })
         )
     );
 
@@ -1765,28 +1768,75 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
     .unwrap();
     let served = Served::start_at(Fake::default(), "claude", false, None, &home).await;
     // `foo` is a folder to `brood up`, as are a path and a home's; the setting fills in no folder.
-    for folder in ["foo", "/home/me/app", "~/app", "./app"] {
-        let (status, body) = served.send("GET", &preview(folder)).await;
+    for (folder, name) in [
+        ("foo", "foo"),
+        ("/home/me/app", "app"),
+        ("~/app", "app"),
+        ("./app", "app"),
+    ] {
+        let (status, body) = served.send("GET", &preview(folder, None)).await;
         assert_eq!(
             (status, json(&body)),
             (
                 200,
-                serde_json::json!({ "gitUrl": false, "into": null, "intoFromSetting": false })
+                serde_json::json!({
+                    "gitUrl": false, "into": null, "intoFromSetting": false, "name": name,
+                    "clonesTo": null,
+                })
             ),
             "{folder}"
         );
     }
-    for url in [url, scp] {
-        let (status, body) = served.send("GET", &preview(url)).await;
+    // The setting's folder holds where the start names none; one the start names wins, and an
+    // empty one is the volume.
+    for (source, into, answer) in [
+        (url, None, ("/src", true, "/src/app")),
+        (scp, None, ("/src", true, "/src/app")),
+        (
+            url,
+            Some("/home/me/src/"),
+            ("/home/me/src/", false, "/home/me/src/app"),
+        ),
+    ] {
+        let (status, body) = served.send("GET", &preview(source, into)).await;
+        let (into, from_setting, clones_to) = answer;
         assert_eq!(
             (status, json(&body)),
             (
                 200,
-                serde_json::json!({ "gitUrl": true, "into": "/src", "intoFromSetting": true })
+                serde_json::json!({
+                    "gitUrl": true, "into": into, "intoFromSetting": from_setting, "name": "app",
+                    "clonesTo": clones_to,
+                })
             ),
-            "{url}"
+            "{source}"
         );
     }
+    let (status, body) = served.send("GET", &preview(url, Some(""))).await;
+    let answer = json(&body);
+    assert_eq!(
+        (
+            status,
+            &answer["into"],
+            &answer["intoFromSetting"],
+            &answer["clonesTo"]
+        ),
+        (
+            200,
+            &serde_json::Value::Null,
+            &serde_json::json!(false),
+            &serde_json::Value::Null
+        )
+    );
+    // A URL whose path names no repository gives no name, as the start refuses it.
+    let (status, body) = served
+        .send("GET", &preview("https://example.com/", None))
+        .await;
+    let answer = json(&body);
+    assert_eq!(
+        (status, &answer["name"], &answer["clonesTo"]),
+        (200, &serde_json::Value::Null, &serde_json::Value::Null)
+    );
     let (status, body) = served.send("GET", "/api/v1/start/preview").await;
     assert_eq!(status, 400);
     assert!(

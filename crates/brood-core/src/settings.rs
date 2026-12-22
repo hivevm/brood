@@ -2,7 +2,7 @@
 //! (API-settings-hold-without-restart). The file is an object of keys such as `start.claude`.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
 use std::io::Write;
@@ -399,12 +399,23 @@ impl Kept {
         (variables.collect(), port)
     }
 
-    /// The folder a start of `source` clones into where the call names none: the one the setting
-    /// `start.cloneInto` names, for a Git URL alone, else none, which is the volume
+    /// The folder a start of `source` clones into, and whether the setting `start.cloneInto` gave
+    /// it: the one the call names, where it names one, and an empty one is the volume; else the
+    /// setting's, for a Git URL alone, and else none, which is the volume
     /// (ARC-workspace-paths-and-clone-targets §5).
-    pub fn clone_into(&self, source: &str) -> Option<PathBuf> {
-        let kept = self.text(START_CLONE_INTO)?;
-        crate::git::is_url(source).then(|| PathBuf::from(kept))
+    pub fn clone_into(&self, source: &str, asked: Option<&OsStr>) -> (Option<PathBuf>, bool) {
+        if let Some(asked) = asked {
+            return (
+                Some(asked).filter(|i| !i.is_empty()).map(PathBuf::from),
+                false,
+            );
+        }
+        let kept = self.text(START_CLONE_INTO);
+        let kept = kept
+            .filter(|_| crate::git::is_url(source))
+            .map(PathBuf::from);
+        let given = kept.is_some();
+        (kept, given)
     }
 
     /// The start of `source`: what the call names, and the settings for the rest (§3). They never
@@ -425,14 +436,8 @@ impl Kept {
         request.default_logins = self.logins();
         request.trusted = self.trusted();
         request.clones_in = self.text(START_CLONE_INTO).map(PathBuf::from);
-        let into = match into {
-            Some(into) => Some(into).filter(|i| !i.is_empty()).map(PathBuf::from),
-            None => {
-                let kept = self.clone_into(source);
-                request.into_is_default = kept.is_some();
-                kept
-            }
-        };
+        let (into, is_default) = self.clone_into(source, into.as_deref());
+        request.into_is_default = is_default;
         request.with_claude =
             claude.unwrap_or_else(|| self.value(START_CLAUDE) == Value::Bool(true));
         request.with_gh = gh.unwrap_or_else(|| self.value(START_GH) == Value::Bool(true));

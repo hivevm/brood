@@ -274,10 +274,12 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 // Each start: its request, the folder or URL its Workspace will name as its source, its state, the
 // Workspace's name once it runs, and the list of its phases, which fills while it is not shown.
 const starts = [];
-// What a start of `source` would take, as Brood answers it: whether it is a Git URL, and the folder
-// it clones into (API-ui-through-local-http-api §1).
-async function previewOf(source) {
-  const response = await fetch(`/api/v1/start/preview?source=${encodeURIComponent(source)}`);
+// What a start of `source` with `into` would take, as Brood answers it: whether it is a Git URL, the
+// folder it clones into, the Workspace's name, and the folder of its clone
+// (API-ui-through-local-http-api §1).
+async function previewOf(source, into = null) {
+  const query = `source=${encodeURIComponent(source)}${into === null ? "" : `&into=${encodeURIComponent(into)}`}`;
+  const response = await fetch(`/api/v1/start/preview?${query}`);
   if (!response.ok) throw new Error(`the preview was refused with ${response.status}`);
   return response.json();
 }
@@ -302,8 +304,9 @@ function forgetStart(start) {
 }
 
 // Begins a start, or with `rebuild`, the name of a Workspace, the replacement of its container.
-// `had` is what that container has of logins and display, for the case that it is gone.
-function begin({ withRemote = false, rebuild = null, had = null, ...request }, source) {
+// `had` is what that container has of logins and display, for the case that it is gone. `label`
+// names the start until it tells the Workspace's name.
+function begin({ withRemote = false, rebuild = null, had = null, ...request }, source, label = null) {
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
@@ -315,7 +318,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     request: { ...again, withRemote, rebuild, had },
     withRemote,
     source,
-    label: rebuild ?? (source.split(/[/:]/).pop().replace(/\.git$/, "") || source),
+    label: rebuild ?? label ?? source,
     state: "starting",
     name: null,
     // The section of the settings that gives the login it was refused for.
@@ -529,22 +532,22 @@ $("start-open").addEventListener("click", () => {
   const workspace = workspaces.find((w) => startOf(w) === shownStart);
   if (workspace) select(workspace);
 });
-$("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source));
+$("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source, shownStart.label));
 // A start gives no login of its own: the settings do, and *Start again* of a new one takes them up
 // (SEC-logins-sourced-per-program §12).
 $("start-settings").addEventListener("click", () => openSettings(shownStart.loginsAt));
 // The command runs on the host only where the user asks for it, and only the one shown: where the
 // definition changed meanwhile, the start is refused with the new one (SEC-lifecycle-and-host-commands §4).
 $("start-with-command").addEventListener("click", () => {
-  const { request, source, hostCommand } = shownStart;
-  begin({ ...request, hostCommand }, source);
+  const { request, source, label, hostCommand } = shownStart;
+  begin({ ...request, hostCommand }, source, label);
 });
 $("start-with-access").addEventListener("click", () => {
-  const { request, source, access } = shownStart;
+  const { request, source, label, access } = shownStart;
   const checked = (allows) => access.filter((e) => e.checked && e.allows === allows).map((e) => e.name);
   // The refusal names only what the request did not allow yet.
   const allowed = (allows) => [...(request[allows] ?? []), ...checked(allows)];
-  begin({ ...request, allowHostPaths: allowed("allowHostPaths"), allowHostEnv: allowed("allowHostEnv") }, source);
+  begin({ ...request, allowHostPaths: allowed("allowHostPaths"), allowHostEnv: allowed("allowHostEnv") }, source, label);
 });
 $("start-dismiss").addEventListener("click", () => {
   const workspace = workspaces.find((w) => startOf(w) === shownStart);
@@ -580,7 +583,7 @@ async function askSource() {
     try {
       answer = await previewOf(source);
     } catch {
-      // The form stays as it is, and Brood decides at the start.
+      // The form stays as it is: the text counts as a Git URL, and the start decides.
       return;
     }
   }
@@ -589,20 +592,26 @@ async function askSource() {
   fillIn();
 }
 
+// The text of the field of the Git URL, or nothing where Brood answered that it is a folder.
+function cloneText() {
+  const typed = $("clone-from").value.trim();
+  return sourceTold.source === typed && !sourceTold.gitUrl ? "" : typed;
+}
+
 // Says what a start does with the two fields as they are: a Git URL is cloned, into the folder
 // where one is given and into Brood's volume otherwise; a folder alone is the project itself.
 function showStartHint() {
   const from = $("clone-from");
   const typed = from.value.trim();
-  const isFolder = sourceTold.source === typed && !sourceTold.gitUrl;
-  const url = isFolder ? "" : typed;
+  const url = cloneText();
+  const isFolder = typed && !url;
   const folder = $("folder");
   const path = folder.value.trim();
   $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
   folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
   folder.required = !url;
   showUsualLogins(url);
-  from.setCustomValidity(typed && isFolder ? "Give a Git URL here, and a folder below." : "");
+  from.setCustomValidity(isFolder ? "Give a Git URL here, and a folder below." : "");
   folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
   $("start-hint").textContent = !url ? "Starts the project in this folder."
     : path ? "Clones the repository into a subfolder of this folder, and starts it."
@@ -664,7 +673,7 @@ async function showUsualLogins(url, isAnew = false) {
   } catch { /* The note stays, and Brood decides at the start. */ }
 }
 
-$("change-logins").addEventListener("click", () => openSettings($("clone-from").value.trim() ? "sources" : "claude"));
+$("change-logins").addEventListener("click", () => openSettings(cloneText() ? "sources" : "claude"));
 
 // The dialog that chooses the folder of a start among the host's folders
 // (API-host-folders-listed-by-name).
@@ -781,24 +790,39 @@ $("folder").addEventListener("input", showStartHint);
 onChange(() => {
   askSource();
   showInstalls();
-  showUsualLogins($("clone-from").value.trim(), true);
+  showUsualLogins(cloneText(), true);
 });
 showInstalls();
 showStartHint();
 
-$("start").addEventListener("submit", (event) => {
+// A start waits for what Brood says of its source, and goes ahead by that, so that one submitted at
+// once is no other than one submitted after the form showed the answer. One at a time.
+let submitting = false;
+$("start").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (submitting) return;
   const url = $("clone-from").value.trim();
   const folder = $("folder").value.trim();
+  const into = url && folder !== filledIn ? folder : null;
+  const path = folder.replace(/(.)\/+$/, "$1");
+  submitting = true;
+  // Without an answer, the start decides.
+  const told = await previewOf(url || folder, into).catch(() => null);
+  submitting = false;
+  if (url && told && !told.gitUrl) {
+    sourceTold = { ...told, source: url };
+    fillIn();
+    $("start").reportValidity();
+    return;
+  }
   const request = {
     source: url || folder,
-    into: url && folder !== filledIn ? folder : null,
+    into,
     ...installsChosen,
     withRemote: $("start-remote").checked,
   };
   // As the Workspace will name its source: a clone in a host folder names its folder there.
-  const path = folder.replace(/(.)\/+$/, "$1");
-  const source = url && path ? `${path}/${url.replace(/\/+$/, "").split(/[/:]/).pop().replace(/\.git$/, "")}` : url || path;
+  const source = told?.clonesTo ?? (url || path);
   $("clone-from").value = "";
   $("folder").value = "";
   installsChosen = {};
@@ -806,7 +830,7 @@ $("start").addEventListener("submit", (event) => {
   usualOf = null;
   $("start-remote").checked = false;
   fillIn();
-  begin(request, source);
+  begin(request, source, told?.name ?? null);
 });
 
 // The selected Workspace and its tabs.
@@ -3239,7 +3263,7 @@ $("stop-workspace").addEventListener("click", async () => {
 function startWorkspace() {
   if ($("menu").matches(":popover-open")) $("menu").hidePopover();
   const workspace = workspaces.find((w) => w.name === selected?.name);
-  if (workspace) begin({ source: workspace.source, into: null, logins: workspace.logins }, workspace.source);
+  if (workspace) begin({ source: workspace.source, into: null, logins: workspace.logins }, workspace.source, workspace.name);
 }
 $("start-workspace").addEventListener("click", startWorkspace);
 $("locked-start").addEventListener("click", startWorkspace);

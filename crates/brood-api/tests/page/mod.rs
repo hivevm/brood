@@ -501,6 +501,53 @@ async fn the_start_form_shows_what_the_api_says_of_a_source_and_its_folder() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_start_submitted_at_once_waits_for_what_the_api_says_of_its_source() {
+    //! Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+    let (home, _, claude) = conversations("page-start-at-once");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-at-once").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run("window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }")
+        .await;
+    // Typed and submitted before any answer: a path in the field of the Git URL starts nothing.
+    let at_once = |source: &str, folder: &str| {
+        format!(
+            "document.getElementById('new').click(); {}; \
+             document.getElementById('folder').value = {folder:?}; \
+             document.getElementById('start').requestSubmit()",
+            typed(source)
+        )
+    };
+    page.run(&at_once("/home/me/app", "/home/me/src")).await;
+    page.until("document.getElementById('clone-from').validationMessage !== ''")
+        .await;
+    assert_eq!(
+        page.ask("sent.filter((m) => m.source).length").await,
+        Ok(json!(0))
+    );
+    // A Git URL starts, and the start is named as Brood names the Workspace and its folder.
+    page.run(&at_once("https://example.com/me/app.git", "/home/me/src"))
+        .await;
+    let last = "sent.filter((m) => m.source).at(-1)";
+    page.until(&format!(
+        "{last}?.into === '/home/me/src' \
+         && document.getElementById('start-title').textContent === 'app' \
+         && document.getElementById('start-source').textContent === '/home/me/src/app'"
+    ))
+    .await;
+    // A URL that names no repository has no name before the start says why.
+    page.run(&at_once("https://example.com/", "")).await;
+    page.until(&format!(
+        "{last}?.source === 'https://example.com/' \
+         && document.getElementById('start-title').textContent === 'https://example.com/'"
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
     //! Verifies: SEC-logins-sourced-per-program
     let (home, _, claude) = conversations("page-refused-login");
