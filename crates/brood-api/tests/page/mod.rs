@@ -413,18 +413,88 @@ async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_
          this host.') && {note}.includes('GitHub remote origin (git@github.com:me/app.git)')"
     ))
     .await;
+    // The switch of gh's login stands as the remote gives it; turned, the start names the whole
+    // choice.
+    // Offered is drawn, not merely not hidden by its attribute.
+    let row = "document.getElementById('start-gh-login').checkVisibility()";
+    let gh_on = "document.getElementById('start-gh-login').checked";
+    assert_eq!(
+        page.ask(&format!("{row} && {gh_on}")).await,
+        Ok(json!(true))
+    );
+    page.run("document.getElementById('start-gh-login').click()")
+        .await;
+    page.until(&format!(
+        "{note}.includes('GitHub gets no login') && {note}.includes('You chose')"
+    ))
+    .await;
+    let submitted = r#"document.getElementById("start").requestSubmit()"#;
+    page.run(submitted).await;
+    let sent_last = "sent.filter((m) => m.source).at(-1)";
+    page.until(&format!("{sent_last}?.source.includes('on-github')"))
+        .await;
+    assert_eq!(
+        page.ask(&format!("{sent_last}.logins")).await,
+        Ok(json!("host:claude"))
+    );
+    // Left as it stands, or turned back to it, the switch names no choice, and Brood decides.
+    let sent_count = "sent.filter((m) => m.source).length";
+    let untouched = async |page: &mut Page, turns: usize| {
+        let before = page.ask(sent_count).await.unwrap();
+        for _ in 0..turns {
+            page.run("document.getElementById('start-gh-login').click()")
+                .await;
+        }
+        page.run(r#"document.getElementById("start").requestSubmit()"#)
+            .await;
+        page.until(&format!("{sent_count} > {before}")).await;
+        assert_eq!(
+            page.ask(&format!("'logins' in {sent_last}")).await,
+            Ok(json!(false)),
+            "{turns}"
+        );
+        page.run(r#"document.getElementById("new").click()"#).await;
+    };
+    for turns in [0, 2] {
+        // A folder of its own each: a start of one that still starts only shows that start.
+        let again = home.join(format!("on-github-{turns}"));
+        std::fs::create_dir_all(again.join(".git")).unwrap();
+        std::fs::copy(repository.join(".git/config"), again.join(".git/config")).unwrap();
+        page.run(r#"document.getElementById("new").click()"#).await;
+        page.run(&folder(again.to_str().unwrap())).await;
+        page.until(&format!(
+            "{note}.includes('GitHub remote origin') && {row} && {gh_on}"
+        ))
+        .await;
+        untouched(&mut page, turns).await;
+    }
+    // Without a GitHub remote, it is off and says that none was found.
+    let elsewhere = home.join("elsewhere");
+    std::fs::create_dir_all(elsewhere.join(".git")).unwrap();
+    std::fs::write(
+        elsewhere.join(".git/config"),
+        "[remote \"origin\"]\n\turl = https://example.com/me/app.git\n",
+    )
+    .unwrap();
+    page.run(&folder(elsewhere.to_str().unwrap())).await;
+    page.until(&format!(
+        "{note}.includes('No GitHub remote') && {row} && !{gh_on}"
+    ))
+    .await;
     page.run(&folder("")).await;
-    // A trusted source gives what its entry says, and any other repository nothing.
+    // A trusted source gives what its entry says, with the switch preset by it, and any other
+    // repository nothing, without a switch.
     page.run(&typed("https://example.com/me/app.git")).await;
     page.until(&format!(
         "{note}.startsWith('Claude Code gets no login, and GitHub gets the login of this host.') \
-         && {note}.includes('example.com/me/*')"
+         && {note}.includes('example.com/me/*') && {row} && {gh_on}"
     ))
     .await;
+    untouched(&mut page, 0).await;
     page.run(&typed("https://example.com/other/app.git")).await;
     page.until(&format!(
         "{note}.includes('GitHub gets no login') && {note}.includes('no trusted source') \
-         && document.getElementById('start-remote').disabled"
+         && document.getElementById('start-remote').disabled && !({row})"
     ))
     .await;
     let submit = r#"document.getElementById("start").requestSubmit()"#;
@@ -813,6 +883,64 @@ async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_
          document.getElementById('start-log').textContent.includes(said))",
     )
     .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none() {
+    //! Verifies: SEC-logins-given-from-host
+    let (home, _, claude) = conversations("page-again-logins");
+    let source = home.join("alpha");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "exited")]);
+    let mut labels = fake.containers.lock().unwrap()[0].labels.clone();
+    labels.insert("brood.logins".into(), "host:claude".into());
+    fake.containers.lock().unwrap()[0].labels = labels.clone();
+    *fake.labels.lock().unwrap() = labels;
+    let served = Served::start_at(fake, &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "again-logins").await else {
+        return;
+    };
+    // What the page asks of a start and of a rebuild is kept, and nothing goes out.
+    page.run(
+        "window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }; \
+         const fetched = window.fetch; window.fetch = (url, init) => { \
+           if (String(url).includes('/rebuild')) { sent.push({ rebuild: JSON.parse(init.body) }); \
+             return Promise.resolve(new Response('{\"error\":\"kept\"}', { status: 500 })); } \
+           return fetched(url, init); }",
+    )
+    .await;
+    let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('menu-button').click()")
+        .await;
+    page.run("document.getElementById('rebuild-workspace').click()")
+        .await;
+    page.until("document.getElementById('rebuild').open").await;
+    page.run("document.getElementById('rebuild-go').click()")
+        .await;
+    page.until("sent.some((m) => m.rebuild)").await;
+    assert_eq!(
+        page.ask("'logins' in sent.find((m) => m.rebuild).rebuild")
+            .await,
+        Ok(json!(false))
+    );
+    page.until("document.getElementById('start-log').textContent.includes('kept')")
+        .await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('start-workspace').click()")
+        .await;
+    page.until("sent.some((m) => m.source && m.logins === 'host:claude')")
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1880,7 +2008,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     page.run("document.querySelector('[data-settings-section=sources]').click()")
         .await;
-    let select = "document.getElementById('trusted-gh')";
+    let select = "document.getElementById('trusted-claude')";
     let segments = format!("{select}.parentElement.querySelector('.segments')");
     page.until(&format!("!{segments}.hidden")).await;
     page.run(&format!(
@@ -1946,10 +2074,34 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     };
     page.run(&switch("claude", false)).await;
     kept("logins.claude", json!("off")).await;
-    page.run(&switch("gh", false)).await;
+    // The section of GitHub offers `logins.gh` as a choice of three, and leaves `logins.claude`.
+    page.run("document.querySelector('[data-settings-section=github]').click()")
+        .await;
+    let gh = "#settings-github .segments";
+    assert_eq!(
+        page.ask(&format!(
+            "[...document.querySelectorAll('{gh} input')].map((i) => i.value).join() + ':' \
+             + document.querySelector('{gh} input:checked').value"
+        ))
+        .await,
+        Ok(json!("auto,on,off:auto"))
+    );
+    page.run(&format!(
+        "document.querySelector('{gh} [value=off]').click()"
+    ))
+    .await;
     kept("logins.gh", json!("off")).await;
     kept("logins.claude", json!("off")).await;
+    page.run("document.querySelector('[data-settings-section=claude]').click()")
+        .await;
     page.run(&switch("claude", true)).await;
+    kept("logins.claude", Value::Null).await;
+    kept("logins.gh", json!("off")).await;
+    // The section's reset takes `logins.claude` back, and leaves GitHub's.
+    page.run(&switch("claude", false)).await;
+    kept("logins.claude", json!("off")).await;
+    page.run("document.getElementById('reset-settings').click()")
+        .await;
     kept("logins.claude", Value::Null).await;
     kept("logins.gh", json!("off")).await;
 
@@ -1968,6 +2120,26 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     page.run("document.querySelector('[data-settings-section=sources]').click()")
         .await;
+    // A new entry presets gh's login by its host: given for github.com alone.
+    let preset = |source: &str| {
+        format!(
+            "(() => {{ const f = document.getElementById('trusted-source'); f.value = {source:?}; \
+             f.dispatchEvent(new Event('input')); \
+             return document.getElementById('trusted-gh').value; }})()"
+        )
+    };
+    assert_eq!(
+        page.ask(&preset("GitHub.com/me/*")).await,
+        Ok(json!("host"))
+    );
+    assert_eq!(
+        page.ask(&preset("gitlab.com/me/*")).await,
+        Ok(json!("none"))
+    );
+    assert_eq!(
+        page.ask(&preset("github.com.evil.example/me")).await,
+        Ok(json!("none"))
+    );
     page.run(
         "window.confirm = (text) => { window.confirmed = text; return true; }; \
          document.getElementById('trusted-source').value = 'example.com/me/*'; \

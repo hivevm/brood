@@ -75,6 +75,7 @@
         </fieldset>
         <div id="start-logins">
           <p id="logins-note" class="muted" aria-live="polite"></p>
+          <label class="toggle" id="start-gh-login-row" hidden>GitHub login of this host <input type="checkbox" role="switch" id="start-gh-login"></label>
           <button type="button" id="change-logins" class="small" aria-haspopup="dialog">Change in the settings…</button>
         </div>
         <label class="toggle" title="Shares the chat with claude.ai and the Claude app as soon as the Workspace runs">
@@ -432,9 +433,14 @@
           </label>
           <h4>Login</h4>
           <p class="muted">Every process in a Workspace can use the login it gets. A new Workspace from a Git URL gets one only as the section <em>Git sources</em> says. One that exists keeps what it has.</p>
-          <label><span>Pass the login on to a local folder's new Workspace</span>
-            <input type="checkbox" role="switch" data-login-switch="gh">
-          </label>
+          <div class="setting"><span>Pass the login on to a local folder's new Workspace <small></small></span>
+            <select aria-label="Pass gh's login on to a local folder's new Workspace" data-host-setting="logins.gh" data-segments>
+              <option value="auto">With a GitHub remote</option>
+              <option value="on">Always</option>
+              <option value="off">Never</option>
+            </select>
+          </div>
+          <p class="muted">With a GitHub remote, a Workspace gets the login where its folder's repository has a remote on github.com. The start form says which one it found.</p>
         </section>
         <section id="settings-sources" aria-labelledby="settings-sources-title" hidden>
           <h3 id="settings-sources-title">Git sources</h3>
@@ -460,7 +466,7 @@
             <div class="setting"><span>Login of GitHub</span>
               <select id="trusted-gh" aria-label="Login of GitHub it gets" data-segments>
                 <option value="host">This host</option>
-                <option value="none">None</option>
+                <option value="none" selected>None</option>
               </select>
             </div>
             <button type="submit">Trust</button>

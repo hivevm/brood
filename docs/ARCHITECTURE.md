@@ -170,8 +170,9 @@ The seven crates and the edges allowed between them are
   `settings` reads and changes the user's settings for the page, the trusted sources among them
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)), and its
   module
-  `logins` answers which logins a start without a choice gives, and never a login
-  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
+  `logins` answers which logins a start without a choice gives, and why: the trusted source, or a
+  local folder's GitHub remote, which presets the start form's switch of `gh`'s login. It never
+  answers a login ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
   Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
   the page works out none of them

@@ -9,7 +9,7 @@ import { Held, isHeld, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import "/pick.js";
 import { isImage } from "/tools.js";
-import { hostSettings, isChoice, loginSources, onChange, openSettings, settings } from "/settings.js";
+import { hostSettings, isChoice, loginSources, loginsOf, onChange, openSettings, settings } from "/settings.js";
 
 const $ = (id) => document.getElementById(id);
 const list = $("workspaces");
@@ -646,25 +646,53 @@ installs.claude.addEventListener("change", () => {
   if (!installs.claude.checked) $("start-remote").checked = false;
 });
 
-// The logins Brood gives the Workspace, which the start shows and does not choose: for a Git URL,
-// those of a trusted source whose clone it knows (SEC-logins-given-from-host §2, §12). The
-// URL they are shown for, and the number of the last question, so that a slow answer another
-// overtook is dropped.
+// The logins Brood gives the Workspace where the start names none: for a local folder, those of
+// the settings, gh's by its GitHub remote; for a Git URL, those of a trusted source whose clone it
+// knows (SEC-logins-given-from-host §2, §12, §18). The question they are shown for, and the number
+// of the last one, so that a slow answer another overtook is dropped.
 let usualOf = null;
 let usualAsked = 0;
+// What the start gives without a choice, and why.
+let usual = { logins: "none", url: "", trusted: null, byRemote: null };
+// Whether the user turned the switch of gh's login: only then does the start name a choice.
+let ghTurned = false;
+const ghSwitch = $("start-gh-login");
+
+// The choice the start names, where the user turned the switch: the whole of it (§12).
+function chosenLogins() {
+  const offered = !$("start-gh-login-row").hidden;
+  if (!ghTurned || !offered) return undefined;
+  return loginsOf({ claude: loginSources(usual.logins).claude, gh: ghSwitch.checked ? "host" : "none" });
+}
 
 function showLogins(logins, url, trusted = null, byRemote = null) {
-  const { claude, gh } = loginSources(logins);
+  usual = { logins, url, trusted, byRemote };
+  // The switch is offered for a local folder, and for a Git URL a trusted source matches; an
+  // untrusted Git URL gets no login, and the start names none (§12).
+  const offered = !url || Boolean(trusted);
+  $("start-gh-login-row").hidden = !offered;
+  if (!ghTurned) ghSwitch.checked = loginSources(logins).gh === "host";
+  const claude = loginSources(logins).claude;
+  const gh = offered && ghSwitch.checked ? "host" : "none";
   const from = (name, source) => `${name} ${source === "none" ? "gets no login"
     : "gets the login of this host"}`;
   // Remote Control needs the login of a Claude subscription.
   $("start-remote").disabled = claude === "none";
   if (claude === "none") $("start-remote").checked = false;
+  // Why the preset is what it is stays said, and a choice of the user beside it.
+  const why = (byRemote ? ` ${byRemote[0].toUpperCase()}${byRemote.slice(1)}.` : "")
+    + (ghTurned && offered ? " You chose GitHub's for this start." : "");
   $("logins-note").textContent = `${from("Claude Code", claude)}, and ${from("GitHub", gh)}.`
     + (trusted ? ` The trusted source ${trusted} says so.`
       : url ? " This repository is no trusted source." : "")
-    + (byRemote ? ` ${byRemote[0].toUpperCase()}${byRemote.slice(1)}.` : "");
+    + why;
 }
+
+ghSwitch.addEventListener("change", () => {
+  // Turned back to its preset, it names no choice again.
+  ghTurned = ghSwitch.checked !== (loginSources(usual.logins).gh === "host");
+  showLogins(usual.logins, usual.url, usual.trusted, usual.byRemote);
+});
 
 // For a local folder, those of the settings `logins.claude` and `logins.gh`; with `auto`, gh's
 // follows a GitHub remote of the folder's repository, which Brood reads (§18).
@@ -672,13 +700,17 @@ async function showUsualLogins(url, isAnew = false) {
   const folder = url ? "" : $("folder").value.trim();
   const asking = url ? `?url=${encodeURIComponent(url)}` : `?folder=${encodeURIComponent(folder)}`;
   if (asking === usualOf && !isAnew) return;
+  // Another source: the switch stands as its preset again, told at once from the settings. The same
+  // one asked anew keeps what it shows until the answer.
+  const isOther = asking !== usualOf;
+  if (isOther) ghTurned = false;
   usualOf = asking;
   const asked = ++usualAsked;
   // None for a Git URL, and gh's none by `auto`, until Brood says otherwise.
   const on = (program, value) => hostSettings[`logins.${program}`]?.value === value;
   const claude = url || on("claude", "off") ? "none" : "host";
   const gh = url || !on("gh", "on") ? "none" : "host";
-  showLogins(claude === gh ? claude : claude === "host" ? "host:claude" : "host:gh", url);
+  if (isOther) showLogins(claude === gh ? claude : claude === "host" ? "host:claude" : "host:gh", url);
   // A folder not yet named has no remote to ask.
   if (!url && !folder.startsWith("/")) return;
   try {
@@ -839,6 +871,9 @@ $("start").addEventListener("submit", async (event) => {
     ...installsChosen,
     withRemote: $("start-remote").checked,
   };
+  // A choice only where the user turned the switch; otherwise Brood decides (§12).
+  const logins = chosenLogins();
+  if (logins) request.logins = logins;
   // As the Workspace will name its source: a clone in a host folder names its folder there.
   const source = told?.clonesTo ?? (url || path);
   $("clone-from").value = "";
@@ -846,6 +881,7 @@ $("start").addEventListener("submit", async (event) => {
   installsChosen = {};
   showInstalls();
   usualOf = null;
+  ghTurned = false;
   $("start-remote").checked = false;
   fillIn();
   begin(request, source, told?.name ?? null);

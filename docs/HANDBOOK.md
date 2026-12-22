@@ -875,8 +875,17 @@ the new `brood serve` prints. On the same port, the chats are there again.
 
 The sidebar lists every Workspace with its state and its use, kept live. *New*, in the menu at its
 foot, starts one from a folder, which a dialog helps to choose, or from a Git URL. The UI starts a
-Git URL without a login unless you choose one or a [trusted source](#trusted-sources) names it, and
-always without its host command; use `brood up --allow-host-command` for that.
+Git URL without a login unless a [trusted source](#trusted-sources) names it, or you turn its
+switch, and always without its host command; use `brood up --allow-host-command` for that.
+
+The start form tells which login each program gets, and why. For a local folder, and for a Git URL
+that a trusted source matches, it offers a switch for `gh`'s login. Its preset is what a start
+without a choice gives: for a local folder, `logins.gh`, whose `auto` follows the GitHub remote of
+the folder's repository, which the form names, or it says that it found none; for a Git URL, the
+trusted source's entry. Turn the switch, and the start names the whole choice, as `--logins` does;
+leave it, or turn it back, and Brood decides. A Git URL that no trusted source matches gets no
+switch and no login. A Workspace started again keeps the logins its container has, and so does a
+rebuild.
 
 Each start stands in the list at once and shows there what it reports, so several may run at the
 same time. A start that failed stays until you start it again or dismiss it, and the menu of a
@@ -1060,10 +1069,13 @@ suggests the next prompt. Each such change holds at once, also in a terminal tha
 in this browser alone. The sections *Claude Code*, *GitHub*, *Git sources*, and *Telemetry* change
 the [settings](#settings) of the host, which `brood` reads too:
 
-- *Claude Code* and *GitHub*: whether Brood installs the program, whether a local folder's new
-  Workspace gets the host's [login](#logins).
+- *Claude Code* and *GitHub*: whether Brood installs the program, and whether a local folder's new
+  Workspace gets the host's [login](#logins). Claude Code's is a switch of `logins.claude`.
+  GitHub's is a choice of `logins.gh`: with a GitHub remote, always, or never. Each leaves the
+  other as it is.
 - *Git sources*: the folder a Git URL is cloned into, and the [trusted sources](#trusted-sources)
-  with the login of each program.
+  with the login of each program. A new entry gives `gh`'s login where its host is `github.com`, and
+  withholds it elsewhere, until you choose otherwise.
 - *Telemetry*: the collector, the protocol, each signal with whether it
   [arrives there](#telemetry-to-a-collector), and the interval of the metrics.
 

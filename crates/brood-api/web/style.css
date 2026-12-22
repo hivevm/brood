@@ -456,6 +456,7 @@ input[role="switch"]:checked::before { translate: 0.9rem; }
 /* What a start reports, at its own place in the middle. */
 #starting { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #starting[hidden] { display: none; }
+#start-gh-login-row[hidden] { display: none; }
 #starting .heading { gap: 0.6rem; }
 #start-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #start-log { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem 1.25rem; }

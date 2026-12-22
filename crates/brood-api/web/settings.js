@@ -38,7 +38,7 @@ export function loginSources(logins) {
 }
 
 // The choice that names these sources, in its shortest form.
-function loginsOf({ claude, gh }) {
+export function loginsOf({ claude, gh }) {
   if (claude === gh) return claude;
   return Object.entries({ claude, gh }).filter(([, source]) => source !== "none")
     .map(([program, source]) => `${source}:${program}`).join(",");
@@ -190,25 +190,18 @@ function askHost(first = async () => {}) {
 
 const changeHost = (changes) => askHost(() => request("settings", "PATCH", changes));
 
-// The login of each program by default: a switch for each, which sets its own key and leaves the
-// other's as it is (SEC-logins-given-from-host §12). On is the built-in value, which is not
-// written down: `on` for Claude Code, and `auto` for gh, which follows a GitHub remote.
-const loginSwitch = (program) => dialog.querySelector(`[data-login-switch="${program}"]`);
-const loginKey = (program) => `logins.${program}`;
+// The login of Claude Code by default: a switch of `logins.claude`, which leaves `logins.gh`, a
+// choice of the section of GitHub, as it is (SEC-logins-given-from-host §12). On is the built-in
+// value, which is not written down.
+const claudeLogin = dialog.querySelector('[data-login-switch="claude"]');
 
 function showLogins() {
-  for (const program of Object.keys(PROGRAMS)) {
-    const setting = hostSettings[loginKey(program)];
-    const isOn = loginSwitch(program);
-    isOn.checked = setting?.value !== "off";
-    isOn.disabled = !setting;
-  }
+  const setting = hostSettings["logins.claude"];
+  claudeLogin.checked = setting?.value !== "off";
+  claudeLogin.disabled = !setting;
 }
 
-for (const program of Object.keys(PROGRAMS)) {
-  const isOn = loginSwitch(program);
-  isOn.addEventListener("change", () => changeHost({ [loginKey(program)]: isOn.checked ? null : "off" }));
-}
+claudeLogin.addEventListener("change", () => changeHost({ "logins.claude": claudeLogin.checked ? null : "off" }));
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
 // (SEC-logins-given-from-host §14).
@@ -263,6 +256,16 @@ function showTrusted() {
   }));
 }
 
+// A new entry gives gh's login where its host is github.com, and withholds it elsewhere, until the
+// user chooses gh's login of the entry by hand (SEC-logins-given-from-host §12).
+let trustedGhChosen = false;
+document.getElementById("trusted-gh").addEventListener("change", () => { trustedGhChosen = true; });
+document.getElementById("trusted-source").addEventListener("input", (event) => {
+  if (trustedGhChosen) return;
+  const host = event.target.value.trim().split("/")[0].toLowerCase();
+  document.getElementById("trusted-gh").value = host === "github.com" ? "host" : "none";
+});
+
 document.getElementById("add-trusted").addEventListener("submit", async (event) => {
   event.preventDefault();
   const field = document.getElementById("trusted-source");
@@ -273,7 +276,11 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
   if (logins !== "none" && !confirm(`Give each new Workspace from ${source} ${loginsNamed(logins)}, without asking again?\n\n`
     + (source.endsWith("/*") ? "This covers every repository there, and each one made later. " : "")
     + "Whoever can write to such a repository can then use these logins.")) return;
-  if (await changeTrusted((now) => ({ ...without(now, source), [source]: logins }))) field.value = "";
+  if (await changeTrusted((now) => ({ ...without(now, source), [source]: logins }))) {
+    field.value = "";
+    document.getElementById("trusted-gh").value = "none";
+    trustedGhChosen = false;
+  }
 });
 
 for (const control of hostControls) {
@@ -309,8 +316,7 @@ function resetSection() {
   if (own.length) change(Object.fromEntries(own.map((name) => [name, DEFAULTS[name]])));
   const host = shownOf(hostControls).map((control) => control.dataset.hostSetting);
   if (host.length) changeHost(Object.fromEntries(host.map((key) => [key, null])));
-  const logins = shownOf([...dialog.querySelectorAll("[data-login-switch]")]);
-  if (logins.length) changeLogins(Object.fromEntries(logins.map((s) => [s.dataset.loginSwitch, "host"])));
+  if (section.contains(claudeLogin)) changeHost({ "logins.claude": null });
 }
 
 for (const button of sections) {
