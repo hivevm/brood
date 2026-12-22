@@ -403,9 +403,11 @@ The files and processes services ride the same tunnel (G-7):
    alone, beside the `settings::Filled` that the module `settings` makes of the settings: the
    default logins, the trusted sources, the folder to clone into, and the telemetry. Before it
    calls the engine, `brood-core` checks the folder's name, and `brood-devcontainer` reads
-   its Definition. A property outside the subset ends it here. The call, else the setting
-   `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
-   trusted source's. The choice names the host's login or none for each program. Where a login is
+   its Definition. A property outside the subset ends it here. The call, else the settings
+   `logins.claude` and `logins.gh` for a local folder, chooses the logins. With `logins.gh` `auto`,
+   `git::github_remote` reads the folder's `.git/config` as text for a GitHub remote, and the
+   phase `logins-by-remote` names what it found. A Git URL gets none unasked, but for a trusted
+   source's. The choice names the host's login or none for each program. Where a login is
    given, the module `claude` adds a bind of the host's folder, and for `gh` of its `hosts.yml`
    alone. It leaves out the Definition's own
    mounts of a login's folder or at its place, and names them. Where a login is withheld, a mount

@@ -635,7 +635,13 @@ mod tests {
         );
         assert_eq!(
             *phases.lock().unwrap(),
-            ["building", "output", "creating", "starting"]
+            [
+                "logins-by-remote",
+                "building",
+                "output",
+                "creating",
+                "starting"
+            ]
         );
     }
 

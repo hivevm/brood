@@ -419,7 +419,8 @@ back:
 ```console
 $ brood settings start.claude false
 KEY                          VALUE          FROM
-logins.default               host           built-in
+logins.claude                on             built-in
+logins.gh                    auto           built-in
 logins.trusted               {}             built-in
 start.claude                 false          file
 start.gh                     true           built-in
@@ -438,7 +439,8 @@ claude.telemetryRepository   true           built-in
 
 | Setting | What it does | The option that wins |
 |---|---|---|
-| `logins.default` | the [logins](#logins) of a local folder's Workspace: `host` at first, `none`, `host:claude`, or `host:gh` | `--logins` |
+| `logins.claude` | whether a local folder's Workspace gets Claude Code's [login](#logins): `on` at first, or `off` | `--logins` |
+| `logins.gh` | whether a local folder's Workspace gets `gh`'s login: `auto` at first, by a GitHub remote of its repository; `on`; or `off` | `--logins` |
 | `logins.trusted` | the [trusted sources](#trusted-sources), whose Git URLs get a login; none at first | `--logins` |
 | `start.claude` | whether a start installs Claude Code; `true` at first | `--claude`, `--no-claude` |
 | `start.gh` | whether a start installs `gh`; `true` at first | `--gh`, `--no-gh` |
@@ -465,7 +467,7 @@ the host's access from it unless you ask
 
 | | Local folder | Git URL |
 |---|---|---|
-| Logins of Claude Code and `gh` | the host's, or what `logins.default` says | none without `--logins` or a [trusted source](#trusted-sources) |
+| Logins of Claude Code and `gh` | what `logins.claude` and `logins.gh` say: Claude Code's, and `gh`'s where the repository has a GitHub remote | none without `--logins` or a [trusted source](#trusted-sources) |
 | `initializeCommand` on the host | runs | only with `--allow-host-command` |
 | A mount of the login folder of Claude Code or `gh` itself | left out, and named; the login you chose lies in its place | left out, and named |
 | A mount of the home or of a folder that holds it, such as `source=${localEnv:HOME}`, `~/.ssh`, or `~/.gitconfig`, but for the Workspace folder and what lies in it | refused, whatever the logins | refused, also with `--allow-host-path` |
@@ -567,9 +569,14 @@ $ brood up https://github.com/team/hello.git --logins none
 - `--logins host` gives both, `--logins none` neither, and `--logins host:claude` or
   `--logins host:gh` that program's alone. `--share-logins` is the same as `--logins host`. Where a
   start is refused because the definition reaches a login, the web UI leads to the settings.
-- `brood settings logins.default <choice>` gives it to each local folder that names no other. The
-  web UI's *Settings* do so with a switch for each program. A Git URL gets a login only where you
-  name it at its start or trust its source.
+- `brood settings logins.claude off` and `brood settings logins.gh off` keep a login from each
+  local folder that names no choice, and `on` gives it. The web UI's *Settings* do so with a switch
+  for each program. A Git URL gets a login only where you name it at its start or trust its
+  source.
+- `logins.gh` is `auto` at first: a local folder's Workspace gets `gh`'s login where its
+  repository has a remote on `github.com`, in `url` or `pushurl`, as `.git/config` states it.
+  Brood reads that file and runs no git, hook, or program. `brood up` names the remote in the phase
+  `logins-by-remote`, or that it found none.
 - Sign in on the host, or inside a Workspace with the host's login, with `claude` and
   `gh auth login`; each Workspace with that login has it then. Where the host holds no login of a
   program a Workspace gets, `brood up` says so in the phase `logins-missing`.
@@ -578,8 +585,10 @@ $ brood up https://github.com/team/hello.git --logins none
 - Brood keeps no profiles of logins. A choice that names one is refused. Brood does not read the
   profiles of an older Brood in `~/.config/brood/logins`; delete them when you like. A container
   whose label names a profile is refused at its start; `brood rebuild <name> --logins <choice>`
-  makes it anew, or `brood rm <name>` removes it. A settings file whose `logins.default` or trusted
-  entry names a profile is refused, naming the key: set it to a choice of `host` or `none`.
+  makes it anew, or `brood rm <name>` removes it. A settings file whose trusted entry names a
+  profile is refused, naming the key: set it to a choice of `host` or `none`. An older Brood's
+  `logins.default` is a key Brood does not know: it names it and reads the two keys above. Delete
+  it from the file when you like.
 
 ### Trusted sources
 

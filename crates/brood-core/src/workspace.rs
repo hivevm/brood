@@ -214,13 +214,18 @@ impl Programs {
     }
 }
 
-/// What the list of trusted sources did to the logins of a Git URL's Workspace, as a sentence
-/// (SEC-logins-given-from-host §14, §16, §17).
+/// What gave a new Workspace's logins where the call names none, as a sentence: the list of
+/// trusted sources for a Git URL, or a GitHub remote for a local folder
+/// (SEC-logins-given-from-host §14, §16, §17, §18).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Trust {
-    /// Nothing: a local folder, a choice of the call, or a URL that no entry matches.
+    /// Nothing: a choice of the call, a URL that no entry matches, or a folder whose `logins.gh`
+    /// is not `auto`.
     #[default]
     Unasked,
+    /// `logins.gh` `auto` gave a local folder `gh`'s login by its GitHub remote, or none without
+    /// one.
+    ByRemote(String),
     /// An entry gives the Workspace its logins.
     Given(String),
     /// An entry matches, and the Workspace gets none.
@@ -252,7 +257,7 @@ fn logins_of_url(settled: &Settled, url: &str, origin: Provenance) -> (Logins, T
         None => trust::matching(&settled.filled.trusted, url),
     };
     let Some(entry) = entry else {
-        return (settled.logins_of(true), Trust::Unasked);
+        return (settled.logins_of_url(), Trust::Unasked);
     };
     let source = &entry.source;
     if entry.logins == Logins::NONE {
@@ -388,8 +393,8 @@ async fn reaches_clones<B: Backend>(
 /// `${localEnv:...}` and names the host's folders.
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
     let settled = Settled::default();
-    let choice = settled.logins_of(false);
-    plan_folder(folder, env, false, settled, (choice, Trust::Unasked))
+    let chosen = settled.logins_of_folder(folder);
+    plan_folder(folder, env, false, settled, chosen)
 }
 
 /// `plan` for `request`, with the logins of `chosen`; `from_url` tells a clone of a Git URL from a
@@ -677,6 +682,9 @@ pub enum Phase {
     /// A trusted source gives a new container its logins, as a sentence
     /// (SEC-logins-given-from-host §16).
     LoginsTrusted(String),
+    /// `logins.gh` `auto` gave a local folder's new container `gh`'s login by the GitHub remote it
+    /// names, or none, as a sentence (SEC-logins-given-from-host §18).
+    LoginsByRemote(String),
     /// A mount of the Definition was left out, and what lies there now, as a sentence
     /// (SEC-logins-given-from-host §8).
     LoginsReplaced(String),
@@ -716,6 +724,7 @@ impl Phase {
             Self::HostRequirements(_) => "host-requirements",
             Self::LoginsWithheld(_) => "logins-withheld",
             Self::LoginsTrusted(_) => "logins-trusted",
+            Self::LoginsByRemote(_) => "logins-by-remote",
             Self::LoginsReplaced(_) => "logins-replaced",
             Self::LoginsMissing(_) => "logins-missing",
             Self::SelinuxOff => "selinux-off",
@@ -742,6 +751,7 @@ impl Phase {
             | Self::HostRequirements(what)
             | Self::LoginsWithheld(Some(what))
             | Self::LoginsTrusted(what)
+            | Self::LoginsByRemote(what)
             | Self::LoginsReplaced(what)
             | Self::LoginsMissing(what)
             | Self::RunningCommand(what)
@@ -805,14 +815,22 @@ impl From<Request> for Settled {
 }
 
 impl Settled {
-    /// The logins a new Workspace gets: those the call names, else the default for a local folder,
-    /// and none for a Git URL that no trusted source matches, whatever the default is
-    /// (SEC-logins-given-from-host §2).
-    pub fn logins_of(&self, from_url: bool) -> Logins {
-        match &self.request.logins {
-            Some(named) => named.clone(),
-            None if from_url => Logins::NONE,
-            None => self.filled.default_logins.clone(),
+    /// The logins a new Workspace gets: those the call names, else none for a Git URL that no
+    /// trusted source matches, whatever the settings say (SEC-logins-given-from-host §2).
+    pub fn logins_of_url(&self) -> Logins {
+        self.request.logins.clone().unwrap_or(Logins::NONE)
+    }
+
+    /// The logins a new Workspace of the local folder `folder` gets: those the call names, else
+    /// those of the settings, `gh`'s by its GitHub remote where `logins.gh` is `auto`
+    /// (SEC-logins-given-from-host §7, §18).
+    pub fn logins_of_folder(&self, folder: &Path) -> (Logins, Trust) {
+        if let Some(named) = &self.request.logins {
+            return (named.clone(), Trust::Unasked);
+        }
+        match self.filled.default_logins.of_folder(Some(folder)) {
+            (logins, Some(why)) => (logins, Trust::ByRemote(why)),
+            (logins, None) => (logins, Trust::Unasked),
         }
     }
 }
@@ -947,7 +965,7 @@ pub(crate) async fn plan_by_folder<'b, B: Backend + 'b>(
     settled: Settled,
 ) -> Result<(&'b B, Plan), CoreError> {
     let local = |settled: Settled| {
-        let chosen = (settled.logins_of(false), Trust::Unasked);
+        let chosen = settled.logins_of_folder(source);
         plan_folder(source, env, false, settled, chosen)
     };
     // The Definition of a clone is read by the rules of one alone. So the engine is asked first
@@ -1016,7 +1034,7 @@ async fn plan_again<B: Backend>(
     let name = container.labels.get(NAME_LABEL).unwrap_or(&container.id);
     let has = crate::logins::logins_of_label(&container.labels, name, false)?;
     settled.request.logins = settled.request.logins.or(has);
-    let chosen = (settled.logins_of(true), Trust::Unasked);
+    let chosen = (settled.logins_of_url(), Trust::Unasked);
     plan_clone(backend, &folder, env, settled, chosen).await
 }
 
@@ -1493,8 +1511,10 @@ pub(crate) async fn bring_up<B: Backend>(
         if plan.logins.withheld || why.is_some() {
             progress(Phase::LoginsWithheld(why));
         }
-        if let Trust::Given(by) = &plan.trust {
-            progress(Phase::LoginsTrusted(by.clone()));
+        match &plan.trust {
+            Trust::Given(by) => progress(Phase::LoginsTrusted(by.clone())),
+            Trust::ByRemote(why) => progress(Phase::LoginsByRemote(why.clone())),
+            _ => {}
         }
         for replaced in &plan.logins.replaced {
             progress(Phase::LoginsReplaced(replaced.clone()));
@@ -2296,7 +2316,7 @@ pub async fn resolve<B: Backend>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! Verifies: ARC-workspace-paths-and-clone-targets API-subset-grown-by-accepted-adrs G-11
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-open-to-new-operations
     //! Verifies: SEC-logins-given-from-host ARC-git-urls-cloned-by-helper G-4
@@ -2352,6 +2372,14 @@ mod tests {
 
     const IMAGE: &str = r#"{ "image": "debian:bookworm-slim" }"#;
 
+    /// Gives the folder `dir` a repository with a GitHub remote, so that `logins.gh` `auto` gives
+    /// its Workspace `gh`'s login.
+    pub(crate) fn on_github(dir: &Path) {
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        let config = "[remote \"origin\"]\n\turl = https://github.com/me/alpha.git\n";
+        std::fs::write(dir.join(".git/config"), config).unwrap();
+    }
+
     #[test]
     fn a_folder_names_its_workspace() {
         assert_eq!(name_of_folder(Path::new("/src/brood")).unwrap(), "brood");
@@ -2401,6 +2429,7 @@ mod tests {
                 "mounts": [ "type=volume,source=cache,target=/cache" ]
             }"#,
         );
+        on_github(&source);
         let spec = spec(&plan(&source, &no_env).unwrap());
         assert_eq!(spec.image, "debian:bookworm-slim");
         assert_eq!(spec.user.as_deref(), Some("root"));
@@ -2508,6 +2537,7 @@ mod tests {
         assert_eq!(
             *phases.lock().unwrap(),
             [
+                "logins-by-remote",
                 "pulling",
                 "fetching-feature",
                 "installing-feature",
@@ -3104,6 +3134,7 @@ mod tests {
     #[tokio::test]
     async fn broods_own_mounts_of_the_home_pass_beside_the_workspace_folder() {
         let source = folder("own-mounts", "alpha", IMAGE);
+        on_github(&source);
         let mut planned = plan(&source, &no_env).unwrap();
         assert_eq!(planned.choice, Logins::HOST);
         planned.request.display = true;
@@ -3623,6 +3654,7 @@ mod tests {
     #[tokio::test]
     async fn up_pulls_creates_and_starts_a_new_workspace() {
         let source = folder("up", "alpha", IMAGE);
+        on_github(&source);
         let backend = FakeBackend::default();
         let up = up(&backend, plan(&source, &no_env).unwrap()).await.unwrap();
         assert_eq!(up.name, "alpha");
@@ -3885,6 +3917,7 @@ mod tests {
             "alpha",
             r#"{ "image": "debian", "remoteUser": "vscode" }"#,
         );
+        on_github(&source);
         let backend = FakeBackend::default();
         up(&backend, plan(&source, &env).unwrap()).await.unwrap();
         assert_eq!(
@@ -3915,6 +3948,7 @@ mod tests {
         let named = r#"{ "image": "debian", "remoteUser": "vscode",
             "containerEnv": { "GH_CONFIG_DIR": "/home/vscode/.config/gh" } }"#;
         let source = folder("gh-owner-named", "alpha", named);
+        on_github(&source);
         let backend = FakeBackend::default();
         for there in ["/home", "/home/vscode", "/home/vscode/.config"] {
             backend
@@ -3976,6 +4010,7 @@ mod tests {
     #[tokio::test]
     async fn up_shares_the_hosts_logins_and_makes_their_missing_folders() {
         let source = folder("logins", "alpha", IMAGE);
+        on_github(&source);
         let home = source.parent().unwrap().join("home");
         let home_str = home.display().to_string();
         let env = move |name: &str| (name == "HOME").then(|| home_str.clone());
@@ -4219,15 +4254,38 @@ mod tests {
     async fn the_default_logins_hold_for_a_local_folder_and_never_for_a_git_url() {
         let (home, env) = env_with_home("default-logins");
         let local = folder("default-logins", "alpha", IMAGE);
-        for (default, label) in [
-            (Logins::HOST, "host"),
-            (Logins::NONE, "none"),
-            (Logins::parse("host:claude").unwrap(), "host:claude"),
-            (Logins::parse("host:gh").unwrap(), "host:gh"),
+        std::fs::create_dir_all(local.join(".git")).unwrap();
+        let remote = |url: &str| {
+            let config = format!("[remote \"origin\"]\n\tpushurl = {url}\n");
+            std::fs::write(local.join(".git/config"), config).unwrap();
+        };
+        let github = "https://github.com/me/alpha.git";
+        use crate::logins::{Defaults, GhDefault};
+        for (claude, gh, url, label, by_remote) in [
+            (true, GhDefault::On, github, "host", None),
+            (false, GhDefault::Off, github, "none", None),
+            (true, GhDefault::Off, github, "host:claude", None),
+            (
+                false,
+                GhDefault::On,
+                "https://gitlab.com/me/a",
+                "host:gh",
+                None,
+            ),
+            (true, GhDefault::Auto, github, "host", Some(github)),
+            (false, GhDefault::Auto, github, "host:gh", Some(github)),
+            (
+                true,
+                GhDefault::Auto,
+                "https://gitlab.com/me/a",
+                "host:claude",
+                Some("no GitHub"),
+            ),
         ] {
+            remote(url);
             let request = Settled {
                 filled: Filled {
-                    default_logins: default,
+                    default_logins: Defaults { claude, gh },
                     ..Filled::default()
                 },
                 ..Settled::default()
@@ -4239,10 +4297,18 @@ mod tests {
             assert_eq!(created.labels[LOGINS_LABEL], label);
             let withheld = phases.iter().any(|(k, _)| *k == "logins-withheld");
             assert_eq!(withheld, label == "none", "{label}");
+            let told = phases.iter().find(|(k, _)| *k == "logins-by-remote");
+            match (told, by_remote) {
+                (Some((_, said)), Some(names)) => assert!(said.contains(names), "{said}"),
+                (None, None) => {}
+                _ => panic!("{label}: {phases:?}"),
+            }
+            // A Git URL gets none, whatever the keys say, and no remote is asked.
             let backend = volume_with_definition(false);
-            phases_of(&backend, URL, &env, request).await;
+            let phases = phases_of(&backend, URL, &env, request).await;
             let created = backend.created.lock().unwrap().last().unwrap().clone();
             assert_eq!(created.labels[LOGINS_LABEL], "none", "{label}");
+            assert!(phases.iter().all(|(k, _)| *k != "logins-by-remote"));
         }
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -4778,10 +4844,10 @@ mod tests {
         };
         backend.containers.lock().unwrap().push(summary);
         let empty = FakeBackend::default();
-        // The setting `logins.default` gives a local folder none, with which this is refused.
+        // The settings give a local folder no login, with which this is refused.
         let request = Settled {
             filled: Filled {
-                default_logins: Logins::NONE,
+                default_logins: crate::logins::Defaults::NONE,
                 ..Filled::default()
             },
             ..Settled::default()
@@ -5296,6 +5362,7 @@ mod tests {
             "alpha",
             r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#,
         );
+        on_github(&source);
         assert!(plan(&source, &env).is_ok());
     }
 
@@ -5922,6 +5989,10 @@ mod tests {
             .await
             .unwrap();
         assert!(planned.logins.withheld && planned.logins.mounts.is_empty());
+        // Started as a folder, it gets Claude Code's login, and `gh`'s by a GitHub remote alone.
+        let again = plan(&root.join("hello"), &no_env).unwrap();
+        assert!(!again.logins.withheld && again.logins.mounts.len() == 1);
+        on_github(&root.join("hello"));
         let again = plan(&root.join("hello"), &no_env).unwrap();
         assert!(!again.logins.withheld && again.logins.mounts.len() == 2);
     }
@@ -6337,7 +6408,13 @@ mod tests {
         .await
         .unwrap();
         // The host's logins it gets are missing in the test's home (SEC-logins-given-from-host §9).
-        let expected = ["pulling", "creating", "starting", "logins-missing"];
+        let expected = [
+            "logins-by-remote",
+            "pulling",
+            "creating",
+            "starting",
+            "logins-missing",
+        ];
         assert_eq!(*phases.lock().unwrap(), expected);
 
         phases.lock().unwrap().clear();
@@ -6397,7 +6474,7 @@ mod tests {
             with_gh: true,
         };
         let filled = Filled {
-            default_logins: Logins::NONE,
+            default_logins: crate::logins::Defaults::NONE,
             trusted: Vec::new(),
             clones_in: None,
             telemetry: BTreeMap::from([("OTEL_LOGS_EXPORTER".into(), "otlp".into())]),

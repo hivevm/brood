@@ -250,6 +250,7 @@ const phaseNames = {
   "host-requirements": "Less than hostRequirements asks",
   "logins-withheld": "Without a login",
   "logins-trusted": "With a trusted source's logins",
+  "logins-by-remote": "gh's login by the GitHub remote",
   "logins-replaced": "In place of the definition",
   "logins-missing": "Sign in",
   "features-replaced": "In place of a Feature",
@@ -652,7 +653,7 @@ installs.claude.addEventListener("change", () => {
 let usualOf = null;
 let usualAsked = 0;
 
-function showLogins(logins, url, trusted = null) {
+function showLogins(logins, url, trusted = null, byRemote = null) {
   const { claude, gh } = loginSources(logins);
   const from = (name, source) => `${name} ${source === "none" ? "gets no login"
     : "gets the login of this host"}`;
@@ -661,20 +662,29 @@ function showLogins(logins, url, trusted = null) {
   if (claude === "none") $("start-remote").checked = false;
   $("logins-note").textContent = `${from("Claude Code", claude)}, and ${from("GitHub", gh)}.`
     + (trusted ? ` The trusted source ${trusted} says so.`
-      : url ? " This repository is no trusted source." : "");
+      : url ? " This repository is no trusted source." : "")
+    + (byRemote ? ` ${byRemote[0].toUpperCase()}${byRemote.slice(1)}.` : "");
 }
 
+// For a local folder, those of the settings `logins.claude` and `logins.gh`; with `auto`, gh's
+// follows a GitHub remote of the folder's repository, which Brood reads (§18).
 async function showUsualLogins(url, isAnew = false) {
-  if (url === usualOf && !isAnew) return;
-  usualOf = url;
+  const folder = url ? "" : $("folder").value.trim();
+  const asking = url ? `?url=${encodeURIComponent(url)}` : `?folder=${encodeURIComponent(folder)}`;
+  if (asking === usualOf && !isAnew) return;
+  usualOf = asking;
   const asked = ++usualAsked;
-  // None for a Git URL until Brood says otherwise.
-  showLogins(url ? "none" : hostSettings["logins.default"]?.value ?? "host", url);
-  if (!url) return;
+  // None for a Git URL, and gh's none by `auto`, until Brood says otherwise.
+  const on = (program, value) => hostSettings[`logins.${program}`]?.value === value;
+  const claude = url || on("claude", "off") ? "none" : "host";
+  const gh = url || !on("gh", "on") ? "none" : "host";
+  showLogins(claude === gh ? claude : claude === "host" ? "host:claude" : "host:gh", url);
+  // A folder not yet named has no remote to ask.
+  if (!url && !folder.startsWith("/")) return;
   try {
-    const response = await fetch(`/api/v1/usual-logins?url=${encodeURIComponent(url)}`);
-    const { logins, trusted } = await response.json();
-    if (response.ok && asked === usualAsked) showLogins(logins, url, trusted);
+    const response = await fetch(`/api/v1/usual-logins${asking}`);
+    const { logins, trusted, byRemote } = await response.json();
+    if (response.ok && asked === usualAsked) showLogins(logins, url, trusted, byRemote);
   } catch { /* The note stays, and Brood decides at the start. */ }
 }
 

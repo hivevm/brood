@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::logins::Logins;
+use crate::logins::{Defaults, GhDefault, Logins};
 use crate::trust::{self, Trusted};
 use crate::workspace::{Request, Settled};
 
-pub const LOGINS_DEFAULT: &str = "logins.default";
+pub const LOGINS_CLAUDE: &str = "logins.claude";
+pub const LOGINS_GH: &str = "logins.gh";
 pub const LOGINS_TRUSTED: &str = "logins.trusted";
 pub const START_CLAUDE: &str = "start.claude";
 pub const START_GH: &str = "start.gh";
@@ -37,8 +38,8 @@ const PROTOCOLS: [&str; 3] = ["http/protobuf", "http/json", "grpc"];
 /// What a setting takes, with its built-in value.
 #[derive(Clone, Copy)]
 enum Kind {
-    /// The choice of logins for a local folder: `host`, `none`, `host:claude`, or `host:gh`.
-    Logins,
+    /// One of the words, the first of them built in.
+    Words(&'static [&'static str]),
     /// The trusted sources, each with the logins it gives a Git URL's Workspace.
     Trusted,
     Flag(bool),
@@ -53,7 +54,8 @@ enum Kind {
 
 /// Every setting (§2, and OPS-one-collector-shown-per-signal §2).
 const SETTINGS: &[(&str, Kind)] = &[
-    (LOGINS_DEFAULT, Kind::Logins),
+    (LOGINS_CLAUDE, Kind::Words(&["on", "off"])),
+    (LOGINS_GH, Kind::Words(&["auto", "on", "off"])),
     (LOGINS_TRUSTED, Kind::Trusted),
     (START_CLAUDE, Kind::Flag(true)),
     (START_GH, Kind::Flag(true)),
@@ -73,7 +75,7 @@ const SETTINGS: &[(&str, Kind)] = &[
 impl Kind {
     fn built_in(self) -> Value {
         match self {
-            Kind::Logins => Logins::default().to_string().into(),
+            Kind::Words(words) => words[0].into(),
             Kind::Trusted => Map::new().into(),
             Kind::Flag(value) => value.into(),
             Kind::Folder | Kind::Collector => Value::Null,
@@ -86,7 +88,7 @@ impl Kind {
     /// choice (SEC-logins-given-from-host §6, §14).
     fn check(self, value: &Value) -> Result<(), String> {
         let allowed = match (self, value) {
-            (Kind::Logins, value) => value.as_str().is_some_and(|t| Logins::parse(t).is_ok()),
+            (Kind::Words(words), value) => value.as_str().is_some_and(|t| words.contains(&t)),
             (Kind::Flag(_), value) => value.is_boolean(),
             (Kind::Protocol, value) => value.as_str().is_some_and(|t| PROTOCOLS.contains(&t)),
             (Kind::Interval(_), value) => value.as_u64().is_some_and(|ms| ms >= 1000),
@@ -97,9 +99,10 @@ impl Kind {
         };
         let takes = match self {
             Kind::Trusted => return trusted(value).map(|_| ()),
-            Kind::Logins => {
-                "it takes host or none, or host:claude or host:gh for one login alone; brood \
-                 keeps no profiles"
+            Kind::Words(words) => {
+                return allowed
+                    .then_some(())
+                    .ok_or(format!("it takes {}", words.join(" or ")));
             }
             Kind::Flag(_) => "it takes true or false",
             Kind::Folder => "it takes an absolute folder of the host",
@@ -224,7 +227,7 @@ impl Start {
 pub struct Filled {
     /// The logins a local folder gets where the call names none
     /// (SEC-logins-given-from-host §7).
-    pub default_logins: Logins,
+    pub default_logins: Defaults,
     /// The sources whose Git URLs get logins where the call names none
     /// (SEC-logins-given-from-host §14).
     pub trusted: Vec<Trusted>,
@@ -240,6 +243,16 @@ pub struct Filled {
     /// The folder to clone into is the setting's, not the call's: a URL that runs from the volume
     /// stays there (§2).
     pub into_is_default: bool,
+}
+
+/// The logins a start without a choice gives, and what gives them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Usual {
+    pub logins: Logins,
+    /// The trusted source that gives a Git URL's logins.
+    pub trusted: Option<String>,
+    /// Why a local folder gets `gh`'s login or not, where `logins.gh` is `auto`.
+    pub by_remote: Option<String>,
 }
 
 /// The settings the file holds.
@@ -335,11 +348,18 @@ impl Kept {
         }
     }
 
-    /// The choice of logins for a local folder that names none
+    /// The logins of a local folder that names none: `logins.claude` and `logins.gh`
     /// (SEC-logins-given-from-host §7).
-    pub fn logins(&self) -> Logins {
-        let text = self.text(LOGINS_DEFAULT).unwrap_or_default();
-        Logins::parse(&text).unwrap_or_default()
+    pub fn defaults(&self) -> Defaults {
+        let gh = match self.text(LOGINS_GH).as_deref() {
+            Some("on") => GhDefault::On,
+            Some("off") => GhDefault::Off,
+            _ => GhDefault::Auto,
+        };
+        Defaults {
+            claude: self.text(LOGINS_CLAUDE).as_deref() != Some("off"),
+            gh,
+        }
     }
 
     /// The trusted sources, which give a Git URL's Workspace its logins
@@ -348,17 +368,25 @@ impl Kept {
         trusted(&self.value(LOGINS_TRUSTED)).unwrap_or_default()
     }
 
-    /// The logins a new Workspace gets where its start names none, and the trusted source that gives
-    /// them: those of the Git URL `url`, or of a local folder without one
-    /// (SEC-logins-given-from-host §2). A clone that Brood does not know gets none all the
-    /// same.
-    pub fn usual_logins(&self, url: Option<&str>) -> (Logins, Option<String>) {
+    /// The logins a new Workspace gets where its start names none, and what gives them: the
+    /// trusted source of the Git URL `url`; or, for the local folder `folder`, the sentence of
+    /// `logins.gh` `auto` (SEC-logins-given-from-host §2, §18). A clone that Brood does not know
+    /// gets none all the same.
+    pub fn usual_logins(&self, url: Option<&str>, folder: Option<&Path>) -> Usual {
         let Some(url) = url else {
-            return (self.logins(), None);
+            let (logins, by_remote) = self.defaults().of_folder(folder);
+            return Usual {
+                logins,
+                trusted: None,
+                by_remote,
+            };
         };
-        match trust::matching(&self.trusted(), url) {
-            Some(entry) => (entry.logins.clone(), Some(entry.source.clone())),
-            None => (Logins::NONE, None),
+        let trusted = self.trusted();
+        let entry = trust::matching(&trusted, url);
+        Usual {
+            logins: entry.map_or(Logins::NONE, |entry| entry.logins.clone()),
+            trusted: entry.map(|entry| entry.source.clone()),
+            by_remote: None,
         }
     }
 
@@ -483,7 +511,7 @@ impl Kept {
         if let Ok(Some(telemetry)) = self.telemetry(otlp.as_deref(), env) {
             (filled.telemetry, filled.collector_port) = self.telemetry_of_workspaces(&telemetry);
         }
-        filled.default_logins = self.logins();
+        filled.default_logins = self.defaults();
         filled.trusted = self.trusted();
         filled.clones_in = self.text(START_CLONE_INTO).map(PathBuf::from);
         let (into, is_default) = self.clone_into(source, into.as_deref());
@@ -942,7 +970,7 @@ mod tests {
             .iter()
             .map(|(key, kind)| {
                 let value = match kind {
-                    Kind::Logins => json!("none"),
+                    Kind::Words(words) => json!(words[words.len() - 1]),
                     Kind::Trusted => json!({ "example.com/team/*": "host" }),
                     Kind::Flag(built_in) => json!(!built_in),
                     Kind::Folder => json!("/src"),
@@ -957,7 +985,7 @@ mod tests {
         let settled = kept
             .start("https://example.com/a.git", Asked::default(), &|_| None)
             .settled();
-        assert_eq!(settled.logins_of(true), Logins::NONE);
+        assert_eq!(settled.logins_of_url(), Logins::NONE);
         let none = |_: &str| None;
         let sent = kept.telemetry(None, &none).unwrap().unwrap();
         let (telemetry, collector_port) = kept.telemetry_of_workspaces(&sent);
@@ -967,7 +995,7 @@ mod tests {
                 request: Request::default(),
                 filled: Filled {
                     into_is_default: true,
-                    default_logins: Logins::NONE,
+                    default_logins: Defaults::NONE,
                     trusted: kept.trusted(),
                     clones_in: Some("/src".into()),
                     telemetry,
@@ -1021,37 +1049,21 @@ mod tests {
     fn a_profile_an_older_brood_wrote_is_a_value_not_allowed() {
         let home = Home::new("older-profiles");
         let env = home.env();
-        for (key, text) in [
-            (
-                LOGINS_DEFAULT,
-                r#"{ "logins.default": "host:claude,work:gh" }"#,
-            ),
-            (
-                LOGINS_TRUSTED,
-                r#"{ "logins.trusted": { "example.com/team/*": "host:gh,work:claude" } }"#,
-            ),
-        ] {
-            // Read, the file is refused by its key.
-            home.write(text);
-            let error = Kept::read(&env).unwrap_err().to_string();
-            let file = home.file().display().to_string();
-            for said in [file.as_str(), key, "keeps no profiles"] {
-                assert!(error.contains(said), "{said}: {error}");
-            }
-            let mends = error.contains("`brood logins untrust <source>` mends one entry");
-            assert_eq!(mends, key == LOGINS_TRUSTED, "{error}");
+        // Read, the file is refused by its key.
+        home.write(r#"{ "logins.trusted": { "example.com/team/*": "host:gh,work:claude" } }"#);
+        let error = Kept::read(&env).unwrap_err().to_string();
+        let file = home.file().display().to_string();
+        for said in [file.as_str(), LOGINS_TRUSTED, "keeps no profiles"] {
+            assert!(error.contains(said), "{said}: {error}");
         }
-        for (key, value) in [
-            (LOGINS_DEFAULT, json!("work")),
-            (
-                LOGINS_TRUSTED,
-                json!({ "example.com/b": "host:claude,work:gh" }),
-            ),
-        ] {
-            home.write("{}");
-            let error = change(&env, &set(key, value)).unwrap_err().to_string();
-            assert!(error.contains("keeps no profiles"), "{error}");
-        }
+        assert!(
+            error.contains("`brood logins untrust <source>` mends one entry"),
+            "{error}"
+        );
+        home.write("{}");
+        let value = json!({ "example.com/b": "host:claude,work:gh" });
+        let error = change(&env, &set(LOGINS_TRUSTED, value)).unwrap_err();
+        assert!(error.to_string().contains("keeps no profiles"), "{error}");
     }
 
     #[test]
@@ -1060,10 +1072,13 @@ mod tests {
         let env = home.env();
         for (key, value) in [
             ("start.unknown", json!(true)),
-            (LOGINS_DEFAULT, json!("No Name")),
-            (LOGINS_DEFAULT, json!("no-such-profile")),
-            (LOGINS_DEFAULT, json!("host:claude,no-such-profile:gh")),
-            (LOGINS_DEFAULT, json!("host:gh,host:gh")),
+            ("logins.default", json!("host")),
+            ("logins.default", json!(null)),
+            (LOGINS_CLAUDE, json!("host")),
+            (LOGINS_CLAUDE, json!(true)),
+            (LOGINS_CLAUDE, json!("auto")),
+            (LOGINS_GH, json!("host:gh")),
+            (LOGINS_GH, json!("Auto")),
             (LOGINS_TRUSTED, json!(["github.com/a/b"])),
             (LOGINS_TRUSTED, json!({ "github.com/*": "host" })),
             (LOGINS_TRUSTED, json!({ "github.com/a/b": true })),
@@ -1094,6 +1109,92 @@ mod tests {
             );
             assert!(!home.file().exists(), "{key}");
         }
+    }
+
+    // Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+    #[test]
+    fn the_logins_of_a_folder_are_two_keys_and_logins_default_is_unknown() {
+        let home = Home::new("login-keys");
+        let env = home.env();
+        let of = |kept: &Kept, key: &str| {
+            let listed = kept.list(&|_| None);
+            let found = listed.into_iter().find(|l| l.key == key);
+            found.map(|l| (l.value, l.from))
+        };
+        let built_in = |value: &str| Some((json!(value), "built-in".to_string()));
+        for text in ["{}", r#"{ "logins.default": "none" }"#] {
+            home.write(text);
+            let kept = Kept::read(&env).unwrap();
+            assert_eq!(of(&kept, LOGINS_CLAUDE), built_in("on"), "{text}");
+            assert_eq!(of(&kept, LOGINS_GH), built_in("auto"), "{text}");
+            assert_eq!(of(&kept, "logins.default"), None, "{text}");
+            assert_eq!(kept.defaults(), Defaults::default(), "{text}");
+            let unknown: &[&str] = if text == "{}" {
+                &[]
+            } else {
+                &["logins.default"]
+            };
+            assert_eq!(kept.unknown, unknown, "{text}");
+        }
+        // A change of one key leaves the other, and the unknown one, as it was.
+        change(&env, &set(LOGINS_CLAUDE, json!("off"))).unwrap();
+        change(&env, &set(LOGINS_GH, json!("on"))).unwrap();
+        let kept = Kept::read(&env).unwrap();
+        let file = "file".to_string();
+        assert_eq!(of(&kept, LOGINS_CLAUDE), Some((json!("off"), file.clone())));
+        assert_eq!(of(&kept, LOGINS_GH), Some((json!("on"), file)));
+        change(&env, &[(LOGINS_GH.into(), None)]).unwrap();
+        let kept = Kept::read(&env).unwrap();
+        assert_eq!(of(&kept, LOGINS_CLAUDE).unwrap().0, json!("off"));
+        assert_eq!(of(&kept, LOGINS_GH), built_in("auto"));
+        assert_eq!(kept.unknown, ["logins.default"]);
+        // Neither the CLI nor the API sets the old key, and the file stays as it is.
+        let before = std::fs::read_to_string(home.file()).unwrap();
+        for value in [json!("host"), json!("none")] {
+            let error = change(&env, &set("logins.default", value)).unwrap_err();
+            assert!(matches!(error, SettingsError::Refused(_)), "{error}");
+        }
+        assert_eq!(std::fs::read_to_string(home.file()).unwrap(), before);
+    }
+
+    // Verifies: SEC-logins-given-from-host
+    #[test]
+    fn gh_follows_a_github_remote_where_logins_gh_is_auto_and_never_for_a_git_url() {
+        let repo =
+            std::env::temp_dir().join(format!("brood-settings-remote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        std::fs::create_dir_all(repo.join(".git")).unwrap();
+        let remote = |url: &str| {
+            let config = format!("[remote \"origin\"]\n\turl = {url}\n");
+            std::fs::write(repo.join(".git/config"), config).unwrap();
+        };
+        let usual = |kept: &Kept, url: Option<&str>| {
+            let usual = kept.usual_logins(url, Some(&repo));
+            (usual.logins.to_string(), usual.by_remote)
+        };
+        let auto = with(json!({}));
+        remote("git@github.com:me/x.git");
+        let (logins, why) = usual(&auto, None);
+        assert_eq!(logins, "host");
+        assert!(why.unwrap().contains("origin (git@github.com:me/x.git)"));
+        remote("https://gitlab.com/me/x.git");
+        let (logins, why) = usual(&auto, None);
+        assert_eq!(logins, "host:claude");
+        assert!(why.unwrap().contains("no GitHub remote"));
+        // `on` and `off` ask no remote.
+        let on = with(json!({ "logins.gh": "on", "logins.claude": "off" }));
+        assert_eq!(usual(&on, None), ("host:gh".into(), None));
+        let off = with(json!({ "logins.gh": "off" }));
+        remote("https://github.com/me/x");
+        assert_eq!(usual(&off, None), ("host:claude".into(), None));
+        // A Git URL gets no login by either key.
+        let all = with(json!({ "logins.gh": "on", "logins.claude": "on" }));
+        let url = "https://github.com/me/x.git";
+        assert_eq!(usual(&all, Some(url)), ("none".into(), None));
+        assert_eq!(usual(&auto, Some(url)), ("none".into(), None));
+        let settled = all.start(url, Asked::default(), &|_| None).settled();
+        assert_eq!(settled.logins_of_url(), Logins::NONE);
+        let _ = std::fs::remove_dir_all(repo);
     }
 
     // Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host

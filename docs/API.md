@@ -479,13 +479,16 @@ Over `grpc`, each signal's `url` is the collector's base URL
 `arrived` and `at` are the seconds since 1970 of the last export that arrived and of the last one
 that failed. The status begins anew with each collector.
 
-### `GET /api/v1/usual-logins?url=<url>`
+### `GET /api/v1/usual-logins?url=<url>` or `?folder=<path>`
 
-The logins a start without a choice gives a new Workspace of the Git URL, or of a local folder where
-`url` is left out. `trusted` names the trusted source that gives them, else it is `null`:
+The logins a start without a choice gives a new Workspace of the Git URL, or of the local folder at
+the absolute `path`. `trusted` names the trusted source that gives a Git URL's logins, else it is
+`null`. Where `logins.gh` is `auto`, `byRemote` says which GitHub remote of the folder's repository
+gives `gh`'s login, or that none was found; else it is `null`. Without an absolute folder, `auto`
+withholds `gh`'s login and `byRemote` is `null`:
 
 ```json
-{ "logins": "host:gh", "trusted": "github.com/me/*" }
+{ "logins": "host:gh", "trusted": "github.com/me/*", "byRemote": null }
 ```
 
 ### `GET /api/v1/host/disks`
@@ -601,8 +604,8 @@ the variables that it may read, for a new container or in the commands of one th
 `host` or `none` for a new Workspace. With `:claude` or `:gh` behind `host`, as in `host:gh`, only
 that program gets the host's login. Brood keeps no profiles: a choice that names one is refused,
 and the refusal says so ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
-Where it is left out or `null`, a local folder gets what the setting `logins.default` says. A Git
-URL gets what a trusted source of `logins.trusted` gives, else none.
+Where it is left out or `null`, a local folder gets what the settings `logins.claude` and
+`logins.gh` say. A Git URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
 `display` is optional and false where left out: with it, a new container shows its windows on the
 host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
@@ -621,6 +624,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"host-requirements","detail":"<sentence>"}` | The engine offers fewer CPUs or less memory than `hostRequirements` asks; the Workspace starts all the same. |
 | `{"phase":"logins-withheld","detail":"<sentence>"}` | The new Workspace gets no login of Claude Code or `gh`; the sentence says why, where a trusted source matches. |
 | `{"phase":"logins-trusted","detail":"<sentence>"}` | The new Workspace gets the logins of the [trusted source](HANDBOOK.md#trusted-sources) named. |
+| `{"phase":"logins-by-remote","detail":"<sentence>"}` | `logins.gh` is `auto`: the sentence names the GitHub remote of the local folder's repository that gives the new Workspace `gh`'s login, or says that none was found. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | A mount of the Definition is left out, since it is a login's folder or lies at a login's place; the sentence says what lies there now. One for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The host holds no login of Claude Code, of `gh`, or of both, that the Workspace gets; sign in on the host or inside the Workspace. It comes after `starting`. |
 | `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)). |

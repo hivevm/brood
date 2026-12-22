@@ -38,6 +38,76 @@ pub(crate) fn logins_of_label(
     }
 }
 
+/// When a local folder's new Workspace gets `gh`'s login without a choice (§7).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GhDefault {
+    /// Where the folder's repository has a GitHub remote (§18).
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+/// The logins a local folder's new Workspace gets where its start names none: the settings
+/// `logins.claude` and `logins.gh` (§7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Defaults {
+    pub claude: bool,
+    pub gh: GhDefault,
+}
+
+impl Default for Defaults {
+    fn default() -> Self {
+        Self {
+            claude: true,
+            gh: GhDefault::Auto,
+        }
+    }
+}
+
+impl Defaults {
+    /// No login, whatever the folder.
+    pub const NONE: Self = Self {
+        claude: false,
+        gh: GhDefault::Off,
+    };
+
+    /// The logins of a Workspace of `folder`, and, where `logins.gh` is `auto`, the sentence that
+    /// tells the GitHub remote that gave `gh`'s login, or that none was found. Where no folder is
+    /// named, `gh`'s is withheld and no sentence is told (§18).
+    pub fn of_folder(self, folder: Option<&std::path::Path>) -> (Logins, Option<String>) {
+        let source = |on: bool| if on { Source::Host } else { Source::None };
+        let (gh, why) = match self.gh {
+            GhDefault::On => (true, None),
+            GhDefault::Off => (false, None),
+            GhDefault::Auto => match folder.map(crate::git::github_remote) {
+                None => (false, None),
+                Some(Some((remote, url))) => (
+                    true,
+                    Some(format!(
+                        "the folder's repository has the GitHub remote {remote} ({url}), so the \
+                         Workspace gets gh's login, as logins.gh auto says"
+                    )),
+                ),
+                Some(None) => (
+                    false,
+                    Some(
+                        "no GitHub remote was found for the folder, so the Workspace gets no gh \
+                         login, as logins.gh auto says; `brood settings logins.gh on` or --logins \
+                         gives it"
+                            .to_string(),
+                    ),
+                ),
+            },
+        };
+        let logins = Logins {
+            claude: source(self.claude),
+            gh: source(gh),
+        };
+        (logins, why)
+    }
+}
+
 /// Where a login of a new Workspace comes from (§2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Source {

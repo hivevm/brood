@@ -295,8 +295,9 @@ struct StartOptions {
     allow_host_command: bool,
     /// The logins of Claude Code and gh a new Workspace gets: host for the host's own, or none.
     /// With :claude or :gh behind it, as in host:gh, only that program gets the host's login.
-    /// Without the option, a local folder's gets what the setting logins.default says, and a Git
-    /// URL's what a trusted source gives, else none; read its definition first.
+    /// Without the option, a local folder's gets what the settings logins.claude and logins.gh
+    /// say, gh's by a GitHub remote of its repository where logins.gh is auto; a Git URL's gets
+    /// what a trusted source gives, else none; read its definition first.
     #[arg(long, value_name = "CHOICE")]
     logins: Option<String>,
     /// The same as --logins host.

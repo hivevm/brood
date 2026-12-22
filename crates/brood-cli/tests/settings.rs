@@ -82,6 +82,47 @@ fn settings_are_listed_set_and_taken_back() {
     assert!(!ok && stderr.contains("<VALUE>"), "{stderr}");
 }
 
+// Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+#[test]
+fn the_logins_of_a_folder_are_set_apart_and_logins_default_is_unknown() {
+    let home = Home::new("login-keys");
+    let (ok, listed, _) = home.brood(&["settings"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "logins.claude"), ["on", "built-in"]);
+    assert_eq!(row(&listed, "logins.gh"), ["auto", "built-in"]);
+    assert!(!listed.contains("logins.default"), "{listed}");
+    let (ok, listed, _) = home.brood(&["settings", "logins.gh", "off"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "logins.gh"), ["off", "file"]);
+    assert_eq!(row(&listed, "logins.claude"), ["on", "built-in"]);
+    let (ok, listed, _) = home.brood(&["settings", "logins.claude", "off"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "logins.gh"), ["off", "file"]);
+    let (ok, _, stderr) = home.brood(&["settings", "logins.gh", "host"]);
+    assert!(!ok && stderr.contains("auto or on or off"), "{stderr}");
+    // The key of an older Brood is set by neither, and the file stays as it is.
+    let file = home.0.join(".config/brood/settings.json");
+    let before = std::fs::read_to_string(&file).unwrap();
+    for value in ["host", "none"] {
+        let (ok, _, stderr) = home.brood(&["settings", "logins.default", value]);
+        assert!(
+            !ok && stderr.contains("no setting is named 'logins.default'"),
+            "{stderr}"
+        );
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+    // A file that holds it is read with the two keys built in, and names it.
+    home.write(r#"{ "logins.default": "none" }"#);
+    let (ok, listed, stderr) = home.brood(&["settings"]);
+    assert!(ok);
+    assert_eq!(row(&listed, "logins.claude"), ["on", "built-in"]);
+    assert_eq!(row(&listed, "logins.gh"), ["auto", "built-in"]);
+    assert!(
+        stderr.contains("'logins.default', which this brood does not know"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn each_command_that_reads_a_faulty_file_names_it_before_the_engine() {
     let home = Home::new("fault");
@@ -138,7 +179,6 @@ fn brood_keeps_no_profiles_and_names_host_and_none() {
         &["up", source, "--logins", "work"][..],
         &["up", source, "--logins", "host:claude,work:gh"],
         &["logins", "trust", "github.com/hivevm/x", "work"],
-        &["settings", "logins.default", "work"],
     ] {
         let (ok, _, stderr) = home.brood(args);
         assert!(

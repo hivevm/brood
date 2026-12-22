@@ -390,9 +390,30 @@ async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_
         .await;
     let note = "document.getElementById('logins-note').textContent";
     page.until(&format!(
-        "{note} === 'Claude Code gets the login of this host, and GitHub gets the login of this host.'"
+        "{note} === 'Claude Code gets the login of this host, and GitHub gets no login.'"
     ))
     .await;
+    // A folder whose repository has a GitHub remote gets gh's login by `logins.gh` `auto`.
+    let repository = home.join("on-github");
+    std::fs::create_dir_all(repository.join(".git")).unwrap();
+    std::fs::write(
+        repository.join(".git/config"),
+        "[remote \"origin\"]\n\turl = git@github.com:me/app.git\n",
+    )
+    .unwrap();
+    let folder = |path: &str| {
+        format!(
+            "(() => {{ const f = document.getElementById('folder'); f.value = {path:?}; \
+             f.dispatchEvent(new Event('input')); }})()"
+        )
+    };
+    page.run(&folder(repository.to_str().unwrap())).await;
+    page.until(&format!(
+        "{note}.startsWith('Claude Code gets the login of this host, and GitHub gets the login of \
+         this host.') && {note}.includes('GitHub remote origin (git@github.com:me/app.git)')"
+    ))
+    .await;
+    page.run(&folder("")).await;
     // A trusted source gives what its entry says, and any other repository nothing.
     page.run(&typed("https://example.com/me/app.git")).await;
     page.until(&format!(
@@ -623,7 +644,7 @@ async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
         home.join(".config/brood/settings.json"),
-        r#"{ "logins.default": "host:claude" }"#,
+        r#"{ "logins.gh": "off" }"#,
     )
     .unwrap();
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
@@ -738,7 +759,7 @@ async fn rebuilt(
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
         home.join(".config/brood/settings.json"),
-        r#"{ "logins.default": "none" }"#,
+        r#"{ "logins.claude": "off", "logins.gh": "off" }"#,
     )
     .unwrap();
     let fake = Fake::with(&[("alpha", source.to_str().unwrap(), "exited")]);
@@ -1836,7 +1857,8 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     assert_eq!(page.ask(last).await, Ok(json!(true)));
 
     let file = home.join(".config/brood/settings.json");
-    let kept = async |key: &str, value: &str| {
+    // A value of `null` waits for the key to be gone.
+    let kept = async |key: &str, value: Value| {
         let since = Instant::now();
         while !std::fs::read_to_string(&file)
             .ok()
@@ -1902,7 +1924,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     page.run("document.querySelector('#settings-telemetry .segments [value=grpc]').click()")
         .await;
-    kept("telemetry.protocol", "grpc").await;
+    kept("telemetry.protocol", json!("grpc")).await;
 
     // Each login is a switch of its own, and no section offers a profile.
     page.run("document.querySelector('[data-settings-section=claude]').click()")
@@ -1923,11 +1945,13 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         )
     };
     page.run(&switch("claude", false)).await;
-    kept("logins.default", "host:gh").await;
+    kept("logins.claude", json!("off")).await;
     page.run(&switch("gh", false)).await;
-    kept("logins.default", "none").await;
+    kept("logins.gh", json!("off")).await;
+    kept("logins.claude", json!("off")).await;
     page.run(&switch("claude", true)).await;
-    kept("logins.default", "host:claude").await;
+    kept("logins.claude", Value::Null).await;
+    kept("logins.gh", json!("off")).await;
 
     // The start tells them.
     page.run("document.getElementById('close-settings').click()")

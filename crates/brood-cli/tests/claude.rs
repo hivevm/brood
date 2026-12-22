@@ -66,6 +66,10 @@ impl Scratch {
             self.root.join("stub").display()
         );
         std::fs::write(folder.join(".devcontainer/devcontainer.json"), text).unwrap();
+        // A GitHub remote gives it `gh`'s login, as `logins.gh` `auto` says.
+        std::fs::create_dir_all(folder.join(".git")).unwrap();
+        let config = "[remote \"origin\"]\n\turl = https://github.com/me/app.git\n";
+        std::fs::write(folder.join(".git/config"), config).unwrap();
         folder
     }
 
@@ -524,7 +528,7 @@ fn up_refuses_a_login_inside_the_other_before_the_engine() {
     )
     .unwrap();
     let output = scratch
-        .command(&["up", folder.to_str().unwrap()])
+        .command(&["up", folder.to_str().unwrap(), "--logins", "host"])
         .env("DOCKER_HOST", "unix:///nonexistent/brood.sock")
         .output()
         .expect("run brood");

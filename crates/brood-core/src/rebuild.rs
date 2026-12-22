@@ -86,7 +86,7 @@ async fn plan<B: Backend>(
         plan_url_with(backend, source, None, host_user, env, settled, progress).await
     } else if from_url {
         git::check_host_clone(Path::new(source), env)?;
-        let chosen = (settled.logins_of(true), Trust::Unasked);
+        let chosen = (settled.logins_of_url(), Trust::Unasked);
         workspace::plan_clone(backend, Path::new(source), env, settled, chosen).await
     } else {
         let connect = || Ok(backend);
@@ -215,8 +215,7 @@ mod tests {
                 "remove new1",
                 "remove new0",
                 "create",
-                "start new2",
-                "run new2"
+                "start new2"
             ]
         );
         assert_eq!(std::fs::read_to_string(alpha.join("work")).unwrap(), "mine");
@@ -680,8 +679,6 @@ mod tests {
             "remove new2".into(),
             "create".into(),
             "start new4".into(),
-            // The remote user, to give `gh`'s folder to.
-            "run new4".into(),
             format!("tag {tag} {aside}"),
             format!("untag {aside}"),
         ];

@@ -190,32 +190,24 @@ function askHost(first = async () => {}) {
 
 const changeHost = (changes) => askHost(() => request("settings", "PATCH", changes));
 
-// The login of each program by default: a switch for each. Both are halves of one setting, so a
-// change reads it anew and leaves the other program's half as it is (SEC-logins-given-from-host
-// §12).
+// The login of each program by default: a switch for each, which sets its own key and leaves the
+// other's as it is (SEC-logins-given-from-host §12). On is the built-in value, which is not
+// written down: `on` for Claude Code, and `auto` for gh, which follows a GitHub remote.
 const loginSwitch = (program) => dialog.querySelector(`[data-login-switch="${program}"]`);
+const loginKey = (program) => `logins.${program}`;
 
 function showLogins() {
-  const setting = hostSettings["logins.default"];
-  const sources = loginSources(setting?.value ?? "host");
   for (const program of Object.keys(PROGRAMS)) {
+    const setting = hostSettings[loginKey(program)];
     const isOn = loginSwitch(program);
-    isOn.checked = sources[program] === "host";
+    isOn.checked = setting?.value !== "off";
     isOn.disabled = !setting;
   }
 }
 
-const changeLogins = (changed) => askHost(async () => {
-  const { settings: now } = await request("settings");
-  const sources = loginSources(now.find((s) => s.key === "logins.default").value);
-  const logins = loginsOf({ ...sources, ...changed });
-  // The built-in value is not written down.
-  await request("settings", "PATCH", { "logins.default": logins === "host" ? null : logins });
-});
-
 for (const program of Object.keys(PROGRAMS)) {
   const isOn = loginSwitch(program);
-  isOn.addEventListener("change", () => changeLogins({ [program]: isOn.checked ? "host" : "none" }));
+  isOn.addEventListener("change", () => changeHost({ [loginKey(program)]: isOn.checked ? null : "off" }));
 }
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
