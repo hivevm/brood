@@ -1,6 +1,6 @@
 # SEC-logins-given-by-trusted-sources: A Git URL's Workspace gets the logins that the user's list of trusted sources names, for a clone Brood recorded
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [SEC-logins-one-source-per-program](SEC-logins-one-source-per-program.md)
 - **Date:** 2026-12-19
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code

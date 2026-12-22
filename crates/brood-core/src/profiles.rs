@@ -1,6 +1,6 @@
 //! The choice of a Workspace's logins, and the profiles Brood keeps for it: folders of the host,
-//! each with a login of Claude Code and of `gh` (SEC-logins-sourced-per-program). No function here
-//! reads a login; it looks for its file alone (§10).
+//! each with a login of Claude Code and of `gh` (SEC-logins-one-source-per-program). No function
+//! here reads a login; it looks for its file alone (§10).
 
 use std::fmt;
 use std::os::unix::fs::DirBuilderExt;
@@ -323,7 +323,7 @@ pub async fn remove<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-sourced-per-program
+    //! Verifies: SEC-logins-one-source-per-program
     use super::*;
     use crate::ContainerSummary;
     use crate::fake::FakeBackend;
@@ -489,7 +489,7 @@ mod tests {
         crate::settings::change(&env, &default).unwrap();
         let error = remove(&backend, &env, "other").await.unwrap_err();
         assert!(error.to_string().contains("logins.default"), "{error}");
-        // Verifies: SEC-logins-sourced-per-program
+        // Verifies: SEC-logins-one-source-per-program
         crate::settings::change(&env, &[(crate::settings::LOGINS_DEFAULT.into(), None)]).unwrap();
         let work = Logins::parse("work").unwrap();
         crate::settings::trust(&env, "github.com/hivevm/*", Some(&work)).unwrap();

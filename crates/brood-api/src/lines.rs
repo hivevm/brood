@@ -69,7 +69,7 @@ fn text(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-telemetry-to-one-collector API-vscode-runs-with-aliases
+    //! Verifies: OPS-one-collector-shown-per-signal API-vscode-runs-with-aliases
     use super::*;
 
     #[test]

@@ -1,7 +1,7 @@
 //! `brood settings` lists, sets, and takes back the user's settings, and the other commands hold to
 //! them.
 //!
-//! Verifies: API-settings-hold-without-restart SEC-logins-sourced-per-program
+//! Verifies: API-settings-file-of-named-keys SEC-logins-one-source-per-program
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -69,7 +69,7 @@ fn settings_are_listed_set_and_taken_back() {
     let (ok, listed, _) = home.brood(&["settings", "--unset", "start.claude"]);
     assert!(ok);
     assert_eq!(row(&listed, "start.claude"), ["true", "built-in"]);
-    // Verifies: OPS-telemetry-to-one-collector
+    // Verifies: OPS-one-collector-shown-per-signal
     let interval = "claude.telemetryLogInterval";
     let (ok, listed, _) = home.brood(&["settings", interval, "2000"]);
     assert!(ok);
@@ -138,7 +138,7 @@ fn login_profiles_are_added_listed_and_never_removed_unasked() {
     assert!(!ok && stderr.contains("'gone'"), "{stderr}");
 }
 
-// Verifies: SEC-logins-given-by-trusted-sources API-settings-hold-without-restart
+// Verifies: SEC-logins-one-source-per-program API-settings-file-of-named-keys
 #[test]
 fn a_source_is_trusted_and_taken_off_the_list() {
     let home = Home::new("trust");

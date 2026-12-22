@@ -1,5 +1,5 @@
 //! `GET` and `PATCH /api/v1/settings`: the user's settings, which the CLI reads too
-//! (API-settings-hold-without-restart §8).
+//! (API-settings-file-of-named-keys §8).
 
 use std::sync::Arc;
 
@@ -38,7 +38,7 @@ pub(crate) async fn change<B: Backend + 'static>(
 }
 
 /// `GET /api/v1/telemetry`: whether `brood serve` exports, what named the collector, and what became
-/// of the last exports of each signal (OPS-telemetry-export-status-shown §1, §2).
+/// of the last exports of each signal (OPS-one-collector-shown-per-signal §13, §14).
 pub(crate) async fn telemetry<B: Backend + 'static>(
     State(shared): State<Arc<Shared<B>>>,
 ) -> Response {
@@ -84,7 +84,7 @@ async fn answer<B: Backend + 'static>(
                 "settings": settings,
                 "unknown": kept.unknown,
                 // A start gives a container the variables of the telemetry only then
-                // (OPS-telemetry-to-one-collector §8).
+                // (OPS-one-collector-shown-per-signal §8).
                 "telemetryIsOn": kept.telemetry(otlp.as_deref(), &env).is_ok_and(|t| t.is_some()),
             })
         })

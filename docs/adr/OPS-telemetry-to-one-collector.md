@@ -1,6 +1,6 @@
 # OPS-telemetry-to-one-collector: brood serve and its Workspaces send to one collector, by one protocol, with one choice of signals
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [OPS-one-collector-shown-per-signal](OPS-one-collector-shown-per-signal.md)
 - **Date:** 2026-12-21
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, `crates/brood-core/`, `crates/brood-cli/`, the command `brood serve`, the brood daemon, the settings `telemetry.*` and `claude.*`, the section *Telemetry* of the settings in the web UI, every command that creates a Workspace

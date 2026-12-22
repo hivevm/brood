@@ -367,7 +367,7 @@ fn typed(url: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_ask_for() {
-    //! Verifies: SEC-logins-sourced-per-program OPS-gh-installed-without-login SEC-logins-given-by-trusted-sources G-34
+    //! Verifies: SEC-logins-one-source-per-program OPS-programs-brought-from-host-copies G-34
     let (home, _, claude) = conversations("page-start");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -618,7 +618,7 @@ async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
-    //! Verifies: SEC-logins-sourced-per-program
+    //! Verifies: SEC-logins-one-source-per-program
     let (home, _, claude) = conversations("page-refused-login");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -761,7 +761,7 @@ async fn rebuilt(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
-    //! Verifies: SEC-logins-sourced-per-program
+    //! Verifies: SEC-logins-one-source-per-program
     let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
     let Some((_served, mut page, file)) = rebuilt("page-rebuild-login", mount, false).await else {
         return;
@@ -1162,7 +1162,7 @@ async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code() {
-    //! Verifies: OPS-telemetry-to-one-collector G-37
+    //! Verifies: OPS-one-collector-shown-per-signal G-37
     let (home, _, claude) = conversations("page-telemetry");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "telemetry").await else {
@@ -1216,7 +1216,7 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_telemetry_section_tells_whether_each_signal_arrives() {
-    //! Verifies: OPS-telemetry-export-status-shown OPS-telemetry-to-one-collector G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-30
     let (home, _, claude) = conversations("page-export");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "export").await else {
@@ -1251,7 +1251,8 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
     page.run(&name(&url)).await;
     page.until(&format!("{states} === 'waiting|arrives|arrives'"))
         .await;
-    // Each signal's state stands on the line of its switch (OPS-telemetry-to-one-collector §10).
+    // Each signal's state stands on the line of its switch
+    // (OPS-one-collector-shown-per-signal §10).
     let said = rows("textContent.replace(/\\s+/g, ' ').trim()");
     page.until(&format!(
         "{said}.startsWith('Send metrics Nothing sent yet to {url}/v1/metrics|Send logs Arrives at {url}/v1/logs')"
@@ -1295,7 +1296,7 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_holds() {
-    //! Verifies: API-settings-hold-without-restart SEC-logins-sourced-per-program
+    //! Verifies: API-settings-file-of-named-keys SEC-logins-one-source-per-program
     let (home, _, claude) = conversations("page-picks");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "picks").await else {
@@ -1447,7 +1448,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders() {
-    //! Verifies: API-host-folders-listed-by-name API-settings-hold-without-restart
+    //! Verifies: API-host-folders-listed-by-name API-settings-file-of-named-keys
     let (home, _, claude) = conversations("page-clone-into");
     let into = home.join("clones");
     std::fs::create_dir_all(&into).unwrap();

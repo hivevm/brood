@@ -1459,7 +1459,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-sourced-per-program
+// Verifies: SEC-logins-one-source-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition binds a folder inside the host's
@@ -1516,7 +1516,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
-// Verifies: SEC-logins-sourced-per-program
+// Verifies: SEC-logins-one-source-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_own() {
     let served = Served::start(Fake::default()).await;
@@ -1567,7 +1567,7 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
     assert!(refused.get("logins").is_none(), "{refused}");
 }
 
-// Verifies: SEC-logins-sourced-per-program
+// Verifies: SEC-logins-one-source-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
     let url = "https://example.com/team/mounts.git";
@@ -1686,7 +1686,7 @@ async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
     assert!(!clone.join("RAN").exists());
 }
 
-// Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart G-39
+// Verifies: OPS-one-collector-shown-per-signal API-settings-file-of-named-keys G-39
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     let home = scratch().join("home-of-telemetry");
@@ -1737,7 +1737,7 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     assert_eq!(start().await, (Vec::<String>::new(), None));
 }
 
-// Verifies: SEC-logins-sourced-per-program
+// Verifies: SEC-logins-one-source-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_of_a_login_is_not_sent() {
     // A login's file at a mount point, as a Definition may place it; every Linux host mounts this one.
@@ -1758,7 +1758,7 @@ async fn the_file_of_a_login_is_not_sent() {
     assert!(!body.contains("secret"), "{body}");
 }
 
-// Verifies: API-settings-hold-without-restart G-37
+// Verifies: API-settings-file-of-named-keys G-37
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     let home = scratch().join("home-of-settings");
@@ -1833,7 +1833,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-sourced-per-program SEC-logins-given-by-trusted-sources
+// Verifies: SEC-logins-one-source-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url() {
     let home = scratch().join("home-of-usual-logins");
@@ -1984,7 +1984,7 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
     );
 }
 
-// Verifies: SEC-logins-sourced-per-program
+// Verifies: SEC-logins-one-source-per-program
 #[tokio::test(flavor = "multi_thread")]
 async fn login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use() {
     let home = scratch().join("home-of-logins");
@@ -3157,7 +3157,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-telemetry-to-one-collector API-chat-on-one-open-claude G-30
+    //! Verifies: OPS-one-collector-shown-per-signal API-chat-on-one-open-claude G-30
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
     let served = Served::start_exporting(fake.clone(), &stub().display().to_string(), &url).await;
@@ -3272,7 +3272,7 @@ fn all_are(answer: &serde_json::Value, state: &str) -> bool {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_api_tells_whether_each_signal_reaches_the_collector() {
-    //! Verifies: OPS-telemetry-export-status-shown G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-30
     let off = Served::start(Fake::with(TWO)).await;
     let answer = telemetry_once(&off, |_| true).await;
     assert!(all_are(&answer, "off"), "{answer}");
@@ -3308,7 +3308,7 @@ async fn the_api_tells_whether_each_signal_reaches_the_collector() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_of_the_collector_holds_while_serve_runs() {
-    //! Verifies: API-settings-hold-without-restart G-30 G-37
+    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30 G-37
     let home = scratch().join("home-of-a-changed-collector");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
@@ -3433,7 +3433,7 @@ async fn exporting_logs(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
-    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, on) = exporting_logs(fake.clone(), "two-pauses").await;
     fake.log.write("before-the-pauses");
@@ -3470,7 +3470,7 @@ async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again() {
-    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, on) =
         exporting_logs(fake.clone(), "a-pause-before-the-line-again").await;
@@ -3510,7 +3510,7 @@ async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_i
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_of_one_stream_timed_before_one_of_the_other_kept_before_it_arrives() {
-    //! Verifies: OPS-telemetry-to-one-collector G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, _) = exporting_logs(fake.clone(), "two-streams-timed-apart").await;
     fake.log.write("before-the-two-streams");
@@ -3542,7 +3542,7 @@ async fn a_line_of_one_stream_timed_before_one_of_the_other_kept_before_it_arriv
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_times() {
-    //! Verifies: OPS-telemetry-to-one-collector G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, _) = exporting_logs(fake.clone(), "a-line-in-parts").await;
     let first = "a".repeat(ENGINE_PART);
@@ -3562,7 +3562,7 @@ async fn a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_t
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_the_engine_keeps_in_parts_across_a_pause_sends_each_part_once() {
-    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, on) = exporting_logs(fake.clone(), "a-line-in-parts-paused").await;
     let first = "c".repeat(ENGINE_PART);
@@ -3589,7 +3589,7 @@ async fn a_line_the_engine_keeps_in_parts_across_a_pause_sends_each_part_once() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn no_line_written_across_a_short_pause_arrives_twice() {
-    //! Verifies: API-settings-hold-without-restart OPS-telemetry-to-one-collector G-30
+    //! Verifies: API-settings-file-of-named-keys OPS-one-collector-shown-per-signal G-30
     let fake = Fake::with(TWO);
     let (served, received, on) = exporting_logs(fake.clone(), "a-short-pause").await;
     fake.log.write("before-a-short-pause");
@@ -3620,7 +3620,7 @@ async fn no_line_written_across_a_short_pause_arrives_twice() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
-    //! Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart G-30
+    //! Verifies: OPS-one-collector-shown-per-signal API-settings-file-of-named-keys G-30
     let home = scratch().join("home-of-switched-signals");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
@@ -3654,7 +3654,7 @@ async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_collector_out_of_reach_leaves_every_request_answered() {
-    //! Verifies: OPS-telemetry-to-one-collector G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-30
     let url = format!("http://127.0.0.1:{}", free_port());
     let served =
         Served::start_exporting(Fake::with(TWO), &stub().display().to_string(), &url).await;
@@ -4248,7 +4248,7 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_the_collectors_port_as_a_host_port() {
-    //! Verifies: OPS-telemetry-to-one-collector SEC-host-ports-refuse-the-engine G-30
+    //! Verifies: OPS-one-collector-shown-per-signal SEC-host-ports-refuse-the-engine G-30
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     // The fake's container shares the test's loopback, so no collector listens there.
     let port = free_port();
@@ -5035,7 +5035,7 @@ fn a_new_chat_of_the_web_ui_accepts_edits() {
 /// The settings dialog asks before it trusts a source, and before one it removes falls to its
 /// owner's entry. It reads the list anew before it changes it. No test here runs the page, so each
 /// rule is looked for in its script.
-/// Verifies: SEC-logins-given-by-trusted-sources
+/// Verifies: SEC-logins-one-source-per-program
 #[test]
 fn the_web_ui_asks_before_a_source_gets_more_logins() {
     let script = include_str!("../web/settings.js");

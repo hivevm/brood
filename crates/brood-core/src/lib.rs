@@ -175,9 +175,9 @@ pub trait Backend: Send + Sync {
     fn logs(&self, container: &str) -> impl Future<Output = Result<String, CoreError>> + Send;
 
     /// What the container writes to its standard output and error from `since`, in seconds since
-    /// the Unix epoch, as it writes it, until it stops (OPS-telemetry-to-one-collector §6). Each
-    /// part the engine gives, a line or a piece of a long one, begins with the engine's time of
-    /// it, in RFC 3339, and a space, which `stamped` reads.
+    /// the Unix epoch, as it writes it, until it stops (OPS-one-collector-shown-per-signal §6).
+    /// Each part the engine gives, a line or a piece of a long one, begins with the engine's time
+    /// of it, in RFC 3339, and a space, which `stamped` reads.
     fn follow_logs(
         &self,
         container: &str,
@@ -489,13 +489,13 @@ pub struct ContainerSpec {
 /// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
 /// absolute path; each caller decides what that means for it. The one rule of "a mount from the
 /// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the logins
-/// (SEC-logins-sourced-per-program §4), and the engine's socket (SEC-engine-socket-kept-out §1).
+/// (SEC-logins-one-source-per-program §4), and the engine's socket (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     mount.host_path()
 }
 
 /// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
-/// these are equal. The one rule for the place of a login (SEC-logins-sourced-per-program
+/// these are equal. The one rule for the place of a login (SEC-logins-one-source-per-program
 /// §3) and for a Feature's mount against the Definition's (API-subset-grown-by-accepted-adrs §11).
 /// A `..` stays as written.
 pub fn mount_target(target: &str) -> PathBuf {
@@ -629,7 +629,7 @@ pub enum CoreError {
     /// (SEC-lifecycle-and-host-commands §4).
     HostCommand { file: PathBuf, command: String },
     /// A Definition reaches the host's login of each program in `logins`, which its Workspace does
-    /// not get (SEC-logins-sourced-per-program §4); `message` says how and what to do.
+    /// not get (SEC-logins-one-source-per-program §4); `message` says how and what to do.
     Logins {
         logins: Vec<claude::Login>,
         message: String,
@@ -681,7 +681,7 @@ mod tests {
     use super::*;
     use crate::fake::FakeBackend;
 
-    // Verifies: OPS-telemetry-to-one-collector
+    // Verifies: OPS-one-collector-shown-per-signal
     #[test]
     fn the_time_of_a_followed_line_is_read_as_the_engines_write_it() {
         // 2026-12-22T10:00:00Z is 1_797_933_600 seconds since the Unix epoch.
@@ -748,7 +748,7 @@ mod tests {
 
     #[test]
     fn a_bind_and_a_volume_named_by_an_absolute_path_reach_a_host_path_and_a_named_volume_none() {
-        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-sourced-per-program
+        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-one-source-per-program
         let bind = Mount {
             kind: MountKind::Bind,
             ..volume("/home/me/src")

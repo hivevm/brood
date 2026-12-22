@@ -1,6 +1,6 @@
 # OPS-programs-brought-from-host-copies: Brood brings Claude Code and gh into a Workspace from verified copies on the host, apart from their logins
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-22
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-client/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, `brood up`, `brood rebuild`, `brood claude`, the start of a Workspace through the API, the Claude Code endpoints of the API, the start form of the web UI, and the folders `brood/claude` and `brood/gh` in the host user's cache

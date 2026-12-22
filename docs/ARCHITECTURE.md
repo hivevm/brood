@@ -40,12 +40,12 @@ a Unix socket of the host's user
 images from their registries, and short-lived helper containers fetch Features from a registry
 and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
 Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
-([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)). It loads `gh` from the releases of
-`github.com/cli/cli` alike
-([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)).
+([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
+It loads `gh` from the releases of `github.com/cli/cli` alike
+([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
 Where a collector is named, `brood serve` sends its own and its Workspaces' telemetry to it over
 OTLP, and each Workspace's software reaches the same collector through a port `brood daemon` holds
-([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
+([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
 
 ## Building blocks
 
@@ -119,15 +119,16 @@ The seven crates and the edges allowed between them are
   `profiles` holds the choice of a login source per program and the login profiles, its module
   `claude` mounts the logins so chosen or withholds them,
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
-  second in a Workspace ([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)),
+  second in a Workspace
+  ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)),
   and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md),
+  ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md),
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
-  ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)). Its module
+  ([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)). Its module
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one
-  ([SEC-logins-given-by-trusted-sources](adr/SEC-logins-given-by-trusted-sources.md)). Its module
+  ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)). Its module
   `clones` alone tells whether a container's source is a Git URL's, for a start by folder and a
   rebuild alike
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
@@ -149,11 +150,12 @@ The seven crates and the edges allowed between them are
   tunnel's ping fails. Its `reach_host` holds a port of the host's loopback the Workspace reaches,
   through the calls `Listen` and `Accept`. `brood daemon` holds forwards through this module, and
   the ports of the labels `brood.host-ports` and `brood.collector-port` through `reach_host`
-  ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
+  ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
   `brood forward --host-port` holds the ports it names through `reach_host`. `reach_host` refuses a
   host port where a container engine answers `GET /_ping`, and otherwise knows no engine. Its
   module `claude` asks the login shell for Claude Code, and installs it from the host's copy or by
-  Anthropic's installer ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
+  Anthropic's installer
+  ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API alone
@@ -165,10 +167,10 @@ The seven crates and the edges allowed between them are
   runs those commands
   ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). Its module
   `settings` reads and changes the user's settings for the page, the trusted sources among them
-  ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md)), and its module
+  ([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md)), and its module
   `logins` lists, makes, and removes the login profiles, and answers which logins a start without a
   choice gives, and never a login
-  ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md)). Its module
+  ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
   Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
   the page works out none of them
@@ -182,11 +184,11 @@ The seven crates and the edges allowed between them are
   container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
   `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
   over OTLP, by HTTP or gRPC
-  ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). It reads the counts,
-  the settings, and the Workspaces' logs and Sessions for it in tasks of its own, which `serve`
-  starts through `follow` and which end with `serve`. It
+  ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
+  It reads the counts, the settings, and the Workspaces' logs and Sessions for it in tasks of its
+  own, which `serve` starts through `follow` and which end with `serve`. It
   keeps whether each signal arrived there
-  ([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)). Its
+  ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)). Its
   `Holder` holds the forwards of every running Workspace for `brood daemon`, and its `found_rule`
   decides which found port a holder serves. It opens the host's browser where a port's attributes
   ask, and holds the host's ports a Workspace reaches
@@ -408,7 +410,7 @@ The files and processes services ride the same tunnel (G-7):
    Where a login is withheld, a mount that still reaches it, or a `${localEnv:...}` of its variable,
    ends it. For each source, the module `socket` takes a mount of the engine's socket out of the
    Definition, and a mount of a folder that holds the socket ends it
-   ([SEC-logins-sourced-per-program](adr/SEC-logins-sourced-per-program.md),
+   ([SEC-logins-one-source-per-program](adr/SEC-logins-one-source-per-program.md),
    [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). For a new container of a Git
    URL, the module `host_access` then names each path of the host left in its mounts, and each
    variable of the host it reads, that the start does not allow by name. One such ends it
@@ -469,14 +471,14 @@ The files and processes services ride the same tunnel (G-7):
    the host's cache, unless it is there, and checks its SHA-256. The module `gh` places the binary
    as root. Where such a copy is at hand, the module `features` left a Feature for `gh` out of the
    image, and one for Claude Code alike
-   ([OPS-gh-installed-without-login](adr/OPS-gh-installed-without-login.md)).
+   ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
 6. Unless `--no-claude` or the setting `start.claude` says otherwise, the module `claude` of
    `brood-client` asks the login shell
    for `claude`. Where it finds none, the module `host_copy` has the host's `curl`
    load Anthropic's release into the host's cache, unless it is there, and checks its SHA-256.
    `brood-client` writes it into the Workspace, where it installs itself as the Workspace's user.
    Without such a copy, Anthropic's installer runs there, with `curl` or `wget` and `bash`
-   ([OPS-claude-kept-on-host](adr/OPS-claude-kept-on-host.md)).
+   ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
 7. The module `lifecycle` of `brood-api` runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 
@@ -553,13 +555,13 @@ through a symbolic link, and a build reads nothing outside it.
    protocol and to the signals that `Kept::telemetry` of `brood-core` reads of the settings and
    their variables. A task reads the settings every 2 seconds, within the Tokio runtime that the
    client of gRPC needs, and a change of them ends the export and begins the next one
-   ([API-settings-hold-without-restart](adr/API-settings-hold-without-restart.md),
-   [OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). A layer makes a
+   ([API-settings-file-of-named-keys](adr/API-settings-file-of-named-keys.md),
+   [OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)). A layer makes a
    span of each request, and the start stream one with its phases as events. One task reads the
    counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's
    log stream, resumed after a stop, and after a pause of the logs from the line not sent, and each
    process Session found running through a watcher on a tunnel of its own
-   ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
+   ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
    running and paused Workspaces and the daemon, which run on, with the command that ends each.
 
@@ -569,7 +571,7 @@ alike, where telemetry is on, to the same collector as `brood serve`. A collecto
 loopback becomes `http://localhost:<port>` of the container, and `workspace::spec` records that port
 in the label `brood.collector-port`, which the brood daemon holds as a host port. It puts the
 variables into a new container beside those of the Definition, which win
-([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)).
+([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
 
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,

@@ -1,7 +1,7 @@
 //! The export of `brood serve`'s own and its Workspaces' metrics, logs, and traces to a collector
-//! over OTLP (OPS-telemetry-to-one-collector). Nothing here fails a request: an export that does
-//! not arrive is dropped by the SDK's threads, and the SDK is built without its internal logs, so
-//! nothing is printed.
+//! over OTLP (OPS-one-collector-shown-per-signal). Nothing here fails a request: an export that
+//! does not arrive is dropped by the SDK's threads, and the SDK is built without its internal logs,
+//! so nothing is printed.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
@@ -102,7 +102,7 @@ pub struct Counts {
     pub processes: Vec<(&'static str, ProcessUsage)>,
 }
 
-/// What became of the exports of one signal (OPS-telemetry-export-status-shown §2).
+/// What became of the exports of one signal (OPS-one-collector-shown-per-signal §14).
 #[derive(Clone, Debug, Default)]
 pub struct Outcome {
     /// When the last one arrived.
@@ -278,7 +278,7 @@ impl Export {
 
 /// The telemetry of one `brood serve`: the export it has now, or none. What sends asks it each
 /// time, so that the export can change while `brood serve` runs
-/// (API-settings-hold-without-restart §9).
+/// (OPS-one-collector-shown-per-signal §3).
 #[derive(Default)]
 pub struct Telemetry {
     export: RwLock<Option<Export>>,
@@ -384,7 +384,7 @@ impl Telemetry {
     }
 
     /// Each signal as the API shows it: its state, its URL, and its last exports
-    /// (OPS-telemetry-export-status-shown §2).
+    /// (OPS-one-collector-shown-per-signal §14).
     pub fn status(&self) -> serde_json::Value {
         let off = || signal(None, &Mutex::default());
         self.with(|export| {
@@ -737,7 +737,7 @@ pub(crate) fn follow<S: Served>(served: Arc<S>) -> Following {
 }
 
 /// Reads each running Workspace's count, and Brood's own processes, for the export of the metrics
-/// (OPS-telemetry-to-one-collector §5). It reads them at least every 10 seconds, so that an
+/// (OPS-one-collector-shown-per-signal §5). It reads them at least every 10 seconds, so that an
 /// export reads counts no older than that.
 async fn count_for_export<S: Served>(shared: Arc<S>) {
     let telemetry = shared.telemetry();
@@ -770,7 +770,7 @@ async fn count_for_export<S: Served>(shared: Arc<S>) {
 /// Exports as the settings `telemetry.*` say, from a few seconds after each change of them, by
 /// whomever. `--otlp` and the variables of the collector win over them as at the start. A file
 /// with a fault, or a collector no exporter can be built for, leaves the export as it is
-/// (API-settings-hold-without-restart §9, OPS-telemetry-to-one-collector §3).
+/// (OPS-one-collector-shown-per-signal §3).
 async fn follow_the_setting<S: Served>(shared: Arc<S>) {
     loop {
         tokio::time::sleep(EXPORT_POLL).await;
@@ -803,9 +803,9 @@ fn now() -> u64 {
 }
 
 /// Follows each running Workspace for the export, one task each, from when it is found running
-/// (OPS-telemetry-to-one-collector §6). `since` is the start of `brood serve`, in seconds since
+/// (OPS-one-collector-shown-per-signal §6). `since` is the start of `brood serve`, in seconds since
 /// the Unix epoch. It begins once logs are sent, and its followers go on where they were after each
-/// pause of the logs (API-settings-hold-without-restart §9).
+/// pause of the logs (OPS-one-collector-shown-per-signal §3).
 async fn follow_for_export<S: Served>(shared: Arc<S>, since: u64) {
     shared.telemetry().logs_sent().await;
     let followed: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Arc::default();
@@ -922,7 +922,7 @@ enum Stopped {
 /// line is not sent. Each part of the log the engine gives carries its time, which is cut off. A
 /// part at or before the last one sent of its stream was sent before and is passed by. A part
 /// whose lines were all sent, with none left open, moves `at` to its time; a line not sent leaves
-/// `at` where it is, so that the engine gives it again (API-settings-hold-without-restart §9).
+/// `at` where it is, so that the engine gives it again (OPS-one-collector-shown-per-signal §3).
 async fn follow_log<S: Served>(
     shared: &S,
     telemetry: &Telemetry,
@@ -1093,7 +1093,7 @@ pub(crate) async fn send_process(
 }
 
 /// The lines of a process Session's output, sent as records
-/// (OPS-telemetry-to-one-collector §6).
+/// (OPS-one-collector-shown-per-signal §6).
 pub(crate) struct SessionLines<'a> {
     telemetry: &'a Telemetry,
     workspace: String,
@@ -1194,10 +1194,10 @@ async fn connect<S: Served>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-telemetry-to-one-collector G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-30
     use super::*;
 
-    // Verifies: OPS-telemetry-to-one-collector API-settings-hold-without-restart
+    // Verifies: OPS-one-collector-shown-per-signal API-settings-file-of-named-keys
     #[tokio::test]
     async fn no_export_begins_once_it_is_shut_down_and_each_pause_of_the_logs_is_known() {
         let to = |url| collector(&Kept::default(), Some(url), &env(&[])).unwrap();
@@ -1239,7 +1239,7 @@ mod tests {
         kept
     }
 
-    // Verifies: OPS-telemetry-to-one-collector G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-30
     #[test]
     fn the_flag_names_the_collector_before_the_variable_and_the_variable_before_the_file() {
         let file = kept("named", r#"{ "telemetry.otlp": "http://file:4318" }"#);
@@ -1266,7 +1266,7 @@ mod tests {
         assert_eq!(c.metrics.as_deref(), Some("http://file:4318/v1/metrics"));
     }
 
-    // Verifies: OPS-telemetry-to-one-collector G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-30
     #[test]
     fn the_settings_choose_the_protocol_the_signals_and_the_interval() {
         let file = kept(
@@ -1308,7 +1308,7 @@ mod tests {
         );
     }
 
-    // Verifies: OPS-telemetry-to-one-collector G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-30
     #[test]
     fn another_scheme_is_refused_by_name() {
         let none = Kept::default();
@@ -1353,7 +1353,7 @@ mod tests {
         String::from_utf8_lossy(&bytes[..read]).to_ascii_lowercase()
     }
 
-    // Verifies: OPS-telemetry-to-one-collector G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-30
     #[tokio::test(flavor = "multi_thread")]
     async fn each_protocol_sends_as_it_names() {
         let sent = first_bytes_of("http/protobuf").await;
@@ -1370,7 +1370,7 @@ mod tests {
         assert!(sent.starts_with("pri * http/2.0"), "{sent}");
     }
 
-    // Verifies: OPS-telemetry-to-one-collector G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-30
     #[tokio::test]
     async fn only_the_signals_switched_on_are_sent() {
         let file = kept(
@@ -1394,7 +1394,7 @@ mod tests {
         telemetry.shutdown().await;
     }
 
-    // Verifies: OPS-telemetry-to-one-collector
+    // Verifies: OPS-one-collector-shown-per-signal
     #[test]
     fn grpc_is_refused_outside_a_runtime_rather_than_failing_later() {
         let file = kept("outside", r#"{ "telemetry.protocol": "grpc" }"#);
