@@ -243,4 +243,4 @@ ticket, among others:
   specification with the maintainer.
 
 No further ADR is needed. A finding of ticket 01 revises OPS-claude-data-kept-per-workspace before
-the acceptance.
+ticket 12 flips its status line.

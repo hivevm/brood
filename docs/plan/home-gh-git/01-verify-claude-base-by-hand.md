@@ -10,9 +10,10 @@ clause 7 bound read-only over it (clause 6), a folder of each container's own bo
 clause 5, `rm-guard/` and `state/` among them, the host's `plugins/` read-only at
 `/brood/claude-plugins`, and `CLAUDE_CONFIG_DIR` and `CLAUDE_CODE_PLUGIN_SEED_DIR` set.
 
-This ticket may run, and should run, **before the acceptance**: its outcome may revise the ADR,
-and ticket 02 waits for it. Where a check fails, the outcome is a revision of the ADR, a commit of
-ADRs only, before the acceptance (OPS-claude-data-kept-per-workspace §14).
+The maintainer accepted the ADR on 2026-12-22, before this ticket ran; its status line flips only
+with ticket 12, which waits for this ticket. Where a check fails, the outcome is a revision of the
+ADR, a commit of ADRs only, before ticket 12 starts (OPS-claude-data-kept-per-workspace §14). The
+maintainer says whether such a revision needs their word again.
 
 ## Acceptance criteria
 

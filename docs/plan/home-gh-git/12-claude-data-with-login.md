@@ -100,6 +100,7 @@ folders that ticket 03 refuses as a mount and as a Workspace folder.
 
 ## Blocked by
 
+- docs/plan/home-gh-git/01-verify-claude-base-by-hand.md
 - docs/plan/home-gh-git/03-home-mounts-refused.md
 - docs/plan/home-gh-git/05-logins-without-profiles.md
 

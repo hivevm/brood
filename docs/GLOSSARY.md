@@ -30,13 +30,13 @@ inside a longer term of this glossary, such as "shape" in **Node shape**, is no 
   label `brood.workspace` nor `brood.helper`. The UI shows it, and starts, stops, or removes it when
   the user confirms.
   _Avoid:_ external container, other Workspace.
+- **git profile** — a named git configuration in the settings, with a name, an address, and
+  further keys, that a new Workspace may get in place of the host's.
 - **Handshake** — the first call on a new Exec Tunnel. The client and the Brood Server exchange
   their protocol version in the `Hello` call, and the client goes on only when they match.
   _Avoid:_ negotiation.
 - **Login** — what lets Claude Code or `gh` act for an account: a file, the folder that holds it, or
   a token in a variable.
-- **Profile** — a named pair of login folders on the host, one for Claude Code and one for `gh`,
-  that a Workspace gets in place of the host's own.
 - **Session** — a terminal or a process that the Brood Server runs in a Workspace on a client's
   behalf. It outlives the client: one client at a time attaches to it and detaches from it.
   _Avoid:_ job.
