@@ -562,40 +562,57 @@ async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
     };
     page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
         .await;
-    // The answers to the submits wait until the test lets each go.
+    // The answers to the submits wait until the test lets each go; `answered` counts those the
+    // form has had, once what it does with each has run.
     page.run(
         "window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }; \
-         window.held = []; const asked = window.fetch; \
-         window.fetch = (url, ...rest) => String(url).includes('into=') \
-           ? new Promise((go) => held.push(go)).then(() => asked(url, ...rest)) \
-           : asked(url, ...rest)",
+         window.held = []; window.answered = 0; window.holding = false; const asked = window.fetch; \
+         window.fetch = (url, ...rest) => { \
+           if (!holding || !String(url).includes('/api/v1/start/preview')) return asked(url, ...rest); \
+           return new Promise((go) => held.push(go)).then(() => asked(url, ...rest)).then((response) => { \
+             const json = response.json.bind(response); \
+             response.json = () => json().then((body) => { setTimeout(() => answered++); return body; }); \
+             return response; \
+           }); \
+         }",
     )
     .await;
-    let submitted = |source: &str| {
+    let submitted = |source: &str, folder: &str| {
         format!(
             "document.getElementById('new').click(); {}; \
-             document.getElementById('folder').value = '/home/me/src'; \
-             document.getElementById('start').requestSubmit()",
+             document.getElementById('folder').value = {folder:?}; \
+             holding = true; document.getElementById('start').requestSubmit(); holding = false",
             typed(source)
         )
     };
-    // A path, and before its answer the Git URL meant: the answer to the path is dropped, and the
-    // URL starts.
-    page.run(&submitted("/home/me/app")).await;
-    page.until("held.length === 1").await;
-    page.run(&submitted("https://example.com/me/app.git")).await;
+    let starts = "sent.filter((m) => m.source)";
+    // A path, and before its answer the Git URL meant: the URL starts.
+    page.run(&submitted("/home/me/app", "/home/me/src")).await;
+    page.run(&submitted("https://example.com/me/app.git", "/home/me/src"))
+        .await;
     page.until("held.length === 2").await;
-    page.run("held[0]()").await;
-    page.run("held[1]()").await;
-    page.until(
-        "sent.filter((m) => m.source).at(-1)?.source === 'https://example.com/me/app.git' \
-         && !document.getElementById('start').hasAttribute('aria-busy')",
-    )
+    page.run("held[0](); held[1]()").await;
+    page.until(&format!(
+        "answered === 2 && !document.getElementById('start').hasAttribute('aria-busy') \
+         && {starts}.length === 1 && {starts}[0].source === 'https://example.com/me/app.git'"
+    ))
     .await;
+    // A Git URL, and before its answer a path: the answer to the URL, come last, starts nothing.
+    page.run(&submitted("https://example.com/me/other.git", ""))
+        .await;
+    page.run(&submitted("/home/me/other", "/home/me/src")).await;
+    page.until("held.length === 4").await;
+    page.run("held[3]()").await;
+    page.until("answered === 3").await;
+    page.run("held[2]()").await;
+    page.until("answered === 4 && !document.getElementById('start').hasAttribute('aria-busy')")
+        .await;
     assert_eq!(
-        page.ask("[sent.filter((m) => m.source).length, document.getElementById('clone-from').validationMessage]")
-            .await,
-        Ok(json!([1, ""]))
+        page.ask(&format!(
+            "[{starts}.length, document.getElementById('clone-from').validationMessage !== '']"
+        ))
+        .await,
+        Ok(json!([1, true]))
     );
 }
 
