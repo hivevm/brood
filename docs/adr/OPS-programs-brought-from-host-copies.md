@@ -84,8 +84,8 @@ the Features that would install them.
    - The host user alone may write it.
    - It keeps the SHA-256 beside each file, and one version for each platform.
    - Brood must remove an older version once a newer one lies there.
-6. **Out of a Workspace's reach.** Brood must not mount the cache into a container, and Brood
-   itself must write nothing into the cache that it read from a container.
+6. **Out of a Workspace's reach.** Brood must add no mount of the cache, and refuse one as below.
+   Brood itself must write nothing into the cache that it read from a container.
    - Brood must refuse a mount of a Definition whose source lies in the cache or holds it, before
      any call to the engine.
    - A mount that holds the host user's whole home passes this clause. The choice of logins judges
@@ -209,6 +209,13 @@ None.
 - Positive: what the code added since the two ADRs, such as the refused mount of the cache and the
   phases of `gh`, now stands in a decision.
 - Positive: a third program has a set of clauses to follow, and still needs the maintainer.
+- Positive: the second and each later Workspace gets Claude Code in seconds, and without network.
+- Positive: the first one loads one binary of Claude Code of about 300 MB instead of 450 MB.
+- Positive: an image without `curl` and `wget` gets Claude Code too, where the host has `curl`.
+- Negative / trade-offs: a Workspace without a login loads `gh` too, about 15 MB once for each
+  version.
+- Negative / trade-offs: where a release folder changes its layout, clause 10 holds for `gh`, and
+  clause 9 falls back to the installer for Claude Code.
 - Negative / trade-offs: the trade-offs of the two ADRs carry over. The host keeps about 300 MB of
   Claude Code and 15 MB of `gh` for each platform in use. Brood relies on the layout of two release
   folders that no document promises, and two ways to install Claude Code need tests.
@@ -221,9 +228,10 @@ None.
 - Negative / trade-offs: a Git URL's Definition loses its Feature for `gh` without a login too.
 - Negative / trade-offs: `brood` has one more dependency, to unpack gzip.
 - Negative / trade-offs: a Workspace that binds the whole home under the host's logins can write the
-  cache. Where the next start cannot read the release, the sum beside a file decides, so that
-  Workspace can choose what another one installs, `gh` as root included. It can already change the
-  host user's own files, such as the shell's startup files.
+  cache. Where the next start cannot read the release, the sum beside a file decides. Online too,
+  where the host's `curl` lies in the home, the Workspace can plant a `curl` that names the version
+  and the sum. Either way that Workspace can choose what another one installs, `gh` as root
+  included. It can already change the host user's own files, such as the shell's startup files.
 - Negative / trade-offs: on acceptance, each citation of the two ADRs moves to this one. A map
   moves most of them, but these need a hand:
   - `OPS-gh-installed-without-login §2` splits into clauses 3 to 6, in
