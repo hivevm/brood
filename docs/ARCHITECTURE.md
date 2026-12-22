@@ -178,7 +178,9 @@ The seven crates and the edges allowed between them are
   container's cgroup and `/proc` ([API-workspace-usage](adr/API-workspace-usage.md)). Its module
   `telemetry` sends `brood serve`'s and its Workspaces' metrics, logs, and traces to a collector
   over OTLP, by HTTP or gRPC
-  ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)), and
+  ([OPS-telemetry-to-one-collector](adr/OPS-telemetry-to-one-collector.md)). It reads the counts,
+  the settings, and the Workspaces' logs and Sessions for it in tasks of its own, which `serve`
+  starts through `follow` and which end with `serve`. It
   keeps whether each signal arrived there
   ([OPS-telemetry-export-status-shown](adr/OPS-telemetry-export-status-shown.md)). Its
   `Holder` holds the forwards of every running Workspace for `brood daemon`, and its `found_rule`
