@@ -598,9 +598,16 @@ fn logins(
 /// all the same, and the user signs in there or on the host (SEC-logins-given-from-host §9). It tests
 /// for the file alone and reads nothing of it (§10).
 fn missing_logins(choice: &Logins, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    // Brood makes `gh`'s `hosts.yml` empty where it is missing, so an empty one holds no login.
     let lacks = |login: Login| {
-        let folder = login.host_folder(env);
-        choice.gives(login) && folder.is_some_and(|folder| !folder.join(login.file()).exists())
+        let file = login
+            .host_folder(env)
+            .map(|folder| folder.join(login.file()));
+        let none = |file: PathBuf| match std::fs::metadata(file) {
+            Ok(meta) => login == Login::Gh && meta.len() == 0,
+            Err(_) => true,
+        };
+        choice.gives(login) && file.is_some_and(none)
     };
     let (claude, gh) = ("`claude`", "`gh auth login`");
     let (what, how) = match (lacks(Login::Claude), lacks(Login::Gh)) {
@@ -1694,19 +1701,36 @@ async fn create<B: Backend>(
     if plan.from_url {
         host_access::refuse_moved(&plan.definition)?;
     }
+    // Each folder of a login's mount that the image lacks, the engine makes as root at the start
+    // (SEC-logins-given-from-host §3).
+    let made = made_by_engine(backend, &container_spec, &plan.logins.owned).await?;
     let container = backend.create(container_spec).await?;
     progress(Phase::Starting);
     backend.start(&container).await?;
+    let needs_user = !made.is_empty() || plan.volume_clone;
+    let user = match needs_user {
+        true => remote_user(backend, &container, &plan.definition).await?,
+        false => None,
+    };
+    give_made(backend, &container, &made, user.as_deref()).await?;
     if plan.volume_clone {
         progress(Phase::GivingClone);
-        give_clone(backend, &container, &plan.name, &plan.definition).await?;
+        give_clone(
+            backend,
+            &container,
+            &plan.name,
+            &plan.definition,
+            user.as_deref(),
+        )
+        .await?;
     }
     Ok(container)
 }
 
-/// Makes the login folders the engine needs.
+/// Makes the login folders and files the engine needs: it binds no missing source.
 fn make_login_folders(plan: &Plan) -> Result<(), CoreError> {
-    claude::create_missing(&plan.logins.folders)
+    claude::create_missing(&plan.logins.folders)?;
+    claude::create_missing_files(&plan.logins.files)
 }
 
 /// How a start goes on with the Workspace of its name.
@@ -1956,6 +1980,102 @@ async fn run_host_process(
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
 }
 
+/// The remote user of a new container: the Definition's, otherwise the image's. `None` where it is
+/// root, or the container does not say.
+async fn remote_user<B: Backend>(
+    backend: &B,
+    container: &str,
+    d: &Definition,
+) -> Result<Option<String>, CoreError> {
+    let user = match d.remote_user.as_ref().or(d.container_user.as_ref()) {
+        Some(user) => user.clone(),
+        None => {
+            let (code, output) = backend
+                .run(container, ["id", "-un"].map(String::from).to_vec(), None)
+                .await?;
+            if code != 0 {
+                return Ok(None);
+            }
+            output.trim().to_string()
+        }
+    };
+    Ok((!user.is_empty() && user != "root" && user != "0").then_some(user))
+}
+
+/// Each of `folders`, and each folder above one, that the image of `spec` lacks, from the top
+/// down: the engine makes them as root for the mounts in them (SEC-logins-given-from-host §3). The
+/// stat goes to a container of the image alone, without a mount, which never starts: the engine's
+/// stat of a container makes the targets of its binds first.
+async fn made_by_engine<B: Backend>(
+    backend: &B,
+    spec: &ContainerSpec,
+    folders: &[String],
+) -> Result<Vec<String>, CoreError> {
+    if folders.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut bare = spec.clone();
+    bare.mounts.clear();
+    bare.devices.clear();
+    bare.labels = HashMap::from([(git::HELPER_LABEL.to_string(), "probe".to_string())]);
+    let probe = backend.create(bare).await?;
+    let mut made: Vec<String> = Vec::new();
+    let mut stat = Ok(());
+    'folders: for folder in folders {
+        let mut path = PathBuf::from("/");
+        for part in Path::new(folder).components().skip(1) {
+            path.push(part);
+            let text = path.display().to_string();
+            if made.contains(&text) {
+                continue;
+            }
+            match backend.file_size(&probe, &text).await {
+                Ok(None) => made.push(text),
+                Ok(Some(_)) => {}
+                Err(e) => {
+                    stat = Err(e);
+                    break 'folders;
+                }
+            }
+        }
+    }
+    // The stat's error is the cause; a failed removal is named beside it.
+    match (stat, backend.remove(&probe).await) {
+        (Ok(()), Ok(())) => Ok(made),
+        (Ok(()), Err(e)) => Err(e),
+        (Err(e), Ok(())) => Err(e),
+        (Err(e), Err(left)) => Err(refuse(format!(
+            "{e}; and brood could not remove the container {probe} it made to look: {left}"
+        ))),
+    }
+}
+
+/// Gives the folders `made` to the remote user of `container`, before any process of the user runs,
+/// so that `gh` writes its own `config.yml` beside the bound `hosts.yml`. Only the folders
+/// themselves change owner, never what is bound in them (SEC-logins-given-from-host §3).
+async fn give_made<B: Backend>(
+    backend: &B,
+    container: &str,
+    made: &[String],
+    user: Option<&str>,
+) -> Result<(), CoreError> {
+    let Some(user) = user.filter(|_| !made.is_empty()) else {
+        return Ok(());
+    };
+    let owner = format!("{user}:");
+    let mut command = vec!["chown".to_string(), "-h".into(), owner];
+    command.extend(made.iter().cloned());
+    let (code, output) = backend.run(container, command, Some("0".into())).await?;
+    if code != 0 {
+        return Err(refuse(format!(
+            "brood could not give {} to {user}: {}",
+            made.join(", "),
+            output.trim()
+        )));
+    }
+    Ok(())
+}
+
 /// Gives a clone in the volume, cloned as root, to the remote user of a new container: the
 /// Definition's, otherwise the image's. Only the clone's own mount is touched
 /// (ARC-git-urls-cloned-by-helper §6, §7).
@@ -1964,25 +2084,14 @@ async fn give_clone<B: Backend>(
     container: &str,
     name: &str,
     d: &Definition,
+    user: Option<&str>,
 ) -> Result<(), CoreError> {
     if d.workspace_mount.subpath.as_deref() != Some(name) {
         return Ok(());
     }
-    let user = match d.remote_user.as_ref().or(d.container_user.as_ref()) {
-        Some(user) => user.clone(),
-        None => {
-            let (code, output) = backend
-                .run(container, ["id", "-un"].map(String::from).to_vec(), None)
-                .await?;
-            if code != 0 {
-                return Ok(());
-            }
-            output.trim().to_string()
-        }
-    };
-    if user.is_empty() || user == "root" || user == "0" {
+    let Some(user) = user else {
         return Ok(());
-    }
+    };
     let folder = d.workspace_mount.target.clone();
     // `-h` changes a link itself, never what it points to; `user:` gives its login group too.
     let owner = format!("{user}:");
@@ -2997,11 +3106,11 @@ mod tests {
         // The login folders of both programs, and the display's cookie where it has one.
         assert!(from_home.contains(&home.join(".claude")), "{from_home:?}");
         assert!(
-            from_home.contains(&home.join(".config/gh")),
+            from_home.contains(&home.join(".config/gh/hosts.yml")),
             "{from_home:?}"
         );
         let own = |p: &PathBuf| {
-            [home.join(".claude"), home.join(".config/gh")].contains(p)
+            [home.join(".claude"), home.join(".config/gh/hosts.yml")].contains(p)
                 || p.starts_with(crate::display::state_dir(&no_env))
         };
         assert!(from_home.iter().all(own), "{from_home:?}");
@@ -3506,7 +3615,13 @@ mod tests {
         assert_eq!(up.outcome, Outcome::Created);
         assert_eq!(
             *backend.calls.lock().unwrap(),
-            ["pull debian:bookworm-slim", "create", "start new0"]
+            // The run asks the remote user, to give `gh`'s folder to (SEC-logins-given-from-host §3).
+            [
+                "pull debian:bookworm-slim",
+                "create",
+                "start new0",
+                "run new0"
+            ]
         );
     }
 
@@ -3735,6 +3850,114 @@ mod tests {
         assert!(backend.calls.lock().unwrap().is_empty());
     }
 
+    // Verifies: SEC-logins-given-from-host
+    #[tokio::test]
+    async fn the_folders_the_engine_makes_for_ghs_login_go_to_the_remote_user() {
+        let (home, env) = env_with_home("gh-owner");
+        let chowns = |backend: &FakeBackend| -> Vec<Vec<String>> {
+            let runs = backend.runs.lock().unwrap();
+            let as_root = runs
+                .iter()
+                .filter(|(_, user, _)| user.as_deref() == Some("0"));
+            as_root
+                .map(|(command, _, _)| command.clone())
+                .filter(|command| command[0] == "chown")
+                .collect()
+        };
+        // At Brood's place, which the image lacks, both folders are made by the engine.
+        let source = folder(
+            "gh-owner",
+            "alpha",
+            r#"{ "image": "debian", "remoteUser": "vscode" }"#,
+        );
+        let backend = FakeBackend::default();
+        up(&backend, plan(&source, &env).unwrap()).await.unwrap();
+        assert_eq!(
+            chowns(&backend),
+            [["chown", "-h", "vscode:", "/brood", "/brood/gh"]]
+        );
+        // The stat went to a container of the image alone, which mounts nothing and is no
+        // Workspace's: the engine's stat of the real one would make its targets first.
+        let probes = backend.probes.lock().unwrap().clone();
+        assert_eq!(probes.len(), 1);
+        assert!(probes[0].mounts.is_empty() && !probes[0].labels.contains_key(NAME_LABEL));
+        assert_eq!(*backend.probes_removed.lock().unwrap(), ["probe0"]);
+        // An engine without the stat refuses the start before the create, and the probe goes.
+        let backend = FakeBackend {
+            stat_fails: true,
+            ..FakeBackend::default()
+        };
+        up(&backend, plan(&source, &env).unwrap())
+            .await
+            .unwrap_err();
+        let made = backend.created.lock().unwrap().clone();
+        assert!(
+            made.iter().all(|c| !c.labels.contains_key(NAME_LABEL)),
+            "{made:?}"
+        );
+        assert_eq!(*backend.probes_removed.lock().unwrap(), ["probe0"]);
+        // At the place the definition names, only what the image lacks; never `hosts.yml`.
+        let named = r#"{ "image": "debian", "remoteUser": "vscode",
+            "containerEnv": { "GH_CONFIG_DIR": "/home/vscode/.config/gh" } }"#;
+        let source = folder("gh-owner-named", "alpha", named);
+        let backend = FakeBackend::default();
+        for there in ["/home", "/home/vscode", "/home/vscode/.config"] {
+            backend
+                .files
+                .lock()
+                .unwrap()
+                .insert(there.into(), archive("d", "x"));
+        }
+        up(&backend, plan(&source, &env).unwrap()).await.unwrap();
+        assert_eq!(
+            chowns(&backend),
+            [["chown", "-h", "vscode:", "/home/vscode/.config/gh"]]
+        );
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert!(
+            created
+                .mounts
+                .iter()
+                .any(|m| m.target == "/home/vscode/.config/gh/hosts.yml"),
+            "{:?}",
+            created.mounts
+        );
+        // Without `gh`'s login, nothing of it: no mount, no variable, no file, no owner.
+        let _ = std::fs::remove_dir_all(home.join(".config"));
+        let source = folder(
+            "gh-owner-none",
+            "alpha",
+            r#"{ "image": "debian", "remoteUser": "vscode" }"#,
+        );
+        let backend = FakeBackend::default();
+        let mut planned = plan(&source, &env).unwrap();
+        planned.choice = Logins::parse("host:claude").unwrap();
+        let request = Request {
+            logins: Some(planned.choice.clone()),
+            ..Request::default()
+        };
+        let planned = plan_folder(
+            &source,
+            &env,
+            false,
+            request.into(),
+            (planned.choice, Trust::Unasked),
+        )
+        .unwrap();
+        up(&backend, planned).await.unwrap();
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert!(
+            created
+                .mounts
+                .iter()
+                .all(|m| !m.target.starts_with("/brood/gh"))
+        );
+        assert!(created.env.iter().all(|e| !e.starts_with("GH_CONFIG_DIR=")));
+        assert!(!home.join(".config/gh").exists());
+        assert!(chowns(&backend).is_empty());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[tokio::test]
     async fn up_shares_the_hosts_logins_and_makes_their_missing_folders() {
         let source = folder("logins", "alpha", IMAGE);
@@ -3747,9 +3970,22 @@ mod tests {
         assert!(!home.exists());
         up(&backend, planned).await.unwrap();
         assert!(home.join(".claude").is_dir() && home.join(".config/gh").is_dir());
+        // `gh`'s login is its `hosts.yml` alone, made empty for the user alone, in a folder for
+        // the user alone (SEC-logins-given-from-host §3).
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            let hosts = home.join(".config/gh/hosts.yml");
+            assert_eq!(std::fs::read(&hosts).unwrap(), b"");
+            assert_eq!(mode(hosts), 0o600);
+            assert_eq!(mode(home.join(".config/gh")), 0o700);
+        }
         let created = backend.created.lock().unwrap()[0].clone();
         let targets: Vec<&str> = created.mounts.iter().map(|m| m.target.as_str()).collect();
-        assert_eq!(targets, ["/workspaces/alpha", "/brood/claude", "/brood/gh"]);
+        assert_eq!(
+            targets,
+            ["/workspaces/alpha", "/brood/claude", "/brood/gh/hosts.yml"]
+        );
         assert!(
             created
                 .env
@@ -3833,7 +4069,9 @@ mod tests {
                 .contains(&"CLAUDE_CONFIG_DIR=/brood/claude".to_string());
             let named = phases.lock().unwrap().contains(&"logins-withheld");
             if share_logins {
-                assert!(targets.contains(&"/brood/claude") && targets.contains(&"/brood/gh"));
+                assert!(
+                    targets.contains(&"/brood/claude") && targets.contains(&"/brood/gh/hosts.yml")
+                );
                 assert!(shared && !named, "{targets:?}");
             } else {
                 assert!(
@@ -3919,7 +4157,11 @@ mod tests {
         assert!(missing(&phases).contains("no login of gh;"), "{phases:?}");
         assert!(!format!("{phases:?}").contains("top-secret"));
         std::fs::create_dir_all(home.join(".config/gh")).unwrap();
+        // An empty one, as Brood makes it, holds no login.
         std::fs::write(home.join(".config/gh/hosts.yml"), "").unwrap();
+        let phases = phases_of(&volume_with(IMAGE), URL, &env, asked(Logins::HOST)).await;
+        assert!(missing(&phases).contains("no login of gh;"), "{phases:?}");
+        std::fs::write(home.join(".config/gh/hosts.yml"), "github.com: {}").unwrap();
         let phases = phases_of(&volume_with(IMAGE), URL, &env, asked(Logins::HOST)).await;
         assert_eq!(missing(&phases), "");
         let _ = std::fs::remove_dir_all(&home);

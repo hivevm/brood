@@ -406,7 +406,8 @@ The files and processes services ride the same tunnel (G-7):
    its Definition. A property outside the subset ends it here. The call, else the setting
    `logins.default` for a local folder, chooses the logins; a Git URL gets none unasked, but for a
    trusted source's. The choice names the host's login or none for each program. Where a login is
-   given, the module `claude` adds a bind of the host's folder. It leaves out the Definition's own
+   given, the module `claude` adds a bind of the host's folder, and for `gh` of its `hosts.yml`
+   alone. It leaves out the Definition's own
    mounts of a login's folder or at its place, and names them. Where a login is withheld, a mount
    that still reaches it, or a `${localEnv:...}` of its variable, ends it. For each source, the
    module `socket` takes a mount of the engine's socket out of the Definition, and a mount of a
@@ -465,7 +466,13 @@ The files and processes services ride the same tunnel (G-7):
    `brood.collector-port`, and `brood.display`. Given the display, the module
    `display` adds the host's Wayland socket, X11 display with a cookie of its own, and GPU. It
    first creates a missing
-   host folder of a login with the mode `0700`, so that the engine does not create it as root.
+   host folder of a login with the mode `0700`, so that the engine does not create it as root, and
+   a missing `hosts.yml` of `gh`, empty, with the mode `0600`. Before the create, it asks the engine
+   which folders of `gh`'s target the image lacks, of a container of the image alone that mounts
+   nothing and never starts; the engine makes them as root at the start,
+   so right after the start Brood gives them to the remote user, before any process of the user
+   runs, and leaves the owner of `hosts.yml` as it is
+   ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
    Where one of its mounts binds a host path and the engine reports SELinux, the container, and
    a helper that clones into a host folder, get the security option `label=disable`
    ([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)).

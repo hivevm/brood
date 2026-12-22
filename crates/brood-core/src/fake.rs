@@ -22,6 +22,11 @@ pub(crate) struct FakeBackend {
     /// The calls that change the engine, in order: `pull <image>`, `create`, `start <id>`.
     pub calls: Mutex<Vec<String>>,
     pub created: Mutex<Vec<ContainerSpec>>,
+    /// The containers made only to stat what their image holds, labelled `brood.helper=probe`,
+    /// which never start. Apart from `calls` and `created`, whose order they would only shift.
+    pub probes: Mutex<Vec<ContainerSpec>>,
+    /// The probes removed, by id.
+    pub probes_removed: Mutex<Vec<String>>,
     pub uploads: Mutex<Vec<Vec<u8>>>,
     pub execs: Mutex<Vec<Exec>>,
     /// The detached execs, as `execs` records them.
@@ -196,6 +201,16 @@ impl Backend for FakeBackend {
     }
 
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
+        if spec
+            .labels
+            .get(crate::git::HELPER_LABEL)
+            .map(String::as_str)
+            == Some("probe")
+        {
+            let mut probes = self.probes.lock().unwrap();
+            probes.push(spec);
+            return Ok(format!("probe{}", probes.len() - 1));
+        }
         self.call("create".into());
         if let Some(message) = &self.create_fails {
             return Err(CoreError::Engine(message.clone()));
@@ -307,6 +322,10 @@ impl Backend for FakeBackend {
     }
 
     async fn remove(&self, container: &str) -> Result<(), CoreError> {
+        if container.starts_with("probe") {
+            self.probes_removed.lock().unwrap().push(container.into());
+            return Ok(());
+        }
         self.call(format!("remove {container}"));
         let change = self
             .on_remove

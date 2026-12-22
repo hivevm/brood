@@ -215,7 +215,8 @@ mod tests {
                 "remove new1",
                 "remove new0",
                 "create",
-                "start new2"
+                "start new2",
+                "run new2"
             ]
         );
         assert_eq!(std::fs::read_to_string(alpha.join("work")).unwrap(), "mine");
@@ -625,6 +626,8 @@ mod tests {
             "remove new2".into(),
             "create".into(),
             "start new4".into(),
+            // The remote user, to give `gh`'s folder to.
+            "run new4".into(),
             format!("tag {tag} {aside}"),
             format!("untag {aside}"),
         ];

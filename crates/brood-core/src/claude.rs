@@ -86,6 +86,12 @@ pub struct Shared {
     pub env: Vec<(String, String)>,
     /// The host folders the mounts need, which `brood up` creates where they are missing.
     pub folders: Vec<PathBuf>,
+    /// The host files the mounts need, which `brood up` creates empty where they are missing:
+    /// `gh`'s `hosts.yml` (§3).
+    pub files: Vec<PathBuf>,
+    /// The folders in the container that a login's mount lies in, which Brood gives to the remote
+    /// user where the engine made them: `gh`'s target (§3).
+    pub owned: Vec<String>,
     /// The Workspace gets no login (§4).
     pub withheld: bool,
     /// Each mount of the Definition that was left out, and what lies there now, as a sentence (§8).
@@ -231,7 +237,13 @@ pub fn apply(
                 |mount| mount.target.clone(),
             ),
         };
-        let lies_there = |m: &Mount| crate::mount_target(&m.target) == crate::mount_target(&target);
+        // Brood's own mount lies at the target, or for `gh` at `hosts.yml` in it (§3).
+        let file_at = Path::new(&target).join(login.file()).display().to_string();
+        let lies_there = |m: &Mount| {
+            let at = crate::mount_target(&m.target);
+            at == crate::mount_target(&target)
+                || (login == Login::Gh && at == crate::mount_target(&file_at))
+        };
         if lies_there(&definition.workspace_mount) {
             return Err(refuse(format!(
                 "the Workspace's folder takes the place where it gets the {} login ({target}); \
@@ -259,7 +271,20 @@ pub fn apply(
             }
             !is_replaced
         });
-        shared.mounts.push(login_mount(&folder, target));
+        match login {
+            Login::Claude => shared.mounts.push(login_mount(&folder, target)),
+            // `gh`'s login is its `hosts.yml` alone. `gh` writes it in place, so a bind of the
+            // file stays shared; its folder and `config.yml` stay the Workspace's own (§3).
+            Login::Gh => {
+                let file = folder.join(login.file());
+                let at = Path::new(&target).join(login.file());
+                shared.files.push(file.clone());
+                shared.owned.push(target.clone());
+                shared
+                    .mounts
+                    .push(login_mount(&file, at.display().to_string()));
+            }
+        }
     }
     if *choice != Logins::HOST {
         let kept_out = Login::ALL
@@ -271,7 +296,7 @@ pub fn apply(
     Ok(shared)
 }
 
-/// A writable bind of the login folder `source` at `target`.
+/// A writable bind of the login folder or file `source` at `target`.
 fn login_mount(source: &Path, target: String) -> Mount {
     Mount {
         kind: MountKind::Bind,
@@ -480,6 +505,26 @@ pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Creates each of `files` that is missing, empty, with the mode `0600`; its folder is made first by
+/// [`create_missing`]. One that exists keeps what it holds and its mode (§3).
+pub fn create_missing_files(files: &[PathBuf]) -> Result<(), CoreError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    for file in files {
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(file);
+        match made {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
+                return Err(CoreError::Io(e));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     //! Verifies: SEC-logins-given-from-host OPS-programs-brought-from-host-copies
@@ -592,10 +637,19 @@ mod tests {
             shown(&shared.mounts),
             [
                 ("/nonexistent/home/u/.claude", "/brood/claude"),
-                ("/nonexistent/home/u/.config/gh", "/brood/gh"),
+                (
+                    "/nonexistent/home/u/.config/gh/hosts.yml",
+                    "/brood/gh/hosts.yml"
+                ),
             ]
         );
         assert!(shared.mounts.iter().all(|m| !m.read_only));
+        // `gh`'s folder in the container is the Workspace's own; its file on the host is made.
+        assert_eq!(shared.owned, ["/brood/gh"]);
+        assert_eq!(
+            shared.files,
+            [PathBuf::from("/nonexistent/home/u/.config/gh/hosts.yml")]
+        );
         assert_eq!(
             shared.env,
             [
@@ -622,7 +676,10 @@ mod tests {
             shared.mounts,
             [
                 bind(claude, "/home/vscode/.claude"),
-                bind("/nonexistent/home/u/.config/gh", "/brood/gh"),
+                bind(
+                    "/nonexistent/home/u/.config/gh/hosts.yml",
+                    "/brood/gh/hosts.yml"
+                ),
             ]
         );
         assert_eq!(
@@ -672,6 +729,38 @@ mod tests {
         }
     }
 
+    // Verifies: SEC-logins-given-from-host
+    #[test]
+    fn ghs_hosts_file_lies_where_the_definition_mounts_its_folder_and_takes_that_place() {
+        let gh = "/nonexistent/home/u/.config/gh";
+        let own = bind(gh, "/home/vscode/.config/gh");
+        let mut d = definition(vec![own], &[]);
+        let shared = apply(&mut d, &host(HOME), &choice("host:gh")).unwrap();
+        assert!(d.mounts.is_empty(), "{:?}", d.mounts);
+        assert_eq!(
+            shared.mounts,
+            [bind(
+                "/nonexistent/home/u/.config/gh/hosts.yml",
+                "/home/vscode/.config/gh/hosts.yml"
+            )]
+        );
+        assert_eq!(shared.owned, ["/home/vscode/.config/gh"]);
+        assert!(shared.replaced[0].contains(&format!("{gh} → /home/vscode/.config/gh")));
+        // A mount of the definition at the file's place gives way too, and is named.
+        let at_file = bind("/data/hosts.yml", "/brood/gh/hosts.yml");
+        let mut d = definition(vec![at_file], &[]);
+        let shared = apply(&mut d, &host(HOME), &choice("host:gh")).unwrap();
+        assert!(d.mounts.is_empty(), "{:?}", d.mounts);
+        assert!(
+            shared
+                .replaced
+                .iter()
+                .any(|r| r.contains("/data/hosts.yml → /brood/gh/hosts.yml")),
+            "{:?}",
+            shared.replaced
+        );
+    }
+
     #[test]
     fn a_choice_of_one_program_gives_its_login_and_withholds_the_other() {
         let mounts = || {
@@ -692,7 +781,12 @@ mod tests {
             let folder = given.host_folder(&host(HOME)).unwrap();
             assert_eq!(shared.folders, std::slice::from_ref(&folder), "{text}");
             assert_eq!(shared.mounts.len(), 1, "{text}");
-            assert_eq!(shared.mounts[0].source, Some(folder.display().to_string()));
+            // `gh`'s login is its `hosts.yml` alone (§3).
+            let source = match given {
+                Login::Claude => folder.clone(),
+                Login::Gh => folder.join("hosts.yml"),
+            };
+            assert_eq!(shared.mounts[0].source, Some(source.display().to_string()));
             let named = |what: &str| shared.replaced.iter().any(|r| r.contains(what));
             assert!(named(&format!("gets no login of {}", withheld.name())));
             assert!(named(&format!("the host's {} login", given.name())));

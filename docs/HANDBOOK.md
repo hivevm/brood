@@ -285,6 +285,14 @@ It does so whether or not the Workspace gets the login of `gh`. `--no-gh` skips 
 - Without network, the copy serves as it is. Where there is none, the phase `gh-missing` names the
   reason, and the Workspace starts all the same.
 
+**Its login and its configuration.** A Workspace with the host's login of `gh` gets the host's
+`hosts.yml` alone. `gh` writes that file in place, so a sign-in, a renewal, a switch of accounts, or
+a logout in one Workspace or on the host reaches every other
+([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its folder in the Workspace
+belongs to the Workspace's user, and the first `gh auth login` there writes a `config.yml` of its
+own. So aliases and `gh config` live in each Workspace's own `config.yml`, and the host's stays as
+it is.
+
 **In place of a Feature.** Where a definition names the Feature
 `ghcr.io/devcontainers/features/github-cli` and Brood brings `gh`, Brood leaves that Feature out. So
 it does with `ghcr.io/anthropics/devcontainer-features/claude-code`, where it installs Claude Code.
@@ -467,12 +475,13 @@ the host's access from it unless you ask
 | A mount that reaches another clone on the host, the folder around its own, or the one `start.cloneInto` names | allowed | refused without the host's logins |
 | A mount of a folder that holds the engine's socket, such as `/run`, or a `workspaceMount` that reaches it | refused | refused |
 
-- **The host's logins.** With the choice `host`, Brood mounts the host's login folders: the one
-  `CLAUDE_CONFIG_DIR` names, else `~/.claude`; and the one `GH_CONFIG_DIR` names, else
-  `$XDG_CONFIG_HOME/gh` or `~/.config/gh`. They lie at the place the definition's `containerEnv`
-  gives in `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR`, else where the definition mounts the host's
-  folder, else at `/brood/claude` and `/brood/gh`. A missing host folder is created. Every agent in
-  such a Workspace can read these credentials.
+- **The host's logins.** With the choice `host`, Brood mounts the host's folder of Claude Code: the
+  one `CLAUDE_CONFIG_DIR` names, else `~/.claude`. Of `gh` it mounts the file `hosts.yml` alone,
+  writable, from the folder `GH_CONFIG_DIR` names, else `$XDG_CONFIG_HOME/gh` or `~/.config/gh`.
+  They lie at the place the definition's `containerEnv` gives in `CLAUDE_CONFIG_DIR` and
+  `GH_CONFIG_DIR`, else where the definition mounts the host's folder, else at `/brood/claude` and
+  `/brood/gh`. A missing host folder is created, and a missing `hosts.yml` too, empty, for you
+  alone. Every agent in such a Workspace can read these credentials.
 - **Each program by itself.** `--logins host:gh` gives the login of `gh` and withholds that of
   Claude Code, and `host:claude` the other way round. `host:claude,host:gh` is the same as `host`.
 - **In the web UI.** The dialog *Settings* has a section for each program, *Claude Code* and
