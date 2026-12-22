@@ -316,7 +316,10 @@ impl Login {
 
 /// Every folder of the host that may hold `login`: the one its variable names, and the default
 /// beside it, since a login may lie in either (§1).
-fn candidate_folders(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+pub(crate) fn candidate_folders(
+    login: Login,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Vec<PathBuf> {
     let set = |name: &str| env(name).filter(|v| !v.is_empty());
     let mut folders = Vec::new();
     if let Some(dir) = set(login.variable()) {
@@ -433,9 +436,8 @@ fn way_to_logins(
 
 /// Refuses, whatever the choice of logins, a mount of `definition` that reaches the host's copy of
 /// Claude Code or of `gh`, from which every other Workspace is installed
-/// (OPS-programs-brought-from-host-copies §6). One
-/// that holds the whole home passes here: with the host's logins a Workspace may bind it, and
-/// `apply` refuses it otherwise.
+/// (OPS-programs-brought-from-host-copies §6). One that holds the whole home passes here, to be
+/// refused as a mount of the home, whatever the logins (SEC-home-mounted-by-named-folders §1).
 pub fn refuse_copy(
     definition: &Definition,
     env: &dyn Fn(&str) -> Option<String>,

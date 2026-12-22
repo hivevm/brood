@@ -762,12 +762,13 @@ async fn rebuilt(
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
     //! Verifies: SEC-logins-given-from-host
-    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+    // A variable of a login is what a login lifts: a mount of one is refused as one of the home.
+    let mount = r#"{ "image": "debian", "remoteEnv": { "K": "${localEnv:ANTHROPIC_API_KEY}" } }"#;
     let Some((_served, mut page, file)) = rebuilt("page-rebuild-login", mount, false).await else {
         return;
     };
     let token = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
-    for (told, section) in [(".claude/x", "claude"), ("GH_TOKEN", "github")] {
+    for (told, section) in [("ANTHROPIC_API_KEY", "claude"), ("GH_TOKEN", "github")] {
         if told == "GH_TOKEN" {
             std::fs::write(&file, token).unwrap();
             page.run("document.getElementById('start-again').click()")
@@ -793,7 +794,7 @@ async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
 async fn a_rebuild_of_a_git_urls_container_refused_for_the_host_asks_for_what_it_reaches() {
     //! Verifies: SEC-host-access-asked-each-start
     // Refused for a login first, so that the next refusal must drop the way to the settings.
-    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+    let mount = r#"{ "image": "debian", "remoteEnv": { "K": "${localEnv:ANTHROPIC_API_KEY}" } }"#;
     let Some((_served, mut page, file)) = rebuilt("page-rebuild-access", mount, true).await else {
         return;
     };

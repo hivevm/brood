@@ -453,12 +453,12 @@ the host's access from it unless you ask
 | Logins of Claude Code and `gh` | the host's, or what `logins.default` says | none without `--logins` or a [trusted source](#trusted-sources) |
 | `initializeCommand` on the host | runs | only with `--allow-host-command` |
 | A mount of the login folder of Claude Code or `gh` itself | left out, and named; the login you chose lies in its place | left out, and named |
-| Another mount that reaches a login, such as `source=${localEnv:HOME}` | allowed with the host's logins | refused without `--logins host` |
+| A mount of the home or of a folder that holds it, such as `source=${localEnv:HOME}`, `~/.ssh`, or `~/.gitconfig`, but for the Workspace folder and what lies in it | refused, whatever the logins | refused, also with `--allow-host-path` |
+| Another mount that reaches a login, such as one in the folder `CLAUDE_CONFIG_DIR` names | refused | refused |
 | `${localEnv:GH_TOKEN}` and other login variables | read with the host's logins | refused without `--logins host` |
-| Any other mount of a host path outside the clone, such as `source=${localEnv:HOME}/.ssh` | allowed | only with `--allow-host-path`, see [below](#paths-and-variables-of-the-host) |
+| Any other mount of a host path outside the clone and the home, such as `source=/srv/data` | allowed | only with `--allow-host-path`, see [below](#paths-and-variables-of-the-host) |
 | `${localEnv:...}` of any other variable | read | only with `--allow-host-env`, see [below](#paths-and-variables-of-the-host) |
-| A mount of Brood's settings and login profiles | allowed with the host's logins | refused without `--logins host` |
-| A mount of Brood's copies of Claude Code and `gh`, such as `source=${localEnv:HOME}/.cache` | refused, unless it is the whole home with the host's logins | refused, with the same exception |
+| A mount of a folder `brood` of your configuration, cache, data, or state, or of one around it | refused | refused |
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
@@ -526,6 +526,14 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 - A mount whose path Brood cannot follow to its end is refused: a link that leads nowhere, or a
   folder you may not read yourself.
 - A path allows no login, no engine's socket, and no other clone, which have rules of their own.
+- A path in your home, or one that holds it, is refused for every source and every choice of
+  logins, and no option allows it
+  ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). Only the
+  Workspace folder and what lies in it pass, beside the logins Brood mounts itself. The refusal
+  names the definition, the mount, and why: in the home, holds the home, no absolute path, or no
+  `HOME`. Drop the mount, or move its folder out of the home. A Workspace folder that is the home
+  or holds it, such as `brood up ~`, or that meets a folder `brood` of yours or the folder of a
+  login, such as `~/.claude`, is refused too.
 - In the web UI, the refused start lists each path and variable with a checkbox, none of them
   checked. *Start with what is checked* tries again with those.
 - A variable that stands only in the source of a mount needs no option of its own, since the path

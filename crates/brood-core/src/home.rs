@@ -1,0 +1,389 @@
+//! A Definition reaches the host user's home only through the Workspace folder and the logins
+//! (SEC-home-mounted-by-named-folders).
+
+use std::path::{Path, PathBuf};
+
+use brood_devcontainer::{Definition, Mount};
+
+use crate::CoreError;
+use crate::claude::{Login, candidate_folders, resolved};
+
+/// The folders `brood` of the host user's configuration, cache, data, and state, each where the
+/// host names one, by the same rules as the modules that keep them
+/// (SEC-home-mounted-by-named-folders §3, §4).
+fn brood_folders(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
+    // No module keeps data yet: the default of `claude.dataFolder` will lie in it.
+    let data = absolute("XDG_DATA_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
+        .map(|data| data.join("brood"));
+    let cache = crate::host_copy::folder(crate::host_copy::Program::Claude, env)
+        .and_then(|copies| copies.parent().map(Path::to_path_buf));
+    let state = Some(crate::display::state_dir(env)).filter(|state| state.is_absolute());
+    [crate::settings::folder(env), cache, data, state]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// Whether `a` and `b` are one path, or one lies in the other.
+fn overlap(a: &Path, b: &Path) -> bool {
+    a.starts_with(b) || b.starts_with(a)
+}
+
+/// Refuses, before any call to the engine, the Workspace folder `workspace` where it is or holds
+/// the home, or meets one of Brood's own folders or the host's folder of a login; and each mount
+/// of `definition` from the host that lies in the home or holds it, but for one in the Workspace
+/// folder, or that meets one of Brood's own folders or the host's folder of a login
+/// (SEC-home-mounted-by-named-folders §1 to §4, §8). The mounts of a login that the logins left
+/// leave out and name, those of a host's login folder itself, are not judged here (§4).
+pub(crate) fn refuse(
+    definition: &Definition,
+    env: &dyn Fn(&str) -> Option<String>,
+    workspace: Option<&Path>,
+) -> Result<(), CoreError> {
+    let file = definition.file.display();
+    let home = env("HOME").filter(|h| !h.is_empty()).map(PathBuf::from);
+    // The host's login folders, whose mounts the logins leave out and name, and Brood's own.
+    let logins: Vec<PathBuf> = Login::ALL
+        .into_iter()
+        .flat_map(|l| candidate_folders(l, env))
+        .map(|f| resolved(&f))
+        .collect();
+    let own: Vec<PathBuf> = brood_folders(env)
+        .iter()
+        .map(|f| resolved(f))
+        .chain(logins.iter().cloned())
+        .collect();
+    let workspace = workspace.map(resolved);
+    if let (Some(folder), Some(home)) = (&workspace, home.as_ref().map(|h| resolved(h))) {
+        let why = if home.starts_with(folder) {
+            Some(format!("is the home ({}) or holds it", home.display()))
+        } else {
+            own.iter()
+                .find(|o| overlap(folder, o))
+                .map(|o| format!("meets brood's own folder or a login's ({})", o.display()))
+        };
+        if let Some(why) = why {
+            return Err(CoreError::Workspace(format!(
+                "{file}: the Workspace folder {} {why}, which no Workspace may reach; start a \
+                 project's folder in its place, out of the home or in it",
+                folder.display()
+            )));
+        }
+    }
+    // The logins leave out a login's folder of `mounts` alone, never the Workspace's own mount.
+    let left_out = |mount: &Mount| {
+        crate::host_path(mount)
+            .map(resolved)
+            .is_some_and(|source| logins.contains(&source))
+    };
+    let mounts = definition.mounts.iter().filter(|m| !left_out(m));
+    for mount in std::iter::once(&definition.workspace_mount).chain(mounts) {
+        let Some(why) = refused(mount, home.as_deref(), workspace.as_deref(), &own) else {
+            continue;
+        };
+        return Err(CoreError::Workspace(format!(
+            "{file}: the mount {} → {} {why}; no Workspace reaches the home but through its own \
+             folder and its logins, and no choice of logins or --allow-host-path lifts that; \
+             drop the mount, or move its folder out of the home",
+            mount.source.as_deref().unwrap_or_default(),
+            mount.target,
+        )));
+    }
+    Ok(())
+}
+
+/// Why `mount` may not reach the host, or `None` where it may: it is no mount from the host, or
+/// it lies in the Workspace folder, or apart from the home and Brood's own folders.
+fn refused(
+    mount: &Mount,
+    home: Option<&Path>,
+    workspace: Option<&Path>,
+    own: &[PathBuf],
+) -> Option<String> {
+    let source = crate::host_path(mount)?;
+    if !source.is_absolute() {
+        return Some("names no absolute host path, so brood cannot tell where it lies".into());
+    }
+    let Some(home) = home else {
+        return Some(
+            "binds a host path, and HOME is not set, so brood cannot keep the home out".into(),
+        );
+    };
+    let (source, home) = (resolved(source), resolved(home));
+    if workspace.is_some_and(|w| source.starts_with(w)) {
+        return None;
+    }
+    if source.starts_with(&home) {
+        return Some(format!("lies in the home ({})", home.display()));
+    }
+    if home.starts_with(&source) {
+        return Some(format!("holds the home ({})", home.display()));
+    }
+    own.iter()
+        .find(|o| overlap(&source, o))
+        .map(|o| format!("meets brood's own folder or a login's ({})", o.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Verifies: SEC-home-mounted-by-named-folders
+    use super::*;
+    use brood_devcontainer::MountKind;
+
+    fn bind(source: &str, target: &str) -> Mount {
+        Mount {
+            kind: MountKind::Bind,
+            source: Some(source.into()),
+            target: target.into(),
+            read_only: false,
+            subpath: None,
+            tmpfs: Default::default(),
+        }
+    }
+
+    /// A Definition of the Workspace folder `workspace` with `mounts`.
+    fn definition(workspace: &Path, mounts: Vec<Mount>) -> Definition {
+        let file = workspace.join(".devcontainer.json");
+        let text = r#"{ "image": "debian" }"#;
+        let mut definition =
+            brood_devcontainer::resolve(workspace, &file, text, &|_| None).unwrap();
+        definition.mounts = mounts;
+        definition
+    }
+
+    /// A scratch folder, removed with its guard.
+    struct Root(PathBuf);
+
+    impl Drop for Root {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A home and a project folder apart from it, both under a scratch folder of `case`.
+    fn scratch(case: &str) -> (PathBuf, PathBuf, Root) {
+        let root = std::env::temp_dir().join(format!("brood-home-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (home, project) = (root.join("home/me"), root.join("src/alpha"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        (resolved(&home), resolved(&project), Root(root))
+    }
+
+    fn env_of(home: &Path) -> impl Fn(&str) -> Option<String> {
+        let home = home.display().to_string();
+        move |name: &str| (name == "HOME").then(|| home.clone())
+    }
+
+    #[test]
+    fn a_mount_in_the_home_or_holding_it_is_refused_with_its_reason() {
+        let (home, project, _root) = scratch("in-home");
+        let env = env_of(&home);
+        let root = home.parent().unwrap().parent().unwrap().to_path_buf();
+        let cases = [
+            (home.clone(), "lies in the home"),
+            (home.join("bin"), "lies in the home"),
+            (home.join(".local"), "lies in the home"),
+            (home.join(".ssh"), "lies in the home"),
+            (home.join(".m2"), "lies in the home"),
+            (home.join(".gitconfig"), "lies in the home"),
+            (home.join(".config/git"), "lies in the home"),
+            (home.parent().unwrap().to_path_buf(), "holds the home"),
+            (root, "holds the home"),
+            (PathBuf::from("/"), "holds the home"),
+        ];
+        for (source, why) in cases {
+            for read_only in [false, true] {
+                let mut mount = bind(&source.display().to_string(), "/m");
+                mount.read_only = read_only;
+                let error = refuse(&definition(&project, vec![mount]), &env, Some(&project))
+                    .unwrap_err()
+                    .to_string();
+                assert!(error.contains(why), "{}: {error}", source.display());
+                assert!(error.contains(" → /m "), "{error}");
+                assert!(error.contains(".devcontainer.json"), "{error}");
+                assert!(error.contains("move its folder out of the home"), "{error}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_workspace_mount_and_a_volume_of_an_absolute_path_are_judged_too() {
+        let (home, project, _root) = scratch("ws-mount");
+        let env = env_of(&home);
+        let mut definition = definition(&project, Vec::new());
+        definition.workspace_mount = bind(&home.join("code").display().to_string(), "/w");
+        let error = refuse(&definition, &env, Some(&project))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // A login's folder as the Workspace's own is never left out by the logins.
+        for login in [".claude", ".config/gh"] {
+            let mut definition = self::definition(&project, Vec::new());
+            definition.workspace_mount = bind(&home.join(login).display().to_string(), "/w");
+            let error = refuse(&definition, &env, Some(&project))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("lies in the home"), "{login}: {error}");
+        }
+        let mut definition = self::definition(&project, Vec::new());
+        let mut volume = bind(&home.join(".ssh").display().to_string(), "/s");
+        volume.kind = MountKind::Volume;
+        definition.mounts.push(volume);
+        let error = refuse(&definition, &env, Some(&project))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // A named volume is no mount from the host.
+        let mut definition = self::definition(&project, Vec::new());
+        let mut named = bind("cache", "/c");
+        named.kind = MountKind::Volume;
+        definition.mounts.push(named);
+        refuse(&definition, &env, Some(&project)).unwrap();
+    }
+
+    #[test]
+    fn dots_and_links_are_resolved_before_the_comparison() {
+        let (home, project, _root) = scratch("links");
+        let env = env_of(&home);
+        std::fs::write(home.join(".gitconfig"), "").unwrap();
+        std::os::unix::fs::symlink(home.join(".gitconfig"), project.join("x")).unwrap();
+        let through_link = bind(&project.join("x").display().to_string(), "/x");
+        let error = refuse(
+            &definition(&project, vec![through_link]),
+            &env,
+            Some(&project),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        let dots = format!("{}/../../home/me/.ssh", project.display());
+        let error = refuse(
+            &definition(&project, vec![bind(&dots, "/s")]),
+            &env,
+            Some(&project),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+    }
+
+    #[test]
+    fn a_relative_source_and_a_missing_home_are_refused() {
+        let (home, project, _root) = scratch("relative");
+        let relative = refuse(
+            &definition(&project, vec![bind("relative/x", "/x")]),
+            &env_of(&home),
+            Some(&project),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            relative.contains("names no absolute host path"),
+            "{relative}"
+        );
+        for empty in [None, Some(String::new())] {
+            let env = move |name: &str| (name == "HOME").then(|| empty.clone()).flatten();
+            let error = refuse(&definition(&project, Vec::new()), &env, Some(&project))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("HOME is not set"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_workspace_folder_and_a_mount_in_it_pass() {
+        let (home, project, _root) = scratch("passes");
+        let env = env_of(&home);
+        let inside = bind(&project.join("data").display().to_string(), "/d");
+        let elsewhere = bind("/srv/shared", "/srv");
+        refuse(
+            &definition(&project, vec![inside, elsewhere]),
+            &env,
+            Some(&project),
+        )
+        .unwrap();
+        // A project in the home passes, and so do the mounts in it.
+        let in_home = home.join("code/beta");
+        std::fs::create_dir_all(&in_home).unwrap();
+        let inside = bind(&in_home.join("x").display().to_string(), "/x");
+        refuse(&definition(&in_home, vec![inside]), &env, Some(&in_home)).unwrap();
+    }
+
+    #[test]
+    fn a_workspace_folder_that_holds_the_home_or_meets_broods_folders_is_refused() {
+        let (home, _, _root) = scratch("ws-folder");
+        let env = env_of(&home);
+        let cases = [
+            (home.clone(), "is the home"),
+            (home.parent().unwrap().to_path_buf(), "is the home"),
+            (home.join(".config"), "meets brood's own folder"),
+            (home.join(".config/brood/x"), "meets brood's own folder"),
+            (home.join(".cache/brood"), "meets brood's own folder"),
+            (home.join(".local/share"), "meets brood's own folder"),
+            (home.join(".local/state/brood"), "meets brood's own folder"),
+            (
+                home.join(".claude"),
+                "meets brood's own folder or a login's",
+            ),
+            (
+                home.join(".claude/projects"),
+                "meets brood's own folder or a login's",
+            ),
+            (
+                home.join(".config/gh"),
+                "meets brood's own folder or a login's",
+            ),
+        ];
+        for (folder, why) in cases {
+            std::fs::create_dir_all(&folder).unwrap();
+            let error = refuse(&definition(&folder, Vec::new()), &env, Some(&folder))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(why), "{}: {error}", folder.display());
+            assert!(error.contains("the Workspace folder"), "{error}");
+        }
+    }
+
+    #[test]
+    fn broods_own_folders_outside_the_home_are_refused_as_mounts() {
+        let (home, project, _root) = scratch("own-outside");
+        let root = home.parent().unwrap().parent().unwrap().to_path_buf();
+        let (config, state) = (root.join("xdg-config"), root.join("xdg-state"));
+        let claude = root.join("claude-config");
+        let vars = [
+            ("HOME", home.clone()),
+            ("XDG_CONFIG_HOME", config.clone()),
+            ("XDG_STATE_HOME", state.clone()),
+            ("CLAUDE_CONFIG_DIR", claude.clone()),
+        ];
+        let env = move |name: &str| {
+            vars.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.display().to_string())
+        };
+        for source in [
+            config.join("brood"),
+            config.join("brood/settings.json"),
+            config.clone(),
+            state.join("brood/display"),
+            claude.join("projects"),
+            root.clone(),
+        ] {
+            let mount = bind(&source.display().to_string(), "/o");
+            let error = refuse(&definition(&project, vec![mount]), &env, Some(&project))
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("meets brood's own folder") || error.contains("holds the home"),
+                "{}: {error}",
+                source.display()
+            );
+        }
+        // A folder beside them passes.
+        let beside = bind(&root.join("xdg-other").display().to_string(), "/o");
+        refuse(&definition(&project, vec![beside]), &env, Some(&project)).unwrap();
+    }
+}

@@ -114,7 +114,9 @@ The seven crates and the edges allowed between them are
   ([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)). Its module
   `host_access` names each path and variable of the host a Git URL's Definition reaches, which a
   start allows only by name
-  ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
+  ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module `home`
+  keeps the host user's home from every Workspace but through its folder and its logins
+  ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). Its module
   `profiles` holds the choice of a login source per program and the login profiles, its module
   `claude` mounts the logins so chosen or withholds them,
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
@@ -411,9 +413,14 @@ The files and processes services ride the same tunnel (G-7):
    ends it. For each source, the module `socket` takes a mount of the engine's socket out of the
    Definition, and a mount of a folder that holds the socket ends it
    ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md),
-   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). For a new container of a Git
-   URL, the module `host_access` then names each path of the host left in its mounts, and each
-   variable of the host it reads, that the start does not allow by name. One such ends it
+   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). The module `home` then ends
+   it where the Workspace folder is the home, holds it, or meets one of Brood's folders or a
+   login's, and where a mount from the host lies in the home or holds it, but for one in the
+   Workspace folder, whatever the logins and the start allow
+   ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). For a new
+   container of a Git URL, the module `host_access` then names each path of the host left in its
+   mounts, and each variable of the host it reads, that the start does not allow by name. One
+   such ends it
    ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). The ports of
    `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only with
    `--allow-host-ports`

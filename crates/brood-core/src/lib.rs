@@ -12,6 +12,7 @@ mod fake;
 pub mod features;
 pub mod gh;
 pub mod git;
+mod home;
 pub mod host_access;
 pub mod host_copy;
 pub mod ids;

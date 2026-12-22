@@ -1462,11 +1462,52 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
 // Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
-    // A clone made before into a host folder, whose Definition binds a folder inside the host's
-    // Claude Code folder: refused without shareLogins, started with it.
+    // A clone made before into a host folder, whose Definition reads a login's variable of the
+    // host: refused without shareLogins, started with it.
     let url = "https://example.com/team/shared.git";
     let into = scratch().join("into-logins");
     let clone = into.join("shared");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    std::fs::write(
+        clone.join(".git/config"),
+        format!("[remote \"origin\"]\n\turl = {url}\n"),
+    )
+    .unwrap();
+    let definition = clone.join(".devcontainer.json");
+    let claude = r#"{ "image": "debian", "remoteEnv": { "K": "${localEnv:ANTHROPIC_API_KEY}" } }"#;
+    let gh = r#"{ "image": "debian", "remoteEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+    let served = Served::start(Fake::default()).await;
+    let request = |share: bool| {
+        serde_json::json!({
+            "source": url, "into": into.display().to_string(), "claude": false,
+            "shareLogins": share,
+        })
+    };
+    for (reaches, programs) in [(gh, ["gh"]), (claude, ["claude"])] {
+        std::fs::write(&definition, reaches).unwrap();
+        let (_, refused) = start_over(&served, request(false)).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("--logins host"), "{refused}");
+        // By this field the web UI knows the refusal, and leads to where the login is given.
+        assert_eq!(refused["logins"], serde_json::json!(programs), "{refused}");
+    }
+    // With the login, the variable takes its own permission, and the start goes through.
+    let mut shared = request(true);
+    let (_, refused) = start_over(&served, shared.clone()).await;
+    if let Some(env) = refused["hostAccess"]["env"].as_array() {
+        shared["allowHostEnv"] = serde_json::json!(env);
+    }
+    let (phases, done) = start_over(&served, shared).await;
+    assert_eq!(done["done"]["name"], "shared", "{done}");
+    assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
+}
+
+// Verifies: SEC-home-mounted-by-named-folders
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_share_logins() {
+    let url = "https://example.com/team/home-shared.git";
+    let into = scratch().join("into-home-logins");
+    let clone = into.join("home-shared");
     std::fs::create_dir_all(clone.join(".git")).unwrap();
     std::fs::write(
         clone.join(".git/config"),
@@ -1479,41 +1520,19 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     )
     .unwrap();
     let served = Served::start(Fake::default()).await;
-    let request = |share: bool| {
-        serde_json::json!({
+    // No choice of logins or path lifts it, so the answer names neither.
+    for share in [false, true] {
+        let request = serde_json::json!({
             "source": url, "into": into.display().to_string(), "claude": false,
             "shareLogins": share,
-        })
-    };
-    let (_, refused) = start_over(&served, request(false)).await;
-    assert!(
-        refused["error"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("--logins host"),
-        "{refused}"
-    );
-    // By this field the web UI knows the refusal, and leads to where the login is given.
-    assert_eq!(
-        refused["logins"],
-        serde_json::json!(["claude"]),
-        "{refused}"
-    );
-    let definition = clone.join(".devcontainer.json");
-    let mount = std::fs::read_to_string(&definition).unwrap();
-    let variable = r#"{ "image": "debian", "remoteEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
-    for (reaches, programs) in [(variable, ["gh"]), (&mount, ["claude"])] {
-        std::fs::write(&definition, reaches).unwrap();
-        let (_, refused) = start_over(&served, request(false)).await;
-        assert_eq!(refused["logins"], serde_json::json!(programs), "{refused}");
+            "allowHostPaths": [scratch().join("home").join(".claude/x")],
+        });
+        let (_, refused) = start_over(&served, request).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("lies in the home"), "{refused}");
+        assert!(refused.get("logins").is_none(), "{refused}");
+        assert!(refused.get("hostAccess").is_none(), "{refused}");
     }
-    // With the login, the path takes its own permission.
-    let mut shared = request(true);
-    let (_, refused) = start_over(&served, shared.clone()).await;
-    shared["allowHostPaths"] = serde_json::json!([refused["hostAccess"]["paths"][0]["path"]]);
-    let (phases, done) = start_over(&served, shared).await;
-    assert_eq!(done["done"]["name"], "shared", "{done}");
-    assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
 // Verifies: SEC-logins-given-from-host
@@ -1522,9 +1541,6 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
     let served = Served::start(Fake::default()).await;
     let folder = scratch().join("refused-logins").join("logins");
     std::fs::create_dir_all(&folder).unwrap();
-    let mount = |of: &str| format!("source=${{localEnv:HOME}}/{of}/x,target=/{of},type=bind");
-    let (claude, gh) = (mount(".claude"), mount(".config/gh"));
-    let mounts = |list: &[&str]| format!(r#"{{ "image": "debian", "mounts": {list:?} }}"#);
     let env = |names: &[&str]| {
         let env = names
             .iter()
@@ -1533,11 +1549,6 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
         serde_json::json!({ "image": "debian", "containerEnv": env }).to_string()
     };
     let cases = [
-        // A mount of a login, by the program whose login the start does not give.
-        (mounts(&[&gh]), "host:claude", vec!["gh"]),
-        (mounts(&[&claude]), "host:gh", vec!["claude"]),
-        (mounts(&[&claude, &gh]), "none", vec!["claude", "gh"]),
-        (mounts(&[&gh, &claude]), "none", vec!["claude", "gh"]),
         // A variable of a login the Definition reads from the host.
         (env(&["GH_TOKEN"]), "host:claude", vec!["gh"]),
         (env(&["ANTHROPIC_API_KEY"]), "host:gh", vec!["claude"]),
@@ -1560,11 +1571,48 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
             "{definition}: {refused}"
         );
     }
-    // A refusal of another kind names no logins.
+    // A refusal of another kind names no logins: a mount of a login is one of the home, which no
+    // choice of logins lifts (SEC-home-mounted-by-named-folders §8).
+    let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+    std::fs::write(folder.join(".devcontainer.json"), mount).unwrap();
+    let request = serde_json::json!({
+        "source": folder.display().to_string(), "claude": false, "logins": "none",
+    });
+    let (_, refused) = start_over(&served, request).await;
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("lies in the home"),
+        "{refused}"
+    );
+    assert!(refused.get("logins").is_none(), "{refused}");
     let request = serde_json::json!({ "source": "relative/folder" });
     let (_, refused) = start_over(&served, request).await;
     assert!(refused["error"].is_string(), "{refused}");
     assert!(refused.get("logins").is_none(), "{refused}");
+}
+
+// Verifies: SEC-home-mounted-by-named-folders
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_refused_for_a_mount_of_the_home_says_why_and_names_no_logins() {
+    let served = Served::start(Fake::default()).await;
+    let folder = scratch().join("refused-home").join("home-mount");
+    std::fs::create_dir_all(&folder).unwrap();
+    let definition = r#"{ "image": "debian",
+        "mounts": [ "source=${localEnv:HOME}/.ssh,target=/s,type=bind,readonly" ] }"#;
+    std::fs::write(folder.join(".devcontainer.json"), definition).unwrap();
+    // No choice of logins lifts it, so the answer names none.
+    for logins in ["host", "none"] {
+        let request = serde_json::json!({
+            "source": folder.display().to_string(), "claude": false, "logins": logins,
+        });
+        let (_, refused) = start_over(&served, request).await;
+        let error = refused["error"].as_str().unwrap_or_default();
+        assert!(error.contains("lies in the home"), "{logins}: {refused}");
+        assert!(error.contains("→ /s"), "{logins}: {refused}");
+        assert!(refused.get("logins").is_none(), "{logins}: {refused}");
+    }
 }
 
 // Verifies: SEC-logins-given-from-host

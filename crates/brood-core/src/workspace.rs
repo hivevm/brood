@@ -501,7 +501,8 @@ impl Checking<'_> {
     /// Definition's own mounts of a login. Gives the logins the Workspace gets and, for a Git URL's
     /// Definition whose clone lies at `clone` on the host, or in the volume without one, what it
     /// asks of the host beyond what the start allows (SEC-logins-given-from-host §3, §4,
-    /// SEC-engine-socket-kept-out, SEC-host-access-asked-each-start §4).
+    /// SEC-engine-socket-kept-out, SEC-host-access-asked-each-start §4). Refuses a mount of the
+    /// home, whatever the logins and the start allow (SEC-home-mounted-by-named-folders).
     fn check(
         &self,
         definition: &mut Definition,
@@ -511,6 +512,8 @@ impl Checking<'_> {
         check_env_names(definition)?;
         // The socket's mount is left out first, so that the logins do not judge it.
         crate::socket::leave_out_engine_socket(definition, self.env)?;
+        // The home before the logins: no choice of logins lifts its refusal, so none is offered.
+        crate::home::refuse(definition, self.env, clone)?;
         self.refuse_logins(definition)
             .map_err(|e| trust.explain(e))?;
         let logins = logins(definition, self.env, choice).map_err(|e| trust.explain(e))?;
@@ -3015,6 +3018,37 @@ mod tests {
         assert!(error.to_string().contains("neither"), "{error}");
     }
 
+    // Verifies: SEC-home-mounted-by-named-folders SEC-host-display-for-workspace
+    #[tokio::test]
+    async fn broods_own_mounts_of_the_home_pass_beside_the_workspace_folder() {
+        let source = folder("own-mounts", "alpha", IMAGE);
+        let mut planned = plan(&source, &no_env).unwrap();
+        assert_eq!(planned.choice, Logins::HOST);
+        planned.request.display = true;
+        planned.display_reader = crate::display::Reader::Given(a_display());
+        let backend = FakeBackend::default();
+        up_with(&backend, planned, &|_| {}).await.unwrap();
+        let created = backend.created.lock().unwrap()[0].clone();
+        let home = PathBuf::from(no_env("HOME").unwrap());
+        let from_home: Vec<PathBuf> = created
+            .mounts
+            .iter()
+            .filter_map(|m| crate::host_path(m).map(Path::to_path_buf))
+            .filter(|p| p.starts_with(&home))
+            .collect();
+        // The login folders of both programs, and the display's cookie where it has one.
+        assert!(from_home.contains(&home.join(".claude")), "{from_home:?}");
+        assert!(
+            from_home.contains(&home.join(".config/gh")),
+            "{from_home:?}"
+        );
+        let own = |p: &PathBuf| {
+            [home.join(".claude"), home.join(".config/gh")].contains(p)
+                || p.starts_with(crate::display::state_dir(&no_env))
+        };
+        assert!(from_home.iter().all(own), "{from_home:?}");
+    }
+
     // Verifies: SEC-host-ports-refuse-the-engine SEC-host-display-for-workspace
     #[tokio::test]
     async fn a_label_of_the_image_speaks_for_no_choice_of_the_user() {
@@ -3977,7 +4011,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: OPS-programs-brought-from-host-copies
+    // Verifies: SEC-home-mounted-by-named-folders
     #[test]
     fn a_start_with_the_hosts_logins_refuses_a_mount_of_the_hosts_copy() {
         let local = folder(
@@ -3985,8 +4019,28 @@ mod tests {
             "alpha",
             r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.cache,target=/c,type=bind" ] }"#,
         );
+        // In the home, the home refuses it first; its copies lie in brood's own cache folder.
         let error = plan(&local, &no_env).unwrap_err().to_string();
-        assert!(error.contains("copy of Claude Code"), "{error}");
+        assert!(error.contains("lies in the home"), "{error}");
+        let cache = std::env::temp_dir().join(format!("brood-ws-cache-{}", std::process::id()));
+        let elsewhere = {
+            let cache = cache.display().to_string();
+            move |name: &str| match name {
+                "XDG_CACHE_HOME" => Some(cache.clone()),
+                other => no_env(other),
+            }
+        };
+        let local = folder(
+            "mounts-copy-elsewhere",
+            "alpha",
+            r#"{ "image": "debian", "mounts": [ "source=${localEnv:XDG_CACHE_HOME},target=/c,type=bind" ] }"#,
+        );
+        let error = plan(&local, &elsewhere).unwrap_err().to_string();
+        assert!(error.contains("meets brood's own folder"), "{error}");
+        assert!(
+            error.contains(&format!("{}/brood", cache.display())),
+            "{error}"
+        );
     }
 
     // Verifies: SEC-logins-given-from-host G-34
@@ -4212,10 +4266,11 @@ mod tests {
         // With the login, what else a Definition reaches still takes its permission, and the
         // refusal of another clone says why the entry gave nothing.
         let mounts = r#"{ "image": "debian", "mounts": [
-            "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+            "source=/brood-none/x,target=/c,type=bind" ] }"#;
         let error = fails(mounts, None).await.unwrap();
         assert!(error.contains("--allow-host-path"), "{error}");
-        let error = fails(mounts, Some("ffffffffffffffffffffffffffffffff"))
+        let token = r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#;
+        let error = fails(token, Some("ffffffffffffffffffffffffffffffff"))
             .await
             .unwrap();
         assert!(
@@ -4401,34 +4456,22 @@ mod tests {
     // Verifies: SEC-logins-given-from-host
     #[tokio::test]
     async fn a_clone_in_the_volume_refused_for_the_logins_names_their_programs() {
-        let mount = |of: &str| format!("source=${{localEnv:HOME}}/{of}/x,target=/{of},type=bind");
+        let read = |names: &[&str]| {
+            let env: Vec<String> = names
+                .iter()
+                .map(|n| format!(r#""{n}": "${{localEnv:{n}}}""#))
+                .collect();
+            format!(
+                r#"{{ "image": "debian", "containerEnv": {{ {} }} }}"#,
+                env.join(", ")
+            )
+        };
         for (definition, programs) in [
+            (read(&["GH_TOKEN"]), vec![Login::Gh]),
+            (read(&["ANTHROPIC_API_KEY"]), vec![Login::Claude]),
+            // A variable of each login: the refusal names both.
             (
-                r#"{ "image": "debian", "containerEnv": { "T": "${localEnv:GH_TOKEN}" } }"#.into(),
-                vec![Login::Gh],
-            ),
-            (
-                format!(
-                    r#"{{ "image": "debian", "mounts": [ "{}" ] }}"#,
-                    mount(".claude")
-                ),
-                vec![Login::Claude],
-            ),
-            (
-                format!(
-                    r#"{{ "image": "debian", "mounts": [ "{}", "{}" ] }}"#,
-                    mount(".config/gh"),
-                    mount(".claude")
-                ),
-                vec![Login::Claude, Login::Gh],
-            ),
-            // A variable of one login and a mount of the other: the refusal names both.
-            (
-                format!(
-                    r#"{{ "image": "debian", "containerEnv": {{ "T": "${{localEnv:GH_TOKEN}}" }},
-                         "mounts": [ "{}" ] }}"#,
-                    mount(".claude")
-                ),
+                read(&["GH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]),
                 vec![Login::Claude, Login::Gh],
             ),
         ] {
@@ -4442,6 +4485,23 @@ mod tests {
                 other => panic!("{definition}: {:?}", other.map(|_| ())),
             }
         }
+        // A mount of a login's folder is refused as a mount of the home, which names no login: no
+        // choice of logins lifts it (SEC-home-mounted-by-named-folders §8).
+        let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
+        let backend = volume_with(mount);
+        let started = start(
+            || Ok(&backend),
+            URL,
+            None,
+            "1:1",
+            &no_env,
+            Request::default(),
+            &|_| {},
+        );
+        match started.await {
+            Err(CoreError::Workspace(why)) => assert!(why.contains("lies in the home"), "{why}"),
+            other => panic!("{mount}: {:?}", other.map(|_| ())),
+        }
     }
 
     // Verifies: SEC-logins-given-from-host
@@ -4449,24 +4509,21 @@ mod tests {
     fn a_local_folder_refused_for_the_logins_names_each_program_it_reaches() {
         let (_home, env) = env_with_profile("refused-programs");
         let token = r#""containerEnv": { "T": "${localEnv:GH_TOKEN}" }"#;
-        let mount = |of: &str| {
-            format!(r#""mounts": [ "source=${{localEnv:HOME}}/{of},target=/m,type=bind" ]"#)
-        };
         let none = || Logins::parse("none").unwrap();
         for (case, property, choice, programs) in [
-            // A variable of gh and a mount of Claude Code's login.
+            // A variable of each login.
             (
                 "both",
-                format!("{token}, {}", mount(".claude/x")),
+                format!(r#"{token}, "remoteEnv": {{ "A": "${{localEnv:ANTHROPIC_API_KEY}}" }}"#),
                 none(),
                 vec![Login::Claude, Login::Gh],
             ),
-            // `~/.config` holds gh's login and the profiles, where Claude Code's login lies.
+            // A variable of gh, where only Claude Code's login is given.
             (
-                "profiles",
-                mount(".config"),
-                Logins::parse("work:claude").unwrap(),
-                vec![Login::Claude, Login::Gh],
+                "one",
+                token.to_string(),
+                Logins::parse("host:claude").unwrap(),
+                vec![Login::Gh],
             ),
         ] {
             let source = folder(
@@ -4764,7 +4821,10 @@ mod tests {
     #[tokio::test]
     async fn a_git_urls_definition_mounts_no_other_clone() {
         let (home, env) = env_with_profile("other-clones");
-        let src = home.join("src");
+        // The clones lie outside the home, which no mount reaches (SEC-home-mounted-by-named-folders).
+        let outside = home.with_file_name(format!("{}-out", home.file_name().unwrap().display()));
+        let _ = std::fs::remove_dir_all(&outside);
+        let src = outside.join("src");
         for name in ["hello", "other"] {
             std::fs::create_dir_all(src.join(name)).unwrap();
         }
@@ -4774,7 +4834,7 @@ mod tests {
             Some(&src.join("other")),
         )
         .unwrap();
-        let store = home.join("volumes/dc-projects/_data");
+        let store = outside.join("volumes/dc-projects/_data");
         let refused = async |mount: &str, logins: Option<Logins>| {
             let backend = FakeBackend {
                 volumes: vec![("dc-projects".into(), store.display().to_string())],
@@ -4788,7 +4848,7 @@ mod tests {
                     ..Request::default()
                 },
                 filled: Filled {
-                    clones_in: Some(home.join("later")),
+                    clones_in: Some(outside.join("later")),
                     ..Filled::default()
                 },
             };
@@ -4804,14 +4864,15 @@ mod tests {
             src.join("other/deep"),
             src.clone(),
             store.clone(),
-            home.join("volumes"),
-            home.join("later"),
-            home.join("later/any"),
+            outside.join("volumes"),
+            outside.join("later"),
+            outside.join("later/any"),
         ] {
             let mount = format!("source={},target=/f,type=bind", folder.display());
             let error = refused(&mount, None).await.unwrap();
             assert!(error.contains("other repositories' clones"), "{error}");
-            // The host's logins give the whole home already.
+            // With the host's logins, reaches_clones does not check (see
+            // docs/backlog/clones-check-skipped-with-host-logins.md).
             assert_eq!(refused(&mount, Some(Logins::HOST)).await, None);
         }
         let free = format!("source={},target=/f,type=bind", src.join("free").display());
@@ -4862,12 +4923,14 @@ mod tests {
         ] {
             assert!(refuse_volume_of_clones(&[mount], own).is_err());
         }
+        let _ = std::fs::remove_dir_all(&outside);
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-given-from-host SEC-home-mounted-by-named-folders
     #[tokio::test]
-    async fn a_git_urls_bind_that_reaches_a_login_is_refused_unless_shared() {
+    async fn a_git_urls_bind_that_reaches_a_login_is_refused_as_a_mount_of_the_home_by_any_choice()
+    {
         let home = no_env("HOME").unwrap();
         for source in [
             "${localEnv:HOME}".to_string(),
@@ -4890,15 +4953,21 @@ mod tests {
             .await
             .unwrap_err()
             .to_string();
-            assert!(error.contains("--logins host"), "{source}: {error}");
+            // No choice of logins lifts it, so the refusal offers none.
+            let home_said =
+                |e: &str| e.contains("lies in the home") || e.contains("holds the home");
+            assert!(home_said(&error), "{source}: {error}");
+            assert!(!error.contains("--logins host"), "{source}: {error}");
             assert!(error.contains("→ /h"), "{error}");
             let shared = Request {
                 logins: Some(Logins::HOST),
                 ..Request::default()
             };
+            // Nor do the host's logins.
             let backend = volume_with(&definition);
             let refused = refused_with_all_allowed(&backend, None, &no_env, shared).await;
-            assert_eq!(refused, None, "{source} with the host's logins");
+            let refused = refused.unwrap_or_else(|| panic!("{source} started"));
+            assert!(home_said(&refused), "{source}: {refused}");
         }
         // A bind elsewhere on the host asks for no login.
         let other = format!(
@@ -4952,7 +5021,7 @@ mod tests {
         refused_with_all_allowed(&backend, None, env, request).await
     }
 
-    // Verifies: SEC-logins-given-from-host G-34
+    // Verifies: SEC-logins-given-from-host SEC-home-mounted-by-named-folders G-34
     #[tokio::test]
     async fn a_git_urls_own_mount_of_a_login_is_left_out_by_any_form_and_named() {
         let (home, env) = env_with_profile("left-out");
@@ -4985,9 +5054,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-given-from-host SEC-home-mounted-by-named-folders
     #[tokio::test]
-    async fn a_git_urls_mount_reaches_no_login_by_any_form_without_the_request() {
+    async fn a_git_urls_mount_reaches_no_login_by_any_form() {
         let home = std::path::PathBuf::from(no_env("HOME").unwrap());
         std::fs::create_dir_all(&home).unwrap();
         let link = home
@@ -5011,35 +5080,32 @@ mod tests {
                  "source=${localEnv:HOME}/nope/../.claude/x,target=/n,type=bind" ] }"#
                 .to_string(),
         ] {
-            let error = start_url(&definition, &no_env, false).await;
-            let error = error.unwrap_or_else(|| panic!("started {definition}"));
-            assert!(error.contains("--logins host"), "{definition}: {error}");
-            assert!(
-                start_url(&definition, &no_env, true).await.is_none(),
-                "{definition}"
-            );
+            // The home refuses it, whatever the logins (SEC-home-mounted-by-named-folders §6).
+            for share in [false, true] {
+                let error = start_url(&definition, &no_env, share).await;
+                let error = error.unwrap_or_else(|| panic!("started {definition}"));
+                assert!(error.contains("lies in the home"), "{definition}: {error}");
+            }
         }
         // A source no absolute path names is refused, the engine's view of it being unknown.
         let relative =
             r#"{ "image": "debian", "mounts": [ "source=.claude,target=/r,type=bind" ] }"#;
         let error = start_url(relative, &no_env, false).await.unwrap();
         assert!(error.contains("no absolute host path"), "{error}");
-        // Without HOME no login folder can be told, so every bind from the host is refused.
+        // Without HOME the home cannot be told, so every bind from the host is refused.
         let bind = r#"{ "image": "debian", "mounts": [ "source=/srv/data,target=/d,type=bind" ] }"#;
         let error = start_url(bind, &|_| None, false).await.unwrap();
-        assert!(
-            error.contains("neither CLAUDE_CONFIG_DIR nor HOME"),
-            "{error}"
-        );
-        // A login folder the host names elsewhere leaves the default one kept out too.
+        assert!(error.contains("HOME is not set"), "{error}");
+        // A login folder the host names outside the home is kept out as well, by any choice.
         let elsewhere = |name: &str| match name {
             "CLAUDE_CONFIG_DIR" => Some("/data/claude".to_string()),
             other => no_env(other),
         };
-        let home_bind =
-            r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME},target=/h,type=bind" ] }"#;
-        let error = start_url(home_bind, &elsewhere, false).await.unwrap();
-        assert!(error.contains(".claude"), "{error}");
+        let inside = r#"{ "image": "debian", "mounts": [ "source=/data/claude/projects,target=/p,type=bind" ] }"#;
+        for share in [false, true] {
+            let error = start_url(inside, &elsewhere, share).await.unwrap();
+            assert!(error.contains("a login's (/data/claude)"), "{error}");
+        }
     }
 
     // Verifies: SEC-logins-given-from-host
@@ -5229,6 +5295,99 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    // Verifies: SEC-home-mounted-by-named-folders
+    #[tokio::test]
+    async fn a_mount_of_the_home_is_refused_from_every_source_under_every_choice_of_logins() {
+        let (home, env) = env_with_profile("home-mounts");
+        let sources = [
+            "${localEnv:HOME}",
+            "${localEnv:HOME}/bin",
+            "${localEnv:HOME}/.local",
+            "${localEnv:HOME}/.ssh",
+            "${localEnv:HOME}/.m2",
+            "${localEnv:HOME}/.gitconfig",
+            "${localEnv:HOME}/.config/git",
+            "/",
+        ];
+        let homes = home.parent().unwrap().display().to_string();
+        let one = |text: &str| Logins::parse(text).unwrap();
+        let choices = [
+            Logins::HOST,
+            Logins::NONE,
+            one("host:claude"),
+            one("host:gh"),
+        ];
+        for (n, source) in sources.iter().copied().chain([homes.as_str()]).enumerate() {
+            for (m, logins) in choices.iter().enumerate() {
+                let definition = format!(
+                    r#"{{ "image": "debian", "mounts": [ "source={source},target=/m,type=bind,readonly" ] }}"#
+                );
+                // Neither a path the start allows nor any choice of logins lifts it.
+                let request = || Request {
+                    logins: Some(logins.clone()),
+                    allowed: Allowed {
+                        paths: vec![home.clone(), PathBuf::from("/")],
+                        env: Vec::new(),
+                    },
+                    ..Request::default()
+                };
+                let local = folder(&format!("home-mounts-{n}-{m}"), "hello", &definition);
+                let empty = FakeBackend::default();
+                let local = local.display().to_string();
+                let planned = plan_source(
+                    || Ok(&empty),
+                    &local,
+                    None,
+                    "1:1",
+                    &env,
+                    request().into(),
+                    &|_| {},
+                );
+                let local = planned.await.err().expect(source).to_string();
+                let backend = volume_with(&definition);
+                let planned = plan_source(
+                    || Ok(&backend),
+                    URL,
+                    None,
+                    "1:1",
+                    &env,
+                    request().into(),
+                    &|_| {},
+                );
+                let volume = planned.await.err().expect(source).to_string();
+                let root = cloned_into(&format!("home-mounts-into-{n}-{m}"), &definition);
+                let empty = FakeBackend::default();
+                let into = Some(root.as_path());
+                let planned = plan_source(
+                    || Ok(&empty),
+                    URL,
+                    into,
+                    "1:1",
+                    &env,
+                    request().into(),
+                    &|_| {},
+                );
+                let host = planned.await.err().expect(source).to_string();
+                // Refused before the engine creates anything for the Workspace; the clone in the
+                // volume made only the helper that cloned it.
+                assert!(empty.created.lock().unwrap().is_empty(), "{source}");
+                // No logins' refusal stands before it, whatever the choice. `/` holds the engine's
+                // socket too on a host that has one, whose refusal comes first.
+                let socket =
+                    |said: &str| source == "/" && said.contains("container engine's socket");
+                for said in [&local, &volume, &host] {
+                    assert!(
+                        said.contains("lies in the home")
+                            || said.contains("holds the home")
+                            || socket(said),
+                        "{source} {logins}: {said}"
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     // Verifies: SEC-logins-given-from-host SEC-engine-socket-kept-out
     #[tokio::test]
     async fn each_source_refuses_a_definition_with_the_same_message() {
@@ -5242,18 +5401,23 @@ mod tests {
             "DOCKER_HOST" => Some(docker_host.clone()),
             other => profile(other),
         };
-        // A link that leads nowhere, which brood cannot follow.
-        std::os::unix::fs::symlink(home.join("nowhere"), home.join("dangling")).unwrap();
+        // A link that leads nowhere, which brood cannot follow, outside the home.
+        let outside = home.with_file_name(format!("{}-out", home.file_name().unwrap().display()));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(outside.join("nowhere"), outside.join("dangling")).unwrap();
         let named = r#""containerEnv": { "A=B": "x" }"#;
         let token = r#""remoteEnv": { "T": "${localEnv:GH_TOKEN}" }"#;
         let mount = r#""mounts": [ "source=${localEnv:HOME}/.config/gh/x,target=/gh,type=bind" ]"#;
         let socket = r#""mounts": [ "source=${localEnv:HOME}/run,target=/run/e,type=bind" ]"#;
-        let unfollowed =
-            r#""mounts": [ "source=${localEnv:HOME}/dangling/x,target=/d,type=bind" ]"#;
+        let unfollowed = format!(
+            r#""mounts": [ "source={}/dangling/x,target=/d,type=bind" ]"#,
+            outside.display()
+        );
+        let unfollowed = unfollowed.as_str();
         let (named_said, token_said) =
             ("is no variable name", "${localEnv:GH_TOKEN} reads a login");
-        let (mount_said, socket_said) =
-            ("reaches the host's gh login", "container engine's socket");
+        let (mount_said, socket_said) = ("lies in the home", "container engine's socket");
         // A Definition that two checks refuse is refused by the same one from every source.
         let cases = [
             (named.to_string(), named_said),
@@ -5342,6 +5506,7 @@ mod tests {
         assert!(volume.contains("which brood cannot follow"), "{volume}");
         assert_eq!(volume, host);
         let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     // Verifies: SEC-engine-socket-kept-out API-run-args-named-or-refused Q-1 G-11

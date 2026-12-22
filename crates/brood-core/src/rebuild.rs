@@ -245,6 +245,25 @@ mod tests {
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
+    // Verifies: SEC-home-mounted-by-named-folders API-workspace-rebuilt-from-its-definition
+    #[tokio::test]
+    async fn a_rebuild_whose_definition_now_mounts_the_home_is_refused_and_keeps_the_old() {
+        let (alpha, env) = source("home-mount", IMAGE);
+        let backend = started(&alpha, &env).await;
+        define(
+            &alpha,
+            r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.ssh,target=/s,type=bind" ] }"#,
+        );
+        let request = Request {
+            logins: Some(Logins::HOST),
+            ..Request::default()
+        };
+        let error = again(&backend, &env, request, false).await.unwrap_err();
+        assert!(error.to_string().contains("lies in the home"), "{error}");
+        assert!(calls(&backend).iter().all(|c| !c.starts_with("remove")));
+        assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
+    }
+
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-38
     #[tokio::test]
     async fn a_git_urls_clone_in_a_folder_needs_its_permissions_again() {
@@ -626,7 +645,10 @@ mod tests {
             let case = format!("late-link-{volume_clone}");
             let (alpha, env) = source(&case, IMAGE);
             let home = alpha.parent().unwrap().to_path_buf();
-            let data = home.join("data");
+            // The data lies outside the home, which no mount reaches
+            // (SEC-home-mounted-by-named-folders §1).
+            let data = home.with_file_name(format!("{}-data", home.file_name().unwrap().display()));
+            let _ = std::fs::remove_dir_all(&data);
             std::fs::create_dir(&data).unwrap();
             let mount = format!("source={},target=/data,type=bind", data.display());
             let definition = format!(r#"{{ "image": "debian", "mounts": ["{mount}"] }}"#);
@@ -663,6 +685,8 @@ mod tests {
             let calls = backend.calls.lock().unwrap().clone();
             assert_eq!(calls.last().unwrap(), "remove old", "{case}: {calls:?}");
             let _ = std::fs::remove_dir_all(&home);
+            let _ = std::fs::remove_file(&data);
+            let _ = std::fs::remove_dir_all(&data);
         }
     }
 }
