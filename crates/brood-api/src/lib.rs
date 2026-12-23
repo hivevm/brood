@@ -171,9 +171,6 @@ pub struct Settings {
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
     /// (API-vscode-runs-with-aliases §4, §5).
     pub opener: brood_core::opener::Opener,
-    /// How long a Brood Server may take to name its Sessions before a stop or a removal is
-    /// refused; `brood_client::LIST_WAIT` but in tests.
-    pub list_wait: std::time::Duration,
 }
 
 /// Asks for the process id of the brood daemon that runs; `None` where none answers.
@@ -194,7 +191,6 @@ impl Settings {
             telemetry: Arc::default(),
             otlp: None,
             opener: brood_core::opener::host(),
-            list_wait: brood_client::LIST_WAIT,
         }
     }
 }
@@ -221,7 +217,6 @@ struct Shared<B> {
     telemetry: Arc<telemetry::Telemetry>,
     otlp: Option<String>,
     opener: brood_core::opener::Opener,
-    list_wait: std::time::Duration,
     /// The origins a browser sends from the server's own pages.
     origins: [String; 2],
     /// The `Host` headers a request to this server sends; a rebound name sends another.
@@ -371,7 +366,6 @@ fn router_with<B: Backend + 'static>(
         telemetry: settings.telemetry,
         otlp: settings.otlp,
         opener: settings.opener,
-        list_wait: settings.list_wait,
         origins: [
             format!("http://127.0.0.1:{port}"),
             format!("http://localhost:{port}"),
@@ -2355,7 +2349,7 @@ async fn may_end<B: Backend>(
             let opened = connection(shared, name).await;
             opened.map(|(connection, _)| connection).map_err(|r| r.1)
         };
-        brood_client::running_sessions(shared.list_wait, open).await
+        brood_client::running_sessions(open).await
     };
     let listed = match listed {
         Ok(listed) => listed,

@@ -788,8 +788,6 @@ impl Served {
         let collector = brood_api::telemetry::collector(&kept, otlp, &|name| env(name)).unwrap();
         telemetry.turn(collector).unwrap();
         settings.telemetry = telemetry.clone();
-        // A Brood Server that never answers is named within a second, not ten.
-        settings.list_wait = Duration::from_secs(1);
         // No test opens a browser: the URLs are kept.
         settings.opener = {
             let opened = fake.opened.clone();
@@ -3178,7 +3176,11 @@ async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_con
     assert_eq!(status, 409, "{answer}");
     assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
     let why = answer["error"].as_str().unwrap();
-    assert!(why.contains("did not answer within 1 "), "{why}");
+    let within = format!(
+        "did not answer within {} ",
+        brood_client::LIST_WAIT.as_secs()
+    );
+    assert!(why.contains(&within), "{why}");
     assert_eq!(removal, 409);
     assert_eq!(state("alpha").unwrap(), "running");
     fake.hangs.store(false, std::sync::atomic::Ordering::SeqCst);
