@@ -1568,6 +1568,9 @@ pub(crate) async fn bring_up<B: Backend>(
     // The git configuration the container has, whose copy a start writes anew
     // (SEC-git-config-given-read-only §5, §11).
     let mut git = Some(plan.git());
+    // What the binds of Claude Code's data of a stopped container need, made only once nothing
+    // refuses its start: the host's folder, its own folder, and the entries bound at the top.
+    let mut remade: Option<(PathBuf, PathBuf, Vec<PathBuf>)> = None;
     if let Step::Start(container) | Step::Running(container) = &decision.step {
         let info = backend.inspect(container).await?;
         // A mount the home's rule refuses keeps the container from any start, before anything
@@ -1619,8 +1622,8 @@ pub(crate) async fn bring_up<B: Backend>(
         }
         git = has_git;
         // The engine binds no missing source: what the binds of Claude Code's data need is made
-        // again (OPS-claude-data-kept-per-workspace §5, §6).
-        if let Some(own) = &claude_data {
+        // again at the start (OPS-claude-data-kept-per-workspace §5, §6).
+        if let (Step::Start(_), Some(own)) = (&decision.step, &claude_data) {
             // A container with the login binds the places of its own folder (§5); one without it,
             // its volume and nothing of the host (§8).
             let with_login = info
@@ -1629,17 +1632,13 @@ pub(crate) async fn bring_up<B: Backend>(
                 .any(|(s, _)| Path::new(s).parent() == Some(own.as_path()));
             let host = plan.held.claude().filter(|_| with_login);
             if let Some(host) = host {
-                crate::claude_data::remake(host, own)?;
-                // An entry of the host's folder that went, or became a symbolic link, since the
-                // container was created fails its start by name
-                // (OPS-claude-data-kept-per-workspace §6).
                 let at_top: Vec<PathBuf> = info
                     .binds
                     .iter()
                     .map(|(source, _)| PathBuf::from(source))
                     .filter(|source| source.parent().map(claude::resolved).as_deref() == Some(host))
                     .collect();
-                crate::claude_data::still_there(&at_top)?;
+                remade = Some((host.to_path_buf(), own.clone(), at_top));
             }
         }
         let held = port_set(host_ports_of(&labels));
@@ -1740,6 +1739,7 @@ pub(crate) async fn bring_up<B: Backend>(
         && plan.logins.withhold_claude()
     {
         plan.choice.claude = Source::None;
+        logins = Some(plan.choice.clone());
         claude_phases.push(Phase::ClaudeLoginWithheld(format!(
             "the Workspace gets no login of Claude Code: its remote user is root, and under this \
              rootful engine root would write the host's Claude Code folder as the host's root; \
@@ -1814,6 +1814,13 @@ pub(crate) async fn bring_up<B: Backend>(
         Step::Start(container) => {
             // The engine starts no bind of a missing source.
             make_login_folders(&plan)?;
+            if let Some((host, own, at_top)) = &remade {
+                crate::claude_data::remake(host, own)?;
+                // An entry of the host's folder that went, or became a symbolic link, since the
+                // container was created fails its start by name
+                // (OPS-claude-data-kept-per-workspace §6).
+                crate::claude_data::still_there(at_top)?;
+            }
             if let Some(git) = &git {
                 plan.git_copy.write_for(git, &plan.name)?;
             }

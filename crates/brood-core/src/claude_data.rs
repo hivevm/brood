@@ -775,6 +775,7 @@ mod tests {
     use super::*;
     use crate::ContainerSpec;
     use crate::fake::FakeBackend;
+    use crate::logins::Source;
     use crate::settings::Filled;
     use crate::workspace::{Phase, Request, Settled, plan, start, up_with};
     use std::os::unix::fs::PermissionsExt;
@@ -1492,6 +1493,26 @@ mod tests {
                 .iter()
                 .all(|c| !c.starts_with("start"))
         );
+        // A running container needs nothing made: its `up` writes nothing into the host's folder,
+        // and an entry gone since fails it not, as nothing is bound anew.
+        std::fs::remove_dir_all(host.claude().join("rm-guard")).unwrap();
+        let info = crate::ContainerInfo {
+            labels: spec.labels.clone(),
+            binds,
+            ..Default::default()
+        };
+        let backend = FakeBackend {
+            info,
+            containers: Mutex::new(vec![crate::ContainerSummary {
+                id: "c1".into(),
+                state: "running".into(),
+                labels: spec.labels.clone(),
+            }]),
+            ..FakeBackend::default()
+        };
+        let planned = plan(&source, &host.env()).unwrap();
+        up_with(&backend, planned, &|_| {}).await.unwrap();
+        assert!(!host.claude().join("rm-guard").exists());
     }
 
     /// The request of a start or rebuild with the logins of `text`.
@@ -1685,7 +1706,7 @@ mod tests {
             };
             let env = host.env();
             let at = format!("{text} rootful={rootful}");
-            start(
+            let up = start(
                 || Ok(&backend),
                 source.to_str().unwrap(),
                 None,
@@ -1698,6 +1719,11 @@ mod tests {
             .expect(&at);
             let spec = created(&backend);
             let withheld = rootful && root;
+            // The logins the start reports are those the container got, which a host without the
+            // login is told it lacks (SEC-logins-given-from-host §9).
+            let claude = up.logins.map(|l| l.claude);
+            let expected = if withheld { Source::None } else { Source::Host };
+            assert_eq!(claude, Some(expected), "{at}");
             let label = &spec.labels[crate::logins::LOGINS_LABEL];
             assert_eq!(label, if withheld { "host:gh" } else { "host" }, "{at}");
             let phases = phases.into_inner().unwrap();
