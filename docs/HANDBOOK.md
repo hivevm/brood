@@ -336,8 +336,9 @@ read-only ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-wor
 
 A Workspace without the login gets the volume `brood-claude-<name>` as its whole folder of Claude
 Code, and nothing of the host's: Claude Code asks for a sign-in there, and keeps it there. It binds
-no host path for Claude Code, so a Git URL's Workspace in a volume keeps SELinux, and its remote
-user owns the volume. The Workspace's folder then holds nothing it uses.
+no host path for Claude Code, so a Git URL's Workspace in a volume keeps SELinux unless another
+bind, such as the copy of git's configuration, turns it off; its remote user owns the volume. The
+Workspace's folder then holds nothing it uses.
 
 Under a rootful engine, such as Docker as `root`, a new Workspace whose remote user is root gets
 no login of Claude Code, even where you ask for it: root would write the host's folder as the
@@ -875,10 +876,10 @@ container in the user namespace `keep-id`. Rootless Docker keeps the image's IDs
 
 Where the engine enforces SELinux, as on Fedora and RHEL, a container reads no host folder
 outside its own label. A Workspace whose container binds a host path then runs with the security
-option `label=disable`. Such a bind is the folder, a bind in `mounts`, the shared logins, or the
-display. `brood up` names it in the phase `selinux-off`. SELinux then does not separate that
-container from the host; its namespaces, capabilities, and seccomp still do. Brood relabels no
-host folder, and a Workspace without host binds keeps SELinux
+option `label=disable`. Such a bind is the folder, a bind in `mounts`, the shared logins, the copy
+of git's configuration, or the display. `brood up` names it in the phase `selinux-off`. SELinux
+then does not separate that container from the host; its namespaces, capabilities, and seccomp
+still do. Brood relabels no host folder, and a Workspace without host binds keeps SELinux
 ([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)).
 
 A mount written for Podman may carry `z`, `Z`, `relabel=shared`, or `relabel=private`. Brood reads
@@ -1401,7 +1402,7 @@ Other troubles:
 
    Where the old server speaks another protocol, `brood` names both versions and refuses until
    `brood restart-server`. Where it speaks the same protocol, `brood` does not refuse, but the old
-   server lacks what the new version added. From 0.2.0 to 0.8.0 the protocol stayed. The server
+   server lacks what the new version added. From 0.2.0 to 0.9.0 the protocol stayed. The server
    of 0.2.0 lacks the calls by which a Workspace reaches the
    [ports of the host](#ports-of-the-host). Its Workspace reaches none of them until
    `brood restart-server`, and each shows the error that the server predates the call `Listen`.
