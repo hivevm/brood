@@ -865,8 +865,9 @@ renders in software. `bun tauri dev` in the Workspace then opens its window on y
 with their options. Brood installs them and their dependencies in order into an image derived
 from `image` or the build, kept for the next Workspace of an equal definition. A
 `devcontainer-lock.json` beside the definition pins their digests. A Feature's `capAdd` and
-`securityOpt` are named and not applied, and a Feature's bind of a host path is refused. Brood
-leaves out two Features [whose program it brings itself](#gh-in-a-workspace).
+`securityOpt` are named and not applied. A Feature's mount of a host path is refused, a bind or a
+volume whose source is an absolute path. Brood leaves out two Features
+[whose program it brings itself](#gh-in-a-workspace).
 
 On a Linux host, the Workspace's user takes the host user's UID and GID in the derived image, so
 that it writes into the bound folder. That holds for a source bound from a host folder, under a

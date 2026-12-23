@@ -426,15 +426,16 @@ pub fn parse_metadata(reference: &str, text: &str) -> Result<FeatureMetadata, De
                     ));
                 }
             };
-            // A Feature binds no host path: it could reach the engine's socket (Q-1), and no
-            // file the user reads names it.
-            if mount.kind == crate::MountKind::Bind {
+            // A Feature mounts no host path, by a bind or by a volume whose source is an absolute
+            // path: it could reach the engine's socket (Q-1) or the home, and no file the user
+            // reads names it. It is merged after the home's rule judged the Definition.
+            if let Some(path) = mount.host_path() {
                 return Err(feature_error(
                     reference,
                     &format!(
-                        "mounts: binds the host path {}; brood takes from a Feature only volume and \
-                         tmpfs mounts",
-                        mount.source.as_deref().unwrap_or("?")
+                        "mounts: mounts the host path {}; brood takes from a Feature only named \
+                         volumes and tmpfs mounts",
+                        path.display()
                     ),
                 ));
             }

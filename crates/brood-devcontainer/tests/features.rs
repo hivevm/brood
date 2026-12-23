@@ -284,6 +284,16 @@ fn a_features_dependencies_mounts_and_unapplied_properties_are_read() {
         error.contains("/var/run/docker.sock") && error.contains(GH),
         "{error}"
     );
+    // Nor by a volume whose source is an absolute path, which mounts the host's folder as a bind
+    // does (SEC-logins-given-from-host §4), in either form.
+    for mounts in [
+        r#"[ "type=volume,source=/home,target=/h" ]"#,
+        r#"[ { "type": "volume", "source": "/home", "target": "/h" } ]"#,
+    ] {
+        let text = format!(r#"{{ "id": "x", "mounts": {mounts} }}"#);
+        let error = parse_metadata(GH, &text).unwrap_err().to_string();
+        assert!(error.contains("/home") && error.contains(GH), "{error}");
+    }
 }
 
 #[test]
