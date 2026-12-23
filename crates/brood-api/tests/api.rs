@@ -2305,6 +2305,69 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
     );
 }
 
+// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_link() {
+    // A stand-in for a host whose `/home` is a link to `/var/home`: `home` leads to `var-home`,
+    // which holds a clone made before.
+    let url = "https://example.com/me/linked-app.git";
+    let root = scratch().join("preview-through-a-link");
+    let real = root.join("var-home");
+    let clone = real.join("linked-app");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    std::fs::write(
+        clone.join(".git/config"),
+        format!("[remote \"origin\"]\n\turl = {url}\n"),
+    )
+    .unwrap();
+    std::fs::write(clone.join(".devcontainer.json"), r#"{ "image": "debian" }"#).unwrap();
+    let linked = root.join("home");
+    if !linked.is_symlink() {
+        std::os::unix::fs::symlink(&real, &linked).unwrap();
+    }
+    let fake = Fake::default();
+    let served = Served::start(fake.clone()).await;
+    let preview = |into: &std::path::Path| {
+        format!(
+            "/api/v1/start/preview?source={}&into={}",
+            url.replace(':', "%3A").replace('/', "%2F"),
+            into.display().to_string().replace('/', "%2F")
+        )
+    };
+    let (status, body) = served.send("GET", &preview(&linked)).await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["into"], real.display().to_string(), "{answer}");
+    assert_eq!(answer["clonesTo"], clone.display().to_string(), "{answer}");
+    // A start with the same `into` records that folder for its Workspace.
+    let (_, done) = start_over(
+        &served,
+        serde_json::json!({
+            "source": url, "into": linked.display().to_string(), "claude": false,
+        }),
+    )
+    .await;
+    assert_eq!(done["done"]["name"], "linked-app", "{done}");
+    let recorded = fake
+        .containers
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|c| c.labels.get("brood.source").cloned());
+    assert_eq!(recorded.as_deref(), answer["clonesTo"].as_str(), "{done}");
+    // A folder that does not exist yet is named as written, as before.
+    let new = linked.join("new");
+    let (status, body) = served.send("GET", &preview(&new)).await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["into"], new.display().to_string(), "{answer}");
+    assert_eq!(
+        answer["clonesTo"],
+        new.join("linked-app").display().to_string(),
+        "{answer}"
+    );
+}
+
 // Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
 async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {

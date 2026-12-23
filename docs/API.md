@@ -580,9 +580,12 @@ anything. `into` is optional and means what it means in the start's request:
 `gitUrl` says whether `source` is a Git URL: one with a scheme, such as `https://`, or one of the
 form `user@host:path`. Any other source is a folder, `foo` included, as `brood up` takes it. `into`
 is the host folder a Git URL is cloned into, or `null` for the volume `dc-projects` and for a
-folder. `intoFromSetting` says whether the setting `start.cloneInto` gave `into`, which it does only
-where the query names no `into`. `name` is the name of the Workspace: the repository's name for a
-Git URL, the folder's name for a folder. It is `null` where the start would refuse the name.
+folder. It names the folder as the start records it, with its symbolic links resolved: where
+`/home` is a link to `/var/home`, `/home/me/src` is `/var/home/me/src`. A folder that does not
+exist yet stands as written, since the start makes it first. `intoFromSetting` says whether the
+setting `start.cloneInto` gave `into`, which it does only where the query names no `into`.
+`name` is the name of the Workspace: the repository's name for a Git URL, the folder's name for a
+folder. It is `null` where the start would refuse the name.
 `clonesTo` is the folder of the clone on the host, which the Workspace names as its source, or
 `null` for a clone in the volume and for a folder. Where the setting gave `into` and the volume
 holds the URL's clone already, the start keeps that clone, which the preview does not see. A request
