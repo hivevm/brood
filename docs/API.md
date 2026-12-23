@@ -581,9 +581,11 @@ anything. `into` is optional and means what it means in the start's request:
 form `user@host:path`. Any other source is a folder, `foo` included, as `brood up` takes it. `into`
 is the host folder a Git URL is cloned into, or `null` for the volume `dc-projects` and for a
 folder. It names the folder as the start records it, with its symbolic links resolved: where
-`/home` is a link to `/var/home`, `/home/me/src` is `/var/home/me/src`. A folder that does not
-exist yet stands as written, since the start makes it first. `intoFromSetting` says whether the
-setting `start.cloneInto` gave `into`, which it does only where the query names no `into`.
+`/home` is a link to `/var/home`, `/home/me/src` is `/var/home/me/src`. A relative folder that
+exists is named absolute, from the working folder of `brood serve`, as the start takes it. A
+folder that cannot be resolved, such as one that does not exist yet, stands as written, since the
+start makes it first. `intoFromSetting` says whether the setting `start.cloneInto` gave `into`,
+which it does only where the query names no `into`.
 `name` is the name of the Workspace: the repository's name for a Git URL, the folder's name for a
 folder. It is `null` where the start would refuse the name.
 `clonesTo` is the folder of the clone on the host, which the Workspace names as its source, or

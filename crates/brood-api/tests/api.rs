@@ -2322,9 +2322,7 @@ async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_li
     .unwrap();
     std::fs::write(clone.join(".devcontainer.json"), r#"{ "image": "debian" }"#).unwrap();
     let linked = root.join("home");
-    if !linked.is_symlink() {
-        std::os::unix::fs::symlink(&real, &linked).unwrap();
-    }
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
     let fake = Fake::default();
     let served = Served::start(fake.clone()).await;
     let preview = |into: &std::path::Path| {
