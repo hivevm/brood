@@ -66,9 +66,11 @@ pub(crate) struct FakeBackend {
     pub builds: Mutex<Vec<(Vec<u8>, BuildRequest)>>,
     /// The message a build fails with, where it fails.
     pub build_fails: Option<String>,
-    /// The message a commit fails with, where it fails, and whether the image of its tag stands
-    /// all the same, as where another start committed it first.
-    pub commit_fails: Option<(String, bool)>,
+    /// The message a commit fails with, where it fails, and after how many lookups the image of
+    /// its tag stands all the same, as where another start still commits it; none, never.
+    pub commit_fails: Option<(String, Option<usize>)>,
+    /// The image a failed commit leaves to stand after so many more lookups.
+    pub committed_later: Mutex<Option<(String, ImageInfo, usize)>>,
     /// What `run` answers, by a text its command's last part contains, as exit code and output;
     /// `id -un` and any other command answer as before.
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
@@ -186,6 +188,21 @@ impl Backend for FakeBackend {
     }
 
     async fn image(&self, image: &str) -> Result<Option<ImageInfo>, CoreError> {
+        let mut later = self.committed_later.lock().unwrap();
+        let due = match later.as_mut() {
+            Some((name, _, looks)) if name == image => match *looks {
+                0 => true,
+                _ => {
+                    *looks -= 1;
+                    false
+                }
+            },
+            _ => false,
+        };
+        if due && let Some((name, info, _)) = later.take() {
+            self.images.lock().unwrap().insert(name, info);
+        }
+        drop(later);
         Ok(self.images.lock().unwrap().get(image).cloned())
     }
 
@@ -204,8 +221,8 @@ impl Backend for FakeBackend {
         };
         match &self.commit_fails {
             Some((message, standing)) => {
-                if *standing {
-                    self.images.lock().unwrap().insert(name, image);
+                if let Some(looks) = *standing {
+                    *self.committed_later.lock().unwrap() = Some((name, image, looks));
                 }
                 Err(CoreError::Engine(message.clone()))
             }
