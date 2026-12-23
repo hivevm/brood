@@ -141,8 +141,8 @@ What changes, and the tests that pin it today:
 17. As a user, I want Claude Code's data on a disk I choose.
 18. As a user, I want a removal to ask whether to keep Claude Code's data, and to list and remove
     kept data later.
-19. As a user, I want a rebuild to keep a Workspace's data, and a container from before moved with
-    its conversations.
+19. As a user, I want a rebuild to keep a Workspace's data, and a container from before made anew,
+    its conversations left in the host's folder.
 20. As a user, I want the settings of Claude Code, GitHub, and git in sections of their own, so
     that a change of one never changes another.
 
