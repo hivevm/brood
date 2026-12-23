@@ -675,7 +675,7 @@ async fn install<B: Backend>(
             // Another start of the same base, users, IDs, and Features may have committed the
             // tag first; its image is the one this would be, as the tag hashes all of them (§5).
             let image = format!("{REPOSITORY}:{tag}");
-            if backend.image(&image).await?.is_none() {
+            if !matches!(backend.image(&image).await, Ok(Some(_))) {
                 return Err(e);
             }
         }
