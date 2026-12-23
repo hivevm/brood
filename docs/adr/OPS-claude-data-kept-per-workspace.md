@@ -139,6 +139,15 @@ Where the login is given, the host's folder is the shared base, and its settings
      `CLAUDE_CONFIG_DIR`. Otherwise the host's own lies at `~/.claude.json`, and only the
      Workspaces share the folder's.
    - Brood must never copy `.credentials.json`, nor bind it alone.
+   - Under a rootful engine, Brood must withhold the login from a new container whose remote user
+     is root. Root there writes the base as the host's root, and the host's user loses what it
+     writes.
+   - The remote user is the Definition's `remoteUser`, else its `containerUser`. Brood decides
+     before the engine pulls the image, so a Definition that names neither counts as root.
+   - Such a Workspace keeps its data as clause 8 says. The phase `claude-login-withheld` must say
+     why. It must name a `remoteUser` other than root and `brood rebuild <name> --logins host`.
+   - The logins label then names no login of Claude Code, so a rebuild without `--logins` keeps
+     it withheld.
 5. **The places of each use.** Over the base, Brood must bind a subfolder of the Workspace's
    folder, writable, at each place of each use. The subfolder has the place's name.
    - The places are `projects/`, `file-history/`, `sessions/`, `session-env/`, `shell-snapshots/`,
@@ -168,8 +177,9 @@ Where the login is given, the host's folder is the shared base, and its settings
      `settings.json`, `CLAUDE.md`, and `keybindings.json`.
    - The same holds for the folders `rules/`, `skills/`, `agents/`, `commands/`, `output-styles/`,
      `workflows/`, and `themes/`.
-   - It creates a folder with the mode `0700`, and a file with the mode `0600`. A `.json` file
-     holds `{}`, and `CLAUDE.md` is empty.
+   - It creates a folder with the mode `0700`, and a file with the mode `0600`.
+     `settings.json` holds `{}`, `keybindings.json` holds `{"bindings": []}`, and `CLAUDE.md` is
+     empty. Claude Code warns of a `keybindings.json` without that array.
    - `brood up` must refuse where such an entry is a symbolic link, wherever it leads. It refuses
      before the engine pulls, builds, or creates anything. The refusal names the entry.
    - Brood must bind the host's `plugins/` read-only at `/brood/claude-plugins`. Where it is
@@ -373,9 +383,10 @@ None.
   change another project's entry, its trust and its MCP servers. The maintainer accepted this, and
   this ADR names it. Whoever does not want it turns Claude Code's login off for that Workspace. A
   later ADR may close it, should Claude Code offer a path for the login alone.
-- Negative: `remote-settings.json` and `policy-limits.json` stay in the shared base, unverified.
-  Should Claude Code apply their cached copies, a Workspace could plant managed settings for the
-  host. The ticket of clause 14 checks it.
+- Negative: `remote-settings.json` and `policy-limits.json` stay in the shared base. Should Claude
+  Code apply their cached copies, a Workspace could plant managed settings for the host. Clause
+  14's run found that Claude Code 2.1.352 did not apply a written `remote-settings.json`.
+  `policy-limits.json` stays unverified.
 - Negative: `history.jsonl` stays shared. Each Workspace's prompts, with their project paths, are
   read by the host and every other Workspace with the login. A Workspace may also write prompts
   into it, which the host's up-arrow then offers.
@@ -407,6 +418,12 @@ None.
   holds for that session only.
 - Negative: a change on the host that rewrites a bound file by rename reaches a running Workspace
   only at its next start. Claude Code and most editors write so.
+- Negative: under a rootful engine, a Workspace whose Definition names no `remoteUser` and no
+  `containerUser` gets no login of Claude Code, even where its image runs as another user. Its
+  Definition must name the user.
+- Negative: clause 4 decides by the remote user alone. Under a rootful engine, a process that runs
+  as root in a Workspace with the login, such as one by `sudo`, still writes the base as the host's
+  root.
 - Negative: a Workspace without the login starts blank and asks for a sign-in and its onboarding.
 - Negative: the data of a Workspace without the login lies in the engine, not in the data folder.
   A user who looks for it on the host finds the record and an empty folder.
@@ -458,6 +475,10 @@ Each test cites this ADR with a `Verifies:` marker. Tickets write them; none exi
 - A unit test creates the volume with its source. It refuses one of another source, or without the
   label, before the engine pulls, builds, or creates anything, and names one of the same.
 - A unit test lists a volume whose folder is gone by its label, and removes it.
+- A unit test under a rootful engine withholds the login where the remote user is root, or where
+  neither user key names one. It names that in the phase `claude-login-withheld`. It gives the
+  login to a `remoteUser` other than root, and to root under a rootless engine.
+- A unit test finds `keybindings.json` created with `{"bindings": []}`.
 - A unit test finds the phase `claude-data` with the folder, and whether the base and the
   settings come from the host.
 - A test of `brood claude-data ls` lists a kept folder with its source and no Workspace, and one
@@ -476,3 +497,32 @@ Each test cites this ADR with a `Verifies:` marker. Tickets write them; none exi
 clause is decided by the tests above, which cite this ADR. The ticket runs the renewals by hand on
 a host. It compares the inode and the change time of the host's `.credentials.json`, and reads no
 content. It records the outcome and the version of Claude Code in this ADR's revision.
+
+**Clause 14's run, 2026-12-23:** ticket 01 ran the checks on a Fedora host. The engine was Docker
+Engine 29.10.2, rootful, with SELinux. Brood was 0.8.0, built from the branch of tickets 12 to 15
+with its server. Claude Code was 2.1.352. The host has no Claude Code of its own. Claude Code in
+a Dev Container that binds the host's folder whole stood in for it. The Workspaces ran the image
+`mcr.microsoft.com/devcontainers/base:bookworm`, with the remote user `vscode`.
+
+- The layout: passed. Each place came from the Workspace's folder, writable. The base was
+  writable, every other entry and the seed read-only. The label and both variables were set. The
+  phase `claude-data-shared` named the unknown entries.
+- A renewal inside a Workspace, and one on the host: not run. No natural renewal came in the
+  session, and the inode and change time of `.credentials.json` stayed the same. The maintainer
+  accepted this ADR on 2026-12-23 without these two checks. The backlog entry
+  `claude-login-renewals-unchecked` keeps them, and the check of `policy-limits.json`.
+- A turn with read-only settings: passed, as `vscode` and as root.
+- Plugins from the seed: passed. A hook that only a plugin's `hooks.json` names ran, and the
+  Workspace's own `plugins/` held no `cache/`. Claude Code wrote its own files of plugins there.
+  `claude plugin list` does not list the seed's plugins.
+- `remote-settings.json` that a Workspace wrote: Claude Code outside the Workspace did not apply
+  it. Its `/status` named the user's and the project's settings as the only sources. The file was
+  then removed. `policy-limits.json` was not checked.
+- Writes to the read-only entries: refused, each of the twelve. The host's folder holds no hook
+  or status line script.
+- Found: a remote user root under the rootful engine wrote the base as the host's root.
+  `.claude.json` became root's, with the mode `0600`. Clause 4 now withholds the login there.
+- Found: Brood created `keybindings.json` as `{}`, and Claude Code warned of the missing
+  `bindings` array. Clause 6 now names that content.
+- Found: a hook of the user's settings that calls a program outside the host's folder fails in a
+  Workspace without that program. It does no harm.
