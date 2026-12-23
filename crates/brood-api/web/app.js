@@ -253,6 +253,7 @@ const phaseNames = {
   "logins-by-remote": "gh's login by the GitHub remote",
   "logins-replaced": "In place of the definition",
   "logins-missing": "Sign in",
+  "claude-login-withheld": "Without Claude Code's login",
   "claude-data": "Claude Code's data",
   "claude-data-kept": "Claude Code's data, kept",
   "claude-data-shared": "Read-only from the host",

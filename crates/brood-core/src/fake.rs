@@ -48,8 +48,8 @@ pub(crate) struct FakeBackend {
     pub runs: Mutex<Vec<Exec>>,
     /// What `run` answers for `id -un`: the image's user.
     pub image_user: String,
-    /// Whether the engine runs rootless.
-    pub rootless: bool,
+    /// Whether the engine runs rootful; a fake runs rootless unless a test says so.
+    pub rootful: bool,
     /// What `capacity` answers.
     pub capacity: crate::Capacity,
     /// What `usage` answers, for every container.
@@ -250,7 +250,7 @@ impl Backend for FakeBackend {
     }
 
     async fn rootless(&self) -> Result<bool, CoreError> {
-        Ok(self.rootless)
+        Ok(!self.rootful)
     }
 
     async fn capacity(&self) -> Result<crate::Capacity, CoreError> {

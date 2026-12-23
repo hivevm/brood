@@ -204,7 +204,8 @@ What changes, and the tests that pin it today:
 - `gh`'s in-place write: a new engine-free test of `brood-cli` that runs `gh auth switch` on a
   stand-in `hosts.yml` and asserts its inode.
 - The renewals of Claude Code's login: by hand, with a real login, in ticket 01, after tickets 12
-  to 14, since no test of CI may hold a login.
+  to 14, since no test of CI may hold a login. Ticket 01 ran no renewal; the backlog entry
+  `claude-login-renewals-unchecked` keeps them.
 
 ## Out of scope
 

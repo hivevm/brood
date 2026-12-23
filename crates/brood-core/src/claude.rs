@@ -193,7 +193,6 @@ pub fn apply(
 ) -> Result<Shared, CoreError> {
     let file = definition.file.display().to_string();
     let refuse = |why: String| CoreError::Workspace(format!("{file}: {why}"));
-    let whose = |login: Login| format!("the host's {} login", login.name());
     // The mounts of the host's own folders, each with its login.
     let mut own: Vec<(Login, Mount)> = Vec::new();
     for mount in std::mem::take(&mut definition.mounts) {
@@ -284,13 +283,7 @@ pub fn apply(
                 added.target, target
             )));
         }
-        let now = || match given {
-            true => format!("the Workspace gets {} at {target}", whose(login)),
-            false => format!(
-                "the Workspace gets no login of {}, and a folder of its own at {target}",
-                login.name()
-            ),
-        };
+        let now = || now_at(login, given, &target);
         shared.replaced.extend(own().map(|m| left_out(m, now())));
         definition.mounts.retain(|mount| {
             let is_replaced = lies_there(mount);
@@ -330,6 +323,47 @@ pub fn apply(
     }
     shared.withheld = *choice == Logins::NONE;
     Ok(shared)
+}
+
+impl Shared {
+    /// Withholds Claude Code's login that the choice gave: the bind of the host's folder goes, and
+    /// the Workspace keeps its data in its own volume as where the choice withholds it
+    /// (OPS-claude-data-kept-per-workspace §4, §8). False where it had no such login.
+    pub(crate) fn withhold_claude(&mut self) -> bool {
+        let Some((Some(host), target)) = self.claude_base.clone() else {
+            return false;
+        };
+        let source = host.display().to_string();
+        self.mounts
+            .retain(|m| !(m.source.as_deref() == Some(source.as_str()) && m.target == target));
+        self.folders.retain(|folder| *folder != host);
+        let given = now_at(Login::Claude, true, &target);
+        let own = now_at(Login::Claude, false, &target);
+        for line in &mut self.replaced {
+            *line = line.replace(&given, &own);
+        }
+        self.claude_base = Some((None, target));
+        if let Some(data) = &mut self.claude_data {
+            data.host = None;
+        }
+        true
+    }
+}
+
+/// What lies at `target`, the place of `login`, where the Workspace gets it or not, as the end of
+/// the sentence of `logins-replaced`. Only Claude Code's place is kept without its login: its
+/// volume lies there (OPS-claude-data-kept-per-workspace §8).
+fn now_at(login: Login, given: bool, target: &str) -> String {
+    match given {
+        true => format!(
+            "the Workspace gets the host's {} login at {target}",
+            login.name()
+        ),
+        false => format!(
+            "the Workspace gets no login of {}, and its own volume at {target}",
+            login.name()
+        ),
+    }
 }
 
 /// A writable bind of the login folder or file `source` at `target`.

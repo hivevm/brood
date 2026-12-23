@@ -462,7 +462,9 @@ The files and processes services ride the same tunnel (G-7):
    ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
    refuses a name another source holds, and starts again the container of the same source where it
    is stopped.
-3. For a new Workspace, the module `claude_data` first refuses a folder
+3. For a new Workspace, `workspace` first withholds Claude Code's login under a rootful engine
+   where the Definition's remote user is root or named by neither user key, and names it in the
+   phase `claude-login-withheld`. The module `claude_data` then refuses a folder
    `<data folder>/<name>` whose record `<name>.brood-source` names another source. It creates the
    Workspace's folder and its record. Without Claude Code's login, it mounts the volume
    `brood-claude-<name>` alone at Claude Code's place, which Brood creates before the container and

@@ -488,8 +488,10 @@ impl Backend for Fake {
     async fn upload(&self, _: &str, _: Vec<u8>) -> Result<(), CoreError> {
         Ok(())
     }
+    // Rootless, so that a root user keeps Claude Code's login (OPS-claude-data-kept-per-workspace
+    // §4).
     async fn rootless(&self) -> Result<bool, CoreError> {
-        Ok(false)
+        Ok(true)
     }
     async fn capacity(&self) -> Result<brood_core::Capacity, CoreError> {
         if self.down.load(std::sync::atomic::Ordering::SeqCst) {

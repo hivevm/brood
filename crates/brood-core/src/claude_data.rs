@@ -70,12 +70,12 @@ pub const SHARED: &[&str] = &[
     "policy-limits.json.stamp.json",
 ];
 
-/// The user's settings files that Brood creates where the host lacks them, with what they hold
-/// (§6).
+/// The user's settings files that Brood creates where the host lacks them, with what they hold:
+/// Claude Code warns of a `keybindings.json` without its `bindings` array (§6).
 pub const SETTINGS_FILES: &[(&str, &str)] = &[
     ("settings.json", "{}"),
     ("CLAUDE.md", ""),
-    ("keybindings.json", "{}"),
+    ("keybindings.json", r#"{"bindings": []}"#),
 ];
 
 /// The user's settings folders that Brood creates where the host lacks them (§6).
@@ -1192,7 +1192,10 @@ mod tests {
             std::fs::read_to_string(claude.join("settings.json")).unwrap(),
             r#"{"model":"x"}"#
         );
-        for (file, content) in [("CLAUDE.md", ""), ("keybindings.json", "{}")] {
+        for (file, content) in [
+            ("CLAUDE.md", ""),
+            ("keybindings.json", r#"{"bindings": []}"#),
+        ] {
             assert_eq!(std::fs::read_to_string(claude.join(file)).unwrap(), content);
             assert_eq!(mode(&claude.join(file)), 0o600, "{file}");
         }
@@ -1629,6 +1632,101 @@ mod tests {
                 && d.contains("neither the login, nor the base, nor the settings")),
             "{phases:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn root_under_a_rootful_engine_gets_no_login_of_claude_and_the_phase_says_how_to() {
+        let users = [
+            ("", true),
+            (r#", "remoteUser": "root""#, true),
+            (r#", "containerUser": "0""#, true),
+            (
+                r#", "mounts": ["source=${localEnv:HOME}/.claude,target=/brood/claude,type=bind"]"#,
+                true,
+            ),
+            (r#", "remoteUser": "vscode""#, false),
+            (
+                r#", "containerUser": "root", "remoteUser": "vscode""#,
+                false,
+            ),
+        ];
+        for (rootful, (user, root)) in [false, true]
+            .into_iter()
+            .flat_map(|rootful| users.map(|user| (rootful, user)))
+        {
+            let host = Host::new("root-rootful");
+            let text = format!(r#"{{ "image": "debian"{user} }}"#);
+            let source = host.source("src", &text);
+            let backend = FakeBackend {
+                rootful,
+                ..Default::default()
+            };
+            let settled = Settled {
+                request: with_logins("host"),
+                filled: Filled::default(),
+            };
+            let phases = Mutex::new(Vec::new());
+            let progress = |p: Phase| {
+                let detail = p.detail().unwrap_or_default().to_string();
+                phases.lock().unwrap().push((p.key().to_string(), detail));
+            };
+            let env = host.env();
+            let at = format!("{text} rootful={rootful}");
+            start(
+                || Ok(&backend),
+                source.to_str().unwrap(),
+                None,
+                "1000:1000",
+                &env,
+                settled,
+                &progress,
+            )
+            .await
+            .expect(&at);
+            let spec = created(&backend);
+            let withheld = rootful && root;
+            let label = &spec.labels[crate::logins::LOGINS_LABEL];
+            assert_eq!(label, if withheld { "host:gh" } else { "host" }, "{at}");
+            let phases = phases.into_inner().unwrap();
+            let said = phases.iter().find(|(k, _)| k == "claude-login-withheld");
+            assert_eq!(said.is_some(), withheld, "{at}: {phases:?}");
+            if withheld {
+                assert!(
+                    said.unwrap().1.contains("remoteUser other than root"),
+                    "{at}"
+                );
+                // A target that the Definition's own mount names needs no variable.
+                match user.contains("mounts") {
+                    true => assert!(
+                        binds(&spec)
+                            .iter()
+                            .all(|(s, _, _)| !s.starts_with(host.claude().to_str().unwrap()))
+                    ),
+                    false => bound_withheld(&host, &spec),
+                }
+                // The phases of the logins speak of the folder of its own, not of the host's login.
+                let replaced = phases.iter().find(|(k, _)| k == "logins-replaced");
+                assert_eq!(
+                    replaced.is_some(),
+                    user.contains("mounts"),
+                    "{at}: {phases:?}"
+                );
+                assert!(
+                    phases
+                        .iter()
+                        .all(|(_, d)| !d.contains("the host's Claude Code login")),
+                    "{at}: {phases:?}"
+                );
+            } else {
+                let base = host.claude().display().to_string();
+                assert!(
+                    binds(&spec)
+                        .iter()
+                        .any(|(s, t, _)| *s == base && t == "/brood/claude"),
+                    "{at}"
+                );
+            }
+        }
     }
 
     /// Starts the Workspace `alpha` of `source` without the login, and gives its phases.

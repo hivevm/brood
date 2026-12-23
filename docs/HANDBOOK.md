@@ -337,6 +337,14 @@ Code, and nothing of the host's: Claude Code asks for a sign-in there, and keeps
 no host path for Claude Code, so a Git URL's Workspace in a volume keeps SELinux, and its remote
 user owns the volume. The Workspace's folder then holds nothing it uses.
 
+Under a rootful engine, such as Docker as `root`, a new Workspace whose remote user is root gets
+no login of Claude Code, even where you ask for it: root would write the host's folder as the
+host's root. It keeps its data in the volume, and the phase `claude-login-withheld` says so. Name
+a `remoteUser` other than root in the `devcontainer.json`, as `"remoteUser": "vscode"`, then run
+`brood rebuild <name> --logins host`: a rebuild without `--logins` keeps the logins the container
+has. Brood decides before it pulls the image, so a definition that names no user counts
+as root.
+
 A file `<name>.brood-source` beside the folder names the source it belongs to. A new Workspace of
 the same name and source takes up a folder that is there, and the phase `claude-data-kept` says so.
 One of another source is refused until `brood claude-data rm <name>` removes the folder. A

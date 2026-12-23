@@ -787,6 +787,9 @@ pub enum Phase {
     /// The entries of the host's Claude Code folder that Brood does not know, bound read-only, as
     /// a sentence (OPS-claude-data-kept-per-workspace §6).
     ClaudeDataShared(String),
+    /// A new container whose remote user is root under a rootful engine gets no login of Claude
+    /// Code, as a sentence with how to get one (OPS-claude-data-kept-per-workspace §4).
+    ClaudeLoginWithheld(String),
     /// Running a lifecycle command, by its property and the entry of an object.
     RunningCommand(String),
     /// Output of a lifecycle command, as it comes.
@@ -827,6 +830,7 @@ impl Phase {
             Self::ClaudeData(_) => "claude-data",
             Self::ClaudeDataKept(_) => "claude-data-kept",
             Self::ClaudeDataShared(_) => "claude-data-shared",
+            Self::ClaudeLoginWithheld(_) => "claude-login-withheld",
             Self::SelinuxOff => "selinux-off",
             Self::RunningCommand(_) => "running-command",
             Self::Output(_) => "output",
@@ -857,6 +861,7 @@ impl Phase {
             | Self::ClaudeData(what)
             | Self::ClaudeDataKept(what)
             | Self::ClaudeDataShared(what)
+            | Self::ClaudeLoginWithheld(what)
             | Self::RunningCommand(what)
             | Self::Output(what) => Some(what),
             Self::HostNetwork => Some(
@@ -1726,6 +1731,23 @@ pub(crate) async fn bring_up<B: Backend>(
     // Claude Code's data of a new container, laid out before any other call to the engine
     // (OPS-claude-data-kept-per-workspace §2 to §7, §13); its phases follow those of the logins.
     let mut claude_phases = Vec::new();
+    // Root in a container of a rootful engine writes the shared base as the host's root, so such
+    // a container gets no login of Claude Code (§4).
+    if matches!(decision.step, Step::Create)
+        && plan.choice.claude == Source::Host
+        && is_root_user(&plan.definition)
+        && !backend.rootless().await?
+        && plan.logins.withhold_claude()
+    {
+        plan.choice.claude = Source::None;
+        claude_phases.push(Phase::ClaudeLoginWithheld(format!(
+            "the Workspace gets no login of Claude Code: its remote user is root, and under this \
+             rootful engine root would write the host's Claude Code folder as the host's root; \
+             name a remoteUser other than root in the definition, then `brood rebuild {} --logins \
+             host` gives it the login",
+            plan.name
+        )));
+    }
     if matches!(decision.step, Step::Create)
         && let Some(data) = plan.logins.claude_data.clone()
     {
@@ -2292,6 +2314,16 @@ async fn run_host_process(
     Ok(status
         .code()
         .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)))
+}
+
+/// Whether the remote user of `d` counts as root before the image is known: the Definition's
+/// `remoteUser`, else its `containerUser`, and root where it names neither
+/// (OPS-claude-data-kept-per-workspace §4).
+fn is_root_user(d: &Definition) -> bool {
+    d.remote_user
+        .as_ref()
+        .or(d.container_user.as_ref())
+        .is_none_or(|user| user.is_empty() || crate::ids::is_root(user))
 }
 
 /// The remote user of a new container: the Definition's, otherwise the image's. `None` where it is
@@ -4007,7 +4039,10 @@ pub(crate) mod tests {
         let mut planned = plan(&bound, &no_env).unwrap();
         planned.host_ids = ids;
 
-        let rootful = FakeBackend::default();
+        let rootful = FakeBackend {
+            rootful: true,
+            ..Default::default()
+        };
         up(&rootful, planned.clone()).await.unwrap();
         assert!(image_of(&rootful).starts_with("brood-features:"));
         let script = rootful.runs.lock().unwrap()[0].0.last().unwrap().clone();
@@ -4016,17 +4051,13 @@ pub(crate) mod tests {
         let created = rootful.created.lock().unwrap().last().unwrap().clone();
         assert_eq!(created.userns, None);
 
-        let rootless = FakeBackend {
-            rootless: true,
-            ..Default::default()
-        };
+        let rootless = FakeBackend::default();
         up(&rootless, planned.clone()).await.unwrap();
         assert_eq!(image_of(&rootless), "debian");
 
         // Rootless Podman keeps the host user's ID: the remote user takes it, and the container
         // runs in the user namespace `keep-id` (ARC-host-ids-gated-per-engine).
         let podman = FakeBackend {
-            rootless: true,
             keep_id: true,
             ..Default::default()
         };
@@ -6970,7 +7001,10 @@ pub(crate) mod tests {
             format!("[remote \"origin\"]\n\turl = {URL}\n"),
         )
         .unwrap();
-        let backend = FakeBackend::default();
+        let backend = FakeBackend {
+            rootful: true,
+            ..Default::default()
+        };
         let planned = plan_url(&backend, URL, Some(&root), "1000:1000", &no_env)
             .await
             .unwrap();
@@ -7056,10 +7090,7 @@ pub(crate) mod tests {
             .parent()
             .unwrap()
             .join("into");
-        let backend = FakeBackend {
-            rootless: true,
-            ..Default::default()
-        };
+        let backend = FakeBackend::default();
         let _ = plan_url(&backend, URL, Some(&root), "1000:1000", &no_env).await;
         let helper = backend.created.lock().unwrap()[0].clone();
         assert_eq!(helper.user.as_deref(), Some("0"));
