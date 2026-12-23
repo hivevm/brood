@@ -50,16 +50,16 @@ impl Scratch {
         std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
         let (env, shared) = if own_mount {
             (
-                r#""containerEnv": { "CLAUDE_CONFIG_DIR": "/home/nobody/.claude" },"#,
-                r#""source=${localEnv:HOME}/.claude,target=/home/nobody/.claude,type=bind","#,
+                r#""containerEnv": { "CLAUDE_CONFIG_DIR": "/home/vscode/.claude" },"#,
+                r#""source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind","#,
             )
         } else {
             ("", "")
         };
         let text = format!(
             r#"{{
-                "image": "debian:bookworm-slim",
-                "remoteUser": "nobody",
+                "image": "mcr.microsoft.com/devcontainers/base:debian",
+                "remoteUser": "vscode",
                 {env}
                 "mounts": [
                     {shared}
@@ -266,7 +266,7 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert_eq!(status, Some(0), "brood up failed: {stderr}");
     let mounts = mounts_of(&nuc);
     assert!(
-        mounts.contains(&(format!("{home}/.claude"), "/home/nobody/.claude".into())),
+        mounts.contains(&(format!("{home}/.claude"), "/home/vscode/.claude".into())),
         "{mounts:?}"
     );
     assert!(
