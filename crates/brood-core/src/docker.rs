@@ -112,7 +112,11 @@ impl Backend for DockerBackend {
     async fn volume_sizes(&self) -> Result<std::collections::HashMap<String, i64>, CoreError> {
         // bollard cannot write the filter `type` into a query, so the engine counts every type.
         let options = DataUsageOptionsBuilder::new().verbose(true).build();
-        let answer = self.docker.df(Some(options)).await.map_err(engine)?;
+        let answer = with_retries(LIST_ATTEMPTS, LIST_PAUSE, passing_state, || {
+            self.docker.df(Some(options.clone()))
+        })
+        .await
+        .map_err(engine)?;
         Ok(sizes_of(answer.volume_usage.and_then(|u| u.items)))
     }
 
@@ -1197,12 +1201,13 @@ fn transient(error: &bollard::errors::Error) -> bool {
 const LIST_ATTEMPTS: u32 = 5;
 const LIST_PAUSE: std::time::Duration = std::time::Duration::from_millis(200);
 
-/// Whether `error` is an answer, to a list or an inspect, that a container passing between two
-/// states gives for a moment:
+/// Whether `error` is an answer, to a list, an inspect, or a `df`, that a container passing between
+/// two states gives for a moment:
 /// - Podman 4's while a container has stopped and is not yet cleaned up: its state `stopped` is
 ///   none the Docker API knows, and it turns `exited` soon. Later Podman answers `exited` itself.
-/// - Docker's while a container is being removed: its layer is gone before the container, so
-///   the list fails with `500` and "rw layer snapshot not found for container".
+/// - Docker's while a container is being removed: its layer is gone before the container, so a
+///   request that counts the containers' sizes, as `df` does, fails with `500` and "rw layer
+///   snapshot not found for container".
 fn passing_state(error: &bollard::errors::Error) -> bool {
     use bollard::errors::Error;
     match error {
@@ -1577,8 +1582,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_list_meeting_a_container_docker_removes_is_tried_again_and_another_500_is_not() {
-        // The answer CI met on rootful Docker, listing while another container was removed.
+    async fn an_answer_meeting_a_container_docker_removes_is_tried_again_and_another_500_is_not() {
+        // The answer CI met on rootful Docker, measuring the engine's usage (`df`) while another
+        // container was removed.
         let removed = || Error::DockerResponseServerError {
             status_code: 500,
             message: "failed to retrieve container list: rw layer snapshot not found for \
