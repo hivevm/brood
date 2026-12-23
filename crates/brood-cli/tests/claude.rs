@@ -43,13 +43,15 @@ impl Scratch {
 
     /// A folder `<root>/src/<name>` whose Dev Container mounts the stub into the login PATH,
     /// and the host's `~/.claude` itself, as a NUC project does, where `own_mount` asks for it.
+    /// Its remote user is not root, which a rootful engine would withhold Claude Code's login
+    /// from (OPS-claude-data-kept-per-workspace §4).
     fn definition(&self, name: &str, own_mount: bool) -> PathBuf {
         let folder = self.root.join("src").join(name);
         std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
         let (env, shared) = if own_mount {
             (
-                r#""containerEnv": { "CLAUDE_CONFIG_DIR": "/root/.claude" },"#,
-                r#""source=${localEnv:HOME}/.claude,target=/root/.claude,type=bind","#,
+                r#""containerEnv": { "CLAUDE_CONFIG_DIR": "/home/nobody/.claude" },"#,
+                r#""source=${localEnv:HOME}/.claude,target=/home/nobody/.claude,type=bind","#,
             )
         } else {
             ("", "")
@@ -57,6 +59,7 @@ impl Scratch {
         let text = format!(
             r#"{{
                 "image": "debian:bookworm-slim",
+                "remoteUser": "nobody",
                 {env}
                 "mounts": [
                     {shared}
@@ -263,7 +266,7 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert_eq!(status, Some(0), "brood up failed: {stderr}");
     let mounts = mounts_of(&nuc);
     assert!(
-        mounts.contains(&(format!("{home}/.claude"), "/root/.claude".into())),
+        mounts.contains(&(format!("{home}/.claude"), "/home/nobody/.claude".into())),
         "{mounts:?}"
     );
     assert!(
