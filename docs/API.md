@@ -87,7 +87,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `display` | Whether its container was created with the host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). |
 | `logins` | The logins its container was created with, as its label says: `host`, `none`, `host:claude`, or `host:gh`, or the text of an older Brood; null where it records none. |
 | `git` | The choice of git its container was created with, as its label says: `host`, `none`, or a git profile's name, or other text, which a start refuses ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)); null where it records none. |
-| `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
+| `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, `address` where an `appPort` exposes it on another address of the host, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
 
 Status `502` with an error says the container engine could not be reached.
 
@@ -589,7 +589,7 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "logins": null, "display": false }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "logins": null, "display": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
@@ -607,7 +607,11 @@ place allows one command alone, by the text with which a refusal named it. Where
 another by then, the start is refused with that one. `allowHostPaths` and
 `allowHostEnv` are optional lists: the paths of the host that a Git URL's Definition may mount, and
 the variables that it may read, for a new container or in the commands of one that exists
-([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). `logins` is optional:
+([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)).
+`allowExposure` is optional and false where left out: only with it does a Git URL's Definition
+expose an `appPort` on the host address it names, such as `0.0.0.0`; without it, the port is
+served on `127.0.0.1` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
+`logins` is optional:
 `host` or `none` for a new Workspace. With `:claude` or `:gh` behind `host`, as in `host:gh`, only
 that program gets the host's login. Brood keeps no profiles: a choice that names one is refused,
 and the refusal says so ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
@@ -656,6 +660,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 | `{"error":"…","hostCommand":"\"make env\""}` | The start was refused for the `initializeCommand` of a Git URL's Definition. `hostCommand` is the command on one line, a string, an array, or an object as in the Definition. Its variables are filled in, so it may hold the value of one. |
+| `{"error":"…","exposure":["0.0.0.0:4320"]}` | The start was refused because the existing container of a Git URL exposes its ports on these host addresses, and the request lacks `allowExposure` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
 | `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a mount or a variable such as `GH_TOKEN` ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
 
@@ -753,7 +758,7 @@ answers `409` with them, as the removal does, and changes nothing. The body is o
 each part of it:
 
 ```json
-{ "noCache": false, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "logins": null, "display": false }
+{ "noCache": false, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "logins": null, "display": false }
 ```
 
 `noCache` pulls the base image again, and builds and installs everything anew. The others are those

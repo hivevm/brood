@@ -3,15 +3,19 @@
 //! Workspace reaches (SEC-host-ports-refuse-the-engine §3) and the host's display
 //! (SEC-host-display-for-workspace §1).
 
+use std::net::IpAddr;
+
 use serde_json::{Map, Value};
 
 use crate::DefinitionError;
 
-/// A port of `appPort`: the port in the container, served at `host` on the host.
+/// A port of `appPort`: the port in the container, served at `host` on the host, on `address`
+/// where it names one, else on the host's loopback (API-daemon-exposes-app-ports §13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppPort {
     pub host: u16,
     pub container: u16,
+    pub address: Option<IpAddr>,
 }
 
 /// What `customizations.brood` asks.
@@ -34,7 +38,40 @@ fn port(text: &str) -> Option<u16> {
     text.trim().parse::<u16>().ok().filter(|p| *p != 0)
 }
 
-/// Reads `appPort`: a port, a string of a port or of `<host>:<container>`, or a list of these.
+/// The address of a triple `<address>:<host>:<container>`, and the pair after it: an IPv4 address,
+/// or an IPv6 address in brackets. `Err` names why another address is refused; `Ok(None)` where
+/// the text is no triple.
+fn triple(text: &str) -> Result<Option<(IpAddr, &str)>, String> {
+    if let Some(rest) = text.strip_prefix('[') {
+        let Some((inside, pair)) = rest.split_once("]:") else {
+            return Err(format!(
+                "'{text}' holds no '[<IPv6 address>]:<host>:<container>'"
+            ));
+        };
+        return match inside.parse::<std::net::Ipv6Addr>() {
+            Ok(address) => Ok(Some((IpAddr::V6(address), pair))),
+            Err(_) => Err(format!("'{inside}' is no IPv6 address")),
+        };
+    }
+    match text.matches(':').count() {
+        0 | 1 => Ok(None),
+        2 => {
+            let (address, pair) = text.split_once(':').expect("two colons");
+            match address.parse::<std::net::Ipv4Addr>() {
+                Ok(address) => Ok(Some((IpAddr::V4(address), pair))),
+                Err(_) => Err(format!(
+                    "'{address}' is no IP address; a host name is refused, name its address"
+                )),
+            }
+        }
+        _ => Err(format!(
+            "'{text}' has too many colons; an IPv6 address stands in brackets, as '[::]:8080:80'"
+        )),
+    }
+}
+
+/// Reads `appPort`: a port, a string of a port, of `<host>:<container>`, or of
+/// `<address>:<host>:<container>`, or a list of these (API-daemon-exposes-app-ports §13).
 pub(crate) fn app_ports(value: Option<&Value>) -> Result<Vec<AppPort>, DefinitionError> {
     let Some(value) = value else {
         return Ok(Vec::new());
@@ -53,24 +90,38 @@ pub(crate) fn app_ports(value: Option<&Value>) -> Result<Vec<AppPort>, Definitio
                 .map(|p| AppPort {
                     host: p,
                     container: p,
+                    address: None,
                 }),
-            Value::String(text) => match text.split_once(':') {
-                Some((host, container)) => port(host).zip(port(container)).map(|(h, c)| AppPort {
-                    host: h,
-                    container: c,
-                }),
-                None => port(text).map(|p| AppPort {
-                    host: p,
-                    container: p,
-                }),
-            },
+            Value::String(text) => {
+                let (address, text) = match triple(text) {
+                    Ok(Some((address, pair))) => (Some(address), pair),
+                    Ok(None) => (None, text.as_str()),
+                    Err(why) => return Err(invalid("appPort", why)),
+                };
+                match text.split_once(':') {
+                    Some((host, container)) => {
+                        port(host).zip(port(container)).map(|(h, c)| AppPort {
+                            host: h,
+                            container: c,
+                            address,
+                        })
+                    }
+                    None if address.is_none() => port(text).map(|p| AppPort {
+                        host: p,
+                        container: p,
+                        address,
+                    }),
+                    None => None,
+                }
+            }
             _ => None,
         };
         let read = read.ok_or_else(|| {
             invalid(
                 "appPort",
                 format!(
-                    "{entry} is neither a port from 1 to 65535 nor a string '<host>:<container>'"
+                    "{entry} is neither a port from 1 to 65535 nor a string '<host>:<container>' \
+                     or '<address>:<host>:<container>'"
                 ),
             )
         })?;
@@ -154,7 +205,11 @@ mod tests {
     // Verifies: API-daemon-exposes-app-ports G-18
     #[test]
     fn app_port_is_read_in_each_form_and_another_is_refused() {
-        let pair = |host, container| AppPort { host, container };
+        let pair = |host, container| AppPort {
+            host,
+            container,
+            address: None,
+        };
         assert_eq!(app_ports(Some(&json!(3000))).unwrap(), [pair(3000, 3000)]);
         assert_eq!(
             app_ports(Some(&json!("8080:80"))).unwrap(),
@@ -173,6 +228,48 @@ mod tests {
         ] {
             let error = app_ports(Some(&bad)).unwrap_err().to_string();
             assert!(error.starts_with("appPort:"), "{error}");
+        }
+    }
+
+    // Verifies: API-daemon-exposes-app-ports
+    #[test]
+    fn app_port_names_an_ip_address_and_refuses_a_host_name_and_a_bare_ipv6() {
+        let at = |address: &str, host, container| AppPort {
+            host,
+            container,
+            address: Some(address.parse().unwrap()),
+        };
+        assert_eq!(
+            app_ports(Some(&json!("0.0.0.0:4320:4320"))).unwrap(),
+            [at("0.0.0.0", 4320, 4320)]
+        );
+        assert_eq!(
+            app_ports(Some(&json!(["[::]:8080:80", "192.168.1.5:9000:90", 3000]))).unwrap(),
+            [
+                at("::", 8080, 80),
+                at("192.168.1.5", 9000, 90),
+                AppPort {
+                    host: 3000,
+                    container: 3000,
+                    address: None
+                }
+            ]
+        );
+        for (bad, says) in [
+            (json!("myhost:80:80"), "host name"),
+            (json!(":::80:80"), "brackets"),
+            (json!("[::1:80:80"), "IPv6"),
+            (json!("[nope]:80:80"), "no IPv6"),
+            (json!("0.0.0.0:80"), "neither a port"),
+            (json!("0.0.0.0:80:0"), "neither a port"),
+            // One host port twice, whatever the addresses.
+            (json!(["0.0.0.0:80:80", "127.0.0.1:80:81"]), "twice"),
+        ] {
+            let error = app_ports(Some(&bad)).unwrap_err().to_string();
+            assert!(
+                error.starts_with("appPort:") && error.contains(says),
+                "{bad}: {error}"
+            );
         }
     }
 

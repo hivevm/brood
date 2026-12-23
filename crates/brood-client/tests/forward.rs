@@ -145,6 +145,7 @@ async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with
         require_local_port: port == busy_required,
         protocol: (port == open).then(|| "https".to_string()),
         host_port: None,
+        address: None,
     };
     let (report, mut notices) = notices();
     let named = [open, busy, busy_required];
@@ -204,6 +205,58 @@ async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with
         "the listener stayed open"
     );
     drop((taken, required));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_port_exposed_on_an_address_is_served_there_alone_and_one_the_host_lacks_is_named() {
+    //! Verifies: API-daemon-exposes-app-ports
+    let connection = connection().await;
+    let inside = upper_server().await;
+    let host = free_port();
+    // An address of the documentation's range, which no host holds.
+    let lacked: std::net::IpAddr = "192.0.2.1".parse().unwrap();
+    let gone = free_port();
+    let at: std::net::IpAddr = "127.0.0.2".parse().unwrap();
+    let rule = move |port: u16| Rule {
+        require_local_port: true,
+        host_port: Some(if port == inside { host } else { gone }),
+        address: Some(if port == inside { at } else { lacked }),
+        ..Rule::default()
+    };
+    let (report, mut notices) = notices();
+    let named = [inside, gone];
+    tokio::spawn(async move {
+        hold(
+            &connection,
+            &named,
+            rule,
+            Duration::from_millis(100),
+            report,
+        )
+        .await
+    });
+    let mut forwards = Vec::new();
+    for _ in 0..2 {
+        if let Notice::Opened { forward, .. } =
+            next_notice(&mut notices, |n| matches!(n, Notice::Opened { .. })).await
+        {
+            forwards.push(forward);
+        }
+    }
+    let served = forwards.iter().find(|f| f.port == inside).unwrap();
+    assert_eq!((served.host_port, served.address), (Some(host), Some(at)));
+    let mut socket = TcpStream::connect((at, host)).await.unwrap();
+    socket.write_all(b"exposed").await.unwrap();
+    socket.shutdown().await.unwrap();
+    let mut answer = String::new();
+    socket.read_to_string(&mut answer).await.unwrap();
+    assert_eq!(answer, "EXPOSED");
+    // The loopback's own address at that port is not held.
+    assert!(std::net::TcpListener::bind(("127.0.0.1", host)).is_ok());
+    let failed = forwards.iter().find(|f| f.port == gone).unwrap();
+    let error = failed.error.as_deref().unwrap_or_default();
+    assert!(failed.host_port.is_none(), "{failed:?}");
+    assert!(error.contains(&format!("192.0.2.1:{gone}")), "{error}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -312,6 +312,10 @@ struct StartOptions {
     /// definition's customizations.brood.hostPorts names; read its definition first.
     #[arg(long)]
     allow_host_ports: bool,
+    /// Let a Git URL's definition expose an appPort on the host address it names, such as
+    /// 0.0.0.0, where the network reaches it; without the option it is served on 127.0.0.1.
+    #[arg(long)]
+    allow_exposure: bool,
     /// Let a Git URL's definition mount this path of the host, and none below or above it;
     /// may be given several times, and holds for this start alone.
     #[arg(long, value_name = "PATH")]
@@ -344,6 +348,7 @@ impl StartOptions {
                 logins: logins.or(self.share_logins.then_some(Logins::HOST)),
                 git,
                 allow_host_ports: self.allow_host_ports,
+                allow_exposure: self.allow_exposure,
                 allowed: brood_core::host_access::Allowed {
                     paths: self.allow_host_path,
                     env: self.allow_host_env,

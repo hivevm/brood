@@ -27,7 +27,8 @@ pub mod trust;
 pub mod workspace;
 
 pub use brood_devcontainer::{
-    Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol, PortsAttributes, vscode,
+    AppPort, Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol,
+    PortsAttributes, vscode,
 };
 pub use docker::DockerBackend;
 pub use place::{BROOD_VERSION, Servers, open_tunnel, restart_server, servers, target_for};
@@ -639,6 +640,12 @@ pub enum CoreError {
         logins: Vec<claude::Login>,
         message: String,
     },
+    /// A Git URL's container exposes its ports on the host's `addresses`, which its start does not
+    /// allow (API-daemon-exposes-app-ports §15); `message` says what to do.
+    Exposure {
+        addresses: Vec<std::net::SocketAddr>,
+        message: String,
+    },
     /// A Workspace could not be named, started, or found; the text says why and what to do.
     Workspace(String),
 }
@@ -674,7 +681,9 @@ impl fmt::Display for CoreError {
                  definition runs commands on the host unasked",
                 file.display()
             ),
-            Self::Logins { message, .. } | Self::Workspace(message) => write!(f, "{message}"),
+            Self::Logins { message, .. }
+            | Self::Exposure { message, .. }
+            | Self::Workspace(message) => write!(f, "{message}"),
         }
     }
 }

@@ -117,6 +117,14 @@
         <div id="start-access-entries"></div>
         <button type="button" id="start-with-access">Start with what is checked</button>
       </fieldset>
+      <fieldset id="start-exposure" hidden>
+        <legend>Where the definition exposes its ports</legend>
+        <p class="muted">Its container serves ports on these addresses of this host, which may reach beyond
+          this machine. Read its devcontainer.json first. The permission holds for the next
+          start alone.</p>
+        <p id="start-exposure-addresses"></p>
+        <button type="button" id="start-with-exposure">Expose them and start</button>
+      </fieldset>
       <div class="start-actions">
         <button type="button" id="start-dismiss">Dismiss</button>
         <button type="button" id="start-again">Start again</button>

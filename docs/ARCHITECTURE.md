@@ -649,7 +649,8 @@ that fails to open is tried again:
 1. The holder reads `forwardPorts`, `portsAttributes`, and `otherPortsAttributes` from the
    container's `devcontainer.metadata` label; of several entries, a later one's attributes of a
    port win. The ports of `appPort`, from the label `brood.app-ports`, are named as
-   `forwardPorts` are, a pair at its host port
+   `forwardPorts` are, a pair at its host port. A pair whose host port the label `brood.exposed`
+   names is served on that address alone, at its host port or not at all
    ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
    port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
