@@ -40,13 +40,15 @@ The proposed ADR records this choice and these alternatives.
 
 ## Acceptance criteria
 
-- [ ] Given the options above, when the human has decided, then a `proposed` ADR records the
+- [x] Given the options above, when the human has decided, then a `proposed` ADR records the
       decision, its alternatives, and the forces of both ADRs, and supersedes
-      SEC-git-config-given-read-only.
-- [ ] Given the decision moves clause 2 or 3 of SEC-selinux-off-and-no-relabel, when the ADR is
+      SEC-git-config-given-read-only. Met by the proposed SEC-git-config-in-a-volume.
+- [x] Given the decision moves clause 2 or 3 of SEC-selinux-off-and-no-relabel, when the ADR is
       proposed, then it names that ADR in `Supersedes`, or says why clause 2's list stays as it is.
-- [ ] Given the proposed ADR, when the ticket closes, then a ticket under `docs/plan/` builds it,
-      with an engine test of a container user of another UID that reads the configuration.
+      Met: SEC-git-config-in-a-volume §9 and its *Alternatives* say why the list stays.
+- [x] Given the proposed ADR, when the ticket closes, then a ticket under `docs/plan/` builds it,
+      with an engine test of a container user of another UID that reads the configuration. Met by
+      ticket 10 of this revision, blocked by ticket 11, the acceptance.
 
 ## Read first
 
