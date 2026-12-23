@@ -583,17 +583,25 @@ mod tests {
         }
     }
 
+    // Verifies: OPS-programs-brought-from-host-copies SEC-logins-given-from-host
     #[test]
     fn broods_own_folders_outside_the_home_are_refused_as_mounts() {
+        // Out of the home, this rule alone keeps a Definition from Brood's settings and the
+        // profiles of an older Brood, the copies of Claude Code and `gh` other Workspaces are
+        // installed from (OPS-programs-brought-from-host-copies §6), and each login's folder
+        // (SEC-logins-given-from-host §4), whatever the logins.
         let (home, project, _root) = scratch("own-outside");
         let root = home.parent().unwrap().parent().unwrap().to_path_buf();
         let (config, state) = (root.join("xdg-config"), root.join("xdg-state"));
-        let claude = root.join("claude-config");
+        let cache = root.join("xdg-cache");
+        let (claude, gh) = (root.join("claude-config"), root.join("gh-config"));
         let vars = [
             ("HOME", home.clone()),
             ("XDG_CONFIG_HOME", config.clone()),
             ("XDG_STATE_HOME", state.clone()),
+            ("XDG_CACHE_HOME", cache.clone()),
             ("CLAUDE_CONFIG_DIR", claude.clone()),
+            ("GH_CONFIG_DIR", gh.clone()),
         ];
         let env = move |name: &str| {
             vars.iter()
@@ -603,9 +611,14 @@ mod tests {
         for source in [
             config.join("brood"),
             config.join("brood/settings.json"),
+            config.join("brood/logins/work/gh"),
             config.clone(),
             state.join("brood/display"),
+            cache.join("brood/claude/linux-x64"),
+            cache.join("brood/gh"),
+            cache.clone(),
             claude.join("projects"),
+            gh.join("config.yml"),
             root.clone(),
         ] {
             let mount = bind(&source.display().to_string(), "/o");

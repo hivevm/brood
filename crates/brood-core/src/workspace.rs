@@ -609,46 +609,26 @@ impl Checking<'_> {
         Ok((logins, git, host_access::beyond(definition, clone, allowed)))
     }
 
-    /// Refuses `definition` where it read a variable of a login, or where a mount of it reaches
-    /// one, before the engine creates anything for the Workspace. The refusal tells the first
-    /// cause, a variable before a mount, and names each login that any of them reaches.
+    /// Refuses `definition` where it read a variable of a login it does not get, before the engine
+    /// creates anything for the Workspace, naming each login that such a variable holds. A mount
+    /// that reaches a login the home's rule refused before (SEC-home-mounted-by-named-folders).
     fn refuse_logins(&self, definition: &Definition) -> Result<(), CoreError> {
-        let (read, choice) = (&self.read, self.chosen.0);
+        let read = &self.read;
+        let Some(name) = read.first() else {
+            return Ok(());
+        };
         let of = |login: &Login| {
             read.iter()
                 .any(|n| login.token_variables().contains(&n.as_str()))
         };
-        let variables = read.first().map(|name| {
-            let message = format!(
+        Err(CoreError::Logins {
+            logins: Login::ALL.into_iter().filter(of).collect(),
+            message: format!(
                 "{}: ${{localEnv:{name}}} reads a login of the host, which this Workspace does not \
                  get; --logins (logins in the API) names the logins it gets, with `--logins host` \
                  the host's own; read the definition first",
                 definition.file.display()
-            );
-            (
-                message,
-                Login::ALL.into_iter().filter(of).collect::<Vec<_>>(),
-            )
-        });
-        // The mounts as `logins` judges them, on a copy: it takes mounts out of what it changes.
-        let mounts = match claude::apply(&mut definition.clone(), self.env, choice) {
-            Err(CoreError::Logins { logins, message }) => Some((message, logins)),
-            _ => None,
-        };
-        let reached: Vec<Login> = variables
-            .iter()
-            .chain(&mounts)
-            .flat_map(|(_, l)| l.clone())
-            .collect();
-        let Some((message, _)) = variables.or(mounts) else {
-            return Ok(());
-        };
-        Err(CoreError::Logins {
-            logins: Login::ALL
-                .into_iter()
-                .filter(|l| reached.contains(l))
-                .collect(),
-            message,
+            ),
         })
     }
 }
@@ -687,7 +667,6 @@ fn logins(
     env: &dyn Fn(&str) -> Option<String>,
     choice: &Logins,
 ) -> Result<Shared, CoreError> {
-    claude::refuse_copy(definition, env)?;
     claude::apply(definition, env, choice)
 }
 
