@@ -376,8 +376,7 @@ fn refuse_volume_of_clones<'a>(
 /// Why a Git URL's `definition` reaches the clones of other repositories, where a mount of it does:
 /// in the volume, and by a path of the host, whatever the logins. There, that is another recorded
 /// clone, a folder that holds the own one, where the next clone may land, and the folder the
-/// settings clone into (SEC-logins-given-from-host §17). The host's logins give no such folder
-/// outside the home, and no Workspace mounts the home (SEC-home-mounted-by-named-folders §1).
+/// settings clone into (SEC-logins-given-from-host §17).
 async fn reaches_clones<B: Backend>(
     backend: &B,
     definition: &Definition,
@@ -588,7 +587,8 @@ impl Checking<'_> {
         crate::claude_data::refuse_seed(definition)?;
         self.refuse_logins(definition)
             .map_err(|e| trust.explain(e))?;
-        let mut logins = logins(definition, self.env, choice).map_err(|e| trust.explain(e))?;
+        let mut logins =
+            claude::apply(definition, self.env, choice).map_err(|e| trust.explain(e))?;
         // Where the Workspace gets Claude Code's login, its data lies in a folder of its own over
         // the host's folder (OPS-claude-data-kept-per-workspace §1, §4).
         if let Some((host, target)) = logins.claude_base.clone() {
@@ -611,7 +611,8 @@ impl Checking<'_> {
 
     /// Refuses `definition` where it read a variable of a login it does not get, before the engine
     /// creates anything for the Workspace, naming each login that such a variable holds. A mount
-    /// that reaches a login the home's rule refused before (SEC-home-mounted-by-named-folders).
+    /// that reaches a login was refused before, by the home's rule
+    /// (SEC-home-mounted-by-named-folders).
     fn refuse_logins(&self, definition: &Definition) -> Result<(), CoreError> {
         let read = &self.read;
         let Some(name) = read.first() else {
@@ -659,15 +660,6 @@ async fn host_shortfalls<B: Backend>(backend: &B, definition: &Definition) -> Ve
         ));
     }
     shortfalls
-}
-
-/// The logins a Workspace of `definition` gets by `choice`, in place of its own mounts of them.
-fn logins(
-    definition: &mut Definition,
-    env: &dyn Fn(&str) -> Option<String>,
-    choice: &Logins,
-) -> Result<Shared, CoreError> {
-    claude::apply(definition, env, choice)
 }
 
 /// Which logins that `choice` gives the host holds no file of, as a sentence: the Workspace starts
@@ -6491,10 +6483,29 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders
+    // Verifies: SEC-home-mounted-by-named-folders OPS-programs-brought-from-host-copies SEC-logins-given-from-host
     #[tokio::test]
     async fn a_mount_of_the_home_is_refused_from_every_source_under_every_choice_of_logins() {
-        let (home, env) = env_with_home("home-mounts");
+        let (home, home_env) = env_with_home("home-mounts");
+        // Claude Code's folder and the cache of the copies lie outside the home here: the same
+        // rule keeps them, before any choice of logins is judged
+        // (OPS-programs-brought-from-host-copies §6, SEC-logins-given-from-host §4).
+        let outside = home.with_file_name(format!("{}-out", home.file_name().unwrap().display()));
+        let (claude, cache) = (outside.join("claude"), outside.join("cache"));
+        let vars = [
+            ("CLAUDE_CONFIG_DIR", claude.display().to_string()),
+            ("XDG_CACHE_HOME", cache.display().to_string()),
+        ];
+        let env = move |name: &str| {
+            vars.iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.clone())
+                .or_else(|| home_env(name))
+        };
+        let (claude_below, copy) = (
+            claude.join("projects").display().to_string(),
+            cache.join("brood/claude").display().to_string(),
+        );
         let sources = [
             "${localEnv:HOME}",
             "${localEnv:HOME}/bin",
@@ -6513,7 +6524,8 @@ pub(crate) mod tests {
             one("host:claude"),
             one("host:gh"),
         ];
-        for (n, source) in sources.iter().copied().chain([homes.as_str()]).enumerate() {
+        let more = [homes.as_str(), claude_below.as_str(), copy.as_str()];
+        for (n, source) in sources.iter().copied().chain(more).enumerate() {
             for (m, logins) in choices.iter().enumerate() {
                 let definition = format!(
                     r#"{{ "image": "debian", "mounts": [ "source={source},target=/m,type=bind,readonly" ] }}"#
@@ -6575,6 +6587,7 @@ pub(crate) mod tests {
                     assert!(
                         said.contains("lies in the home")
                             || said.contains("holds the home")
+                            || said.contains("meets brood's own folder or a login's")
                             || socket(said),
                         "{source} {logins}: {said}"
                     );
@@ -6582,6 +6595,7 @@ pub(crate) mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     // Verifies: SEC-logins-given-from-host SEC-engine-socket-kept-out

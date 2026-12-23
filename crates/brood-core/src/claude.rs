@@ -697,8 +697,6 @@ pub(crate) mod tests {
             let named = |what: &str| shared.replaced.iter().any(|r| r.contains(what));
             assert!(named(&format!("gets no login of {}", withheld.name())));
             assert!(named(&format!("the host's {} login", given.name())));
-            // Every other way to a login the home's rule refuses, whatever the choice
-            // (SEC-home-mounted-by-named-folders §1).
         }
     }
 
