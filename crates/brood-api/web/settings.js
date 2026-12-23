@@ -111,11 +111,14 @@ function showTelemetry() {
 }
 
 // Shows a setting of the host. One the API did not answer, or a variable sets, takes no change.
+// One the user changed since the answer was asked for keeps what the user chose.
 function applyHost(control, setting) {
   const byVariable = setting && !["built-in", "file"].includes(setting.from);
   control.disabled = !setting || byVariable;
-  if (control.type === "checkbox") control.checked = setting?.value ?? false;
-  else control.value = setting?.value ?? "";
+  if (!isChanging(control.dataset.hostSetting)) {
+    if (control.type === "checkbox") control.checked = setting?.value ?? false;
+    else control.value = setting?.value ?? "";
+  }
   const row = control.closest("label, .setting");
   for (const button of row.querySelectorAll("button")) button.disabled = control.disabled;
   row.querySelector("small").textContent = byVariable
@@ -163,11 +166,18 @@ async function request(path, method = "GET", body = undefined) {
   return answer;
 }
 
+// The changes of each key of the host's not yet read back: a reading asked for before the last of
+// them shows the key as it was, so it leaves the control as the user set it.
+const changing = {};
+const isChanging = (key) => (changing[key] ?? 0) > 0;
+
 // Makes the change `first` asks for, then reads the host's settings; one after another, so that
 // the last answer is the last state. A change refused shows why, and leaves everything as it was.
-// It ends with whether nothing was refused.
+// `keys` names those the change sets, as the user set them. It ends with whether nothing was
+// refused.
 let asked = Promise.resolve();
-function askHost(first = async () => {}) {
+function askHost(first = async () => {}, keys = []) {
+  for (const key of keys) changing[key] = (changing[key] ?? 0) + 1;
   asked = asked.then(async () => {
     let error = "";
     try {
@@ -182,6 +192,7 @@ function askHost(first = async () => {}) {
     } catch (e) {
       error ||= e.message;
     }
+    for (const key of keys) changing[key] -= 1;
     document.getElementById("settings-error").textContent = error;
     apply();
     return !error;
@@ -189,7 +200,8 @@ function askHost(first = async () => {}) {
   return asked;
 }
 
-const changeHost = (changes) => askHost(() => request("settings", "PATCH", changes));
+const changeHost = (changes) =>
+  askHost(() => request("settings", "PATCH", changes), Object.keys(changes));
 
 // The login of Claude Code by default: a switch of `logins.claude`, which leaves `logins.gh`, a
 // choice of the section of GitHub, as it is (SEC-logins-given-from-host §12). On is the built-in
@@ -198,7 +210,7 @@ const claudeLogin = dialog.querySelector('[data-login-switch="claude"]');
 
 function showLogins() {
   const setting = hostSettings["logins.claude"];
-  claudeLogin.checked = setting?.value !== "off";
+  if (!isChanging("logins.claude")) claudeLogin.checked = setting?.value !== "off";
   claudeLogin.disabled = !setting;
 }
 
