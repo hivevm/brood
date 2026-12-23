@@ -1180,7 +1180,12 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
             "its data of Claude Code stays in {folder}; `brood claude-data rm {name}` removes it"
         ),
         ClaudeData::Remove => match brood_core::claude_data::remove_of(&folder, name)? {
-            Some(gone) => println!("removed its data of Claude Code in {}", gone.display()),
+            Some(gone) => {
+                backend
+                    .remove_volume(&brood_core::claude_data::volume_of(name))
+                    .await?;
+                println!("removed its data of Claude Code in {}", gone.display());
+            }
             None => println!(
                 "{folder} has no record of brood's beside it, or is gone; anything there stays"
             ),
@@ -1198,7 +1203,9 @@ async fn claude_data(action: ClaudeDataAction) -> Done {
     let workspaces = workspace::list(&backend).await?;
     match action {
         ClaudeDataAction::Ls => {
-            let kept = brood_core::claude_data::list(&data, &workspaces, true)?;
+            let volumes = backend.volumes().await?;
+            let sizes = backend.volume_sizes().await?;
+            let kept = brood_core::claude_data::list(&data, &workspaces, &volumes, Some(&sizes))?;
             if kept.is_empty() {
                 println!("no folder of Claude Code's data in {}", data.display());
                 return Ok(());
@@ -1215,8 +1222,17 @@ async fn claude_data(action: ClaudeDataAction) -> Done {
             }
         }
         ClaudeDataAction::Rm { name } => {
-            let gone = brood_core::claude_data::remove_kept(&data, &name, &workspaces)?;
-            println!("removed {}", gone.display());
+            let volume = brood_core::claude_data::volume_of(&name);
+            let volumes = backend.volumes().await?;
+            let has_volume = brood_core::claude_data::has_own_volume(&volumes, &name);
+            let gone = brood_core::claude_data::remove_kept(&data, &name, &workspaces, has_volume)?;
+            if has_volume {
+                backend.remove_volume(&volume).await?;
+            }
+            match gone {
+                Some(folder) => println!("removed {}", folder.display()),
+                None => println!("removed the volume {volume}"),
+            }
         }
     }
     Ok(())

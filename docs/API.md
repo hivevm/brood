@@ -646,8 +646,8 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"logins-by-remote","detail":"<sentence>"}` | `logins.gh` is `auto`: the sentence names the GitHub remote of the local folder's repository that gives the new Workspace `gh`'s login, or says that none was found. |
 | `{"phase":"logins-replaced","detail":"<sentence>"}` | A mount of the Definition is left out, since it is a login's folder or lies at a login's place; the sentence says what lies there now. One for each such mount. |
 | `{"phase":"logins-missing","detail":"<sentence>"}` | The host holds no login of Claude Code, of `gh`, or of both, that the Workspace gets; sign in on the host or inside the Workspace. It comes after `starting`. |
-| `{"phase":"claude-data-kept","detail":"<sentence>"}` | The new Workspace takes up the folder of Claude Code's data that an earlier Workspace of the same name and source left, and names it ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). |
-| `{"phase":"claude-data","detail":"<sentence>"}` | The new Workspace gets Claude Code's login: the sentence names the folder of its own data, and that the login, the base, and the settings come from the host, the settings read-only. |
+| `{"phase":"claude-data-kept","detail":"<sentence>"}` | The new container takes up the folder of Claude Code's data that a container before it of the same name and source left, by a rebuild or a removal that kept it, and names it ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). |
+| `{"phase":"claude-data","detail":"<sentence>"}` | Where the new Workspace keeps Claude Code's data. With Claude Code's login, the sentence names the folder of its own data, and that the login, the base, and the settings come from the host, the settings read-only. Without it, the sentence names the Workspace's volume, and that none of them comes from the host. |
 | `{"phase":"claude-data-shared","detail":"<sentence>"}` | Entries at the top of the host's Claude Code folder that Brood does not know, which the new Workspace reads read-only. |
 | `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)). |
 | `{"phase":"loading-gh","detail":null}` | Loading the latest release of `gh` on the host, which had no copy of it. |
@@ -723,8 +723,9 @@ runs on until it ends
 
 Removes the Workspace's container with all it runs. Its clone or host folder stays. Its folder of
 Claude Code's data stays too, but where `claudeData` is `remove`: then it goes with its record
-once the container is gone, following no symbolic link
-([OPS-claude-data-kept-per-workspace §10](adr/OPS-claude-data-kept-per-workspace.md)). Another
+and the volume `brood-claude-<name>` of a Workspace without Claude Code's login, once the
+container is gone, following no symbolic link
+([OPS-claude-data-kept-per-workspace §8, §10](adr/OPS-claude-data-kept-per-workspace.md)). Another
 word than `keep` or `remove` is refused with `400` before anything goes. Where
 Sessions run and `force` is not `true`, the server answers `409` and removes nothing. It does the
 same, with no Session in `sessions`, where it cannot list them: the Workspace is paused, its Brood
@@ -754,13 +755,16 @@ checked, and again where Sessions run.
 Each folder of Claude Code's data in the data folder that `claude.dataFolder` names, sorted by
 name ([OPS-claude-data-kept-per-workspace §11](adr/OPS-claude-data-kept-per-workspace.md)). `size`
 is measured, without following a symbolic link, only where `size=true` asks for it; otherwise it
-is null.
+is null. It counts the volume `brood-claude-<name>` of a Workspace without Claude Code's login with
+the folder, and `volume` names it, null where there is none. A volume whose folder is gone is
+listed too, with the source its label names and a null `folder`; one without that label is none of
+Brood's, and is neither listed nor removed.
 
 ```json
 { "dataFolder": "/home/me/.local/share/brood/claude",
   "folders": [
-    { "name": "app", "folder": "/home/me/.local/share/brood/claude/app", "source": "/home/me/src/app", "workspace": "app", "size": 12998451 },
-    { "name": "old", "folder": "/home/me/.local/share/brood/claude/old", "source": "https://github.com/me/old.git", "workspace": null, "size": 3250012 }
+    { "name": "app", "folder": "/home/me/.local/share/brood/claude/app", "source": "/home/me/src/app", "workspace": "app", "size": 12998451, "volume": null },
+    { "name": "old", "folder": "/home/me/.local/share/brood/claude/old", "source": "https://github.com/me/old.git", "workspace": null, "size": 3250012, "volume": "brood-claude-old" }
   ] }
 ```
 
@@ -770,11 +774,13 @@ not be reached.
 
 ### `DELETE /api/v1/claude-data/{name}`
 
-Removes a folder whose Workspace is gone, with its record, and answers
-`{ "removed": "<name>", "folder": "<folder>" }`. One whose Workspace exists is refused with `409`;
-`DELETE /api/v1/workspaces/{name}?claudeData=remove` removes both. `404` answers a name that is no
-folder's, `500` a folder that could not be removed, and `502` a container engine that could not be
-reached.
+Removes a folder whose Workspace is gone, with its record and its volume `brood-claude-<name>`,
+and answers
+`{ "removed": "<name>", "folder": "<folder>", "volume": "<volume>" }`; `folder` is null for a
+volume whose folder was gone, and `volume` null where there was none. One whose Workspace exists
+is refused with `409`; `DELETE /api/v1/workspaces/{name}?claudeData=remove` removes both. `404`
+answers a name that is no folder's or volume's, `500` a folder that could not be removed, and `502`
+a container engine that could not be reached.
 
 ### `POST /api/v1/workspaces/{name}/stop?force=<bool>`
 

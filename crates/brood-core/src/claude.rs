@@ -105,6 +105,9 @@ pub struct Shared {
     /// The host's entries a new container binds read-only, which must still be there at the
     /// engine's create (OPS-claude-data-kept-per-workspace §6).
     pub read_only: Vec<PathBuf>,
+    /// The volume a new container without Claude Code's login keeps its data in, and its target,
+    /// which Brood creates and gives to the remote user (OPS-claude-data-kept-per-workspace §8).
+    pub claude_volume: Option<(String, String)>,
 }
 
 /// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
@@ -298,7 +301,7 @@ pub fn apply(
         });
         match login {
             Login::Claude => {
-                // Withheld, the Workspace's own folder is bound there when its container is
+                // Withheld, the Workspace's own volume is mounted there when its container is
                 // created (OPS-claude-data-kept-per-workspace §8).
                 if let Some(folder) = &folder {
                     shared.mounts.push(login_mount(folder, target.clone()));

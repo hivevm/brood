@@ -51,9 +51,22 @@ pub(crate) async fn list<B: Backend + 'static>(
         Ok(workspaces) => workspaces,
         Err((status, message)) => return error(status, message),
     };
-    let size = listing.size.unwrap_or(false);
+    // A volume of a Workspace without Claude Code's login counts with its folder, and one whose
+    // folder is gone is listed by its label (§8, §11).
+    let volumes = match shared.backend.volumes().await {
+        Ok(volumes) => volumes,
+        Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
+    };
+    let sizes = match listing.size.unwrap_or(false) {
+        true => match shared.backend.volume_sizes().await {
+            Ok(sizes) => Some(sizes),
+            Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
+        },
+        false => None,
+    };
     let listed = tokio::task::spawn_blocking(move || {
-        brood_core::claude_data::list(&data, &workspaces, size).map(|kept| (data, kept))
+        brood_core::claude_data::list(&data, &workspaces, &volumes, sizes.as_ref())
+            .map(|kept| (data, kept))
     })
     .await;
     match listed {
@@ -63,10 +76,11 @@ pub(crate) async fn list<B: Backend + 'static>(
                 .map(|k| {
                     json!({
                         "name": k.name,
-                        "folder": k.folder.display().to_string(),
+                        "folder": k.folder.map(|f| f.display().to_string()),
                         "source": k.source,
                         "workspace": k.workspace,
                         "size": k.size,
+                        "volume": k.volume,
                     })
                 })
                 .collect();
@@ -78,8 +92,8 @@ pub(crate) async fn list<B: Backend + 'static>(
     }
 }
 
-/// `DELETE /api/v1/claude-data/{name}`: removes a folder whose Workspace is gone, with its record;
-/// one whose Workspace exists is refused with `409`.
+/// `DELETE /api/v1/claude-data/{name}`: removes a folder whose Workspace is gone, with its record
+/// and its volume (§8); one whose Workspace exists is refused with `409`.
 pub(crate) async fn remove<B: Backend + 'static>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -92,16 +106,26 @@ pub(crate) async fn remove<B: Backend + 'static>(
         Ok(workspaces) => workspaces,
         Err((status, message)) => return error(status, message),
     };
+    let volume = brood_core::claude_data::volume_of(&name);
+    let has_volume = match shared.backend.volumes().await {
+        Ok(volumes) => brood_core::claude_data::has_own_volume(&volumes, &name),
+        Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
+    };
     // Both judge the same list of Workspaces, so a refusal for a held folder is told apart.
     let held = brood_core::claude_data::held_by(&data, &name, &workspaces).is_some();
     let asked = name.clone();
     let removed = tokio::task::spawn_blocking(move || {
-        brood_core::claude_data::remove_kept(&data, &asked, &workspaces)
+        brood_core::claude_data::remove_kept(&data, &asked, &workspaces, has_volume)
     })
     .await;
     match removed {
         Ok(Ok(gone)) => {
-            axum::Json(json!({ "removed": name, "folder": gone.display().to_string() }))
+            if has_volume && let Err(e) = shared.backend.remove_volume(&volume).await {
+                return error(StatusCode::BAD_GATEWAY, e.to_string());
+            }
+            let folder = gone.map(|g| g.display().to_string());
+            let volume = has_volume.then_some(volume);
+            axum::Json(json!({ "removed": name, "folder": folder, "volume": volume }))
                 .into_response()
         }
         Ok(Err(CoreError::Io(e))) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),

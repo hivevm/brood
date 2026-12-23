@@ -223,7 +223,8 @@ impl Data {
                 return Ok(None);
             }
             return Ok(Some(format!(
-                "Claude Code's data of an earlier Workspace of {source}, kept in {}",
+                "Claude Code's data of {source}, kept in {} by this Workspace's name, which the \
+                 new container gets again",
                 folder.display()
             )));
         }
@@ -242,8 +243,8 @@ impl Data {
     /// creates the Workspace's folder with its record, and gives what the container binds of it.
     /// With the login, it reads the names of the host's top-level entries, refuses a symbolic link
     /// among them, creates what is missing on the host, and gives the mounts over the base, the
-    /// seed's variable, and the entries it does not know. Without it, it gives the subfolder
-    /// `config` alone at the target.
+    /// seed's variable, and the entries it does not know. Without it, it gives the Workspace's
+    /// volume alone at the target, and nothing of the host's folder (§8).
     pub fn lay_out(&self, name: &str, source: &str) -> Result<Layout, CoreError> {
         let entries = match &self.host {
             Some(host) => Some(base_entries(host)?),
@@ -260,13 +261,17 @@ impl Data {
             ..Layout::default()
         };
         let (Some(host), Some(entries)) = (&self.host, entries) else {
-            // Withheld: nothing of the host's folder, and no place of each use (§8).
-            let config = own.join(CONFIG);
-            crate::claude::create_missing(std::slice::from_ref(&config))?;
-            layout
-                .mounts
-                .push(bind(&config, self.target.clone(), false));
-            layout.withheld = true;
+            // Withheld: a volume of its own, no host path, and no place of each use (§8).
+            let volume = volume_of(name);
+            layout.mounts.push(Mount {
+                kind: MountKind::Volume,
+                source: Some(volume.clone()),
+                target: self.target.clone(),
+                read_only: false,
+                subpath: None,
+                tmpfs: Default::default(),
+            });
+            layout.volume = Some((volume, self.target.clone()));
             return Ok(layout);
         };
         let places: Vec<PathBuf> = PLACES.iter().map(|p| own.join(p)).collect();
@@ -298,9 +303,63 @@ impl Data {
     }
 }
 
-/// The subfolder of a Workspace's folder that a Workspace without the login gets as its folder of
-/// Claude Code (§8).
-pub const CONFIG: &str = "config";
+/// The volume that holds the data of the Workspace `name` without Claude Code's login (§8).
+pub fn volume_of(name: &str) -> String {
+    format!("brood-claude-{name}")
+}
+
+/// The labels Brood creates the volume of §8 with: its source, as the record names it (§3).
+pub fn volume_labels(source: &str) -> std::collections::HashMap<String, String> {
+    let label = crate::workspace::SOURCE_LABEL.to_string();
+    std::collections::HashMap::from([(label, recorded(source))])
+}
+
+/// Whether `volumes` hold Brood's volume of §8 of the Workspace `name`: one of its name with the
+/// label of its source. One without the label is none of Brood's, and stays (§3, §11).
+pub fn has_own_volume(volumes: &[crate::VolumeEntry], name: &str) -> bool {
+    let volume = volume_of(name);
+    volumes
+        .iter()
+        .any(|v| v.name == volume && volume_source(v).is_some())
+}
+
+/// The source the label of `volume` names, where it has one (§3, §8).
+fn volume_source(volume: &crate::VolumeEntry) -> Option<&str> {
+    let source = volume.labels.get(crate::workspace::SOURCE_LABEL)?;
+    Some(source.as_str())
+}
+
+/// Refuses, before the engine pulls, builds, or creates anything, a volume of §8 of `name` among
+/// `volumes` whose label names another source than `source`, or none; gives the sentence of
+/// `claude-data-kept` where it names the same (§3, §8).
+pub fn take_up_volume(
+    volumes: &[crate::VolumeEntry],
+    name: &str,
+    source: &str,
+) -> Result<Option<String>, CoreError> {
+    let volume = volume_of(name);
+    let Some(found) = volumes.iter().find(|v| v.name == volume) else {
+        return Ok(None);
+    };
+    let source = recorded(source);
+    match volume_source(found) {
+        Some(labelled) if labelled == source => Ok(Some(format!(
+            "Claude Code's data of {source}, kept in the volume {volume} by this Workspace's \
+             name, which the new container gets again"
+        ))),
+        labelled => {
+            let other = labelled.map_or("no label of its source".into(), |l| {
+                format!("the source {l}")
+            });
+            Err(CoreError::Workspace(format!(
+                "the volume of Claude Code's data {volume} holds {other}, and this Workspace's \
+                 source is {source}; `brood claude-data rm {name}` removes it where no Workspace \
+                 of that name exists, the engine's `volume rm {volume}` otherwise, or start the \
+                 source under another name"
+            )))
+        }
+    }
+}
 
 /// The names of the top-level entries of the host's folder `host`, made first where it is
 /// missing, with what the host lacks of the places and the settings; a symbolic link among them is
@@ -381,7 +440,7 @@ fn make_missing(host: &Path) -> Result<(), CoreError> {
 pub struct Layout {
     /// The Workspace's folder (§2).
     pub folder: PathBuf,
-    /// The mounts over the base, and the seed (§5, §6); or the subfolder `config` alone (§8).
+    /// The mounts over the base, and the seed (§5, §6); or the Workspace's volume alone (§8).
     pub mounts: Vec<Mount>,
     /// The seed's variable (§6).
     pub env: Vec<(String, String)>,
@@ -389,23 +448,22 @@ pub struct Layout {
     pub read_only: Vec<PathBuf>,
     /// The top-level entries Brood does not know, bound read-only (§6).
     pub unknown: Vec<String>,
-    /// The login is withheld (§8).
-    pub withheld: bool,
+    /// The Workspace's volume and its target, where the login is withheld (§8).
+    pub volume: Option<(String, String)>,
 }
 
 impl Layout {
     /// The sentence of the phase `claude-data` (§13).
     pub fn said(&self) -> String {
-        match self.withheld {
-            false => format!(
+        match &self.volume {
+            None => format!(
                 "Claude Code keeps this Workspace's data in {}; the login, the base, and the \
                  settings come from the host, the settings read-only",
                 self.folder.display()
             ),
-            true => format!(
-                "Claude Code keeps this Workspace's data and configuration in {}; neither the \
-                 login, nor the base, nor the settings come from the host",
-                self.folder.join(CONFIG).display()
+            Some((volume, _)) => format!(
+                "Claude Code keeps this Workspace's data and configuration in the volume \
+                 {volume}; neither the login, nor the base, nor the settings come from the host"
             ),
         }
     }
@@ -422,19 +480,14 @@ impl Layout {
     }
 }
 
-/// Makes again, for a start of a container whose own folder of data is `own`, what its binds need
-/// and that folder or the host's folder `host` lost since: the engine binds no missing source (§5,
-/// §6, §8). `host` is `None` for a container without the login.
-pub fn remake(host: Option<&Path>, own: &Path) -> Result<(), CoreError> {
-    let folders: Vec<PathBuf> = match host {
-        Some(host) => {
-            crate::claude::create_missing(&[host.to_path_buf()])?;
-            make_missing(host)?;
-            PLACES.iter().map(|p| own.join(p)).collect()
-        }
-        None => vec![own.join(CONFIG)],
-    };
-    crate::claude::create_missing(&folders)
+/// Makes again, for a start of a container with the login whose own folder of data is `own`, what
+/// its binds need and that folder or the host's folder `host` lost since: the engine binds no
+/// missing source (§5, §6). A container without the login binds neither (§8).
+pub fn remake(host: &Path, own: &Path) -> Result<(), CoreError> {
+    crate::claude::create_missing(&[host.to_path_buf()])?;
+    make_missing(host)?;
+    let places: Vec<PathBuf> = PLACES.iter().map(|p| own.join(p)).collect();
+    crate::claude::create_missing(&places)
 }
 
 /// A folder of Claude Code's data in the data folder, as `brood claude-data ls` lists it (§11).
@@ -442,9 +495,13 @@ pub fn remake(host: Option<&Path>, own: &Path) -> Result<(), CoreError> {
 pub struct Kept {
     /// The name of its Workspace, which is the folder's name.
     pub name: String,
-    pub folder: PathBuf,
-    /// The source its record names; `None` without a record.
+    /// The folder; `None` for a volume whose folder is gone.
+    pub folder: Option<PathBuf>,
+    /// The source its record names, or its volume's label where it has no folder; `None` without
+    /// either.
     pub source: Option<String>,
+    /// Its volume of §8, where the engine has one.
+    pub volume: Option<String>,
     /// The Workspace whose container's label names it; `None` where it is gone.
     pub workspace: Option<String>,
     /// Its size in bytes, where it was asked for.
@@ -463,30 +520,45 @@ fn workspace_of<'a>(
     })
 }
 
-/// The name of the Workspace of `workspaces` that has the folder `name` of the data folder `data`.
+/// The name of the Workspace of `workspaces` that has the folder `name` of the data folder `data`,
+/// or, where that folder is gone, the volume of §8 of that name.
 pub fn held_by(
     data: &Path,
     name: &str,
     workspaces: &[crate::workspace::Workspace],
 ) -> Option<String> {
-    workspace_of(&data.join(name), workspaces).map(|w| w.name.clone())
+    let folder = data.join(name);
+    let held = match std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir()) {
+        true => workspace_of(&folder, workspaces),
+        false => workspaces.iter().find(|w| w.name == name),
+    };
+    held.map(|w| w.name.clone())
 }
 
-/// Each folder in the data folder `data`, with its source, its Workspace among `workspaces`, and,
-/// where `size` asks for it, its size, measured without following a symbolic link (§11).
+/// Each folder in the data folder `data`, and each volume of §8 among the engine's `volumes` without
+/// one, with its source, its Workspace among `workspaces`, and, where `sizes` gives the engine's
+/// sizes of its volumes, its size: the folder's, measured without following a symbolic link, and
+/// its volume's (§11).
 pub fn list(
     data: &Path,
     workspaces: &[crate::workspace::Workspace],
-    size: bool,
+    volumes: &[crate::VolumeEntry],
+    sizes: Option<&std::collections::HashMap<String, i64>>,
 ) -> Result<Vec<Kept>, CoreError> {
     let entries = match std::fs::read_dir(data) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Ok(entries) => entries
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(CoreError::Io)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(CoreError::Io(e)),
+    };
+    let has_volume = |name: &str| has_own_volume(volumes, name);
+    let volume_size = |name: &str| {
+        let size = sizes.and_then(|s| s.get(&volume_of(name)).copied());
+        u64::try_from(size.unwrap_or(0)).unwrap_or(0)
     };
     let mut kept = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(CoreError::Io)?;
         if !entry.file_type().map_err(CoreError::Io)?.is_dir() {
             continue;
         }
@@ -498,9 +570,34 @@ pub fn list(
                 .ok()
                 .map(|r| r.trim_end().to_string()),
             workspace: workspace_of(&folder, workspaces).map(|w| w.name.clone()),
-            size: size.then(|| measured(&folder)),
+            size: sizes.map(|_| measured(&folder) + volume_size(&name)),
+            volume: has_volume(&name).then(|| volume_of(&name)),
             name,
-            folder,
+            folder: Some(folder),
+        });
+    }
+    // A volume whose folder is gone, as where `claude.dataFolder` moved, is listed by its label;
+    // one without the label is none of Brood's.
+    for volume in volumes {
+        let Some(name) = volume.name.strip_prefix("brood-claude-") else {
+            continue;
+        };
+        let Some(source) = volume_source(volume) else {
+            continue;
+        };
+        if name.is_empty() || kept.iter().any(|k| k.name == name) {
+            continue;
+        }
+        kept.push(Kept {
+            name: name.to_string(),
+            source: Some(source.to_string()),
+            workspace: workspaces
+                .iter()
+                .find(|w| w.name == name)
+                .map(|w| w.name.clone()),
+            size: sizes.map(|_| volume_size(name)),
+            volume: Some(volume.name.clone()),
+            folder: None,
         });
     }
     kept.sort_by(|a, b| a.name.cmp(&b.name));
@@ -524,12 +621,15 @@ fn measured(folder: &Path) -> u64 {
 }
 
 /// Removes the folder `name` of the data folder `data` and its record, where no Workspace of
-/// `workspaces` has it (§3, §11). Gives the folder.
+/// `workspaces` has it (§3, §11). `has_volume` says the engine has its volume of §8, which the
+/// caller removes; a name without a folder is refused only without one. Gives the folder, where
+/// there was one.
 pub fn remove_kept(
     data: &Path,
     name: &str,
     workspaces: &[crate::workspace::Workspace],
-) -> Result<PathBuf, CoreError> {
+    has_volume: bool,
+) -> Result<Option<PathBuf>, CoreError> {
     let plain = !name.is_empty() && name != "." && name != ".." && !name.contains('/');
     if !plain || name.ends_with(RECORD) {
         return Err(CoreError::Workspace(format!(
@@ -538,6 +638,16 @@ pub fn remove_kept(
     }
     let folder = data.join(name);
     let is_folder = std::fs::symlink_metadata(&folder).is_ok_and(|m| m.is_dir());
+    if !is_folder && let Some(workspace) = held_by(data, name, workspaces) {
+        return Err(CoreError::Workspace(format!(
+            "the volume {} is Workspace '{workspace}''s, which exists; `brood rm {workspace} \
+             --claude-data remove` removes both",
+            volume_of(name)
+        )));
+    }
+    if !is_folder && has_volume {
+        return Ok(None);
+    }
     if !is_folder {
         return Err(CoreError::Workspace(format!(
             "{} holds no folder of Claude Code's data named '{name}'; `brood claude-data ls` lists \
@@ -555,12 +665,13 @@ pub fn remove_kept(
         )));
     }
     remove_folder(data, name)?;
-    Ok(folder)
+    Ok(Some(folder))
 }
 
 /// Removes the folder of Claude Code's data that the container of the Workspace `name`, gone now,
 /// named by its label `label`, and its record beside it (§10). A label whose folder has no record
-/// of that name beside it names no folder of Brood's, and nothing is removed. Gives the folder.
+/// of that name beside it names no folder of Brood's, and nothing is removed. Gives the folder; its
+/// volume of §8 is the caller's to remove.
 pub fn remove_of(label: &str, name: &str) -> Result<Option<PathBuf>, CoreError> {
     let folder = PathBuf::from(label);
     let clean = folder.is_absolute()
@@ -1318,8 +1429,10 @@ mod tests {
         // A place the host lost since is made again at the start.
         std::fs::remove_dir_all(host.claude().join("rm-guard")).unwrap();
         std::fs::remove_dir_all(host.data().join("alpha/state")).unwrap();
+        // The start tells a container with the login by its binds of its own folder (§5, §8).
         let info = crate::ContainerInfo {
             labels: spec.labels.clone(),
+            binds: binds.clone(),
             ..Default::default()
         };
         let backend = FakeBackend {
@@ -1402,22 +1515,40 @@ mod tests {
         (up, phases.into_inner().unwrap())
     }
 
-    /// Asserts that `spec` binds the Workspace's own `config` alone of Claude Code, at the target,
-    /// as a container without the login does (§8).
+    /// Asserts that `spec` mounts the Workspace's volume alone of Claude Code, at the target, and
+    /// binds no host path for it, as a container without the login does (§8).
     fn bound_withheld(host: &Host, spec: &ContainerSpec) {
-        let config = host.data().join("alpha/config");
-        let binds = binds(spec);
-        let of_claude: Vec<_> = binds
+        let of_claude: Vec<_> = spec
+            .mounts
             .iter()
-            .filter(|(from, target, _)| {
-                target.starts_with("/brood/claude")
-                    || from.starts_with(host.claude().to_str().unwrap())
+            .filter(|m| {
+                m.target.starts_with("/brood/claude")
+                    || m.source
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with(host.claude().to_str().unwrap()))
+                    || m.source
+                        .as_deref()
+                        .is_some_and(|s| s.starts_with(host.data().to_str().unwrap()))
+            })
+            .map(|m| {
+                (
+                    m.kind,
+                    m.source.clone().unwrap(),
+                    m.target.clone(),
+                    m.read_only,
+                )
             })
             .collect();
         assert_eq!(
             of_claude,
-            [&(config.display().to_string(), "/brood/claude".into(), false)],
-            "{binds:?}"
+            [(
+                MountKind::Volume,
+                "brood-claude-alpha".to_string(),
+                "/brood/claude".to_string(),
+                false
+            )],
+            "{:?}",
+            spec.mounts
         );
         assert!(
             spec.env
@@ -1430,11 +1561,20 @@ mod tests {
         );
     }
 
+    /// The commands `backend` ran as root that change an owner.
+    fn chowns(backend: &FakeBackend) -> Vec<Vec<String>> {
+        let runs = backend.runs.lock().unwrap();
+        runs.iter()
+            .filter(|(command, user, _)| user.as_deref() == Some("0") && command[0] == "chown")
+            .map(|(command, _, _)| command.clone())
+            .collect()
+    }
+
     #[tokio::test]
-    async fn without_the_login_the_workspace_gets_its_own_config_and_nothing_of_the_hosts_folder() {
+    async fn without_the_login_the_workspace_keeps_its_data_in_a_volume_and_nothing_of_the_host() {
         let host = Host::new("withheld");
         std::fs::write(host.claude().join("settings.json"), "{}").unwrap();
-        let source = host.source("src", IMAGE);
+        let source = host.source("src", r#"{ "image": "debian", "remoteUser": "vscode" }"#);
         let backend = FakeBackend::default();
         let settled = Settled {
             request: with_logins("host:gh"),
@@ -1459,25 +1599,183 @@ mod tests {
         .unwrap();
         let spec = created(&backend);
         bound_withheld(&host, &spec);
+        // The volume is there before the container, and its target goes to the remote user after
+        // the start.
+        let calls = backend.calls.lock().unwrap().clone();
+        let volume = calls.iter().position(|c| c == "volume brood-claude-alpha");
+        let create = calls.iter().rposition(|c| c == "create");
+        assert!(volume.is_some() && volume < create, "{calls:?}");
+        assert!(
+            chowns(&backend).contains(
+                &["chown", "-R", "-h", "vscode:", "/brood/claude"]
+                    .map(String::from)
+                    .to_vec()
+            ),
+            "{:?}",
+            chowns(&backend)
+        );
+        // The Workspace's folder holds nothing the container sees, and nothing of the host's
+        // folder is made.
         let own = host.data().join("alpha");
-        let config = own.join("config");
-        assert_eq!(mode(&config), 0o700);
-        // No place lies in `config`, and Brood writes no `.claude.json` there; nothing of the host's
-        // folder is made either.
-        assert_eq!(std::fs::read_dir(&config).unwrap().count(), 0);
-        let made: Vec<_> = std::fs::read_dir(&own)
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
-            .collect();
-        assert_eq!(made, ["config"]);
+        assert_eq!(std::fs::read_dir(&own).unwrap().count(), 0);
+        assert!(host.data().join("alpha.brood-source").is_file());
         assert!(!host.claude().join("projects").exists());
-        // The phase says that neither the base nor the settings come from the host.
+        // The phase names the volume, and says that neither the base nor the settings come from
+        // the host.
         let phases = phases.into_inner().unwrap();
         let said = phases.iter().find(|(k, _)| k == "claude-data");
         assert!(
-            said.is_some_and(|(_, d)| d.contains(&config.display().to_string())
+            said.is_some_and(|(_, d)| d.contains("the volume brood-claude-alpha")
                 && d.contains("neither the login, nor the base, nor the settings")),
             "{phases:?}"
+        );
+    }
+
+    /// Starts the Workspace `alpha` of `source` without the login, and gives its phases.
+    async fn started_without_login(
+        host: &Host,
+        source: &Path,
+        backend: &FakeBackend,
+    ) -> (
+        Result<crate::workspace::Up, CoreError>,
+        Vec<(String, String)>,
+    ) {
+        let settled = Settled {
+            request: with_logins("none"),
+            filled: Filled::default(),
+        };
+        let phases = Mutex::new(Vec::new());
+        let progress = |p: Phase| {
+            let detail = p.detail().unwrap_or_default().to_string();
+            phases.lock().unwrap().push((p.key().to_string(), detail));
+        };
+        let env = host.env();
+        let up = start(
+            || Ok(backend),
+            source.to_str().unwrap(),
+            None,
+            "1000:1000",
+            &env,
+            settled,
+            &progress,
+        )
+        .await;
+        (up, phases.into_inner().unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_volume_of_another_source_or_none_is_refused_and_one_of_the_same_taken_up() {
+        let host = Host::new("volume-source");
+        let source = host.source("src", IMAGE);
+        let own = source.display().to_string();
+        let start_with = |labels: Option<&str>| {
+            let backend = FakeBackend::default();
+            if let Some(labelled) = labels {
+                let labels = match labelled {
+                    "" => std::collections::HashMap::new(),
+                    labelled => volume_labels(labelled),
+                };
+                backend
+                    .made_volumes
+                    .lock()
+                    .unwrap()
+                    .push(("brood-claude-alpha".into(), labels));
+            }
+            backend
+        };
+        // A new volume carries the source, as the record names it (§3, §8).
+        let backend = start_with(None);
+        started_without_login(&host, &source, &backend)
+            .await
+            .0
+            .unwrap();
+        let made = backend.made_volumes.lock().unwrap().clone();
+        assert_eq!(
+            made,
+            [("brood-claude-alpha".to_string(), volume_labels(&own))]
+        );
+        // One of another source, or without the label, is refused before the engine pulls,
+        // builds, or creates anything; the refusal names both and `brood claude-data rm`.
+        for labelled in ["/src/other", ""] {
+            let backend = start_with(Some(labelled));
+            let error = started_without_login(&host, &source, &backend)
+                .await
+                .0
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("brood-claude-alpha")
+                    && error.contains("brood claude-data rm alpha")
+                    && error.contains(&own),
+                "{error}"
+            );
+            assert!(!engine_was_asked_to_build(&backend), "{labelled}");
+        }
+        // One of the same source is taken up and named.
+        let backend = start_with(Some(&own));
+        let (up, phases) = started_without_login(&host, &source, &backend).await;
+        up.unwrap();
+        assert!(
+            phases
+                .iter()
+                .any(|(k, d)| k == "claude-data-kept" && d.contains("brood-claude-alpha")),
+            "{phases:?}"
+        );
+    }
+
+    #[test]
+    fn a_volume_whose_folder_is_gone_is_listed_by_its_label_and_removed() {
+        let host = Host::new("volume-orphan");
+        let data = host.data();
+        std::fs::create_dir_all(&data).unwrap();
+        let volume = crate::VolumeEntry {
+            name: "brood-claude-api".into(),
+            driver: "local".into(),
+            scope: "local".into(),
+            mountpoint: String::new(),
+            created: String::new(),
+            labels: volume_labels("/src/api"),
+        };
+        let other = crate::VolumeEntry {
+            name: "dc-projects".into(),
+            labels: Default::default(),
+            ..volume.clone()
+        };
+        // One of the name without the label is none of Brood's: neither listed nor removed.
+        let unlabelled = crate::VolumeEntry {
+            name: "brood-claude-notes".into(),
+            labels: Default::default(),
+            ..volume.clone()
+        };
+        let volumes = [volume, other, unlabelled];
+        assert!(has_own_volume(&volumes, "api") && !has_own_volume(&volumes, "notes"));
+        let sizes = std::collections::HashMap::from([("brood-claude-api".to_string(), 7)]);
+        let kept = list(&data, &[], &volumes, Some(&sizes)).unwrap();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(kept[0].name, "api");
+        assert_eq!(kept[0].source.as_deref(), Some("/src/api"));
+        assert_eq!(kept[0].volume.as_deref(), Some("brood-claude-api"));
+        assert_eq!(kept[0].size, Some(7));
+        assert_eq!(kept[0].workspace, None);
+        assert_eq!(kept[0].folder, None);
+        // It is removed by its name; without a folder or a volume, the name is refused.
+        assert_eq!(remove_kept(&data, "api", &[], true).unwrap(), None);
+        assert!(remove_kept(&data, "api", &[], false).is_err());
+        // A Workspace of the name holds it.
+        let workspace = crate::workspace::Workspace {
+            name: "api".into(),
+            source: "/src/api".into(),
+            state: "exited".into(),
+            container: "c1".into(),
+            display: false,
+            logins: None,
+            git: None,
+            claude_data: None,
+        };
+        let error = remove_kept(&data, "api", &[workspace], true).unwrap_err();
+        assert!(
+            error.to_string().contains("--claude-data remove"),
+            "{error}"
         );
     }
 
@@ -1492,7 +1790,7 @@ mod tests {
             .unwrap();
         let own = host.data().join("alpha");
         std::fs::write(own.join("projects/kept.jsonl"), "").unwrap();
-        // Without the login: the folder stays, and `config` alone is bound.
+        // Without the login: the folder stays, and the volume alone is mounted.
         let (up, phases) = rebuilt(&host, &mut backend, with_logins("host:gh")).await;
         up.unwrap();
         bound_withheld(&host, &created(&backend));
@@ -1623,7 +1921,6 @@ mod tests {
         .await
         .unwrap();
         let spec = created(&backend);
-        std::fs::remove_dir_all(host.data().join("alpha/config")).unwrap();
         let backend = FakeBackend {
             info: crate::ContainerInfo {
                 labels: spec.labels.clone(),
@@ -1639,10 +1936,10 @@ mod tests {
         };
         let planned = plan(&source, &host.env()).unwrap();
         up_with(&backend, planned, &|_| {}).await.unwrap();
-        // Its own `config` is made again, and nothing of the host's places.
-        assert!(host.data().join("alpha/config").is_dir());
+        // Nothing of the host's places is made for it, and nothing in its folder.
         assert!(!host.data().join("alpha/projects").exists());
-        // Beside its own `config`, the host's whole folder is no mount of Brood's.
+        assert!(!host.claude().join("projects").exists());
+        // The host's whole folder is no mount of Brood's for it.
         let planned = plan(&source, &host.env()).unwrap();
         let mut with_base: Vec<(String, String)> =
             binds(&spec).into_iter().map(|(s, t, _)| (s, t)).collect();
@@ -1669,18 +1966,24 @@ mod tests {
         std::os::unix::fs::symlink(&outside, folder.join("projects/out")).unwrap();
         std::os::unix::fs::symlink(outside.join("deep/big"), folder.join("big")).unwrap();
         std::fs::write(data.join("alpha.brood-source"), "/src/alpha\n").unwrap();
-        let kept = list(&data, &[], true).unwrap();
+        let kept = list(&data, &[], &[], Some(&Default::default())).unwrap();
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].size, Some(10));
         assert_eq!(kept[0].source.as_deref(), Some("/src/alpha"));
         assert_eq!(kept[0].workspace, None);
-        assert_eq!(list(&data, &[], false).unwrap()[0].size, None);
-        remove_kept(&data, "alpha", &[]).unwrap();
+        assert_eq!(list(&data, &[], &[], None).unwrap()[0].size, None);
+        // The volume of a Workspace without the login counts with its folder (§8, §11).
+        let sizes = std::collections::HashMap::from([("brood-claude-alpha".to_string(), 32)]);
+        assert_eq!(
+            list(&data, &[], &[], Some(&sizes)).unwrap()[0].size,
+            Some(42)
+        );
+        remove_kept(&data, "alpha", &[], false).unwrap();
         assert!(!folder.exists() && !data.join("alpha.brood-source").exists());
         assert_eq!(std::fs::read(outside.join("deep/big")).unwrap().len(), 5000);
         // A name that is no folder's, or climbs out, removes nothing.
         for name in ["", ".", "..", "a/b", "alpha", "x.brood-source"] {
-            assert!(remove_kept(&data, name, &[]).is_err(), "{name}");
+            assert!(remove_kept(&data, name, &[], false).is_err(), "{name}");
         }
         assert!(outside.exists());
     }
@@ -1701,14 +2004,15 @@ mod tests {
             git: None,
             claude_data: Some(data.join("alpha").display().to_string()),
         };
-        let error = remove_kept(&data, "alpha", std::slice::from_ref(&workspace)).unwrap_err();
+        let error =
+            remove_kept(&data, "alpha", std::slice::from_ref(&workspace), false).unwrap_err();
         assert!(
             error.to_string().contains("--claude-data remove"),
             "{error}"
         );
         assert!(data.join("alpha").exists());
         assert_eq!(
-            list(&data, &[workspace], false).unwrap()[0]
+            list(&data, &[workspace], &[], None).unwrap()[0]
                 .workspace
                 .as_deref(),
             Some("alpha")

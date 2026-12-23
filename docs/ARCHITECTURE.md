@@ -454,7 +454,7 @@ The files and processes services ride the same tunnel (G-7):
    Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
    container refuses, before anything runs in it, each bind its inspection shows that the module
    `home` lets pass by no rule but as Brood's own mount: for a container labelled
-   `brood.claudeData`, Claude Code's folder and each entry at its top and the places or `config`
+   `brood.claudeData` and the login, Claude Code's folder and each entry at its top and the places
    of that Workspace's own folder of Claude Code's data, so that one of an older Brood, which
    mounted Claude Code's whole folder, is refused until its rebuild; `gh`'s `hosts.yml`,
    the copy of git's configuration, and the display's cookie of that Workspace in Brood's state
@@ -463,13 +463,14 @@ The files and processes services ride the same tunnel (G-7):
    refuses a name another source holds, and starts again the container of the same source where it
    is stopped.
 3. For a new Workspace, the module `claude_data` first refuses a folder
-   `<data folder>/<name>` whose record `<name>.brood-source` names another source. Without Claude
-   Code's login, it binds the folder's `config` alone at Claude Code's place. With it, it reads the
-   names
-   at the top of the host's Claude Code folder, refuses a symbolic link among them, creates what
-   the host lacks of the places and the settings, the Workspace's folder, and its record, and
-   gives the binds over the base, the seed of plugins at `/brood/claude-plugins`, and the phases
-   `claude-data`, `claude-data-kept`, and `claude-data-shared`
+   `<data folder>/<name>` whose record `<name>.brood-source` names another source. It creates the
+   Workspace's folder and its record. Without Claude Code's login, it mounts the volume
+   `brood-claude-<name>` alone at Claude Code's place, which Brood creates before the container and
+   gives to the remote user after its start, and binds no host path for it. With it, it reads the
+   names at the top of the host's Claude Code folder, refuses a symbolic link among them, creates
+   what the host lacks of the places and the settings, and gives the binds over the base, the seed
+   of plugins at `/brood/claude-plugins`. It names the phases `claude-data`, `claude-data-kept`,
+   and `claude-data-shared`
    ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). Then it
    pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`

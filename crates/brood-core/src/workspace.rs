@@ -1616,15 +1616,18 @@ pub(crate) async fn bring_up<B: Backend>(
         // The engine binds no missing source: what the binds of Claude Code's data need is made
         // again (OPS-claude-data-kept-per-workspace §5, §6).
         if let Some(own) = &claude_data {
-            // A container without the login binds its own `config` (§8), one with it the base.
-            let config = own.join(crate::claude_data::CONFIG);
-            let withheld = info.binds.iter().any(|(s, _)| Path::new(s) == config);
-            let host = plan.held.claude().filter(|_| !withheld);
-            crate::claude_data::remake(host, own)?;
-            // An entry of the host's folder that went, or became a symbolic link, since the
-            // container was created fails its start by name (OPS-claude-data-kept-per-workspace
-            // §6).
+            // A container with the login binds the places of its own folder (§5); one without it,
+            // its volume and nothing of the host (§8).
+            let with_login = info
+                .binds
+                .iter()
+                .any(|(s, _)| Path::new(s).parent() == Some(own.as_path()));
+            let host = plan.held.claude().filter(|_| with_login);
             if let Some(host) = host {
+                crate::claude_data::remake(host, own)?;
+                // An entry of the host's folder that went, or became a symbolic link, since the
+                // container was created fails its start by name
+                // (OPS-claude-data-kept-per-workspace §6).
                 let at_top: Vec<PathBuf> = info
                     .binds
                     .iter()
@@ -1729,12 +1732,19 @@ pub(crate) async fn bring_up<B: Backend>(
         if let Some(kept) = data.take_up(&plan.name, &plan.source)? {
             claude_phases.push(Phase::ClaudeDataKept(kept));
         }
+        // Without the login, the volume of §8 is checked as the folder is (§3).
+        if data.host.is_none() {
+            let volumes = backend.volumes().await?;
+            let kept = crate::claude_data::take_up_volume(&volumes, &plan.name, &plan.source)?;
+            claude_phases.extend(kept.map(Phase::ClaudeDataKept));
+        }
         let layout = data.lay_out(&plan.name, &plan.source)?;
         claude_phases.push(Phase::ClaudeData(layout.said()));
         claude_phases.extend(layout.shared().map(Phase::ClaudeDataShared));
         plan.logins.mounts.extend(layout.mounts);
         plan.logins.env.extend(layout.env);
         plan.logins.read_only = layout.read_only;
+        plan.logins.claude_volume = layout.volume;
     }
     // The host's display, read before anything is pulled or created where a new container asks
     // for it (SEC-host-display-for-workspace).
@@ -2001,10 +2011,14 @@ async fn create<B: Backend>(
     // (SEC-logins-given-from-host §3).
     let made = made_by_engine(backend, &container_spec, &plan.logins.owned).await?;
     crate::claude_data::still_there(&plan.logins.read_only)?;
+    if let Some((volume, _)) = &plan.logins.claude_volume {
+        let labels = crate::claude_data::volume_labels(&plan.source);
+        backend.create_volume(volume, &labels).await?;
+    }
     let container = backend.create(container_spec).await?;
     progress(Phase::Starting);
     backend.start(&container).await?;
-    let needs_user = !made.is_empty() || plan.volume_clone;
+    let needs_user = !made.is_empty() || plan.volume_clone || plan.logins.claude_volume.is_some();
     let user = match needs_user {
         true => remote_user(backend, &container, &plan.definition).await?,
         false => None,
@@ -2020,6 +2034,9 @@ async fn create<B: Backend>(
             user.as_deref(),
         )
         .await?;
+    }
+    if let Some((_, target)) = &plan.logins.claude_volume {
+        give_tree(backend, &container, target, user.as_deref()).await?;
     }
     Ok(container)
 }
@@ -2386,19 +2403,30 @@ async fn give_clone<B: Backend>(
     if d.workspace_mount.subpath.as_deref() != Some(name) {
         return Ok(());
     }
+    give_tree(backend, container, &d.workspace_mount.target, user).await
+}
+
+/// Gives `folder` in `container`, and all in it, to the remote user `user`: a clone in the volume
+/// (ARC-git-urls-cloned-by-helper §7), and the volume of Claude Code's data of a Workspace without
+/// that login (OPS-claude-data-kept-per-workspace §8).
+async fn give_tree<B: Backend>(
+    backend: &B,
+    container: &str,
+    folder: &str,
+    user: Option<&str>,
+) -> Result<(), CoreError> {
     let Some(user) = user else {
         return Ok(());
     };
-    let folder = d.workspace_mount.target.clone();
     // `-h` changes a link itself, never what it points to; `user:` gives its login group too.
     let owner = format!("{user}:");
-    let command = ["chown", "-R", "-h", &owner, &folder]
+    let command = ["chown", "-R", "-h", &owner, folder]
         .map(String::from)
         .to_vec();
     let (code, output) = backend.run(container, command, Some("0".into())).await?;
     if code != 0 {
         return Err(refuse(format!(
-            "brood could not give the clone at {folder} to {user}: {}",
+            "brood could not give {folder} to {user}: {}",
             output.trim()
         )));
     }
@@ -4559,7 +4587,7 @@ pub(crate) mod tests {
                 );
                 assert!(config_dir && !named, "{targets:?}");
             } else {
-                // Only git's configuration, which is no login, and Claude Code's own folder of the
+                // Only git's configuration, which is no login, and Claude Code's own volume of the
                 // Workspace (OPS-claude-data-kept-per-workspace §8).
                 assert!(
                     !targets.iter().any(|t| t.starts_with("/brood/")
@@ -4567,8 +4595,11 @@ pub(crate) mod tests {
                     "{targets:?}"
                 );
                 let claude = created.mounts.iter().find(|m| m.target == "/brood/claude");
-                let source = claude.and_then(|m| m.source.as_deref()).unwrap_or_default();
-                assert!(source.ends_with("/brood/claude/hello/config"), "{source}");
+                assert!(
+                    claude.is_some_and(|m| m.kind == MountKind::Volume
+                        && m.source.as_deref() == Some("brood-claude-hello")),
+                    "{claude:?}"
+                );
                 assert!(config_dir && named, "{:?}", created.env);
             }
         }
@@ -6023,16 +6054,12 @@ pub(crate) mod tests {
             ));
             let phases = phases_of(&backend, URL, &env, Request::default()).await;
             let created = backend.created.lock().unwrap().last().unwrap().clone();
-            // Claude Code's own folder of the Workspace lies at its place instead
+            // Claude Code's own volume of the Workspace lies at its place instead
             // (OPS-claude-data-kept-per-workspace §2, §8).
-            let data = crate::claude_data::default_folder(&no_env).unwrap();
-            let data = data.parent().unwrap().parent().unwrap();
             assert!(
                 created.mounts.iter().all(|m| m.target != "/h"
-                    || m.source
-                        .as_deref()
-                        .is_some_and(|s| s.starts_with(data.to_str().unwrap())
-                            && s.ends_with("/hello/config"))),
+                    || (m.kind == MountKind::Volume
+                        && m.source.as_deref() == Some("brood-claude-hello"))),
                 "{source}: {:?}",
                 created.mounts
             );
@@ -6255,11 +6282,14 @@ pub(crate) mod tests {
                     .filter(|m| m.kind == MountKind::Bind)
                     .filter_map(|m| Some((m.source.clone()?, m.target.clone())))
                     .collect();
-                // A container without Claude Code's login binds its own `config`, and never the
+                // A container without Claude Code's login mounts its own volume, and never the
                 // host's folder of Claude Code, which brood then refuses as no mount of its own.
-                let withheld = kept
-                    .iter()
-                    .any(|(source, _)| source.ends_with("/hello/config"));
+                let withheld = made.mounts.iter().any(|m| {
+                    m.kind == MountKind::Volume
+                        && m.source
+                            .as_deref()
+                            .is_some_and(|s| s.starts_with("brood-claude-"))
+                });
                 let ours = |bind: &&(String, String)| unlabelled || !withheld || **bind != own[0];
                 kept.extend(binds.iter().filter(ours).cloned());
                 for c in backend.containers.lock().unwrap().iter_mut() {
@@ -6851,14 +6881,16 @@ pub(crate) mod tests {
         assert_eq!(mount.kind, crate::MountKind::Volume);
         assert_eq!(mount.subpath.as_deref(), Some("hello"));
         assert_eq!(mount.target, "/workspaces/hello");
-        // The fresh clone goes to the remote user, as root.
+        // The fresh clone goes to the remote user, as root; so does the volume of Claude Code's
+        // data of a Workspace without that login (OPS-claude-data-kept-per-workspace §8).
         let runs = backend.runs.lock().unwrap().clone();
-        assert_eq!(runs.len(), 1);
+        assert_eq!(runs.len(), 2);
         assert_eq!(
             runs[0].0,
             ["chown", "-R", "-h", "vscode:", "/workspaces/hello"]
         );
         assert_eq!(runs[0].1.as_deref(), Some("0"));
+        assert_eq!(runs[1].0, ["chown", "-R", "-h", "vscode:", "/brood/claude"]);
         // Every helper is removed.
         let calls = backend.calls.lock().unwrap().clone();
         for id in ["new0", "new1", "new2"] {
@@ -6881,9 +6913,12 @@ pub(crate) mod tests {
                 .any(|c| c.starts_with("wait")),
             "a helper ran git"
         );
-        // A new container gets the clone for its user, whoever cloned it.
+        // A new container gets the clone for its user, whoever cloned it, and its volume of
+        // Claude Code's data (OPS-claude-data-kept-per-workspace §8).
         up(&backend, planned).await.unwrap();
-        assert_eq!(backend.runs.lock().unwrap().len(), 1);
+        let runs = backend.runs.lock().unwrap().clone();
+        let given: Vec<&str> = runs.iter().map(|r| r.0.last().unwrap().as_str()).collect();
+        assert_eq!(given, ["/workspaces/hello", "/brood/claude"]);
     }
 
     #[tokio::test]
@@ -7008,7 +7043,11 @@ pub(crate) mod tests {
             .await
             .unwrap();
         up(&backend, planned).await.unwrap();
-        assert!(backend.runs.lock().unwrap().is_empty());
+        // Only the volume of Claude Code's data goes to the remote user
+        // (OPS-claude-data-kept-per-workspace §8), never the Definition's own mount.
+        let runs = backend.runs.lock().unwrap().clone();
+        let given: Vec<&str> = runs.iter().map(|r| r.0.last().unwrap().as_str()).collect();
+        assert_eq!(given, ["/brood/claude"]);
     }
 
     #[tokio::test]
@@ -7424,27 +7463,37 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_workspace_without_host_binds_keeps_selinux() {
         // Verifies: SEC-selinux-off-and-no-relabel
-        // Each new Workspace binds its own folder of Claude Code's data
-        // (OPS-claude-data-kept-per-workspace §2), so the rule is judged on a container without.
-        let backend = FakeBackend {
-            selinux: true,
-            ..FakeBackend::default()
+        let mut backend = volume_with_definition(false);
+        backend.selinux = true;
+        let phases = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+        // The copy of the host's git configuration is a host bind; without it, none is left.
+        // Claude Code's data of a Workspace without that login lies in a volume
+        // (OPS-claude-data-kept-per-workspace §8).
+        let request = Request {
+            git: Some(crate::git_config::Git::None),
+            ..Request::default()
         };
-        let source = folder("selinux-none", "hello", IMAGE);
-        let mut spec = spec(&plan(&source, &no_env).unwrap());
-        spec.mounts.retain(|m| crate::host_path(m).is_none());
-        spec.mounts.push(crate::Mount {
-            kind: MountKind::Volume,
-            source: Some("dc-projects".into()),
-            target: "/workspaces/hello".into(),
-            read_only: false,
-            subpath: Some("hello".into()),
-            tmpfs: Default::default(),
-        });
-        let off = crate::label_off_for_host_binds(&backend, &mut spec)
-            .await
-            .unwrap();
-        assert!(!off && spec.security_opt.is_empty(), "{spec:?}");
+        start(
+            || Ok(&backend),
+            URL,
+            None,
+            "1000:1000",
+            &no_env,
+            request,
+            &progress,
+        )
+        .await
+        .unwrap();
+        let created = backend.created.lock().unwrap().clone();
+        assert!(
+            created.iter().all(|c| c.security_opt.is_empty()),
+            "{created:?}"
+        );
+        assert!(
+            !phases.lock().unwrap().contains(&"selinux-off"),
+            "{phases:?}"
+        );
     }
 
     #[tokio::test]

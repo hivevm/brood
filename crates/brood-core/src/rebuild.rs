@@ -340,8 +340,12 @@ mod tests {
                     "create",
                     "remove new1",
                     "remove new0",
+                    // Without Claude Code's login, its volume, and the remote user asked to give
+                    // it to (OPS-claude-data-kept-per-workspace §8).
+                    "volume brood-claude-alpha",
                     "create",
                     "start new2",
+                    "run new2",
                 ][..],
             ),
             (

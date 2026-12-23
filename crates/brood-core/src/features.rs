@@ -377,7 +377,7 @@ rm -rf "$d/${p##*/}"
 /// Fetches the Feature into the volume unless its subfolder holds it, and reads its
 /// `devcontainer-feature.json`, refusing what Brood does not interpret (§3, §4).
 async fn fetch<B: Backend>(backend: &B, r: &Resolved) -> Result<FeatureMetadata, CoreError> {
-    backend.create_volume(VOLUME).await?;
+    backend.create_volume(VOLUME, &HashMap::new()).await?;
     let text = match read_metadata(backend, r.hex()).await? {
         Some(text) => text,
         None => {
@@ -430,7 +430,7 @@ async fn read_metadata<B: Backend>(backend: &B, hex: &str) -> Result<Option<Stri
 /// ended. Returns its exit code and output.
 async fn helper<B: Backend>(backend: &B, command: Vec<String>) -> Result<(i64, String), CoreError> {
     backend.pull(HELPER_IMAGE).await?;
-    backend.create_volume(VOLUME).await?;
+    backend.create_volume(VOLUME, &HashMap::new()).await?;
     let container = backend.create(spec(command)).await?;
     let ran = async {
         backend.start(&container).await?;

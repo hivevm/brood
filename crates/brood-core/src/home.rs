@@ -175,9 +175,10 @@ impl Held {
     /// Refuses the start of the existing container of the Workspace `name`, whose host binds
     /// `binds` (source, target) it keeps, where one of them is let pass by no rule of clauses 1 to
     /// 4: a container from before them, or made by hand, or one whose older Brood mounted `gh`'s
-    /// whole folder, or Claude Code's whole folder without the label `brood.claudeData`. Only a rebuild applies the rule. `workspace` is the Workspace folder on the
-    /// host, `claude_data` the folder of Claude Code's data its label `brood.claudeData` names,
-    /// and `definition` the file a rebuild reads (§5, §8).
+    /// whole folder, or Claude Code's whole folder without the label `brood.claudeData`. Only a
+    /// rebuild applies the rule. `workspace` is the Workspace folder on the host, `claude_data`
+    /// the folder of Claude Code's data its label `brood.claudeData` names, and `definition` the
+    /// file a rebuild reads (§5, §8).
     pub(crate) fn refuse(
         &self,
         name: &str,
@@ -201,12 +202,12 @@ impl Held {
             .state
             .as_ref()
             .map(|state| resolved(&crate::display::cookie_file(state, name)));
-        let config = own_data
-            .as_ref()
-            .map(|d| d.join(crate::claude_data::CONFIG));
-        let withheld = binds
-            .iter()
-            .any(|(source, _)| Some(resolved(Path::new(source))) == config);
+        // A container with the login binds the places of its own folder; one without it binds
+        // nothing of its folder, and keeps its data in a volume (OPS-claude-data-kept-per-workspace
+        // §8).
+        let with_login = binds.iter().any(|(source, _)| {
+            own_data.is_some() && resolved(Path::new(source)).parent() == own_data.as_deref()
+        });
         let brood_own = |source: &Path, target: &str| {
             let source = resolved(source);
             let profile = target == crate::git_config::PROFILE_TARGET
@@ -234,11 +235,9 @@ impl Held {
                 });
             let data = parent.is_some()
                 && parent == own_data.as_deref()
-                && place.is_some_and(|p| {
-                    crate::claude_data::PLACES.contains(&p) || p == crate::claude_data::CONFIG
-                });
-            // Never for a container without the login, which binds its own `config` instead.
-            let base = !withheld && own_data.is_some() && Some(&source) == self.claude.as_ref();
+                && place.is_some_and(|p| crate::claude_data::PLACES.contains(&p));
+            // Never for a container without the login, which binds nothing of the host's folder.
+            let base = with_login && Some(&source) == self.claude.as_ref();
             self.brood_mounts.contains(&source)
                 || base
                 || cookie.as_ref() == Some(&source)

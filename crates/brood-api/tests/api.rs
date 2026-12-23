@@ -533,7 +533,15 @@ impl Backend for Fake {
     async fn selinux(&self) -> Result<bool, CoreError> {
         Ok(false)
     }
-    async fn create_volume(&self, _: &str) -> Result<(), CoreError> {
+    async fn create_volume(&self, _: &str, _: &HashMap<String, String>) -> Result<(), CoreError> {
+        Ok(())
+    }
+    async fn remove_volume(&self, name: &str) -> Result<(), CoreError> {
+        self.changes
+            .lock()
+            .unwrap()
+            .push(format!("remove volume {name}"));
+        self.volumes.lock().unwrap().retain(|v| v.name != name);
         Ok(())
     }
     async fn wait(&self, _: &str) -> Result<i64, CoreError> {
@@ -5814,6 +5822,11 @@ async fn a_removal_keeps_the_data_of_claude_code_unless_asked_to_remove_it() {
         data.join("beta").display().to_string()
     );
     assert!(!data.join("beta").exists() && !data.join("beta.brood-source").exists());
+    // Its volume goes with the folder, and the kept one's stays (§8, §10).
+    assert_eq!(
+        *fake.changes.lock().unwrap(),
+        ["remove volume brood-claude-beta"]
+    );
     assert!(
         !fake
             .containers
@@ -5835,13 +5848,38 @@ async fn a_removal_keeps_the_data_of_claude_code_unless_asked_to_remove_it() {
         data.join("gamma").display().to_string()
     );
     assert!(data.join("gamma/projects/t.jsonl").exists());
+    assert_eq!(fake.changes.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
 async fn the_folders_of_claude_codes_data_are_listed_and_one_whose_workspace_is_gone_removed() {
     //! Verifies: OPS-claude-data-kept-per-workspace
     let (home, data, fake) = kept_data("list", &["alpha", "beta"], &["beta"]);
-    let served = Served::start_at(fake, &stub().display().to_string(), true, None, &home).await;
+    // The volume of a Workspace without Claude Code's login counts with its folder (§8, §11).
+    fake.sizes
+        .lock()
+        .unwrap()
+        .insert("brood-claude-alpha".into(), 5);
+    // A volume whose folder is gone is listed by its label, and removed by its name; beta's own
+    // goes with its folder (§3, §11).
+    for name in ["gone", "beta"] {
+        fake.volumes.lock().unwrap().push(brood_core::VolumeEntry {
+            name: format!("brood-claude-{name}"),
+            driver: "local".into(),
+            scope: "local".into(),
+            mountpoint: String::new(),
+            created: String::new(),
+            labels: HashMap::from([("brood.source".into(), format!("/src/{name}"))]),
+        });
+    }
+    let served = Served::start_at(
+        fake.clone(),
+        &stub().display().to_string(),
+        true,
+        None,
+        &home,
+    )
+    .await;
     let bearer = served.bearer();
     let listed = |size: bool| {
         let path = match size {
@@ -5859,14 +5897,18 @@ async fn the_folders_of_claude_codes_data_are_listed_and_one_whose_workspace_is_
     // Without `size`, nothing is measured.
     let answer = listed(false).await;
     let folders = answer["folders"].as_array().unwrap();
-    assert_eq!(folders.len(), 2, "{answer}");
+    assert_eq!(folders.len(), 3, "{answer}");
     assert_eq!(folders[0]["name"], "alpha");
     assert_eq!(folders[0]["workspace"], "alpha");
     assert_eq!(folders[1]["workspace"], serde_json::Value::Null);
     assert_eq!(folders[1]["source"], "/src/beta");
+    assert_eq!(folders[2]["name"], "gone");
+    assert_eq!(folders[2]["source"], "/src/gone");
+    assert_eq!(folders[2]["volume"], "brood-claude-gone");
+    assert_eq!(folders[2]["folder"], serde_json::Value::Null);
     assert!(folders.iter().all(|f| f["size"].is_null()), "{answer}");
     let answer = listed(true).await;
-    assert_eq!(answer["folders"][0]["size"], 10, "{answer}");
+    assert_eq!(answer["folders"][0]["size"], 15, "{answer}");
     // One whose Workspace exists is refused; one whose Workspace is gone goes with its record.
     let (status, _) = served.delete("/api/v1/claude-data/alpha").await;
     assert_eq!(status, 409);
@@ -5874,8 +5916,18 @@ async fn the_folders_of_claude_codes_data_are_listed_and_one_whose_workspace_is_
     let (status, _) = served.delete("/api/v1/claude-data/beta").await;
     assert_eq!(status, 200);
     assert!(!data.join("beta").exists() && !data.join("beta.brood-source").exists());
+    // Its volume goes with it; the held one's stays (§8, §11).
+    assert_eq!(
+        *fake.changes.lock().unwrap(),
+        ["remove volume brood-claude-beta"]
+    );
     let (status, _) = served.delete("/api/v1/claude-data/beta").await;
     assert_eq!(status, 404);
+    let (status, body) = served.delete("/api/v1/claude-data/gone").await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(answer["folder"], serde_json::Value::Null, "{answer}");
+    assert_eq!(answer["volume"], "brood-claude-gone", "{answer}");
     // A folder that cannot be removed is no missing one: the answer says it failed.
     use std::os::unix::fs::PermissionsExt;
     let locked = data.join("gamma/projects");

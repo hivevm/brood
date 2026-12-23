@@ -15,8 +15,8 @@ use bollard::query_parameters::{
     ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder, DataUsageOptionsBuilder,
     DownloadFromContainerOptionsBuilder, InspectContainerOptionsBuilder,
     ListContainersOptionsBuilder, ListNetworksOptions, ListVolumesOptions, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder, TagImageOptionsBuilder,
-    UploadToContainerOptionsBuilder,
+    RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder, RemoveVolumeOptions,
+    TagImageOptionsBuilder, UploadToContainerOptionsBuilder,
 };
 use futures_util::StreamExt;
 use tokio_util::io::StreamReader;
@@ -439,12 +439,17 @@ impl Backend for DockerBackend {
         }
     }
 
-    async fn create_volume(&self, name: &str) -> Result<(), CoreError> {
+    async fn create_volume(
+        &self,
+        name: &str,
+        labels: &std::collections::HashMap<String, String>,
+    ) -> Result<(), CoreError> {
         if self.docker.inspect_volume(name).await.is_ok() {
             return Ok(());
         }
         let request = VolumeCreateRequest {
             name: Some(name.to_string()),
+            labels: Some(labels.clone()),
             ..Default::default()
         };
         self.docker
@@ -452,6 +457,19 @@ impl Backend for DockerBackend {
             .await
             .map(|_| ())
             .map_err(engine)
+    }
+
+    async fn remove_volume(&self, name: &str) -> Result<(), CoreError> {
+        match self
+            .docker
+            .remove_volume(name, None::<RemoveVolumeOptions>)
+            .await
+        {
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => Ok(()),
+            other => other.map_err(engine),
+        }
     }
 
     async fn wait(&self, container: &str) -> Result<i64, CoreError> {

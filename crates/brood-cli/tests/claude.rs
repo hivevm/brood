@@ -158,6 +158,18 @@ async fn workspaces(docker: &Docker) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether the engine has the volume `name`.
+fn has_volume(name: &str) -> bool {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let docker = Docker::connect_with_defaults().expect("engine");
+            docker.inspect_volume(name).await.is_ok()
+        })
+}
+
 /// The bind mounts of the Workspace from `folder`: each source and target.
 fn mounts_of(folder: &Path) -> Vec<(String, String)> {
     let folder = std::fs::canonicalize(folder).unwrap().display().to_string();
@@ -767,12 +779,16 @@ fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_re
         format!("brood-cl-keep-{pid}"),
         format!("brood-cl-drop-{pid}"),
     ];
-    for name in &names {
+    // The second gets no login, and keeps its data in a volume of its own (§8).
+    for (name, logins) in names.iter().zip(["host", "none"]) {
         let folder = scratch.definition(name, false);
-        let (status, _, stderr) = scratch.brood(&["up", folder.to_str().unwrap()]);
+        let up = ["up", folder.to_str().unwrap(), "--logins", logins];
+        let (status, _, stderr) = scratch.brood(&up);
         assert_eq!(status, Some(0), "brood up failed: {stderr}");
         assert!(data.join(name).is_dir(), "{name}");
     }
+    let volume = format!("brood-claude-{}", names[1]);
+    assert!(has_volume(&volume), "{volume}");
     // In use, a folder is listed with its Workspace, and cannot be removed alone.
     let (status, stdout, stderr) = scratch.brood(&["claude-data", "ls"]);
     assert_eq!(status, Some(0), "{stderr}");
@@ -790,6 +806,7 @@ fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_re
     assert_eq!(status, Some(0), "{stderr}");
     assert!(!data.join(&names[1]).exists());
     assert!(!data.join(format!("{}.brood-source", names[1])).exists());
+    assert!(!has_volume(&volume), "{volume}");
     // The kept one is listed without a Workspace, and removed with its record.
     let (_, stdout, _) = scratch.brood(&["claude-data", "ls"]);
     let line = stdout

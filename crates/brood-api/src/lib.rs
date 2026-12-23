@@ -2446,6 +2446,18 @@ async fn remove<B: Backend>(
             })
             .await
             .unwrap_or_else(|e| Err(brood_core::CoreError::Workspace(e.to_string())));
+            // Its volume goes with the folder (OPS-claude-data-kept-per-workspace §8, §10).
+            let removed = match removed {
+                Ok(Some(gone)) => {
+                    let volume = brood_core::claude_data::volume_of(&name);
+                    shared
+                        .backend
+                        .remove_volume(&volume)
+                        .await
+                        .map(|()| Some(gone))
+                }
+                other => other,
+            };
             match removed {
                 // A label without its record names no folder of Brood's, which stays.
                 Ok(gone) => Some(gone.map_or_else(

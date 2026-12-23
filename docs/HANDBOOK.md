@@ -259,6 +259,10 @@ auto memory, stays unless you say otherwise. On a terminal, `brood rm` asks whet
 too, and keeps it on an empty answer; `--claude-data keep` and `--claude-data remove` answer without
 asking, and elsewhere it stays. The web UI's dialog *Remove* asks the same, with keeping checked.
 The folder goes only after the container, and a symbolic link in it is removed, never followed.
+A Workspace without Claude Code's login keeps its data in the volume `brood-claude-<name>`, which
+counts as part of its folder: it is kept, listed, and removed with it. It carries its source as a
+label, and a new Workspace of another source refuses it as it refuses such a folder. A volume whose
+folder is gone, as where `claude.dataFolder` moved, is listed by its label and removed by its name.
 
 ```console
 $ brood claude-data ls
@@ -268,10 +272,11 @@ old-api                  3.1 MiB    -                        https://github.com/
 $ brood claude-data rm old-api
 ```
 
-`brood claude-data ls` lists each folder with its size, its Workspace, and the source its record
-names; a folder kept from a removed Workspace has none. `brood claude-data rm <name>` removes one
-whose Workspace is gone, with its record, and refuses one in use: `brood rm <name> --claude-data
-remove` removes both. A new Workspace of the same name and source takes a kept folder up.
+`brood claude-data ls` lists each folder with its size, its volume's included, its Workspace, and
+the source its record names; a folder kept from a removed Workspace has none.
+`brood claude-data rm <name>` removes one whose Workspace is gone, with its record, and refuses
+one in use: `brood rm <name> --claude-data remove` removes both. A new Workspace of the same name
+and source takes a kept folder up.
 
 ## 4. Agentic work
 
@@ -327,8 +332,10 @@ read-only ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-wor
   `/brood/claude-plugins`, by `CLAUDE_CODE_PLUGIN_SEED_DIR`. A definition may not mount there, nor
   set that variable.
 
-A Workspace without the login gets the subfolder `config` of its folder as its whole folder of
-Claude Code, and nothing of the host's: Claude Code asks for a sign-in there, and keeps it there.
+A Workspace without the login gets the volume `brood-claude-<name>` as its whole folder of Claude
+Code, and nothing of the host's: Claude Code asks for a sign-in there, and keeps it there. It binds
+no host path for Claude Code, so a Git URL's Workspace in a volume keeps SELinux, and its remote
+user owns the volume. The Workspace's folder then holds nothing it uses.
 
 A file `<name>.brood-source` beside the folder names the source it belongs to. A new Workspace of
 the same name and source takes up a folder that is there, and the phase `claude-data-kept` says so.

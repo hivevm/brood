@@ -79,6 +79,9 @@ pub(crate) struct FakeBackend {
     pub on_remove: Mutex<Option<(String, Change)>>,
     /// The volumes `volumes` answers, by name and the folder that holds each.
     pub volumes: Vec<(String, String)>,
+    /// The volumes made by `create_volume`, or given as made before, with their labels; `volumes`
+    /// answers them too.
+    pub made_volumes: Mutex<Vec<(String, HashMap<String, String>)>>,
 }
 
 impl FakeBackend {
@@ -279,8 +282,22 @@ impl Backend for FakeBackend {
         Ok(self.selinux)
     }
 
-    async fn create_volume(&self, name: &str) -> Result<(), CoreError> {
+    async fn create_volume(
+        &self,
+        name: &str,
+        labels: &HashMap<String, String>,
+    ) -> Result<(), CoreError> {
         self.call(format!("volume {name}"));
+        let mut made = self.made_volumes.lock().unwrap();
+        if !made.iter().any(|(n, _)| n == name) {
+            made.push((name.to_string(), labels.clone()));
+        }
+        Ok(())
+    }
+
+    async fn remove_volume(&self, name: &str) -> Result<(), CoreError> {
+        self.call(format!("remove volume {name}"));
+        self.made_volumes.lock().unwrap().retain(|(n, _)| n != name);
         Ok(())
     }
 
@@ -306,7 +323,13 @@ impl Backend for FakeBackend {
             created: String::new(),
             labels: HashMap::new(),
         };
-        Ok(self.volumes.iter().map(entry).collect())
+        let mut volumes: Vec<crate::VolumeEntry> = self.volumes.iter().map(entry).collect();
+        let made = self.made_volumes.lock().unwrap();
+        volumes.extend(made.iter().map(|(name, labels)| crate::VolumeEntry {
+            labels: labels.clone(),
+            ..entry(&(name.clone(), String::new()))
+        }));
+        Ok(volumes)
     }
 
     async fn networks(&self) -> Result<Vec<crate::NetworkEntry>, CoreError> {
