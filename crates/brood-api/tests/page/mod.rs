@@ -255,6 +255,11 @@ impl Page {
 
     /// Waits until `expression` is true. One that throws, as before the page is there, is not.
     async fn until(&mut self, expression: &str) {
+        self.until_naming(expression, &[]).await;
+    }
+
+    /// `until`, whose failure names what each of `named`, expressions of the page, held then.
+    async fn until_naming(&mut self, expression: &str, named: &[&str]) {
         let since = Instant::now();
         loop {
             let last = self.ask(expression).await;
@@ -263,8 +268,13 @@ impl Page {
             }
             if since.elapsed() > self.wait {
                 let shown = self.ask("document.body.innerText").await;
+                let mut held = String::new();
+                for name in named {
+                    let value = self.ask(name).await;
+                    held.push_str(&format!("\n{name}: {value:?}"));
+                }
                 let report = self.report();
-                panic!("never true: {expression}\nlast: {last:?}\nshown: {shown:?}{report}");
+                panic!("never true: {expression}\nlast: {last:?}{held}\nshown: {shown:?}{report}");
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -1102,8 +1112,11 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     page.until(shell).await;
     let go = "document.getElementById('rebuild-go').click()";
     page.run(go).await;
-    page.until("asked.length === 1 && asked[0].includes('login shell')")
-        .await;
+    page.until_naming(
+        "asked.length === 1 && asked[0].includes('login shell')",
+        &["asked"],
+    )
+    .await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
     assert_eq!(held(), "id-alpha");
