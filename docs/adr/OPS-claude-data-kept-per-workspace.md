@@ -1,6 +1,6 @@
 # OPS-claude-data-kept-per-workspace: Each Workspace shares the host's Claude Code folder as its base, keeps the data of each use in a folder of its own, and reads the user's settings read-only
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-22
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, the web UI's settings of Claude Code and its dialog to remove a Workspace, the setting `claude.dataFolder`, the folder it names, the volume of a Workspace without the login, and the host's Claude Code folder
