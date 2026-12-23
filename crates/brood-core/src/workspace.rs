@@ -374,14 +374,14 @@ fn refuse_volume_of_clones<'a>(
 }
 
 /// Why a Git URL's `definition` reaches the clones of other repositories, where a mount of it does:
-/// in the volume, and, where the choice is not the host's logins, by a path of the host. There,
-/// that is another recorded clone, a folder that holds the own one, where the next clone may land,
-/// and the folder the settings clone into (SEC-logins-given-from-host §17).
+/// in the volume, and by a path of the host, whatever the logins. There, that is another recorded
+/// clone, a folder that holds the own one, where the next clone may land, and the folder the
+/// settings clone into (SEC-logins-given-from-host §17). The host's logins give no such folder
+/// outside the home, and no Workspace mounts the home (SEC-home-mounted-by-named-folders §1).
 async fn reaches_clones<B: Backend>(
     backend: &B,
     definition: &Definition,
     own: Own<'_>,
-    choice: &Logins,
     filled: &Filled,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Option<String>, CoreError> {
@@ -399,7 +399,7 @@ async fn reaches_clones<B: Backend>(
         .filter_map(|m| Some((m, claude::resolved(crate::host_path(m)?))))
         .filter(|(_, path)| !own.is_some_and(|own| path.starts_with(own)))
         .collect();
-    if *choice == Logins::HOST || paths.is_empty() {
+    if paths.is_empty() {
         return Ok(None);
     }
     let volume = backend.volumes().await?.into_iter();
@@ -1062,9 +1062,7 @@ pub(crate) async fn plan_clone<B: Backend>(
     refuse_links_to_definition(folder)?;
     let mut plan = plan_folder(folder, env, true, settled, chosen)?;
     let own = Own::Folder(Path::new(&plan.source));
-    let (definition, choice) = (&plan.definition, &plan.choice);
-    plan.reaches_clones =
-        reaches_clones(backend, definition, own, choice, &plan.filled, env).await?;
+    plan.reaches_clones = reaches_clones(backend, &plan.definition, own, &plan.filled, env).await?;
     Ok(plan)
 }
 
@@ -1270,7 +1268,7 @@ pub async fn plan_url_with<B: Backend>(
     }
     .check(&mut definition, None)?;
     let own = Own::Volume(&name);
-    let reaches_clones = reaches_clones(backend, &definition, own, &choice, &filled, env).await?;
+    let reaches_clones = reaches_clones(backend, &definition, own, &filled, env).await?;
     Ok(Plan {
         git_copy: crate::git_config::HostCopy::of(env),
         git_given,
@@ -5922,11 +5920,11 @@ pub(crate) mod tests {
             outside.join("later/any"),
         ] {
             let mount = format!("source={},target=/f,type=bind", folder.display());
-            let error = refused(&mount, None).await.unwrap();
-            assert!(error.contains("other repositories' clones"), "{error}");
-            // With the host's logins, reaches_clones does not check (see
-            // docs/backlog/clones-check-skipped-with-host-logins.md).
-            assert_eq!(refused(&mount, Some(Logins::HOST)).await, None);
+            // Whatever the logins: the host's give no folder of clones outside the home.
+            for logins in [None, Some(Logins::HOST)] {
+                let error = refused(&mount, logins).await.unwrap();
+                assert!(error.contains("other repositories' clones"), "{error}");
+            }
         }
         let free = format!("source={},target=/f,type=bind", src.join("free").display());
         assert_eq!(refused(&free, None).await, None);

@@ -614,7 +614,7 @@ the host's access from it unless you ask
 | Files read outside the clone, or through a symbolic link | read | refused |
 | A mount of an engine's socket that exists on the host | left out, and named as not applied | left out, and named as not applied |
 | A mount of the volume `dc-projects`, with the clones of other repositories | allowed | refused |
-| A mount that reaches another clone on the host, the folder around its own, or the one `start.cloneInto` names | allowed | refused without the host's logins |
+| A mount that reaches another clone on the host, the folder around its own, or the one `start.cloneInto` names | allowed | refused, whatever the logins |
 | A mount of a folder that holds the engine's socket, such as `/run`, or a `workspaceMount` that reaches it | refused | refused |
 
 - **The host's logins.** With the choice `host`, Brood mounts the host's folder of Claude Code: the
