@@ -48,8 +48,8 @@ pub(crate) struct FakeBackend {
     pub runs: Mutex<Vec<Exec>>,
     /// What `run` answers for `id -un`: the image's user.
     pub image_user: String,
-    /// Whether the engine runs rootless.
-    pub rootless: bool,
+    /// Whether the engine runs rootful; a fake runs rootless unless a test says so.
+    pub rootful: bool,
     /// What `capacity` answers.
     pub capacity: crate::Capacity,
     /// What `usage` answers, for every container.
@@ -66,6 +66,11 @@ pub(crate) struct FakeBackend {
     pub builds: Mutex<Vec<(Vec<u8>, BuildRequest)>>,
     /// The message a build fails with, where it fails.
     pub build_fails: Option<String>,
+    /// The message a commit fails with, where it fails, and after how many lookups the image of
+    /// its tag stands all the same, as where another start still commits it; none, never.
+    pub commit_fails: Option<(String, Option<usize>)>,
+    /// The image a failed commit leaves to stand after so many more lookups.
+    pub committed_later: Mutex<Option<(String, ImageInfo, usize)>>,
     /// What `run` answers, by a text its command's last part contains, as exit code and output;
     /// `id -un` and any other command answer as before.
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
@@ -79,6 +84,9 @@ pub(crate) struct FakeBackend {
     pub on_remove: Mutex<Option<(String, Change)>>,
     /// The volumes `volumes` answers, by name and the folder that holds each.
     pub volumes: Vec<(String, String)>,
+    /// The volumes made by `create_volume`, or given as made before, with their labels; `volumes`
+    /// answers them too.
+    pub made_volumes: Mutex<Vec<(String, HashMap<String, String>)>>,
 }
 
 impl FakeBackend {
@@ -180,6 +188,21 @@ impl Backend for FakeBackend {
     }
 
     async fn image(&self, image: &str) -> Result<Option<ImageInfo>, CoreError> {
+        let mut later = self.committed_later.lock().unwrap();
+        let due = match later.as_mut() {
+            Some((name, _, looks)) if name == image => match *looks {
+                0 => true,
+                _ => {
+                    *looks -= 1;
+                    false
+                }
+            },
+            _ => false,
+        };
+        if due && let Some((name, info, _)) = later.take() {
+            self.images.lock().unwrap().insert(name, info);
+        }
+        drop(later);
         Ok(self.images.lock().unwrap().get(image).cloned())
     }
 
@@ -196,8 +219,18 @@ impl Backend for FakeBackend {
             id: format!("id-{name}"),
             ..config
         };
-        self.images.lock().unwrap().insert(name, image);
-        Ok(())
+        match &self.commit_fails {
+            Some((message, standing)) => {
+                if let Some(looks) = *standing {
+                    *self.committed_later.lock().unwrap() = Some((name, image, looks));
+                }
+                Err(CoreError::Engine(message.clone()))
+            }
+            None => {
+                self.images.lock().unwrap().insert(name, image);
+                Ok(())
+            }
+        }
     }
 
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
@@ -247,7 +280,7 @@ impl Backend for FakeBackend {
     }
 
     async fn rootless(&self) -> Result<bool, CoreError> {
-        Ok(self.rootless)
+        Ok(!self.rootful)
     }
 
     async fn capacity(&self) -> Result<crate::Capacity, CoreError> {
@@ -279,8 +312,22 @@ impl Backend for FakeBackend {
         Ok(self.selinux)
     }
 
-    async fn create_volume(&self, name: &str) -> Result<(), CoreError> {
+    async fn create_volume(
+        &self,
+        name: &str,
+        labels: &HashMap<String, String>,
+    ) -> Result<(), CoreError> {
         self.call(format!("volume {name}"));
+        let mut made = self.made_volumes.lock().unwrap();
+        if !made.iter().any(|(n, _)| n == name) {
+            made.push((name.to_string(), labels.clone()));
+        }
+        Ok(())
+    }
+
+    async fn remove_volume(&self, name: &str) -> Result<(), CoreError> {
+        self.call(format!("remove volume {name}"));
+        self.made_volumes.lock().unwrap().retain(|(n, _)| n != name);
         Ok(())
     }
 
@@ -306,7 +353,13 @@ impl Backend for FakeBackend {
             created: String::new(),
             labels: HashMap::new(),
         };
-        Ok(self.volumes.iter().map(entry).collect())
+        let mut volumes: Vec<crate::VolumeEntry> = self.volumes.iter().map(entry).collect();
+        let made = self.made_volumes.lock().unwrap();
+        volumes.extend(made.iter().map(|(name, labels)| crate::VolumeEntry {
+            labels: labels.clone(),
+            ..entry(&(name.clone(), String::new()))
+        }));
+        Ok(volumes)
     }
 
     async fn networks(&self) -> Result<Vec<crate::NetworkEntry>, CoreError> {

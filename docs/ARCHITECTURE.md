@@ -118,7 +118,12 @@ The seven crates and the edges allowed between them are
   keeps the host user's home from every Workspace but through its folder and its logins
   ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). Its module
   `logins` holds the choice of the host's login or none per program, and keeps no profiles; its
-  module `claude` mounts the logins so chosen or withholds them, its module `git_config` copies the
+  module `claude` mounts the logins so chosen or withholds them, its module `claude_data` lays a
+  folder of each Workspace's own over the places of each use in Claude Code's folder, and the
+  user's settings read-only over the rest, and lists, measures, and removes those folders, a
+  Workspace's after its container and only where asked
+  ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)), its module
+  `git_config` copies the
   host's git configuration into `brood/git/host` and binds it read-only at git's system level,
   writes each git profile of the settings into `brood/git/<name>` and binds the one a start chose
   beside it, with `gh` as git's helper for GitHub where `gh`'s login is given
@@ -448,13 +453,28 @@ The files and processes services ride the same tunnel (G-7):
    and a rebuild each refuse a label it cannot read, such as one that names a profile of an older
    Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
    container refuses, before anything runs in it, each bind its inspection shows that the module
-   `home` lets pass by no rule but as Brood's own mount: Claude Code's folder, `gh`'s `hosts.yml`,
+   `home` lets pass by no rule but as Brood's own mount: for a container labelled
+   `brood.claudeData` and the login, Claude Code's folder and each entry at its top and the places
+   of that Workspace's own folder of Claude Code's data, so that one of an older Brood, which
+   mounted Claude Code's whole folder, is refused until its rebuild; `gh`'s `hosts.yml`,
    the copy of git's configuration, and the display's cookie of that Workspace in Brood's state
    folder
    ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
    refuses a name another source holds, and starts again the container of the same source where it
    is stopped.
-3. For a new Workspace it pulls the image where the engine lacks it. For a Definition with
+3. For a new Workspace, `workspace` first withholds Claude Code's login under a rootful engine
+   where the Definition's remote user is root or named by neither user key, and names it in the
+   phase `claude-login-withheld`. The module `claude_data` then refuses a folder
+   `<data folder>/<name>` whose record `<name>.brood-source` names another source. It creates the
+   Workspace's folder and its record. Without Claude Code's login, it mounts the volume
+   `brood-claude-<name>` alone at Claude Code's place, which Brood creates before the container and
+   gives to the remote user after its start, and binds no host path for it. With it, it reads the
+   names at the top of the host's Claude Code folder, refuses a symbolic link among them, creates
+   what the host lacks of the places and the settings, and gives the binds over the base, the seed
+   of plugins at `/brood/claude-plugins`. It names the phases `claude-data`, `claude-data-kept`,
+   and `claude-data-shared`
+   ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). Then it
+   pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
    leaves out, and builds it with the classic builder and the arguments and target. The image is
    `brood-build:<hash>` of the Dockerfile, the context, the arguments, and the target, built only
@@ -477,7 +497,8 @@ The files and processes services ride the same tunnel (G-7):
    ([API-run-args-named-or-refused](adr/API-run-args-named-or-refused.md)), and the labels
    `brood.workspace`, `brood.source`, `brood.logins`, `brood.git`, `brood.from-url`, and
    `devcontainer.metadata`, and where they apply `brood.app-ports`, `brood.host-ports`,
-   `brood.collector-port`, and `brood.display`. Given the display, the module
+   `brood.collector-port`, `brood.claudeData`, `brood.display`, and `brood.exposed`. Given the
+   display, the module
    `display` adds the host's Wayland socket, X11 display with a cookie of its own, and GPU. It
    first creates a missing
    host folder of a login with the mode `0700`, so that the engine does not create it as root, and

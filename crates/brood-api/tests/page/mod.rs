@@ -1089,6 +1089,13 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         text.contains("Sessions") && text.contains("installed in it by hand goes"),
         "{text}"
     );
+    // A container from before, without its folder of Claude Code's data, leaves its conversations
+    // in the host's folder (OPS-claude-data-kept-per-workspace §12).
+    assert!(
+        text.contains("from before stay in the host's Claude Code folder")
+            && !text.contains("the one its logins ask for"),
+        "{text}"
+    );
     assert_eq!(held(), "id-alpha");
     // Declined, the Workspace shows again as it was.
     let shell = "document.getElementById('status').textContent.includes('Session')";
@@ -1860,7 +1867,10 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
     let own = page.ask(&keys("claude")).await.unwrap();
     assert_eq!(telemetry.as_str().unwrap().matches("telemetry.").count(), 6);
     assert!(!telemetry.as_str().unwrap().contains("claude."));
-    assert_eq!(own.as_str().unwrap().matches("\"claude.").count(), 4);
+    assert_eq!(
+        own.as_str().unwrap().matches("\"claude.telemetry").count(),
+        4
+    );
 
     // While it is off, the section of Claude Code says that nothing there has an effect.
     let note = "document.querySelector('#settings-claude [data-telemetry-note]')";
@@ -2447,6 +2457,89 @@ async fn the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders()
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_settings_show_each_topic_in_a_section_of_its_own_with_only_its_keys() {
+    //! Verifies: API-settings-file-with-program-keys OPS-claude-data-kept-per-workspace
+    let (home, _, claude) = conversations("page-topics");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let (status, _, body) = served
+        .get("/api/v1/settings", &[("Authorization", &served.bearer())])
+        .await;
+    assert_eq!(status, 200);
+    let answer: Value = serde_json::from_slice(&body).unwrap();
+    // Each topic with its keys, as the table of API-settings-file-with-program-keys §2 names them.
+    let expected = json!({
+        "claude": ["claude.dataFolder", "claude.telemetry", "claude.telemetryLogInterval",
+                   "claude.telemetryRepository", "claude.telemetryTraces", "logins.claude",
+                   "start.claude"],
+        "github": ["logins.gh", "start.gh"],
+        "git": ["git.default", "git.profiles"],
+        "sources": ["logins.trusted", "start.cloneInto"],
+        "telemetry": ["telemetry.logs", "telemetry.metricInterval", "telemetry.metrics",
+                      "telemetry.otlp", "telemetry.protocol", "telemetry.traces"],
+    });
+    // The API answers the same topics.
+    for setting in answer["settings"].as_array().unwrap() {
+        let topic = setting["topic"].as_str().unwrap();
+        let keys = expected[topic].as_array().unwrap();
+        assert!(keys.contains(&setting["key"]), "{setting}");
+    }
+    let Some(mut page) = Page::open(&served, "topics").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    let field = "document.querySelector('[data-host-setting=\"claude.dataFolder\"]')";
+    page.until(&format!("!{field}.disabled")).await;
+    // The keys each section offers, by its controls.
+    let shown = page
+        .ask(
+            "Object.fromEntries(['claude', 'github', 'git', 'sources', 'telemetry'].map((topic) => \
+             [topic, [...document.querySelectorAll(`#settings-${topic} [data-host-setting], \
+             #settings-${topic} [data-key]`)].map((c) => c.dataset.hostSetting ?? c.dataset.key) \
+             .sort()]))",
+        )
+        .await
+        .unwrap();
+    assert_eq!(shown, expected);
+    // The section of GitHub says what it gives.
+    page.run("document.querySelector('[data-settings-section=github]').click()")
+        .await;
+    let scope = page
+        .ask("document.getElementById('settings-github-scope').textContent")
+        .await
+        .unwrap();
+    let scope = scope.as_str().unwrap();
+    assert!(
+        scope.contains("only gh's login and its installation"),
+        "{scope}"
+    );
+    // The data folder of Claude Code is set in its section.
+    page.run("document.querySelector('[data-settings-section=claude]').click()")
+        .await;
+    let folder = home.join("claude-data").display().to_string();
+    page.run(&format!(
+        "{field}.value = {folder:?}; {field}.dispatchEvent(new Event('change'))"
+    ))
+    .await;
+    let file = home.join(".config/brood/settings.json");
+    let mut kept = Value::Null;
+    for _ in 0..50 {
+        if let Ok(text) = std::fs::read_to_string(&file) {
+            kept = serde_json::from_str(&text).unwrap();
+            if !kept["claude.dataFolder"].is_null() {
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(kept["claude.dataFolder"], json!(folder));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_over() {
     //! Verifies: API-uploads-written-into-workspace G-35
     let (home, transcripts, claude) = conversations("page-images");
@@ -2822,4 +2915,91 @@ async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_s
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first() {
+    //! Verifies: OPS-claude-data-kept-per-workspace
+    let (home, _, claude) = conversations("page-remove");
+    let data = home.join(".local/share/brood/claude");
+    let folder = data.join("alpha");
+    for name in ["alpha", "beta"] {
+        std::fs::create_dir_all(data.join(name).join("projects")).unwrap();
+        std::fs::write(
+            data.join(format!("{name}.brood-source")),
+            format!("/src/{name}\n"),
+        )
+        .unwrap();
+    }
+    let fake = Fake::with(&[
+        ("alpha", "/src/alpha", "exited"),
+        ("beta", "/src/beta", "exited"),
+        ("gamma", "/src/gamma", "exited"),
+    ]);
+    for (i, name) in ["alpha", "beta"].into_iter().enumerate() {
+        let label = data.join(name).display().to_string();
+        let labels = &mut fake.containers.lock().unwrap()[i].labels;
+        labels.insert("brood.claudeData".into(), label);
+    }
+    let served = Served::start_at(fake.clone(), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "remove").await else {
+        return;
+    };
+    let gone = |name: &str| {
+        let containers = fake.containers.lock().unwrap();
+        !containers.iter().any(|c| c.id == format!("id-{name}"))
+    };
+    for (name, keep) in [("alpha", true), ("beta", false)] {
+        let item = format!(r##"document.querySelector('#workspaces [data-name="{name}"]')"##);
+        page.until(&format!("{item} !== null")).await;
+        page.run(&format!("{item}.click()")).await;
+        page.run("document.getElementById('menu-button').click()")
+            .await;
+        page.run("document.getElementById('remove-workspace').click()")
+            .await;
+        page.until("document.getElementById('remove').open").await;
+        let text = page
+            .ask("document.getElementById('remove').textContent")
+            .await
+            .unwrap();
+        let shown = data.join(name).display().to_string();
+        assert!(text.as_str().unwrap().contains(&shown), "{text}");
+        // Keeping is preset.
+        let kept = page
+            .ask("document.getElementById('remove-keep').checked")
+            .await
+            .unwrap();
+        assert_eq!(kept, json!(true));
+        if !keep {
+            page.run("document.getElementById('remove-keep').click()")
+                .await;
+        }
+        page.run("document.getElementById('remove-go').click()")
+            .await;
+        // The folder goes after the container, so the test waits for both.
+        let settled = || gone(name) && data.join(name).exists() == keep;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !settled() && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(gone(name), "{name}");
+        let left = data.join(name).exists();
+        assert_eq!(left, keep, "{name}");
+        assert_eq!(data.join(format!("{name}.brood-source")).exists(), keep);
+    }
+    assert!(folder.join("projects").is_dir());
+    // A container without the label has no folder to ask about.
+    let item = r##"document.querySelector('#workspaces [data-name="gamma"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    page.run(&format!("{item}.click()")).await;
+    page.run("document.getElementById('menu-button').click()")
+        .await;
+    page.run("document.getElementById('remove-workspace').click()")
+        .await;
+    page.until("document.getElementById('remove').open").await;
+    let hidden = page
+        .ask("document.getElementById('remove-data').hidden")
+        .await
+        .unwrap();
+    assert_eq!(hidden, json!(true));
 }

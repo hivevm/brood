@@ -218,17 +218,23 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
   of the new one can still fail, or the engine itself. Then put it right and run `brood up`, or
   *Start again* in the web UI. A clone made by `--into` that has no container left then starts as
   your own local folder, so read its definition first.
-- **Conversations.** Without a login of Claude Code from outside, they lie in the container, and go
-  with it.
+- **Conversations.** They lie in the Workspace's own [folder of Claude Code's
+  data](#claude-codes-data-in-a-workspace), or without Claude Code's login in its volume
+  `brood-claude-<name>`. A rebuild keeps both and mounts the one the new container's logins ask
+  for, so a rebuild that gives or withholds Claude Code's login does not show the other one's
+  conversations.
 - **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
   rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
   again, such as `--allow-host-command` or `--allow-host-path`. The web UI offers the paths and the
   variables, and shows the `initializeCommand` with a button that runs this one on the host.
 - **Each Workspace from before is rebuilt once.** A container that mounts a folder of the home
   other than the Workspace folder and Brood's own mounts, such as one made by hand, or one whose
-  older Brood mounted `gh`'s whole folder, starts no more. `brood up` names each such mount and
-  `brood rebuild <name>`. The rebuild makes it anew, with `gh`'s `hosts.yml` alone, and is refused
-  while its definition still has such a mount; drop it there, or move its folder out of the home.
+  older Brood mounted `gh`'s whole folder or Claude Code's whole folder, starts no more. `brood up`
+  names each such mount and `brood rebuild <name>`. The rebuild makes it anew, with `gh`'s
+  `hosts.yml` alone and Claude Code's data in a new, empty folder of its own, and is refused while
+  its definition still has such a mount; drop it there, or move its folder out of the home. The
+  conversations from before stay in the host's Claude Code folder, where `claude` on the host still
+  finds them; Brood copies nothing of them.
 - **A container of an older Brood** does not say whether its folder came from a Git URL. Its first
   rebuild treats a folder with a git remote as if it did, and asks for what it reaches of the host.
   It carries over no display of a Git URL either, so name `--display` again. `brood rm` and `brood
@@ -249,6 +255,30 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
 or its host folder, stays, so that `brood up` brings it back. Where Sessions run, `brood rm` lists
 them and asks on a terminal, and refuses elsewhere; `--force` removes it all the same. It refuses
 too where it cannot list them, as `brood stop` does. A Workspace that was current is no longer.
+
+Its [folder of Claude Code's data](#claude-codes-data-in-a-workspace), with its conversations and
+auto memory, stays unless you say otherwise. On a terminal, `brood rm` asks whether to remove it
+too, and keeps it on an empty answer; `--claude-data keep` and `--claude-data remove` answer without
+asking, and elsewhere it stays. The web UI's dialog *Remove* asks the same, with keeping checked.
+The folder goes only after the container, and a symbolic link in it is removed, never followed.
+A Workspace without Claude Code's login keeps its data in the volume `brood-claude-<name>`, which
+counts as part of its folder: it is kept, listed, and removed with it. It carries its source as a
+label, and a new Workspace of another source refuses it as it refuses such a folder. A volume whose
+folder is gone, as where `claude.dataFolder` moved, is listed by its label and removed by its name.
+
+```console
+$ brood claude-data ls
+NAME                     SIZE       WORKSPACE                SOURCE
+hello                    12.4 MiB   hello                    /home/me/src/hello
+old-api                  3.1 MiB    -                        https://github.com/me/old-api.git
+$ brood claude-data rm old-api
+```
+
+`brood claude-data ls` lists each folder with its size, its volume's included, its Workspace, and
+the source its record names; a folder kept from a removed Workspace has none.
+`brood claude-data rm <name>` removes one whose Workspace is gone, with its record, and refuses
+one in use: `brood rm <name> --claude-data remove` removes both. A new Workspace of the same name
+and source takes a kept folder up.
 
 ## 4. Agentic work
 
@@ -280,6 +310,48 @@ go to Claude Code.
 A local folder's Workspace shares your host's login of Claude Code and `gh`: log in once on the
 host with `claude login` and `gh auth login`, and every such Workspace uses it. Chapter 5 says
 what a Git URL's Workspace gets.
+
+#### Claude Code's data in a Workspace
+
+A Workspace with the host's login of Claude Code shares the host's folder of Claude Code,
+`~/.claude` or the one `CLAUDE_CONFIG_DIR` names, as its base. A renewal of the login anywhere holds
+everywhere, and the prompt history `history.jsonl` and `.claude.json` are shared too. Over that
+base, each Workspace keeps the data of its own use in a folder of its own, and reads your settings
+read-only ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)):
+
+- **Its own.** The conversations and auto memory in `projects/`, `sessions/`, `file-history/`,
+  `todos/`, `plans/`, the caches, `plugins/`, and the rest of the places of each use lie in
+  `<data folder>/<name>`, after the Workspace's name. The data folder is
+  `~/.local/share/brood/claude`, or under `$XDG_DATA_HOME`; `brood settings claude.dataFolder
+  <folder>` moves it for the next new container. It may not be the home, hold it, or meet the
+  folders of Claude Code, of `gh`, or Brood's own folders of configuration, cache, and state.
+- **Read-only.** `settings.json`, `CLAUDE.md`, `keybindings.json`, `skills/`, `agents/`,
+  `commands/`, a hook or status line script, and every other entry at the top of the host's folder.
+  Change them on the host; each Workspace sees the change. `brood up` creates the ones the
+  recognised list names where the host lacks them, and names in the phase `claude-data-shared`
+  each entry it does not know.
+- **Plugins.** The plugins installed on the host reach each Workspace read-only at
+  `/brood/claude-plugins`, by `CLAUDE_CODE_PLUGIN_SEED_DIR`. A definition may not mount there, nor
+  set that variable.
+
+A Workspace without the login gets the volume `brood-claude-<name>` as its whole folder of Claude
+Code, and nothing of the host's: Claude Code asks for a sign-in there, and keeps it there. It binds
+no host path for Claude Code, so a Git URL's Workspace in a volume keeps SELinux, and its remote
+user owns the volume. The Workspace's folder then holds nothing it uses.
+
+Under a rootful engine, such as Docker as `root`, a new Workspace whose remote user is root gets
+no login of Claude Code, even where you ask for it: root would write the host's folder as the
+host's root. It keeps its data in the volume, and the phase `claude-login-withheld` says so. Name
+a `remoteUser` other than root in the `devcontainer.json`, as `"remoteUser": "vscode"`, then run
+`brood rebuild <name> --logins host`: a rebuild without `--logins` keeps the logins the container
+has. Brood decides before it pulls the image, so a definition that names no user counts
+as root.
+
+A file `<name>.brood-source` beside the folder names the source it belongs to. A new Workspace of
+the same name and source takes up a folder that is there, and the phase `claude-data-kept` says so.
+One of another source is refused until `brood claude-data rm <name>` removes the folder. A
+symbolic link at the top of the host's folder refuses the start: put the file or folder itself
+there.
 
 ### `gh` in a Workspace
 
@@ -490,6 +562,7 @@ claude.telemetry             true           built-in
 claude.telemetryTraces       true           built-in
 claude.telemetryLogInterval  5000           built-in
 claude.telemetryRepository   true           built-in
+claude.dataFolder            -              built-in
 ```
 
 | Setting | What it does | The option that wins |
@@ -504,7 +577,8 @@ claude.telemetryRepository   true           built-in
 | `start.cloneInto` | the host folder a Git URL is cloned into; the volume at first | `--into`, and `--into ''` for the volume |
 | `telemetry.otlp` | the collector `brood serve` and the Workspaces send to; none at first | `--otlp`, and `OTEL_EXPORTER_OTLP_ENDPOINT` |
 | `telemetry.protocol`, `.metrics`, `.logs`, `.traces`, `.metricInterval` | how and what [`brood serve`](#telemetry-to-a-collector) and the [software in the Workspaces](#telemetry-of-the-workspaces-own-software) send | the [variable of each](#telemetry-to-a-collector) in `containerEnv`, for that container alone |
-| `claude.*` | what Claude Code in the Workspaces sends | the variable of each in `containerEnv`, for that container alone |
+| `claude.telemetry`, `.telemetryTraces`, `.telemetryLogInterval`, `.telemetryRepository` | what Claude Code in the Workspaces sends | the variable of each in `containerEnv`, for that container alone |
+| `claude.dataFolder` | the host folder that holds [each Workspace's data of Claude Code](#claude-codes-data-in-a-workspace); `brood/claude` under `~/.local/share`, or under `$XDG_DATA_HOME`, at first | none |
 
 They hold for `brood` and for the web UI alike, whose dialog *Settings* changes them too. A start
 reads them anew, and a `brood serve` that runs takes up a change of `telemetry.*` within 10
@@ -1137,12 +1211,16 @@ shows the history.
 dark, or as the system has them, the text size and the cursor of the terminals, and whether the chat
 suggests the next prompt. Each such change holds at once, also in a terminal that is open, and stays
 in this browser alone. The sections *Claude Code*, *GitHub*, *Git*, *Git sources*, and *Telemetry*
-change the [settings](#settings) of the host, which `brood` reads too:
+change the [settings](#settings) of the host, which `brood` reads too. Each section offers only its
+topic's keys, and a change in one leaves the others' keys as they were:
 
 - *Claude Code* and *GitHub*: whether Brood installs the program, and whether a local folder's new
   Workspace gets the host's [login](#logins). Claude Code's is a switch of `logins.claude`.
   GitHub's is a choice of `logins.gh`: with a GitHub remote, always, or never. Each leaves the
-  other as it is.
+  other as it is. *GitHub* says that it gives only `gh`'s login and its installation.
+- *Claude Code* also holds the folder of each Workspace's
+  [data of Claude Code](#claude-codes-data-in-a-workspace), `claude.dataFolder`, with *Choose…*,
+  and the telemetry of Claude Code, `claude.telemetry*`.
 - *Git*: the git configuration of a new Workspace, `git.default`, and a form for each
   [git profile](#git-in-a-workspace), with its name, address, and signing key, kept in
   `git.profiles`. A git profile that `git.default` or a container names is not removed: the dialog
@@ -1347,7 +1425,9 @@ Each release's notes on [GitHub](https://github.com/hivevm/brood/releases) say w
 | `brood use <name>` | make a Workspace current |
 | `brood stop <name>` | stop a Workspace and keep its container; `--force` |
 | `brood rebuild <name>` | replace a Workspace's container with one of its definition as it is now; `--no-cache`, `--force`, and the options of `brood up` but `--into` |
-| `brood rm <name>` | remove a Workspace's container; `--force` |
+| `brood rm <name>` | remove a Workspace's container; `--force`, `--claude-data keep\|remove` |
+| `brood claude-data ls` | list the folders of Claude Code's data, with their Workspaces |
+| `brood claude-data rm <name>` | remove a kept folder whose Workspace is gone |
 | `brood ping [<name>]` | place the Brood Server and print its Handshake |
 | `brood restart-server [<name>]` | start the Brood Server of this `brood` |
 | `brood shell [<name>]` | open a terminal Session |

@@ -4,6 +4,7 @@
 mod aside;
 mod build;
 pub mod claude;
+pub mod claude_data;
 pub mod clones;
 pub mod display;
 mod docker;
@@ -168,8 +169,17 @@ pub trait Backend: Send + Sync {
     /// its security options (SEC-selinux-off-and-no-relabel §1).
     fn selinux(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
-    /// Creates the volume `name` unless the engine has it.
-    fn create_volume(&self, name: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+    /// Creates the volume `name` with `labels` unless the engine has it
+    /// (OPS-claude-data-kept-per-workspace §3, §8).
+    fn create_volume(
+        &self,
+        name: &str,
+        labels: &HashMap<String, String>,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Removes the volume `name`; one the engine does not have is no error
+    /// (OPS-claude-data-kept-per-workspace §10, §11).
+    fn remove_volume(&self, name: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     /// Waits until the container ends, and returns its exit code.
     fn wait(&self, container: &str) -> impl Future<Output = Result<i64, CoreError>> + Send;

@@ -91,7 +91,7 @@ pub async fn clone<B: Backend>(
     let name = repo_name(url)?;
     let (mount, user, config, folder) = match target {
         Target::Volume => {
-            backend.create_volume(VOLUME).await?;
+            backend.create_volume(VOLUME, &Default::default()).await?;
             let config = volume_config(backend, &name).await?;
             (volume_mount(), "0".to_string(), config, None)
         }
@@ -376,7 +376,7 @@ async fn volume_config<B: Backend>(backend: &B, name: &str) -> Result<Option<Str
 
 /// Whether the volume holds the clone of `url` already.
 pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<bool, CoreError> {
-    backend.create_volume(VOLUME).await?;
+    backend.create_volume(VOLUME, &Default::default()).await?;
     let config = volume_config(backend, &repo_name(url)?).await?;
     Ok(config.is_some_and(|c| origin_of(&c).is_some_and(|o| same_repository(&o, url))))
 }

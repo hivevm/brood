@@ -11,11 +11,11 @@ use std::process::{Command, Stdio};
 use bollard::Docker;
 use bollard::query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
 
-/// The stub: it names its arguments, its folder, and the files of the configuration it sees,
-/// then ends with 7.
+/// The stub: it names its arguments, its folder, and whether it sees the host's file of the
+/// configuration, then ends with 7.
 const STUB: &str = "#!/bin/sh\n\
                     printf 'stub[%s] in %s sees [%s]\\n' \"$*\" \"$(pwd)\" \
-                    \"$(ls -A \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\" 2>/dev/null | tr '\\n' ' ')\"\n\
+                    \"$(ls -A \"${CLAUDE_CONFIG_DIR:-$HOME/.claude}\" 2>/dev/null | grep -x host-secret)\"\n\
                     exit 7\n";
 
 /// A folder of its own for one test, removed at the end with every Workspace started from it.
@@ -43,20 +43,23 @@ impl Scratch {
 
     /// A folder `<root>/src/<name>` whose Dev Container mounts the stub into the login PATH,
     /// and the host's `~/.claude` itself, as a NUC project does, where `own_mount` asks for it.
+    /// Its remote user is not root, which a rootful engine would withhold Claude Code's login
+    /// from (OPS-claude-data-kept-per-workspace §4).
     fn definition(&self, name: &str, own_mount: bool) -> PathBuf {
         let folder = self.root.join("src").join(name);
         std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
         let (env, shared) = if own_mount {
             (
-                r#""containerEnv": { "CLAUDE_CONFIG_DIR": "/root/.claude" },"#,
-                r#""source=${localEnv:HOME}/.claude,target=/root/.claude,type=bind","#,
+                r#""containerEnv": { "CLAUDE_CONFIG_DIR": "/home/vscode/.claude" },"#,
+                r#""source=${localEnv:HOME}/.claude,target=/home/vscode/.claude,type=bind","#,
             )
         } else {
             ("", "")
         };
         let text = format!(
             r#"{{
-                "image": "debian:bookworm-slim",
+                "image": "mcr.microsoft.com/devcontainers/base:debian",
+                "remoteUser": "vscode",
                 {env}
                 "mounts": [
                     {shared}
@@ -83,6 +86,7 @@ impl Scratch {
             .env_remove("GH_CONFIG_DIR")
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_CACHE_HOME")
+            .env_remove("XDG_DATA_HOME")
             .stdin(Stdio::null());
         command
     }
@@ -157,6 +161,18 @@ async fn workspaces(docker: &Docker) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Whether the engine has the volume `name`.
+fn has_volume(name: &str) -> bool {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let docker = Docker::connect_with_defaults().expect("engine");
+            docker.inspect_volume(name).await.is_ok()
+        })
+}
+
 /// The bind mounts of the Workspace from `folder`: each source and target.
 fn mounts_of(folder: &Path) -> Vec<(String, String)> {
     let folder = std::fs::canonicalize(folder).unwrap().display().to_string();
@@ -224,7 +240,7 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
     assert!(
         stdout.contains(&format!(
-            "stub[-p say hi] in /workspaces/{plain_name} sees [host-secret ]"
+            "stub[-p say hi] in /workspaces/{plain_name} sees [host-secret]"
         )),
         "{stdout}\n{stderr}"
     );
@@ -250,7 +266,7 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert_eq!(status, Some(0), "brood up failed: {stderr}");
     let mounts = mounts_of(&nuc);
     assert!(
-        mounts.contains(&(format!("{home}/.claude"), "/root/.claude".into())),
+        mounts.contains(&(format!("{home}/.claude"), "/home/vscode/.claude".into())),
         "{mounts:?}"
     );
     assert!(
@@ -268,7 +284,7 @@ fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     assert_eq!(status, Some(0), "brood use failed: {stderr}");
     let (status, stdout, stderr) = scratch.brood(&["claude", "-p", "x"]);
     assert_eq!(status, Some(7), "{stdout}\n{stderr}");
-    assert!(stdout.contains("sees [host-secret ]"), "{stdout}\n{stderr}");
+    assert!(stdout.contains("sees [host-secret]"), "{stdout}\n{stderr}");
 }
 
 /// A `curl` that answers as Anthropic's release folder does, with a Claude Code whose own install
@@ -710,4 +726,108 @@ fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_a_runnin
         stderr.contains(&format!("the container of '{name}'")),
         "{stderr}"
     );
+}
+
+// Verifies: OPS-claude-data-kept-per-workspace
+#[test]
+#[ignore = "needs a container engine"]
+fn a_write_by_rename_in_projects_lies_in_the_workspaces_folder_and_the_settings_stay_read_only() {
+    let scratch = Scratch::new("claude-data");
+    let name = format!("brood-cl-data-{}", std::process::id());
+    let home = scratch.home();
+    let folder = scratch.definition(&name, false);
+    let (status, _, stderr) = scratch.brood(&["up", folder.to_str().unwrap()]);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    let (status, _, stderr) = scratch.brood(&["use", &name]);
+    assert_eq!(status, Some(0), "brood use failed: {stderr}");
+    // Claude Code writes a transcript by a temp file and a rename.
+    let write = "mkdir -p \"$CLAUDE_CONFIG_DIR/projects/p\" && \
+                 echo x > \"$CLAUDE_CONFIG_DIR/projects/p/t.tmp\" && \
+                 mv \"$CLAUDE_CONFIG_DIR/projects/p/t.tmp\" \"$CLAUDE_CONFIG_DIR/projects/p/t.jsonl\"";
+    let (status, _, stderr) = scratch.brood(&["exec", "--", "sh", "-c", write]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let own = Path::new(&home).join(format!(
+        ".local/share/brood/claude/{name}/projects/p/t.jsonl"
+    ));
+    assert!(own.exists(), "{own:?}");
+    assert!(!Path::new(&home).join(".claude/projects/p").exists());
+    // The user's settings and an entry brood does not know are read-only; the login's folder is
+    // not.
+    for entry in ["settings.json", "host-secret"] {
+        let write = format!("echo x > \"$CLAUDE_CONFIG_DIR/{entry}\"");
+        let (status, _, _) = scratch.brood(&["exec", "--", "sh", "-c", &write]);
+        assert_ne!(status, Some(0), "{entry} was written");
+    }
+    let rename = "echo x > \"$CLAUDE_CONFIG_DIR/.c.tmp\" && \
+                  mv \"$CLAUDE_CONFIG_DIR/.c.tmp\" \"$CLAUDE_CONFIG_DIR/.credentials.json\"";
+    let (status, _, stderr) = scratch.brood(&["exec", "--", "sh", "-c", rename]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(Path::new(&home).join(".claude/.credentials.json").exists());
+    // The seed of plugins is the host's, read-only.
+    let seed = "test \"$CLAUDE_CODE_PLUGIN_SEED_DIR\" = /brood/claude-plugins && \
+                ! touch /brood/claude-plugins/x";
+    let (status, _, stderr) = scratch.brood(&["exec", "--", "sh", "-c", seed]);
+    assert_eq!(status, Some(0), "{stderr}");
+}
+
+// Verifies: OPS-claude-data-kept-per-workspace
+#[test]
+#[ignore = "needs a container engine"]
+fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_removes_it() {
+    let scratch = Scratch::new("claude-data-rm");
+    let pid = std::process::id();
+    let home = scratch.home();
+    let data = Path::new(&home).join(".local/share/brood/claude");
+    let names = [
+        format!("brood-cl-keep-{pid}"),
+        format!("brood-cl-drop-{pid}"),
+    ];
+    // The second gets no login, and keeps its data in a volume of its own (§8).
+    for (name, logins) in names.iter().zip(["host", "none"]) {
+        let folder = scratch.definition(name, false);
+        let up = ["up", folder.to_str().unwrap(), "--logins", logins];
+        let (status, _, stderr) = scratch.brood(&up);
+        assert_eq!(status, Some(0), "brood up failed: {stderr}");
+        assert!(data.join(name).is_dir(), "{name}");
+    }
+    let volume = format!("brood-claude-{}", names[1]);
+    assert!(has_volume(&volume), "{volume}");
+    // In use, a folder is listed with its Workspace, and cannot be removed alone.
+    let (status, stdout, stderr) = scratch.brood(&["claude-data", "ls"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains(&names[0]), "{stdout}");
+    let (status, _, stderr) = scratch.brood(&["claude-data", "rm", &names[0]]);
+    assert_ne!(status, Some(0));
+    assert!(stderr.contains("--claude-data remove"), "{stderr}");
+    // Without a terminal and without the option, the folder stays; with `remove`, it goes after
+    // the container.
+    let (status, stdout, stderr) = scratch.brood(&["rm", &names[0]]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(stdout.contains("brood claude-data rm"), "{stdout}");
+    assert!(data.join(&names[0]).is_dir());
+    let (status, _, stderr) = scratch.brood(&["rm", &names[1], "--claude-data", "remove"]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(!data.join(&names[1]).exists());
+    assert!(!data.join(format!("{}.brood-source", names[1])).exists());
+    assert!(!has_volume(&volume), "{volume}");
+    // The kept one is listed without a Workspace, and removed with its record.
+    let (_, stdout, _) = scratch.brood(&["claude-data", "ls"]);
+    let line = stdout
+        .lines()
+        .find(|l| l.starts_with(&names[0]))
+        .unwrap_or_default();
+    // The columns stand at fixed places: NAME 24, SIZE 10, WORKSPACE 24, SOURCE; a size such as
+    // `0 B` holds a space.
+    let column = |from: usize, to: usize| line.get(from..to.min(line.len())).unwrap_or("").trim();
+    assert_eq!(column(36, 60), "-", "no Workspace: {stdout}");
+    let size = column(25, 35);
+    assert!(!size.is_empty() && size != "-", "a size: {stdout}");
+    let source = format!("/src/{}", names[0]);
+    assert!(
+        column(61, line.len()).ends_with(&source),
+        "its source: {stdout}"
+    );
+    let (status, _, stderr) = scratch.brood(&["claude-data", "rm", &names[0]]);
+    assert_eq!(status, Some(0), "{stderr}");
+    assert!(!data.join(&names[0]).exists());
 }

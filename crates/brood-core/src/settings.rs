@@ -34,6 +34,7 @@ pub const CLAUDE_TELEMETRY: &str = "claude.telemetry";
 pub const CLAUDE_TRACES: &str = "claude.telemetryTraces";
 pub const CLAUDE_LOG_INTERVAL: &str = "claude.telemetryLogInterval";
 pub const CLAUDE_REPOSITORY: &str = "claude.telemetryRepository";
+pub const CLAUDE_DATA_FOLDER: &str = "claude.dataFolder";
 
 /// The protocols of OTLP, the built-in one first.
 const PROTOCOLS: [&str; 3] = ["http/protobuf", "http/json", "grpc"];
@@ -60,26 +61,58 @@ enum Kind {
     Profiles,
 }
 
-/// Every setting (§2, and OPS-one-collector-shown-per-signal §2).
-const SETTINGS: &[(&str, Kind)] = &[
-    (LOGINS_CLAUDE, Kind::Words(&["on", "off"])),
-    (LOGINS_GH, Kind::Words(&["auto", "on", "off"])),
-    (LOGINS_TRUSTED, Kind::Trusted),
-    (GIT_DEFAULT, Kind::Git),
-    (GIT_PROFILES, Kind::Profiles),
-    (START_CLAUDE, Kind::Flag(true)),
-    (START_GH, Kind::Flag(true)),
-    (START_CLONE_INTO, Kind::Folder),
-    (TELEMETRY_OTLP, Kind::Collector),
-    (TELEMETRY_PROTOCOL, Kind::Protocol),
-    (TELEMETRY_METRICS, Kind::Flag(true)),
-    (TELEMETRY_LOGS, Kind::Flag(true)),
-    (TELEMETRY_TRACES, Kind::Flag(true)),
-    (TELEMETRY_METRIC_INTERVAL, Kind::Interval(60000)),
-    (CLAUDE_TELEMETRY, Kind::Flag(true)),
-    (CLAUDE_TRACES, Kind::Flag(true)),
-    (CLAUDE_LOG_INTERVAL, Kind::Interval(5000)),
-    (CLAUDE_REPOSITORY, Kind::Flag(true)),
+/// The topic a setting belongs to, of which the web UI shows each in a section of its own (§11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Topic {
+    Claude,
+    GitHub,
+    Git,
+    Sources,
+    Telemetry,
+}
+
+impl Topic {
+    /// The topic's word in the API's answer, and its section's in the web UI.
+    pub fn name(self) -> &'static str {
+        match self {
+            Topic::Claude => "claude",
+            Topic::GitHub => "github",
+            Topic::Git => "git",
+            Topic::Sources => "sources",
+            Topic::Telemetry => "telemetry",
+        }
+    }
+}
+
+/// Every setting, with its topic (§2, §11, and OPS-one-collector-shown-per-signal §2).
+const SETTINGS: &[(&str, Kind, Topic)] = &[
+    (LOGINS_CLAUDE, Kind::Words(&["on", "off"]), Topic::Claude),
+    (
+        LOGINS_GH,
+        Kind::Words(&["auto", "on", "off"]),
+        Topic::GitHub,
+    ),
+    (LOGINS_TRUSTED, Kind::Trusted, Topic::Sources),
+    (GIT_DEFAULT, Kind::Git, Topic::Git),
+    (GIT_PROFILES, Kind::Profiles, Topic::Git),
+    (START_CLAUDE, Kind::Flag(true), Topic::Claude),
+    (START_GH, Kind::Flag(true), Topic::GitHub),
+    (START_CLONE_INTO, Kind::Folder, Topic::Sources),
+    (TELEMETRY_OTLP, Kind::Collector, Topic::Telemetry),
+    (TELEMETRY_PROTOCOL, Kind::Protocol, Topic::Telemetry),
+    (TELEMETRY_METRICS, Kind::Flag(true), Topic::Telemetry),
+    (TELEMETRY_LOGS, Kind::Flag(true), Topic::Telemetry),
+    (TELEMETRY_TRACES, Kind::Flag(true), Topic::Telemetry),
+    (
+        TELEMETRY_METRIC_INTERVAL,
+        Kind::Interval(60000),
+        Topic::Telemetry,
+    ),
+    (CLAUDE_TELEMETRY, Kind::Flag(true), Topic::Claude),
+    (CLAUDE_TRACES, Kind::Flag(true), Topic::Claude),
+    (CLAUDE_LOG_INTERVAL, Kind::Interval(5000), Topic::Claude),
+    (CLAUDE_REPOSITORY, Kind::Flag(true), Topic::Claude),
+    (CLAUDE_DATA_FOLDER, Kind::Folder, Topic::Claude),
 ];
 
 impl Kind {
@@ -186,7 +219,10 @@ fn trusted(value: &Value) -> Result<Vec<Trusted>, String> {
 }
 
 fn kind(key: &str) -> Option<Kind> {
-    SETTINGS.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    SETTINGS
+        .iter()
+        .find(|(k, ..)| *k == key)
+        .map(|(_, v, _)| *v)
 }
 
 /// Why the settings were not read or not changed.
@@ -226,6 +262,8 @@ impl std::error::Error for SettingsError {}
 pub struct Listed {
     pub key: &'static str,
     pub value: Value,
+    /// The topic the key belongs to (§11).
+    pub topic: Topic,
     /// `built-in`, `file`, or the name of the variable that wins over both, which only
     /// `telemetry.otlp` has (OPS-one-collector-shown-per-signal §1, §2).
     pub from: String,
@@ -281,6 +319,9 @@ pub struct Filled {
     /// The host folder the settings clone Git URLs into, where the clones of other repositories
     /// lie or come to lie.
     pub clones_in: Option<PathBuf>,
+    /// The folder of the Workspaces' folders of Claude Code's data, where `claude.dataFolder`
+    /// names one (OPS-claude-data-kept-per-workspace §1).
+    pub claude_data: Option<PathBuf>,
     /// The variables by which the Workspace's software sends telemetry, in a new container
     /// (OPS-one-collector-shown-per-signal §8).
     pub telemetry: BTreeMap<String, String>,
@@ -376,9 +417,14 @@ impl Kept {
     pub fn list(&self, env: &dyn Fn(&str) -> Option<String>) -> Vec<Listed> {
         SETTINGS
             .iter()
-            .map(|(key, _)| {
+            .map(|(key, _, topic)| {
                 let (value, from) = self.effective(key, env);
-                Listed { key, value, from }
+                Listed {
+                    key,
+                    value,
+                    topic: *topic,
+                    from,
+                }
             })
             .collect()
     }
@@ -415,6 +461,16 @@ impl Kept {
         self.text(GIT_DEFAULT)
             .and_then(|text| Git::parse(&text).ok())
             .unwrap_or_default()
+    }
+
+    /// The folder of the Workspaces' folders of Claude Code's data: `claude.dataFolder`, else its
+    /// default (OPS-claude-data-kept-per-workspace §1).
+    pub fn claude_data_folder(
+        &self,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<PathBuf, crate::CoreError> {
+        let set = self.text(CLAUDE_DATA_FOLDER).map(PathBuf::from);
+        crate::claude_data::folder_of(set.as_deref(), env)
     }
 
     /// The git profiles, each by its name (SEC-git-config-given-read-only §3).
@@ -576,6 +632,7 @@ impl Kept {
         filled.git_default = self.git_default();
         filled.git_profiles = self.git_profiles();
         filled.clones_in = self.text(START_CLONE_INTO).map(PathBuf::from);
+        filled.claude_data = self.text(CLAUDE_DATA_FOLDER).map(PathBuf::from);
         let (into, is_default) = self.clone_into(source, into.as_deref());
         filled.into_is_default = is_default;
         request.with_claude =
@@ -706,7 +763,7 @@ pub fn change_naming(
 ) -> Result<Kept, SettingsError> {
     for (key, value) in changes {
         let kind = kind(key).ok_or_else(|| {
-            let keys: Vec<&str> = SETTINGS.iter().map(|(k, _)| *k).collect();
+            let keys: Vec<&str> = SETTINGS.iter().map(|(k, ..)| *k).collect();
             SettingsError::Refused(format!(
                 "no setting is named '{key}'; there are {}",
                 keys.join(", ")
@@ -716,6 +773,16 @@ pub fn change_naming(
             kind.check(value).map_err(|why| {
                 SettingsError::Refused(format!("{key} cannot be {}: {why}", kind.shown(value)))
             })?;
+            // Where Claude Code's data lies is judged against the host's folders
+            // (OPS-claude-data-kept-per-workspace §1).
+            if key == CLAUDE_DATA_FOLDER
+                && let Some(folder) = value.as_str()
+                && let Some(why) = crate::claude_data::refused_folder(Path::new(folder), env)
+            {
+                return Err(SettingsError::Refused(format!(
+                    "{key} cannot be {value}: {why}"
+                )));
+            }
         }
     }
     update(env, |values| {
@@ -984,6 +1051,126 @@ mod tests {
     }
 
     #[test]
+    fn each_key_stands_with_its_built_in_value_and_its_topic() {
+        use Topic::*;
+        let listed: Vec<_> = with(json!({}))
+            .list(&|_| None)
+            .into_iter()
+            .map(|l| (l.key, l.value, l.topic))
+            .collect();
+        let expected = [
+            ("logins.claude", json!("on"), Claude),
+            ("logins.gh", json!("auto"), GitHub),
+            ("logins.trusted", json!({}), Sources),
+            ("git.default", json!("host"), Git),
+            ("git.profiles", json!({}), Git),
+            ("start.claude", json!(true), Claude),
+            ("start.gh", json!(true), GitHub),
+            ("start.cloneInto", Value::Null, Sources),
+            ("telemetry.otlp", Value::Null, Telemetry),
+            ("telemetry.protocol", json!("http/protobuf"), Telemetry),
+            ("telemetry.metrics", json!(true), Telemetry),
+            ("telemetry.logs", json!(true), Telemetry),
+            ("telemetry.traces", json!(true), Telemetry),
+            ("telemetry.metricInterval", json!(60000), Telemetry),
+            ("claude.telemetry", json!(true), Claude),
+            ("claude.telemetryTraces", json!(true), Claude),
+            ("claude.telemetryLogInterval", json!(5000), Claude),
+            ("claude.telemetryRepository", json!(true), Claude),
+            ("claude.dataFolder", Value::Null, Claude),
+        ];
+        assert_eq!(listed, expected);
+    }
+
+    /// A value of `kind` other than its built-in one, and allowed beside the others.
+    fn changed(kind: Kind, home: &Path) -> Value {
+        match kind {
+            Kind::Words(words) => json!(words[words.len() - 1]),
+            Kind::Trusted => json!({ "example.com/team/*": "host" }),
+            Kind::Flag(built_in) => json!(!built_in),
+            Kind::Folder => json!(home.join("folder").display().to_string()),
+            Kind::Collector => json!("http://localhost:4318"),
+            Kind::Protocol => json!("grpc"),
+            Kind::Interval(built_in) => json!(built_in + 1000),
+            Kind::Git => json!("none"),
+            Kind::Profiles => json!({ "work": { "name": "Me", "email": "me@work" } }),
+        }
+    }
+
+    #[test]
+    fn a_change_of_each_key_leaves_each_key_of_another_topic_as_it_was() {
+        let home = Home::new("topics");
+        let env = home.env();
+        let values = |kept: &Kept| -> Vec<(&str, Value, Topic)> {
+            let listed = kept.list(&|_| None).into_iter();
+            listed.map(|l| (l.key, l.value, l.topic)).collect()
+        };
+        for (key, kind, topic) in SETTINGS {
+            // Every key set, to a value of its own, then this one changed.
+            let all: Map<String, Value> = SETTINGS
+                .iter()
+                .map(|(k, kind, _)| (k.to_string(), changed(*kind, &home.0)))
+                .collect();
+            home.write(&Value::Object(all).to_string());
+            let before = values(&Kept::read(&env).unwrap());
+            // No container names a git profile here.
+            let named = Named::Asked(Vec::new());
+            let after = change_naming(&env, &set(key, kind.built_in()), named).unwrap();
+            let after = values(&after);
+            assert_ne!(before, after, "{key} changed nothing");
+            for (old, new) in before.iter().zip(&after) {
+                if old.2 != *topic {
+                    assert_eq!(old, new, "a change of {key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_value_of_claude_code_github_or_git_names_nothing_of_another_of_the_three() {
+        let home = Home::new("apart");
+        let env = |name: &str| {
+            let root = home.0.display().to_string();
+            match name {
+                "HOME" => Some(root),
+                "XDG_CONFIG_HOME" => Some(format!("{root}/.config")),
+                _ => None,
+            }
+        };
+        let root = home.0.display().to_string();
+        let refused = [
+            // A key of git names a login or gh.
+            set(GIT_DEFAULT, json!("gh")),
+            set(GIT_DEFAULT, json!("claude")),
+            set(
+                GIT_PROFILES,
+                json!({ "gh": { "name": "Me", "email": "me@x" } }),
+            ),
+            set(
+                GIT_PROFILES,
+                json!({ "claude": { "name": "Me", "email": "me@x" } }),
+            ),
+            // A key of GitHub or of the logins names a git profile.
+            set(LOGINS_GH, json!("work")),
+            set(LOGINS_CLAUDE, json!("work")),
+            // The data folder of Claude Code names gh's folder or that of the git profiles.
+            set(CLAUDE_DATA_FOLDER, json!(format!("{root}/.config/gh"))),
+            set(
+                CLAUDE_DATA_FOLDER,
+                json!(format!("{root}/.config/brood/git")),
+            ),
+        ];
+        home.write(r#"{ "git.profiles": { "work": { "name": "Me", "email": "me@work" } } }"#);
+        for changes in refused {
+            let error = change(&env, &changes).unwrap_err();
+            assert!(matches!(error, SettingsError::Refused(_)), "{changes:?}");
+        }
+        let kept = Kept::read(&env).unwrap();
+        assert_eq!(kept.value(GIT_DEFAULT), json!("host"));
+        assert_eq!(kept.value(CLAUDE_DATA_FOLDER), Value::Null);
+    }
+
+    #[test]
     fn the_file_is_in_the_users_configuration() {
         let env = |pairs: &'static [(&str, &str)]| {
             move |name: &str| {
@@ -1140,7 +1327,7 @@ mod tests {
         // Every setting there is, set.
         let values: Map<String, Value> = SETTINGS
             .iter()
-            .map(|(key, kind)| {
+            .map(|(key, kind, _)| {
                 let value = match kind {
                     Kind::Words(words) => json!(words[words.len() - 1]),
                     Kind::Trusted => json!({ "example.com/team/*": "host" }),
@@ -1175,6 +1362,7 @@ mod tests {
                     git_default: Git::Profile("work".into()),
                     git_profiles: kept.git_profiles(),
                     clones_in: Some("/src".into()),
+                    claude_data: Some("/src".into()),
                     telemetry,
                     collector_port,
                 },

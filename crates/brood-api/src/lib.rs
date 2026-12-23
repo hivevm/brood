@@ -12,6 +12,7 @@ mod settings;
 pub mod telemetry;
 pub mod usage;
 
+mod claude_data;
 mod containers;
 mod conversations;
 mod disks;
@@ -385,6 +386,11 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/events", get(events::<B>))
         .route("/api/v1/workspaces/{name}/terminal", get(terminal::<B>))
         .route("/api/v1/workspaces/{name}", delete(remove::<B>))
+        .route("/api/v1/claude-data", get(claude_data::list::<B>))
+        .route(
+            "/api/v1/claude-data/{name}",
+            delete(claude_data::remove::<B>),
+        )
         .route("/api/v1/workspaces/{name}/stop", post(stop::<B>))
         .route("/api/v1/workspaces/{name}/rebuild", post(rebuild::<B>))
         .route("/api/v1/workspaces/{name}/sessions", get(sessions::<B>))
@@ -568,6 +574,10 @@ pub struct WorkspaceView {
     /// The choice of git its container was created with, so that a client can start it with it
     /// (SEC-git-config-given-read-only §11, §14).
     pub git: Option<String>,
+    /// Its folder of Claude Code's data, which its removal may keep
+    /// (OPS-claude-data-kept-per-workspace §10).
+    #[serde(rename = "claudeData")]
+    pub claude_data: Option<String>,
     /// The ports the daemon forwards for it, each with the error that keeps it closed.
     pub forwards: Vec<ForwardView>,
 }
@@ -618,6 +628,7 @@ impl From<Workspace> for WorkspaceView {
             display: w.display,
             logins: w.logins,
             git: w.git,
+            claude_data: w.claude_data,
             forwards: Vec::new(),
         }
     }
@@ -1863,6 +1874,7 @@ async fn claude<B: Backend>(
         display: false,
         logins: None,
         git: None,
+        claude_data: None,
     };
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);
@@ -2306,6 +2318,10 @@ async fn sessions<B: Backend>(
 #[derive(Deserialize)]
 struct Ending {
     force: Option<bool>,
+    /// What becomes of a removed Workspace's folder of Claude Code's data: `keep`, as without it,
+    /// or `remove` (OPS-claude-data-kept-per-workspace §10).
+    #[serde(rename = "claudeData")]
+    claude_data: Option<String>,
 }
 
 /// The Workspace `name`, which a removal or a stop may end. Without `force`, one in which Sessions
@@ -2395,6 +2411,16 @@ async fn remove<B: Backend>(
     Path(name): Path<String>,
     Query(ending): Query<Ending>,
 ) -> Response {
+    let remove_data = match ending.claude_data.as_deref() {
+        None | Some("keep") => false,
+        Some("remove") => true,
+        Some(other) => {
+            return error(
+                StatusCode::BAD_REQUEST,
+                format!("claudeData takes keep or remove, not '{other}'"),
+            );
+        }
+    };
     if let Err(refused) = may_end(&shared, &name, &ending, "removes").await {
         return *refused;
     }
@@ -2406,15 +2432,59 @@ async fn remove<B: Backend>(
         Ok(file) => file,
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
-    match workspace::remove(&shared.backend, &name, &file).await {
-        Ok(removed) => axum::Json(serde_json::json!({
-            "removed": name,
-            "container": removed.container,
-            "source": removed.source,
-        }))
-        .into_response(),
-        Err(e) => error(StatusCode::BAD_GATEWAY, e.to_string()),
-    }
+    let removed = match workspace::remove(&shared.backend, &name, &file).await {
+        Ok(removed) => removed,
+        Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
+    };
+    // The folder goes only once the container is gone, and only where it was asked for.
+    let label = removed.claude_data.clone().filter(|l| !l.is_empty());
+    let data = match (label, remove_data) {
+        (Some(label), true) => {
+            let (of, asked) = (label.clone(), name.clone());
+            let removed = tokio::task::spawn_blocking(move || {
+                brood_core::claude_data::remove_of(&of, &asked)
+            })
+            .await
+            .unwrap_or_else(|e| Err(brood_core::CoreError::Workspace(e.to_string())));
+            // Its volume goes with the folder, where it bears Brood's label, whether or not the
+            // folder still has its record (OPS-claude-data-kept-per-workspace §8, §10, §11).
+            let removed = match removed {
+                Ok(gone) => brood_core::claude_data::remove_own_volume(&shared.backend, &name)
+                    .await
+                    .map(|_| gone),
+                Err(e) => Err(e),
+            };
+            match removed {
+                // A label without its record names no folder of Brood's, which stays.
+                Ok(gone) => Some(gone.map_or_else(
+                    || serde_json::json!({ "kept": label }),
+                    |g| json_removed(&g),
+                )),
+                Err(e) => {
+                    return error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!(
+                            "the container of '{name}' is removed, its data of Claude Code not: {e}"
+                        ),
+                    );
+                }
+            }
+        }
+        (Some(label), false) => Some(serde_json::json!({ "kept": label })),
+        (None, _) => None,
+    };
+    axum::Json(serde_json::json!({
+        "removed": name,
+        "container": removed.container,
+        "source": removed.source,
+        "claudeData": data,
+    }))
+    .into_response()
+}
+
+/// The answer's word on a folder of Claude Code's data that went.
+fn json_removed(folder: &std::path::Path) -> serde_json::Value {
+    serde_json::json!({ "removed": folder.display().to_string() })
 }
 
 /// The signal that ends a Session, by name or number; `TERM` where none is given.

@@ -35,6 +35,14 @@ const MOUNTED_AT: &str = "/features";
 const FEATURES_AT: &str = "/brood-features";
 const COPY_AT: &str = "/tmp/brood-feature";
 
+/// How often, and how long apart, a start whose commit met a tag that another start's commit
+/// still writes looks for that image before its commit's error stands (§5).
+const COMMITTED_LOOKS: u32 = 120;
+const COMMITTED_PAUSE: std::time::Duration = match cfg!(test) {
+    true => std::time::Duration::from_millis(1),
+    false => std::time::Duration::from_millis(500),
+};
+
 /// A Feature with the digest it installs from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Resolved {
@@ -377,7 +385,7 @@ rm -rf "$d/${p##*/}"
 /// Fetches the Feature into the volume unless its subfolder holds it, and reads its
 /// `devcontainer-feature.json`, refusing what Brood does not interpret (§3, §4).
 async fn fetch<B: Backend>(backend: &B, r: &Resolved) -> Result<FeatureMetadata, CoreError> {
-    backend.create_volume(VOLUME).await?;
+    backend.create_volume(VOLUME, &HashMap::new()).await?;
     let text = match read_metadata(backend, r.hex()).await? {
         Some(text) => text,
         None => {
@@ -430,7 +438,7 @@ async fn read_metadata<B: Backend>(backend: &B, hex: &str) -> Result<Option<Stri
 /// ended. Returns its exit code and output.
 async fn helper<B: Backend>(backend: &B, command: Vec<String>) -> Result<(i64, String), CoreError> {
     backend.pull(HELPER_IMAGE).await?;
-    backend.create_volume(VOLUME).await?;
+    backend.create_volume(VOLUME, &HashMap::new()).await?;
     let container = backend.create(spec(command)).await?;
     let ran = async {
         backend.start(&container).await?;
@@ -671,7 +679,21 @@ async fn install<B: Backend>(
             working_dir: base.working_dir.clone(),
             labels,
         };
-        backend.commit(&container, REPOSITORY, tag, config).await?;
+        if let Err(e) = backend.commit(&container, REPOSITORY, tag, config).await {
+            // Another start of the same base, users, IDs, and Features may have committed the
+            // tag first; its image is the one this would be, as the tag hashes all of them (§5).
+            // The engine may refuse the tag while that commit still writes it, so the image is
+            // looked for a while.
+            let image = format!("{REPOSITORY}:{tag}");
+            let mut looks = 0;
+            while !matches!(backend.image(&image).await, Ok(Some(_))) {
+                looks += 1;
+                if looks == COMMITTED_LOOKS {
+                    return Err(e);
+                }
+                tokio::time::sleep(COMMITTED_PAUSE).await;
+            }
+        }
         Ok(kept)
     }
     .await;
@@ -879,6 +901,30 @@ mod tests {
                 .iter()
                 .any(|c| c.ends_with(&format!("brood-features:{tag}")))
         );
+    }
+
+    #[tokio::test]
+    async fn a_tag_another_start_committed_first_serves_and_a_failed_commit_otherwise_ends_it() {
+        // Verifies: ARC-features-fetched-and-committed
+        // The other start's image stands at once, or only once its commit ends a while later.
+        for standing in [Some(0), Some(30), None] {
+            let backend = FakeBackend {
+                commit_fails: Some(("image already exists".into(), standing)),
+                ..engine(true)
+            };
+            let derived = derive(&backend, &definition(None), Some(IDS), &[], None, &|_| {}).await;
+            match standing {
+                Some(_) => assert!(derived.unwrap().image.starts_with("brood-features:")),
+                None => assert!(
+                    matches!(&derived, Err(CoreError::Engine(m)) if m == "image already exists"),
+                    "{:?}",
+                    derived.map(|d| d.image)
+                ),
+            }
+            // The container of the install is removed either way.
+            let calls = backend.calls.lock().unwrap();
+            assert!(calls.iter().any(|c| c.starts_with("remove")), "{calls:?}");
+        }
     }
 
     #[tokio::test]

@@ -253,6 +253,10 @@ const phaseNames = {
   "logins-by-remote": "gh's login by the GitHub remote",
   "logins-replaced": "In place of the definition",
   "logins-missing": "Sign in",
+  "claude-login-withheld": "Without Claude Code's login",
+  "claude-data": "Claude Code's data",
+  "claude-data-kept": "Claude Code's data, kept",
+  "claude-data-shared": "Read-only from the host",
   "features-replaced": "In place of a Feature",
   "loading-gh": "Loading gh on the host",
   "installing-gh": "Installing gh",
@@ -363,8 +367,10 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       start.name = message.done.name;
       if (rebuild) {
         forgetRuns(start.name);
-        // Without a login of Claude Code from outside, its conversations lay in the container.
-        if (!hasClaude(had?.logins || "none")) forgetChat(start.name);
+        // Its conversations stay in its folder of Claude Code's data, and so does its chat. Those of
+        // a container from before stay in the host's folder, which the new one does not get
+        // (OPS-claude-data-kept-per-workspace §12).
+        if (!had?.claudeData) forgetChat(start.name);
       }
       // Its container stood still before this start, so that a terminal from then is gone. One
       // opened while the start went on runs, and stays.
@@ -438,9 +444,6 @@ const asChoice = (label) => (isChoice(label) ? label : undefined);
 // The label of a container's choice of git, to send again; undefined where it is none
 // (SEC-git-config-given-read-only §11, §14).
 const asGit = (label) => (isGitChoice(label) ? label : undefined);
-
-// Whether `logins`, as a Workspace names them, give Claude Code its login.
-const hasClaude = (logins) => loginSources(logins).claude !== "none";
 
 // Asks `brood serve` to rebuild the Workspace `name`, and the user where Sessions run in it. Hands
 // each line of the answer to `told`. It ends with `declined` where the user keeps the container, and
@@ -833,6 +836,15 @@ $("choose-folder").addEventListener("click", () => chooseFolder(
 $("choose-clone-into").addEventListener("click", () => {
   const field = document.querySelector('[data-host-setting="start.cloneInto"]');
   chooseFolder("Clone Git URLs into a folder", field, (path) => {
+    field.value = path;
+    field.dispatchEvent(new Event("change"));
+  });
+});
+
+// The setting `claude.dataFolder` too (OPS-claude-data-kept-per-workspace §1).
+$("choose-claude-data").addEventListener("click", () => {
+  const field = document.querySelector('[data-host-setting="claude.dataFolder"]');
+  chooseFolder("Keep Claude Code's data in a folder", field, (path) => {
     field.value = path;
     field.dispatchEvent(new Event("change"));
   });
@@ -3412,7 +3424,7 @@ async function endWorkspace(workspace, method, path, question) {
     let answer = await response.json().catch(() => ({}));
     if (response.status === 409) {
       if (!confirm(`${whyItRuns(workspace.name, answer)}\n\n${question}`)) return false;
-      response = await fetch(`${path}?force=true`, { method });
+      response = await fetch(`${path}${path.includes("?") ? "&" : "?"}force=true`, { method });
       answer = await response.json().catch(() => ({}));
     }
     if (!response.ok) throw new Error(answer.error ?? `the request was refused with ${response.status}`);
@@ -3427,9 +3439,10 @@ async function endWorkspace(workspace, method, path, question) {
   return true;
 }
 
-// Removes the container of a Workspace. Answers whether it went.
-async function removeContainer(workspace) {
-  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}`;
+// Removes the container of a Workspace, and its folder of Claude Code's data where `claudeData`
+// is "remove". Answers whether it went.
+async function removeContainer(workspace, claudeData = "keep") {
+  const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}?claudeData=${claudeData}`;
   if (!await endWorkspace(workspace, "DELETE", path, "Remove it all the same?")) return false;
   if (still(workspace)) {
     closeTabs();
@@ -3475,14 +3488,30 @@ function startWorkspace() {
 $("start-workspace").addEventListener("click", startWorkspace);
 $("locked-start").addEventListener("click", startWorkspace);
 
-$("remove-workspace").addEventListener("click", async () => {
+// Asks whether to remove a Workspace, and whether to keep its folder of Claude Code's data, kept
+// at first (OPS-claude-data-kept-per-workspace §10).
+$("remove-workspace").addEventListener("click", () => {
   const workspace = selected;
   $("menu").hidePopover();
   if (!workspace) return;
-  if (!confirm(`Remove ${workspace.name}? Its container goes; ${workspace.source} stays.`)) return;
+  const listed = workspaces.find((w) => w.name === workspace.name) ?? workspace;
+  $("remove-title").textContent = `Remove ${workspace.name}?`;
+  $("remove-source").textContent = workspace.source;
+  $("remove-data").hidden = !listed.claudeData;
+  $("remove-folder").textContent = listed.claudeData ?? "";
+  $("remove-keep").checked = true;
+  $("remove-go").onclick = () => {
+    $("remove").close();
+    removeWorkspace(workspace, $("remove-keep").checked || !listed.claudeData ? "keep" : "remove");
+  };
+  $("remove").showModal();
+});
+$("remove-cancel").addEventListener("click", () => $("remove").close());
+
+async function removeWorkspace(workspace, claudeData) {
   const shown = () => still(workspace) && !$("workspace").hidden;
   const looked = shown();
-  if (!await removeContainer(workspace)) return;
+  if (!await removeContainer(workspace, claudeData)) return;
   // Its chat goes with it: a new Workspace of the same name starts without it.
   forgetChat(workspace.name);
   delete drafts[workspace.name];
@@ -3491,7 +3520,7 @@ $("remove-workspace").addEventListener("click", async () => {
   showMiddle("placeholder");
   $("placeholder").textContent = `${workspace.name} is removed; \`brood up ${workspace.source}\` brings it back.`;
   render();
-});
+}
 
 // Replaces the container of a Workspace with one of its definition as it is now
 // (API-workspace-rebuilt-from-its-definition). The question names what goes with the old one.
@@ -3501,7 +3530,9 @@ $("rebuild-workspace").addEventListener("click", () => {
   if (!workspace) return;
   $("rebuild-title").textContent = `Rebuild ${workspace.name}?`;
   $("rebuild-source").textContent = workspace.source;
-  $("rebuild-conversations").hidden = hasClaude(workspace.logins || "none");
+  $("rebuild-conversations").textContent = workspace.claudeData
+    ? "Its conversations with Claude Code stay in its own folder of Claude Code's data, or without Claude Code's login in its volume, and the new container gets the one its logins ask for."
+    : "Its conversations with Claude Code from before stay in the host's Claude Code folder, where Claude Code on the host finds them; the new container starts with an empty folder of its own.";
   $("rebuild-anew").checked = false;
   $("rebuild-go").onclick = () => {
     $("rebuild").close();
@@ -3509,7 +3540,7 @@ $("rebuild-workspace").addEventListener("click", () => {
   };
   $("rebuild").showModal();
 });
-const hadBy = ({ logins, display, git }) => ({ logins, display, git });
+const hadBy = ({ logins, display, git, claudeData }) => ({ logins, display, git, claudeData });
 $("rebuild-cancel").addEventListener("click", () => $("rebuild").close());
 
 // Rebuilds the Workspace selected with the host's display, which a container gets only when it is

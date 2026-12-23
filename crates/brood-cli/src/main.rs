@@ -85,13 +85,22 @@ enum Command {
     /// Remove a Workspace's container with all it runs. Its clone or host folder stays, so that
     /// `brood up` brings it back. Where Sessions run, brood asks first on a terminal and refuses
     /// elsewhere. Where they cannot be listed, as in a paused Workspace, it refuses. --force
-    /// removes it all the same.
+    /// removes it all the same. On a terminal, brood asks whether to keep its folder of Claude
+    /// Code's data, and keeps it on an empty answer; elsewhere it keeps it.
     Rm {
         /// The name of the Workspace.
         name: String,
         /// Remove it although Sessions run in it.
         #[arg(long)]
         force: bool,
+        /// Keep or remove its folder of Claude Code's data, without asking.
+        #[arg(long, value_name = "keep|remove")]
+        claude_data: Option<ClaudeData>,
+    },
+    /// The folders of Claude Code's data that the Workspaces keep, and those their removal left.
+    ClaudeData {
+        #[command(subcommand)]
+        action: ClaudeDataAction,
     },
     /// Replace a Workspace's container with a new one of its source and its devcontainer.json as they
     /// are now. Its clone or host folder and its volumes stay; what was installed in the container by
@@ -255,6 +264,26 @@ enum Command {
     },
 }
 
+/// What becomes of a removed Workspace's folder of Claude Code's data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum ClaudeData {
+    Keep,
+    Remove,
+}
+
+/// What `brood claude-data` does with the folders of Claude Code's data.
+#[derive(Subcommand)]
+enum ClaudeDataAction {
+    /// List each folder: its name, its source, its Workspace or none, and its size.
+    Ls,
+    /// Remove a folder whose Workspace is gone, with its record. One whose Workspace exists goes
+    /// with `brood rm <name> --claude-data remove`.
+    Rm {
+        /// The folder's name, which is its Workspace's.
+        name: String,
+    },
+}
+
 /// What `brood logins` does with the trusted sources.
 #[derive(Subcommand)]
 enum LoginsAction {
@@ -396,7 +425,12 @@ async fn main() -> ExitCode {
         Command::Ls => ls().await,
         Command::Serve { port, otlp } => serve(port, otlp.as_deref()).await,
         Command::Use { name } => use_workspace(&name).await,
-        Command::Rm { name, force } => rm(&name, force).await,
+        Command::Rm {
+            name,
+            force,
+            claude_data,
+        } => rm(&name, force, claude_data).await,
+        Command::ClaudeData { action } => claude_data(action).await,
         Command::Stop { name, force } => stop(&name, force).await,
         Command::Kill {
             id,
@@ -543,7 +577,28 @@ async fn confirmed(question: String) -> Result<bool, Box<dyn std::error::Error>>
         std::io::stdin().read_line(&mut line).map(|_| line)
     })
     .await??;
-    Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
+    Ok(yes(&answer))
+}
+
+/// Whether an answer to a question agrees; an empty one does not.
+fn yes(answer: &str) -> bool {
+    matches!(answer.trim(), "y" | "Y" | "yes")
+}
+
+/// What becomes of a Workspace's folder of Claude Code's data at its removal: the option's choice,
+/// a keep where it has none or no terminal asks, or none yet where the terminal is to be asked
+/// (OPS-claude-data-kept-per-workspace §10).
+fn claude_data_choice(
+    folder: bool,
+    option: Option<ClaudeData>,
+    terminal: bool,
+) -> Option<ClaudeData> {
+    match (folder, option) {
+        (false, _) => Some(ClaudeData::Keep),
+        (true, Some(choice)) => Some(choice),
+        (true, None) if !terminal => Some(ClaudeData::Keep),
+        (true, None) => None,
+    }
 }
 
 /// `brood settings`: lists the settings, or changes one first
@@ -1086,19 +1141,114 @@ async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
     Ok(())
 }
 
-/// Removes the Workspace `name`, after asking where Sessions run in it (G-14).
-async fn rm(name: &str, force: bool) -> Done {
+/// Removes the Workspace `name`, after asking where Sessions run in it (G-14), and its folder of
+/// Claude Code's data where `claude_data`, or the answer on a terminal, says so; the folder goes
+/// after the container (OPS-claude-data-kept-per-workspace §10).
+async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
     let backend = DockerBackend::connect()?;
     let found = workspace::find(&backend, name).await?;
     if !force {
         agreed(&found, "rm", "removes", "Remove").await?;
     }
+    let folder = found.claude_data.clone().filter(|f| !f.is_empty());
+    let terminal = rustix::termios::isatty(std::io::stdin());
+    let choice = match claude_data_choice(folder.is_some(), claude_data, terminal) {
+        Some(choice) => choice,
+        None => {
+            let folder = folder.as_deref().unwrap_or_default();
+            // Without Claude Code's login, they lie in the Workspace's volume (§8).
+            let volumes = backend.volumes().await?;
+            let at = match brood_core::claude_data::has_own_volume(&volumes, name) {
+                true => {
+                    let volume = brood_core::claude_data::volume_of(name);
+                    format!("{folder} and the volume {volume}")
+                }
+                false => folder.to_string(),
+            };
+            let question = format!(
+                "Remove the conversations and memory of Claude Code of '{name}' in {at} too? \
+                 [y/N] "
+            );
+            match confirmed(question).await? {
+                true => ClaudeData::Remove,
+                false => ClaudeData::Keep,
+            }
+        }
+    };
     let removed = workspace::remove(&backend, name, &workspace::current_file()?).await?;
     println!(
         "removed workspace {name} (container {}); {} stays",
         workspace::short(&removed.container),
         removed.source
     );
+    let Some(folder) = folder else {
+        return Ok(());
+    };
+    match choice {
+        ClaudeData::Keep => println!(
+            "its data of Claude Code stays in {folder}; `brood claude-data rm {name}` removes it"
+        ),
+        ClaudeData::Remove => {
+            let gone = brood_core::claude_data::remove_of(&folder, name)?;
+            // Its volume goes with the folder, whether or not the folder still has its record.
+            if brood_core::claude_data::remove_own_volume(&backend, name).await? {
+                let volume = brood_core::claude_data::volume_of(name);
+                println!("removed its data of Claude Code in the volume {volume}");
+            }
+            match gone {
+                Some(gone) => {
+                    println!("removed its data of Claude Code in {}", gone.display())
+                }
+                None => println!(
+                    "{folder} has no record of brood's beside it, or is gone; anything there stays"
+                ),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `brood claude-data`: lists the folders of Claude Code's data, or removes one whose Workspace is
+/// gone (OPS-claude-data-kept-per-workspace §11).
+async fn claude_data(action: ClaudeDataAction) -> Done {
+    let env = |name: &str| std::env::var(name).ok();
+    let data = settings::Kept::read(&env)?.claude_data_folder(&env)?;
+    let backend = DockerBackend::connect()?;
+    let workspaces = workspace::list(&backend).await?;
+    match action {
+        ClaudeDataAction::Ls => {
+            let volumes = backend.volumes().await?;
+            let sizes = backend.volume_sizes().await?;
+            let kept = brood_core::claude_data::list(&data, &workspaces, &volumes, Some(&sizes))?;
+            if kept.is_empty() {
+                println!("no folder of Claude Code's data in {}", data.display());
+                return Ok(());
+            }
+            println!("{:<24} {:<10} {:<24} SOURCE", "NAME", "SIZE", "WORKSPACE");
+            for folder in kept {
+                println!(
+                    "{:<24} {:<10} {:<24} {}",
+                    folder.name,
+                    bytes(folder.size),
+                    folder.workspace.as_deref().unwrap_or("-"),
+                    folder.source.as_deref().unwrap_or("-")
+                );
+            }
+        }
+        ClaudeDataAction::Rm { name } => {
+            let volume = brood_core::claude_data::volume_of(&name);
+            let volumes = backend.volumes().await?;
+            let has_volume = brood_core::claude_data::has_own_volume(&volumes, &name);
+            let gone = brood_core::claude_data::remove_kept(&data, &name, &workspaces, has_volume)?;
+            if has_volume {
+                backend.remove_volume(&volume).await?;
+            }
+            match gone {
+                Some(folder) => println!("removed {}", folder.display()),
+                None => println!("removed the volume {volume}"),
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1754,7 +1904,27 @@ impl Drop for RawMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{ago, left_lines, listen};
+    use super::{ClaudeData, ago, claude_data_choice, left_lines, listen, yes};
+
+    /// Verifies: OPS-claude-data-kept-per-workspace
+    #[test]
+    fn a_removal_keeps_claude_codes_data_unless_the_option_or_the_terminals_answer_says_remove() {
+        use ClaudeData::{Keep, Remove};
+        let cases = [
+            (false, Some(Remove), true, Some(Keep)),
+            (true, Some(Remove), true, Some(Remove)),
+            (true, Some(Keep), true, Some(Keep)),
+            (true, None, false, Some(Keep)),
+            (true, None, true, None),
+        ];
+        for (folder, option, terminal, want) in cases {
+            let got = claude_data_choice(folder, option, terminal);
+            assert_eq!(got, want, "{folder} {option:?} {terminal}");
+        }
+        for (answer, agreed) in [("\n", false), ("", false), ("n\n", false), ("y\n", true)] {
+            assert_eq!(yes(answer), agreed, "{answer:?}");
+        }
+    }
 
     /// A folder of the test's own, which is not there yet and goes with the test.
     struct Dir(std::path::PathBuf);

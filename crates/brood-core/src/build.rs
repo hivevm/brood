@@ -590,14 +590,22 @@ mod tests {
 
     const BUILD: &str = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
 
-    /// A HOME of the tests' own, where the host's logins lie.
+    /// A HOME of the tests' own, where the host's logins lie, and an `XDG_DATA_HOME` of each
+    /// test's own, by the name of its thread, for the folders of Claude Code's data.
     fn no_env(name: &str) -> Option<String> {
-        (name == "HOME").then(|| {
-            std::env::temp_dir()
-                .join(format!("brood-build-home-{}", std::process::id()))
-                .display()
-                .to_string()
-        })
+        let temp = std::env::temp_dir();
+        match name {
+            "HOME" => Some(temp.join(format!("brood-build-home-{}", std::process::id()))),
+            "XDG_DATA_HOME" => {
+                let test = std::thread::current()
+                    .name()
+                    .unwrap_or("main")
+                    .replace("::", "-");
+                Some(temp.join(format!("brood-build-data-{}/{test}", std::process::id())))
+            }
+            _ => None,
+        }
+        .map(|path| path.display().to_string())
     }
 
     #[tokio::test]
@@ -637,6 +645,7 @@ mod tests {
             *phases.lock().unwrap(),
             [
                 "logins-by-remote",
+                "claude-data",
                 "building",
                 "output",
                 "creating",

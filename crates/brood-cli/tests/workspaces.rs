@@ -50,7 +50,8 @@ impl Scratch {
             .env("HOME", self.root.join("home"))
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("GH_CONFIG_DIR")
-            .env_remove("XDG_CONFIG_HOME");
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_DATA_HOME");
         command
     }
 

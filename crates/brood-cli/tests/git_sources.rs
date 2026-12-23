@@ -129,6 +129,7 @@ impl Fixture {
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("GH_CONFIG_DIR")
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("XDG_DATA_HOME")
             .stdin(Stdio::null())
             .output()
             .expect("run brood");
@@ -385,6 +386,7 @@ fn a_git_url_is_cloned_into_the_volume_and_started() {
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("GH_CONFIG_DIR")
         .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

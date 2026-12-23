@@ -340,8 +340,12 @@ mod tests {
                     "create",
                     "remove new1",
                     "remove new0",
+                    // Without Claude Code's login, its volume, and the remote user asked to give
+                    // it to (OPS-claude-data-kept-per-workspace §8).
+                    "volume brood-claude-alpha",
                     "create",
                     "start new2",
+                    "run new2",
                 ][..],
             ),
             (
@@ -517,6 +521,78 @@ mod tests {
         };
         again(&backend, &env, request, false).await.unwrap();
         assert_eq!(label(&backend), Logins::HOST.to_string());
+    }
+
+    // Verifies: OPS-claude-data-kept-per-workspace
+    #[tokio::test]
+    async fn a_login_withheld_from_root_comes_back_by_a_rebuild_with_logins_host() {
+        let (alpha, env) = source("root", r#"{ "image": "debian" }"#);
+        let mut backend = FakeBackend {
+            rootful: true,
+            ..Default::default()
+        };
+        let request = Request {
+            logins: Some(Logins::HOST),
+            ..Request::default()
+        };
+        let source = alpha.display().to_string();
+        let up = start(
+            || Ok(&backend),
+            &source,
+            None,
+            "1000:1000",
+            &env,
+            request,
+            &|_| {},
+        );
+        up.await.unwrap();
+        let label = |backend: &FakeBackend| {
+            let created = backend.created.lock().unwrap();
+            created.last().unwrap().labels[LOGINS_LABEL].clone()
+        };
+        assert_eq!(label(&backend), "host:gh");
+        backend
+            .info
+            .labels
+            .insert(LOGINS_LABEL.into(), label(&backend));
+        let rebuilt = async |backend: &FakeBackend, request: Request| {
+            let phases = std::sync::Mutex::new(Vec::new());
+            let progress = |p: Phase| phases.lock().unwrap().push(p.key().to_string());
+            rebuild(
+                backend,
+                "alpha",
+                "1000:1000",
+                &env,
+                request,
+                false,
+                &progress,
+            )
+            .await
+            .unwrap();
+            phases.into_inner().unwrap()
+        };
+        // Root still: the login asked for again is withheld again, and the phase says so.
+        let asked = Request {
+            logins: Some(Logins::HOST),
+            ..Request::default()
+        };
+        let phases = rebuilt(&backend, asked.clone()).await;
+        assert!(
+            phases.iter().any(|k| k == "claude-login-withheld"),
+            "{phases:?}"
+        );
+        assert_eq!(label(&backend), "host:gh");
+        // With a remoteUser, a rebuild keeps the label it carries over, and one that asks for the
+        // host's logins gets Claude Code's.
+        define(&alpha, r#"{ "image": "debian", "remoteUser": "vscode" }"#);
+        let phases = rebuilt(&backend, Request::default()).await;
+        assert!(
+            !phases.iter().any(|k| k == "claude-login-withheld"),
+            "{phases:?}"
+        );
+        assert_eq!(label(&backend), "host:gh");
+        rebuilt(&backend, asked).await;
+        assert_eq!(label(&backend), "host");
     }
 
     // Verifies: SEC-git-config-given-read-only
