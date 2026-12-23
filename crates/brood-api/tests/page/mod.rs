@@ -2228,7 +2228,6 @@ async fn a_quick_second_click_in_the_settings_sends_what_it_shows() {
     page.run("answered = 0; holding = true").await;
     let was = page.ask(&format!("{switch}.checked")).await.unwrap();
     let was = was.as_bool().unwrap();
-    let file = home.join(".config/brood/settings.json");
 
     // Two clicks before the reading after the first answers: the switch stays as the second left
     // it, and a third click turns it from there.
@@ -2285,6 +2284,7 @@ async fn a_quick_second_click_in_the_settings_sends_what_it_shows() {
         "document.getElementById('settings-error').textContent !== '' && {field}.value === ''"
     ))
     .await;
+    let file = home.join(".config/brood/settings.json");
     let text = std::fs::read_to_string(&file).unwrap();
     let kept: Value = serde_json::from_str(&text).unwrap();
     assert!(kept["claude.dataFolder"].is_null(), "{kept}");

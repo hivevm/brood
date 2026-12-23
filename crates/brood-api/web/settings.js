@@ -166,7 +166,7 @@ async function request(path, method = "GET", body = undefined) {
   return answer;
 }
 
-// The changes of each key of the host's not yet read back: a reading asked for before the last of
+// For each key of the host, the changes not yet read back: a reading asked for before the last of
 // them shows the key as it was, so it leaves the control as the user set it.
 const changing = {};
 const isChanging = (key) => (changing[key] ?? 0) > 0;
