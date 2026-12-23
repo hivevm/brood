@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2026-12-22
 - **Deciders:** Brood maintainers
-- **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, the web UI's settings of Claude Code and its dialog to remove a Workspace, the setting `claude.dataFolder`, the folder it names, and the host's Claude Code folder
+- **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, the web UI's settings of Claude Code and its dialog to remove a Workspace, the setting `claude.dataFolder`, the folder it names, the volume of a Workspace without the login, and the host's Claude Code folder
 
 ## Context
 
@@ -113,6 +113,7 @@ Where the login is given, the host's folder is the shared base, and its settings
    - The label `brood.claudeData` on the container names the folder.
    - The target is the one [SEC-logins-given-from-host §3](SEC-logins-given-from-host.md) gives,
      also where the login is withheld. `CLAUDE_CONFIG_DIR` names it in the container.
+   - Where the login is withheld, the folder holds nothing the container sees (clause 8).
    - Its refusals of two targets in one another and of `CLAUDE_CONFIG_DIR` in `remoteEnv` hold
      then too.
 3. **Its record.** Brood must write the file `<name>.brood-source` beside the folder, in the data
@@ -122,8 +123,13 @@ Where the login is given, the host's folder is the shared base, and its settings
    - Removing the folder removes its record.
    - A new Workspace may take up a folder that exists only where the record names its source.
    - Brood must then name the folder in the phase `claude-data-kept`.
-   - Otherwise `brood up` must refuse before any call to the engine. The refusal names the folder,
-     both sources, and `brood claude-data rm <name>`.
+   - A folder whose places hold nothing, as where a pull failed, is taken up without that phase.
+   - Otherwise `brood up` must refuse before the engine pulls, builds, or creates anything. The
+     refusal names the folder, both sources, and `brood claude-data rm <name>`.
+   - The volume of clause 8 carries the label `brood.source`, the source as the record names it.
+   - The same holds for it: a new Workspace without the login takes it up only where the label
+     names its source. Otherwise, or without the label, `brood up` must refuse it as it refuses
+     a folder.
 4. **The base.** Where the Workspace gets the host's login of Claude Code, the host's folder is
    the base.
    - Brood must bind the host's folder writable at the target, as that ADR's clause 3 says.
@@ -164,8 +170,8 @@ Where the login is given, the host's folder is the shared base, and its settings
      `workflows/`, and `themes/`.
    - It creates a folder with the mode `0700`, and a file with the mode `0600`. A `.json` file
      holds `{}`, and `CLAUDE.md` is empty.
-   - `brood up` must refuse before any call to the engine where such an entry is a symbolic link,
-     wherever it leads. The refusal names the entry.
+   - `brood up` must refuse where such an entry is a symbolic link, wherever it leads. It refuses
+     before the engine pulls, builds, or creates anything. The refusal names the entry.
    - Brood must bind the host's `plugins/` read-only at `/brood/claude-plugins`. Where it is
      missing, Brood must create it first, with the mode `0700`.
    - The same refusal holds where the host's `plugins/` is a symbolic link.
@@ -188,15 +194,23 @@ Where the login is given, the host's folder is the shared base, and its settings
    - `remote-settings.json`, `remote-settings-consent.json`, `policy-limits.json`, and its
      `.stamp.json`: Claude Code fetches and rewrites them, and removes them at a sign-out.
    - `brood-core` must keep this list in one place, beside that of clause 5.
-8. **Withheld.** Where the login is withheld, Brood must bind the subfolder `config` of the
-   Workspace's folder writable at the target, and nothing of the host's folder.
-   - No place of clause 5 lies in `config`. So what such a Workspace writes never reaches a later
-     start with the login.
-   - Brood must bind nothing of clause 6, and must write no `.claude.json` into the folder.
-   - Claude Code then keeps its own `.claude.json` in `config`, and asks for a sign-in.
-   - A sign-in in such a Workspace stays in `config`.
+8. **Withheld.** Where the login is withheld, Brood must mount the volume `brood-claude-<name>`
+   writable at the target. It must mount nothing of the host's folder or of the Workspace's folder.
+   - Brood must create the volume before the container, where it is missing, with the label of
+     clause 3.
+   - So such a Workspace binds no host path for Claude Code. A Git URL's Workspace in a volume
+     keeps SELinux ([SEC-selinux-off-and-no-relabel §3](SEC-selinux-off-and-no-relabel.md)).
+   - After the start, Brood must give the target to the remote user by `chown -R -h` as root.
+     [ARC-git-urls-cloned-by-helper §7](ARC-git-urls-cloned-by-helper.md) does the same for a
+     clone.
+   - No place of clause 5 lies in the volume. So what such a Workspace writes never reaches a
+     later start with the login.
+   - Brood must bind nothing of clause 6, and must write no `.claude.json` into the volume.
+   - Claude Code then keeps its own `.claude.json` in the volume, and asks for a sign-in.
+   - A sign-in in such a Workspace stays in the volume.
 9. **Rebuilt.** A rebuild keeps the Workspace's folder and binds it again, as the choice of logins
    of the new container asks.
+   - It keeps the volume of clause 8 too, and mounts it again where the login is withheld.
 10. **Removed.** Removing a Workspace asks whether to keep its folder.
     - On a terminal, `brood rm <name>` must ask. `--claude-data keep` and `--claude-data remove`
       answer without asking.
@@ -206,19 +220,26 @@ Where the login is given, the host's folder is the shared base, and its settings
     - The web UI's dialog to remove a Workspace must ask, with keeping preset.
     - Brood must remove a folder only after the container is removed. It must follow no symbolic
       link.
+    - The answer holds for the Workspace's folder and its volume of clause 8 alike.
 11. **Kept folders.** A folder whose Workspace is gone stays until the user removes it.
     - `brood claude-data ls` must list each folder: its name, its source, its Workspace or none, and
       its size.
     - `brood claude-data rm <name>` must remove one whose Workspace is gone.
     - It and the measure of a size must follow no symbolic link.
     - It must refuse one whose Workspace exists.
+    - A volume of clause 8 counts as part of its folder. The list measures it with the folder, and
+      the removal removes both.
+    - `brood claude-data ls` must list a volume whose folder is gone, by its label.
+      `brood claude-data rm <name>` must remove it, unless a Workspace of that name exists.
+    - A volume of that name without the label is none of Brood's. Brood must neither list nor
+      remove it.
     - The API must offer the same list and removal. It measures a size only when asked.
 12. **Workspaces from before.** A container from before this layout is refused at its start
     until it is rebuilt.
     - Brood tells it by a mount of the host's Claude Code folder without the label
       `brood.claudeData`.
-    - `brood up` must refuse its start before any call to the engine. The refusal names the
-      Workspace and `brood rebuild <name>`.
+    - `brood up` must refuse its start before the engine starts it, or pulls, builds, or creates
+      anything. The refusal names the Workspace and `brood rebuild <name>`.
     - Its rebuild makes it anew in this layout, with a new, empty data folder.
     - Brood copies nothing of the host's folder into it. The host's copy stays as it is.
 13. **Named.** `brood up` and the API's start must name the Workspace's folder in the phase
@@ -283,11 +304,19 @@ None.
 - **Removing kept folders always, or keeping them always** — the first loses the transcripts and
   auto memory of a container the user only meant to recreate. The second lets the folders grow
   without a word. Asking costs one question.
-- **Copy nothing on the move of an old Workspace** — the overlay hides the host's `projects/`. Its
-  conversations would vanish from G-36's list after a rebuild. Copying one folder keeps them, and
-  the host keeps its own.
-- **Copy the whole host `projects/` on that move** — that is the shared history the change ends. It
-  would give a Workspace every other project's transcripts.
+- **Copy the Workspace's own folder of `projects/` on the rebuild of an old Workspace** — the
+  overlay hides the host's `projects/`, so its conversations leave G-36's list after the rebuild.
+  A copy of the one folder of its path would keep them. Rejected: the maintainer decided on
+  2026-12-22 that the Workspaces of an older Brood need not work on. The conversations are not
+  lost; they stay in the host's folder, where the host's Claude Code still reaches them. The copy
+  would need code that reads the shared `projects/` and derives the slug of a path, the mixing
+  this change ends.
+- **The subfolder `config` of the Workspace's folder, where the login is withheld** — a bind of a
+  host path. Under SELinux every Workspace would run with `label=disable`, the Git URL's in a
+  volume included. Under a rootless engine its remote user, who gets no host IDs there, could not
+  write the folder of mode `0700`. Rejected on the review of 2026-12-23: a volume keeps both.
+- **Copy the whole host `projects/` on that rebuild** — that is the shared history the change ends.
+  It would give a Workspace every other project's transcripts.
 
 ## Sources / Prior art
 
@@ -335,6 +364,9 @@ None.
 - Positive: `claude agents --json` sees the sessions of its own Workspace alone, so G-36's states
   come right.
 - Positive: the data lies on the disk the user names, and its size can be listed and removed.
+- Positive: a Workspace without the login binds no host path for Claude Code. A Git URL's
+  Workspace in a volume keeps the engine's SELinux separation. Its remote user can write the
+  target under a rootless engine too.
 - Negative: `.claude.json` stays shared and writable. A Workspace may add a user-scope MCP server,
   a command that every Workspace with the login then runs. The host's `claude` runs it too, where
   the host sets `CLAUDE_CONFIG_DIR`. It may also
@@ -376,6 +408,8 @@ None.
 - Negative: a change on the host that rewrites a bound file by rename reaches a running Workspace
   only at its next start. Claude Code and most editors write so.
 - Negative: a Workspace without the login starts blank and asks for a sign-in and its onboarding.
+- Negative: the data of a Workspace without the login lies in the engine, not in the data folder.
+  A user who looks for it on the host finds the record and an empty folder.
 - Negative: a folder of the same name and another source refuses the start until the user removes
   it.
 - Follow-ups:
@@ -409,12 +443,21 @@ Each test cites this ADR with a `Verifies:` marker. Tickets write them; none exi
 - A unit test finds the record beside the folder, and no bind that reaches it.
 - A unit test creates each missing entry of clause 6 on the host, with its mode, before it binds
   it. It creates a missing `plugins/` too.
-- A unit test refuses, before any call to the engine, an entry bound read-only that is a symbolic
-  link. It refuses one that leads into the host's folder too, and such a `plugins/`.
+- A unit test refuses an entry bound read-only that is a symbolic link. It refuses before the
+  engine pulls, builds, or creates anything. It refuses one that leads into the host's folder too,
+  and such a `plugins/`.
 - A unit test creates each missing place of clause 5 in the host's folder, with the mode `0700`.
 - A test of `brood claude-data rm` and of the size follows no symbolic link out of the folder.
-- A unit test without the login finds the subfolder `config` bound at the target, and no place of
-  clause 5.
+- A unit test without the login finds the volume `brood-claude-<name>` mounted at the target. It
+  finds no bind of a host path for Claude Code, and no place of clause 5.
+- A unit test without the login finds the volume created before the container, and the target
+  given to the remote user after the start.
+- A unit test of a Git URL's Workspace in a volume without the login finds no `label=disable`
+  ([SEC-selinux-off-and-no-relabel §3](SEC-selinux-off-and-no-relabel.md)).
+- A test of the removal with `remove` removes the volume too; with `keep`, it stays.
+- A unit test creates the volume with its source. It refuses one of another source, or without the
+  label, before the engine pulls, builds, or creates anything, and names one of the same.
+- A unit test lists a volume whose folder is gone by its label, and removes it.
 - A unit test finds the phase `claude-data` with the folder, and whether the base and the
   settings come from the host.
 - A test of `brood claude-data ls` lists a kept folder with its source and no Workspace, and one
