@@ -27,7 +27,8 @@ pub mod trust;
 pub mod workspace;
 
 pub use brood_devcontainer::{
-    Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol, PortsAttributes, vscode,
+    AppPort, Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol,
+    PortsAttributes, vscode,
 };
 pub use docker::DockerBackend;
 pub use place::{BROOD_VERSION, Servers, open_tunnel, restart_server, servers, target_for};
@@ -334,15 +335,15 @@ pub struct ContainerInfo {
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
     /// The `forwardPorts` of its `devcontainer.metadata` label
-    /// (API-forwards-held-by-one-daemon §2).
+    /// (API-daemon-exposes-app-ports §2).
     pub forward_ports: Vec<u16>,
-    /// Its `portsAttributes` and `otherPortsAttributes` (API-forwards-held-by-one-daemon §2).
+    /// Its `portsAttributes` and `otherPortsAttributes` (API-daemon-exposes-app-ports §2).
     pub ports_attributes: brood_devcontainer::PortsAttributes,
     /// Whether it shares the host's network, where its ports are the host's already and none is
     /// forwarded as found.
     pub host_network: bool,
     /// Its labels, as the engine names them: Brood's own records of what the holder of its
-    /// forwards reads, such as `appPort` (API-forwards-held-by-one-daemon §13).
+    /// forwards reads, such as `appPort` (API-daemon-exposes-app-ports §13).
     pub labels: std::collections::HashMap<String, String>,
     /// The host paths it binds, each with its target, as the engine names them: what it was
     /// created with, which a start of it keeps (SEC-home-mounted-by-named-folders §5).
@@ -639,6 +640,12 @@ pub enum CoreError {
         logins: Vec<claude::Login>,
         message: String,
     },
+    /// A Git URL's container exposes its ports on the host's `addresses`, which its start does not
+    /// allow (API-daemon-exposes-app-ports §15); `message` says what to do.
+    Exposure {
+        addresses: Vec<std::net::SocketAddr>,
+        message: String,
+    },
     /// A Workspace could not be named, started, or found; the text says why and what to do.
     Workspace(String),
 }
@@ -674,7 +681,9 @@ impl fmt::Display for CoreError {
                  definition runs commands on the host unasked",
                 file.display()
             ),
-            Self::Logins { message, .. } | Self::Workspace(message) => write!(f, "{message}"),
+            Self::Logins { message, .. }
+            | Self::Exposure { message, .. }
+            | Self::Workspace(message) => write!(f, "{message}"),
         }
     }
 }

@@ -1,10 +1,10 @@
 //! Forwarded ports on the host: each listens on `127.0.0.1` at the container's port, or the next
 //! free one, and carries each connection through the Exec Tunnel by the call `Connect`. The ports
 //! a process in the container opens are found by the call `WatchPorts`
-//! (API-forwards-held-by-one-daemon §3, §5, §6).
+//! (API-daemon-exposes-app-ports §3, §5, §6).
 
 use std::fmt;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use brood_proto::v1::connect_input::Input;
 use brood_proto::v1::{
@@ -21,6 +21,8 @@ use crate::Connection;
 #[derive(Debug)]
 pub struct PortTaken {
     pub port: u16,
+    /// The host address it was opened on: `127.0.0.1`, or one an `appPort` names.
+    pub address: IpAddr,
     pub error: std::io::Error,
 }
 
@@ -28,8 +30,9 @@ impl fmt::Display for PortTaken {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "brood cannot listen on 127.0.0.1:{}: {}",
-            self.port, self.error
+            "brood cannot listen on {}: {}",
+            SocketAddr::new(self.address, self.port),
+            self.error
         )
     }
 }
@@ -38,13 +41,25 @@ impl std::error::Error for PortTaken {}
 
 /// Listens on the host's `127.0.0.1` at `port`.
 pub async fn listen(port: u16) -> Result<TcpListener, PortTaken> {
-    TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
+    listen_on(LOOPBACK, port).await
+}
+
+/// The host's loopback, where every forward is served but an `appPort` that names an address.
+const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+/// Listens on the host's `address` at `port` (API-daemon-exposes-app-ports §13).
+async fn listen_on(address: IpAddr, port: u16) -> Result<TcpListener, PortTaken> {
+    TcpListener::bind(SocketAddr::new(address, port))
         .await
-        .map_err(|error| PortTaken { port, error })
+        .map_err(|error| PortTaken {
+            port,
+            address,
+            error,
+        })
 }
 
 /// How a holder forwards a port, from `portsAttributes` and `otherPortsAttributes`
-/// (API-forwards-held-by-one-daemon §5, §6, §7).
+/// (API-daemon-exposes-app-ports §5, §6, §7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rule {
     pub label: Option<String>,
@@ -54,8 +69,11 @@ pub struct Rule {
     /// The protocol shown with the port, such as `http`.
     pub protocol: Option<String>,
     /// The host port that serves it, where it is not the same number: a pair of `appPort`
-    /// (API-forwards-held-by-one-daemon §13).
+    /// (API-daemon-exposes-app-ports §13).
     pub host_port: Option<u16>,
+    /// The host address it is served on, where an `appPort` names one; else `127.0.0.1`
+    /// (API-daemon-exposes-app-ports §13).
+    pub address: Option<IpAddr>,
 }
 
 /// What a holder does with a port it found listening.
@@ -76,6 +94,8 @@ pub enum Auto {
 pub struct Forward {
     pub port: u16,
     pub host_port: Option<u16>,
+    /// The host address it is served on, where it is not `127.0.0.1`.
+    pub address: Option<IpAddr>,
     pub label: Option<String>,
     pub protocol: Option<String>,
     /// Whether a process opened it, rather than the Definition naming it.
@@ -103,29 +123,34 @@ pub enum Ended {
     Listener(std::io::Error),
 }
 
-/// Listens on the host's `127.0.0.1` at `port`, or at the next free port above it unless
-/// `require_local_port` (§6).
+/// Listens on the host's `address` at `port`, or at the next free port above it unless
+/// `require_local_port` (§6, §13).
 pub async fn listen_near(
+    address: IpAddr,
     port: u16,
     require_local_port: bool,
 ) -> Result<(u16, TcpListener), PortTaken> {
-    let taken = match listen(port).await {
+    let taken = match listen_on(address, port).await {
         Ok(listener) => return Ok((port, listener)),
         Err(taken) if require_local_port => return Err(taken),
         Err(taken) => taken,
     };
     for next in port.saturating_add(1)..=u16::MAX {
-        if let Ok(listener) = listen(next).await {
+        if let Ok(listener) = listen_on(address, next).await {
             return Ok((next, listener));
         }
     }
     Err(taken)
 }
 
-/// Binds UDP on the host's `127.0.0.1` at `port`, or at the next free port above it unless
-/// `require_local_port` (§6).
-pub async fn bind_near(port: u16, require_local_port: bool) -> Result<(u16, UdpSocket), PortTaken> {
-    let bind = |port: u16| UdpSocket::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
+/// Binds UDP on the host's `address` at `port`, or at the next free port above it unless
+/// `require_local_port` (§6, §13).
+pub async fn bind_near(
+    address: IpAddr,
+    port: u16,
+    require_local_port: bool,
+) -> Result<(u16, UdpSocket), PortTaken> {
+    let bind = |port: u16| UdpSocket::bind(SocketAddr::new(address, port));
     let error = match bind(port).await {
         Ok(socket) => return Ok((port, socket)),
         Err(error) => error,
@@ -137,7 +162,11 @@ pub async fn bind_near(port: u16, require_local_port: bool) -> Result<(u16, UdpS
             }
         }
     }
-    Err(PortTaken { port, error })
+    Err(PortTaken {
+        port,
+        address,
+        error,
+    })
 }
 
 /// Carries the datagrams `socket` receives to `port` in the Workspace by the call `Datagrams`,
@@ -216,6 +245,7 @@ pub async fn hold(
         let mut forward = Forward {
             port,
             host_port: None,
+            address: rule.address,
             label: rule.label.clone(),
             protocol: if udp {
                 Some("udp".to_string())
@@ -227,32 +257,42 @@ pub async fn hold(
         };
         let handle = connection.clone_handle();
         let opened = if udp {
-            bind_near(rule.host_port.unwrap_or(port), rule.require_local_port)
-                .await
-                .map(|(host_port, socket)| {
-                    let broke = broke.clone();
-                    let task = Serving::spawn(async move {
-                        if let Err(e) = serve_datagrams(&handle, socket, port).await {
-                            let _ = broke.send(e);
-                        }
-                    });
-                    (host_port, task)
-                })
+            let address = rule.address.unwrap_or(LOOPBACK);
+            bind_near(
+                address,
+                rule.host_port.unwrap_or(port),
+                rule.require_local_port,
+            )
+            .await
+            .map(|(host_port, socket)| {
+                let broke = broke.clone();
+                let task = Serving::spawn(async move {
+                    if let Err(e) = serve_datagrams(&handle, socket, port).await {
+                        let _ = broke.send(e);
+                    }
+                });
+                (host_port, task)
+            })
         } else {
-            listen_near(rule.host_port.unwrap_or(port), rule.require_local_port)
-                .await
-                .map(|(host_port, listener)| {
-                    let (failed, broke) = (failed.clone(), broke.clone());
-                    let task = Serving::spawn(async move {
-                        let served = serve(&handle, listener, port, move |e| {
-                            let _ = failed.send(e);
-                        });
-                        if let Err(e) = served.await {
-                            let _ = broke.send(e);
-                        }
+            let address = rule.address.unwrap_or(LOOPBACK);
+            listen_near(
+                address,
+                rule.host_port.unwrap_or(port),
+                rule.require_local_port,
+            )
+            .await
+            .map(|(host_port, listener)| {
+                let (failed, broke) = (failed.clone(), broke.clone());
+                let task = Serving::spawn(async move {
+                    let served = serve(&handle, listener, port, move |e| {
+                        let _ = failed.send(e);
                     });
-                    (host_port, task)
-                })
+                    if let Err(e) = served.await {
+                        let _ = broke.send(e);
+                    }
+                });
+                (host_port, task)
+            })
         };
         let handle = match opened {
             Ok((host_port, task)) => {

@@ -122,7 +122,7 @@ function renderDetails() {
   $("env-container").title = w.container ?? "";
   showStorage($("workspace-storage"), w.container, storageUrl("workspaces", w.name));
   // Each forward: one served over TCP is a link to its address on the host, opened in a new tab
-  // (API-forwards-held-by-one-daemon §14).
+  // (API-daemon-exposes-app-ports §14).
   const forwards = (w.forwards ?? []).map((f) => {
     const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
     return element("li", {}, served
@@ -311,8 +311,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
-  // What was allowed to run on the host holds for this start alone.
-  const { hostCommand, ...again } = request;
+  // What was allowed to run on the host, or to be exposed, holds for this start alone.
+  const { hostCommand, allowExposure, ...again } = request;
   const start = {
     // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
     // runs.
@@ -328,6 +328,9 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     hostCommand: null,
     // The host's paths and variables it was refused for, each with whether the user checked it.
     access: null,
+    // The host addresses its container exposes on, which it was refused for
+    // (API-daemon-exposes-app-ports §15).
+    exposure: null,
     // Whether its Workspace opens by itself once it runs, while the user still looks at the start.
     follow: true,
     log: element("ol", { className: "phases" }),
@@ -396,6 +399,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
         setTimeout(() => { $("start-with-command").disabled = false; }, 1000);
       }
       start.access = message.hostAccess ? accessAsked(message.hostAccess) : null;
+      start.exposure = message.exposure ?? null;
       end("failed");
     }
     if (start === shownStart && atEnd) view.scrollTop = view.scrollHeight;
@@ -496,6 +500,8 @@ function renderStart() {
   $("start-command-text").textContent = start.hostCommand ?? "";
   $("start-command-changed").hidden = !start.isOtherCommand;
   $("start-access").hidden = !start.access;
+  $("start-exposure").hidden = !start.exposure;
+  $("start-exposure-addresses").textContent = (start.exposure ?? []).join(", ");
   if (accessShown !== start.access) showAccess(start.access);
 }
 
@@ -550,6 +556,12 @@ $("start-settings").addEventListener("click", () => openSettings(shownStart.logi
 $("start-with-command").addEventListener("click", () => {
   const { request, source, label, hostCommand } = shownStart;
   begin({ ...request, hostCommand }, source, label);
+});
+// A Git URL's container exposes its ports only by the user's word for this start
+// (API-daemon-exposes-app-ports §15).
+$("start-with-exposure").addEventListener("click", () => {
+  const { request, source, label } = shownStart;
+  begin({ ...request, allowExposure: true }, source, label);
 });
 $("start-with-access").addEventListener("click", () => {
   const { request, source, label, access } = shownStart;
@@ -3251,13 +3263,22 @@ setInterval(() => {
   if (selected && seen && !document.hidden) loadSessions();
 }, 3000);
 
+// The host of a forward on `address`: the loopback for one on every address, else that address
+// (API-daemon-exposes-app-ports §14).
+function linkHost(address) {
+  if (!address) return "localhost";
+  if (address === "0.0.0.0") return "127.0.0.1";
+  if (address === "::") return "[::1]";
+  return address.includes(":") ? `[${address}]` : address;
+}
+
 // The address of a forward on the host, as the browser there opens it.
 function forwardUrl(f) {
-  return `${f.protocol === "https" ? "https" : "http"}://localhost:${f.host_port}`;
+  return `${f.protocol === "https" ? "https" : "http"}://${linkHost(f.address)}:${f.host_port}`;
 }
 
 // A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-// the error that keeps it closed (API-forwards-held-by-one-daemon §11).
+// the error that keeps it closed (API-daemon-exposes-app-ports §11).
 function forwardText(f) {
   // A port of the host the Workspace reaches (SEC-host-ports-refuse-the-engine §5).
   if (f.toHost) {
@@ -3268,7 +3289,8 @@ function forwardText(f) {
   const about = [f.label, f.found ? "found" : null].filter(Boolean).join(", ");
   const named = `port ${f.port}${about ? ` (${about})` : ""}`;
   if (f.error) return `${named}: ${f.error}`;
-  return `${f.protocol ?? "http"}://127.0.0.1:${f.host_port} → ${named}`;
+  const at = f.address ? (f.address.includes(":") ? `[${f.address}]` : f.address) : "127.0.0.1";
+  return `${f.protocol ?? "http"}://${at}:${f.host_port} → ${named}`;
 }
 
 // Opens a Session to write to it, or watches it: a watcher sees the output and types nothing

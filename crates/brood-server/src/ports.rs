@@ -1,5 +1,5 @@
 //! The ports processes in the container listen on, read from `/proc/net` and streamed as they
-//! start and stop (API-forwards-held-by-one-daemon §3). The server itself listens on no port.
+//! start and stop (API-daemon-exposes-app-ports §3). The server itself listens on no port.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn the_tables_of_a_folder_are_read_by_transport() {
-        //! Verifies: API-forwards-held-by-one-daemon G-18
+        //! Verifies: API-daemon-exposes-app-ports G-18
         let dir = std::env::temp_dir().join(format!("brood-proc-net-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tcp"), TCP).unwrap();

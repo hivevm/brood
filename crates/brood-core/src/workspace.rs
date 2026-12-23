@@ -29,8 +29,11 @@ pub const SOURCE_LABEL: &str = "brood.source";
 /// (API-subset-grown-by-accepted-adrs §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
 /// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
-/// commas (API-forwards-held-by-one-daemon §13).
+/// commas (API-daemon-exposes-app-ports §13).
 pub const APP_PORTS_LABEL: &str = "brood.app-ports";
+/// The label that records each `appPort` exposed on a host address, as `<address>:<host port>`
+/// separated by commas, an IPv6 address in brackets (API-daemon-exposes-app-ports §15).
+pub const EXPOSED_LABEL: &str = "brood.exposed";
 /// The label that records the ports of the host's loopback the Workspace reaches, separated by
 /// commas (SEC-host-ports-refuse-the-engine §4).
 pub const HOST_PORTS_LABEL: &str = "brood.host-ports";
@@ -57,6 +60,18 @@ pub fn host_ports_of(labels: &HashMap<String, String>) -> Vec<u16> {
         .unwrap_or_default()
 }
 
+/// The host addresses and ports of `EXPOSED_LABEL`; an entry it cannot read is passed by.
+pub fn exposed_of(labels: &HashMap<String, String>) -> Vec<std::net::SocketAddr> {
+    labels
+        .get(EXPOSED_LABEL)
+        .map(|text| {
+            text.split(',')
+                .filter_map(|entry| entry.trim().parse().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The pairs of `host:container` of `APP_PORTS_LABEL`; an entry it cannot read is passed by.
 pub fn app_ports_of(labels: &HashMap<String, String>) -> Vec<brood_devcontainer::AppPort> {
     labels
@@ -68,6 +83,7 @@ pub fn app_ports_of(labels: &HashMap<String, String>) -> Vec<brood_devcontainer:
                     Some(brood_devcontainer::AppPort {
                         host: host.trim().parse().ok()?,
                         container: container.trim().parse().ok()?,
+                        address: None,
                     })
                 })
                 .collect()
@@ -824,6 +840,9 @@ pub struct Request {
     /// (SEC-host-ports-refuse-the-engine §4). Only `brood up` and `brood rebuild` ask it; the API
     /// leaves it unasked.
     pub allow_host_ports: bool,
+    /// Let a Git URL's Definition expose an `appPort` on the host address it names
+    /// (API-daemon-exposes-app-ports §15).
+    pub allow_exposure: bool,
     /// The host's paths and variables a Git URL's Definition may reach
     /// (SEC-host-access-asked-each-start §4).
     pub allowed: Allowed,
@@ -1280,6 +1299,30 @@ pub fn host_ports(plan: &Plan) -> Vec<u16> {
     }
 }
 
+/// Each `appPort` of the Workspace of `plan` exposed on the host address it names, with its host
+/// port: for a Git URL's Definition only where the user allowed it
+/// (API-daemon-exposes-app-ports §15).
+pub fn exposed(plan: &Plan) -> Vec<std::net::SocketAddr> {
+    if plan.from_url && !plan.request.allow_exposure {
+        return Vec::new();
+    }
+    named_exposures(&plan.definition)
+}
+
+/// Each `appPort` of `definition` that names a host address, with its host port.
+fn named_exposures(definition: &Definition) -> Vec<std::net::SocketAddr> {
+    let ports = definition.app_ports.iter();
+    ports
+        .filter_map(|p| Some(std::net::SocketAddr::new(p.address?, p.host)))
+        .collect()
+}
+
+/// The entries of `EXPOSED_LABEL` for `exposed`.
+fn exposed_text(exposed: &[std::net::SocketAddr]) -> String {
+    let entries: Vec<String> = exposed.iter().map(ToString::to_string).collect();
+    entries.join(",")
+}
+
 /// The container a planned Workspace is created from: its Definition's image, mounts, user, and
 /// environment, with the labels that record it.
 pub fn spec(plan: &Plan) -> ContainerSpec {
@@ -1291,7 +1334,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     if !d.forward_ports.is_empty() {
         metadata.insert("forwardPorts".into(), d.forward_ports.clone().into());
     }
-    // How each port is forwarded, as the Definition gives it (API-forwards-held-by-one-daemon §2).
+    // How each port is forwarded, as the Definition gives it (API-daemon-exposes-app-ports §2).
     d.ports_attributes.insert_into(&mut metadata);
     if !d.remote_env.is_empty() {
         let env = d
@@ -1332,6 +1375,10 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             .map(|p| format!("{}:{}", p.host, p.container))
             .collect();
         labels.insert(APP_PORTS_LABEL.to_string(), pairs.join(","));
+    }
+    let exposed = exposed(plan);
+    if !exposed.is_empty() {
+        labels.insert(EXPOSED_LABEL.to_string(), exposed_text(&exposed));
     }
     // The collector's port is held where the container reaches the collector by Brood's address,
     // and is not on the host's network already (OPS-one-collector-shown-per-signal §9).
@@ -1544,6 +1591,50 @@ pub(crate) async fn bring_up<B: Backend>(
                         ""
                     }
                 )
+            )));
+        }
+        // A container keeps the addresses it exposes on; a Git URL's exposes only by this start's
+        // permission (API-daemon-exposes-app-ports §15).
+        let held = exposed_of(&labels);
+        let allowed = exposed(&plan);
+        if plan.from_url && !plan.request.allow_exposure && !held.is_empty() {
+            let local = match plan.volume_clone {
+                false => format!(". {}", host_access::made_local(Path::new(&plan.source))),
+                true => String::new(),
+            };
+            return Err(CoreError::Exposure {
+                message: format!(
+                    "Workspace '{}' exposes its ports on {} of the host, which this start does \
+                     not allow: `brood up --allow-exposure` allows it, or `brood rm {}` and \
+                     `brood up` create it anew{local}",
+                    plan.name,
+                    exposed_text(&held),
+                    plan.name
+                ),
+                addresses: held,
+            });
+        }
+        if held != allowed {
+            let shown = |at: &[std::net::SocketAddr]| match at {
+                [] => "none".to_string(),
+                at => exposed_text(at),
+            };
+            progress(Phase::NotApplied(format!(
+                "the addresses of appPort, which a container gets only when it is created: it \
+                 exposes {}, and this start {}; {}",
+                shown(&held),
+                shown(&allowed),
+                anew(&plan, "")
+            )));
+        }
+    }
+    if matches!(decision.step, Step::Create) && plan.from_url && !plan.request.allow_exposure {
+        let named = named_exposures(&plan.definition);
+        if !named.is_empty() {
+            progress(Phase::NotApplied(format!(
+                "the addresses of appPort {} of a Git URL's definition, which a Workspace \
+                 exposes only with --allow-exposure; its ports are served on 127.0.0.1",
+                exposed_text(&named)
             )));
         }
     }
@@ -3421,6 +3512,23 @@ pub(crate) mod tests {
         Vec<String>,
         Vec<String>,
     )> {
+        start_holding(case, definition, (HOST_PORTS_LABEL, held), allow_host_ports).await
+    }
+
+    /// `start_holding_host_ports` for the label `label` holding `held`; `allow` gives a Git URL's
+    /// start both `allow_host_ports` and `allow_exposure`.
+    async fn start_holding(
+        case: &str,
+        definition: &str,
+        (label, held): (&str, &str),
+        allow: bool,
+    ) -> Vec<(
+        String,
+        String,
+        Result<Up, CoreError>,
+        Vec<String>,
+        Vec<String>,
+    )> {
         let local = folder(case, "alpha", definition);
         let into = local.parent().unwrap().join("into");
         std::fs::create_dir_all(into.join("hello/.git")).unwrap();
@@ -3440,9 +3548,10 @@ pub(crate) mod tests {
             backend
                 .info
                 .labels
-                .insert(HOST_PORTS_LABEL.to_string(), held.to_string());
+                .insert(label.to_string(), held.to_string());
             let request = Request {
-                allow_host_ports: allow_host_ports && source == URL,
+                allow_host_ports: allow && source == URL,
+                allow_exposure: allow && source == URL,
                 ..Request::default()
             };
             let (_, planned) = plan_source(
@@ -3572,6 +3681,75 @@ pub(crate) mod tests {
         assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
     }
 
+    // Verifies: API-daemon-exposes-app-ports
+    #[test]
+    fn a_local_folders_exposure_is_recorded_and_a_git_urls_only_where_allowed() {
+        let source = folder(
+            "exposed",
+            "alpha",
+            r#"{ "image": "debian", "appPort": ["0.0.0.0:4320:4320", "[::]:8080:80", 3000] }"#,
+        );
+        let mut planned = plan(&source, &no_env).unwrap();
+        let labels = spec(&planned).labels;
+        assert_eq!(labels[EXPOSED_LABEL], "0.0.0.0:4320,[::]:8080");
+        let read: Vec<String> = exposed_of(&labels)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(read, ["0.0.0.0:4320", "[::]:8080"]);
+        // The pairs stay as they were, the address left out.
+        assert_eq!(labels[APP_PORTS_LABEL], "4320:4320,8080:80,3000:3000");
+        planned.from_url = true;
+        assert!(!spec(&planned).labels.contains_key(EXPOSED_LABEL));
+        planned.request.allow_exposure = true;
+        assert_eq!(
+            spec(&planned).labels[EXPOSED_LABEL],
+            "0.0.0.0:4320,[::]:8080"
+        );
+    }
+
+    // Verifies: API-daemon-exposes-app-ports
+    #[tokio::test]
+    async fn a_git_urls_container_that_exposes_starts_only_by_its_permission() {
+        let named = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320" }"#;
+        for allow in [false, true] {
+            let held = (EXPOSED_LABEL, "0.0.0.0:4320");
+            for (source, _, outcome, calls, notes) in
+                start_holding("exposed-start", named, held, allow).await
+            {
+                if source.starts_with(URL) && !allow {
+                    let error = outcome.err().unwrap_or_else(|| panic!("{source}: started"));
+                    let text = error.to_string();
+                    assert!(
+                        text.contains("--allow-exposure") && text.contains("0.0.0.0:4320"),
+                        "{source}: {text}"
+                    );
+                    assert!(!calls.contains(&"start c1".to_string()), "{calls:?}");
+                } else {
+                    let up = outcome.unwrap_or_else(|e| panic!("{source} {allow}: {e}"));
+                    assert_eq!(up.outcome, Outcome::Started, "{source}");
+                    assert!(!notes.iter().any(|n| n.contains("appPort")), "{notes:?}");
+                }
+            }
+        }
+        // A local folder whose Definition no longer exposes is told, and starts.
+        for (source, _, outcome, _, notes) in start_holding(
+            "exposed-dropped",
+            IMAGE,
+            (EXPOSED_LABEL, "0.0.0.0:4320"),
+            true,
+        )
+        .await
+        {
+            assert_eq!(outcome.unwrap().outcome, Outcome::Started, "{source}");
+            assert!(
+                notes.iter().any(|n| n.contains("addresses of appPort")
+                    && n.contains("exposes 0.0.0.0:4320, and this start none")),
+                "{source}: {notes:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_link_on_the_way_to_a_url_clones_definition_or_lockfile_is_refused() {
         // Verifies: SEC-url-sources-read-within-clone
@@ -3695,7 +3873,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_workspaces_name_gives_its_container_and_another_name_stays_a_container() {
-        // Verifies: API-forwards-held-by-one-daemon
+        // Verifies: API-daemon-exposes-app-ports
         let backend = FakeBackend::with(&[
             ("abcdef0123456789", "alpha", "/src/alpha"),
             ("fedcba9876543210", "beta", "/src/beta"),
@@ -5431,6 +5609,34 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    // Verifies: API-daemon-exposes-app-ports
+    #[tokio::test]
+    async fn a_new_git_urls_workspace_exposes_only_with_allow_exposure_and_says_so() {
+        let (home, env) = env_with_home("exposure-url");
+        let definition = r#"{ "image": "debian", "appPort": ["0.0.0.0:4320:4320", 3000] }"#;
+        for allow in [false, true] {
+            let backend = volume_with(definition);
+            let request = Request {
+                allow_exposure: allow,
+                ..Request::default()
+            };
+            let phases = phases_of(&backend, URL, &env, request).await;
+            let told = phases
+                .iter()
+                .any(|(k, d)| *k == "not-applied" && d.contains("--allow-exposure"));
+            assert_eq!(told, !allow, "{phases:?}");
+            let created = backend.created.lock().unwrap().last().unwrap().clone();
+            assert_eq!(
+                created.labels.get(EXPOSED_LABEL).map(String::as_str),
+                allow.then_some("0.0.0.0:4320"),
+                "{allow}"
+            );
+            // The port itself is forwarded either way, on the loopback without the permission.
+            assert_eq!(created.labels[APP_PORTS_LABEL], "4320:4320,3000:3000");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     // Verifies: SEC-logins-given-from-host
     #[tokio::test]
     async fn a_git_urls_definition_mounts_no_other_clone() {
@@ -6857,6 +7063,7 @@ pub(crate) mod tests {
             logins: Some(Logins::HOST),
             git: Some(crate::git_config::Git::None),
             allow_host_ports: true,
+            allow_exposure: true,
             allowed: Allowed::default(),
             display: true,
             with_claude: true,

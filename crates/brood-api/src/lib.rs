@@ -228,7 +228,7 @@ struct Shared<B> {
     /// The name of this server's cookie.
     cookie: String,
     /// The forwards the daemon holds, as `serve` last read them, by Workspace
-    /// (API-forwards-held-by-one-daemon §11).
+    /// (API-daemon-exposes-app-ports §11).
     forwards: std::sync::Mutex<Forwards>,
     /// The folders whose file system is being read (API-engine-capacity-shown §7).
     disk_reads: disks::Reads,
@@ -261,7 +261,7 @@ pub type ForwardSource =
 /// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
 /// through `backend` and placing the Brood Server from `servers`. It shows the forwards
 /// `source` gives, asked once a second, and none while it gives none. It holds no forward itself:
-/// the daemon alone does (API-forwards-held-by-one-daemon §9, §11).
+/// the daemon alone does (API-daemon-exposes-app-ports §9, §11).
 pub async fn serve<B: Backend + 'static>(
     listener: TcpListener,
     backend: B,
@@ -573,11 +573,15 @@ pub struct WorkspaceView {
 }
 
 /// A forwarded port as the API shows it: the port in the Workspace, served on the host's
-/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-forwards-held-by-one-daemon §11).
+/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-daemon-exposes-app-ports §11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ForwardView {
     pub port: u16,
     pub host_port: Option<u16>,
+    /// The host address it is served on, where an `appPort` names one; absent for `127.0.0.1`
+    /// (API-daemon-exposes-app-ports §13).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<std::net::IpAddr>,
     pub label: Option<String>,
     pub protocol: Option<String>,
     /// Whether a process in the Workspace opened it, rather than its Definition naming it.
@@ -594,6 +598,7 @@ impl From<forward::Forward> for ForwardView {
         Self {
             port: f.port,
             host_port: f.host_port,
+            address: f.address,
             label: f.label,
             protocol: f.protocol,
             found: f.found,
@@ -666,7 +671,7 @@ async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>
 pub type Forwards = std::collections::HashMap<String, Vec<ForwardView>>;
 
 /// The forwards of every running Workspace, held by `brood daemon`
-/// (API-forwards-held-by-one-daemon §9).
+/// (API-daemon-exposes-app-ports §9).
 pub struct Holder<B> {
     backend: B,
     servers: Servers,
@@ -712,7 +717,7 @@ impl<B: Backend + 'static> Holder<B> {
 }
 
 /// Holds the forwards of each running Workspace while `brood daemon` runs, and closes a
-/// Workspace's once it stops (API-forwards-held-by-one-daemon §9).
+/// Workspace's once it stops (API-daemon-exposes-app-ports §9).
 async fn hold_forwards<B: Backend + 'static>(shared: Arc<Holder<B>>) {
     // The task of each Workspace, aborted with this future, which closes its host ports.
     let mut held: std::collections::HashMap<String, AbortOnDrop> = Default::default();
@@ -750,7 +755,7 @@ impl Drop for AbortOnDrop {
 }
 
 /// Holds the forwards of one running Workspace until its Exec Tunnel ends: the ports its
-/// Definition names, and those its processes open (API-forwards-held-by-one-daemon §5, §9).
+/// Definition names, and those its processes open (API-daemon-exposes-app-ports §5, §9).
 async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspace) {
     let Ok(info) = shared.backend.inspect(&w.container).await else {
         return;
@@ -763,8 +768,10 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             .insert(w.name.clone(), views);
     };
     let app_ports = workspace::app_ports_of(&info.labels);
+    // The pairs exposed on a host address by the label (API-daemon-exposes-app-ports §15).
+    let exposed = workspace::exposed_of(&info.labels);
     // The ports `appPort` names are forwarded as `forwardPorts` are, a pair at its host port
-    // (API-forwards-held-by-one-daemon §13).
+    // (API-daemon-exposes-app-ports §13).
     let mut named = info.forward_ports.clone();
     for pair in &app_ports {
         if !named.contains(&pair.container) {
@@ -795,6 +802,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
                         .map(|port| ForwardView {
                             port: *port,
                             host_port: None,
+                            address: None,
                             label: None,
                             protocol: None,
                             found: false,
@@ -851,15 +859,8 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     // here at a host port's number is a process of the Workspace's, whose `Listen` failed
     // (SEC-host-ports-refuse-the-engine §1).
     let rule = move |port| {
-        let mut rule = found_rule(&attributes, host_network, port);
-        // A pair serves at its host port, or not at all; a port alone as `forwardPorts` does.
-        if let Some(pair) = app_ports.iter().find(|p| p.container == port)
-            && pair.host != pair.container
-        {
-            rule.host_port = Some(pair.host);
-            rule.require_local_port = true;
-        }
-        rule
+        let rule = found_rule(&attributes, host_network, port);
+        app_port_rule(rule, &app_ports, &exposed, port)
     };
     // The host's ports the Workspace reaches, held beside its forwards until the tunnel ends
     // (SEC-host-ports-refuse-the-engine §3). On the host's network they are the host's
@@ -897,6 +898,7 @@ async fn reach_host<B: Backend + 'static>(
         views.push(ForwardView {
             port,
             host_port: error.is_none().then_some(port),
+            address: None,
             label: None,
             protocol: None,
             found: false,
@@ -945,7 +947,40 @@ pub fn browser_url(
         Some("https") => "https",
         _ => "http",
     };
-    asks.then(|| format!("{scheme}://localhost:{host_port}"))
+    let host = link_host(forward.address);
+    asks.then(|| format!("{scheme}://{host}:{host_port}"))
+}
+
+/// `rule` of `port`, where `app_ports` names it: a pair serves at its host port, or not at all; a
+/// port alone as `forwardPorts` does. One that `exposed` names serves on its address alone, at its
+/// host port or not at all (API-daemon-exposes-app-ports §13, §15).
+pub fn app_port_rule(
+    mut rule: forward::Rule,
+    app_ports: &[brood_core::AppPort],
+    exposed: &[std::net::SocketAddr],
+    port: u16,
+) -> forward::Rule {
+    if let Some(pair) = app_ports.iter().find(|p| p.container == port) {
+        let at = exposed.iter().find(|a| a.port() == pair.host);
+        if pair.host != pair.container || at.is_some() {
+            rule.host_port = Some(pair.host);
+            rule.require_local_port = true;
+        }
+        rule.address = at.map(std::net::SocketAddr::ip);
+    }
+    rule
+}
+
+/// The host a link to a forward on `address` opens: the loopback for one on every address, else
+/// that address (API-daemon-exposes-app-ports §14).
+pub fn link_host(address: Option<std::net::IpAddr>) -> String {
+    match address {
+        None => "localhost".to_string(),
+        Some(std::net::IpAddr::V4(v4)) if v4.is_unspecified() => "127.0.0.1".to_string(),
+        Some(std::net::IpAddr::V6(v6)) if v6.is_unspecified() => "[::1]".to_string(),
+        Some(std::net::IpAddr::V4(v4)) => v4.to_string(),
+        Some(std::net::IpAddr::V6(v6)) => format!("[{v6}]"),
+    }
 }
 
 /// The rule a holder forwards `port` of a Workspace by. Under the host's own network no found port
@@ -962,7 +997,7 @@ pub fn found_rule(
     rule
 }
 
-/// The rule a holder forwards `port` by, from its attributes (API-forwards-held-by-one-daemon §5,
+/// The rule a holder forwards `port` by, from its attributes (API-daemon-exposes-app-ports §5,
 /// §6, §7).
 pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
     use brood_core::OnAutoForward;
@@ -978,11 +1013,12 @@ pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
         require_local_port: attributes.require_local_port,
         protocol: attributes.protocol.map(|p| p.name().to_string()),
         host_port: None,
+        address: None,
     }
 }
 
 /// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-/// the error that keeps it closed (API-forwards-held-by-one-daemon §11).
+/// the error that keeps it closed (API-daemon-exposes-app-ports §11).
 pub fn describe(forward: &ForwardView) -> String {
     let port = forward.port;
     if forward.to_host {
@@ -1013,9 +1049,11 @@ pub fn describe(forward: &ForwardView) -> String {
             } else {
                 format!("; {port} is taken on the host")
             };
-            format!(
-                "forwarding {scheme}://127.0.0.1:{host} to port {port} in the Workspace{about}{moved}"
-            )
+            let at = match forward.address {
+                Some(address) => std::net::SocketAddr::new(address, host).to_string(),
+                None => format!("127.0.0.1:{host}"),
+            };
+            format!("forwarding {scheme}://{at} to port {port} in the Workspace{about}{moved}")
         }
         (None, error) => format!(
             "port {port}{about} is not forwarded: {}",
@@ -1393,6 +1431,10 @@ struct StartOptions {
     allow_host_paths: Vec<std::path::PathBuf>,
     #[serde(rename = "allowHostEnv", default)]
     allow_host_env: Vec<String>,
+    /// Let a Git URL's definition expose an `appPort` on the host address it names
+    /// (API-daemon-exposes-app-ports §15).
+    #[serde(rename = "allowExposure", default)]
+    allow_exposure: bool,
     /// The logins a new Workspace gets, such as `host`, `none`, or `host:gh`
     /// (SEC-logins-given-from-host §2).
     logins: Option<String>,
@@ -1557,6 +1599,9 @@ struct StartError {
     host_access: Option<Box<brood_core::host_access::HostAccess>>,
     /// The programs whose login the Definition reaches and the start does not give.
     logins: Option<Vec<brood_core::claude::Login>>,
+    /// The host addresses a Git URL's container exposes on, which the start does not allow
+    /// (API-daemon-exposes-app-ports §15).
+    exposure: Option<Vec<std::net::SocketAddr>>,
 }
 
 impl StartError {
@@ -1576,6 +1621,10 @@ impl StartError {
         if let Some(logins) = &self.logins {
             value["logins"] = logins.iter().map(|l| l.key()).collect::<Vec<_>>().into();
         }
+        if let Some(exposure) = &self.exposure {
+            let addresses = exposure.iter().map(ToString::to_string);
+            value["exposure"] = addresses.collect::<Vec<_>>().into();
+        }
         value
     }
 }
@@ -1587,6 +1636,7 @@ impl From<String> for StartError {
             host_command: None,
             host_access: None,
             logins: None,
+            exposure: None,
         }
     }
 }
@@ -1607,6 +1657,9 @@ impl From<brood_core::CoreError> for StartError {
                 refused.host_command = Some(command);
             }
             brood_core::CoreError::Logins { logins, .. } => refused.logins = Some(logins),
+            brood_core::CoreError::Exposure { addresses, .. } => {
+                refused.exposure = Some(addresses);
+            }
             _ => {}
         }
         refused
@@ -1666,6 +1719,7 @@ async fn run_start_steps<B: Backend>(
                     env: options.allow_host_env,
                 },
                 display: options.display,
+                allow_exposure: options.allow_exposure,
                 ..workspace::Request::default()
             },
         },
@@ -2732,8 +2786,54 @@ mod tests {
     }
 
     #[test]
+    fn an_exposed_app_port_is_served_on_its_address_at_its_host_port_and_linked_there() {
+        //! Verifies: API-daemon-exposes-app-ports
+        use brood_core::AppPort;
+        let pair = |host, container| AppPort {
+            host,
+            container,
+            address: None,
+        };
+        let app_ports = [pair(4320, 4320), pair(8080, 80), pair(3000, 3000)];
+        let exposed: Vec<std::net::SocketAddr> = vec!["0.0.0.0:4320".parse().unwrap()];
+        let rule = |port| crate::app_port_rule(Default::default(), &app_ports, &exposed, port);
+        // Exposed: on its address, at its host port or not at all.
+        let at = rule(4320);
+        assert_eq!(at.address, Some("0.0.0.0".parse().unwrap()));
+        assert_eq!((at.host_port, at.require_local_port), (Some(4320), true));
+        // A pair on the loopback, at its host port or not at all.
+        let moved = rule(80);
+        assert_eq!((moved.address, moved.host_port), (None, Some(8080)));
+        assert!(moved.require_local_port);
+        // A port alone, as forwardPorts.
+        assert_eq!(rule(3000), crate::forward::Rule::default());
+        // The links: the loopback for every address, else the address named.
+        let host = |a: Option<&str>| crate::link_host(a.map(|a| a.parse().unwrap()));
+        assert_eq!(host(None), "localhost");
+        assert_eq!(host(Some("0.0.0.0")), "127.0.0.1");
+        assert_eq!(host(Some("::")), "[::1]");
+        assert_eq!(host(Some("192.168.1.5")), "192.168.1.5");
+        assert_eq!(host(Some("fe80::1")), "[fe80::1]");
+        // The line of `brood forward` and `brood daemon status` names the address.
+        let view = crate::ForwardView {
+            port: 4320,
+            host_port: Some(4320),
+            address: Some("0.0.0.0".parse().unwrap()),
+            label: None,
+            protocol: None,
+            found: false,
+            error: None,
+            to_host: false,
+        };
+        assert_eq!(
+            crate::describe(&view),
+            "forwarding http://0.0.0.0:4320 to port 4320 in the Workspace"
+        );
+    }
+
+    #[test]
     fn under_the_hosts_own_network_no_found_port_is_forwarded() {
-        //! Verifies: API-forwards-held-by-one-daemon G-18
+        //! Verifies: API-daemon-exposes-app-ports G-18
         let attributes = brood_core::PortsAttributes::default();
         assert_eq!(
             crate::found_rule(&attributes, false, 3000).auto,

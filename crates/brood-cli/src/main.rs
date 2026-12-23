@@ -312,6 +312,10 @@ struct StartOptions {
     /// definition's customizations.brood.hostPorts names; read its definition first.
     #[arg(long)]
     allow_host_ports: bool,
+    /// Let a Git URL's definition expose an appPort on the host address it names, such as
+    /// 0.0.0.0, where the network reaches it; without the option it is served on 127.0.0.1.
+    #[arg(long)]
+    allow_exposure: bool,
     /// Let a Git URL's definition mount this path of the host, and none below or above it;
     /// may be given several times, and holds for this start alone.
     #[arg(long, value_name = "PATH")]
@@ -344,6 +348,7 @@ impl StartOptions {
                 logins: logins.or(self.share_logins.then_some(Logins::HOST)),
                 git,
                 allow_host_ports: self.allow_host_ports,
+                allow_exposure: self.allow_exposure,
                 allowed: brood_core::host_access::Allowed {
                     paths: self.allow_host_path,
                     env: self.allow_host_env,
@@ -693,7 +698,7 @@ async fn ready(backend: &DockerBackend, up: &workspace::Up, wanted: Wanted) -> D
 }
 
 /// Starts `brood daemon` where none runs, so that the forwards outlive brood; a daemon that does
-/// not start is named, and fails nothing (API-forwards-held-by-one-daemon §10).
+/// not start is named, and fails nothing (API-daemon-exposes-app-ports §10).
 async fn start_daemon() -> Option<daemon::Status> {
     let started = match daemon::dir() {
         Ok(dir) => daemon::ensure(&dir).await,
@@ -716,7 +721,7 @@ async fn start_daemon() -> Option<daemon::Status> {
 }
 
 /// `brood daemon`: holds the forwards in the foreground, or tells of the daemon that runs, or
-/// stops it (API-forwards-held-by-one-daemon §10, §11).
+/// stops it (API-daemon-exposes-app-ports §10, §11).
 async fn daemon_command(action: Option<DaemonAction>) -> Done {
     let dir = daemon::dir()?;
     match action {
@@ -869,7 +874,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     settings.otlp = otlp.map(String::from);
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
-    // (API-forwards-held-by-one-daemon §9, §11).
+    // (API-daemon-exposes-app-ports §9, §11).
     let held = start_daemon().await.is_some();
     // Caught from before the next line on, so that a Ctrl-C right after it ends serve in order.
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -961,7 +966,7 @@ fn left_lines(workspaces: Option<&[String]>, daemon: Option<u32>) -> Vec<String>
 }
 
 /// Shows the forwards the daemon holds of a Workspace, starting the daemon where none runs. It
-/// holds no forward itself (API-forwards-held-by-one-daemon §9, §10, §11); with `host_ports`, it
+/// holds no forward itself (API-daemon-exposes-app-ports §9, §10, §11); with `host_ports`, it
 /// holds those host ports while it runs (SEC-host-ports-refuse-the-engine §3).
 async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let backend = DockerBackend::connect()?;
@@ -1024,7 +1029,7 @@ async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
 
 /// Prints the forwards of the Workspace `name` as the daemon holds them, each once, and each found
 /// port that closes, until the Workspace stopped and the daemon closed its ports
-/// (API-forwards-held-by-one-daemon §11).
+/// (API-daemon-exposes-app-ports §11).
 async fn show_forwards(
     backend: &DockerBackend,
     name: &str,

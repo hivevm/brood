@@ -1896,6 +1896,43 @@ async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_
     assert_eq!(done["done"]["name"], "reaches", "{done}");
 }
 
+// Verifies: API-daemon-exposes-app-ports
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_urls_container_that_exposes_is_refused_with_its_addresses_until_allowed() {
+    let url = "https://example.com/team/exposes.git";
+    let into = clone_with(
+        "into-exposes",
+        url,
+        r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320" }"#,
+    );
+    // The fake's containers answer with the label of one created with the permission.
+    let fake = Fake::default();
+    fake.labels
+        .lock()
+        .unwrap()
+        .insert("brood.exposed".into(), "0.0.0.0:4320".into());
+    let served = Served::start(fake.clone()).await;
+    let request = |allow: bool| {
+        serde_json::json!({
+            "source": url, "into": into.display().to_string(), "claude": false,
+            "allowExposure": allow,
+        })
+    };
+    let (_, done) = start_over(&served, request(true)).await;
+    assert_eq!(done["done"]["name"], "exposes", "{done}");
+    // The container exists and exposes: a start without the permission names its addresses.
+    let (_, refused) = start_over(&served, request(false)).await;
+    assert_eq!(
+        refused["exposure"],
+        serde_json::json!(["0.0.0.0:4320"]),
+        "{refused}"
+    );
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.contains("--allow-exposure"), "{error}");
+    let (_, done) = start_over(&served, request(true)).await;
+    assert_eq!(done["done"]["name"], "exposes", "{done}");
+}
+
 // Verifies: SEC-host-access-asked-each-start
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
@@ -2819,7 +2856,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_frees_them_on_stop() {
-    //! Verifies: API-forwards-held-by-one-daemon
+    //! Verifies: API-daemon-exposes-app-ports
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -2907,7 +2944,7 @@ async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
-    //! Verifies: API-forwards-held-by-one-daemon
+    //! Verifies: API-daemon-exposes-app-ports
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -2930,7 +2967,7 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
-    //! Verifies: API-forwards-held-by-one-daemon G-18
+    //! Verifies: API-daemon-exposes-app-ports G-18
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -3400,7 +3437,7 @@ async fn a_session_ends_through_the_api_by_its_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
-    //! Verifies: API-forwards-held-by-one-daemon G-19
+    //! Verifies: API-daemon-exposes-app-ports G-19
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -3977,9 +4014,60 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_holder_serves_a_pair_on_the_address_its_label_exposes_and_on_the_loopback_without() {
+    //! Verifies: API-daemon-exposes-app-ports
+    for exposed in [true, false] {
+        let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
+        let (inside, host) = (free_port(), free_port());
+        {
+            let mut labels = fake.labels.lock().unwrap();
+            labels.insert("brood.app-ports".into(), format!("{host}:{inside}"));
+            if exposed {
+                labels.insert("brood.exposed".into(), format!("127.0.0.2:{host}"));
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("brood-api-exposed-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("x86_64-unknown-linux-musl")).unwrap();
+        std::fs::write(
+            dir.join("x86_64-unknown-linux-musl/brood-server"),
+            b"binary",
+        )
+        .unwrap();
+        let holder = brood_api::Holder::with_opener(
+            fake.clone(),
+            brood_core::Servers::in_dir(dir),
+            Arc::new(|_| Ok(())),
+        );
+        tokio::spawn(Arc::clone(&holder).hold());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let view = loop {
+            let held = holder.forwards_now();
+            let views = held.get("alpha").cloned().unwrap_or_default();
+            if let Some(view) = views
+                .iter()
+                .find(|v| v.port == inside && v.host_port.is_some())
+            {
+                break view.clone();
+            }
+            assert!(Instant::now() < deadline, "held {views:?}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        };
+        assert_eq!(view.host_port, Some(host));
+        let at: Option<std::net::IpAddr> = exposed.then(|| "127.0.0.2".parse().unwrap());
+        assert_eq!(view.address, at);
+        // The loopback's own address at that port is held only without the label.
+        let free = std::net::TcpListener::bind(("127.0.0.1", host)).is_ok();
+        assert_eq!(free, exposed);
+        if exposed {
+            assert!(std::net::TcpListener::bind(("127.0.0.2", host)).is_err());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_port_pair_at_its_host_port()
  {
-    //! Verifies: API-host-browser-opened-on-request API-forwards-held-by-one-daemon G-27
+    //! Verifies: API-host-browser-opened-on-request API-daemon-exposes-app-ports G-27
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let (browse, notify, inside, host) = (free_port(), free_port(), free_port(), free_port());
     *fake.ports.lock().unwrap() = vec![browse, notify];

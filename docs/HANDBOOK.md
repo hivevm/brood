@@ -201,7 +201,8 @@ beside the Workspace's name asks in each of these cases.
 `initializeCommand`, the Workspace reaches ports of the host, or its start command reads a variable
 of the host, use `brood up` with `--allow-host-command`, `--allow-host-ports`, or
 `--allow-host-env`. The web UI offers the variables with a checkbox, and it shows the
-command with a button that runs it. The container stays until then.
+command with a button that runs it. It shows the addresses a container exposes on with a button
+that allows them, as `--allow-exposure` does. The container stays until then.
 
 ### Rebuild a Workspace
 
@@ -533,6 +534,7 @@ the host's access from it unless you ask
 | `${localEnv:...}` of any other variable | read | only with `--allow-host-env`, see [below](#paths-and-variables-of-the-host) |
 | A mount of a folder `brood` of your configuration, cache, data, or state, or of one around it | refused | refused |
 | Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
+| An `appPort` that names an address of the host, such as `"0.0.0.0:4320:4320"` | exposed there | only with `--allow-exposure`, else on `127.0.0.1` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
 | A mount of an engine's socket that exists on the host | left out, and named as not applied | left out, and named as not applied |
@@ -705,7 +707,7 @@ definition with any other property by name, before it calls the engine
 | `onCreateCommand`, `postCreateCommand` | run once in a new container, as the Workspace's user |
 | `postStartCommand` | runs at each start |
 | `forwardPorts`, `portsAttributes`, `otherPortsAttributes` | ports forwarded to the host, see [chapter 7](#7-forwarded-ports) |
-| `appPort` | forwarded as `forwardPorts`; `"8080:80"` serves port 80 at the host's 8080 |
+| `appPort` | forwarded as `forwardPorts`; `"8080:80"` serves port 80 at the host's 8080, and `"0.0.0.0:8080:80"` on that address of the host |
 | `runArgs` | eight flags of `docker run`; `--security-opt` is named and not applied, see below |
 | `hostRequirements` | `cpus` and `memory` checked against the engine; `storage` and `gpu` named as not acted on |
 | `shutdownAction` | accepted, named as not acted on |
@@ -833,6 +835,14 @@ listen on, within a second or two.
   ([API-host-browser-opened-on-request](adr/API-host-browser-opened-on-request.md)).
 - `appPort` is forwarded as `forwardPorts` is. A pair `"<host>:<container>"` serves the port in
   the container at that host port, or not at all.
+- A triple `"<address>:<host>:<container>"` serves it on that address of the host alone, such as
+  `"0.0.0.0:4320:4320"` on every address, where other machines of the network reach it. The
+  address is an IPv4 address, or an IPv6 address in brackets, such as `"[::]:8080:80"`; a host
+  name is refused. A Git URL's definition exposes only with `brood up --allow-exposure`, and
+  without it serves the port on `127.0.0.1`. A container keeps the addresses it was created
+  with: a Git URL's one that exposes starts again only with `--allow-exposure`. Brood does not
+  open the host's firewall
+  ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
 - A UDP port a process binds is served as UDP, and so is a port of `forwardPorts` whose
   `protocol` is `udp`. A UDP port in the ephemeral range, 32768 to 60999 by default, is found
   only when `forwardPorts` names it.
@@ -877,7 +887,7 @@ Workspace until `brood daemon stop` or the host's restart. `brood daemon status`
 Ctrl-C on `brood forward` leaves them held. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
 `/tmp/brood-<uid>/`. Where it cannot start, no port is forwarded, and `brood forward` and
 `brood serve` say so
-([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)).
+([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
 
 ## 8. What a Workspace uses
 
