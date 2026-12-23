@@ -9,8 +9,8 @@ test's container the label `brood.git` later in the test; whether that bears on 
 
 **Where:** `crates/brood-api/tests/page/mod.rs`, and the question the page asks after a rebuild
 refused for its Sessions in `crates/brood-api/web/app.js`. The report of the failed wait now names
-`asked`. A `409` whose question lacks "login shell" means that the listing of the Sessions failed,
-since the page writes "(login shell)" for each listed shell. Two causes are known:
+`asked`. A `409` whose question lacks "login shell" means in this test that the listing of the
+Sessions failed, since the page writes "(login shell)" for each listed shell. Two causes are known:
 
 - The tests' `brood serve` gave the listing 1 second, against 10 seconds elsewhere. The fix of
   release 0.9.1 removed that bound, and the tests wait 10 seconds now.
@@ -18,8 +18,8 @@ since the page writes "(login shell)" for each listed shell. Two causes are know
   `connection_to` in `crates/brood-api/src/lib.rs`. No change touched that.
 
 Neither was reproduced: this container has no Chromium, and three runs of all API tests under load
-with the 1-second bound passed. Delete this entry once the test has passed under load in CI for a
-while, or once a failure's `asked` names the cause. A flaky test is a defect, not noise (AGENTS.md
+with the 1-second bound passed. Delete this entry once the test has passed under load in CI on ten
+runs, or once a failure's `asked` names the cause. A flaky test is a defect, not noise (AGENTS.md
 section 5).
 
 Drafted: 2026-12-22
