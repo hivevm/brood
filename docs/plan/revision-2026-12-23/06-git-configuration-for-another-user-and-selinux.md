@@ -30,6 +30,14 @@ Workspace at each start, and the status quo with its limits named. The decision 
 SEC-git-config-given-read-only, and may supersede SEC-selinux-off-and-no-relabel. Once accepted, a
 ticket of its own builds it.
 
+## The human's decision
+
+On 2026-12-23 the human chose the volume: at each start, Brood copies git's configuration into a
+volume of the Workspace's own, owned by the container's remote user, as Claude Code's data of a
+Workspace without the login is kept since #113. Any UID reads it, and a Workspace without other
+host binds keeps SELinux's separation. The modes `0755`/`0644` and the status quo were declined.
+The proposed ADR records this choice and these alternatives.
+
 ## Acceptance criteria
 
 - [ ] Given the options above, when the human has decided, then a `proposed` ADR records the

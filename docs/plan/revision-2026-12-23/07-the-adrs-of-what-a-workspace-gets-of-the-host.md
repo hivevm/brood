@@ -37,6 +37,14 @@ An accepted ADR changes only by a superseding one or by a normalization
 - superseding ADRs for the three texts alone;
 - the next normalization, which restates them, with the drift kept in this ticket until then.
 
+## The human's decision
+
+On 2026-12-23 the human chose one consolidating ADR, proposed through `propose-adr` once ticket 06
+is decided: it states in one decision what a Workspace gets of the host, the maintainer's principle
+that a Workspace gets nothing of it unless Brood brings it by name or the user allows it, and
+supersedes the set above. Superseding ADRs for the three texts alone, and waiting for the next
+normalization, were declined.
+
 ## Acceptance criteria
 
 - [ ] Given the three drifted texts above, when the ticket closes, then each is corrected by a

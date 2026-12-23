@@ -32,6 +32,12 @@ the accepted ADRs it would move. The human lands what they accept.
    "When a Workspace's Definition names an `appPort` with a host address, the system shall serve
    that port on that address, a Git URL's only where the user allows it."
 
+## The human's decision
+
+On 2026-12-23 the human accepted drafts 1, 2, and 4 as written. For draft 3, the bound is 10
+seconds: G-37 names it, as OPS-one-collector-shown-per-signal already does, and the tests that wait
+up to 20 seconds wait up to 10. The human lands the change of the specification.
+
 ## Acceptance criteria
 
 - [ ] Given each draft above, when the human has read it, then the human has landed it, changed it,
