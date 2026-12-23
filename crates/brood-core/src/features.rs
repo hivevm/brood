@@ -671,7 +671,14 @@ async fn install<B: Backend>(
             working_dir: base.working_dir.clone(),
             labels,
         };
-        backend.commit(&container, REPOSITORY, tag, config).await?;
+        if let Err(e) = backend.commit(&container, REPOSITORY, tag, config).await {
+            // Another start of the same base, users, IDs, and Features may have committed the
+            // tag first; its image is the one this would be, as the tag hashes all of them (§5).
+            let image = format!("{REPOSITORY}:{tag}");
+            if backend.image(&image).await?.is_none() {
+                return Err(e);
+            }
+        }
         Ok(kept)
     }
     .await;
@@ -879,6 +886,29 @@ mod tests {
                 .iter()
                 .any(|c| c.ends_with(&format!("brood-features:{tag}")))
         );
+    }
+
+    #[tokio::test]
+    async fn a_tag_another_start_committed_first_serves_and_a_failed_commit_otherwise_ends_it() {
+        // Verifies: ARC-features-fetched-and-committed
+        for standing in [true, false] {
+            let backend = FakeBackend {
+                commit_fails: Some(("image already exists".into(), standing)),
+                ..engine(true)
+            };
+            let derived = derive(&backend, &definition(None), Some(IDS), &[], None, &|_| {}).await;
+            match standing {
+                true => assert!(derived.unwrap().image.starts_with("brood-features:")),
+                false => assert!(
+                    matches!(&derived, Err(CoreError::Engine(m)) if m == "image already exists"),
+                    "{:?}",
+                    derived.map(|d| d.image)
+                ),
+            }
+            // The container of the install is removed either way.
+            let calls = backend.calls.lock().unwrap();
+            assert!(calls.iter().any(|c| c.starts_with("remove")), "{calls:?}");
+        }
     }
 
     #[tokio::test]

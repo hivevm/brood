@@ -66,6 +66,9 @@ pub(crate) struct FakeBackend {
     pub builds: Mutex<Vec<(Vec<u8>, BuildRequest)>>,
     /// The message a build fails with, where it fails.
     pub build_fails: Option<String>,
+    /// The message a commit fails with, where it fails, and whether the image of its tag stands
+    /// all the same, as where another start committed it first.
+    pub commit_fails: Option<(String, bool)>,
     /// What `run` answers, by a text its command's last part contains, as exit code and output;
     /// `id -un` and any other command answer as before.
     pub run_answers: Mutex<Vec<(String, i64, String)>>,
@@ -199,8 +202,18 @@ impl Backend for FakeBackend {
             id: format!("id-{name}"),
             ..config
         };
-        self.images.lock().unwrap().insert(name, image);
-        Ok(())
+        match &self.commit_fails {
+            Some((message, standing)) => {
+                if *standing {
+                    self.images.lock().unwrap().insert(name, image);
+                }
+                Err(CoreError::Engine(message.clone()))
+            }
+            None => {
+                self.images.lock().unwrap().insert(name, image);
+                Ok(())
+            }
+        }
     }
 
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
