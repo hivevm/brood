@@ -3531,7 +3531,7 @@ $("rebuild-workspace").addEventListener("click", () => {
   $("rebuild-title").textContent = `Rebuild ${workspace.name}?`;
   $("rebuild-source").textContent = workspace.source;
   $("rebuild-conversations").textContent = workspace.claudeData
-    ? "Its conversations with Claude Code stay in its folder of Claude Code's data on the host, which the new container gets again."
+    ? "Its conversations with Claude Code stay in its own folder of Claude Code's data, or without Claude Code's login in its volume, and the new container gets the one its logins ask for."
     : "Its conversations with Claude Code from before stay in the host's Claude Code folder, where Claude Code on the host finds them; the new container starts with an empty folder of its own.";
   $("rebuild-anew").checked = false;
   $("rebuild-go").onclick = () => {

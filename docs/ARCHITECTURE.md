@@ -497,7 +497,8 @@ The files and processes services ride the same tunnel (G-7):
    ([API-run-args-named-or-refused](adr/API-run-args-named-or-refused.md)), and the labels
    `brood.workspace`, `brood.source`, `brood.logins`, `brood.git`, `brood.from-url`, and
    `devcontainer.metadata`, and where they apply `brood.app-ports`, `brood.host-ports`,
-   `brood.collector-port`, `brood.claudeData`, and `brood.display`. Given the display, the module
+   `brood.collector-port`, `brood.claudeData`, `brood.display`, and `brood.exposed`. Given the
+   display, the module
    `display` adds the host's Wayland socket, X11 display with a cookie of its own, and GPU. It
    first creates a missing
    host folder of a login with the mode `0700`, so that the engine does not create it as root, and

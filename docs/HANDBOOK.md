@@ -219,8 +219,10 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
   *Start again* in the web UI. A clone made by `--into` that has no container left then starts as
   your own local folder, so read its definition first.
 - **Conversations.** They lie in the Workspace's own [folder of Claude Code's
-  data](#claude-codes-data-in-a-workspace), which a rebuild keeps and binds again, with the login
-  or without it, as the new container's logins ask.
+  data](#claude-codes-data-in-a-workspace), or without Claude Code's login in its volume
+  `brood-claude-<name>`. A rebuild keeps both and mounts the one the new container's logins ask
+  for, so a rebuild that gives or withholds Claude Code's login does not show the other one's
+  conversations.
 - **Logins and display carry over.** An option such as `--logins` or `--display` wins; `brood
   rebuild` takes those of `brood up` but `--into`. What a Git URL may do on this host is asked for
   again, such as `--allow-host-command` or `--allow-host-path`. The web UI offers the paths and the
