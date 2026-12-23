@@ -323,6 +323,19 @@ pub fn has_own_volume(volumes: &[crate::VolumeEntry], name: &str) -> bool {
         .any(|v| v.name == volume && volume_source(v).is_some())
 }
 
+/// Removes Brood's volume of §8 of the Workspace `name`, which `has_own_volume` tells; one without
+/// the label is none of Brood's, and stays. Gives whether one went (§10, §11).
+pub async fn remove_own_volume<B: crate::Backend>(
+    backend: &B,
+    name: &str,
+) -> Result<bool, CoreError> {
+    if !has_own_volume(&backend.volumes().await?, name) {
+        return Ok(false);
+    }
+    backend.remove_volume(&volume_of(name)).await?;
+    Ok(true)
+}
+
 /// The source the label of `volume` names, where it has one (§3, §8).
 fn volume_source(volume: &crate::VolumeEntry) -> Option<&str> {
     let source = volume.labels.get(crate::workspace::SOURCE_LABEL)?;

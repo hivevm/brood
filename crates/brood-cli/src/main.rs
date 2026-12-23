@@ -1156,8 +1156,17 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
         Some(choice) => choice,
         None => {
             let folder = folder.as_deref().unwrap_or_default();
+            // Without Claude Code's login, they lie in the Workspace's volume (§8).
+            let volumes = backend.volumes().await?;
+            let at = match brood_core::claude_data::has_own_volume(&volumes, name) {
+                true => {
+                    let volume = brood_core::claude_data::volume_of(name);
+                    format!("{folder} and the volume {volume}")
+                }
+                false => folder.to_string(),
+            };
             let question = format!(
-                "Remove the conversations and memory of Claude Code of '{name}' in {folder} too? \
+                "Remove the conversations and memory of Claude Code of '{name}' in {at} too? \
                  [y/N] "
             );
             match confirmed(question).await? {
@@ -1179,17 +1188,22 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
         ClaudeData::Keep => println!(
             "its data of Claude Code stays in {folder}; `brood claude-data rm {name}` removes it"
         ),
-        ClaudeData::Remove => match brood_core::claude_data::remove_of(&folder, name)? {
-            Some(gone) => {
-                backend
-                    .remove_volume(&brood_core::claude_data::volume_of(name))
-                    .await?;
-                println!("removed its data of Claude Code in {}", gone.display());
+        ClaudeData::Remove => {
+            let gone = brood_core::claude_data::remove_of(&folder, name)?;
+            // Its volume goes with the folder, whether or not the folder still has its record.
+            if brood_core::claude_data::remove_own_volume(&backend, name).await? {
+                let volume = brood_core::claude_data::volume_of(name);
+                println!("removed its data of Claude Code in the volume {volume}");
             }
-            None => println!(
-                "{folder} has no record of brood's beside it, or is gone; anything there stays"
-            ),
-        },
+            match gone {
+                Some(gone) => {
+                    println!("removed its data of Claude Code in {}", gone.display())
+                }
+                None => println!(
+                    "{folder} has no record of brood's beside it, or is gone; anything there stays"
+                ),
+            }
+        }
     }
     Ok(())
 }

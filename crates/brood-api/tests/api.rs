@@ -5785,7 +5785,23 @@ fn kept_data(
 #[tokio::test]
 async fn a_removal_keeps_the_data_of_claude_code_unless_asked_to_remove_it() {
     //! Verifies: OPS-claude-data-kept-per-workspace
-    let (home, data, fake) = kept_data("removal", &["alpha", "beta", "gamma"], &[]);
+    let (home, data, fake) = kept_data("removal", &["alpha", "beta", "gamma", "delta"], &[]);
+    // beta's and gamma's volumes bear Brood's label; delta's name holds a volume of the user's own,
+    // without it (§8, §11).
+    for (name, labelled) in [("beta", true), ("gamma", true), ("delta", false)] {
+        let labels = match labelled {
+            true => HashMap::from([("brood.source".into(), format!("/src/{name}"))]),
+            false => HashMap::new(),
+        };
+        fake.volumes.lock().unwrap().push(brood_core::VolumeEntry {
+            name: format!("brood-claude-{name}"),
+            driver: "local".into(),
+            scope: "local".into(),
+            mountpoint: String::new(),
+            created: String::new(),
+            labels,
+        });
+    }
     let served = Served::start_at(
         fake.clone(),
         &stub().display().to_string(),
@@ -5850,7 +5866,18 @@ async fn a_removal_keeps_the_data_of_claude_code_unless_asked_to_remove_it() {
         data.join("gamma").display().to_string()
     );
     assert!(data.join("gamma/projects/t.jsonl").exists());
-    assert_eq!(fake.changes.lock().unwrap().len(), 1);
+    // Its volume bears Brood's label, so it goes all the same (§10).
+    assert_eq!(
+        fake.changes.lock().unwrap()[1..],
+        ["remove volume brood-claude-gamma"]
+    );
+    // A volume of the Workspace's name without Brood's label is none of Brood's, and stays (§11).
+    let (status, body) = served
+        .delete("/api/v1/workspaces/delta?claudeData=remove")
+        .await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert!(!data.join("delta").exists());
+    assert_eq!(fake.changes.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
