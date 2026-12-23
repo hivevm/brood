@@ -12,4 +12,8 @@ the focused field alone is not the fix. It would keep a refused value shown afte
 third criterion wants the API's value shown after a refused change. A fix keeps both: the typed
 text survives a re-read queued by another key, and a refused value of its own key is replaced.
 
+The *Reset* of a section goes through `changeHost` too, so its keys count as changing. A re-read
+queued before it leaves each control on the user's old value until the reset's own re-read lands.
+That is brief and ends right, but a fix of the field should keep it so.
+
 Drafted: 2026-12-23
