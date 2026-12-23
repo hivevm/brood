@@ -10,8 +10,8 @@ Trust::Given(..)))…`, SEC-logins-given-from-host).
 
 No test decides it. The hand-off of #106 (8261b15f, *Follow-ups, for the maintainer to file*) asks
 for one, and nobody filed it. The design revision of 2026-12-23 replaced `given` by `None` in that
-line: all 357 tests of `brood-core` passed, and no test of `brood-api` or `brood-cli` names a
-trusted entry beside the phase.
+line: the tests of `brood-core` passed, 356 run and one ignored, and no test of `brood-api` or
+`brood-cli` names a trusted entry beside the phase.
 
 ## Acceptance criteria
 

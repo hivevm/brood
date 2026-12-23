@@ -43,8 +43,8 @@ none. Few entries that hold beat many that are skimmed; which go is
 - **Engine tests share one engine** — CI runs them in parallel against one engine. So a step that
   makes, tags, lists, or measures what another start may make or remove at the same moment, such
   as the Features' image of one tag or a container being removed, expects the other start. The
-  same race of the Features' image cost CI three red runs and three fixes in one branch, and
-  Docker's answer for a container being removed cost one more.
+  same race of the Features' image cost CI two red runs and three fixes in one branch, and
+  Docker's answer for a container being removed cost one more red run.
 - **A name unique per run comes from `mktemp`, never from `$$`** — a script run in a container is
   often its first process, whose id is 1 in every container, so two runs collide.
 - **A start option or refusal has a test per source** — a local folder, a clone in the volume,

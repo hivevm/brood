@@ -7,9 +7,10 @@ never its message" of `docs/CONVENTIONS.md` (NUC-design-is-revised §7). The hum
 
 - The entry came with the revision of 2026-12-08, from one hint of `brood-client` keyed to the
   text of tonic's `Unimplemented`.
-- Since then, one place matches a gRPC error: `crates/brood-client/src/forward.rs`, by
-  `tonic::Code::Unimplemented`. No change since 2026-12-22 added or changed a match of a gRPC
-  error. So the entry prevented nothing in that time, and it never came into play.
+- Since then, four places match a gRPC error, all in `brood-client`: `forward.rs` by
+  `tonic::Code::Unimplemented`, and `is_not_found`, `fell_behind`, and `is_taken` of `lib.rs` by
+  their codes; `is_taken` also compares the message with `brood_proto::TAKEN`. No change since
+  2026-12-22 added or changed a match of a gRPC error, so the entry prevented nothing in that time.
 - No ADR and no criterion cites it.
 
 What speaks for keeping it: the protocol of the Brood Server grows by version, and an older server

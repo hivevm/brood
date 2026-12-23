@@ -23,7 +23,8 @@ Brood's own mounts again. Their texts drifted apart as the system moved:
   `brood-claude-<name>` since #113, and binds no such folder. It still calls three accepted
   siblings "proposed" (hand-off of #113, d15275ad, *Unsure*).
 - SEC-selinux-off-and-no-relabel §2 lists the binds it counts without the copy of git's
-  configuration and without Claude Code's base and places (hand-off of release 0.9.0, 3acf7ab6).
+  configuration (hand-off of release 0.9.0, 3acf7ab6). It names the places of a Workspace's
+  folder of Claude Code's data nowhere either: its "shared logins" covers the host's base at most.
 - API-workspace-rebuilt-from-its-definition §5 names the logins and the display as what a rebuild
   carries over. Git's choice and Claude Code's data carry over too, by their own ADRs (ticket 01 of
   this revision).

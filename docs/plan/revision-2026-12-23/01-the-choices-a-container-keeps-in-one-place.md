@@ -21,8 +21,6 @@ missed in review more than once:
   (`hadBy` lacked `git`).
 - #113, round 4 of the branch: must-fix, a rebuild without `--logins` kept a login withheld from
   root, and no phase said so.
-- #113, round 6: must-fix, the binds of Claude Code's data were made before the refusals and for a
-  running container.
 - #114, round 1: `allowExposure` was kept for a start again.
 
 [API-workspace-rebuilt-from-its-definition §5](../../adr/API-workspace-rebuilt-from-its-definition.md)

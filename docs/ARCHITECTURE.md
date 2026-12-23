@@ -430,7 +430,8 @@ The files and processes services ride the same tunnel (G-7):
    login's, and where a mount from the host lies in the home or holds it, but for one in the
    Workspace folder, whatever the logins and the start allow
    ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). The module
-   `claude_data` ends it where a mount lies at `/brood/claude-plugins`. Where a login is withheld,
+   `claude_data` ends it where a mount lies at, in, or around `/brood/claude-plugins`, or where the
+   Definition sets `CLAUDE_CODE_PLUGIN_SEED_DIR`. Where a login is withheld,
    a mount that still reaches it, or a `${localEnv:...}` of its variable, ends it. Where a login
    is given, the module `claude` adds a bind of the host's folder, and for `gh` of its `hosts.yml`
    alone. It leaves out the Definition's own mounts of a login's folder or at its place, and names
@@ -474,9 +475,10 @@ The files and processes services ride the same tunnel (G-7):
    folder
    ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
    refuses a name another source holds, and starts again the container of the same source where it
-   is stopped. For a stopped container with Claude Code's data, it makes that data's folders again
-   once nothing refuses the start, and refuses it by name where an entry of the host's folder it
-   binds is gone.
+   is stopped. For a stopped container with Claude Code's login and its own folder of data, it
+   makes the host's folder and that folder's places again once nothing refuses the start, and
+   refuses the start by name where an entry of the host's folder it binds is gone or became a
+   symbolic link.
 3. For a new Workspace, `workspace` first withholds Claude Code's login under a rootful engine
    where the Definition's remote user is root or named by neither user key, and names it in the
    phase `claude-login-withheld`. The module `claude_data` then refuses a folder
@@ -643,11 +645,12 @@ variables into a new container beside those of the Definition, which win
 `brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
 the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,
 where any runs. It refuses too where they cannot be listed: in a paused Workspace, or where the
-Brood Server is not reached or does not answer within 10 seconds. `workspace::remove` of
-`brood-core` then removes the container through the Backend, which keeps the volume `dc-projects`
-and the derived images, and clears the file of the current Workspace where it names this one. Then,
-on a terminal, it asks whether to keep the Workspace's folder of Claude Code's data, and keeps it
-elsewhere; `--claude-data keep|remove` answers ahead. On `remove`, the module `claude_data` removes
+Brood Server is not reached or does not answer within 10 seconds. Then, where the Workspace has a
+folder of Claude Code's data, it asks on a terminal whether to remove that folder too, and keeps it
+on an empty answer or where no terminal asks; `--claude-data keep|remove` answers ahead.
+`workspace::remove` of `brood-core` then removes the container through the Backend, which keeps
+the volume `dc-projects` and the derived images, and clears the file of the current Workspace
+where it names this one. Once the container is gone, on `remove`, the module `claude_data` removes
 that folder, and the volume `brood-claude-<name>` where Brood's label marks it. The API's `DELETE`
 does the same with `force` and `claudeData`. `brood claude-data ls` and `rm`, and the module
 `claude_data` of `brood-api`, list the kept folders with their Workspace or none, and remove one
@@ -753,8 +756,9 @@ places:
 - the copy of the host's git configuration and each git profile's file in
   `$XDG_CONFIG_HOME/brood/git/`;
 - each Workspace's folder of Claude Code's data, `<name>/` with its record `<name>.brood-source`,
-  in `$XDG_DATA_HOME/brood/claude/` or the folder `claude.dataFolder` names, and the volume
-  `brood-claude-<name>` of one without the login;
+  in `$XDG_DATA_HOME/brood/claude/` or the folder `claude.dataFolder` names;
+- in the engine, the volume `brood-claude-<name>` of Claude Code's data of a Workspace without the
+  login;
 - the host's copies of Claude Code and `gh` in `$XDG_CACHE_HOME/brood/`, which can be deleted.
 
 The host's own logins stay in their folders.

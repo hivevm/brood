@@ -8,8 +8,8 @@ starts of the same base, users, host IDs, and Features both miss the tag, both i
 Feature, and both commit the same tag. The engine refuses the second commit, or refuses the tag
 while the first commit still writes it.
 
-The work since 2026-12-22 met this three times, each in CI's job `integration`, where the engine
-tests start Workspaces in parallel:
+The work since 2026-12-22 met this in two red runs of CI's job `integration`, where the engine
+tests start Workspaces in parallel, and once in review:
 
 - run 51352465076: the second commit failed with `AlreadyExists`; 2a6039c4 takes the image that
   stands;
@@ -27,9 +27,9 @@ for starts of another user or another host on the same engine is the human's to 
 
 ## Acceptance criteria
 
-- [ ] Given two starts in one process or two of the same host user whose Features hash to one tag,
-      when both run at once against the fake engine, then one installs and commits, the other waits
-      and then starts from the tag with no install, decided by a test.
+- [ ] Given two starts in one process whose Features hash to one tag, when both run at once against
+      the fake engine, then one installs and commits, the other waits and then starts from the
+      tag with no install, decided by a test.
 - [ ] Given a start that holds the lock and fails, when it ends, then the lock is released and the
       other start installs, decided by a test.
 - [ ] Given the human's decision on the look-for, when the ticket closes, then the loop of
