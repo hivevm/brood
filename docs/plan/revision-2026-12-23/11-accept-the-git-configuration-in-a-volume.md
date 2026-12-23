@@ -7,6 +7,10 @@ the same change flips SEC-git-config-given-read-only to superseded and moves the
 superseded ADR to the successor, by section 5 of the skill `propose-adr`. A citation in
 `docs/SPECIFICATION.md` is the human's to move.
 
+Clause 5 takes up a labelled volume of another source, which
+OPS-claude-data-kept-per-workspace §3 refuses for its own volume. The volume holds nothing of the
+user's. The human decides this with the rest.
+
 ## Acceptance criteria
 
 - [ ] Given the proposed ADR, when the human decides, then its status line reads accepted or

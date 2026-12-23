@@ -36,9 +36,13 @@ SELinux's separation.
       reads the new identity; a running Workspace keeps the old one until then
       (SEC-git-config-in-a-volume §6, §12).
 - [ ] Given a container whose remote user has another UID than the host's user, when git runs in
-      it as that user, then it reads the host's `user.name` and a git profile's, and a write into
-      `/brood/git` fails; an engine test in `crates/brood-cli/tests/` decides it
-      (SEC-git-config-in-a-volume §8, §16).
+      it as that user, then it reads the host's `user.name` with `host`, a git profile's name wins
+      over the host's with that profile, and a write into `/brood/git` fails; an engine test in
+      `crates/brood-cli/tests/` decides it (SEC-git-config-in-a-volume §7, §8, §16).
+- [ ] Given a write of the volume that fails, when the Workspace starts, then the start fails,
+      naming the volume and the cause, and no copy's content (SEC-git-config-in-a-volume §8).
+- [ ] Given a Workspace with its volume, when it is rebuilt with `--git none`, then the volume is
+      removed after the old container (SEC-git-config-in-a-volume §13).
 - [ ] Given an engine that reports SELinux, when a Git URL's Workspace in the volume with `host` is
       created, then its container gets no `label=disable` and no phase `selinux-off`
       (SEC-git-config-in-a-volume §9).

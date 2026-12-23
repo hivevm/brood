@@ -148,8 +148,8 @@ read-only. It sets git's credential helper for GitHub through the environment.
    - No key of the logins or of GitHub may name a git profile.
    - The web UI's settings must show git in a section of its own, apart from GitHub's.
    - A change of one section must leave the other as it is.
-5. **The volume.** Each Workspace whose choice is not `none` has the volume `brood-git-<name>`,
-   after its name.
+5. **The volume.** Each Workspace created with a choice other than `none` has the volume
+   `brood-git-<name>`, after its name.
    - Brood must create the volume before the container, where it is missing.
    - Brood must give it the label `brood.source`, the Workspace's source, as
      [OPS-claude-data-kept-per-workspace §3](OPS-claude-data-kept-per-workspace.md) labels its
@@ -202,6 +202,9 @@ read-only. It sets git's credential helper for GitHub through the environment.
    - The volume is no host path. So it adds no bind that
      [SEC-selinux-off-and-no-relabel §2](SEC-selinux-off-and-no-relabel.md) counts. A Workspace
      without other host binds keeps SELinux's separation with it.
+   - So the list of that clause 2 stays as it is. No new container gets a bind of `brood/git`.
+   - A container from before keeps its bind until its rebuild, by clause 17. That clause 2 counts
+     every bind a container is created with, and so counted that bind at its creation.
 10. **Conflicts.** `brood up` must refuse before any call to the engine, naming the cause and
     `--git none`:
     - where the Definition's `containerEnv` or `remoteEnv` sets `GIT_CONFIG_SYSTEM` or
@@ -231,8 +234,9 @@ read-only. It sets git's credential helper for GitHub through the environment.
     - That refusal must name `brood rebuild <name> --git <choice>`.
     - Brood must allow such a rebuild whose call names a choice. The new container gets that choice,
       and the label names it.
-    - A change of a git profile or of the host's files reaches a Workspace only at its next start.
-      A running Workspace keeps what it was started with.
+    - A change of a git profile or of the host's files reaches a Workspace with the volume only at
+      its next start. A running Workspace with the volume keeps what it was started with.
+    - A container from before sees each write of clause 17 while it runs.
 13. **Rebuilt.** A rebuild must write the volume anew for the new container's choice.
     - Where the new choice is `none`, Brood must remove the volume after the old container is
       removed.
@@ -250,6 +254,13 @@ read-only. It sets git's credential helper for GitHub through the environment.
 17. **Containers from before.** A container created with a read-only bind of `brood/git/host`
     keeps that bind, and Brood must start it.
     - Brood tells such a container by a mount whose source lies under `brood/git`.
+    - Such a bind lies in the folder `brood`, which
+      [SEC-logins-given-from-host §4](SEC-logins-given-from-host.md) counts as a login folder. It
+      passes only as Brood's own mount, by
+      [SEC-home-mounted-by-named-folders §4](SEC-home-mounted-by-named-folders.md).
+    - Such a bind is a host path. Its container kept `label=disable` where the engine reports
+      SELinux, as [SEC-selinux-off-and-no-relabel §7](SEC-selinux-off-and-no-relabel.md) keeps
+      what a container was created with.
     - Before each start of such a container, Brood must write the folder `brood/git/host` anew,
       with the files of clause 6, under `$XDG_CONFIG_HOME`, else under `~/.config`.
     - Where its label names a git profile, Brood must write `brood/git/<name>/config` too, as
@@ -279,7 +290,8 @@ read-only. It sets git's credential helper for GitHub through the environment.
 - a configuration for one repository, and one read from a repository;
 - a start of the container by the engine or by the user outside Brood, which writes nothing;
 - the folder `brood/git` that containers from before leave behind once they are gone;
-- the list of host binds of SEC-selinux-off-and-no-relabel §2, beyond what clause 9 says.
+- a container without the label `brood.git`, which keeps its mounts and gets no git configuration
+  until a rebuild.
 
 ## Latitude
 
@@ -322,8 +334,8 @@ read-only. It sets git's credential helper for GitHub through the environment.
   remove it without asking.
 - **Supersede SEC-selinux-off-and-no-relabel too** — its clause 2 counts every bind a container is
   created with, and no new container gets a bind of `brood/git`. A container from before keeps what
-  it was created with (its clause 7). A consolidating ADR of what a Workspace gets of the host
-  restates that list, as the human chose on 2026-12-23.
+  it was created with (its clause 7), and that clause 2's "every bind" counted its bind of
+  `brood/git`. So its list needs no new entry, as clause 9 says.
 - **The configuration through the environment alone** — no file and no mount. The pairs of
   `GIT_CONFIG_COUNT` cannot name the files `ignore` and `attributes`, and each value would stand in
   the container's inspect.
@@ -402,12 +414,16 @@ Of the alternatives of 2026-12-22, these still stand, with why not:
 - Negative / trade-offs: `git config --system` fails in a Workspace with a configuration, and git
   older than 2.32 ignores `GIT_CONFIG_SYSTEM`. `--git none` is the way out.
 - Negative / trade-offs: a git profile's signing key signs nothing by itself.
+- Negative / trade-offs: a global setting in the Workspace wins over the git profile, accepted by
+  the maintainer. An image whose `~/.gitconfig` sets `user.name` commits under that name.
+- Negative / trade-offs: the host's configuration may name programs and files of the host. A
+  missing include is skipped. A missing helper for a host but GitHub prints an error at each use.
+- Negative / trade-offs: the user's name and address reach each Workspace, a Git URL's included,
+  by default.
 - Negative / trade-offs: the keys `git.default` and `git.profiles` and the volume's name are a
   public interface, which a later version keeps or moves.
 - Follow-ups: a criterion of the specification for git's configuration of a Workspace, which only
   the human writes.
-- Follow-ups: one ADR of what a Workspace gets of the host, which restates the binds that
-  SEC-selinux-off-and-no-relabel counts.
 - Follow-ups: the removal of the code for containers from before, once none is left.
 - Follow-ups: an agent for signing; helpers for GitHub Enterprise; a phase that names a git too old.
 
@@ -431,13 +447,17 @@ Tests decide the rules. Each cites this ADR with a `Verifies:` marker once it is
 - a git profile's file includes `system`, sets the identity and the signing key, and no
   `gpgSign`, and `gpg.format` by the kind of key;
 - each folder in the volume has the mode `0755` and each file `0644`;
+- a failed write of the volume fails the start, naming the volume and the cause, not the content;
+- the volume holds no file of a git profile that the choice does not name;
+- a Workspace mounts no volume of another Workspace, and never the folder `brood/git` whole;
 - the volume is written before each start of a stopped container, and not into a running one;
 - `GIT_CONFIG_SYSTEM` names the file of the choice, and no `GIT_CONFIG_GLOBAL` is set;
 - a new container with git and no other host bind gets no `label=disable` where the engine reports
   SELinux;
 - no folder under `brood/git` is written for a new container;
 - an engine test in `crates/brood-cli/tests/` runs git in a container as a user of another UID
-  than the host's. git reads the host's `user.name` and a git profile's;
+  than the host's. git reads the host's `user.name` with `host`, and a git profile's name wins
+  over the host's with that profile;
 - a run of git in a container decides that `git config --global` writes, and that its value wins;
 - a write into `/brood/git` from the Workspace fails, and the host's own files stay as they were;
 - the Definition's `GIT_CONFIG_SYSTEM`, its `GIT_CONFIG_NOSYSTEM`, and a mount at `/brood/git` are
@@ -454,6 +474,7 @@ Tests decide the rules. Each cites this ADR with a `Verifies:` marker once it is
   that name without the label;
 - a container with a bind under `brood/git` starts, and gets the host's copy written with the modes
   `0700` and `0600`, and a rebuild gives it the volume;
+- a reader of a container from before sees the old file of `brood/git` or the new one whole;
 - a git profile that `git.default` or a container names is not removed;
 - in `crates/brood-core/src/settings.rs`, the keys of git and of the logins refuse each other's
   values, and a private key is refused;
