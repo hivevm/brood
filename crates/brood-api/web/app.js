@@ -122,7 +122,7 @@ function renderDetails() {
   $("env-container").title = w.container ?? "";
   showStorage($("workspace-storage"), w.container, storageUrl("workspaces", w.name));
   // Each forward: one served over TCP is a link to its address on the host, opened in a new tab
-  // (API-forwards-held-by-one-daemon §14).
+  // (API-daemon-exposes-app-ports §14).
   const forwards = (w.forwards ?? []).map((f) => {
     const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
     return element("li", {}, served
@@ -3257,7 +3257,7 @@ function forwardUrl(f) {
 }
 
 // A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-// the error that keeps it closed (API-forwards-held-by-one-daemon §11).
+// the error that keeps it closed (API-daemon-exposes-app-ports §11).
 function forwardText(f) {
   // A port of the host the Workspace reaches (SEC-host-ports-refuse-the-engine §5).
   if (f.toHost) {

@@ -1,7 +1,7 @@
 //! Forwarded ports on the host: each listens on `127.0.0.1` at the container's port, or the next
 //! free one, and carries each connection through the Exec Tunnel by the call `Connect`. The ports
 //! a process in the container opens are found by the call `WatchPorts`
-//! (API-forwards-held-by-one-daemon §3, §5, §6).
+//! (API-daemon-exposes-app-ports §3, §5, §6).
 
 use std::fmt;
 use std::net::{Ipv4Addr, SocketAddr};
@@ -44,7 +44,7 @@ pub async fn listen(port: u16) -> Result<TcpListener, PortTaken> {
 }
 
 /// How a holder forwards a port, from `portsAttributes` and `otherPortsAttributes`
-/// (API-forwards-held-by-one-daemon §5, §6, §7).
+/// (API-daemon-exposes-app-ports §5, §6, §7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Rule {
     pub label: Option<String>,
@@ -54,7 +54,7 @@ pub struct Rule {
     /// The protocol shown with the port, such as `http`.
     pub protocol: Option<String>,
     /// The host port that serves it, where it is not the same number: a pair of `appPort`
-    /// (API-forwards-held-by-one-daemon §13).
+    /// (API-daemon-exposes-app-ports §13).
     pub host_port: Option<u16>,
 }
 

@@ -2819,7 +2819,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_frees_them_on_stop() {
-    //! Verifies: API-forwards-held-by-one-daemon
+    //! Verifies: API-daemon-exposes-app-ports
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -2907,7 +2907,7 @@ async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
-    //! Verifies: API-forwards-held-by-one-daemon
+    //! Verifies: API-daemon-exposes-app-ports
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -2930,7 +2930,7 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
-    //! Verifies: API-forwards-held-by-one-daemon G-18
+    //! Verifies: API-daemon-exposes-app-ports G-18
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -3400,7 +3400,7 @@ async fn a_session_ends_through_the_api_by_its_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
-    //! Verifies: API-forwards-held-by-one-daemon G-19
+    //! Verifies: API-daemon-exposes-app-ports G-19
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -3979,7 +3979,7 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_port_pair_at_its_host_port()
  {
-    //! Verifies: API-host-browser-opened-on-request API-forwards-held-by-one-daemon G-27
+    //! Verifies: API-host-browser-opened-on-request API-daemon-exposes-app-ports G-27
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let (browse, notify, inside, host) = (free_port(), free_port(), free_port(), free_port());
     *fake.ports.lock().unwrap() = vec![browse, notify];

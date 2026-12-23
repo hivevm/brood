@@ -877,7 +877,7 @@ Workspace until `brood daemon stop` or the host's restart. `brood daemon status`
 Ctrl-C on `brood forward` leaves them held. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
 `/tmp/brood-<uid>/`. Where it cannot start, no port is forwarded, and `brood forward` and
 `brood serve` say so
-([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)).
+([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
 
 ## 8. What a Workspace uses
 

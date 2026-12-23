@@ -113,7 +113,7 @@ fn unset_variables() {
 /// A runtime on one thread. The standard streams are read on blocking threads; the socket of
 /// `serve` and its handler of `SIGTERM` need the I/O driver, which brings tokio's signal driver and
 /// its socket pair, a pair that listens on nothing. The timer paces `WatchPorts` and lets an idle
-/// UDP peer go (API-forwards-held-by-one-daemon §3); it holds no thread or socket of its own.
+/// UDP peer go (API-daemon-exposes-app-ports §3); it holds no thread or socket of its own.
 fn runtime(io: bool) -> tokio::runtime::Runtime {
     let mut builder = tokio::runtime::Builder::new_current_thread();
     builder.enable_time();

@@ -36,7 +36,7 @@ loopback, where a browser or another UI drives Brood
 ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). A `brood daemon` on the
 host serves each forwarded port of a Workspace on the host's loopback, and answers its clients on
 a Unix socket of the host's user
-([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)). The engine pulls
+([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). The engine pulls
 images from their registries, and short-lived helper containers fetch Features from a registry
 and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
 Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
@@ -532,7 +532,7 @@ Workspace then mounts the clone's folder as it does a local one's. No file of th
 through a symbolic link, and a build reads nothing outside it.
 
 `brood daemon`
-([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)):
+([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)):
 
 1. The module `daemon` of `brood-cli` makes its directory, `$XDG_RUNTIME_DIR/brood/` or
    `/tmp/brood-<uid>/`, with the mode `0700`, and refuses one of another owner or mode. It takes
@@ -637,7 +637,7 @@ container's name or id. Given none, it takes the current Workspace's
 `brood stats` alone, given none, shows every running Workspace.
 
 `brood forward [<name>]`
-([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)) takes its argument
+([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)) takes its argument
 so. It refuses a container that is no Workspace, or one that is stopped,
 starts the daemon, and prints the daemon's forwards of the Workspace. It holds no forward itself;
 with `--host-port`, it holds the host's ports it names until it ends
@@ -650,7 +650,7 @@ that fails to open is tried again:
    container's `devcontainer.metadata` label; of several entries, a later one's attributes of a
    port win. The ports of `appPort`, from the label `brood.app-ports`, are named as
    `forwardPorts` are, a pair at its host port
-   ([API-forwards-held-by-one-daemon](adr/API-forwards-held-by-one-daemon.md)).
+   ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
    port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
    a taken port stays closed, named.

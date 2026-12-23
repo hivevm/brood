@@ -29,7 +29,7 @@ pub const SOURCE_LABEL: &str = "brood.source";
 /// (API-subset-grown-by-accepted-adrs §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
 /// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
-/// commas (API-forwards-held-by-one-daemon §13).
+/// commas (API-daemon-exposes-app-ports §13).
 pub const APP_PORTS_LABEL: &str = "brood.app-ports";
 /// The label that records the ports of the host's loopback the Workspace reaches, separated by
 /// commas (SEC-host-ports-refuse-the-engine §4).
@@ -1291,7 +1291,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     if !d.forward_ports.is_empty() {
         metadata.insert("forwardPorts".into(), d.forward_ports.clone().into());
     }
-    // How each port is forwarded, as the Definition gives it (API-forwards-held-by-one-daemon §2).
+    // How each port is forwarded, as the Definition gives it (API-daemon-exposes-app-ports §2).
     d.ports_attributes.insert_into(&mut metadata);
     if !d.remote_env.is_empty() {
         let env = d
@@ -3695,7 +3695,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_workspaces_name_gives_its_container_and_another_name_stays_a_container() {
-        // Verifies: API-forwards-held-by-one-daemon
+        // Verifies: API-daemon-exposes-app-ports
         let backend = FakeBackend::with(&[
             ("abcdef0123456789", "alpha", "/src/alpha"),
             ("fedcba9876543210", "beta", "/src/beta"),

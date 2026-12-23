@@ -334,15 +334,15 @@ pub struct ContainerInfo {
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
     /// The `forwardPorts` of its `devcontainer.metadata` label
-    /// (API-forwards-held-by-one-daemon §2).
+    /// (API-daemon-exposes-app-ports §2).
     pub forward_ports: Vec<u16>,
-    /// Its `portsAttributes` and `otherPortsAttributes` (API-forwards-held-by-one-daemon §2).
+    /// Its `portsAttributes` and `otherPortsAttributes` (API-daemon-exposes-app-ports §2).
     pub ports_attributes: brood_devcontainer::PortsAttributes,
     /// Whether it shares the host's network, where its ports are the host's already and none is
     /// forwarded as found.
     pub host_network: bool,
     /// Its labels, as the engine names them: Brood's own records of what the holder of its
-    /// forwards reads, such as `appPort` (API-forwards-held-by-one-daemon §13).
+    /// forwards reads, such as `appPort` (API-daemon-exposes-app-ports §13).
     pub labels: std::collections::HashMap<String, String>,
     /// The host paths it binds, each with its target, as the engine names them: what it was
     /// created with, which a start of it keeps (SEC-home-mounted-by-named-folders §5).

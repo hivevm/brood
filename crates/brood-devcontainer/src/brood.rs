@@ -1,5 +1,5 @@
 //! What a Definition asks of Brood beyond the ports it forwards: `appPort`
-//! (API-forwards-held-by-one-daemon §13), and `customizations.brood`, with the host's ports a
+//! (API-daemon-exposes-app-ports §13), and `customizations.brood`, with the host's ports a
 //! Workspace reaches (SEC-host-ports-refuse-the-engine §3) and the host's display
 //! (SEC-host-display-for-workspace §1).
 
@@ -151,7 +151,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // Verifies: API-forwards-held-by-one-daemon G-18
+    // Verifies: API-daemon-exposes-app-ports G-18
     #[test]
     fn app_port_is_read_in_each_form_and_another_is_refused() {
         let pair = |host, container| AppPort { host, container };
