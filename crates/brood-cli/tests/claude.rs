@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use bollard::Docker;
-use bollard::query_parameters::{ListContainersOptionsBuilder, RemoveContainerOptionsBuilder};
+use bollard::query_parameters::{
+    ListContainersOptionsBuilder, ListVolumesOptions, RemoveContainerOptionsBuilder,
+    RemoveVolumeOptions,
+};
 
 /// The stub: it names its arguments, its folder, and whether it sees the host's file of the
 /// configuration, then ends with 7.
@@ -135,6 +138,20 @@ impl Drop for Scratch {
                         let _ = docker.remove_container(&id, Some(options)).await;
                     }
                 }
+                // And the volumes Brood made for them, which name their source.
+                let volumes = docker.list_volumes(None::<ListVolumesOptions>).await;
+                let volumes = volumes.ok().and_then(|v| v.volumes).unwrap_or_default();
+                for volume in volumes {
+                    let ours = volume
+                        .labels
+                        .get("brood.source")
+                        .is_some_and(|s| s.starts_with(&root));
+                    if ours {
+                        let _ = docker
+                            .remove_volume(&volume.name, None::<RemoveVolumeOptions>)
+                            .await;
+                    }
+                }
             });
             let _ = std::fs::remove_dir_all(&root);
         })
@@ -170,6 +187,56 @@ fn has_volume(name: &str) -> bool {
         .block_on(async {
             let docker = Docker::connect_with_defaults().expect("engine");
             docker.inspect_volume(name).await.is_ok()
+        })
+}
+
+/// The labels of the volume `name`, where the engine has it.
+fn volume_labels(name: &str) -> Option<std::collections::HashMap<String, String>> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let docker = Docker::connect_with_defaults().expect("engine");
+            docker.inspect_volume(name).await.ok().map(|v| v.labels)
+        })
+}
+
+/// The mounts of the Workspace from `folder` at `/brood/git` or in it: each kind, volume name, and
+/// whether it is writable.
+fn git_mounts_of(folder: &Path) -> Vec<(String, String, bool)> {
+    let folder = std::fs::canonicalize(folder).unwrap().display().to_string();
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(async {
+            let docker = Docker::connect_with_defaults().expect("engine");
+            let (id, _) = workspaces(&docker)
+                .await
+                .into_iter()
+                .find(|(_, source)| *source == folder)
+                .expect("the Workspace's container");
+            docker
+                .inspect_container(&id, None)
+                .await
+                .expect("inspect")
+                .mounts
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|m| {
+                    m.destination
+                        .as_deref()
+                        .is_some_and(|d| d.starts_with("/brood/git"))
+                })
+                .map(|m| {
+                    (
+                        m.typ.unwrap_or_default(),
+                        m.name.unwrap_or_default(),
+                        m.rw.unwrap_or(true),
+                    )
+                })
+                .collect()
         })
 }
 
@@ -674,7 +741,7 @@ fn git_reads_the_hosts_configuration_read_only_at_the_system_level_and_asks_gh_a
 // Verifies: SEC-git-config-in-a-volume G-40
 #[test]
 #[ignore = "needs a container engine"]
-fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_a_running_workspace() {
+fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_the_next_start() {
     let scratch = Scratch::new("git-profile");
     let home = scratch.root.join("home");
     std::fs::write(
@@ -711,12 +778,18 @@ fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_a_runnin
     assert_eq!(stdout, "Work Name\nhost-editor\n", "{stderr}");
     let (_, stdout, _) = shell("git config --get user.email; git config --get commit.gpgSign");
     assert_eq!(stdout, "me@work.example\n");
-    // Only the chosen git profile's folder is bound, read-only.
+    // The volume is mounted read-only.
     let (status, _, _) = shell("echo x > /brood/git/profile/config");
     assert_ne!(status, Some(0));
-    // A change of the settings reaches the running Workspace without a new start.
+    // A change of the settings reaches the running Workspace only at its next start (§12).
     let (status, _, stderr) = scratch.brood(&["settings", "git.profiles", &profiles("New Name")]);
     assert_eq!(status, Some(0), "{stderr}");
+    let (_, stdout, _) = shell("git config --get user.name");
+    assert_eq!(stdout.trim(), "Work Name");
+    let (status, _, stderr) = scratch.brood(&["stop", &name]);
+    assert_eq!(status, Some(0), "brood stop failed: {stderr}");
+    let (status, _, stderr) = scratch.brood(&up);
+    assert_eq!(status, Some(0), "brood up again failed: {stderr}");
     let (_, stdout, _) = shell("git config --get user.name");
     assert_eq!(stdout.trim(), "New Name");
     // A git profile the container names stays.
@@ -726,6 +799,93 @@ fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_a_runnin
         stderr.contains(&format!("the container of '{name}'")),
         "{stderr}"
     );
+}
+
+// Verifies: SEC-git-config-in-a-volume
+#[test]
+#[ignore = "needs a container engine"]
+fn a_user_of_another_uid_reads_gits_volume_which_none_writes_and_brood_rm_removes() {
+    let scratch = Scratch::new("git-uid");
+    let home = scratch.root.join("home");
+    let gitconfig = "[user]\n\tname = Host Name\n";
+    std::fs::write(home.join(".gitconfig"), gitconfig).unwrap();
+    let profiles = r#"{"work": {"name": "Work Name", "email": "me@work.example"}}"#;
+    let (status, _, stderr) = scratch.brood(&["settings", "git.profiles", profiles]);
+    assert_eq!(status, Some(0), "{stderr}");
+    let pid = std::process::id();
+    // Root as the remote user, so that a command takes the UID 65534, which no host user of a
+    // test has, as `setpriv` gives it, and keeps the container's environment. It runs in /, which
+    // that user may read, outside any repository.
+    let as_other = "cd / && setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp";
+    for (git, expected) in [("host", "Host Name"), ("work", "Work Name")] {
+        let name = format!("brood-cl-git-uid-{git}-{pid}");
+        let folder = scratch.root.join("src").join(&name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join(".devcontainer.json"),
+            r#"{ "image": "mcr.microsoft.com/devcontainers/base:debian", "remoteUser": "root" }"#,
+        )
+        .unwrap();
+        let up = [
+            "up",
+            folder.to_str().unwrap(),
+            "--no-claude",
+            "--no-gh",
+            "--logins",
+            "none",
+            "--git",
+            git,
+        ];
+        let (status, _, stderr) = scratch.brood(&up);
+        assert_eq!(status, Some(0), "{git}: brood up failed: {stderr}");
+        // The Workspace's own volume, read-only at /brood/git, labelled with its source, and no
+        // bind under brood/git (§5, §9).
+        let volume = format!("brood-git-{name}");
+        assert_eq!(
+            git_mounts_of(&folder),
+            [("volume".to_string(), volume.clone(), false)],
+            "{git}"
+        );
+        let labels = volume_labels(&volume).unwrap_or_default();
+        assert!(labels.contains_key("brood.source"), "{git}: {labels:?}");
+        assert!(!home.join(".config/brood/git").exists(), "{git}");
+        let shell = |line: &str| scratch.brood(&["exec", &name, "--", "sh", "-c", line]);
+        // Each folder 0755 and each file 0644, owned by root (§8).
+        let (_, stdout, stderr) = shell(
+            "stat -c '%a %u %n' /brood/git /brood/git/host /brood/git/host/system \
+             /brood/git/profile/config",
+        );
+        assert_eq!(
+            stdout,
+            "755 0 /brood/git\n755 0 /brood/git/host\n644 0 /brood/git/host/system\n\
+             644 0 /brood/git/profile/config\n",
+            "{git}: {stderr}"
+        );
+        // git as a user of another UID reads the name of the choice: the host's, or the git
+        // profile's over the host's (§7, §8).
+        let (status, stdout, stderr) = shell(&format!("{as_other} git config --get user.name"));
+        assert_eq!(status, Some(0), "{git}: {stdout}{stderr}");
+        assert_eq!(stdout.trim(), expected, "{git}");
+        // Neither that user nor root writes into /brood/git (§16).
+        for user in [as_other, "cd / &&"] {
+            let (status, _, _) = shell(&format!("{user} touch /brood/git/host/x"));
+            assert_ne!(status, Some(0), "{git}: written by '{user}'");
+        }
+        assert_eq!(
+            std::fs::read_to_string(home.join(".gitconfig")).unwrap(),
+            gitconfig
+        );
+        // `brood rm` removes the volume after the container, without a question (§14).
+        let (status, stdout, stderr) = scratch.brood(&["rm", &name, "--force"]);
+        assert_eq!(status, Some(0), "{git}: brood rm failed: {stderr}");
+        assert!(
+            stdout.contains(&format!(
+                "removed its volume of git's configuration {volume}"
+            )),
+            "{stdout}"
+        );
+        assert!(!has_volume(&volume), "{git}: {volume}");
+    }
 }
 
 // Verifies: OPS-claude-data-kept-per-workspace

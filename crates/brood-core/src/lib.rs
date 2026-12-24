@@ -130,10 +130,13 @@ pub trait Backend: Send + Sync {
         container: &str,
     ) -> impl Future<Output = Result<ContainerInfo, CoreError>> + Send;
 
-    /// Extracts a tar archive into the container's root directory.
+    /// Extracts a tar archive into the folder `path` of the container, its root `/` or a folder
+    /// of one of its volumes, which the engine resolves into the volume also where the container
+    /// does not run (SEC-git-config-in-a-volume §8).
     fn upload(
         &self,
         container: &str,
+        path: &str,
         archive: Vec<u8>,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 

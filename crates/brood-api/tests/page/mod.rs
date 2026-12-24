@@ -2355,6 +2355,15 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
     );
     page.run("document.querySelector('[data-settings-section=git]').click()")
         .await;
+    // The section says that a change reaches a Workspace at its next start
+    // (SEC-git-config-in-a-volume §18).
+    assert_eq!(
+        page.ask(
+            "document.getElementById('settings-git').textContent.includes('reaches a Workspace at its next start')"
+        )
+        .await,
+        Ok(json!(true))
+    );
     let default = "document.getElementById('git-default')";
     page.until(&format!(
         "!{default}.disabled && [...{default}.options].map((o) => o.value).join() === 'host,none,play'"
@@ -2385,7 +2394,9 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
     assert_eq!(kept["start.gh"], json!(false));
     assert_eq!(kept["logins.gh"], json!("off"));
     assert_eq!(kept["git.profiles"]["play"]["email"], json!("me@play"));
-    assert!(home.join(".config/brood/git/work/config").is_file());
+    // A new git profile reaches a Workspace by its volume at its next start, so no file is written
+    // for it on the host (SEC-git-config-in-a-volume §17).
+    assert!(!home.join(".config/brood/git/work").exists());
     // The new git profile is a choice of git.default, which the menu sets.
     page.until(&format!(
         "[...{default}.options].some((o) => o.value === 'work')"

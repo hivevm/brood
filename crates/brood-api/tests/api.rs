@@ -485,7 +485,7 @@ impl Backend for Fake {
             ..Default::default()
         })
     }
-    async fn upload(&self, _: &str, _: Vec<u8>) -> Result<(), CoreError> {
+    async fn upload(&self, _: &str, _: &str, _: Vec<u8>) -> Result<(), CoreError> {
         Ok(())
     }
     // Rootless, so that a root user keeps Claude Code's login (OPS-claude-data-kept-per-workspace
@@ -1594,7 +1594,12 @@ async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
     let both = r#"{ "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } }"#;
     let (status, body) = patch(&format!(r#"{{ "git.profiles": {both} }}"#)).await;
     assert_eq!(status, 200, "{body}");
-    assert!(brood.join("work/config").is_file() && brood.join("play/config").is_file());
+    // A change writes no git profile's file: a Workspace reads it from its volume at its next
+    // start (SEC-git-config-in-a-volume §12).
+    assert!(!brood.exists());
+    // The folder of a git profile that a container from before the volume binds (§17).
+    std::fs::create_dir_all(brood.join("play")).unwrap();
+    std::fs::write(brood.join("play/config"), "bound").unwrap();
     // What breaks the rules is answered with 400, the private key unnamed.
     for (wrong, says) in [
         (
@@ -5874,6 +5879,47 @@ fn kept_data(
         container.labels.insert("brood.claudeData".into(), label);
     }
     (home, data, fake)
+}
+
+#[tokio::test]
+async fn a_removal_removes_the_labelled_volume_of_git_without_asking_and_keeps_another() {
+    //! Verifies: SEC-git-config-in-a-volume
+    let fake = Fake::with(&[
+        ("alpha", "/src/alpha", "exited"),
+        ("beta", "/src/beta", "exited"),
+    ]);
+    // alpha's volume bears Brood's label; beta's name holds a volume of the user's own (§14).
+    for (name, labelled) in [("alpha", true), ("beta", false)] {
+        let labels = match labelled {
+            true => HashMap::from([("brood.source".into(), format!("/src/{name}"))]),
+            false => HashMap::new(),
+        };
+        fake.volumes.lock().unwrap().push(brood_core::VolumeEntry {
+            name: format!("brood-git-{name}"),
+            labels,
+            ..Default::default()
+        });
+    }
+    let served = Served::start(fake.clone()).await;
+    let (status, body) = served.delete("/api/v1/workspaces/alpha").await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        answer["gitVolume"]["removed"], "brood-git-alpha",
+        "{answer}"
+    );
+    assert_eq!(
+        *fake.changes.lock().unwrap(),
+        ["remove volume brood-git-alpha"]
+    );
+    let (status, body) = served.delete("/api/v1/workspaces/beta").await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(answer["gitVolume"].is_null(), "{answer}");
+    assert_eq!(fake.changes.lock().unwrap().len(), 1);
+    let volumes = fake.volumes.lock().unwrap();
+    assert!(volumes.iter().all(|v| v.name != "brood-git-alpha"));
+    assert!(volumes.iter().any(|v| v.name == "brood-git-beta"));
 }
 
 #[tokio::test]

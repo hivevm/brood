@@ -1827,7 +1827,9 @@ mod tests {
             .await
             .0
             .unwrap();
-        let made = backend.made_volumes.lock().unwrap().clone();
+        // Beside the volume of git's configuration (SEC-git-config-in-a-volume §5).
+        let mut made = backend.made_volumes.lock().unwrap().clone();
+        made.retain(|(name, _)| name != "brood-git-alpha");
         assert_eq!(
             made,
             [("brood-claude-alpha".to_string(), volume_labels(&own))]

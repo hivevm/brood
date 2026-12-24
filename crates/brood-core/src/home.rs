@@ -123,12 +123,13 @@ pub struct Held {
     home: Option<PathBuf>,
     /// Brood's own folders and the host's login folders.
     own: Vec<PathBuf>,
-    /// Brood's own mounts of today, which pass: `gh`'s `hosts.yml` alone, and the copy of git's
-    /// configuration (§4). Claude Code's folder passes only as the base of a container labelled
-    /// `brood.claudeData` (OPS-claude-data-kept-per-workspace §12).
+    /// Brood's own mounts, which pass: `gh`'s `hosts.yml` alone, and the copy of git's
+    /// configuration of a container from before the volume (§4; SEC-git-config-in-a-volume §17).
+    /// Claude Code's folder passes only as the base of a container labelled `brood.claudeData`
+    /// (OPS-claude-data-kept-per-workspace §12).
     brood_mounts: Vec<PathBuf>,
-    /// The folder `brood/git`, whose git profiles' folders pass where bound at
-    /// `/brood/git/profile` (SEC-git-config-in-a-volume §9).
+    /// The folder `brood/git`, whose git profiles' folders pass where a container from before the
+    /// volume binds them at `/brood/git/profile` (SEC-git-config-in-a-volume §17).
     git: Option<PathBuf>,
     /// Brood's state folder, where the display's cookie of each Workspace lies, one file of its
     /// own (§4).
@@ -151,8 +152,8 @@ impl Held {
                 .chain(logins)
                 .map(|f| resolved(&f))
                 .collect(),
-            // The copy of the host's git configuration, bound read-only
-            // (SEC-git-config-in-a-volume §9).
+            // The copy of the host's git configuration, which a container from before the volume
+            // binds read-only (SEC-git-config-in-a-volume §17).
             // Claude Code's whole folder passes only as the base of a container of the layout
             // (OPS-claude-data-kept-per-workspace §12).
             brood_mounts: [hosts, crate::git_config::host_copy(env)]
@@ -166,6 +167,16 @@ impl Held {
                 .map(|s| resolved(&s)),
             claude: Login::Claude.host_folder(env).map(|f| resolved(&f)),
         }
+    }
+
+    /// Whether one of `binds` (source, target) of a container binds from the folder `brood/git`:
+    /// a container from before the volume of git's configuration (SEC-git-config-in-a-volume §17).
+    pub(crate) fn binds_git(&self, binds: &[(String, String)]) -> bool {
+        self.git.as_ref().is_some_and(|git| {
+            binds
+                .iter()
+                .any(|(source, _)| resolved(Path::new(source)).starts_with(git))
+        })
     }
 
     /// The host's Claude Code folder, its links resolved.

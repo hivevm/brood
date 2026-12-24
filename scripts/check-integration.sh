@@ -30,10 +30,11 @@
 # SEC-url-sources-read-within-clone); and a rebuild of both, with the cache and without
 # (API-workspace-rebuilt-from-its-definition); and a rebuild of a clone in a host folder, whose old
 # container is removed while it is paused (SEC-host-access-asked-each-start); and a tmpfs whose
-# flags say whether a program runs from it (API-run-args-named-or-refused). Its output shows the
-# checklist's lines. The jobs podman and kiri of checks.yml run it on rootful and rootless Podman
-# and on Kiri, which DOCKER_HOST names (ARC-host-ids-gated-per-engine §8); it needs no server of
-# another protocol version.
+# flags say whether a program runs from it (API-run-args-named-or-refused); and git's configuration,
+# which Brood writes into a volume through the engine and a user of another UID reads
+# (SEC-git-config-in-a-volume). Its output shows the checklist's lines. The jobs podman and kiri
+# of checks.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST names
+# (ARC-host-ids-gated-per-engine §8); it needs no server of another protocol version.
 #
 # The checklist's last step reads the security options of 'docker info', as brood-core's Backend
 # reads them (SEC-selinux-off-and-no-relabel §1). Docker names them in .SecurityOptions, where one
@@ -98,7 +99,7 @@ if ((idle)); then
   exit 0
 fi
 if ((checklist)); then
-  cargo test -p brood-cli --test workspaces --test exec_tunnel --test git_sources --locked \
+  cargo test -p brood-cli --test workspaces --test exec_tunnel --test git_sources --test claude --locked \
     --no-fail-fast -- --ignored --exact \
     a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_user \
     the_remote_user_runs_a_program_from_a_tmpfs_as_its_flags_say \
@@ -106,6 +107,7 @@ if ((checklist)); then
     a_rebuild_replaces_the_container_with_the_cache_and_without \
     a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context \
     a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild \
+    a_user_of_another_uid_reads_gits_volume_which_none_writes_and_brood_rm_removes \
     the_server_outlives_brood_and_two_pings_reach_the_same_process \
     a_shell_runs_on_after_its_tunnel_ends_and_an_attach_finds_it \
     brood_exec_detaches_on_sigterm_and_brood_attach_collects_the_output_and_exit --nocapture \

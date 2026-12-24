@@ -209,8 +209,16 @@ mod tests {
         .await
     }
 
+    /// The calls of the engine, without the pull of the image that writes the volume of git's
+    /// configuration and the write, whose order a test of its own decides
+    /// (SEC-git-config-in-a-volume §6, §13).
     fn calls(backend: &FakeBackend) -> Vec<String> {
-        backend.calls.lock().unwrap().clone()
+        let writer = format!("pull {}", crate::git::HELPER_IMAGE);
+        let calls = backend.calls.lock().unwrap().clone();
+        calls
+            .into_iter()
+            .filter(|c| *c != writer && c != "write brood-git-alpha")
+            .collect()
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition G-38
@@ -226,8 +234,11 @@ mod tests {
         assert_eq!(up.outcome, Outcome::Created);
         assert_eq!(
             calls(&backend),
+            // The volume of git's configuration is made before the trial (SEC-git-config-in-a-volume
+            // §5).
             [
                 "pull fedora",
+                "volume brood-git-alpha",
                 "create",
                 "remove new1",
                 "remove new0",
@@ -325,7 +336,10 @@ mod tests {
         again(&backend, &env, Request::default(), false)
             .await
             .unwrap_err();
-        assert_eq!(calls(&backend), ["pull debian", "create"]);
+        assert_eq!(
+            calls(&backend),
+            ["pull debian", "volume brood-git-alpha", "create"]
+        );
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
@@ -339,6 +353,7 @@ mod tests {
                 &[
                     "pull debian",
                     "pause new0",
+                    "volume brood-git-alpha",
                     "create",
                     "remove new1",
                     "remove new0",
@@ -352,7 +367,13 @@ mod tests {
             ),
             (
                 "no-create",
-                &["pull debian", "pause new0", "create", "unpause new0"],
+                &[
+                    "pull debian",
+                    "pause new0",
+                    "volume brood-git-alpha",
+                    "create",
+                    "unpause new0",
+                ],
             ),
             ("no-pause", &["pull debian", "pause new0"]),
         ] {
@@ -494,7 +515,7 @@ mod tests {
             assert!(error.contains("since brood checked it"), "{error}");
             let expected: &[&str] = match late {
                 false => &[],
-                true => &["create", "remove new1"],
+                true => &["volume brood-git-alpha", "create", "remove new1"],
             };
             // The old container stays, or else the clone would pass for a local folder.
             let expected = [&["pull debian", "pause new0"], expected, &["unpause new0"]].concat();
@@ -737,6 +758,165 @@ mod tests {
 
     // Verifies: SEC-git-config-in-a-volume G-38
     #[tokio::test]
+    async fn a_rebuild_writes_the_volume_once_the_old_container_is_gone_and_none_removes_it() {
+        use crate::git_config::Git;
+        let (alpha, env) = source("git-volume", IMAGE);
+        let mut backend = started(&alpha, &env).await;
+        let at = |calls: &[String], call: &str| {
+            calls
+                .iter()
+                .position(|c| c == call)
+                .unwrap_or_else(|| panic!("{call}: {calls:?}"))
+        };
+        let old = backend.containers.lock().unwrap()[0].id.clone();
+        // An engine that cannot pull the writer's image keeps the old container (§8).
+        backend.pull_fails = Some((crate::git::HELPER_IMAGE.into(), "offline".into()));
+        let error = again(&backend, &env, Request::default(), false)
+            .await
+            .map(|up| up.name)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("brood-git-alpha") && error.contains("offline"),
+            "{error}"
+        );
+        let calls = backend.calls.lock().unwrap().clone();
+        assert!(!calls.contains(&format!("remove {old}")), "{calls:?}");
+        assert_eq!(backend.containers.lock().unwrap()[0].id, old);
+        backend.pull_fails = None;
+        backend.calls.lock().unwrap().clear();
+        again(&backend, &env, Request::default(), false)
+            .await
+            .unwrap();
+        let calls = backend.calls.lock().unwrap().clone();
+        // Made before any container mounts it, the trial's included; written once the old
+        // container, which mounts it too, is gone (§5, §6).
+        assert!(
+            at(&calls, "volume brood-git-alpha") < at(&calls, "create"),
+            "{calls:?}"
+        );
+        let removed = at(&calls, &format!("remove {old}"));
+        assert!(removed < at(&calls, "write brood-git-alpha"), "{calls:?}");
+        // A rebuild to none removes it after the old container (§13).
+        let old = backend.containers.lock().unwrap()[0].id.clone();
+        backend.calls.lock().unwrap().clear();
+        let request = Request {
+            git: Some(Git::None),
+            ..Request::default()
+        };
+        again(&backend, &env, request, false).await.unwrap();
+        let calls = backend.calls.lock().unwrap().clone();
+        let gone = at(&calls, "remove volume brood-git-alpha");
+        assert!(at(&calls, &format!("remove {old}")) < gone, "{calls:?}");
+        assert!(!calls.iter().any(|c| c.starts_with("write ")), "{calls:?}");
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert!(
+            !created
+                .mounts
+                .iter()
+                .any(|m| m.target.starts_with("/brood/git"))
+        );
+        assert!(
+            backend
+                .made_volumes
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(n, _)| n != "brood-git-alpha")
+        );
+    }
+
+    // Verifies: SEC-git-config-in-a-volume G-38
+    #[tokio::test]
+    async fn a_container_from_before_the_volume_starts_with_its_copy_and_a_rebuild_moves_it() {
+        use crate::git_config::{GIT_LABEL, HOST_TARGET, PROFILE_TARGET};
+        use std::os::unix::fs::PermissionsExt;
+        let (alpha, env) = source("git-before", IMAGE);
+        let home = alpha.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(home.join(".config/git")).unwrap();
+        std::fs::write(home.join(".config/git/config"), "[user]\n\tname = Host\n").unwrap();
+        let work = serde_json::json!({ "work": { "name": "Me", "email": "me@work" } });
+        crate::settings::change(
+            &env,
+            &[(crate::settings::GIT_PROFILES.into(), Some(work.clone()))],
+        )
+        .unwrap();
+        let mut backend = started(&alpha, &env).await;
+        // The container as a brood before the volume made it: a bind of the copy and of the git
+        // profile's folder, and no volume (§17).
+        let git = home.join(".config/brood/git");
+        let bind = |folder: &str, target: &str| {
+            (git.join(folder).display().to_string(), target.to_string())
+        };
+        backend.info.binds = vec![bind("host", HOST_TARGET), bind("work", PROFILE_TARGET)];
+        backend.info.labels.insert(GIT_LABEL.into(), "work".into());
+        for container in backend.containers.lock().unwrap().iter_mut() {
+            container.state = "exited".into();
+        }
+        let writes = backend.git_writes.lock().unwrap().len();
+        let source = alpha.display().to_string();
+        let up = start(
+            || Ok(&backend),
+            &source,
+            None,
+            "1000:1000",
+            &env,
+            Request::default(),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(up.outcome, Outcome::Started);
+        // Its copy on the host is written anew, each folder 0700 and each file 0600; its volume,
+        // which it has not, is not written.
+        assert_eq!(backend.git_writes.lock().unwrap().len(), writes);
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        for folder in ["host", "work"] {
+            assert_eq!(mode(&git.join(folder)), 0o700, "{folder}");
+        }
+        for file in ["host/config", "host/system", "work/config"] {
+            assert_eq!(mode(&git.join(file)), 0o600, "{file}");
+        }
+        let text = std::fs::read_to_string(git.join("work/config")).unwrap();
+        assert!(text.contains("me@work"), "{text}");
+        // A rebuild makes it anew with the volume, and binds nothing under brood/git.
+        let settled = Settled {
+            request: Request::default(),
+            filled: crate::settings::Filled {
+                git_profiles: crate::git_config::profiles_of(&work).unwrap(),
+                ..crate::settings::Filled::default()
+            },
+        };
+        rebuild(
+            &backend,
+            "alpha",
+            "1000:1000",
+            &env,
+            settled,
+            false,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(created.labels[GIT_LABEL], "work");
+        let mounted: Vec<_> = created
+            .mounts
+            .iter()
+            .filter(|m| m.target.starts_with("/brood/git"))
+            .map(|m| (m.kind, m.source.clone().unwrap(), m.target.as_str()))
+            .collect();
+        let volume = (
+            brood_devcontainer::MountKind::Volume,
+            "brood-git-alpha".to_string(),
+            "/brood/git",
+        );
+        assert_eq!(mounted, [volume]);
+        assert_eq!(backend.git_writes.lock().unwrap().len(), writes + 1);
+    }
+
+    // Verifies: SEC-git-config-in-a-volume G-38
+    #[tokio::test]
     async fn a_git_profile_carries_over_and_one_that_is_gone_is_made_anew_only_by_a_choice() {
         use crate::git_config::{GIT_LABEL, Git};
         use crate::settings::Filled;
@@ -967,6 +1147,7 @@ mod tests {
             format!("tag {tag} {aside}"),
             format!("untag {tag}"),
             format!("build {tag}"),
+            "volume brood-git-alpha".into(),
             "create".into(),
             "remove new3".into(),
             "remove new2".into(),

@@ -2461,6 +2461,18 @@ async fn remove<B: Backend>(
         Ok(removed) => removed,
         Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
     };
+    // Its volume of git's configuration goes without a question; a fault is answered, and stops
+    // nothing else of the removal (SEC-git-config-in-a-volume §14).
+    let git_volume =
+        match brood_core::git_config::remove_after_workspace(&shared.backend, &name).await {
+            brood_core::git_config::VolumeGone::None => serde_json::Value::Null,
+            brood_core::git_config::VolumeGone::Removed(volume) => {
+                serde_json::json!({ "removed": volume })
+            }
+            brood_core::git_config::VolumeGone::Stays { volume, why } => {
+                serde_json::json!({ "kept": volume, "error": why })
+            }
+        };
     // The folder goes only once the container is gone, and only where it was asked for.
     let label = removed.claude_data.clone().filter(|l| !l.is_empty());
     let data = match (label, remove_data) {
@@ -2503,6 +2515,7 @@ async fn remove<B: Backend>(
         "container": removed.container,
         "source": removed.source,
         "claudeData": data,
+        "gitVolume": git_volume,
     }))
     .into_response()
 }

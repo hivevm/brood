@@ -219,11 +219,9 @@ fn git_profiles_are_set_whole_and_one_in_use_is_kept() {
     let (ok, listed, stderr) = home.brood(&["settings", "git.profiles", both]);
     assert!(ok, "{stderr}");
     assert_eq!(row(&listed, "git.profiles")[1..], ["file"]);
-    let play = std::fs::read_to_string(brood.join("play/config")).unwrap();
-    assert!(
-        play.contains("format = openpgp") && !play.contains("gpgSign"),
-        "{play}"
-    );
+    // No file follows the change: a Workspace reads its git profile from its volume at its next
+    // start (SEC-git-config-in-a-volume §12, §17).
+    assert!(!brood.exists());
     let (ok, listed, _) = home.brood(&["settings", "git.default", "work"]);
     assert!(ok);
     assert_eq!(row(&listed, "git.default"), ["work", "file"]);
@@ -259,7 +257,12 @@ fn git_profiles_are_set_whole_and_one_in_use_is_kept() {
         !ok && stderr.contains("'work'") && stderr.contains("engine"),
         "{stderr}"
     );
-    assert!(brood.join("work/config").is_file());
+    let settings = home.0.join(".config/brood/settings.json");
+    assert!(
+        std::fs::read_to_string(settings)
+            .unwrap()
+            .contains("me@work")
+    );
     // A choice of no git profile is refused by its name, before the engine.
     let folder = home.0.join("src/alpha");
     std::fs::create_dir_all(&folder).unwrap();

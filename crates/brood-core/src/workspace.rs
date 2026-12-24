@@ -181,11 +181,11 @@ pub struct Plan {
     /// What the home's rule needs to judge the container that exists
     /// (SEC-home-mounted-by-named-folders §5).
     pub held: crate::home::Held,
-    /// The copy of the host's git configuration, which a start of a container with it writes anew
-    /// (SEC-git-config-in-a-volume §6).
+    /// The host's files of git's configuration, which a start writes anew into the volume of a
+    /// container with it, or into the copy of a container from before the volume
+    /// (SEC-git-config-in-a-volume §6, §17).
     pub git_copy: crate::git_config::HostCopy,
-    /// The mounts and the variables of git a new container gets (SEC-git-config-in-a-volume
-    /// §8, §10).
+    /// The variables of git a new container gets (SEC-git-config-in-a-volume §9, §11).
     pub git_given: crate::git_config::Given,
 }
 
@@ -600,7 +600,7 @@ impl Checking<'_> {
         // git's configuration and `gh` as its helper, beside the logins
         // (SEC-git-config-in-a-volume §9, §10, §11).
         let gh = choice.gives(Login::Gh);
-        let git = crate::git_config::apply(definition, self.env, (&self.git.0, self.git.1), gh)?;
+        let git = crate::git_config::apply(definition, (&self.git.0, self.git.1), gh)?;
         let Some(allowed) = self.allowed else {
             return Ok((logins, git, None));
         };
@@ -1420,7 +1420,10 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     let mut mounts = vec![d.workspace_mount.clone()];
     mounts.extend(d.mounts.iter().cloned());
     mounts.extend(plan.logins.mounts.iter().cloned());
-    mounts.extend(plan.git_given.mounts.iter().cloned());
+    // The volume of git's configuration, Brood's own mount (SEC-git-config-in-a-volume §9).
+    if plan.git() != crate::git_config::Git::None {
+        mounts.push(crate::git_config::mount_of(&plan.name));
+    }
     // What the Definition sets itself wins (OPS-one-collector-shown-per-signal §8).
     let telemetry = plan.filled.telemetry.iter();
     let telemetry = telemetry.filter(|(name, _)| !d.container_env.contains_key(*name));
@@ -1533,9 +1536,12 @@ pub(crate) async fn bring_up<B: Backend>(
     // Definition or the request of this start does not allow, and names a port it allows that the
     // container lacks.
     let mut logins = Some(plan.choice.clone());
-    // The git configuration the container has, whose copy a start writes anew
+    // The git configuration the container has, which a start writes anew
     // (SEC-git-config-in-a-volume §6, §12).
     let mut git = Some(plan.git());
+    // Whether the container is one from before the volume, which binds a copy under `brood/git`
+    // that a start writes on the host (SEC-git-config-in-a-volume §17).
+    let mut git_bound = false;
     // What the binds of Claude Code's data of a stopped container need, made only once nothing
     // refuses its start: the host's folder, its own folder, and the entries bound at the top.
     let mut remade: Option<(PathBuf, PathBuf, Vec<PathBuf>)> = None;
@@ -1591,6 +1597,7 @@ pub(crate) async fn bring_up<B: Backend>(
             )));
         }
         git = has_git;
+        git_bound = plan.held.binds_git(&info.binds);
         // A container keeps its folder of Claude Code's data, which a change of the setting
         // claude.dataFolder reaches only at its creation (OPS-claude-data-kept-per-workspace §1).
         // So each start names it once the setting gives another folder, even one that asks for
@@ -1755,6 +1762,11 @@ pub(crate) async fn bring_up<B: Backend>(
         plan.logins.read_only = layout.read_only;
         plan.logins.claude_volume = layout.volume;
     }
+    // A volume of the name of git's that is none of Brood's is refused before the engine pulls,
+    // builds, or creates anything (SEC-git-config-in-a-volume §5).
+    if matches!(decision.step, Step::Create) && plan.git() != crate::git_config::Git::None {
+        crate::git_config::refuse_foreign_volume(&backend.volumes().await?, &plan.name)?;
+    }
     // The host's display, read before anything is pulled or created where a new container asks
     // for it (SEC-host-display-for-workspace).
     let had_display = replacing.had_display;
@@ -1807,8 +1819,30 @@ pub(crate) async fn bring_up<B: Backend>(
                 // (OPS-claude-data-kept-per-workspace §6).
                 crate::claude_data::still_there(at_top)?;
             }
-            if let Some(git) = &git {
-                plan.git_copy.write_for(git, &plan.name)?;
+            match &git {
+                Some(git) if git_bound => plan.git_copy.write_for(git, &plan.name)?,
+                // Only Brood's own volume is written: one without the label is none of Brood's,
+                // and a container that binds its copy from another folder `brood/git` makes no
+                // such volume either (SEC-git-config-in-a-volume §5, §17).
+                Some(git) if *git != crate::git_config::Git::None => {
+                    // Read first: a git profile that is gone refuses the start either way (§12).
+                    let archive = plan.git_copy.volume_archive(git, &plan.name)?;
+                    let volumes = backend.volumes().await?;
+                    if crate::git_config::has_own_volume(&volumes, &plan.name) {
+                        crate::git_config::pull_writer(backend, &plan.name).await?;
+                        crate::git_config::write_volume(backend, &plan.name, archive).await?;
+                    } else {
+                        progress(Phase::NotApplied(format!(
+                            "git's configuration, which brood writes before a start only into its \
+                             own volume {}: the container has none with the label {}, and starts \
+                             with what it has; {}",
+                            crate::git_config::volume_of(&plan.name),
+                            SOURCE_LABEL,
+                            anew(&plan, "")
+                        )));
+                    }
+                }
+                _ => {}
             }
             display.refresh();
             if let Some(command) = &decision.host_command {
@@ -1928,7 +1962,12 @@ async fn create<B: Backend>(
         progress(Phase::NotApplied(line));
     }
     make_login_folders(plan)?;
-    plan.git_copy.write_for(&plan.git(), &plan.name)?;
+    // What the volume of git's configuration is written with, read before anything is replaced
+    // (SEC-git-config-in-a-volume §6).
+    let git_archive = match plan.git() {
+        crate::git_config::Git::None => None,
+        git => Some(plan.git_copy.volume_archive(&git, &plan.name)?),
+    };
     if let Some(command) = host_command {
         run_on_host(command, plan.host_folder.as_deref(), progress).await?;
     }
@@ -1985,6 +2024,17 @@ async fn create<B: Backend>(
         if plan.from_url {
             host_access::refuse_moved(&plan.definition)?;
         }
+        // The volume of git's configuration is made before any container mounts it, the trial's
+        // included, so that the engine makes none without its label; it is written once no old
+        // container runs on it (SEC-git-config-in-a-volume §5, §6).
+        // The image that writes it is pulled here too, so that a rebuild that cannot write it
+        // keeps its old container.
+        if git_archive.is_some() {
+            let labels = crate::claude_data::volume_labels(&plan.source);
+            let volume = crate::git_config::volume_of(&plan.name);
+            backend.create_volume(&volume, &labels).await?;
+            crate::git_config::pull_writer(backend, &plan.name).await?;
+        }
         // What only the engine's create refuses, such as a mount of a missing folder, shows on a
         // container that is no Workspace's and never starts. So the old one goes only once nothing
         // of the Definition can fail, and no two carry one Workspace's labels
@@ -2021,6 +2071,20 @@ async fn create<B: Backend>(
     // the rebuild began, ran until now, and changes no link any more.
     if plan.from_url {
         host_access::refuse_moved(&plan.definition)?;
+    }
+    // The old container is gone: the volume of git's configuration is written for the new one,
+    // or goes where the new one has none (SEC-git-config-in-a-volume §6, §13).
+    match git_archive {
+        Some(archive) => crate::git_config::write_volume(backend, &plan.name, archive).await?,
+        None if replaced.is_some() => {
+            if let Err(e) = crate::git_config::remove_own_volume(backend, &plan.name).await {
+                progress(Phase::NotApplied(format!(
+                    "the removal of the volume {}, which stays: {e}",
+                    crate::git_config::volume_of(&plan.name)
+                )));
+            }
+        }
+        None => {}
     }
     // Each folder of a login's mount that the image lacks, the engine makes as root at the start
     // (SEC-logins-given-from-host §3).
@@ -2828,7 +2892,9 @@ pub(crate) mod tests {
         assert_eq!(spec.working_dir, "/workspaces/alpha");
         assert_eq!(spec.mounts.len(), 5);
         let git = &spec.mounts[4];
-        assert!(git.target == "/brood/git/host" && git.read_only, "{git:?}");
+        assert!(git.target == "/brood/git" && git.read_only, "{git:?}");
+        assert_eq!(git.source.as_deref(), Some("brood-git-alpha"));
+        assert_eq!(git.kind, MountKind::Volume);
         assert_eq!(spec.labels[crate::git_config::GIT_LABEL], "host");
         assert_eq!(spec.mounts[0].kind, MountKind::Bind);
         assert_eq!(
@@ -3562,9 +3628,13 @@ pub(crate) mod tests {
             from_home.contains(&home.join(".config/gh/hosts.yml")),
             "{from_home:?}"
         );
-        // And the copy of the host's git configuration (SEC-git-config-in-a-volume §9).
-        let git = home.join(".config/brood/git/host");
-        assert!(from_home.contains(&git), "{from_home:?}");
+        // And nothing of git's configuration, which lies in a volume (SEC-git-config-in-a-volume
+        // §9).
+        let git = home.join(".config/brood/git");
+        assert!(
+            !from_home.iter().any(|p| p.starts_with(&git)),
+            "{from_home:?}"
+        );
         // And each top-level entry of Claude Code's folder, read-only over it
         // (OPS-claude-data-kept-per-workspace §6).
         let own = |p: &PathBuf| {
@@ -4167,8 +4237,13 @@ pub(crate) mod tests {
         assert_eq!(
             *backend.calls.lock().unwrap(),
             // The run asks the remote user, to give `gh`'s folder to (SEC-logins-given-from-host §3).
+            // The volume of git's configuration is made and written before the container
+            // (SEC-git-config-in-a-volume §5, §6).
             [
                 "pull debian:bookworm-slim",
+                "volume brood-git-alpha",
+                &format!("pull {}", crate::git::HELPER_IMAGE),
+                "write brood-git-alpha",
                 "create",
                 "start new0",
                 "run new0"
@@ -4570,7 +4645,7 @@ pub(crate) mod tests {
                 "/workspaces/alpha",
                 "/brood/claude",
                 "/brood/gh/hosts.yml",
-                "/brood/git/host"
+                "/brood/git"
             ]
         );
         assert!(
@@ -4665,7 +4740,7 @@ pub(crate) mod tests {
                 // Workspace (OPS-claude-data-kept-per-workspace §8).
                 assert!(
                     !targets.iter().any(|t| t.starts_with("/brood/")
-                        && !["/brood/git/host", "/brood/claude"].contains(t)),
+                        && !["/brood/git", "/brood/claude"].contains(t)),
                     "{targets:?}"
                 );
                 let claude = created.mounts.iter().find(|m| m.target == "/brood/claude");
@@ -4677,6 +4752,36 @@ pub(crate) mod tests {
                 assert!(config_dir && named, "{:?}", created.env);
             }
         }
+    }
+
+    /// What the last write of the volume `volume` of git's configuration holds, by path: each
+    /// entry's mode and text (SEC-git-config-in-a-volume §6, §8).
+    fn volume_written(backend: &FakeBackend, volume: &str) -> BTreeMap<String, (u32, String)> {
+        let writes = backend.git_writes.lock().unwrap();
+        let (spec, archives) = writes
+            .iter()
+            .rev()
+            .find(|(spec, archives)| {
+                spec.mounts[0].source.as_deref() == Some(volume) && !archives.is_empty()
+            })
+            .unwrap_or_else(|| panic!("no write of {volume}"));
+        // The writer mounts the volume writable, and nothing of the host.
+        assert!(
+            spec.mounts.len() == 1 && !spec.mounts[0].read_only,
+            "{spec:?}"
+        );
+        assert!(crate::host_path(&spec.mounts[0]).is_none(), "{spec:?}");
+        let mut held = BTreeMap::new();
+        let mut archive = tar::Archive::new(&archives.last().unwrap()[..]);
+        for entry in archive.entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let path = entry.path().unwrap().display().to_string();
+            let mode = entry.header().mode().unwrap();
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+            held.insert(path, (mode, text));
+        }
+        held
     }
 
     /// An environment whose home is the test's own.
@@ -4697,7 +4802,7 @@ pub(crate) mod tests {
     // Verifies: SEC-git-config-in-a-volume G-40
     #[tokio::test]
     async fn each_source_gets_the_git_profile_chosen_by_the_call_else_by_git_default() {
-        use crate::git_config::{GIT_LABEL, Git, PROFILE_TARGET};
+        use crate::git_config::{GIT_LABEL, Git};
         let (home, env) = env_with_home("git-profile");
         let value = serde_json::json!({
             "work": { "name": "Me", "email": "me@work" },
@@ -4751,44 +4856,61 @@ pub(crate) mod tests {
                 .unwrap_or_else(|e| panic!("{case} {chosen}: {e}"));
                 let created = backend.created.lock().unwrap().last().unwrap().clone();
                 assert_eq!(created.labels[GIT_LABEL], chosen, "{case}");
-                let bound: Vec<_> = created
+                let name = created.labels[NAME_LABEL].clone();
+                let mounted: Vec<_> = created
                     .mounts
                     .iter()
                     .filter(|m| m.target.starts_with("/brood/git"))
-                    .map(|m| (m.source.clone().unwrap(), m.target.clone(), m.read_only))
+                    .map(|m| {
+                        (
+                            m.kind,
+                            m.source.clone().unwrap(),
+                            m.target.clone(),
+                            m.read_only,
+                        )
+                    })
                     .collect();
+                let volume = format!("brood-git-{name}");
+                let own = (
+                    brood_devcontainer::MountKind::Volume,
+                    volume.clone(),
+                    "/brood/git".to_string(),
+                    true,
+                );
+                assert_eq!(mounted, [own], "{case}");
                 let system = created
                     .env
                     .iter()
                     .find_map(|v| v.strip_prefix("GIT_CONFIG_SYSTEM="))
                     .map(str::to_string);
-                let host = (
-                    brood.join("host").display().to_string(),
-                    "/brood/git/host".into(),
-                    true,
-                );
+                // No folder under brood/git on the host for a new container (§17).
+                assert!(!brood.exists(), "{case}");
+                let written = volume_written(&backend, &volume);
                 if chosen == "host" {
-                    assert_eq!(bound, [host], "{case}");
                     assert_eq!(system.as_deref(), Some("/brood/git/host/system"), "{case}");
+                    assert_eq!(written["profile/config"].1, "", "{case}");
                     continue;
                 }
-                // The chosen git profile alone, its file written before the start.
-                let profile = (
-                    brood.join(chosen).display().to_string(),
-                    PROFILE_TARGET.to_string(),
-                    true,
-                );
-                assert_eq!(bound, [host, profile], "{case}");
+                // The chosen git profile's file, written into the volume before the start.
                 assert_eq!(
                     system.as_deref(),
                     Some("/brood/git/profile/config"),
                     "{case}"
                 );
-                let text = std::fs::read_to_string(brood.join(chosen).join("config")).unwrap();
+                let text = &written["profile/config"].1;
                 assert!(text.contains(&format!("me@{chosen}")), "{case}: {text}");
-                assert!(brood.join("host/system").is_file(), "{case}");
-                // Its container starts again: the home's rule lets its binds pass as Brood's own.
+                assert!(written.contains_key("host/system"), "{case}");
+                // Its container starts again, and the start writes the volume anew.
                 let mut backend = backend;
+                let writes = |b: &FakeBackend| {
+                    b.calls
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|c| **c == format!("write {volume}"))
+                        .count()
+                };
+                let before = writes(&backend);
                 backend.info.labels = created.labels.clone();
                 backend.info.binds = created
                     .mounts
@@ -4810,6 +4932,8 @@ pub(crate) mod tests {
                 )
                 .await
                 .unwrap_or_else(|e| panic!("{case} {chosen} again: {e}"));
+                assert_eq!(writes(&backend), before + 1, "{case}");
+                assert!(!brood.exists(), "{case}");
             }
         }
         // A name of no git profile is refused by its name, before the engine.
@@ -4839,19 +4963,25 @@ pub(crate) mod tests {
         let (home, env) = env_with_home("git-start");
         std::fs::create_dir_all(home.join(".config/git")).unwrap();
         std::fs::write(home.join(".config/git/config"), "[user]\n\tname = Host\n").unwrap();
-        let copy = home.join(".config/brood/git/host");
-        // A local folder and a Git URL, without a choice: the host's, and the copy is written.
+        // A local folder and a Git URL, without a choice: the host's, written into the volume.
         let local = folder("git-start", "alpha", IMAGE);
         let mut backend = FakeBackend::default();
         phases_of(&backend, local.to_str().unwrap(), &env, Request::default()).await;
         let created = backend.created.lock().unwrap().last().unwrap().clone();
         assert_eq!(created.labels[GIT_LABEL], "host");
-        assert!(copy.join("config").is_file() && copy.join("system").is_file());
+        let written = volume_written(&backend, "brood-git-alpha");
+        assert_eq!(written["host/config"].1, "[user]\n\tname = Host\n");
+        assert!(!home.join(".config/brood/git").exists());
         let url = volume_with_definition(false);
         phases_of(&url, URL, &env, Request::default()).await;
         let created = url.created.lock().unwrap().last().unwrap().clone();
         assert_eq!(created.labels[GIT_LABEL], "host");
-        assert!(created.mounts.iter().any(|m| m.target == "/brood/git/host"));
+        assert!(
+            created
+                .mounts
+                .iter()
+                .any(|m| m.target == "/brood/git" && m.source.as_deref() == Some("brood-git-hello"))
+        );
         // The container that exists keeps its choice, and a start of another names it.
         backend.info.labels = backend.created.lock().unwrap()[0].labels.clone();
         let none = Request {
@@ -4859,19 +4989,39 @@ pub(crate) mod tests {
             ..Request::default()
         };
         let count = backend.created.lock().unwrap().len();
-        // A start writes the copy anew: what the host removed is gone.
+        // A start of the stopped container writes the volume anew: what the host removed is gone.
         std::fs::remove_file(home.join(".config/git/config")).unwrap();
         for container in backend.containers.lock().unwrap().iter_mut() {
             container.state = "exited".into();
         }
         let phases = phases_of(&backend, local.to_str().unwrap(), &env, none.clone()).await;
         assert_eq!(backend.created.lock().unwrap().len(), count);
-        assert!(!copy.join("config").exists());
+        let written = volume_written(&backend, "brood-git-alpha");
+        assert_eq!(written["host/config"].1, "");
         assert!(
             phases.iter().any(|(k, d)| *k == "not-applied"
                 && d.contains("'none'")
                 && d.contains("'host'")
                 && d.contains("--git none")),
+            "{phases:?}"
+        );
+        // Nothing is written into the volume of a running container (§6).
+        let writes = backend.git_writes.lock().unwrap().len();
+        phases_of(&backend, local.to_str().unwrap(), &env, Request::default()).await;
+        assert_eq!(backend.git_writes.lock().unwrap().len(), writes);
+        // Nor into a volume without the label, which is none of Brood's; the start says so (§5).
+        for (_, labels) in backend.made_volumes.lock().unwrap().iter_mut() {
+            labels.clear();
+        }
+        for container in backend.containers.lock().unwrap().iter_mut() {
+            container.state = "exited".into();
+        }
+        let phases = phases_of(&backend, local.to_str().unwrap(), &env, Request::default()).await;
+        assert_eq!(backend.git_writes.lock().unwrap().len(), writes);
+        assert!(
+            phases
+                .iter()
+                .any(|(k, d)| *k == "not-applied" && d.contains("brood-git-alpha")),
             "{phases:?}"
         );
         // A label that is no choice is refused by its text, with `brood rm`; one whose git
@@ -4909,6 +5059,199 @@ pub(crate) mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-git-config-in-a-volume
+    #[tokio::test]
+    async fn a_volume_of_gits_name_without_the_label_is_refused_before_the_engine_unless_none() {
+        let (home, env) = env_with_home("git-foreign");
+        let local = folder("git-foreign", "alpha", IMAGE);
+        let local = local.display().to_string();
+        let root = cloned_into("git-foreign-into", IMAGE);
+        // Each source: a local folder, a clone in the volume, and a clone in a host folder.
+        for (case, source, into, backend, name) in [
+            (
+                "local",
+                local.as_str(),
+                None,
+                FakeBackend::default(),
+                "alpha",
+            ),
+            ("volume", URL, None, volume_with_definition(false), "hello"),
+            (
+                "into",
+                URL,
+                Some(root.as_path()),
+                FakeBackend::default(),
+                "hello",
+            ),
+        ] {
+            let volume = format!("brood-git-{name}");
+            let foreign = (volume.clone(), HashMap::new());
+            backend.made_volumes.lock().unwrap().push(foreign);
+            let started = |git: Option<crate::git_config::Git>| {
+                start(
+                    || Ok(&backend),
+                    source,
+                    into,
+                    "1000:1000",
+                    &env,
+                    Request {
+                        git,
+                        ..Request::default()
+                    },
+                    &|_| {},
+                )
+            };
+            let error = started(None)
+                .await
+                .map(|up| up.name)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(&volume) && error.contains("--git none"),
+                "{case}: {error}"
+            );
+            // Nothing of the Workspace was pulled or created, beside a clone's helpers, and
+            // nothing was written.
+            let calls = backend.calls.lock().unwrap().clone();
+            assert!(
+                calls.iter().all(|c| !c.starts_with("pull debian")),
+                "{case}: {calls:?}"
+            );
+            let created = backend.created.lock().unwrap().clone();
+            assert!(
+                created.iter().all(|c| !c.labels.contains_key(NAME_LABEL)),
+                "{case}: {created:?}"
+            );
+            assert!(backend.git_writes.lock().unwrap().is_empty(), "{case}");
+            // Without git's configuration, the volume is none of the start's business.
+            started(Some(crate::git_config::Git::None))
+                .await
+                .unwrap_or_else(|e| panic!("{case}: {e}"));
+            assert!(backend.git_writes.lock().unwrap().is_empty(), "{case}");
+            let made = backend.made_volumes.lock().unwrap().clone();
+            assert!(made.contains(&(volume, HashMap::new())), "{case}: {made:?}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-git-config-in-a-volume
+    #[tokio::test]
+    async fn a_failed_write_of_the_volume_fails_the_start_by_the_volume_and_the_cause() {
+        let (home, env) = env_with_home("git-write-fails");
+        let marker = "MARKER-OF-THE-HOST";
+        std::fs::write(
+            home.join(".gitconfig"),
+            format!("[user]\n\tname = {marker}\n"),
+        )
+        .unwrap();
+        let local = folder("git-write-fails", "alpha", IMAGE);
+        let backend = FakeBackend {
+            git_write_fails: Some("no space left on device".into()),
+            ..FakeBackend::default()
+        };
+        async fn run(
+            backend: &FakeBackend,
+            source: &Path,
+            env: &(dyn Fn(&str) -> Option<String> + Sync),
+        ) -> Result<Up, CoreError> {
+            let source = source.to_str().unwrap();
+            start(
+                || Ok(backend),
+                source,
+                None,
+                "1000:1000",
+                env,
+                Request::default(),
+                &|_| {},
+            )
+            .await
+        }
+        let error = run(&backend, &local, &env)
+            .await
+            .map(|up| up.name)
+            .unwrap_err()
+            .to_string();
+        for said in ["brood-git-alpha", "no space left on device"] {
+            assert!(error.contains(said), "{said}: {error}");
+        }
+        assert!(!error.contains(marker), "{error}");
+        assert!(backend.created.lock().unwrap().is_empty());
+        // At a start of the stopped container too: it does not start.
+        let mut backend = backend;
+        backend.git_write_fails = None;
+        run(&backend, &local, &env).await.unwrap();
+        backend.info.labels = backend.created.lock().unwrap()[0].labels.clone();
+        for container in backend.containers.lock().unwrap().iter_mut() {
+            container.state = "exited".into();
+        }
+        backend.git_write_fails = Some("no space left on device".into());
+        let calls = backend.calls.lock().unwrap().len();
+        let error = run(&backend, &local, &env)
+            .await
+            .map(|up| up.name)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("brood-git-alpha") && !error.contains(marker),
+            "{error}"
+        );
+        let after = backend.calls.lock().unwrap();
+        assert!(
+            after[calls..].iter().all(|c| !c.starts_with("start ")),
+            "{after:?}"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-git-config-in-a-volume
+    #[tokio::test]
+    async fn the_removal_removes_the_labelled_volume_after_the_container_and_keeps_another() {
+        use crate::git_config::{VolumeGone, remove_after_workspace};
+        let file = folder("git-rm", "state", "{}")
+            .join("brood")
+            .join("current");
+        let volume = "brood-git-alpha".to_string();
+        for (labels, fails, gone) in [
+            (
+                crate::claude_data::volume_labels("/src/alpha"),
+                None,
+                VolumeGone::Removed(volume.clone()),
+            ),
+            (HashMap::new(), None, VolumeGone::None),
+            (
+                crate::claude_data::volume_labels("/src/alpha"),
+                Some("volume is in use".to_string()),
+                VolumeGone::Stays {
+                    volume: volume.clone(),
+                    why: "the container engine failed: volume is in use".into(),
+                },
+            ),
+        ] {
+            let mut backend = FakeBackend::with(&[("1", "alpha", "/src/alpha")]);
+            backend.remove_volume_fails = fails;
+            let made = (volume.clone(), labels);
+            backend.made_volumes.lock().unwrap().push(made);
+            remove(&backend, "alpha", &file).await.unwrap();
+            let said = remove_after_workspace(&backend, "alpha").await;
+            assert_eq!(said, gone);
+            let calls = backend.calls.lock().unwrap().clone();
+            let expected: &[&str] = match &gone {
+                VolumeGone::None => &["remove 1"],
+                _ => &["remove 1", "remove volume brood-git-alpha"],
+            };
+            assert_eq!(calls, expected);
+            // A fault names the volume and how to remove it by hand.
+            match &gone {
+                VolumeGone::None => assert_eq!(said.said(), None),
+                VolumeGone::Removed(_) => assert!(said.said().unwrap().contains(&volume)),
+                VolumeGone::Stays { .. } => {
+                    let line = said.said().unwrap();
+                    assert!(line.contains("docker volume rm brood-git-alpha"), "{line}");
+                }
+            }
+        }
     }
 
     // Verifies: SEC-git-config-in-a-volume
@@ -7649,38 +7992,43 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_workspace_without_host_binds_keeps_selinux() {
-        // Verifies: SEC-selinux-off-and-no-relabel
-        let mut backend = volume_with_definition(false);
-        backend.selinux = true;
-        let phases = std::sync::Mutex::new(Vec::new());
-        let progress = |p: Phase| phases.lock().unwrap().push(p.key());
-        // The copy of the host's git configuration is a host bind; without it, none is left.
-        // Claude Code's data of a Workspace without that login lies in a volume
-        // (OPS-claude-data-kept-per-workspace §8).
-        let request = Request {
-            git: Some(crate::git_config::Git::None),
-            ..Request::default()
-        };
-        start(
-            || Ok(&backend),
-            URL,
-            None,
-            "1000:1000",
-            &no_env,
-            request,
-            &progress,
-        )
-        .await
-        .unwrap();
-        let created = backend.created.lock().unwrap().clone();
-        assert!(
-            created.iter().all(|c| c.security_opt.is_empty()),
-            "{created:?}"
-        );
-        assert!(
-            !phases.lock().unwrap().contains(&"selinux-off"),
-            "{phases:?}"
-        );
+        // Verifies: SEC-selinux-off-and-no-relabel SEC-git-config-in-a-volume
+        // git's configuration lies in a volume of the Workspace's own, which is no host bind, with
+        // `host` as without git (SEC-git-config-in-a-volume §9). Claude Code's data of a Workspace
+        // without that login lies in a volume (OPS-claude-data-kept-per-workspace §8).
+        for git in [crate::git_config::Git::Host, crate::git_config::Git::None] {
+            let mut backend = volume_with_definition(false);
+            backend.selinux = true;
+            let phases = std::sync::Mutex::new(Vec::new());
+            let progress = |p: Phase| phases.lock().unwrap().push(p.key());
+            let request = Request {
+                git: Some(git.clone()),
+                ..Request::default()
+            };
+            start(
+                || Ok(&backend),
+                URL,
+                None,
+                "1000:1000",
+                &no_env,
+                request,
+                &progress,
+            )
+            .await
+            .unwrap();
+            let created = backend.created.lock().unwrap().clone();
+            assert!(
+                created.iter().all(|c| c.security_opt.is_empty()),
+                "{git}: {created:?}"
+            );
+            let writers = backend.git_writes.lock().unwrap();
+            assert!(writers.iter().all(|(c, _)| c.security_opt.is_empty()));
+            assert_eq!(writers.is_empty(), git == crate::git_config::Git::None);
+            assert!(
+                !phases.lock().unwrap().contains(&"selinux-off"),
+                "{git}: {phases:?}"
+            );
+        }
     }
 
     #[tokio::test]

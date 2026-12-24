@@ -123,10 +123,12 @@ The seven crates and the edges allowed between them are
   user's settings read-only over the rest, and lists, measures, and removes those folders, a
   Workspace's after its container and only where asked
   ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)), its module
-  `git_config` copies the
-  host's git configuration into `brood/git/host` and binds it read-only at git's system level,
-  writes each git profile of the settings into `brood/git/<name>` and binds the one a start chose
-  beside it, with `gh` as git's helper for GitHub where `gh`'s login is given
+  `git_config` writes the
+  host's git configuration and the git profile a start chose into the Workspace's volume
+  `brood-git-<name>` through the engine, by an archive upload into a container of the clone
+  helper's image that is never started, and mounts it read-only at git's system level, with `gh`
+  as git's helper for GitHub where `gh`'s login is given; for a container from before the volume
+  it writes the copy under `brood/git` that it binds
   ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)),
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace
@@ -437,8 +439,8 @@ The files and processes services ride the same tunnel (G-7):
    alone. It leaves out the Definition's own mounts of a login's folder or at its place, and names
    them ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). The module `git_config`
    ends it where the Definition sets git's variables or mounts at, in, or around `/brood/git`, and
-   gives the binds of the host's copy or the git profile's file, and `gh` as git's helper where
-   the login of `gh` is given
+   gives `GIT_CONFIG_SYSTEM` of the choice, and `gh` as git's helper where the login of `gh` is
+   given; a new container mounts the volume `brood-git-<name>`, read-only
    ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). For a new
    container of a Git URL, the module `host_access` then names each path of the host left in its
    mounts, and each variable of the host it reads, that the start does not allow by name. One
@@ -472,7 +474,8 @@ The files and processes services ride the same tunnel (G-7):
    for a container labelled `brood.claudeData` and the login, Claude Code's folder and each entry at
    its top and the places of that Workspace's own folder of Claude Code's data, so that one of an
    older Brood, which mounted Claude Code's whole folder, is refused until its rebuild; `gh`'s
-   `hosts.yml`, the copy of git's configuration, and the display's cookie of that Workspace in
+   `hosts.yml`, the copy of git's configuration of a container from before its volume, and the
+   display's cookie of that Workspace in
    Brood's state folder
    ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
    refuses a name another source holds, and starts again the container of the same source where it
@@ -509,8 +512,12 @@ The files and processes services ride the same tunnel (G-7):
    ([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)). Before it
    creates or starts the container, it creates a missing host folder of a login with the mode
    `0700`, so that the engine does not create it as root, and a missing `hosts.yml` of `gh`, empty,
-   with the mode `0600`. The module `git_config` writes the copy of the host's git configuration,
-   or the chosen git profile's file, anew, for a new container and at each start of a stopped one
+   with the mode `0600`. A new container whose choice of git is not `none` is refused first where a
+   volume `brood-git-<name>` without the label `brood.source` exists. The module `git_config` writes
+   the volume anew, each folder `0755` and each file `0644`: for each new container, a rebuild's
+   once the old container is gone, and at each start of a stopped one; a rebuild to `none` removes
+   it. For a container from before the volume, which its bind under `brood/git` tells, it writes
+   that copy on the host instead, `0700` and `0600`
    ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). Then it runs
    `initializeCommand` on the host, for a Git URL only on request
    ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). It
@@ -651,11 +658,13 @@ folder of Claude Code's data, it asks on a terminal whether to remove that folde
 on an empty answer or where no terminal asks; `--claude-data keep|remove` answers ahead.
 `workspace::remove` of `brood-core` then removes the container through the Backend, which keeps
 the volume `dc-projects` and the derived images, and clears the file of the current Workspace
-where it names this one. Once the container is gone, on `remove`, the module `claude_data` removes
-that folder, and the volume `brood-claude-<name>` where Brood's label marks it. The API's `DELETE`
-does the same with `force` and `claudeData`. `brood claude-data ls` and `rm`, and the module
-`claude_data` of `brood-api`, list the kept folders with their Workspace or none, and remove one
-whose Workspace is gone
+where it names this one. The module `git_config` then removes the volume `brood-git-<name>`
+where it bears the label `brood.source`, without a question; a fault is said, and stops nothing
+else. Once the container is gone, on `remove`, the module `claude_data` removes that folder, and
+the volume `brood-claude-<name>` where Brood's label marks it. The API's `DELETE` does the same
+with `force` and `claudeData`. `brood claude-data ls` and `rm`, and the module `claude_data` of
+`brood-api`, list the kept folders with their Workspace or none, and remove one whose Workspace
+is gone
 ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)).
 
 `brood stop <name> [--force]` asks and refuses in the same way. `workspace::stop` of `brood-core`
@@ -756,11 +765,11 @@ places:
   `$XDG_CONFIG_HOME/brood/clones.json`; the profiles of an older Brood in
   `$XDG_CONFIG_HOME/brood/logins/` are not read;
 - the copy of the host's git configuration and each git profile's file in
-  `$XDG_CONFIG_HOME/brood/git/`;
+  `$XDG_CONFIG_HOME/brood/git/`, for a container from before the volume of git's configuration;
 - each Workspace's folder of Claude Code's data, `<name>/` with its record `<name>.brood-source`,
   in `$XDG_DATA_HOME/brood/claude/` or the folder `claude.dataFolder` names;
 - in the engine, the volume `brood-claude-<name>` of Claude Code's data of a Workspace without the
-  login;
+  login, and the volume `brood-git-<name>` of git's configuration of a Workspace with it;
 - the host's copies of Claude Code and `gh` in `$XDG_CACHE_HOME/brood/`, which can be deleted.
 
 The host's own logins stay in their folders.

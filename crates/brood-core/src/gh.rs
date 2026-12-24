@@ -42,7 +42,10 @@ pub async fn place<B: Backend>(
             output.trim()
         ));
     }
-    backend.upload(container, archive).await.map_err(failed)
+    backend
+        .upload(container, "/", archive)
+        .await
+        .map_err(failed)
 }
 
 /// The tar archive that puts the binary of `release`, an archive of `gh`, at `PATH`.

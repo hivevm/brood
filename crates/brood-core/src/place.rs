@@ -199,7 +199,9 @@ async fn place<B: Backend>(
         }
     };
     if !same {
-        backend.upload(&info.id, archive(&path, &bytes)?).await?;
+        backend
+            .upload(&info.id, "/", archive(&path, &bytes)?)
+            .await?;
     }
     let uploaded = !same;
     let mut env = Vec::new();

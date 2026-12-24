@@ -255,6 +255,9 @@ you installed in the container by hand goes. Where Sessions run, `brood rebuild`
 or its host folder, stays, so that `brood up` brings it back. Where Sessions run, `brood rm` lists
 them and asks on a terminal, and refuses elsewhere; `--force` removes it all the same. It refuses
 too where it cannot list them, as `brood stop` does. A Workspace that was current is no longer.
+Its volume of [git's configuration](#git-in-a-workspace), `brood-git-<name>`, goes after the
+container, without a question: it holds only what Brood wrote. `brood rm` says so; where the engine
+refuses, it names `docker volume rm brood-git-<name>` and goes on.
 
 Its [folder of Claude Code's data](#claude-codes-data-in-a-workspace), with its conversations and
 auto memory, stays unless you say otherwise. On a terminal, `brood rm` asks whether to remove it
@@ -337,7 +340,7 @@ read-only ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-wor
 A Workspace without the login gets the volume `brood-claude-<name>` as its whole folder of Claude
 Code, and nothing of the host's: Claude Code asks for a sign-in there, and keeps it there. It binds
 no host path for Claude Code, so a Git URL's Workspace in a volume keeps SELinux unless another
-bind, such as the copy of git's configuration, turns it off; its remote user owns the volume. The
+bind turns it off; its remote user owns the volume. The
 Workspace's folder then holds nothing it uses.
 
 Under a rootful engine, such as Docker as `root`, a new Workspace whose remote user is root gets
@@ -393,9 +396,15 @@ $ brood up ~/src/hello --git none
 
 - With `--git host`, the default unless `git.default` names another, Brood copies what git reads
   as global on the host: `~/.config/git/config`, `~/.gitconfig`, `ignore`, and `attributes`. It
-  never reads `credentials` or `~/.git-credentials`. The copy lies in `~/.config/brood/git/host`,
-  written anew before each start, and the Workspace reads it at `/brood/git/host` at git's system
-  level.
+  never reads `credentials` or `~/.git-credentials`. The copy lies in the Workspace's own volume
+  `brood-git-<name>`, which Brood writes anew through the engine before each start of a stopped
+  Workspace, and mounts read-only at `/brood/git`. The Workspace reads it at
+  `/brood/git/host/system` at git's system level.
+- Each user of the container reads the volume, whatever its UID: each folder has the mode `0755`
+  and each file `0644`. So a token in your configuration, such as in a URL of
+  `url.<base>.insteadOf`, reaches each of them.
+- A change of your configuration or of a git profile reaches a Workspace at its next start. One
+  that runs keeps what it started with.
 - `git config --global` in the Workspace writes the Workspace's own file, which wins over the
   host's. Nothing a Workspace does reaches your files.
 - `--git none` gives git nothing of the host. A definition that sets `GIT_CONFIG_SYSTEM` or
@@ -406,9 +415,16 @@ $ brood up ~/src/hello --git none
   `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, or `GIT_CONFIG_VALUE_*` starts only without `gh`'s
   login.
 - A container keeps the choice it was created with, which its label `brood.git` names.
-  `brood rebuild <name>` keeps it too, and `brood rebuild <name> --git <choice>` changes it.
-- Under SELinux, the copy is a bind of a host folder, so the Workspace runs with
-  `label=disable` as for any such bind; `--git none` leaves it out.
+  `brood rebuild <name>` keeps it too, and `brood rebuild <name> --git <choice>` changes it. A
+  rebuild to `--git none` removes the volume.
+- The volume is no host path, so a Workspace without other host binds keeps SELinux with it.
+- `brood rm` and the web UI's removal remove the volume after the container, without asking. A
+  volume of that name without the label `brood.source` is none of Brood's: a new Workspace of that
+  name starts only with `--git none` until you remove or rename it, and a removal leaves it.
+- A container made by a Brood before the volume binds a copy in `~/.config/brood/git` instead,
+  which Brood writes anew before each of its starts, for your user alone; a change of its git
+  profile reaches it at once. Under SELinux it runs with `label=disable`. `brood rebuild <name>`
+  moves it to the volume.
 
 A git profile gives a Workspace another identity than your host's, such as the one of your work,
 on top of your configuration. You set them as a whole, in JSON:
@@ -422,12 +438,13 @@ $ brood settings git.default work
 - A git profile's name has 1 to 32 characters out of `a-z`, `0-9`, and `-`, begins with a letter,
   and is neither `host` nor `none`, nor a login's name. `name` and `email` are needed.
   `signingKey` takes an SSH public key, or an OpenPGP key ID or fingerprint, never a private key.
-- Each change writes the file of each changed git profile, `~/.config/brood/git/<name>/config`.
-  It includes your configuration first, then sets `user.name`, `user.email`, and the signing key
-  with `gpg.format`. It never turns signing on: `git commit -S` or `commit.gpgSign` in the
-  Workspace does.
-- `--git work` binds that git profile's folder alone, read-only, at `/brood/git/profile` beside
-  the copy of your configuration. A Workspace that runs sees a change at once.
+- Brood writes the git profile's file, `/brood/git/profile/config`, into the volume of a
+  Workspace that chose it, before each start, from the settings as they are then. It includes your
+  configuration first, then sets `user.name`, `user.email`, and the signing key with
+  `gpg.format`. It never turns signing on: `git commit -S` or `commit.gpgSign` in the Workspace
+  does.
+- The volume holds the file of that git profile alone. A Workspace that runs keeps the identity it
+  started with; `brood stop` and `brood up` give it a change.
 - `--git` wins over `git.default`. A git profile that `git.default` or a container names, running
   or not, is not removed; `brood rm` the container or rebuild it with another `--git` first. A
   container whose git profile is gone starts no more: `brood rebuild <name> --git <choice>` makes
@@ -877,8 +894,9 @@ container in the user namespace `keep-id`. Rootless Docker keeps the image's IDs
 
 Where the engine enforces SELinux, as on Fedora and RHEL, a container reads no host folder
 outside its own label. A Workspace whose container binds a host path then runs with the security
-option `label=disable`. Such a bind is the folder, a bind in `mounts`, the shared logins, the copy
-of git's configuration, or the display. `brood up` names it in the phase `selinux-off`. SELinux
+option `label=disable`. Such a bind is the folder, a bind in `mounts`, the shared logins, or the
+display, and the copy of git's configuration of a container from before its volume. `brood up`
+names it in the phase `selinux-off`. SELinux
 then does not separate that container from the host; its namespaces, capabilities, and seccomp
 still do. Brood relabels no host folder, and a Workspace without host binds keeps SELinux
 ([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)).
@@ -1226,7 +1244,7 @@ topic's keys, and a change in one leaves the others' keys as they were:
 - *Git*: the git configuration of a new Workspace, `git.default`, and a form for each
   [git profile](#git-in-a-workspace), with its name, address, and signing key, kept in
   `git.profiles`. A git profile that `git.default` or a container names is not removed: the dialog
-  says what names it.
+  says what names it. A change reaches a Workspace at its next start, as the section says.
 - *Git sources*: the folder a Git URL is cloned into, and the [trusted sources](#trusted-sources)
   with the login of each program. A new entry gives `gh`'s login where its host is `github.com`, and
   withholds it elsewhere, until you choose otherwise.

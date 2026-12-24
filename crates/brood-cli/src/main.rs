@@ -1181,6 +1181,14 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
         workspace::short(&removed.container),
         removed.source
     );
+    // Its volume of git's configuration goes without a question; a fault is said, and the data of
+    // Claude Code is handled all the same (SEC-git-config-in-a-volume §14).
+    if let Some(line) = brood_core::git_config::remove_after_workspace(&backend, name)
+        .await
+        .said()
+    {
+        println!("{line}");
+    }
     let Some(folder) = folder else {
         return Ok(());
     };

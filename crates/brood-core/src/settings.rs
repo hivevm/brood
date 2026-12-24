@@ -754,8 +754,8 @@ pub enum Named {
 /// containers that name a git profile. Whether the change removes one is decided under the lock, by
 /// the file as it is: one that `git.default` or a container names stays, and one the engine was
 /// not asked of, or could not say, too. A `git.default` that names no git profile of the same
-/// change is refused. Each changed git profile's file is written, and a removed one's folder goes
-/// (§6, §8, §9; SEC-git-config-in-a-volume §7, §15).
+/// change is refused. Under `brood/git`, the file of each changed git profile whose folder is there
+/// is written, and a removed one's folder goes (§6, §8, §9; SEC-git-config-in-a-volume §15, §17).
 pub fn change_naming(
     env: &dyn Fn(&str) -> Option<String>,
     changes: &[(String, Option<Value>)],
@@ -867,12 +867,13 @@ pub fn change_naming(
             )));
         }
         // Written under the lock and before the settings file, so that a fault of theirs leaves
-        // the settings file as it was; a fault of the settings file leaves them changed, and the
-        // next change of a file whose git.profiles is valid writes them again by their text.
+        // the settings file as it was. Only the files a container from before the volume binds are
+        // written: a Workspace with the volume reads a change at its next start
+        // (SEC-git-config-in-a-volume §12, §17).
         if !touches {
             return Ok(());
         }
-        git_config::write_changed_profiles(env, &before, &now)
+        git_config::write_bound_profiles(env, &before, &now)
             .map_err(|e| SettingsError::File(e.to_string()))
     })
 }
@@ -1602,19 +1603,26 @@ mod tests {
 
     // Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
     #[test]
-    fn git_profiles_are_set_whole_their_files_follow_and_one_in_use_stays() {
+    fn git_profiles_are_set_whole_no_file_follows_and_one_in_use_stays() {
         let home = Home::new("git-profiles");
         let env = home.env();
         let brood = home.0.join(".config/brood/git");
+        // The folder of a git profile that a container from before the volume binds
+        // (SEC-git-config-in-a-volume §17).
+        let bound = |name: &str| {
+            std::fs::create_dir_all(brood.join(name)).unwrap();
+            std::fs::write(brood.join(name).join("config"), "bound").unwrap();
+        };
         let text = r#"{ "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } }"#;
         let both = parse(GIT_PROFILES, text);
         assert_eq!(both["work"]["email"], "me@work");
         change(&env, &set(GIT_PROFILES, both.clone())).unwrap();
-        for name in ["work", "play"] {
-            let file = std::fs::read_to_string(brood.join(name).join("config")).unwrap();
-            assert!(file.contains(&format!("me@{name}")), "{file}");
-        }
-        // A changed git profile's file is written anew in the same change, a removed one's goes.
+        // A change makes no folder of a git profile: a Workspace reads it at its next start (§12).
+        assert!(!brood.exists());
+        bound("work");
+        bound("play");
+        // A changed git profile's file is written anew where a container from before binds it, in
+        // the same change, and a removed one's folder goes.
         let work = json!({ "work": { "name": "Other", "email": "me@work" } });
         let nobody = || Named::Asked(Vec::new());
         change_naming(&env, &set(GIT_PROFILES, work.clone()), nobody()).unwrap();
@@ -1667,14 +1675,20 @@ mod tests {
             matches!(error, Err(SettingsError::AsksEngine(_))),
             "{error:?}"
         );
-        assert!(brood.join("play/config").is_file());
+        assert!(
+            Kept::read(&env)
+                .unwrap()
+                .git_profiles()
+                .contains_key("play")
+        );
         let three = json!({
             "work": { "name": "Me", "email": "me@work" },
             "play": { "name": "Me", "email": "me@play" },
             "home": { "name": "Me", "email": "me@home" },
         });
         change(&env, &set(GIT_PROFILES, three.clone())).unwrap();
-        assert!(brood.join("home/config").is_file() && brood.join("play").exists());
+        bound("play");
+        bound("home");
         change_naming(
             &env,
             &set(GIT_PROFILES, work.clone()),
@@ -1685,6 +1699,7 @@ mod tests {
         // Whether a change removes one is the file's to say, as it is, also where another key of
         // it holds what is not allowed.
         change(&env, &set(GIT_PROFILES, three)).unwrap();
+        bound("home");
         let mut values = read_object(&home.file()).unwrap();
         values.insert(START_CLAUDE.into(), json!("maybe"));
         write_whole(&home.file(), &values).unwrap();
@@ -1712,8 +1727,10 @@ mod tests {
             ),
         )
         .unwrap();
+        // The folder a container from before the volume binds (SEC-git-config-in-a-volume §17).
         let work = home.0.join(".config/brood/git/work/config");
-        assert!(work.is_file());
+        std::fs::create_dir_all(work.parent().unwrap()).unwrap();
+        std::fs::write(&work, "bound").unwrap();
         let mut values = read_object(&home.file()).unwrap();
         values[GIT_PROFILES]["bad"] = json!({ "name": "" });
         write_whole(&home.file(), &values).unwrap();
@@ -1729,7 +1746,7 @@ mod tests {
         let error = change(&env, &set(START_GH, json!(false))).unwrap_err();
         assert!(matches!(&error, SettingsError::File(_)), "{error:?}");
         assert!(work.is_file());
-        // Mended, any change writes the files anew by their text.
+        // Mended, any change writes a bound git profile's file anew by its text.
         let mut values = read_object(&home.file()).unwrap();
         values[GIT_PROFILES].as_object_mut().unwrap().remove("bad");
         write_whole(&home.file(), &values).unwrap();

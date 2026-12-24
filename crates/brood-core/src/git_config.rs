@@ -1,6 +1,9 @@
-//! The git configuration a Workspace gets: the host's, as a copy Brood writes and binds read-only at
+//! The git configuration a Workspace gets: the host's or a git profile's, in a volume of the
+//! Workspace's own that Brood writes through the engine before each start and mounts read-only at
 //! git's system level, or none; and `gh` as git's credential helper for GitHub where the Workspace
-//! gets `gh`'s login (SEC-git-config-in-a-volume).
+//! gets `gh`'s login (SEC-git-config-in-a-volume). A container from before the volume keeps its
+//! read-only bind of a copy under `brood/git`, which Brood writes on the host before each of its
+//! starts (§17).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -12,20 +15,24 @@ use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
 
-/// The label with the choice of git a container was created with (§11).
+/// The label with the choice of git a container was created with (§12).
 pub const GIT_LABEL: &str = "brood.git";
 
-/// Where the copy of the host's configuration lies in a container (§8).
+/// Where the copy of the host's configuration lies in a container (§6, §17).
 pub const HOST_TARGET: &str = "/brood/git/host";
 
-/// The folder in a container that holds what Brood binds of git (§9).
+/// Where a container mounts the volume of git's configuration (§9).
 const GIT_TARGET: &str = "/brood/git";
+
+/// The value of the label `brood.helper` of the container that writes the volume, which never
+/// starts (§8).
+pub const WRITER: &str = "git";
 
 /// The copies of the host's files, each with where git reads it on the host (§1). `credentials`
 /// and `~/.git-credentials` are never among them.
 const COPIES: [&str; 4] = ["config", "gitconfig", "ignore", "attributes"];
 
-/// The variables by which Brood sets `gh` as git's helper for GitHub (§10).
+/// The variables by which Brood sets `gh` as git's helper for GitHub (§11).
 const HELPER_URLS: [&str; 2] = ["https://github.com", "https://gist.github.com"];
 
 /// A choice of git: the host's configuration, none, or a git profile by its name (§2).
@@ -227,8 +234,8 @@ fn profile_text(profile: &Profile) -> String {
     text
 }
 
-/// Writes the file of the git profile `name` anew, by a rename, in a folder of the mode `0700`
-/// (§6, §7).
+/// Writes the file of the git profile `name` anew, by a rename, in a folder of the mode `0700`, for
+/// a container from before the volume (§7, §17).
 pub(crate) fn write_profile(git: &Path, name: &str, profile: &Profile) -> Result<(), CoreError> {
     let refused = |e: std::io::Error| {
         CoreError::Workspace(format!(
@@ -247,10 +254,12 @@ pub(crate) fn write_profile(git: &Path, name: &str, profile: &Profile) -> Result
     write_by_rename(&dir.join("config"), profile_text(profile).as_bytes()).map_err(refused)
 }
 
-/// Writes the file of each git profile in `now` whose text differs from what it holds, and removes
-/// the folder of each one of `before` that `now` lacks (§6; API-settings-file-with-program-keys
-/// §9).
-pub(crate) fn write_changed_profiles(
+/// The files of the git profiles under `brood/git`, which only a container from before the volume
+/// binds: writes the file of each git profile in `now` whose folder is there and whose text
+/// differs, and removes the folder of each one of `before` that `now` lacks. No folder is made
+/// there: a Workspace with the volume reads a change at its next start (§12, §17;
+/// API-settings-file-with-program-keys §9).
+pub(crate) fn write_bound_profiles(
     env: &dyn Fn(&str) -> Option<String>,
     before: &std::collections::BTreeSet<String>,
     now: &BTreeMap<String, Profile>,
@@ -258,7 +267,7 @@ pub(crate) fn write_changed_profiles(
     let Some(git) = folder(env) else {
         return Ok(());
     };
-    for (name, profile) in now {
+    for (name, profile) in now.iter().filter(|(name, _)| git.join(name).is_dir()) {
         let held = std::fs::read_to_string(git.join(name).join("config")).ok();
         if held.as_deref() != Some(profile_text(profile).as_str()) {
             write_profile(&git, name, profile)?;
@@ -282,7 +291,7 @@ pub(crate) fn write_changed_profiles(
 }
 
 /// Each git profile the label of a container of Brood names, running or not, with its Workspace
-/// (§12).
+/// (§15).
 pub async fn profiles_named<B: crate::Backend>(
     backend: &B,
 ) -> Result<Vec<(String, String)>, CoreError> {
@@ -313,12 +322,12 @@ fn no_profile(name: &str, profiles: &BTreeMap<String, Profile>) -> CoreError {
     ))
 }
 
-/// The target in a container of the folder of the git profile it chose (§8).
+/// Where the git profile's file of the choice lies in a container (§7, §9).
 pub const PROFILE_TARGET: &str = "/brood/git/profile";
 
 /// The choice of git that the label of a container names; `None` where Brood made it before the
 /// label. A label that is no choice is refused by its text, with `brood rm <name>`, unless a
-/// rebuild names a choice (`chosen`) and so makes the container anew (§11).
+/// rebuild names a choice (`chosen`) and so makes the container anew (§12).
 pub(crate) fn git_of_label(
     labels: &HashMap<String, String>,
     workspace: &str,
@@ -344,7 +353,8 @@ fn folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     crate::settings::folder(env).map(|brood| brood.join("git"))
 }
 
-/// The copy of the host's configuration, `brood/git/host` (§5).
+/// The copy of the host's configuration of a container from before the volume, `brood/git/host`
+/// (§17).
 pub(crate) fn host_copy(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     folder(env).map(|git| git.join("host"))
 }
@@ -369,7 +379,7 @@ fn host_files(env: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, PathBu
 
 /// The text of `system`, which git reads at the system level: the image's own file, the copies of
 /// `ignore` and `attributes` where the host has them, then the copies of `config` and `gitconfig`,
-/// so that the later wins (§5).
+/// so that the later wins (§6).
 fn system_text(copied: &[&str]) -> String {
     let mut text = String::from("[include]\n\tpath = /etc/gitconfig\n");
     let has = |name: &str| copied.contains(&name);
@@ -388,17 +398,17 @@ fn system_text(copied: &[&str]) -> String {
     text
 }
 
-/// Writes the copy of the host's configuration anew: a copy of each file of clause 1 the host has,
-/// and none of one it no longer has, and the file `system`. Each folder has the mode `0700` and
-/// each file `0600`, each written by a rename, so that a reader sees the old file or the new one
-/// whole. No copy's content reaches an error (§5, §7).
+/// Writes the copy of the host's configuration of a container from before the volume anew: a copy
+/// of each file of clause 1 the host has, and none of one it no longer has, and the file `system`.
+/// Each folder has the mode `0700` and each file `0600`, each written by a rename, so that a reader
+/// sees the old file or the new one whole. No copy's content reaches an error (§8, §17).
 #[cfg(test)]
 pub(crate) fn write_host_copy(env: &dyn Fn(&str) -> Option<String>) -> Result<PathBuf, CoreError> {
     HostCopy::of(env).write()
 }
 
-/// Where the copy of the host's configuration lies, and the host's files it copies, as the host's
-/// environment names them when a start is planned.
+/// The host's files that git reads as global, as the host's environment names them when a start
+/// is planned, and the folder `brood/git` of a container from before the volume.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HostCopy {
     git: Option<PathBuf>,
@@ -413,26 +423,34 @@ impl HostCopy {
         }
     }
 
-    /// Writes the copy anew, by clauses 5 and 7.
+    /// Writes the copy of a container from before the volume anew (§17).
     pub(crate) fn write(&self) -> Result<PathBuf, CoreError> {
         write_copy(self.git.as_deref(), &self.files)
     }
 
-    /// Writes what a start of a container with the choice `git` binds: the copy for `host` and for
-    /// a git profile, and the git profile's file. That one is read from the settings as they are,
-    /// under their lock, so that a start never writes back what a change replaced or brings back
-    /// what it removed. Where they hold it no longer, the container `workspace` is refused, naming
-    /// the rebuild that makes it anew (§5, §6, §11).
+    /// Writes what a start of a container from before the volume binds, with the choice `git`:
+    /// the copy for `host` and for a git profile, and the git profile's file (§17).
     pub(crate) fn write_for(&self, git: &Git, workspace: &str) -> Result<(), CoreError> {
-        let Git::Profile(name) = git else {
-            return match git {
-                Git::None => Ok(()),
-                _ => self.write().map(|_| ()),
-            };
-        };
-        let folder = self.git.as_deref().ok_or_else(|| {
-            CoreError::Workspace("cannot write the file of a git profile: no HOME".into())
-        })?;
+        match git {
+            Git::None => Ok(()),
+            Git::Host => self.write().map(|_| ()),
+            Git::Profile(name) => {
+                let (profile, folder) = self.profile_now(name, workspace)?;
+                self.write()?;
+                write_profile(folder, name, &profile)
+            }
+        }
+    }
+
+    /// The git profile `name` as the settings hold it now, read under their lock, so that a start
+    /// never writes back what a change replaced or brings back what it removed. Where they hold it
+    /// no longer, the container `workspace` is refused, naming the rebuild that makes it anew
+    /// (§7, §12). Gives the folder `brood/git` beside it.
+    fn profile_now(&self, name: &str, workspace: &str) -> Result<(Profile, &Path), CoreError> {
+        let folder = self
+            .git
+            .as_deref()
+            .ok_or_else(|| CoreError::Workspace("cannot read the git profile: no HOME".into()))?;
         let brood = folder.parent().unwrap_or(folder);
         let _lock = crate::settings::lock(brood, "settings.lock").map_err(|e| {
             CoreError::Workspace(format!("cannot read the git profile '{name}': {e}"))
@@ -443,16 +461,257 @@ impl HostCopy {
             .get(crate::settings::GIT_PROFILES)
             .and_then(|value| profiles_of(value).ok())
             .unwrap_or_default();
-        let profile = profiles.get(name).ok_or_else(|| {
+        let profile = profiles.get(name).cloned().ok_or_else(|| {
             CoreError::Workspace(format!(
                 "the container of '{workspace}' has the git profile '{name}', which the setting \
                  git.profiles no longer holds; `brood rebuild {workspace} --git <choice>` makes \
                  it anew with a choice"
             ))
         })?;
-        self.write()?;
-        write_profile(folder, name, profile)
+        Ok((profile, folder))
     }
+
+    /// The tar archive that writes the volume of a container with the choice `git` anew: the
+    /// folder `host` with a copy of each file of clause 1 and `system`, and the folder `profile`
+    /// with the git profile's `config`. A file the host does not have, and the `config` of a choice
+    /// that names no git profile, is written empty, so that nothing written before stays. Each
+    /// folder has the mode `0755`, each file `0644`, owned by root. Its entries lie under
+    /// `brood/git`, where the writer mounts the volume. No copy's content reaches an error
+    /// (§6, §7, §8).
+    pub(crate) fn volume_archive(&self, git: &Git, workspace: &str) -> Result<Vec<u8>, CoreError> {
+        let profile = match git {
+            Git::Profile(name) => Some(self.profile_now(name, workspace)?.0),
+            _ => None,
+        };
+        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+        let mut copied = Vec::new();
+        for name in COPIES {
+            let content = match self.files.iter().find(|(n, _)| *n == name) {
+                Some((_, file)) => match std::fs::metadata(file) {
+                    Ok(meta) if meta.is_file() => {
+                        copied.push(name);
+                        std::fs::read(file).map_err(|e| {
+                            CoreError::Workspace(format!(
+                                "cannot copy git's configuration from {}: {e}",
+                                file.display()
+                            ))
+                        })?
+                    }
+                    _ => Vec::new(),
+                },
+                None => Vec::new(),
+            };
+            files.push((format!("host/{name}"), content));
+        }
+        files.push(("host/system".into(), system_text(&copied).into_bytes()));
+        // Empty for a choice that names no git profile: so it replaces the file of the git profile
+        // a rebuild with another choice left in the volume (§7).
+        let profile = profile.map(|p| profile_text(&p)).unwrap_or_default();
+        files.push(("profile/config".into(), profile.into_bytes()));
+        archive(&files).map_err(|e| {
+            CoreError::Workspace(format!(
+                "cannot write git's configuration for the volume {}: {e}",
+                volume_of(workspace)
+            ))
+        })
+    }
+}
+
+/// The tar archive of `files`, by their paths in the volume, relative to it, so that it is
+/// extracted at the writer's mount of the volume and not into the writer's own layer: the volume's
+/// root `./` and each folder of the mode `0755` and each file `0644`, owned by root (§8).
+fn archive(files: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
+    let mtime = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let mut builder = tar::Builder::new(Vec::new());
+    let header = |kind: tar::EntryType, mode: u32, size: u64| {
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(kind);
+        header.set_mode(mode);
+        header.set_uid(0);
+        header.set_gid(0);
+        header.set_mtime(mtime);
+        header.set_size(size);
+        header
+    };
+    let mut folders = vec![String::new()];
+    for (path, _) in files {
+        if let Some((folder, _)) = path.rsplit_once('/')
+            && !folders.iter().any(|f| f == folder)
+        {
+            folders.push(folder.to_string());
+        }
+    }
+    for folder in folders {
+        let path = match folder.as_str() {
+            "" => "./".to_string(),
+            folder => format!("{folder}/"),
+        };
+        let mut header = header(tar::EntryType::Directory, 0o755, 0);
+        builder.append_data(&mut header, path, std::io::empty())?;
+    }
+    for (path, content) in files {
+        let mut header = header(tar::EntryType::Regular, 0o644, content.len() as u64);
+        builder.append_data(&mut header, path, content.as_slice())?;
+    }
+    builder.into_inner()
+}
+
+/// The volume of git's configuration of the Workspace `name` (§5).
+pub fn volume_of(name: &str) -> String {
+    format!("brood-git-{name}")
+}
+
+/// Whether `volumes` hold Brood's volume of git's configuration of the Workspace `name`: one of
+/// its name with the label `brood.source`. One without the label is none of Brood's (§5, §14).
+pub fn has_own_volume(volumes: &[crate::VolumeEntry], name: &str) -> bool {
+    let volume = volume_of(name);
+    volumes
+        .iter()
+        .any(|v| v.name == volume && v.labels.contains_key(crate::workspace::SOURCE_LABEL))
+}
+
+/// Refuses, before the engine pulls, builds, or creates anything, a volume of the name of the
+/// Workspace `name`'s among `volumes` without the label `brood.source`, naming it. One with the
+/// label is taken up, whatever source it names, since Brood writes it anew (§5).
+pub(crate) fn refuse_foreign_volume(
+    volumes: &[crate::VolumeEntry],
+    name: &str,
+) -> Result<(), CoreError> {
+    let volume = volume_of(name);
+    if volumes.iter().any(|v| v.name == volume) && !has_own_volume(volumes, name) {
+        return Err(CoreError::Workspace(format!(
+            "the volume {volume} exists without the label {}, so it is none of brood's, which \
+             keeps git's configuration of '{name}' there; remove or rename that volume, or \
+             --git none (git in the API) starts it without",
+            crate::workspace::SOURCE_LABEL
+        )));
+    }
+    Ok(())
+}
+
+/// Removes Brood's volume of git's configuration of the Workspace `name`, which `has_own_volume`
+/// tells; one without the label stays. Gives whether one went (§13, §14).
+pub async fn remove_own_volume<B: crate::Backend>(
+    backend: &B,
+    name: &str,
+) -> Result<bool, CoreError> {
+    if !has_own_volume(&backend.volumes().await?, name) {
+        return Ok(false);
+    }
+    backend.remove_volume(&volume_of(name)).await?;
+    Ok(true)
+}
+
+/// What became of the volume of git's configuration of a Workspace that was removed (§14).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VolumeGone {
+    /// It had none of Brood's.
+    None,
+    /// The volume of this name went.
+    Removed(String),
+    /// The volume of this name stays, for the engine's cause.
+    Stays { volume: String, why: String },
+}
+
+impl VolumeGone {
+    /// The line that says it, where there is one to say.
+    pub fn said(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Removed(volume) => Some(format!(
+                "removed its volume of git's configuration {volume}"
+            )),
+            Self::Stays { volume, why } => Some(format!(
+                "its volume of git's configuration {volume} stays: {why}; `docker volume rm \
+                 {volume}` removes it"
+            )),
+        }
+    }
+}
+
+/// Removes Brood's volume of git's configuration of the Workspace `name` once its container is
+/// gone, without a question. A fault leaves it and says so, and stops nothing else of the
+/// removal (§14).
+pub async fn remove_after_workspace<B: crate::Backend>(backend: &B, name: &str) -> VolumeGone {
+    match remove_own_volume(backend, name).await {
+        Ok(false) => VolumeGone::None,
+        Ok(true) => VolumeGone::Removed(volume_of(name)),
+        Err(e) => VolumeGone::Stays {
+            volume: volume_of(name),
+            why: e.to_string(),
+        },
+    }
+}
+
+/// The mount of the volume of the Workspace `name`, read-only at `/brood/git` (§9, §16).
+pub(crate) fn mount_of(name: &str) -> Mount {
+    Mount {
+        kind: MountKind::Volume,
+        source: Some(volume_of(name)),
+        target: GIT_TARGET.into(),
+        read_only: true,
+        subpath: None,
+        tmpfs: Default::default(),
+    }
+}
+
+/// The fault of a write of the volume of the Workspace `name`: the volume and the engine's cause,
+/// never a copy's content (§8).
+fn write_failed(name: &str, e: CoreError) -> CoreError {
+    CoreError::Workspace(format!(
+        "cannot write git's configuration into the volume {}: {e}",
+        volume_of(name)
+    ))
+}
+
+/// Pulls the image of the container that writes the volume of the Workspace `name`, unless the
+/// engine holds it: before anything is replaced, so that a rebuild that cannot write keeps its old
+/// container (§8).
+pub(crate) async fn pull_writer<B: crate::Backend>(
+    backend: &B,
+    name: &str,
+) -> Result<(), CoreError> {
+    backend
+        .pull(crate::git::HELPER_IMAGE)
+        .await
+        .map_err(|e| write_failed(name, e))
+}
+
+/// Writes `archive` into the volume of the Workspace `name` through the engine, once
+/// [`pull_writer`] pulled its image: by the archive upload at the mount of the volume, into a
+/// container of the helper's image that mounts the volume writable and nothing of the host, which
+/// is created, never started, and removed. The engine resolves the upload into the volume, also
+/// where the container does not run. A fault names the volume and the engine's cause, never a
+/// copy's content (§8).
+pub(crate) async fn write_volume<B: crate::Backend>(
+    backend: &B,
+    name: &str,
+    archive: Vec<u8>,
+) -> Result<(), CoreError> {
+    let failed = |e: CoreError| write_failed(name, e);
+    let spec = crate::ContainerSpec {
+        image: crate::git::HELPER_IMAGE.into(),
+        labels: HashMap::from([(crate::git::HELPER_LABEL.to_string(), WRITER.to_string())]),
+        env: Vec::new(),
+        user: None,
+        working_dir: "/".into(),
+        entrypoint: vec!["true".into()],
+        mounts: vec![Mount {
+            read_only: false,
+            ..mount_of(name)
+        }],
+        userns: None,
+        run_args: Default::default(),
+        devices: Vec::new(),
+        group_add: Vec::new(),
+        security_opt: Vec::new(),
+    };
+    let writer = backend.create(spec).await.map_err(failed)?;
+    let written = backend.upload(&writer, GIT_TARGET, archive).await;
+    let _ = backend.remove(&writer).await;
+    written.map_err(failed)
 }
 
 fn write_copy(git: Option<&Path>, files: &[(&'static str, PathBuf)]) -> Result<PathBuf, CoreError> {
@@ -529,7 +788,7 @@ fn write_by_rename(file: &Path, content: &[u8]) -> std::io::Result<()> {
     written
 }
 
-/// Whether a variable named `name` is one of git's that Brood sets for GitHub's helper (§10).
+/// Whether a variable named `name` is one of git's that Brood sets for GitHub's helper (§11).
 fn is_helper_variable(name: &str) -> bool {
     name == "GIT_CONFIG_COUNT"
         || ["GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"]
@@ -537,19 +796,18 @@ fn is_helper_variable(name: &str) -> bool {
             .any(|prefix| name.starts_with(prefix))
 }
 
-/// The mounts and the variables of git that a new container gets (§8, §10).
+/// The variables of git that a new container gets; its mount is the volume of its name
+/// (§9, §11).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Given {
-    pub mounts: Vec<Mount>,
     pub env: Vec<(String, String)>,
 }
 
 /// What a Workspace of `definition` gets of git by `git`, and with `gh` where it gets `gh`'s login:
-/// the mounts and the variables. Refuses, before the engine, a Definition that sets what Brood
-/// sets, or mounts at, in, or around `/brood/git` (§8, §9, §10).
+/// the variables. Refuses, before the engine, a Definition that sets what Brood sets, or mounts at,
+/// in, or around `/brood/git` (§9, §10, §11).
 pub(crate) fn apply(
     definition: &Definition,
-    env: &dyn Fn(&str) -> Option<String>,
     (git, profiles): (&Git, &BTreeMap<String, Profile>),
     gh: bool,
 ) -> Result<Given, CoreError> {
@@ -563,7 +821,6 @@ pub(crate) fn apply(
             .keys()
             .chain(definition.remote_env.keys())
     };
-    let mut mounts = Vec::new();
     let mut variables = Vec::new();
     if let Git::Profile(name) = git
         && !profiles.contains_key(name)
@@ -584,41 +841,13 @@ pub(crate) fn apply(
         let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
         if let Some(mount) = own.into_iter().find(|m| around(&m.target)) {
             return Err(CoreError::Workspace(format!(
-                "{file}: a mount at {} lies at, in, or around {GIT_TARGET}, where brood binds the \
-                 host's git configuration; --git none (git in the API) starts it without",
+                "{file}: a mount at {} lies at, in, or around {GIT_TARGET}, where brood mounts \
+                 git's configuration; --git none (git in the API) starts it without",
                 mount.target
             )));
         }
-        let host = host_copy(env).ok_or_else(|| {
-            CoreError::Workspace(
-                "the host names no HOME for git's configuration; --git none (git in the API) \
-                 starts it without"
-                    .into(),
-            )
-        })?;
-        mounts.push(Mount {
-            kind: MountKind::Bind,
-            source: Some(host.display().to_string()),
-            target: HOST_TARGET.into(),
-            read_only: true,
-            subpath: None,
-            tmpfs: Default::default(),
-        });
-        let bind = |source: PathBuf, target: &str| Mount {
-            kind: MountKind::Bind,
-            source: Some(source.display().to_string()),
-            target: target.into(),
-            read_only: true,
-            subpath: None,
-            tmpfs: Default::default(),
-        };
         let system = match git {
-            // The git profile's folder alone, beside the host's copy that it includes (§8, §13).
-            Git::Profile(name) => {
-                let folder = host.with_file_name(name);
-                mounts.push(bind(folder, PROFILE_TARGET));
-                format!("{PROFILE_TARGET}/config")
-            }
+            Git::Profile(_) => format!("{PROFILE_TARGET}/config"),
             _ => format!("{HOST_TARGET}/system"),
         };
         variables.push(("GIT_CONFIG_SYSTEM".to_string(), system));
@@ -632,14 +861,11 @@ pub(crate) fn apply(
         }
         variables.extend(helper_variables());
     }
-    Ok(Given {
-        mounts,
-        env: variables,
-    })
+    Ok(Given { env: variables })
 }
 
 /// The variables that set `gh` as git's only credential helper for GitHub: for each URL, an empty
-/// helper that drops those before it, then `gh`'s (§10).
+/// helper that drops those before it, then `gh`'s (§11).
 fn helper_variables() -> Vec<(String, String)> {
     let mut pairs = Vec::new();
     for url in HELPER_URLS {
@@ -714,7 +940,7 @@ mod tests {
     }
 
     #[test]
-    fn the_copy_holds_the_four_files_never_credentials_and_drops_one_the_host_removed() {
+    fn the_copy_from_before_the_volume_holds_the_four_files_and_drops_one_the_host_removed() {
         let home = Home::new("copy");
         let env = home.env();
         let git = home.0.join(".config/git");
@@ -794,6 +1020,129 @@ mod tests {
         assert_eq!(parts(copy.parent().unwrap()), Vec::<String>::new());
     }
 
+    /// The entries of `archive`, by path: each one's mode, owner, and text.
+    fn entries(archive: &[u8]) -> BTreeMap<String, (u32, u64, String)> {
+        let mut held = BTreeMap::new();
+        for entry in tar::Archive::new(archive).entries().unwrap() {
+            let mut entry = entry.unwrap();
+            let path = entry.path().unwrap().display().to_string();
+            let header = entry.header();
+            let (mode, uid) = (header.mode().unwrap(), header.uid().unwrap());
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut entry, &mut text).unwrap();
+            held.insert(path, (mode, uid, text));
+        }
+        held
+    }
+
+    #[test]
+    fn the_volume_holds_the_copies_that_exist_system_and_the_profile_each_readable_by_all() {
+        use serde_json::json;
+        let home = Home::new("volume");
+        let env = home.env();
+        let git = home.0.join(".config/git");
+        std::fs::write(git.join("config"), "[user]\n\tname = Host\n").unwrap();
+        std::fs::write(home.0.join(".gitconfig"), "[core]\n\teditor = vi\n").unwrap();
+        std::fs::write(git.join("ignore"), "*.log\n").unwrap();
+        std::fs::write(git.join("attributes"), "*.png binary\n").unwrap();
+        std::fs::write(git.join("credentials"), "https://u:secret@github.com\n").unwrap();
+        std::fs::write(home.0.join(".git-credentials"), "https://u:secret@x\n").unwrap();
+        let held = entries(
+            &HostCopy::of(&env)
+                .volume_archive(&Git::Host, "alpha")
+                .unwrap(),
+        );
+        let paths: Vec<&str> = held.keys().map(String::as_str).collect();
+        assert_eq!(
+            paths,
+            [
+                "./",
+                "host/",
+                "host/attributes",
+                "host/config",
+                "host/gitconfig",
+                "host/ignore",
+                "host/system",
+                "profile/",
+                "profile/config",
+            ]
+        );
+        // Each folder 0755 and each file 0644, owned by root, so each user of the container reads
+        // them and none but root writes them (§8).
+        for (path, (mode, uid, _)) in &held {
+            let wanted = if path.ends_with('/') { 0o755 } else { 0o644 };
+            assert_eq!((*mode, *uid), (wanted, 0), "{path}");
+        }
+        assert_eq!(held["host/config"].2, "[user]\n\tname = Host\n");
+        assert_eq!(held["host/gitconfig"].2, "[core]\n\teditor = vi\n");
+        assert!(held.values().all(|(_, _, text)| !text.contains("secret")));
+        let system = &held["host/system"].2;
+        assert_eq!(system, &system_text(&COPIES));
+        // The choice `host` names no git profile: its file is empty.
+        assert_eq!(held["profile/config"].2, "");
+        // What the host removed is written empty, and `system` no longer names it.
+        std::fs::remove_file(git.join("ignore")).unwrap();
+        std::fs::remove_file(home.0.join(".gitconfig")).unwrap();
+        let held = entries(
+            &HostCopy::of(&env)
+                .volume_archive(&Git::Host, "alpha")
+                .unwrap(),
+        );
+        assert_eq!(held["host/ignore"].2, "");
+        assert_eq!(held["host/gitconfig"].2, "");
+        assert!(!held["host/system"].2.contains("excludesFile"));
+        // A git profile's file, from the settings as they are now; no other git profile's.
+        let changes = [(
+            crate::settings::GIT_PROFILES.to_string(),
+            Some(json!({
+                "work": { "name": "Me", "email": "me@work" },
+                "play": { "name": "Me", "email": "me@play" },
+            })),
+        )];
+        crate::settings::change(&env, &changes).unwrap();
+        let work = Git::Profile("work".into());
+        let held = entries(&HostCopy::of(&env).volume_archive(&work, "alpha").unwrap());
+        let profile = &held["profile/config"].2;
+        assert_eq!(
+            profile,
+            &profile_text(&Profile {
+                name: "Me".into(),
+                email: "me@work".into(),
+                signing_key: None
+            })
+        );
+        assert!(held.values().all(|(_, _, text)| !text.contains("me@play")));
+        // No folder under brood/git on the host for it (§17).
+        assert!(!home.0.join(".config/brood/git").exists());
+        // The host's own files are as they were.
+        assert_eq!(
+            std::fs::read_to_string(git.join("config")).unwrap(),
+            "[user]\n\tname = Host\n"
+        );
+    }
+
+    #[test]
+    fn only_a_volume_with_the_label_is_broods_and_one_without_is_refused_by_name() {
+        let volume = |labels: HashMap<String, String>| crate::VolumeEntry {
+            name: "brood-git-alpha".into(),
+            labels,
+            ..Default::default()
+        };
+        let own = volume(crate::claude_data::volume_labels("/src/other"));
+        assert!(has_own_volume(std::slice::from_ref(&own), "alpha"));
+        // One of another source is taken up, since Brood writes it anew (§5).
+        refuse_foreign_volume(&[own], "alpha").unwrap();
+        refuse_foreign_volume(&[], "alpha").unwrap();
+        let foreign = volume(HashMap::new());
+        assert!(!has_own_volume(std::slice::from_ref(&foreign), "alpha"));
+        let error = refuse_foreign_volume(&[foreign], "alpha")
+            .unwrap_err()
+            .to_string();
+        for said in ["brood-git-alpha", "brood.source", "--git none"] {
+            assert!(error.contains(said), "{said}: {error}");
+        }
+    }
+
     #[test]
     fn system_includes_the_images_file_names_the_copies_then_config_then_gitconfig() {
         let text = system_text(&["config", "gitconfig", "ignore", "attributes"]);
@@ -819,25 +1168,9 @@ mod tests {
     }
 
     #[test]
-    fn host_binds_the_copy_read_only_and_names_its_system_file_and_none_adds_nothing() {
-        let home = Home::new("mounts");
-        let env = home.env();
-        let Given {
-            mounts,
-            env: variables,
-        } = apply(
-            &definition(&[], &[]),
-            &env,
-            (&Git::Host, &BTreeMap::new()),
-            false,
-        )
-        .unwrap();
-        assert_eq!(mounts.len(), 1);
-        let mount = &mounts[0];
-        assert_eq!(mount.target, HOST_TARGET);
-        assert!(mount.read_only && mount.kind == MountKind::Bind);
-        let copy = home.0.join(".config/brood/git/host").display().to_string();
-        assert_eq!(mount.source.as_deref(), Some(copy.as_str()));
+    fn host_names_its_system_file_in_the_volume_mounted_read_only_and_none_adds_nothing() {
+        let Given { env: variables } =
+            apply(&definition(&[], &[]), (&Git::Host, &BTreeMap::new()), false).unwrap();
         assert_eq!(
             variables,
             [(
@@ -846,23 +1179,20 @@ mod tests {
             )]
         );
         assert!(variables.iter().all(|(n, _)| n != "GIT_CONFIG_GLOBAL"));
-        let Given {
-            mounts,
-            env: variables,
-        } = apply(
-            &definition(&[], &[]),
-            &env,
-            (&Git::None, &BTreeMap::new()),
-            false,
-        )
-        .unwrap();
-        assert!(mounts.is_empty() && variables.is_empty());
+        // The Workspace's own volume, read-only at /brood/git, and no host path.
+        let mount = mount_of("alpha");
+        assert_eq!(mount.kind, MountKind::Volume);
+        assert_eq!(mount.source.as_deref(), Some("brood-git-alpha"));
+        assert_eq!(mount.target, "/brood/git");
+        assert!(mount.read_only);
+        assert!(crate::host_path(&mount).is_none());
+        let Given { env: variables } =
+            apply(&definition(&[], &[]), (&Git::None, &BTreeMap::new()), false).unwrap();
+        assert!(variables.is_empty());
     }
 
     #[test]
     fn a_definition_that_sets_what_brood_sets_or_mounts_at_brood_git_is_refused_for_host() {
-        let home = Home::new("conflicts");
-        let env = home.env();
         for (d, says) in [
             (
                 definition(&[("GIT_CONFIG_SYSTEM", "/x")], &[]),
@@ -877,7 +1207,7 @@ mod tests {
             (definition(&[], &["/brood"]), "at /brood "),
             (definition(&[], &["/"]), "at / "),
         ] {
-            let error = apply(&d, &env, (&Git::Host, &BTreeMap::new()), false)
+            let error = apply(&d, (&Git::Host, &BTreeMap::new()), false)
                 .unwrap_err()
                 .to_string();
             assert!(
@@ -885,22 +1215,20 @@ mod tests {
                 "{error}"
             );
             assert!(
-                apply(&d, &env, (&Git::None, &BTreeMap::new()), false).is_ok(),
+                apply(&d, (&Git::None, &BTreeMap::new()), false).is_ok(),
                 "{says}"
             );
         }
         // A remoteEnv counts as well, and a mount beside it passes.
         let mut d = definition(&[], &["/brood/gitx", "/data"]);
-        assert!(apply(&d, &env, (&Git::Host, &BTreeMap::new()), false).is_ok());
+        assert!(apply(&d, (&Git::Host, &BTreeMap::new()), false).is_ok());
         d.remote_env
             .insert("GIT_CONFIG_SYSTEM".into(), Some("/x".into()));
-        assert!(apply(&d, &env, (&Git::Host, &BTreeMap::new()), false).is_err());
+        assert!(apply(&d, (&Git::Host, &BTreeMap::new()), false).is_err());
     }
 
     #[test]
     fn ghs_login_sets_gh_as_gits_only_helper_for_github_for_each_choice() {
-        let home = Home::new("helper");
-        let env = home.env();
         let expected = [
             ("GIT_CONFIG_COUNT", "4"),
             ("GIT_CONFIG_KEY_0", "credential.https://github.com.helper"),
@@ -921,24 +1249,24 @@ mod tests {
         .map(|(n, v)| (n.to_string(), v.to_string()));
         for git in [Git::Host, Git::None] {
             let Given { env: variables, .. } =
-                apply(&definition(&[], &[]), &env, (&git, &BTreeMap::new()), true).unwrap();
+                apply(&definition(&[], &[]), (&git, &BTreeMap::new()), true).unwrap();
             let helper: Vec<_> = variables
                 .into_iter()
                 .filter(|(n, _)| is_helper_variable(n))
                 .collect();
             assert_eq!(helper, expected, "{git}");
             let Given { env: without, .. } =
-                apply(&definition(&[], &[]), &env, (&git, &BTreeMap::new()), false).unwrap();
+                apply(&definition(&[], &[]), (&git, &BTreeMap::new()), false).unwrap();
             assert!(without.iter().all(|(n, _)| !is_helper_variable(n)), "{git}");
         }
         // A Definition that sets one of them is refused where Brood sets them, and starts without.
         for name in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_7"] {
             let d = definition(&[(name, "x")], &[]);
-            let error = apply(&d, &env, (&Git::None, &BTreeMap::new()), true)
+            let error = apply(&d, (&Git::None, &BTreeMap::new()), true)
                 .unwrap_err()
                 .to_string();
             assert!(error.contains(name), "{error}");
-            assert!(apply(&d, &env, (&Git::None, &BTreeMap::new()), false).is_ok());
+            assert!(apply(&d, (&Git::None, &BTreeMap::new()), false).is_ok());
         }
     }
 
@@ -1052,35 +1380,15 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_binds_its_folder_alone_beside_the_copy_and_names_its_config() {
+    fn a_profile_names_its_config_in_the_volume_and_a_name_of_none_is_refused() {
         use serde_json::json;
-        let home = Home::new("profile");
-        let env = home.env();
         let known = profiles(json!({
             "work": { "name": "Me", "email": "me@work" },
             "play": { "name": "Me", "email": "me@play" },
         }));
         let work = Git::Profile("work".into());
-        let Given {
-            mounts,
-            env: variables,
-        } = apply(&definition(&[], &[]), &env, (&work, &known), false).unwrap();
-        let brood = home.0.join(".config/brood/git");
-        let bound: Vec<_> = mounts
-            .iter()
-            .map(|m| (m.source.clone().unwrap(), m.target.as_str(), m.read_only))
-            .collect();
-        assert_eq!(
-            bound,
-            [
-                (brood.join("host").display().to_string(), HOST_TARGET, true),
-                (
-                    brood.join("work").display().to_string(),
-                    PROFILE_TARGET,
-                    true
-                ),
-            ]
-        );
+        let Given { env: variables } =
+            apply(&definition(&[], &[]), (&work, &known), false).unwrap();
         assert_eq!(
             variables,
             [(
@@ -1091,7 +1399,6 @@ mod tests {
         // A name of no git profile is refused by its name, and names those there are.
         let error = apply(
             &definition(&[], &[]),
-            &env,
             (&Git::Profile("home".into()), &known),
             false,
         )
@@ -1102,11 +1409,11 @@ mod tests {
         }
         // A git profile reads the host's configuration too, so what conflicts with it conflicts.
         let d = definition(&[("GIT_CONFIG_SYSTEM", "/x")], &[]);
-        assert!(apply(&d, &env, (&work, &known), false).is_err());
+        assert!(apply(&d, (&work, &known), false).is_err());
     }
 
     #[test]
-    fn a_change_writes_each_changed_profile_and_removes_a_removed_ones_folder() {
+    fn a_change_writes_only_a_bound_profile_and_removes_a_removed_ones_folder() {
         use serde_json::json;
         let home = Home::new("changed");
         let env = home.env();
@@ -1116,32 +1423,37 @@ mod tests {
             "play": { "name": "Me", "email": "me@play" },
         }));
         let names = |p: &BTreeMap<String, Profile>| p.keys().cloned().collect();
-        write_changed_profiles(&env, &Default::default(), &before).unwrap();
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&brood.join("work")), 0o700);
-        assert_eq!(mode(&brood.join("work/config")), 0o600);
-        // The folder a container binds stays the same folder, so that it sees the new file.
+        // No folder under brood/git is made for a git profile: a Workspace reads it from its
+        // volume at its next start (§12, §17).
+        write_bound_profiles(&env, &Default::default(), &before).unwrap();
+        assert!(!brood.exists());
+        // The folder a container from before bound goes with its git profile.
+        for name in ["work", "play"] {
+            write_profile(&brood, name, &before[name]).unwrap();
+        }
+        // A container from before sees the change in the same folder, by a rename.
         let inode = |p: &Path| std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(p).unwrap());
         let folder = inode(&brood.join("work"));
         let now = profiles(json!({ "work": { "name": "Other", "email": "me@work" } }));
-        write_changed_profiles(&env, &names(&before), &now).unwrap();
+        write_bound_profiles(&env, &names(&before), &now).unwrap();
+        assert!(!brood.join("play").exists());
         assert_eq!(inode(&brood.join("work")), folder);
         let text = std::fs::read_to_string(brood.join("work/config")).unwrap();
         assert!(text.contains("name = \"Other\""), "{text}");
-        assert!(!brood.join("play").exists());
-        // A file that went astray is written anew though the settings did not change.
+        // A file that went astray in a bound folder is written anew though the settings did not
+        // change.
         std::fs::remove_file(brood.join("work/config")).unwrap();
-        write_changed_profiles(&env, &names(&now), &now).unwrap();
+        write_bound_profiles(&env, &names(&now), &now).unwrap();
         assert!(brood.join("work/config").is_file());
         // A name no git profile may have names no folder of one: the host's copy stays.
         std::fs::create_dir_all(brood.join("host")).unwrap();
         let odd = ["host".to_string()].into_iter().collect();
-        write_changed_profiles(&env, &odd, &now).unwrap();
+        write_bound_profiles(&env, &odd, &now).unwrap();
         assert!(brood.join("host").is_dir());
     }
 
     #[test]
-    fn a_start_writes_the_git_profile_the_settings_hold_now_and_none_they_removed() {
+    fn a_start_from_before_the_volume_writes_the_git_profile_the_settings_hold_now() {
         use serde_json::json;
         let home = Home::new("start-reads");
         let env = home.env();
@@ -1158,6 +1470,7 @@ mod tests {
         let work = Git::Profile("work".into());
         // What the plan read before the change counts not: the file is the settings' of now.
         let config = home.0.join(".config/brood/git/work/config");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
         std::fs::write(&config, "stale").unwrap();
         HostCopy::of(&env).write_for(&work, "alpha").unwrap();
         let text = std::fs::read_to_string(&config).unwrap();
