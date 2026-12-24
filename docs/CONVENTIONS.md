@@ -53,7 +53,7 @@ none. Few entries that hold beat many that are skimmed; which go is
 - **A cap holds a place from its take to its release** — a count of what runs at once takes the
   place before the work starts and frees it by a guard that also drops on a panic, before the
   answer goes back. A cap of the given-up reads alone let the reads started within one bound
-  overrun it, a leak on a panic and a place freed after the answer followed, and the cap cost
+  overrun it. A place leaked on a panic, and one was freed after the answer, and the cap cost
   two rounds of review.
 - **A test of a failure reaches the branch it names** — its setup makes the call fail the way
   the criterion says, and it is seen to fail with only that branch undone. A test of a list that

@@ -34,7 +34,7 @@ without a caller, a wrapper kept for one test) on the same interface.
 
 ## Blocked by
 
-- None (can start immediately)
+- docs/plan/revision-2026-12-24/01-accept-the-bound-of-folder-reads.md
 
 ## Mode
 

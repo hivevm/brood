@@ -18,9 +18,6 @@ Its *Enforcement* still calls the `504` not mechanically decidable and says that
 runs no test in a browser, while tests now decide both. The proposal leaves that ADR in force and
 names the alternative.
 
-This ticket is made from the backlog entries "No ADR decides a start's 10 second bound" and "The
-listing's `504` for the cap is in no ADR", which the commit that filed it deleted.
-
 ## Acceptance criteria
 
 - [ ] Given the proposed ADR, when the human decides, then its status line reads accepted or
@@ -29,6 +26,8 @@ listing's `504` for the cap is in no ADR", which the commit that filed it delete
       ADR, and `scripts/check-all.sh` passes.
 - [ ] Given the acceptance, when a reader looks for the ADR of a start's bound, then no comment and
       no sentence of `docs/ARCHITECTURE.md` says that none decides it.
+- [ ] Given the decision on a successor of API-host-folders-listed-by-name, when the change lands,
+      then a proposed successor is filed or the hand-off names the decision.
 
 ## Read first
 

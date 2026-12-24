@@ -40,18 +40,15 @@ Forces:
 - **Simplicity.** One constant bound, one budget per start, and one count per process need no
   setting and no new dependency.
 
-This record was written from the maintainer's decisions recorded in the work and its reviews, in
-a session without the human. The rounds of questions of `propose-adr` were not held. The human
-answers them in the review of this proposal.
-
 ## Decision
 
 We will read the host's folders through one bounded read. It gives a folder up after 10 seconds,
 and a process runs at most 16 such reads at once.
 
 1. **Bound.** Brood must give up a read of a host folder that has not answered within 10 seconds.
-   This holds for the listing of the host's folders and for the start preview. The disks read may
-   take a shorter bound of its own.
+   This holds for the listing of the host's folders and for the start preview. The disks read
+   keeps its own bound of 2 seconds
+   ([API-engine-capacity-shown §8](API-engine-capacity-shown.md)).
 2. **One budget per start.** The reads of its folder by one start, one rebuild, or one clone into
    a host folder share one budget of 10 seconds.
    - The budget begins at the first of these reads.
@@ -69,7 +66,8 @@ and a process runs at most 16 such reads at once.
    - A start, a rebuild, and a clone into a host folder must fail with an error.
    - That error must name the folder, and the bound or the cap.
    - The error of a refusal by the cap must say that 16 reads of folders have not answered yet.
-   - The disks read must show a disk whose read was given up or refused by its path alone.
+   - The disks read must show a disk whose read the cap refuses by its path alone.
+     API-engine-capacity-shown §8 shows a disk whose read does not end in time the same way.
 5. **No wait at the end.** A read must run apart from the pool of the async runtime. A folder
    that hangs must not keep `brood serve` from stopping.
 6. **Tests.** A test may hold the read of a folder it names, under a bound it gives. A held read
@@ -80,7 +78,9 @@ and a process runs at most 16 such reads at once.
 - the reads of a start's checks, which resolve the folder outside the budget, and the read of a
   build context;
 - a setting for the bound or the cap;
-- the other failures of the listing, which API-host-folders-listed-by-name decides.
+- the other failures of the listing, which API-host-folders-listed-by-name decides;
+- the threads that follow the links of a listed folder
+  ([API-host-folders-listed-by-name §2](API-host-folders-listed-by-name.md)).
 
 ## Latitude
 
@@ -112,6 +112,8 @@ None.
 
 - [API-host-folders-listed-by-name](API-host-folders-listed-by-name.md): the bound of 10 seconds
   and the `504` of the listing.
+- [API-engine-capacity-shown §8](API-engine-capacity-shown.md): the disks read's own bound and
+  its entry without numbers.
 - The code of `crates/brood-core/src/bounded.rs` since patch 0.10.2: `PATIENCE`, `Budget`,
   `MOST_PENDING`, `Pending`, and the hold of a test.
 - The reviews of patch 0.10.2, tickets 03 to 06: the overrun of the first cap, the place freed
@@ -124,10 +126,11 @@ None.
 
 ## Consequences
 
-- Positive: no read of a host folder holds a start, a listing, or the start preview for more than
-  10 seconds (G-3, G-4, G-10).
-- Positive: a folder that hangs leaves at most 16 threads behind in a process, however often the
-  start form asks.
+- Positive: no bounded read of a host folder holds a start, a listing, or the start preview for
+  more than 10 seconds (G-3, G-4, G-10).
+- Positive: a folder that hangs leaves at most 16 bounded reads behind in a process, however often
+  the start form asks. The threads that follow a listed folder's links are bounded in time by
+  API-host-folders-listed-by-name §2, not by the cap.
 - Positive: a test decides the bound, the budget, and the cap, by a folder it holds.
 - Negative / trade-offs: while 16 reads of folders that do not answer are pending, every read of
   a folder fails at once, also of folders that answer, until one of them answers.
@@ -158,6 +161,6 @@ Tests cite this ADR with a `Verifies:` marker once it is accepted:
 - The test of `crates/brood-api/src/host_folders.rs`. A listing is refused at once while the
   bounded reads are all pending.
 
-**Not mechanically decidable:** clause 5, and that every read of a host folder goes through
-`bounded`. No test sees a read that bypasses it. The review of a change that reads a host folder
-checks them.
+**Not mechanically decidable:** clause 5, the disks read's entry of clause 4, clause 6, and that
+every read of a host folder goes through `bounded`. No test sees a read that bypasses it. The
+review of a change that reads a host folder checks them.
