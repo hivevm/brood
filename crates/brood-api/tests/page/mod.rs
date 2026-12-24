@@ -3430,8 +3430,10 @@ async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first
         }
         page.run("document.getElementById('remove-go').click()")
             .await;
-        // The folder goes after the container, so the test waits for both.
-        let settled = || gone(name) && data.join(name).exists() == keep;
+        // The folder goes after the container, and its record after the folder, so the test
+        // waits for all three.
+        let record = data.join(format!("{name}.brood-source"));
+        let settled = || gone(name) && data.join(name).exists() == keep && record.exists() == keep;
         let deadline = Instant::now() + Duration::from_secs(10);
         while !settled() && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -3439,7 +3441,7 @@ async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first
         assert!(gone(name), "{name}");
         let left = data.join(name).exists();
         assert_eq!(left, keep, "{name}");
-        assert_eq!(data.join(format!("{name}.brood-source")).exists(), keep);
+        assert_eq!(record.exists(), keep);
     }
     assert!(folder.join("projects").is_dir());
     // A container without the label has no folder to ask about.
