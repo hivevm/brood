@@ -1392,9 +1392,11 @@ async fn the_model_menu_offers_the_models_claude_code_names() {
           "supportsEffort": true, "supportedEffortLevels": all },
         { "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6",
           "supportsEffort": true, "supportedEffortLevels": all },
+        { "value": "fable", "resolvedModel": "claude-fable-5-2", "displayName": "Fable 5.2",
+          "supportsEffort": true, "supportedEffortLevels": all },
         { "value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "displayName": "Sonnet 5.6",
           "supportsEffort": true, "supportedEffortLevels": all },
-        { "value": "claude-opus-4-6", "resolvedModel": "claude-opus-4-6", "displayName": "Opus 4.6",
+        { "value": "claude-opus-4-6", "resolvedModel": "claude-opus-4-6", "displayName": "Opus 4.6 (legacy)",
           "overflow": true, "supportsEffort": true,
           "supportedEffortLevels": ["low", "medium", "high", "max"] },
         { "value": "claude-haiku-4-5", "resolvedModel": "claude-haiku-4-5", "displayName": "Haiku 4.5",
@@ -1418,6 +1420,7 @@ async fn the_model_menu_offers_the_models_claude_code_names() {
         page.ask(&labels("model-menu")).await,
         Ok(json!([
             "Opus 5.6",
+            "Fable 5.2",
             "Sonnet 5.6",
             "Default (Opus 5.6)",
             "More models",
@@ -1426,15 +1429,21 @@ async fn the_model_menu_offers_the_models_claude_code_names() {
     );
     assert_eq!(
         page.ask(&labels("more-menu")).await,
-        Ok(json!(["Opus 4.6", "Haiku 4.5"]))
+        Ok(json!(["Opus 4.6 (legacy)", "Haiku 4.5"]))
     );
-    // A model of *More models* is chosen there, and gets the effort levels it takes.
+    page.run(close).await;
+    // A model of *More models* is chosen there, and gets the effort levels it takes; an effort it
+    // does not take goes back to the default.
+    prompt(&mut page, "/effort xhigh").await;
+    page.until("document.querySelector('#chat-model .effort')?.textContent === 'Extra high'")
+        .await;
+    page.run(open).await;
     page.run(
         "[...document.querySelectorAll('#more-menu button')]\
          .find((b) => b.textContent.includes('Opus 4.6')).click()",
     )
     .await;
-    page.until("document.getElementById('chat-model').textContent === 'Opus 4.6'")
+    page.until("document.getElementById('chat-model').textContent === 'Opus 4.6 (legacy)'")
         .await;
     page.run(open).await;
     assert_eq!(
@@ -1454,6 +1463,15 @@ async fn the_model_menu_offers_the_models_claude_code_names() {
         page.ask(&labels("effort-menu")).await,
         Ok(json!(["Default"]))
     );
+    page.run(close).await;
+    // A model chosen by its id, as the fixed list named it, is the entry Claude Code names it by.
+    prompt(&mut page, "/model claude-fable-5-2").await;
+    page.until("document.getElementById('chat-model').textContent === 'Fable 5.2'")
+        .await;
+    page.run(open).await;
+    let fable = "[...document.querySelectorAll('#model-menu > button')]\
+                 .filter((b) => b.textContent.includes('Fable 5.2')).map((b) => b.ariaChecked)";
+    assert_eq!(page.ask(fable).await, Ok(json!(["true"])));
     // The page keeps them for the next start.
     let kept = page
         .ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).models.map((m) => m.value)")
@@ -1463,6 +1481,7 @@ async fn the_model_menu_offers_the_models_claude_code_names() {
         Ok(json!([
             "default",
             "opus",
+            "fable",
             "sonnet",
             "claude-opus-4-6",
             "claude-haiku-4-5"

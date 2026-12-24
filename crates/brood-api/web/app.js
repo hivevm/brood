@@ -1383,10 +1383,18 @@ function showOptions(chat) {
 function setOption(key, value) {
   if (!selected) return;
   const chat = chatOf(selected.name);
-  optionsOf(chat)[key] = value;
+  const options = optionsOf(chat);
+  options[key] = value;
+  // A model that does not take the chosen effort gets its own default.
+  const efforts = key === "model" ? modelOf(chat, value)?.efforts ?? null : null;
+  const dropped = Boolean(options.effort && efforts && !efforts.includes(options.effort));
+  if (dropped) options.effort = "";
   saveChat(selected.name, chat);
   showOptions(chat);
-  if (held[selected.name]) applyOption(selected.name, chat, held[selected.name], key, value);
+  const claude = held[selected.name];
+  if (!claude) return;
+  applyOption(selected.name, chat, claude, key, value);
+  if (dropped) applyOption(selected.name, chat, claude, "effort", "");
 }
 
 // Hands an option to the Claude Code that is open. Where it refuses, as it does a mode without
@@ -1442,20 +1450,26 @@ function offeredIn(chat, key) {
   return levels === null ? offered.effort : levels.map((level) => [level, nameOf("effort", level)]);
 }
 
+// The value of the entry that stands for the chosen `value` of `key`: a model chosen by its id,
+// such as one of the fixed list, is the entry Claude Code names it by.
+function chosenOf(chat, key) {
+  const value = optionsOf(chat)[key];
+  return key === "model" && value ? modelOf(chat, value)?.value ?? value : value;
+}
+
 // The entries of one option: each value, the one chosen with a check, the others with the digit
 // that chooses them, and last the default. `more` are the models under *More models*, which list
 // neither the default nor another one chosen.
 function choicesOf(key, menu, more = null) {
   const chat = chatOf(selected.name);
-  const value = optionsOf(chat)[key];
+  const value = chosenOf(chat, key);
   const entries = more ?? [...offeredIn(chat, key)];
   if (!more) {
     const elsewhere = key === "model" ? moreModels(chat) : [];
     // One given by its command, such as another model.
     if (value && ![...entries, ...elsewhere].some(([v]) => v === value)) entries.push([value, nameOf(key, value)]);
     // The model the default stands for, as Claude Code names it, or else the one it picked last.
-    const standsFor = chat.models ? modelOf(chat, "")?.resolvedModel : null;
-    const model = standsFor && standsFor !== "default" ? standsFor : chat.model;
+    const model = (chat.models && modelOf(chat, "")?.resolvedModel) || chat.model;
     entries.push(["", key === "model" && model ? `Default (${nameOf("model", model)})` : "Default"]);
   }
   return entries.map(([v, name], i) => {
@@ -1512,7 +1526,7 @@ function moreEntry() {
   const chat = chatOf(selected.name);
   const more = moreModels(chat);
   if (!more.length) return [];
-  const chosen = more.find(([v]) => v === optionsOf(chat).model);
+  const chosen = more.find(([v]) => v === chosenOf(chat, "model"));
   return subMenu("more", "More models", chosen?.[1] ?? "", choicesOf("model", $("model-menu"), more));
 }
 
