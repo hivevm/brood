@@ -15,24 +15,25 @@ After 0.10.1 and the fix of the chat's model menu, the maintainer found these:
 - A new clone folder written with `..` after a link, such as `~/x/../new` where `~/x` links to
   `/data/x`, lands where the path is written, not where the link leads, as it did in 0.10.0.
 - In a window of 64rem or less, the sidebar is 210 pixels wide, narrower than Claude's.
-- The model menu's effort reset and its kept list of models have parts no test sees, and a refused
-  change of the model leaves the effort it dropped.
+- The model menu's reset of the effort and its kept list of models have parts no test sees, and a
+  refused change of the model leaves the effort it dropped.
 - The start preview asks five times whether its source is a Git URL.
 
 ## Solution
 
 - A chat whose conversation has no transcript forgets it and begins a new one, and says so above
   the prompt. A start with Remote Control resumes a conversation that is still there.
-- A start gives up after 10 seconds a folder that stops answering at any of its reads of it, not
-  only the first. Brood keeps at most 16 given-up reads at once; one more fails at once and says
-  why, without a thread of its own.
+- A start gives up a folder that stops answering at any of its reads of it, within one budget of 10
+  seconds, not only at the first read. Brood keeps at most 16 given-up reads at once; one more
+  fails at once and says why, without a thread of its own.
 - Tests decide the 10 second bound at the start, the clone into a host folder, and the start
   preview, and the preview's `504`.
 - A new clone folder with `..` after a link lands where the link leads, as in 0.10.0, and the
   start preview names that folder.
 - The sidebar is 288 pixels wide in every window.
-- Tests see the effort reset reach the open Claude Code, and a reload and a new conversation take
-  the kept list of models. A refused change of the model gives the effort back too.
+- Tests see the reset of the effort reach the open Claude Code, and a reload and a new
+  conversation take the kept list of models. A refused change of the model gives the effort back
+  too.
 - The start preview has one arm per kind of source.
 
 ## Existing behaviour
@@ -44,14 +45,13 @@ After 0.10.1 and the fix of the chat's model menu, the maintainer found these:
 - The bound of 10 seconds covers the listing of the host's folders
   (API-host-folders-listed-by-name §5). Since 0.10.1 a start bounds its first read of its folder,
   a clone into a host folder bounds the making of its folder, and the start preview bounds its
-  read. The tests of the module `bounded` pin the helper only.
-- `host_parent` resolves a folder of `into` that exists physically, and names one that does not
-  exist yet lexically (ARC-workspace-paths-and-clone-targets §5). Its test in the module `git` and
-  the start preview's tests in the API's tests pin it; the change keeps every case they hold but
-  the one of `..` after a link.
+  read. Only the tests of the bounded read itself pin it.
+- The folder a clone into a host folder lies in resolves the part of `into` that exists physically,
+  and names the part that does not exist yet as written, without its `..`. The tests of that folder
+  and of the start preview pin it; the change keeps every case they hold.
 - The sidebar is 288 pixels above 64rem and 210 pixels at or below; a page test pins the wide
   width.
-- The model menu and its effort reset are pinned by the page test of the model menu.
+- The page test of the model menu pins the menu and the reset of the effort.
 
 ## Goals served
 
@@ -79,37 +79,45 @@ After 0.10.1 and the fix of the chat's model menu, the maintainer found these:
 ## Implementation decisions
 
 - The page decides a missing conversation before it starts Claude Code, where the list of
-  conversations answered and names no transcript for the id. It also takes Claude Code's own
-  answer `resume_target_not_found` as such, for a list that could not be read. It forgets the id,
-  keeps the chat's options, and shows one line above the prompt.
-- The cap of given-up reads is a fixed 16 for the whole of `brood serve` and of a CLI process. A
-  read beyond it fails at once with an error that names the folder and says that 16 reads of
-  folders that do not answer are pending. A read that answers late frees its place.
-- A start's reads of its folder run together in one bounded read, so that every one of them is
-  under the one bound, and not one bound per read.
-- The seam of the bound is the read handed to the module `bounded`: a test hands the start, the
-  clone, and the preview a folder whose read it holds, by a hook of the module that only the tests
-  set.
-- `host_parent` resolves `into` from its first component on: each component that exists is
-  resolved physically, `..` included, and the rest is kept as written.
+  conversations answered and names no transcript for the id. It also takes Claude Code's answer
+  that it found no such conversation, for a list that could not be read. It forgets the id, keeps
+  the chat's model, effort, and mode, and shows one line above the prompt.
+- The bounded read gets a seam that is public but hidden from the documentation: a test names a
+  folder whose read it holds, and the bound that holds for it. Every other folder is read as
+  before, under the bound of 10 seconds, so that tests running side by side do not meet it.
+- A start's reads of its folder share one budget of 10 seconds that begins at its first read. Each
+  read runs bounded with what is left of it. The engine's calls between the reads do not count
+  against it, so that a slow engine is never told as a folder that does not answer.
+- The count of given-up reads is a value of its own, with a cap of 16. The process has one such
+  count for all its reads; a test makes one of its own, so that filling it touches no other test.
+  A read beyond the cap fails at once, with an error that names the folder and says that 16 reads
+  of folders that do not answer are pending. A read that answers late frees its place.
+- The folder a clone into a host folder lies in resolves `into` from its first component on: each
+  component that exists is resolved physically, a `..` after it included. The rest, which does not
+  exist yet, is kept as written, a `..` in it taken away with the name before it. The comparison of
+  paths against the home keeps its own rule (SEC-home-reached-by-named-folders §2).
 - The sidebar takes one width; the narrow layout no longer sets its own.
 - The start preview reads a Git URL and a local folder in two arms of its own, with its answer
   unchanged.
-- A refused `set_model` puts back the effort the choice dropped, in the page and in the open
-  Claude Code.
+- A refused change of the model gives back the effort the choice dropped, in the page and in the
+  open Claude Code.
 
 ## Testing decisions
 
-- The chat: the page tests, with the chat's stand-in for Claude Code. The stand-in records the
-  control requests it gets, and answers `--resume` of an unknown id as Claude Code does.
-- The bound: the API's tests and the module's own, through the seam above; the cap in the module
-  `bounded`.
-- `host_parent`: its test in the module `git` and the start preview's tests in the API's tests.
+- The chat: the page tests, with the chat's stand-in for Claude Code. The tickets teach the
+  stand-in what it does not do yet: refuse a resume of an id it has no transcript for, as Claude
+  Code does; record the control requests it gets; and refuse a change of the model.
+- The bound: the API's tests and brood-core's own, through the seam above; the cap in brood-core's
+  tests of the bounded read, each with a count of its own.
+- The folder of a clone: its test in brood-core and the start preview's tests in the API's tests,
+  with links made under the test's scratch folder.
 - The sidebar: its page test, at a window of 64rem or less as well.
 
 ## Out of scope
 
 - An ADR for the 10 second bound of a start: the maintainer's call, left in the backlog.
+- A test of the `504` of the listing of the host's folders, and a change of the *Enforcement* of
+  API-host-folders-listed-by-name.
 - A host's `curl` under a relative `HOME`, left for the next normalization.
 - The hand check of Claude Code's login renewals.
 - The cause of the test of a line written across a short pause.
@@ -118,7 +126,8 @@ After 0.10.1 and the fix of the chat's model menu, the maintainer found these:
 ## ADR impact
 
 Bind this work: API-chat-on-one-open-claude, API-conversations-listed-by-transcript,
-API-host-folders-listed-by-name, ARC-workspace-paths-and-clone-targets, and the `NUC-` ones of
-the record. None needs a new ADR: each fix keeps or restores a decision in force, and the bound of
-a start stays as 0.10.1 left it. ARC-workspace-paths-and-clone-targets §5 is read as "the folder
-the system follows", which the `..` fix restores.
+API-host-folders-listed-by-name, ARC-workspace-paths-and-clone-targets,
+SEC-home-reached-by-named-folders, and the `NUC-` ones of the record. None needs a new ADR: each
+fix keeps or restores a decision in force, and the bound of a start stays as 0.10.1 left it.
+ARC-workspace-paths-and-clone-targets §5 names the folder a clone lies in and says nothing of
+links; the `..` fix restores the behaviour of 0.10.0 and needs no ADR.

@@ -2,9 +2,11 @@
 
 ## What to build
 
-A test seam for the module `bounded`, through which a test holds the read of a folder, and tests
-through it that a start of a local folder, a clone into a host folder, and the start preview give
-the folder up after the bound, the preview with `504`. The start preview reads a Git URL and a
+A seam of the module `bounded`, public but hidden from the documentation: a test names a folder
+whose read it holds, and the bound that holds for it; every other folder is read as before, under 10
+seconds, so that the API's tests, which run side by side in one process, do not meet it. Tests
+through it decide that a start of a local folder, a clone into a host folder, and the start preview
+give the folder up after the bound, the preview with `504`. The start preview reads a Git URL and a
 local folder in two arms of its own, with its answer unchanged.
 
 ## Acceptance criteria
@@ -27,8 +29,16 @@ local folder in two arms of its own, with its answer unchanged.
 - API-host-folders-listed-by-name §5 and *Enforcement*; ARC-workspace-paths-and-clone-targets.
 - Golden path: the tests of the module `bounded`, and the start preview's tests in the API's
   tests. The bound in a test is short, such as 20 milliseconds, as those tests take it.
-- docs/backlog/bounded-folder-reads-are-untested-where-they-are-used.md and
-  docs/backlog/start-preview-branches-on-git-url-five-times.md, which this ticket deletes.
+- From the backlog, 2026-12-24: removing any of the three bounded calls, or the preview's `504`,
+  kept the suite green; only the helper was tested. `preview` asks whether the source is a Git URL
+  five times: for `into` and `intoFromSetting`, for the folder it reads, in the bounded read, to
+  split what it read into `into` and `folder`, and for the Workspace's name.
+- `#[cfg(test)]` code of brood-core is not built for brood-api's tests, so the seam is public
+  (`#[doc(hidden)]` or behind a feature). The start preview and `plan_by_folder` pass the
+  constant `PATIENCE`; the seam's bound reaches them through the hook, not through a shorter
+  global bound.
+- Out of scope: a test of the listing's own `504`, and the *Enforcement* of
+  API-host-folders-listed-by-name.
 
 ## Blocked by
 

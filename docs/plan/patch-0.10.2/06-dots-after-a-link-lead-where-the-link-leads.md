@@ -3,9 +3,9 @@
 ## What to build
 
 `host_parent` resolves `into` from its first component on: each component that exists is resolved
-physically, a `..` after it included, and the rest that does not exist yet is kept as written. A
-clone into `~/x/../new`, where `~/x` links to `/data/x`, lands in `/data/new/<repo>` as in 0.10.0,
-and the start preview names that folder.
+physically, a `..` after it included, and the rest that does not exist yet is kept as written, a
+`..` in it taken away with the name before it. A clone into `~/x/../new`, where `~/x` links to
+`/data/x`, lands in `/data/new/<repo>` as in 0.10.0, and the start preview names that folder.
 
 ## Acceptance criteria
 
@@ -17,10 +17,13 @@ and the start preview names that folder.
 
 ## Read first
 
-- Touches: `crates/brood-core/src/git.rs`, `crates/brood-core/src/claude.rs`,
-  `crates/brood-api/tests/api.rs`, `docs/API.md`
-- ARC-workspace-paths-and-clone-targets §5.
-- docs/backlog/new-clone-folder-after-a-link-and-dots-is-lexical.md, which this ticket deletes.
+- Touches: `crates/brood-core/src/git.rs`, `crates/brood-api/tests/api.rs`, `docs/API.md`
+- ARC-workspace-paths-and-clone-targets §5; SEC-home-reached-by-named-folders §2:
+  `claude::resolved` keeps its rule, since the comparison of paths against the home removes `..`
+  and resolves every link; `host_parent` stops using it for `into`.
+- From the backlog, 2026-12-24: in 0.10.0 a clone made the folder first and resolved it then, so a
+  `..` after a link led where the system follows it. Since 0.10.1, `~/x/../new` clones into
+  `~/new/<repo>`, until `/data/new` exists.
 - Golden path: the test of `host_parent` in the module `git`, with links made under the test's
   scratch folder.
 
