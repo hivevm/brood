@@ -316,7 +316,10 @@ mod tests {
             std::fs::write(alpha.join(".git/config"), text).unwrap();
         };
         config(url);
-        git::check_host_clone(&alpha, &env).unwrap();
+        let budget = crate::bounded::Budget::default();
+        git::check_host_clone_within(&budget, &alpha, &env)
+            .await
+            .unwrap();
         let backend = started(&alpha, &env).await;
         define(
             &alpha,

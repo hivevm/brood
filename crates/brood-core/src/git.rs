@@ -459,16 +459,7 @@ pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<b
 }
 
 /// Refuses the clone in the host folder `folder` where its `origin` was changed since Brood made it
-/// (SEC-logins-host-or-none §17).
-#[cfg(test)]
-pub(crate) fn check_host_clone(
-    folder: &Path,
-    env: &dyn Fn(&str) -> Option<String>,
-) -> Result<(), CoreError> {
-    check_host_config(folder, &host_config(folder)?, env)
-}
-
-/// `check_host_clone`, with the folder read within `budget`.
+/// (SEC-logins-host-or-none §17), with the folder read within `budget`.
 pub(crate) async fn check_host_clone_within(
     budget: &Budget,
     folder: &Path,
@@ -480,14 +471,14 @@ pub(crate) async fn check_host_clone_within(
 
 /// The text of the `.git/config` of the clone `folder` on the host, empty where it has none, with
 /// no symbolic link on the way.
-fn host_config(folder: &Path) -> Result<String, CoreError> {
+pub(crate) fn host_config(folder: &Path) -> Result<String, CoreError> {
     let config = folder.join(".git/config");
     refuse_host_links(folder, &config)?;
     Ok(std::fs::read_to_string(config).unwrap_or_default())
 }
 
-/// Checks the `.git/config` text `config` of the clone `folder`, as `check_host_clone` says.
-fn check_host_config(
+/// Checks the `.git/config` text `config` of the clone `folder`, as `check_host_clone_within` says.
+pub(crate) fn check_host_config(
     folder: &Path,
     config: &str,
     env: &dyn Fn(&str) -> Option<String>,

@@ -8,9 +8,9 @@ host's environment, which crosses no thread, so bounding them needs the check sp
 Definition's read was split into `read_files` and `Files::resolve`. A folder that hangs only at
 these reads still hangs the start.
 
-**Where:** `Checking::check` in `crates/brood-core/src/workspace.rs`, and the calls of
-`claude::resolved` it makes through `home.rs`, `host_access.rs`, and `claude_data.rs` beside it;
-the budget is `Budget` in `crates/brood-core/src/bounded.rs`.
+**Where:** `Checking::check` and `reaches_clones` in `crates/brood-core/src/workspace.rs`, and
+the calls of `claude::resolved` they make through `home.rs`, `host_access.rs`, and
+`claude_data.rs` beside it; the budget is `Budget` in `crates/brood-core/src/bounded.rs`.
 
 **Decided:** on 2026-12-24 the maintainer left it out of patch 0.10.2.
 

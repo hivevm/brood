@@ -1203,9 +1203,18 @@ async fn plan_again<B: Backend>(
                 .map_err(|e| refuse(format!("cannot open {}: {e}", source.display())))
         })
         .await?;
-    git::check_host_clone_within(budget, &folder, env)
-        .await
-        .map_err(|e| refuse(format!("{e}. {}", host_access::made_local(&folder))))?;
+    // The advice is for a clone whose `.git/config` Brood refuses, not for one that does not answer.
+    let local = host_access::made_local(&folder);
+    let advised = move |e: CoreError| refuse(format!("{e}. {local}"));
+    let config = {
+        let advised = advised.clone();
+        budget
+            .read(&folder, move |folder| {
+                git::host_config(folder).map_err(advised)
+            })
+            .await?
+    };
+    git::check_host_config(&folder, &config, env).map_err(advised)?;
     let name = container.labels.get(NAME_LABEL).unwrap_or(&container.id);
     let kept = crate::kept::Kept::read(&container.labels, name, Default::default())?;
     settled.request.logins = settled.request.logins.or(kept.logins);
@@ -6226,6 +6235,44 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert!(plan.from_url && plan.choice == Logins::HOST);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: API-host-folders-listed-by-name SEC-logins-host-or-none
+    #[tokio::test]
+    async fn a_recorded_clone_that_does_not_answer_is_not_told_to_be_started_as_a_local_folder() {
+        let (home, env) = env_with_home("by-folder-held");
+        let root = cloned_into("by-folder-held", IMAGE);
+        let clone = std::fs::canonicalize(root.join("hello")).unwrap();
+        clones::record(&env, URL, Some(&clone)).unwrap();
+        let source = clone.display().to_string();
+        let backend = FakeBackend::default();
+        let labels = [
+            (NAME_LABEL, "hello"),
+            (SOURCE_LABEL, &source),
+            (FROM_URL_LABEL, "true"),
+            (LOGINS_LABEL, "host"),
+        ];
+        let summary = crate::ContainerSummary {
+            id: "old".into(),
+            labels: labels.map(|(k, v)| (k.to_string(), v.to_string())).into(),
+            state: "exited".into(),
+        };
+        backend.containers.lock().unwrap().push(summary);
+        let local = host_access::made_local(&clone);
+        let failed = held_after_each_read(&clone, &clone, async || {
+            let budget = Budget::default();
+            let planned =
+                plan_by_folder(|| Ok(&backend), &budget, &clone, &env, Settled::default());
+            let planned = planned.await;
+            if let Err(e) = &planned {
+                assert!(!e.to_string().contains(&local), "{e}");
+            }
+            planned.map(|_| ())
+        })
+        .await;
+        // Its `.git/config` is among the reads given up.
+        assert!(failed >= 3, "{failed}");
         let _ = std::fs::remove_dir_all(&home);
     }
 
