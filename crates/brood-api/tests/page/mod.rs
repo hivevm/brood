@@ -1262,7 +1262,9 @@ fn speaking(home: &std::path::Path, claude: &str) {
 
 /// A Claude Code as `speaking`, which asks to use `tool` with `input` for each prompt. The input
 /// must hold no `'`, since the script quotes it so. It answers `initialize` with the line of
-/// `models.json` in `home`, where there is one, and every other control request with `{}`.
+/// `models.json` in `home`, where there is one, Remote Control with a link, and every other control
+/// request with `{}`. It refuses to resume a conversation `home` holds no transcript of, as Claude
+/// Code 2.1.352 did when probed on 2026-12-24.
 fn speaking_with(home: &std::path::Path, claude: &str, tool: &str, input: &Value) {
     let input = input.to_string();
     assert!(!input.contains('\''), "{input}");
@@ -1272,7 +1274,13 @@ if [ "$1" = agents ]; then cat agents.json; exit; fi
 echo "$*" >>started
 id=44444444-4444-4444-8444-444444444444
 last=
-for arg; do [ "$last" = --resume ] && id=$arg; last=$arg; done
+resumed=
+for arg; do [ "$last" = --resume ] && id=$arg resumed=$arg; last=$arg; done
+if [ -n "$resumed" ] && ! ls .claude/projects/*/"$resumed.jsonl" >/dev/null 2>&1; then
+  echo "No conversation found with session ID: $resumed" >&2
+  printf '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: %s"],"startup_failure_reason":"resume_target_not_found"}\n' "$resumed"
+  exit 1
+fi
 case "$*" in *--fork-session*) id=55555555-5555-4555-8555-555555555555;; esac
 n=0
 say() {
@@ -1284,7 +1292,10 @@ while read -r line; do
     *'"type":"control_request"'*)
       asked=$(printf %s "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
       response={}
-      case "$line" in *'"subtype":"initialize"'*) [ -f models.json ] && response=$(cat models.json);; esac
+      case "$line" in
+        *'"subtype":"initialize"'*) [ -f models.json ] && response=$(cat models.json);;
+        *'"subtype":"remote_control","enabled":true'*) response='{"session_url":"https://claude.ai/code/session_1"}';;
+      esac
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$asked" "$response";;
     *'"type":"user"'*)
       printf '%s\n' "$line" | sed "s/\"session_id\":\"\"/\"session_id\":\"$id\",\"isReplay\":true/"
@@ -2025,6 +2036,116 @@ async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
     assert!(
         second.contains(&format!("--resume {FIRST}")) && !second.contains("--fork-session"),
         "{all}"
+    );
+}
+
+/// A conversation that no transcript in the Workspace names, as one of an earlier container.
+const GONE: &str = "66666666-6666-4666-8666-666666666666";
+const ANEW: &str = "The earlier conversation was not found; a new one began.";
+const CHOSEN: &str = r#"{ "model": "sonnet", "effort": "high", "mode": "plan" }"#;
+
+/// Opens the page of `served` on the chat of `alpha`, which the page kept with the conversation
+/// `GONE` and the options `CHOSEN`.
+async fn kept_with_gone(served: &Served, case: &str) -> Option<Page> {
+    let mut page = Page::open(served, case).await?;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(&format!(
+        r#"localStorage.setItem("brood.chat.alpha", JSON.stringify({{
+            form: 2, conversation: "{GONE}", messages: [], options: {CHOSEN} }}));
+           window.before = true; location.reload()"#
+    ))
+    .await;
+    page.until(
+        r##"window.before === undefined && document.querySelector('#workspaces [data-name="alpha"]') !== null"##,
+    )
+    .await;
+    page.run(OPEN_CHAT).await;
+    // A dialog would stop the page; what it says shows in the failure.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`); window.confirm = () => true")
+        .await;
+    Some(page)
+}
+
+const STATE: &str = "document.getElementById('chat-state').textContent";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_conversation_is_gone_begins_a_new_one_with_its_options() {
+    //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-35 G-36
+    let (home, _, claude) = conversations("page-gone");
+    speaking(&home, &claude);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = kept_with_gone(&served, "gone").await else {
+        return;
+    };
+    prompt(&mut page, "And now?").await;
+    page.until(
+        "document.getElementById('history').textContent.includes('I look at the folder first.')",
+    )
+    .await;
+    let started = std::fs::read_to_string(home.join("started")).unwrap_or_default();
+    assert!(!started.contains("--resume"), "{started}");
+    assert!(
+        started.contains("--model sonnet --effort high --permission-mode plan"),
+        "{started}"
+    );
+    page.until(&format!("{STATE}.includes('{ANEW}')")).await;
+    let kept = page
+        .ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).options")
+        .await;
+    assert_eq!(kept, Ok(serde_json::from_str::<Value>(CHOSEN).unwrap()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let (home, _, claude) = conversations("page-gone-remote");
+    speaking(&home, &claude);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = kept_with_gone(&served, "gone-remote").await else {
+        return;
+    };
+    page.until("!document.getElementById('remote').disabled")
+        .await;
+    page.run("document.getElementById('remote').click()").await;
+    page.until(&format!(
+        "{STATE}.includes('Remote Control is on') && {STATE}.includes('{ANEW}')"
+    ))
+    .await;
+    let started = std::fs::read_to_string(home.join("started")).unwrap_or_default();
+    assert!(!started.contains("--resume"), "{started}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_could_not_read_its_list_begins_anew_once_claude_code_finds_no_conversation() {
+    //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-35 G-36
+    let (home, _, claude) = conversations("page-gone-unknown");
+    speaking(&home, &claude);
+    // Without it, nobody knows which conversations run, and the list says so.
+    std::fs::remove_file(home.join("agents.json")).unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = kept_with_gone(&served, "gone-unknown").await else {
+        return;
+    };
+    let copy = "[...document.querySelectorAll('#chat-state button')]\
+                .find((b) => b.textContent === 'Go on in a copy')";
+    page.until(&format!("{copy} !== undefined")).await;
+    page.run(&format!("{copy}.click()")).await;
+    prompt(&mut page, "And now?").await;
+    page.until(
+        "document.getElementById('history').textContent.includes('I look at the folder first.')",
+    )
+    .await;
+    let all = std::fs::read_to_string(home.join("started")).unwrap_or_default();
+    let tried: Vec<_> = all.lines().collect();
+    assert_eq!(tried.len(), 2, "{all}");
+    assert!(tried[0].contains(&format!("--resume {GONE}")), "{all}");
+    assert!(!tried[1].contains("--resume"), "{all}");
+    page.until(&format!("{STATE}.includes('{ANEW}')")).await;
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).conversation")
+            .await,
+        Ok(json!("44444444-4444-4444-8444-444444444444"))
     );
 }
 

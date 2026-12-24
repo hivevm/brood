@@ -2169,7 +2169,7 @@ function showChatState() {
   showSend();
   const info = known?.session == null ? null : listed.find((s) => s.id === known.session && !s.exit);
   // Built again only when it changed, so that the focus stays on its buttons.
-  const key = JSON.stringify([name, known, info?.kind, chat.copy, chat.foreign, chat.conversation, selected.logins, Boolean(claude), claude?.remote, opening.has(name)]);
+  const key = JSON.stringify([name, known, info?.kind, chat.copy, chat.foreign, chat.conversation, chat.anew, selected.logins, Boolean(claude), claude?.remote, opening.has(name)]);
   if ($("chat-state").dataset.key === key) return;
   $("chat-state").dataset.key = key;
   const shown = [];
@@ -2179,6 +2179,7 @@ function showChatState() {
     button.addEventListener("click", onClick);
     shown.push(button);
   };
+  if (chat.anew) say("The earlier conversation was not found; a new one began.");
   const offerCopy = (label = "Go on in a copy") => offer(label, () => {
     if (chat.copy) delete chat.copy;
     else chat.copy = true;
@@ -2264,6 +2265,8 @@ async function askState(workspace, chat) {
     const found = conversations.find((c) => c.id === id);
     // One without a transcript cannot be running here, unless nobody knows what runs.
     Object.assign(known, { state: found?.state ?? (unknown ? "unknown" : "ended"), session: found?.session ?? null, why: unknown });
+    // Nor can it be resumed: its transcript is gone, such as with an earlier container.
+    known.isMissing = Boolean(id && !found && !unknown);
   } catch (e) {
     Object.assign(known, { state: "unknown", why: e.message ?? String(e) });
   }
@@ -2287,6 +2290,18 @@ function ownOf({ session, started }, sessions) {
 function forget(chat) {
   if (chat.process?.isCopy) chat.copy = true;
   delete chat.process;
+}
+
+// The chat's conversation has no transcript, so it begins a new one with the options it has, and
+// the line above the prompt says so until another conversation is chosen.
+function begunAnew(name, chat) {
+  chat.conversation = null;
+  delete chat.copy;
+  delete chat.foreign;
+  chat.anew = true;
+  delete histories[name];
+  delete conversationStates[name];
+  saveChat(name, chat);
 }
 
 // Looks at the chat's conversation anew: whether it runs, and what its transcript says since. The
@@ -2572,10 +2587,11 @@ async function openClaude(workspace, chat) {
       const known = await askState(workspace, chat);
       // It may have been a copy that said nothing, which is then made anew.
       if (known.isGone) forget(chat);
+      if (known.isMissing) begunAnew(name, chat);
       if (known.isHeld && !known.isAttached && !toCopy()) return await attachTo(workspace, chat, known.session);
       if (known.state !== "ended" && !toCopy()) throw Object.assign(new Error("Another Claude Code runs this conversation."), { isBlocked: true });
     }
-    const isCopy = toCopy();
+    let isCopy = toCopy();
     for (;;) {
       const extras = [
         ...(settings.promptSuggestions ? [["--prompt-suggestions"]] : []),
@@ -2606,6 +2622,13 @@ async function openClaude(workspace, chat) {
       } catch (e) {
         // One that is only slow takes the prompt once it is ready.
         if (claude.over) {
+          // A conversation whose transcript the list could not tell is gone, as Claude Code says.
+          if (chat.conversation && claude.startupFailure === "resume_target_not_found") {
+            forget(chat);
+            begunAnew(name, chat);
+            isCopy = false;
+            continue;
+          }
           // An older Claude Code refuses an option before it reads anything.
           const [, refused] = /unknown option.*?(--[\w-]+)/.exec(claude.stderr) ?? [];
           if (extras.some(([option]) => option === refused)) {

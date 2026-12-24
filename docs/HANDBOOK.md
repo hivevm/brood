@@ -1120,7 +1120,9 @@ may count anew.
 One Claude Code stays open for the chat and takes each next prompt, also one sent while it works,
 until `/clear` or another conversation ends it. It runs on when the page closes, and a page opened
 again goes on with it. The history comes from Claude Code's own record;
-[*Conversations*](#conversations) finds the others.
+[*Conversations*](#conversations) finds the others. Where that record is gone, as with a container
+made anew, the chat begins a new conversation with the same model, effort, and mode, and says so
+above the prompt.
 
 **Suggestions.** After an answer, Claude Code may suggest the next prompt, grey in the empty field:
 Tab or the right arrow takes it, Enter then sends it, and typing dismisses it. Each suggestion
