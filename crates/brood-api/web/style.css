@@ -1117,7 +1117,6 @@ button.small-icon svg { width: 0.85rem; height: 0.85rem; }
 #details p.muted { margin: 0; }
 
 @media (max-width: 64rem) {
-  body { grid-template-columns: 14rem minmax(0, 1fr) auto; }
   #details { width: 16rem; }
 }
 

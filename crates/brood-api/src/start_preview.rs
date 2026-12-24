@@ -16,6 +16,9 @@ use serde_json::json;
 
 use crate::{Shared, error};
 
+/// How the preview refuses: its status and what it says.
+type Refused = (StatusCode, String);
+
 /// The query of `GET /api/v1/start/preview`.
 #[derive(Deserialize)]
 pub(crate) struct Previewed {
@@ -34,69 +37,76 @@ pub(crate) async fn preview<B: Backend + 'static>(
         return error(StatusCode::BAD_REQUEST, "the query must name the source");
     };
     let env = shared.env.clone();
-    let git_url = git::is_url(&source);
     let kept = match tokio::task::spawn_blocking(move || settings::Kept::read(&|n| env(n))).await {
         Ok(Ok(kept)) => kept,
         Ok(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let (into, from_setting) = if git_url {
-        kept.clone_into(&source, into.as_deref().map(std::ffi::OsStr::new))
+    let answer = if git::is_url(&source) {
+        of_url(&source, &kept, into).await
     } else {
-        (None, false)
+        of_folder(&source).await
     };
-    // The folder as a start records it: the one a Git URL clones into, also one the start makes
-    // first, or the local folder, where a start takes it; it starts no relative one. It is given
-    // up as a start gives it up.
-    let asked = if git_url {
-        into
-    } else {
-        Some(PathBuf::from(&source)).filter(|named| named.is_absolute())
-    };
-    let resolved = match asked {
+    match answer {
+        Ok(answer) => Json(answer).into_response(),
+        Err((status, refused)) => error(status, refused),
+    }
+}
+
+/// The preview of a start of the Git URL `url`: the folder it clones into, as a start records it,
+/// also one the start makes first, given up as a start gives it up.
+async fn of_url(
+    url: &str,
+    kept: &settings::Kept,
+    into: Option<String>,
+) -> Result<serde_json::Value, Refused> {
+    let (into, from_setting) = kept.clone_into(url, into.as_deref().map(std::ffi::OsStr::new));
+    let into = match into {
         None => None,
-        Some(asked) => {
-            let read = bounded::within(bounded::PATIENCE, {
-                let asked = asked.clone();
-                move || {
-                    Ok(if git_url {
-                        Some(git::host_parent(&asked))
-                    } else {
-                        workspace::source_folder(&asked).ok()
-                    })
-                }
-            });
-            match read.await {
-                Some(Ok(resolved)) => resolved,
-                Some(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
-                None => {
-                    return error(
-                        StatusCode::GATEWAY_TIMEOUT,
-                        bounded::late(&asked, bounded::PATIENCE),
-                    );
-                }
-            }
-        }
+        Some(into) => Some(read(&into, |into| Ok(git::host_parent(into))).await?),
     };
-    let (into, folder) = if git_url {
-        (resolved, None)
-    } else {
-        (None, resolved)
-    };
-    let name = if git_url {
-        git::repo_name(&source).ok()
-    } else {
-        // The name of the folder a link leads to, as the start names it.
-        workspace::name_of_folder(folder.as_deref().unwrap_or(Path::new(&source))).ok()
-    };
+    let name = git::repo_name(url).ok();
     let clones_to = into.as_ref().zip(name.as_ref()).map(|(i, n)| i.join(n));
-    Json(json!({
-        "gitUrl": git_url,
+    Ok(json!({
+        "gitUrl": true,
         "into": into,
         "intoFromSetting": from_setting,
         "name": name,
         "clonesTo": clones_to,
+        "folder": null,
+    }))
+}
+
+/// The preview of a start of the local folder `source`: the folder as a start records it, where a
+/// start takes it, given up as a start gives it up. A start takes no relative one.
+async fn of_folder(source: &str) -> Result<serde_json::Value, Refused> {
+    let asked = Some(PathBuf::from(source)).filter(|named| named.is_absolute());
+    let folder = match asked {
+        None => None,
+        Some(asked) => read(&asked, |asked| Ok(workspace::source_folder(asked).ok())).await?,
+    };
+    // The name of the folder a link leads to, as the start names it.
+    let name = workspace::name_of_folder(folder.as_deref().unwrap_or(Path::new(source))).ok();
+    Ok(json!({
+        "gitUrl": false,
+        "into": null,
+        "intoFromSetting": false,
+        "name": name,
+        "clonesTo": null,
         "folder": folder,
     }))
-    .into_response()
+}
+
+/// What `read` of `folder` gives, bounded as a start bounds it: `504` where the folder does not
+/// answer in time, such as one on a network mount that hangs (API-host-folders-listed-by-name §5),
+/// or where so many bounded reads have not answered yet that Brood does not read it.
+async fn read<T: Send + 'static>(
+    folder: &Path,
+    read: impl FnOnce(&Path) -> std::io::Result<T> + Send + 'static,
+) -> Result<T, Refused> {
+    match bounded::within_folder(folder, bounded::PATIENCE, read).await {
+        Ok(Ok(read)) => Ok(read),
+        Ok(Err(e)) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+        Err(late) => Err((StatusCode::GATEWAY_TIMEOUT, late)),
+    }
 }

@@ -135,6 +135,16 @@ impl Page {
         Some(page)
     }
 
+    /// Loads the page again, and waits until it loaded. A page that navigates while it is asked
+    /// fails the question, so the reload is the browser's, not one of the page's scripts.
+    async fn reload(&mut self) {
+        self.loaded = false;
+        self.call("Page.reload", json!({})).await;
+        while !self.loaded {
+            self.next("the load of the page again").await;
+        }
+    }
+
     /// The next message of the browser, which notes what it says of the page.
     async fn next(&mut self, waiting_for: &str) -> Value {
         loop {
@@ -1262,7 +1272,10 @@ fn speaking(home: &std::path::Path, claude: &str) {
 
 /// A Claude Code as `speaking`, which asks to use `tool` with `input` for each prompt. The input
 /// must hold no `'`, since the script quotes it so. It answers `initialize` with the line of
-/// `models.json` in `home`, where there is one, and every other control request with `{}`.
+/// `models.json` in `home`, where there is one, Remote Control with a link, and every other control
+/// request with `{}`. It writes each control request it gets to `controls`, and refuses `set_model`
+/// where `home` holds `refuses-model`. It refuses to resume a conversation `home` holds no
+/// transcript of, as Claude Code 2.1.352 did when probed on 2026-12-24.
 fn speaking_with(home: &std::path::Path, claude: &str, tool: &str, input: &Value) {
     let input = input.to_string();
     assert!(!input.contains('\''), "{input}");
@@ -1272,7 +1285,13 @@ if [ "$1" = agents ]; then cat agents.json; exit; fi
 echo "$*" >>started
 id=44444444-4444-4444-8444-444444444444
 last=
-for arg; do [ "$last" = --resume ] && id=$arg; last=$arg; done
+resumed=
+for arg; do [ "$last" = --resume ] && id=$arg resumed=$arg; last=$arg; done
+if [ -n "$resumed" ] && ! ls .claude/projects/*/"$resumed.jsonl" >/dev/null 2>&1; then
+  echo "No conversation found with session ID: $resumed" >&2
+  printf '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: %s"],"startup_failure_reason":"resume_target_not_found"}\n' "$resumed"
+  exit 1
+fi
 case "$*" in *--fork-session*) id=55555555-5555-4555-8555-555555555555;; esac
 n=0
 say() {
@@ -1283,8 +1302,16 @@ while read -r line; do
   case "$line" in
     *'"type":"control_request"'*)
       asked=$(printf %s "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+      printf '%s\n' "$line" >>controls
       response={}
-      case "$line" in *'"subtype":"initialize"'*) [ -f models.json ] && response=$(cat models.json);; esac
+      case "$line" in
+        *'"subtype":"set_model"'*) if [ -f refuses-model ]; then
+          printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"The model cannot change now."}}\n' "$asked"
+          continue
+        fi;;
+        *'"subtype":"initialize"'*) [ -f models.json ] && response=$(cat models.json);;
+        *'"subtype":"remote_control","enabled":true'*) response='{"session_url":"https://claude.ai/code/session_1"}';;
+      esac
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$asked" "$response";;
     *'"type":"user"'*)
       printf '%s\n' "$line" | sed "s/\"session_id\":\"\"/\"session_id\":\"$id\",\"isReplay\":true/"
@@ -1489,6 +1516,191 @@ async fn the_model_menu_offers_the_models_claude_code_names() {
     );
 }
 
+/// The models of a Claude Code where Haiku takes no effort, as `models.json` holds them.
+fn haiku_without_effort(home: &std::path::Path) {
+    let models = json!({ "models": [
+        { "value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)",
+          "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high"] },
+        { "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6",
+          "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high"] },
+        { "value": "haiku", "resolvedModel": "claude-haiku-4-5", "displayName": "Haiku 4.5" },
+    ] });
+    std::fs::write(home.join("models.json"), models.to_string()).unwrap();
+}
+
+/// The control requests Claude Code got of `subtypes`, in order, once `done` holds of them.
+async fn controls_until(
+    home: &std::path::Path,
+    subtypes: &[&str],
+    done: impl Fn(&[Value]) -> bool,
+) -> Vec<Value> {
+    let since = Instant::now();
+    loop {
+        let text = std::fs::read_to_string(home.join("controls")).unwrap_or_default();
+        let asked: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["request"].clone())
+            .filter(|r| subtypes.iter().any(|s| r["subtype"] == *s))
+            .collect();
+        if done(&asked) {
+            return asked;
+        }
+        assert!(since.elapsed() < WAIT, "{text}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The labels of the model menu.
+async fn offered(page: &mut Page) -> Value {
+    page.run("document.getElementById('model-menu').showPopover()")
+        .await;
+    let labels = page.ask(&labels("model-menu")).await.unwrap();
+    page.run("document.getElementById('model-menu').hidePopover()")
+        .await;
+    labels
+}
+
+/// Chooses the model of the menu whose entry names `name`.
+async fn choose_model(page: &mut Page, name: &str) {
+    page.run("document.getElementById('model-menu').showPopover()")
+        .await;
+    page.run(&format!(
+        "[...document.querySelectorAll('#model-menu > button')].find((b) => b.textContent.includes('{name}')).click()"
+    ))
+    .await;
+}
+
+const SHOWN_MODEL: &str = "document.getElementById('chat-model').textContent";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_without_the_effort_resets_it_in_the_open_claude_code() {
+    let (home, _, claude) = conversations("page-model-effort");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "model-effort").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(&format!(
+        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+    ))
+    .await;
+    page.until(
+        "document.getElementById('history').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    // Claude Code is open and idle, with an effort chosen.
+    prompt(&mut page, "/effort high").await;
+    controls_until(&home, &["apply_flag_settings"], |asked| {
+        asked
+            .last()
+            .is_some_and(|r| r["settings"]["effortLevel"] == "high")
+    })
+    .await;
+    choose_model(&mut page, "Haiku 4.5").await;
+    page.until(&format!("{SHOWN_MODEL} === 'Haiku 4.5'")).await;
+    let asked = controls_until(&home, &["set_model", "apply_flag_settings"], |asked| {
+        asked.len() >= 3
+    })
+    .await;
+    assert_eq!(asked[1]["model"], "haiku", "{asked:?}");
+    assert!(asked[2]["settings"]["effortLevel"].is_null(), "{asked:?}");
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).options.effort")
+            .await,
+        Ok(json!(""))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_model_gives_back_the_effort_it_dropped() {
+    let (home, _, claude) = conversations("page-model-refused");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    std::fs::write(home.join("refuses-model"), "").unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "model-refused").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    // A dialog would stop the page; what it says shows on it.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
+        .await;
+    prompt(&mut page, "/model opus").await;
+    prompt(&mut page, "/effort high").await;
+    // Claude Code works, and waits for the permission.
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    let before = "Opus 5.6High";
+    page.until(&format!("{SHOWN_MODEL} === '{before}'")).await;
+    choose_model(&mut page, "Haiku 4.5").await;
+    page.until("document.body.textContent.includes('alert: /model: The model cannot change now.')")
+        .await;
+    page.until(&format!("{SHOWN_MODEL} === '{before}'")).await;
+    let asked = controls_until(&home, &["set_model", "apply_flag_settings"], |asked| {
+        asked.len() >= 3
+    })
+    .await;
+    assert_eq!(asked[0]["subtype"], "set_model", "{asked:?}");
+    assert_eq!(asked[0]["model"], "haiku", "{asked:?}");
+    let last = asked.last().unwrap();
+    assert_eq!(last["settings"]["effortLevel"], "high", "{asked:?}");
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).options")
+            .await
+            .map(|o| (o["model"].clone(), o["effort"].clone())),
+        Ok((json!("opus"), json!("high")))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reload_and_a_new_conversation_offer_the_kept_models() {
+    let (home, _, claude) = conversations("page-models-kept");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "models-kept").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(&format!(
+        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+    ))
+    .await;
+    page.until(
+        "document.getElementById('history').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    let kept = json!(["Opus 5.6", "Haiku 4.5", "Default (Opus 5.6)", "Effort"]);
+    // A dialog would stop the page; what it says shows on it.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
+        .await;
+    // No Claude Code answers again: the one that ran was asked once, and another would name none.
+    std::fs::remove_file(home.join("models.json")).unwrap();
+    prompt(&mut page, "/clear").await;
+    page.until("JSON.parse(localStorage.getItem('brood.chat.alpha')).process === undefined")
+        .await;
+    assert_eq!(offered(&mut page).await, kept);
+    page.reload().await;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    assert_eq!(offered(&mut page).await, kept);
+    let initialized = controls_until(&home, &["initialize"], |_| true).await;
+    assert_eq!(initialized.len(), 1, "{initialized:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_sidebar_is_as_wide_as_claude_s() {
     let (home, _, claude) = conversations("page-sidebar");
@@ -1498,12 +1710,20 @@ async fn the_sidebar_is_as_wide_as_claude_s() {
     };
     page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
         .await;
+    let width = |id: &str| format!("document.getElementById('{id}').getBoundingClientRect().width");
     // In a window wider than 64rem, as the page tests open it.
-    assert_eq!(
-        page.ask("document.getElementById('sidebar').getBoundingClientRect().width")
-            .await,
-        Ok(json!(288))
-    );
+    assert_eq!(page.ask(&width("sidebar")).await, Ok(json!(288)));
+    // In a window of 900 pixels too, inside the 64rem (1024 pixels) of the narrow block, where the
+    // details keep their 16rem.
+    page.call(
+        "Emulation.setDeviceMetricsOverride",
+        json!({ "width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false }),
+    )
+    .await;
+    page.run(r##"document.querySelector('#workspaces [data-name="alpha"]').click()"##)
+        .await;
+    page.until(&format!("{} === 240", width("details"))).await;
+    assert_eq!(page.ask(&width("sidebar")).await, Ok(json!(288)));
 }
 
 /// The page of a question of `AskUserQuestion` that shows, and its rows.
@@ -2025,6 +2245,123 @@ async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
     assert!(
         second.contains(&format!("--resume {FIRST}")) && !second.contains("--fork-session"),
         "{all}"
+    );
+}
+
+/// A conversation that no transcript in the Workspace names, as one of an earlier container.
+const GONE: &str = "66666666-6666-4666-8666-666666666666";
+const ANEW: &str = "The earlier conversation was not found; a new one began.";
+const CHOSEN: &str = r#"{ "model": "sonnet", "effort": "high", "mode": "plan" }"#;
+
+/// Opens the page of `served` on the chat of `alpha`, which the page kept with the conversation
+/// `GONE` and the options `CHOSEN`.
+async fn kept_with_gone(served: &Served, case: &str) -> Option<Page> {
+    let mut page = Page::open(served, case).await?;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(&format!(
+        r#"localStorage.setItem("brood.chat.alpha", JSON.stringify({{
+            form: 2, conversation: "{GONE}", messages: [], options: {CHOSEN} }}))"#
+    ))
+    .await;
+    page.reload().await;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    // A dialog would stop the page; what it says shows in the failure.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`); window.confirm = () => true")
+        .await;
+    Some(page)
+}
+
+const STATE: &str = "document.getElementById('chat-state').textContent";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_whose_conversation_is_gone_begins_a_new_one_with_its_options() {
+    //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-35 G-36
+    let (home, _, claude) = conversations("page-gone");
+    speaking(&home, &claude);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = kept_with_gone(&served, "gone").await else {
+        return;
+    };
+    prompt(&mut page, "And now?").await;
+    page.until(
+        "document.getElementById('history').textContent.includes('I look at the folder first.')",
+    )
+    .await;
+    let started = std::fs::read_to_string(home.join("started")).unwrap_or_default();
+    assert!(!started.contains("--resume"), "{started}");
+    assert!(
+        started.contains("--model sonnet --effort high --permission-mode plan"),
+        "{started}"
+    );
+    page.until(&format!("{STATE}.includes('{ANEW}')")).await;
+    let kept = page
+        .ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).options")
+        .await;
+    assert_eq!(kept, Ok(serde_json::from_str::<Value>(CHOSEN).unwrap()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one() {
+    //! Verifies: API-chat-on-one-open-claude G-35
+    let (home, _, claude) = conversations("page-gone-remote");
+    speaking(&home, &claude);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = kept_with_gone(&served, "gone-remote").await else {
+        return;
+    };
+    page.until("!document.getElementById('remote').disabled")
+        .await;
+    page.run("document.getElementById('remote').click()").await;
+    page.until(&format!(
+        "{STATE}.includes('Remote Control is on') && {STATE}.includes('{ANEW}')"
+    ))
+    .await;
+    let started = std::fs::read_to_string(home.join("started")).unwrap_or_default();
+    assert!(!started.contains("--resume"), "{started}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_that_could_not_read_its_list_begins_anew_once_claude_code_finds_no_conversation() {
+    //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-35 G-36
+    use std::os::unix::fs::PermissionsExt;
+    let (home, transcripts, claude) = conversations("page-gone-unknown");
+    speaking(&home, &claude);
+    // A folder of transcripts that cannot be read fails the list; its mode comes back however the
+    // test ends, so that the next run can remove it.
+    struct Unreadable(std::path::PathBuf);
+    impl Drop for Unreadable {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    std::fs::set_permissions(&transcripts, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let _unreadable = Unreadable(transcripts);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = kept_with_gone(&served, "gone-unknown").await else {
+        return;
+    };
+    let copy = "[...document.querySelectorAll('#chat-state button')]\
+                .find((b) => b.textContent === 'Go on in a copy')";
+    page.until(&format!("{copy} !== undefined")).await;
+    page.run(&format!("{copy}.click()")).await;
+    prompt(&mut page, "And now?").await;
+    page.until(
+        "document.getElementById('history').textContent.includes('I look at the folder first.')",
+    )
+    .await;
+    let all = std::fs::read_to_string(home.join("started")).unwrap_or_default();
+    let tried: Vec<_> = all.lines().collect();
+    assert_eq!(tried.len(), 2, "{all}");
+    assert!(tried[0].contains(&format!("--resume {GONE}")), "{all}");
+    assert!(!tried[1].contains("--resume"), "{all}");
+    page.until(&format!("{STATE}.includes('{ANEW}')")).await;
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).conversation")
+            .await,
+        Ok(json!("44444444-4444-4444-8444-444444444444"))
     );
 }
 

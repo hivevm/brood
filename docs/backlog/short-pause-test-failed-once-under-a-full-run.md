@@ -7,7 +7,11 @@ having no cause to act on, to be filed again on a new failure. On 2026-12-24, on
 `fix/0.10.1`, it failed again under a full `cargo test -p brood-api` in the Dev Container, in
 `logged` of `crates/brood-api/tests/api.rs`: it asserted "the collector lacks …" after its 20
 seconds. So a line did not arrive; none arrived twice. The next runs passed, and that branch
-touches nothing the test runs.
+touches nothing the test runs. On 2026-12-24 again, on the branch `feat/patch-0.10.2`, its
+neighbour `a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again`
+failed once under `scripts/check-all.sh`, as the collector lacked the line
+`before-the-held-pause`, and passed three times alone; that branch touches nothing the test runs
+either.
 
 **Where:** `crates/brood-api/tests/api.rs`, the test and its helpers `exporting_logs`, `logged`,
 `times_logged`, and the fake log's `handled`; the follower of a Workspace's log in

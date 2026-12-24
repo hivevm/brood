@@ -220,18 +220,59 @@ pub fn read(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Definition, DefinitionError> {
+    read_files(folder)?.resolve(env)
+}
+
+/// The files of a Definition as they were read from its folder, not resolved yet: so that a
+/// caller may read them where it bounds a read in time, and resolve them where its environment
+/// lies.
+#[derive(Debug)]
+pub struct Files {
+    folder: PathBuf,
+    file: PathBuf,
+    text: String,
+    /// The lockfile beside the Definition, where one lies there, and its text.
+    lock: Option<(PathBuf, std::io::Result<String>)>,
+}
+
+/// Finds the Definition of `folder` and reads it and its lockfile.
+pub fn read_files(folder: &Path) -> Result<Files, DefinitionError> {
     let folder =
         std::fs::canonicalize(folder).map_err(|e| DefinitionError::Io(folder.into(), e))?;
     let file = find(&folder)?;
     let text = std::fs::read_to_string(&file).map_err(|e| DefinitionError::Io(file.clone(), e))?;
-    let mut definition = resolve(&folder, &file, &text, env)?;
     let lock = lock_path(&file);
-    if !definition.features.is_empty() && lock.is_file() {
-        let text =
-            std::fs::read_to_string(&lock).map_err(|e| DefinitionError::Io(lock.clone(), e))?;
-        apply_lock(&mut definition, &lock, &text)?;
+    let lock = lock.is_file().then(|| {
+        let text = std::fs::read_to_string(&lock);
+        (lock, text)
+    });
+    Ok(Files {
+        folder,
+        file,
+        text,
+        lock,
+    })
+}
+
+impl Files {
+    /// The Definition file.
+    pub fn file(&self) -> &Path {
+        &self.file
     }
-    Ok(definition)
+
+    /// The Definition of these files, with `env` for `${localEnv:...}`. Its lockfile counts only
+    /// where it names Features.
+    pub fn resolve(
+        self,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Definition, DefinitionError> {
+        let mut definition = resolve(&self.folder, &self.file, &self.text, env)?;
+        if let (false, Some((lock, text))) = (definition.features.is_empty(), self.lock) {
+            let text = text.map_err(|e| DefinitionError::Io(lock.clone(), e))?;
+            apply_lock(&mut definition, &lock, &text)?;
+        }
+        Ok(definition)
+    }
 }
 
 /// Takes the digest of each Feature from the lockfile `text`, read from `file`, where it pins

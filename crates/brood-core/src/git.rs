@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{LOCATIONS, Mount, MountKind};
 
+use crate::bounded::Budget;
 use crate::clones::{self, Provenance};
-use crate::{Backend, ContainerSpec, CoreError, bounded};
+use crate::{Backend, ContainerSpec, CoreError};
 
 /// The volume that holds the clones of Git URLs (ARC-workspace-paths-and-clone-targets §5).
 pub const VOLUME: &str = "dc-projects";
@@ -81,18 +82,61 @@ pub struct Cloned {
 
 /// The host folder `parent` that a clone into it lies in, and that its Workspace records: `parent`
 /// made absolute from the working folder, with its symbolic links resolved, so that `/home` linked
-/// to `/var/home` names the latter (ARC-workspace-paths-and-clone-targets §5). A folder that does
-/// not exist yet, which the clone makes first, is named by the rule of `claude::resolved`: its
-/// deepest folder that exists, resolved so, and the rest as written.
+/// to `/var/home` names the latter (ARC-workspace-paths-and-clone-targets §5). It is resolved from
+/// its first component on: each component that exists is resolved physically, and a `..` after it
+/// leads where the system follows it, so that `~/x/../new` with `~/x` linked to `/data/x` names
+/// `/data/new`. The rest, which does not exist yet and which the clone makes first, is kept as
+/// written, a `..` in it taken away with the name before it. Each component is read on the host,
+/// so a caller reads it within the bound of a folder that does not answer.
 pub fn host_parent(parent: &Path) -> PathBuf {
+    use std::path::Component;
     let parent = std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf());
-    std::fs::canonicalize(&parent).unwrap_or_else(|_| crate::claude::resolved(&parent))
+    // The part that exists, resolved, and the names after it that do not exist yet.
+    let mut real = PathBuf::new();
+    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+    for component in parent.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => real.push(component),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if rest.pop().is_none() {
+                    real.pop();
+                }
+            }
+            Component::Normal(name) => {
+                // Below a name that does not exist, no name exists, and none is read.
+                let resolved = if rest.is_empty() {
+                    std::fs::canonicalize(real.join(name)).ok()
+                } else {
+                    None
+                };
+                match resolved {
+                    Some(resolved) => real = resolved,
+                    None => rest.push(name),
+                }
+            }
+        }
+    }
+    rest.iter().fold(real, |path, name| path.join(name))
 }
 
 /// Clones `url` into `target`, or finds the clone made before (§3, §4). The helper runs as root
 /// for the volume and as `host_user` (`uid:gid`) for a host folder (§1).
 pub async fn clone<B: Backend>(
     backend: &B,
+    url: &str,
+    target: &Target,
+    host_user: &str,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<Cloned, CoreError> {
+    clone_within(backend, &Budget::default(), url, target, host_user, env).await
+}
+
+/// `clone`, with each read of a host folder made within `budget`, such as the budget of the start
+/// that plans the clone after.
+pub(crate) async fn clone_within<B: Backend>(
+    backend: &B,
+    budget: &Budget,
     url: &str,
     target: &Target,
     host_user: &str,
@@ -108,12 +152,13 @@ pub async fn clone<B: Backend>(
         Target::Host(parent) => {
             // Made where the preview names it, also below a link (§5), and given up where the
             // folder does not answer, such as one on a network mount that hangs.
-            let parent = bounded::read_folder(parent, bounded::PATIENCE, |parent| {
-                let parent = host_parent(parent);
-                std::fs::create_dir_all(&parent)?;
-                Ok(parent)
-            })
-            .await?;
+            let parent = budget
+                .read(parent, |parent| {
+                    let parent = host_parent(parent);
+                    std::fs::create_dir_all(&parent).map_err(CoreError::Io)?;
+                    Ok(parent)
+                })
+                .await?;
             let folder = parent.join(&name);
             let mount = Mount {
                 kind: MountKind::Bind,
@@ -130,9 +175,13 @@ pub async fn clone<B: Backend>(
                 host_user.to_string()
             };
             // A link there would show another clone's origin and mark as this one's.
-            let config = folder.join(".git/config");
-            refuse_host_links(&folder, &config)?;
-            let config = std::fs::read_to_string(config).ok();
+            let config = budget
+                .read(&folder, |folder| {
+                    let config = folder.join(".git/config");
+                    refuse_host_links(folder, &config)?;
+                    Ok(std::fs::read_to_string(config).ok())
+                })
+                .await?;
             (mount, user, config, Some(folder))
         }
     };
@@ -162,7 +211,9 @@ pub async fn clone<B: Backend>(
         };
     }
     if let Some(folder) = &folder {
-        refuse_taken(folder, url)?;
+        let url = url.to_string();
+        let taken = move |folder: &Path| Ok(refuse_taken(folder, &url));
+        budget.read(folder, taken).await??;
     }
     // Without a record the clone is made all the same, and stays unknown.
     let (mark, origin) = match clones::record(env, url, folder.as_deref()) {
@@ -189,7 +240,17 @@ pub async fn clone<B: Backend>(
         // git removes what it made of a clone that failed. Brood removes nothing here: what lies in
         // a host folder may be the user's. A git that was killed leaves a part, which would pass as
         // the clone at the next start.
-        let left = folder.filter(|f| refuse_taken(f, url).is_err());
+        let mut left = None;
+        if let Some(folder) = folder {
+            let url = url.to_string();
+            let taken = move |folder: &Path| Ok(refuse_taken(folder, &url).is_err());
+            // A folder that does not answer now is named all the same.
+            left = budget
+                .read(&folder, taken)
+                .await
+                .unwrap_or(true)
+                .then_some(folder);
+        }
         let left = left.map_or(String::new(), |folder| {
             format!(
                 "; {} may hold a part of the clone: remove it before the next start",
@@ -398,17 +459,33 @@ pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<b
 }
 
 /// Refuses the clone in the host folder `folder` where its `origin` was changed since Brood made it
-/// (SEC-logins-host-or-none §17).
-pub(crate) fn check_host_clone(
+/// (SEC-logins-host-or-none §17), with the folder read within `budget`.
+pub(crate) async fn check_host_clone_within(
+    budget: &Budget,
     folder: &Path,
-    env: &dyn Fn(&str) -> Option<String>,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<(), CoreError> {
+    let config = budget.read(folder, host_config).await?;
+    check_host_config(folder, &config, env)
+}
+
+/// The text of the `.git/config` of the clone `folder` on the host, empty where it has none, with
+/// no symbolic link on the way.
+pub(crate) fn host_config(folder: &Path) -> Result<String, CoreError> {
     let config = folder.join(".git/config");
     refuse_host_links(folder, &config)?;
-    let config = std::fs::read_to_string(config).unwrap_or_default();
-    if let Some(url) = origin_of(&config) {
+    Ok(std::fs::read_to_string(config).unwrap_or_default())
+}
+
+/// Checks the `.git/config` text `config` of the clone `folder`, as `check_host_clone_within` says.
+pub(crate) fn check_host_config(
+    folder: &Path,
+    config: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CoreError> {
+    if let Some(url) = origin_of(config) {
         let place = folder.display().to_string();
-        clones::origin(env, mark_of(&config).as_deref(), &url, Some(folder), &place)?;
+        clones::origin(env, mark_of(config).as_deref(), &url, Some(folder), &place)?;
     }
     Ok(())
 }
@@ -768,6 +845,41 @@ mod tests {
         let source = created[0].mounts[0].source.as_deref();
         assert_eq!(source, Some(named.to_str().unwrap()));
         assert!(named.is_dir());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_clone_into_dots_after_a_link_lies_where_the_link_leads() {
+        //! Verifies: ARC-workspace-paths-and-clone-targets
+        // `x` links to `data/x`, and `data/new` does not exist yet.
+        let root = std::env::temp_dir().join(format!("brood-dots-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data/x")).unwrap();
+        std::os::unix::fs::symlink(root.join("data/x"), root.join("x")).unwrap();
+        let data = std::fs::canonicalize(root.join("data")).unwrap();
+        let into = root.join("x/../new");
+        assert_eq!(host_parent(&into), data.join("new"));
+        // A `..` in the part that does not exist takes the name before it away.
+        assert_eq!(
+            host_parent(&root.join("x/../new/a/../b")),
+            data.join("new/b")
+        );
+
+        // Made where the link leads, and once that folder exists, the same start lies there too.
+        let url = "https://git.example/team/hello";
+        for made in [false, true] {
+            assert_eq!(data.join("new").is_dir(), made);
+            let backend = crate::fake::FakeBackend::default();
+            let target = Target::Host(into.clone());
+            let cloned = clone(&backend, url, &target, "1000:1000", &|_| None)
+                .await
+                .unwrap();
+            assert_eq!(cloned.folder, Some(data.join("new/hello")));
+            let created = backend.created.lock().unwrap();
+            let source = created[0].mounts[0].source.as_deref();
+            assert_eq!(source, Some(data.join("new").to_str().unwrap()));
+        }
+        assert!(!root.join("new").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -137,8 +137,9 @@ pub(crate) enum Asker {
     /// A start that names the container's folder.
     Start,
     /// A rebuild, which also counts a folder with an `origin`, as for a container from before the
-    /// label (SEC-host-access-asked-each-start, *Alternatives considered*).
-    Rebuild,
+    /// label (SEC-host-access-asked-each-start, *Alternatives considered*). It holds what
+    /// `git::host_clone_signs` read of the folder.
+    Rebuild((bool, bool)),
 }
 
 /// Where the source of a container that exists came from.
@@ -167,11 +168,8 @@ pub(crate) fn origin_of_container(
         (_, Some("true")) => true,
         (Asker::Start, None | Some("")) => lies_in(env, folder)?,
         (Asker::Start, Some(_)) => false,
-        (Asker::Rebuild, Some(_)) => {
-            crate::git::host_clone_signs(folder).0 || lies_in(env, folder)?
-        }
-        (Asker::Rebuild, None) => {
-            let (marked, has_origin) = crate::git::host_clone_signs(folder);
+        (Asker::Rebuild((marked, _)), Some(_)) => marked || lies_in(env, folder)?,
+        (Asker::Rebuild((marked, has_origin)), None) => {
             has_origin || marked || lies_in(env, folder)?
         }
     };

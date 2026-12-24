@@ -164,10 +164,12 @@ clone lies in the volume `dc-projects`, at `dc-projects/<repo>`, and the Workspa
 clone alone. `--into ~/src` clones into `~/src/<repo>` on the host instead. Where something else
 lies there already, Brood refuses to clone and leaves it as it is. A folder that does not answer
 within 10 seconds, such as one on a network mount that hangs, fails the start, which names it; so
-does a local folder that `brood up` starts. A clone made before is reused as
-it is, without a fetch. Private repositories, branches, and removing a clone are not
-supported yet. A Git URL is code nobody on your host may have read, so Brood gives it less: see
-[chapter 5](#5-git-urls-and-the-hosts-logins).
+does a local folder that `brood up` starts. Brood runs at most 16 reads of folders at once, each
+until it answers, also after it was given up; while 16 have not answered, a further start of a
+folder fails at once and says so. A clone
+made before is reused as it is, without a fetch. Private repositories, branches, and removing a
+clone are not supported yet. A Git URL is code nobody on your host may have read, so Brood gives
+it less: see [chapter 5](#5-git-urls-and-the-hosts-logins).
 
 ### Find and choose Workspaces
 
@@ -1120,7 +1122,9 @@ may count anew.
 One Claude Code stays open for the chat and takes each next prompt, also one sent while it works,
 until `/clear` or another conversation ends it. It runs on when the page closes, and a page opened
 again goes on with it. The history comes from Claude Code's own record;
-[*Conversations*](#conversations) finds the others.
+[*Conversations*](#conversations) finds the others. Where that record is gone, as with a container
+made anew, the chat begins a new conversation with the same model, effort, and mode, and says so
+above the prompt.
 
 **Suggestions.** After an answer, Claude Code may suggest the next prompt, grey in the empty field:
 Tab or the right arrow takes it, Enter then sends it, and typing dismisses it. Each suggestion
@@ -1129,8 +1133,10 @@ counts toward your usage limit; the section *Claude Code* of *Settings* turns th
 **Model, effort, and mode.** The line under the prompt, as in Claude Code, sets what Claude Code
 runs with. In its menus the arrows move, and a digit chooses. The models are those the Workspace's
 Claude Code names once it started, with its older ones under *More models*, and the effort offers
-the levels the chosen model takes. Each answer names the model and the tools that were denied.
-The mode says what Claude Code may do, as its
+the levels the chosen model takes. A model that lacks the chosen effort sets the effort back to
+its default; where Claude Code refuses the model, as while it works, the model and the effort stay
+as they were. Each answer names the model and the tools that were denied. The mode says what
+Claude Code may do, as its
 [documentation](https://code.claude.com/docs/en/permission-modes) tells in full:
 
 | Mode | What Claude Code does |

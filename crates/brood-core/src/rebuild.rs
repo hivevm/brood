@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use crate::aside::Aside;
+use crate::bounded::Budget;
 use crate::kept::{Chosen, Kept};
 use crate::workspace::{
     self, Phase, Plan, Progress, Replacing, Settled, Step, Trust, Up, find, plan_url_with,
@@ -50,9 +51,18 @@ pub async fn rebuild<B: Backend>(
     }
     settled.request.git = settled.request.git.take().or(had.git);
     let folder = Path::new(&found.source);
+    // The reads of the source folder share one budget, as at a start.
+    let budget = Budget::default();
+    let signs = if git::is_url(&found.source) {
+        (false, false)
+    } else {
+        let signs = |folder: &Path| Ok(git::host_clone_signs(folder));
+        budget.read(folder, signs).await?
+    };
     // Its container says where a source came from. One of a brood before that label does not, and
     // a repository of it counts as a Git URL's: the record may lack its clone.
-    let origin = clones::origin_of_container(&labels, folder, env, clones::Asker::Rebuild)?;
+    let asker = clones::Asker::Rebuild(signs);
+    let origin = clones::origin_of_container(&labels, folder, env, asker)?;
     let from_url = origin.from_url;
     // Before the label of the source, an image could name the display in Brood's place.
     let trusted = !from_url || origin.labelled;
@@ -65,8 +75,8 @@ pub async fn rebuild<B: Backend>(
     }
     let plan = plan(
         backend,
-        &found.source,
-        from_url,
+        (&found.source, from_url),
+        &budget,
         host_user,
         env,
         settled,
@@ -88,11 +98,11 @@ pub async fn rebuild<B: Backend>(
 
 /// The plan of the Workspace's `source` as a start makes it, but of a source that `from_url`
 /// says came from a Git URL: its clone in a host folder is planned as a Git URL's, whose
-/// permissions must be given again (§6).
+/// permissions must be given again (§6). The folder is read within `budget`.
 async fn plan<B: Backend>(
     backend: &B,
-    source: &str,
-    from_url: bool,
+    (source, from_url): (&str, bool),
+    budget: &Budget,
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     settled: Settled,
@@ -102,12 +112,13 @@ async fn plan<B: Backend>(
     if git::is_url(source) {
         plan_url_with(backend, source, None, host_user, env, settled, progress).await
     } else if from_url {
-        git::check_host_clone(Path::new(source), env)?;
+        git::check_host_clone_within(budget, Path::new(source), env).await?;
         let chosen = (settled.logins_of_url(), Trust::Unasked);
-        workspace::plan_clone(backend, Path::new(source), env, settled, chosen).await
+        workspace::plan_clone(backend, budget, Path::new(source), env, settled, chosen).await
     } else {
         let connect = || Ok(backend);
-        let planned = workspace::plan_by_folder(connect, Path::new(source), env, settled).await?;
+        let source = Path::new(source);
+        let planned = workspace::plan_by_folder(connect, budget, source, env, settled).await?;
         Ok(planned.1)
     }
 }
@@ -305,7 +316,10 @@ mod tests {
             std::fs::write(alpha.join(".git/config"), text).unwrap();
         };
         config(url);
-        git::check_host_clone(&alpha, &env).unwrap();
+        let budget = crate::bounded::Budget::default();
+        git::check_host_clone_within(&budget, &alpha, &env)
+            .await
+            .unwrap();
         let backend = started(&alpha, &env).await;
         define(
             &alpha,
@@ -1274,7 +1288,16 @@ mod tests {
             backend.containers.lock().unwrap().push(summary);
             let mut request = Settled::default();
             request.request.allowed.paths.push(data.clone());
-            let planned = plan(&backend, &source, true, "1:1", &env, request, &|_| {});
+            let budget = Budget::default();
+            let planned = plan(
+                &backend,
+                (&source, true),
+                &budget,
+                "1:1",
+                &env,
+                request,
+                &|_| {},
+            );
             let mut plan = planned.await.unwrap();
             plan.volume_clone = volume_clone;
             let (from, to) = (data.clone(), home.clone());
@@ -1293,5 +1316,34 @@ mod tests {
             let _ = std::fs::remove_file(&data);
             let _ = std::fs::remove_dir_all(&data);
         }
+    }
+
+    // Verifies: API-host-folders-listed-by-name API-workspace-rebuilt-from-its-definition
+    #[tokio::test]
+    async fn a_rebuild_gives_up_its_folder_at_any_read_after_the_first() {
+        let held_for = std::time::Duration::from_millis(20);
+        let (alpha, env) = source("held-later", IMAGE);
+        let backend = started(&alpha, &env).await;
+        let mut failed = 0;
+        for answered in 1..100 {
+            let held = crate::bounded::hold_after(&alpha, held_for, answered);
+            let began = std::time::Instant::now();
+            let rebuilt = again(&backend, &env, Request::default(), false).await;
+            let took = began.elapsed();
+            drop(held);
+            let Err(error) = rebuilt else {
+                break;
+            };
+            let error = error.to_string();
+            assert!(
+                error.contains(&crate::bounded::late(&alpha, held_for)),
+                "after {answered} reads: {error}"
+            );
+            assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+            failed += 1;
+        }
+        // After the folder's marks of a clone, the reads of a start: the first, its links, its
+        // GitHub remote, its Definition, and the container it has.
+        assert_eq!(failed, 5);
     }
 }

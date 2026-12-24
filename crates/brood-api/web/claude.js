@@ -358,6 +358,10 @@ export class Held {
   }
 
   result(line) {
+    // Claude Code that could not start says why. A conversation it has no transcript of, the chat
+    // that started it begins anew instead of showing it.
+    if (this.isStarting) this.startupFailure = line.startup_failure_reason;
+    if (this.startupFailure === "resume_target_not_found") return;
     this.inTurn = false;
     this.since = null;
     this.thinking = null;
