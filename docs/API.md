@@ -216,7 +216,7 @@ the permission bits, `modified` the seconds since the Unix epoch.
 The content of a file, as `application/octet-stream`, up to 20 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
 writes no file but an upload. A file that holds a login gets `403`, whatever link or path leads to
-it ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
+it ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)).
 A Brood Server older than 0.7.0 cannot tell such a file, so each file of its Workspace gets
 `502` until `brood restart-server`.
 
@@ -612,7 +612,7 @@ folder to clone a Git URL into, in place of the volume `dc-projects`. Where it i
 `null`, the setting `start.cloneInto` holds, and an empty text means the volume. `claude` is
 optional, and the setting `start.claude` holds where it is left out: with it, the start installs
 Claude Code where the Workspace's user lacks it, from the host's copy of Anthropic's release
-([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)). `gh` is
+([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)). `gh` is
 the same for `gh`, with the setting `start.gh`.
 Neither changes which logins the Workspace gets.
 `allowHostCommand` is optional and false where left out: only with it does a Git URL's
@@ -629,7 +629,7 @@ served on `127.0.0.1` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app
 `logins` is optional:
 `host` or `none` for a new Workspace. With `:claude` or `:gh` behind `host`, as in `host:gh`, only
 that program gets the host's login. Brood keeps no profiles: a choice that names one is refused,
-and the refusal says so ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
+and the refusal says so ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)).
 Where it is left out or `null`, a local folder gets what the settings `logins.claude` and
 `logins.gh` say. A Git URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`.
@@ -663,7 +663,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"claude-data-kept","detail":"<sentence>"}` | The new container takes up the folder of Claude Code's data, or the volume `brood-claude-<name>` of a Workspace without Claude Code's login, that a container before it of the same name and source left, by a rebuild or a removal that kept it, and names it ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). |
 | `{"phase":"claude-data","detail":"<sentence>"}` | Where the new Workspace keeps Claude Code's data. With Claude Code's login, the sentence names the folder of its own data, and that the login, the base, and the settings come from the host, the settings read-only. Without it, the sentence names the Workspace's volume, and that none of them comes from the host. |
 | `{"phase":"claude-data-shared","detail":"<sentence>"}` | Entries at the top of the host's Claude Code folder that Brood does not know, which the new Workspace reads read-only. |
-| `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)). |
+| `{"phase":"features-replaced","detail":"<sentence>"}` | A Feature of the Definition is left out, since Brood brings `gh` or Claude Code itself; the sentence names its options. One for each ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)). |
 | `{"phase":"loading-gh","detail":null}` | Loading the latest release of `gh` on the host, which had no copy of it. |
 | `{"phase":"installing-gh","detail":"<sentence>"}` | Installing `gh`, which the Workspace lacked. `detail` is `null`, or says why the host's copy was not checked for a newer version. |
 | `{"phase":"gh-missing","detail":"<sentence>"}` | The Workspace has no `gh`, though the start was to install it; the sentence says why. The start goes on. |
@@ -682,7 +682,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"error":"…","hostCommand":"\"make env\""}` | The start was refused for the `initializeCommand` of a Git URL's Definition. `hostCommand` is the command on one line, a string, an array, or an object as in the Definition. Its variables are filled in, so it may hold the value of one. |
 | `{"error":"…","exposure":["0.0.0.0:4320"]}` | The start was refused because the existing container of a Git URL exposes its ports on these host addresses, and the request lacks `allowExposure` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
-| `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a variable such as `GH_TOKEN` ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). A mount that reaches a login is refused as one of the home, without `logins`. `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
+| `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a variable such as `GH_TOKEN` ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). A mount that reaches a login is refused as one of the home, without `logins`. `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
 runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude

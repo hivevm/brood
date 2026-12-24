@@ -1,7 +1,7 @@
 //! `brood settings` lists, sets, and takes back the user's settings, and the other commands hold to
 //! them.
 //!
-//! Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host
+//! Verifies: API-settings-file-with-program-keys SEC-logins-host-or-none
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -82,7 +82,7 @@ fn settings_are_listed_set_and_taken_back() {
     assert!(!ok && stderr.contains("<VALUE>"), "{stderr}");
 }
 
-// Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+// Verifies: SEC-logins-host-or-none API-settings-file-with-program-keys
 #[test]
 fn the_logins_of_a_folder_are_set_apart_and_logins_default_is_unknown() {
     let home = Home::new("login-keys");
@@ -146,7 +146,7 @@ fn an_unknown_key_is_named_once() {
     assert_eq!(stderr.matches("later.key").count(), 1, "{stderr}");
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[test]
 fn brood_keeps_no_profiles_and_names_host_and_none() {
     let home = Home::new("logins");
@@ -188,7 +188,7 @@ fn brood_keeps_no_profiles_and_names_host_and_none() {
     }
 }
 
-// Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+// Verifies: SEC-logins-host-or-none API-settings-file-with-program-keys
 #[test]
 fn a_source_is_trusted_and_taken_off_the_list() {
     let home = Home::new("trust");

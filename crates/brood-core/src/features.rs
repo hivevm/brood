@@ -70,7 +70,7 @@ pub struct Derived {
     /// The mounts the Features ask for.
     pub mounts: Vec<Mount>,
     /// The Features of the Definition left out, since Brood brings their program itself, one line
-    /// each (OPS-programs-brought-from-host-copies §14).
+    /// each (OPS-programs-installed-from-host-copies §14).
     pub replaced: Vec<String>,
     /// What the Features ask for that Brood accepts and does not apply, one line each.
     pub not_applied: Vec<String>,
@@ -83,7 +83,7 @@ pub struct Derived {
 /// installed in their order, built where the engine lacks it. Where `ids` are given, the remote
 /// user takes them first (ARC-host-ids-gated-per-engine). A Feature that installs one of the
 /// programs of `brought` is left out, unless another needs it
-/// (OPS-programs-brought-from-host-copies §12, §13). The
+/// (OPS-programs-installed-from-host-copies §12, §13). The
 /// base image must have been pulled. With `aside`, an image built before stands aside there, and
 /// the Features are installed anew.
 pub(crate) async fn derive<B: Backend>(
@@ -703,7 +703,7 @@ async fn install<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-features-fetched-and-committed API-subset-grown-by-accepted-adrs
+    //! Verifies: ARC-features-fetched-and-committed API-definition-subset-grown-by-adrs
     use super::*;
     use crate::fake::FakeBackend;
     use brood_devcontainer::FeatureRef;
@@ -792,7 +792,7 @@ mod tests {
         command.last().unwrap().clone()
     }
 
-    // Verifies: OPS-programs-brought-from-host-copies
+    // Verifies: OPS-programs-installed-from-host-copies
     #[tokio::test]
     async fn a_feature_of_a_program_brood_brings_is_left_out_and_named_with_its_options() {
         let backend = engine(true);
@@ -822,7 +822,7 @@ mod tests {
         assert!(derived.image.starts_with("brood-features:"));
     }
 
-    // Verifies: OPS-programs-brought-from-host-copies
+    // Verifies: OPS-programs-installed-from-host-copies
     #[tokio::test]
     async fn a_feature_another_one_needs_stays_with_the_options_of_the_definition() {
         let backend = engine(true);

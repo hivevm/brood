@@ -138,7 +138,7 @@ impl Kind {
     }
 
     /// What is wrong with `value`, where it is not allowed. A profile an older Brood wrote is no
-    /// choice (SEC-logins-given-from-host §6, §14).
+    /// choice (SEC-logins-host-or-none §6, §14).
     fn check(self, value: &Value) -> Result<(), String> {
         let allowed = match (self, value) {
             (Kind::Words(words), value) => value.as_str().is_some_and(|t| words.contains(&t)),
@@ -191,7 +191,7 @@ fn after_scheme<'a>(url: &'a str, scheme: &str) -> Option<&'a str> {
 }
 
 /// The trusted sources `value` holds, or what is wrong with it, such as an entry of an older Brood
-/// that names a profile (SEC-logins-given-from-host §14).
+/// that names a profile (SEC-logins-host-or-none §14).
 fn trusted(value: &Value) -> Result<Vec<Trusted>, String> {
     let entries = value.as_object().ok_or(
         "it takes an object that gives each source, such as github.com/hivevm/brood or \
@@ -305,10 +305,10 @@ impl Start {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filled {
     /// The logins a local folder gets where the call names none
-    /// (SEC-logins-given-from-host §7).
+    /// (SEC-logins-host-or-none §7).
     pub default_logins: Defaults,
     /// The sources whose Git URLs get logins where the call names none
-    /// (SEC-logins-given-from-host §14).
+    /// (SEC-logins-host-or-none §14).
     pub trusted: Vec<Trusted>,
     /// The choice of git of a start that names none, `git.default`
     /// (SEC-git-config-in-a-volume §2).
@@ -443,7 +443,7 @@ impl Kept {
     }
 
     /// The logins of a local folder that names none: `logins.claude` and `logins.gh`
-    /// (SEC-logins-given-from-host §7).
+    /// (SEC-logins-host-or-none §7).
     pub fn defaults(&self) -> Defaults {
         let gh = match self.text(LOGINS_GH).as_deref() {
             Some("on") => GhDefault::On,
@@ -479,14 +479,14 @@ impl Kept {
     }
 
     /// The trusted sources, which give a Git URL's Workspace its logins
-    /// (SEC-logins-given-from-host §14).
+    /// (SEC-logins-host-or-none §14).
     pub fn trusted(&self) -> Vec<Trusted> {
         trusted(&self.value(LOGINS_TRUSTED)).unwrap_or_default()
     }
 
     /// The logins a new Workspace gets where its start names none, and what gives them: the
     /// trusted source of the Git URL `url`; or, for the local folder `folder`, the sentence of
-    /// `logins.gh` `auto` (SEC-logins-given-from-host §2, §18). A clone that Brood does not know
+    /// `logins.gh` `auto` (SEC-logins-host-or-none §2, §18). A clone that Brood does not know
     /// gets none all the same.
     pub fn usual_logins(&self, url: Option<&str>, folder: Option<&Path>) -> Usual {
         let Some(url) = url else {
@@ -1259,7 +1259,7 @@ mod tests {
         let kept = all.start(url, Asked::default(), &|_| None);
         assert!(!kept.request.with_claude && kept.filled.into_is_default);
         assert_eq!(kept.into.as_deref(), Some(Path::new("/src")));
-        // Verifies: OPS-programs-brought-from-host-copies
+        // Verifies: OPS-programs-installed-from-host-copies
         let gh = |kept: &Kept, gh| {
             let asked = Asked {
                 gh,
@@ -1410,7 +1410,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.file()).unwrap(), "{");
     }
 
-    // Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+    // Verifies: SEC-logins-host-or-none API-settings-file-with-program-keys
     #[test]
     fn a_profile_an_older_brood_wrote_is_a_value_not_allowed() {
         let home = Home::new("older-profiles");
@@ -1477,7 +1477,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+    // Verifies: SEC-logins-host-or-none API-settings-file-with-program-keys
     #[test]
     fn the_logins_of_a_folder_are_two_keys_and_logins_default_is_unknown() {
         let home = Home::new("login-keys");
@@ -1523,7 +1523,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.file()).unwrap(), before);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[test]
     fn gh_follows_a_github_remote_where_logins_gh_is_auto_and_never_for_a_git_url() {
         let repo =
@@ -1563,7 +1563,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(repo);
     }
 
-    // Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host
+    // Verifies: API-settings-file-with-program-keys SEC-logins-host-or-none
     #[test]
     fn one_trusted_source_is_set_and_taken_off_beside_the_others() {
         let home = Home::new("trust");

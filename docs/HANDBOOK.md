@@ -360,7 +360,7 @@ there.
 ### `gh` in a Workspace
 
 `brood up` installs `gh` too, unless the Workspace's login shell finds one
-([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
+([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
 It does so whether or not the Workspace gets the login of `gh`. `--no-gh` skips it, and
 `brood settings start.gh false` skips it for each start:
 
@@ -372,7 +372,7 @@ It does so whether or not the Workspace gets the login of `gh`. `--no-gh` skips 
 **Its login and its configuration.** A Workspace with the host's login of `gh` gets the host's
 `hosts.yml` alone. `gh` writes that file in place, so a sign-in, a renewal, a switch of accounts, or
 a logout in one Workspace or on the host reaches every other
-([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its folder in the Workspace
+([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its folder in the Workspace
 belongs to the Workspace's user, and the first `gh auth login` there writes a `config.yml` of its
 own. So aliases and `gh config` live in each Workspace's own `config.yml`, and the host's stays as
 it is.
@@ -610,7 +610,7 @@ clone is in the volume already stays there, whatever `start.cloneInto` says. But
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md),
+([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -695,7 +695,7 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 - A path allows no login, no engine's socket, and no other clone, which have rules of their own.
 - A path in your home, or one that holds it, is refused for every source and every choice of
   logins, and no option allows it
-  ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). Only the
+  ([SEC-home-reached-by-named-folders](adr/SEC-home-reached-by-named-folders.md)). Only the
   Workspace folder and what lies in it pass, beside the logins Brood mounts itself. The refusal
   names the definition, the mount, and why: in the home, holds the home, no absolute path, or no
   `HOME`. Drop the mount, or move its folder out of the home. A Workspace folder that is the home
@@ -709,7 +709,7 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 ### Logins
 
 A Workspace gets the host's login of Claude Code and of `gh`, or none, each program apart
-([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)):
+([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)):
 
 ```console
 $ brood up ~/src/hello --logins host:claude
@@ -743,7 +743,7 @@ $ brood up https://github.com/team/hello.git --logins none
 ### Trusted sources
 
 A trusted source gives each new Workspace from its Git URLs a login without `--logins`
-([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)):
+([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)):
 
 ```console
 $ brood logins trust 'github.com/hivevm/*' host
@@ -780,7 +780,7 @@ $ brood up https://github.com/hivevm/nectar.git
 Brood interprets a subset of the
 [Dev Container specification](https://containers.dev/implementors/json_reference/). It refuses a
 definition with any other property by name, before it calls the engine
-([API-subset-grown-by-accepted-adrs](adr/API-subset-grown-by-accepted-adrs.md)).
+([API-definition-subset-grown-by-adrs](adr/API-definition-subset-grown-by-adrs.md)).
 
 | Property | What Brood does |
 |---|---|

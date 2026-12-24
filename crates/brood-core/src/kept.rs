@@ -15,7 +15,7 @@ use crate::logins::Logins;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
     /// The logins, by `brood.logins`; `None` where a brood before the label made it
-    /// (SEC-logins-given-from-host §5).
+    /// (SEC-logins-host-or-none §5).
     pub logins: Option<Logins>,
     /// Whether it was given the host's display, by `brood.display`
     /// (SEC-host-display-for-workspace §5).

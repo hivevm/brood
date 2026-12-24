@@ -24,12 +24,12 @@ const listeners = [];
 const PROGRAMS = { claude: "Claude Code", gh: "GitHub" };
 
 // Whether `logins` is a choice: a container's label may hold text that is no choice
-// (SEC-logins-given-from-host §2, §5).
+// (SEC-logins-host-or-none §2, §5).
 export const isChoice = (logins) =>
   /^(host|none|host:(claude|gh)(,host:(claude|gh))?)$/.test(logins ?? "");
 
 // The source of each program's login, `host` or `none`, in a choice such as `host` or `host:gh`
-// (SEC-logins-given-from-host §2).
+// (SEC-logins-host-or-none §2).
 export function loginSources(logins) {
   const host = (source) => (source === "host" ? "host" : "none");
   if (!logins.includes(":")) return { claude: host(logins), gh: host(logins) };
@@ -204,7 +204,7 @@ const changeHost = (changes) =>
   askHost(() => request("settings", "PATCH", changes), Object.keys(changes));
 
 // The login of Claude Code by default: a switch of `logins.claude`, which leaves `logins.gh`, a
-// choice of the section of GitHub, as it is (SEC-logins-given-from-host §12). On is the built-in
+// choice of the section of GitHub, as it is (SEC-logins-host-or-none §12). On is the built-in
 // value, which is not written down.
 const claudeLogin = dialog.querySelector('[data-login-switch="claude"]');
 
@@ -217,7 +217,7 @@ function showLogins() {
 claudeLogin.addEventListener("change", () => changeHost({ "logins.claude": claudeLogin.checked ? null : "off" }));
 
 // The trusted sources, each with the logins a Git URL's new Workspace gets from it
-// (SEC-logins-given-from-host §14).
+// (SEC-logins-host-or-none §14).
 function loginsNamed(logins) {
   if (logins === "none") return "no login";
   const { claude, gh } = loginSources(logins);
@@ -258,7 +258,7 @@ function showTrusted() {
     remove.addEventListener("click", () => changeTrusted((now) => {
       const left = without(now, source);
       // Its owner's entry holds for it then, which may give it more
-      // (SEC-logins-given-from-host §16).
+      // (SEC-logins-host-or-none §16).
       const owner = sameForm(source).replace(/\/[^/]*$/, "/*");
       const wider = Object.entries(left).find(([other]) => sameForm(other) === owner);
       if (wider && !confirm(`Remove ${source}? ${wider[0]} then gives it ${loginsNamed(wider[1])}.`)) return null;
@@ -270,7 +270,7 @@ function showTrusted() {
 }
 
 // A new entry gives gh's login where its host is github.com, and withholds it elsewhere, until the
-// user chooses gh's login of the entry by hand (SEC-logins-given-from-host §12).
+// user chooses gh's login of the entry by hand (SEC-logins-host-or-none §12).
 let trustedGhChosen = false;
 document.getElementById("trusted-gh").addEventListener("change", () => { trustedGhChosen = true; });
 document.getElementById("trusted-source").addEventListener("input", (event) => {
@@ -285,7 +285,7 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
   const source = field.value.trim();
   const from = (program) => document.getElementById(`trusted-${program}`).value;
   const logins = loginsOf({ claude: from("claude"), gh: from("gh") });
-  // Trust is given only where the user confirms it (SEC-logins-given-from-host §16).
+  // Trust is given only where the user confirms it (SEC-logins-host-or-none §16).
   if (logins !== "none" && !confirm(`Give each new Workspace from ${source} ${loginsNamed(logins)}, without asking again?\n\n`
     + (source.endsWith("/*") ? "This covers every repository there, and each one made later. " : "")
     + "Whoever can write to such a repository can then use these logins.")) return;

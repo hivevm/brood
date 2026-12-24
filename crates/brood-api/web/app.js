@@ -443,7 +443,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
 
 // The label of a Workspace's logins as a choice to send again, or undefined where it is none: one
 // that cannot be read, such as one that names a profile of an older Brood, is left to the start,
-// which refuses it by the label and says what to do (SEC-logins-given-from-host §5).
+// which refuses it by the label and says what to do (SEC-logins-host-or-none §5).
 const asChoice = (label) => (isChoice(label) ? label : undefined);
 // The label of a container's choice of git, to send again; undefined where it is none
 // (SEC-git-config-in-a-volume §12, §18).
@@ -556,7 +556,7 @@ $("start-open").addEventListener("click", () => {
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source, shownStart.label));
 // A start gives no login of its own: the settings do, and *Start again* of a new one takes them up
-// (SEC-logins-given-from-host §12).
+// (SEC-logins-host-or-none §12).
 $("start-settings").addEventListener("click", () => openSettings(shownStart.loginsAt));
 // The command runs on the host only where the user asks for it, and only the one shown: where the
 // definition changed meanwhile, the start is refused with the new one (SEC-lifecycle-and-host-commands §4).
@@ -647,7 +647,7 @@ function showStartHint() {
 }
 
 // The programs the start installs. Until the user changes one, its switch stands as its setting,
-// and the start names none, so that Brood decides (OPS-programs-brought-from-host-copies §2).
+// and the start names none, so that Brood decides (OPS-programs-installed-from-host-copies §2).
 const installs = { gh: $("install-gh"), claude: $("install-claude") };
 let installsChosen = {};
 
@@ -686,7 +686,7 @@ onChange(showGitChoice);
 
 // The logins Brood gives the Workspace where the start names none: for a local folder, those of
 // the settings, gh's by its GitHub remote; for a Git URL, those of a trusted source whose clone it
-// knows (SEC-logins-given-from-host §2, §12, §18). The question they are shown for, and the number
+// knows (SEC-logins-host-or-none §2, §12, §18). The question they are shown for, and the number
 // of the last one, so that a slow answer another overtook is dropped.
 let usualOf = null;
 let usualAsked = 0;

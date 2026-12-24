@@ -549,7 +549,7 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: changes the list of trusted sources (SEC-logins-given-from-host §11, §14).
+/// `brood logins`: changes the list of trusted sources (SEC-logins-host-or-none §11, §14).
 async fn logins(action: LoginsAction) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
@@ -658,8 +658,8 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     let wanted = Wanted::of(&start.request);
     let into = start.into.clone();
     // `start` connects to the engine only after the checks that need none, so that a refused
-    // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-logins-given-from-host §3, SEC-engine-socket-kept-out §3).
+    // definition starts nothing (API-definition-subset-grown-by-adrs §9,
+    // SEC-logins-host-or-none §3, SEC-engine-socket-kept-out §3).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {

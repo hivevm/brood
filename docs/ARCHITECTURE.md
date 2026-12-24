@@ -40,7 +40,7 @@ a Unix socket of the host's user
 images from their registries, and short-lived helper containers fetch Features from a registry
 and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
 Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
-([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
+([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
 It loads `gh` from the releases of `github.com/cli/cli` alike.
 Where a collector is named, `brood serve` sends its own and its Workspaces' telemetry to it over
 OTLP, and each Workspace's software reaches the same collector through a port `brood daemon` holds
@@ -80,7 +80,7 @@ The seven crates and the edges allowed between them are
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
   comments, substitutes its variables, and resolves the subset Brood interprets into a model. It
   refuses every other property by name
-  ([API-subset-grown-by-accepted-adrs](adr/API-subset-grown-by-accepted-adrs.md)).
+  ([API-definition-subset-grown-by-adrs](adr/API-definition-subset-grown-by-adrs.md)).
   Its module `build` reads the Dockerfile's build
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and `run_args`
   the run arguments of the named list
@@ -116,7 +116,7 @@ The seven crates and the edges allowed between them are
   start allows only by name
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module `home`
   keeps the host user's home from every Workspace but through its folder and its logins
-  ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). Its module
+  ([SEC-home-reached-by-named-folders](adr/SEC-home-reached-by-named-folders.md)). Its module
   `logins` holds the choice of the host's login or none per program, and keeps no profiles; its
   module `claude` mounts the logins so chosen or withholds them, its module `claude_data` lays a
   folder of each Workspace's own over the places of each use in Claude Code's folder, and the
@@ -132,15 +132,15 @@ The seven crates and the edges allowed between them are
   ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)),
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace
-  ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)),
+  ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)),
   and its module `socket` keeps the engine's socket out of every Workspace
-  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md),
+  ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md),
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). Its module
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one
-  ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
+  ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its module
   `clones` alone tells whether a container's source is a Git URL's, for a start by folder and a
   rebuild alike
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
@@ -167,7 +167,7 @@ The seven crates and the edges allowed between them are
   host port where a container engine answers `GET /_ping`, and otherwise knows no engine. Its
   module `claude` asks the login shell for Claude Code, and installs it from the host's copy or by
   Anthropic's installer
-  ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
+  ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API alone
@@ -184,7 +184,7 @@ The seven crates and the edges allowed between them are
   module
   `logins` answers which logins a start without a choice gives, and why: the trusted source, or a
   local folder's GitHub remote, which presets the start form's switch of `gh`'s login. It never
-  answers a login ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). Its module
+  answers a login ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
   Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
   the page works out none of them
@@ -431,13 +431,13 @@ The files and processes services ride the same tunnel (G-7):
    it where the Workspace folder is the home, holds it, or meets one of Brood's folders or a
    login's, and where a mount from the host lies in the home, holds it, or meets one of those
    folders, but for one in the Workspace folder, whatever the logins and the start allow
-   ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). The module
+   ([SEC-home-reached-by-named-folders](adr/SEC-home-reached-by-named-folders.md)). The module
    `claude_data` ends it where a mount lies at, in, or around `/brood/claude-plugins`, or where the
    Definition sets `CLAUDE_CODE_PLUGIN_SEED_DIR`. Where a login is withheld, a `${localEnv:...}`
    of its variable ends it; a mount that reaches it the module `home` ended already. Where a login
    is given, the module `claude` adds a bind of the host's folder, and for `gh` of its `hosts.yml`
    alone. It leaves out the Definition's own mounts of a login's folder or at its place, and names
-   them ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). The module `git_config`
+   them ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). The module `git_config`
    ends it where the Definition sets git's variables or mounts at, in, or around `/brood/git`, and
    gives `GIT_CONFIG_SYSTEM` of the choice, and `gh` as git's helper where the login of `gh` is
    given; a new container mounts the volume `brood-git-<name>`, read-only
@@ -477,7 +477,7 @@ The files and processes services ride the same tunnel (G-7):
    `hosts.yml`, the copy of git's configuration of a container from before its volume, and the
    display's cookie of that Workspace in
    Brood's state folder
-   ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
+   ([SEC-home-reached-by-named-folders §5](adr/SEC-home-reached-by-named-folders.md)). Brood
    refuses a name another source holds, and starts again the container of the same source where it
    is stopped. For a stopped container with Claude Code's login and its own folder of data, it
    makes the host's folder and that folder's places again once nothing refuses the start, and
@@ -535,7 +535,7 @@ The files and processes services ride the same tunnel (G-7):
    nothing and never starts; the engine makes them as root at the start,
    so right after the start Brood gives them to the remote user, before any process of the user
    runs, and leaves the owner of `hosts.yml` as it is
-   ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)).
+   ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)).
    Where one of its mounts binds a host path and the engine reports SELinux, the container, and
    a helper that clones into a host folder, get the security option `label=disable`
    ([SEC-selinux-off-and-no-relabel](adr/SEC-selinux-off-and-no-relabel.md)).
@@ -546,17 +546,17 @@ The files and processes services ride the same tunnel (G-7):
    `gh`, the module `host_copy` of `brood-core` has the host's `curl` load the latest release into
    the host's cache, unless it is there, and checks its SHA-256. It takes the first `curl` of
    `PATH` that lies outside the home, link resolved, and none without a home
-   ([SEC-home-mounted-by-named-folders §7](adr/SEC-home-mounted-by-named-folders.md)). The module
+   ([SEC-home-reached-by-named-folders §7](adr/SEC-home-reached-by-named-folders.md)). The module
    `gh` places the binary as root. Where such a copy is at hand, the module `features` left a
    Feature for `gh` out of the image, and one for Claude Code alike
-   ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
+   ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
 6. Unless `--no-claude` or the setting `start.claude` says otherwise, the module `claude` of
    `brood-client` asks the login shell
    for `claude`. Where it finds none, the module `host_copy` has the host's `curl`
    load Anthropic's release into the host's cache, unless it is there, and checks its SHA-256.
    `brood-client` writes it into the Workspace, where it installs itself as the Workspace's user.
    Without such a copy, Anthropic's installer runs there, with `curl` or `wget` and `bash`
-   ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)).
+   ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
 7. The module `lifecycle` of `brood-api` runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 

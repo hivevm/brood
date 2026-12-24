@@ -417,7 +417,7 @@ mod tests {
     //! Verifies: SEC-servers-placed-and-pruned OPS-server-embedded-in-brood
     //! Verifies: ARC-backends-open-to-new-operations
     //! Verifies: API-server-relay-and-listen-ports
-    //! Verifies: API-subset-grown-by-accepted-adrs
+    //! Verifies: API-definition-subset-grown-by-adrs
     use super::*;
     use crate::ContainerInfo;
     use crate::fake::FakeBackend;

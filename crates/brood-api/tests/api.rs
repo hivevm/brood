@@ -1398,7 +1398,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
             break message;
         }
     };
-    // The test's home holds no login of the host (SEC-logins-given-from-host §9).
+    // The test's home holds no login of the host (SEC-logins-host-or-none §9).
     assert_eq!(
         phases,
         [
@@ -1495,7 +1495,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition reads a login's variable of the
@@ -1714,7 +1714,7 @@ async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
     assert!(std::fs::read_to_string(&file).unwrap().contains("me@play"));
 }
 
-// Verifies: SEC-home-mounted-by-named-folders
+// Verifies: SEC-home-reached-by-named-folders
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_share_logins() {
     let url = "https://example.com/team/home-shared.git";
@@ -1747,7 +1747,7 @@ async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_sha
     }
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_own() {
     let served = Served::start(Fake::default()).await;
@@ -1784,7 +1784,7 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
         );
     }
     // A refusal of another kind names no logins: a mount of a login is one of the home, which no
-    // choice of logins lifts (SEC-home-mounted-by-named-folders §8).
+    // choice of logins lifts (SEC-home-reached-by-named-folders §8).
     let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
     std::fs::write(folder.join(".devcontainer.json"), mount).unwrap();
     let request = serde_json::json!({
@@ -1805,7 +1805,7 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
     assert!(refused.get("logins").is_none(), "{refused}");
 }
 
-// Verifies: SEC-home-mounted-by-named-folders
+// Verifies: SEC-home-reached-by-named-folders
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_mount_of_the_home_says_why_and_names_no_logins() {
     let served = Served::start(Fake::default()).await;
@@ -1827,7 +1827,7 @@ async fn a_start_refused_for_a_mount_of_the_home_says_why_and_names_no_logins() 
     }
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
     let url = "https://example.com/team/mounts.git";
@@ -2034,7 +2034,7 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     assert_eq!(start().await, (Vec::<String>::new(), None));
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_of_a_login_is_not_sent() {
     // A login's file at a mount point, as a Definition may place it; every Linux host mounts this one.
@@ -2139,7 +2139,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url() {
     let home = scratch().join("home-of-usual-logins");
@@ -2378,7 +2378,7 @@ async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_li
     );
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
     let home = scratch().join("home-of-logins");
@@ -2426,7 +2426,7 @@ async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
     );
 }
 
-// Verifies: SEC-home-mounted-by-named-folders
+// Verifies: SEC-home-reached-by-named-folders
 #[tokio::test(flavor = "multi_thread")]
 async fn a_container_that_binds_the_home_is_refused_by_the_api_until_rebuilt() {
     let home = scratch().join("home-of-held");
@@ -5528,7 +5528,7 @@ fn a_new_chat_of_the_web_ui_accepts_edits() {
 /// The settings dialog asks before it trusts a source, and before one it removes falls to its
 /// owner's entry. It reads the list anew before it changes it. No test here runs the page, so each
 /// rule is looked for in its script.
-/// Verifies: SEC-logins-given-from-host
+/// Verifies: SEC-logins-host-or-none
 #[test]
 fn the_web_ui_asks_before_a_source_gets_more_logins() {
     let script = include_str!("../web/settings.js");

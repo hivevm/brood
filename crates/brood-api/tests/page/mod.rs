@@ -377,7 +377,7 @@ fn typed(url: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_ask_for() {
-    //! Verifies: SEC-logins-given-from-host OPS-programs-brought-from-host-copies G-34
+    //! Verifies: SEC-logins-host-or-none OPS-programs-installed-from-host-copies G-34
     let (home, _, claude) = conversations("page-start");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -719,7 +719,7 @@ async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     let (home, _, claude) = conversations("page-refused-login");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -862,7 +862,7 @@ async fn rebuilt(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_anew() {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     let (home, _, claude) = conversations("page-profile-label");
     let source = home.join("alpha");
     std::fs::create_dir_all(&source).unwrap();
@@ -897,7 +897,7 @@ async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none() {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     let (home, _, claude) = conversations("page-again-logins");
     let source = home.join("alpha");
     std::fs::create_dir_all(&source).unwrap();
@@ -962,7 +962,7 @@ async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     // A variable of a login is what a login lifts: a mount of one is refused as one of the home.
     let mount = r#"{ "image": "debian", "remoteEnv": { "K": "${localEnv:ANTHROPIC_API_KEY}" } }"#;
     let Some((_served, mut page, file)) = rebuilt("page-rebuild-login", mount, false).await else {
@@ -1995,7 +1995,7 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_holds() {
-    //! Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host
+    //! Verifies: API-settings-file-with-program-keys SEC-logins-host-or-none
     let (home, _, claude) = conversations("page-picks");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "picks").await else {

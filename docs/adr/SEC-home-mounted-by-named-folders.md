@@ -1,6 +1,6 @@
 # SEC-home-mounted-by-named-folders: A Definition reaches the host user's home only through the Workspace folder and the logins
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [SEC-home-reached-by-named-folders](SEC-home-reached-by-named-folders.md)
 - **Date:** 2026-12-22
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, `brood up`, `brood rebuild`, the start and the rebuild of a Workspace through the API, and the host's `curl` that loads the copies of Claude Code and `gh`

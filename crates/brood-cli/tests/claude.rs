@@ -2,7 +2,7 @@
 //! stub of the `claude` command in the Workspace and a host home of the test's own, so that the
 //! user's own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh,
 //! which builds the server binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-logins-given-from-host OPS-programs-brought-from-host-copies
+//! Verifies: G-8 SEC-logins-host-or-none OPS-programs-installed-from-host-copies
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -416,7 +416,7 @@ fn every_workspace_gets_claude_code_from_the_hosts_one_copy_which_none_can_reach
 /// The host's `curl` without its network: each load fails.
 const NO_NETWORK: &str = "#!/bin/sh\necho 'curl: (6) no host' >&2; exit 6\n";
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[test]
 #[ignore = "needs a container engine"]
 fn ghs_login_is_its_hosts_file_alone_writable_shared_and_its_folder_the_users() {

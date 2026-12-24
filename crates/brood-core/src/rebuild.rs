@@ -274,7 +274,7 @@ mod tests {
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders API-workspace-rebuilt-from-its-definition
+    // Verifies: SEC-home-reached-by-named-folders API-workspace-rebuilt-from-its-definition
     #[tokio::test]
     async fn a_rebuild_whose_definition_now_mounts_the_home_is_refused_and_keeps_the_old() {
         let (alpha, env) = source("home-mount", IMAGE);
@@ -523,7 +523,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none G-38
     #[tokio::test]
     async fn the_logins_carry_over_and_an_option_wins() {
         let (alpha, env) = source("logins", IMAGE);
@@ -977,7 +977,7 @@ mod tests {
         assert_eq!(label(), "host");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none
     #[tokio::test]
     async fn a_label_brood_cannot_read_is_refused_but_made_anew_by_a_choice() {
         // One that names a profile of an older brood, and one that is no choice at all.
@@ -1015,7 +1015,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders G-38
+    // Verifies: SEC-home-reached-by-named-folders G-38
     #[tokio::test]
     async fn a_container_that_binds_the_home_is_made_anew_by_a_rebuild_without_that_mount() {
         let (alpha, env) = source("held", IMAGE);
@@ -1196,7 +1196,7 @@ mod tests {
             let (alpha, env) = source(&case, IMAGE);
             let home = alpha.parent().unwrap().to_path_buf();
             // The data lies outside the home, which no mount reaches
-            // (SEC-home-mounted-by-named-folders §1).
+            // (SEC-home-reached-by-named-folders §1).
             let data = home.with_file_name(format!("{}-data", home.file_name().unwrap().display()));
             let _ = std::fs::remove_dir_all(&data);
             std::fs::create_dir(&data).unwrap();

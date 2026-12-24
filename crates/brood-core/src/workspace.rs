@@ -1,5 +1,5 @@
 //! Workspaces: their names (ARC-workspace-paths-and-clone-targets), their start from a Definition
-//! through the Backend (API-subset-grown-by-accepted-adrs), and their record as container
+//! through the Backend (API-definition-subset-grown-by-adrs), and their record as container
 //! labels with the current one in a file (ARC-workspaces-recorded-as-container-labels).
 
 use std::collections::{BTreeMap, HashMap};
@@ -25,7 +25,7 @@ pub const NAME_LABEL: &str = "brood.workspace";
 /// The label that holds a Workspace's source.
 pub const SOURCE_LABEL: &str = "brood.source";
 /// The label that holds the resolved remote user and environment
-/// (API-subset-grown-by-accepted-adrs §7).
+/// (API-definition-subset-grown-by-adrs §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
 /// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
 /// commas (API-daemon-exposes-app-ports §13).
@@ -155,7 +155,7 @@ pub struct Plan {
     /// What Brood brings into the Workspace from this host's copies.
     pub programs: Programs,
     /// Why no new container is made of it: a mount that reaches the clones of other repositories
-    /// (SEC-logins-given-from-host §17). One made before keeps its mounts.
+    /// (SEC-logins-host-or-none §17). One made before keeps its mounts.
     pub reaches_clones: Option<String>,
     /// What its Definition, of a Git URL, reaches of the host beyond what the request allows: no new
     /// container is made of it then (SEC-host-access-asked-each-start §5).
@@ -179,7 +179,7 @@ pub struct Plan {
     /// folder (ARC-host-ids-gated-per-engine §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
     /// What the home's rule needs to judge the container that exists
-    /// (SEC-home-mounted-by-named-folders §5).
+    /// (SEC-home-reached-by-named-folders §5).
     pub held: crate::home::Held,
     /// The host's files of git's configuration, which a start writes anew into the volume of a
     /// container with it, or into the copy of a container from before the volume
@@ -208,7 +208,7 @@ fn git_of(request: &Request, filled: &Filled) -> crate::git_config::Git {
 
 /// The host's copies of the programs Brood brings into a Workspace; `None` for one it does not
 /// bring, or that this host can keep no copy of. They decide which of the Definition's Features
-/// are left out (OPS-programs-brought-from-host-copies §12, §13).
+/// are left out (OPS-programs-installed-from-host-copies §12, §13).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Programs {
     pub claude: Option<Copies>,
@@ -254,7 +254,7 @@ impl Programs {
 
 /// What gave a new Workspace's logins where the call names none, as a sentence: the list of
 /// trusted sources for a Git URL, or a GitHub remote for a local folder
-/// (SEC-logins-given-from-host §14, §16, §17, §18).
+/// (SEC-logins-host-or-none §14, §16, §17, §18).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Trust {
     /// Nothing: a choice of the call, a URL that no entry matches, or a folder whose `logins.gh`
@@ -288,7 +288,7 @@ impl Trust {
 
 /// The logins a Workspace of the Git URL `url` gets: those the call names, else those of the
 /// trusted source that matches, where Brood knows the clone as one it made from that URL, else none
-/// (SEC-logins-given-from-host §2, §17).
+/// (SEC-logins-host-or-none §2, §17).
 fn logins_of_url(settled: &Settled, url: &str, origin: Provenance) -> (Logins, Trust) {
     let entry = match &settled.request.logins {
         Some(named) => return (named.clone(), Trust::Unasked),
@@ -352,7 +352,7 @@ enum Own<'a> {
 /// Refuses a mount of `mounts` that reaches another clone in the volume: each mount of the volume
 /// but the one of the own clone, whose whole subfolder it names. One below that is refused too,
 /// since the engine follows a link there into another clone
-/// (SEC-logins-given-from-host §17).
+/// (SEC-logins-host-or-none §17).
 fn refuse_volume_of_clones<'a>(
     mounts: impl IntoIterator<Item = &'a crate::Mount>,
     own: Option<&str>,
@@ -375,7 +375,7 @@ fn refuse_volume_of_clones<'a>(
 /// Why a Git URL's `definition` reaches the clones of other repositories, where a mount of it does:
 /// in the volume, and by a path of the host, whatever the logins. There, that is another recorded
 /// clone, a folder that holds the own one, where the next clone may land, and the folder the
-/// settings clone into (SEC-logins-given-from-host §17).
+/// settings clone into (SEC-logins-host-or-none §17).
 async fn reaches_clones<B: Backend>(
     backend: &B,
     definition: &Definition,
@@ -433,7 +433,7 @@ fn data_folder(filled: &Filled, env: &dyn Fn(&str) -> Option<String>) -> Option<
 
 /// Checks, before any call to the engine, that `folder` can start as a Workspace: it is a
 /// folder, its name keeps the rules, its Definition holds only what Brood interprets, and it
-/// leaves room for the host's logins (SEC-logins-given-from-host §3). `env` answers
+/// leaves room for the host's logins (SEC-logins-host-or-none §3). `env` answers
 /// `${localEnv:...}` and names the host's folders.
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
     let settled = Settled::default();
@@ -453,7 +453,7 @@ pub(crate) fn plan_settled(
 }
 
 /// `plan` for `request`, with the logins of `chosen`; `from_url` tells a clone of a Git URL from a
-/// folder the user named (SEC-logins-given-from-host §1, §2).
+/// folder the user named (SEC-logins-host-or-none §1, §2).
 fn plan_folder(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
@@ -508,7 +508,7 @@ fn plan_folder(
 }
 
 /// The host's environment as a Definition reads it by `${localEnv:...}`, noting each variable of
-/// a login it reads where the host's own is not given (SEC-logins-given-from-host §4).
+/// a login it reads where the host's own is not given (SEC-logins-host-or-none §4).
 struct LoginVariables<'a> {
     env: &'a dyn Fn(&str) -> Option<String>,
     choice: &'a Logins,
@@ -565,9 +565,9 @@ impl Checking<'_> {
     /// for the Workspace, and leaves out what Brood replaces: the engine's socket and the
     /// Definition's own mounts of a login. Gives the logins the Workspace gets and, for a Git URL's
     /// Definition whose clone lies at `clone` on the host, or in the volume without one, what it
-    /// asks of the host beyond what the start allows (SEC-logins-given-from-host §3, §4,
+    /// asks of the host beyond what the start allows (SEC-logins-host-or-none §3, §4,
     /// SEC-engine-socket-kept-out, SEC-host-access-asked-each-start §4). Refuses a mount of the
-    /// home, whatever the logins and the start allow (SEC-home-mounted-by-named-folders).
+    /// home, whatever the logins and the start allow (SEC-home-reached-by-named-folders).
     fn check(
         &self,
         definition: &mut Definition,
@@ -611,7 +611,7 @@ impl Checking<'_> {
     /// Refuses `definition` where it read a variable of a login it does not get, before the engine
     /// creates anything for the Workspace, naming each login that such a variable holds. A mount
     /// that reaches a login was refused before, by the home's rule
-    /// (SEC-home-mounted-by-named-folders).
+    /// (SEC-home-reached-by-named-folders).
     fn refuse_logins(&self, definition: &Definition) -> Result<(), CoreError> {
         let read = &self.read;
         let Some(name) = read.first() else {
@@ -662,7 +662,7 @@ async fn host_shortfalls<B: Backend>(backend: &B, definition: &Definition) -> Ve
 }
 
 /// Which logins that `choice` gives the host holds no file of, as a sentence: the Workspace starts
-/// all the same, and the user signs in there or on the host (SEC-logins-given-from-host §9). It tests
+/// all the same, and the user signs in there or on the host (SEC-logins-host-or-none §9). It tests
 /// for the file alone and reads nothing of it (§10).
 fn missing_logins(choice: &Logins, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     // Brood makes `gh`'s `hosts.yml` empty where it is missing, so an empty one holds no login.
@@ -716,15 +716,15 @@ pub enum Phase {
     /// Installing the Features into the derived image, by their digest references.
     InstallingFeature(String),
     /// A Feature of the Definition was left out, since Brood brings its program itself, as a
-    /// sentence (OPS-programs-brought-from-host-copies §14).
+    /// sentence (OPS-programs-installed-from-host-copies §14).
     FeaturesReplaced(String),
     /// Loading the latest release of `gh` on the host, which had no copy of it.
     LoadingGh,
     /// Placing `gh`, which the Workspace lacked, with a sentence where the host's copy was not
-    /// checked for a newer version (OPS-programs-brought-from-host-copies §8, §11).
+    /// checked for a newer version (OPS-programs-installed-from-host-copies §8, §11).
     InstallingGh(Option<String>),
     /// The Workspace has no `gh`, though it was asked for, for the reason given
-    /// (OPS-programs-brought-from-host-copies §10, §11).
+    /// (OPS-programs-installed-from-host-copies §10, §11).
     GhMissing(String),
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),
@@ -734,19 +734,19 @@ pub enum Phase {
     /// The engine offers less than `hostRequirements` asks, as a sentence; the Workspace starts all
     /// the same (API-host-requirements-checked-not-enforced §3).
     HostRequirements(String),
-    /// A new container gets no login (SEC-logins-given-from-host §4); why a trusted source
+    /// A new container gets no login (SEC-logins-host-or-none §4); why a trusted source
     /// gave none, as a sentence, where one matches.
     LoginsWithheld(Option<String>),
     /// A trusted source gives a new container its logins, as a sentence
-    /// (SEC-logins-given-from-host §16).
+    /// (SEC-logins-host-or-none §16).
     LoginsTrusted(String),
     /// `logins.gh` `auto` gave a local folder's new container `gh`'s login by the GitHub remote it
-    /// names, or none, as a sentence (SEC-logins-given-from-host §18).
+    /// names, or none, as a sentence (SEC-logins-host-or-none §18).
     LoginsByRemote(String),
     /// A mount of the Definition was left out, and what lies there now, as a sentence
-    /// (SEC-logins-given-from-host §8).
+    /// (SEC-logins-host-or-none §8).
     LoginsReplaced(String),
-    /// The host lacks a login the Workspace gets, as a sentence (SEC-logins-given-from-host §9).
+    /// The host lacks a login the Workspace gets, as a sentence (SEC-logins-host-or-none §9).
     LoginsMissing(String),
     /// Where Claude Code keeps the new container's data, and what comes from the host, as a
     /// sentence (OPS-claude-data-kept-per-workspace §13).
@@ -858,7 +858,7 @@ pub struct Request {
     pub allow_host_command: bool,
     /// Run it only where it is this one, as a refusal named it.
     pub host_command: Option<String>,
-    /// The logins the call names (SEC-logins-given-from-host §2).
+    /// The logins the call names (SEC-logins-host-or-none §2).
     pub logins: Option<Logins>,
     /// The git configuration the call names (SEC-git-config-in-a-volume §2).
     pub git: Option<crate::git_config::Git>,
@@ -874,9 +874,9 @@ pub struct Request {
     pub allowed: Allowed,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
-    /// Install Claude Code where the Workspace lacks it (OPS-programs-brought-from-host-copies §2).
+    /// Install Claude Code where the Workspace lacks it (OPS-programs-installed-from-host-copies §2).
     pub with_claude: bool,
-    /// Install `gh` where the Workspace lacks it (OPS-programs-brought-from-host-copies §2).
+    /// Install `gh` where the Workspace lacks it (OPS-programs-installed-from-host-copies §2).
     pub with_gh: bool,
 }
 
@@ -899,14 +899,14 @@ impl From<Request> for Settled {
 
 impl Settled {
     /// The logins a new Workspace gets: those the call names, else none for a Git URL that no
-    /// trusted source matches, whatever the settings say (SEC-logins-given-from-host §2).
+    /// trusted source matches, whatever the settings say (SEC-logins-host-or-none §2).
     pub fn logins_of_url(&self) -> Logins {
         self.request.logins.clone().unwrap_or(Logins::NONE)
     }
 
     /// The logins a new Workspace of the local folder `folder` gets: those the call names, else
     /// those of the settings, `gh`'s by its GitHub remote where `logins.gh` is `auto`
-    /// (SEC-logins-given-from-host §7, §18).
+    /// (SEC-logins-host-or-none §7, §18).
     pub fn logins_of_folder(&self, folder: &Path) -> (Logins, Trust) {
         if let Some(named) = &self.request.logins {
             return (named.clone(), Trust::Unasked);
@@ -942,7 +942,7 @@ pub type Progress<'a> = &'a (dyn Fn(Phase) + Send + Sync);
 /// up, reporting each phase to `progress`. It calls `connect` for the engine only after the
 /// checks that need none, so that a refused local folder reaches no engine. Only where the folder
 /// may be a Git URL's clone, by Brood's record or by a link to its Definition, does it list the
-/// containers first (API-subset-grown-by-accepted-adrs §9, SEC-logins-given-from-host §3,
+/// containers first (API-definition-subset-grown-by-adrs §9, SEC-logins-host-or-none §3,
 /// SEC-engine-socket-kept-out §3).
 pub async fn start<'b, B: Backend + 'b>(
     connect: impl FnOnce() -> Result<&'b B, CoreError>,
@@ -972,7 +972,7 @@ pub(crate) fn with_programs(mut plan: Plan, env: &(dyn Fn(&str) -> Option<String
 }
 
 /// Names to `progress` each login the container of `up` has and the host lacks
-/// (SEC-logins-given-from-host §9).
+/// (SEC-logins-host-or-none §9).
 pub(crate) fn say_missing_logins(
     up: &Up,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
@@ -1145,7 +1145,7 @@ fn refuse_links_to_definition(folder: &Path) -> Result<(), CoreError> {
 /// Clones the Git URL `url` into the volume `dc-projects`, or into the host folder `into`, or
 /// finds the clone made before, and checks it as `plan` checks a folder (G-4,
 /// ARC-git-urls-cloned-by-helper). `host_user` (`uid:gid`) owns a clone on the host. The host's
-/// logins are withheld (SEC-logins-given-from-host §2).
+/// logins are withheld (SEC-logins-host-or-none §2).
 pub async fn plan_url<B: Backend>(
     backend: &B,
     url: &str,
@@ -1166,7 +1166,7 @@ pub async fn plan_url<B: Backend>(
 }
 
 /// `plan_url` for `request`, with the logins it names
-/// (SEC-logins-given-from-host §2), and reporting each phase to `progress`.
+/// (SEC-logins-host-or-none §2), and reporting each phase to `progress`.
 pub async fn plan_url_with<B: Backend>(
     backend: &B,
     url: &str,
@@ -1554,7 +1554,7 @@ pub(crate) async fn bring_up<B: Backend>(
         // asks otherwise is named below.
         let kept = crate::kept::Kept::read(&info.labels, &plan.name, Default::default())?;
         // A mount the home's rule refuses keeps the container from any start, before anything
-        // runs in it (SEC-home-mounted-by-named-folders §5).
+        // runs in it (SEC-home-reached-by-named-folders §5).
         let folder = crate::host_path(&plan.definition.workspace_mount).map(Path::to_path_buf);
         let claude_data = kept.claude_data.clone();
         plan.held.refuse(
@@ -2087,7 +2087,7 @@ async fn create<B: Backend>(
         None => {}
     }
     // Each folder of a login's mount that the image lacks, the engine makes as root at the start
-    // (SEC-logins-given-from-host §3).
+    // (SEC-logins-host-or-none §3).
     let made = made_by_engine(backend, &container_spec, &plan.logins.owned).await?;
     crate::claude_data::still_there(&plan.logins.read_only)?;
     if let Some((volume, _)) = &plan.logins.claude_volume {
@@ -2251,7 +2251,7 @@ pub fn commands(
 /// Adds the Features' `mounts` to the Definition's. A mount of the Definition wins over a
 /// Feature's at the same target; returns a line naming each Feature's mount it took the place
 /// of. Targets compare by the one rule of `mount_target`, as the targets of the logins do
-/// (API-subset-grown-by-accepted-adrs §11).
+/// (API-definition-subset-grown-by-adrs §11).
 pub fn merge_mounts(mounts: &mut Vec<crate::Mount>, features: Vec<crate::Mount>) -> Vec<String> {
     let target = |m: &crate::Mount| crate::mount_target(&m.target);
     let mut not_applied = Vec::new();
@@ -2406,7 +2406,7 @@ async fn remote_user<B: Backend>(
 }
 
 /// Each of `folders`, and each folder above one, that the image of `spec` lacks, from the top
-/// down: the engine makes them as root for the mounts in them (SEC-logins-given-from-host §3). The
+/// down: the engine makes them as root for the mounts in them (SEC-logins-host-or-none §3). The
 /// stat goes to a container of the image alone, without a mount, which never starts: the engine's
 /// stat of a container makes the targets of its binds first.
 async fn made_by_engine<B: Backend>(
@@ -2455,7 +2455,7 @@ async fn made_by_engine<B: Backend>(
 
 /// Gives the folders `made` to the remote user of `container`, before any process of the user runs,
 /// so that `gh` writes its own `config.yml` beside the bound `hosts.yml`. Only the folders
-/// themselves change owner, never what is bound in them (SEC-logins-given-from-host §3).
+/// themselves change owner, never what is bound in them (SEC-logins-host-or-none §3).
 async fn give_made<B: Backend>(
     backend: &B,
     container: &str,
@@ -2715,10 +2715,10 @@ pub async fn resolve<B: Backend>(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! Verifies: ARC-workspace-paths-and-clone-targets API-subset-grown-by-accepted-adrs G-11
+    //! Verifies: ARC-workspace-paths-and-clone-targets API-definition-subset-grown-by-adrs G-11
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-open-to-new-operations
-    //! Verifies: SEC-logins-given-from-host ARC-git-urls-cloned-by-helper G-4
-    //! Verifies: API-subset-grown-by-accepted-adrs ARC-features-fetched-and-committed
+    //! Verifies: SEC-logins-host-or-none ARC-git-urls-cloned-by-helper G-4
+    //! Verifies: API-definition-subset-grown-by-adrs ARC-features-fetched-and-committed
     //! Verifies: SEC-lifecycle-and-host-commands G-22
     use super::*;
     use crate::fake::FakeBackend;
@@ -3000,7 +3000,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Verifies: OPS-programs-brought-from-host-copies G-11
+    // Verifies: OPS-programs-installed-from-host-copies G-11
     #[tokio::test]
     async fn the_feature_of_gh_is_left_out_only_where_the_host_has_a_copy_to_place() {
         let root = folder(
@@ -3403,7 +3403,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_features_mount_spelled_with_a_dot_or_a_doubled_slash_merges_with_the_definitions() {
-        // Verifies: API-subset-grown-by-accepted-adrs
+        // Verifies: API-definition-subset-grown-by-adrs
         let mount = |source: &str, target: &str| crate::Mount {
             kind: crate::MountKind::Volume,
             source: Some(source.into()),
@@ -3603,7 +3603,7 @@ pub(crate) mod tests {
         assert!(error.to_string().contains("neither"), "{error}");
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders SEC-host-display-for-workspace
+    // Verifies: SEC-home-reached-by-named-folders SEC-host-display-for-workspace
     #[tokio::test]
     async fn broods_own_mounts_of_the_home_pass_beside_the_workspace_folder() {
         let source = folder("own-mounts", "alpha", IMAGE);
@@ -4236,7 +4236,7 @@ pub(crate) mod tests {
         assert_eq!(up.outcome, Outcome::Created);
         assert_eq!(
             *backend.calls.lock().unwrap(),
-            // The run asks the remote user, to give `gh`'s folder to (SEC-logins-given-from-host §3).
+            // The run asks the remote user, to give `gh`'s folder to (SEC-logins-host-or-none §3).
             // The volume of git's configuration is made and written before the container
             // (SEC-git-config-in-a-volume §5, §6).
             [
@@ -4497,7 +4497,7 @@ pub(crate) mod tests {
         assert!(backend.calls.lock().unwrap().is_empty());
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn the_folders_the_engine_makes_for_ghs_login_go_to_the_remote_user() {
         let (home, env) = env_with_home("gh-owner");
@@ -4621,7 +4621,7 @@ pub(crate) mod tests {
         up(&backend, planned).await.unwrap();
         assert!(home.join(".claude").is_dir() && home.join(".config/gh").is_dir());
         // `gh`'s login is its `hosts.yml` alone, made empty for the user alone, in a folder for
-        // the user alone (SEC-logins-given-from-host §3).
+        // the user alone (SEC-logins-host-or-none §3).
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = |p: PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
@@ -4701,7 +4701,7 @@ pub(crate) mod tests {
         backend
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_git_urls_workspace_gets_the_logins_only_on_request() {
         let phases = std::sync::Mutex::new(Vec::new());
@@ -5354,7 +5354,7 @@ pub(crate) mod tests {
         phases.into_inner().unwrap()
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_login_the_host_lacks_is_named_and_what_its_file_holds_reaches_no_phase() {
         let (home, env) = env_with_home("missing");
@@ -5393,7 +5393,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders
+    // Verifies: SEC-home-reached-by-named-folders
     #[test]
     fn a_start_with_the_hosts_logins_refuses_a_mount_of_the_hosts_copy() {
         let local = folder(
@@ -5425,7 +5425,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Verifies: SEC-logins-given-from-host G-34
+    // Verifies: SEC-logins-host-or-none G-34
     #[tokio::test]
     async fn the_default_logins_hold_for_a_local_folder_and_never_for_a_git_url() {
         let (home, env) = env_with_home("default-logins");
@@ -5489,7 +5489,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_container_keeps_the_logins_it_was_created_with_and_the_start_says_so() {
         let (home, env) = env_with_home("kept-logins");
@@ -5538,7 +5538,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: ARC-workspaces-recorded-as-container-labels SEC-logins-given-from-host
+    // Verifies: ARC-workspaces-recorded-as-container-labels SEC-logins-host-or-none
     // Verifies: SEC-host-display-for-workspace SEC-git-config-in-a-volume
     // Verifies: OPS-claude-data-kept-per-workspace API-daemon-exposes-app-ports
     // Verifies: SEC-host-ports-refuse-the-engine
@@ -5651,7 +5651,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-logins-given-from-host G-34
+    // Verifies: SEC-logins-host-or-none G-34
     #[tokio::test]
     async fn a_trusted_source_gives_its_logins_to_a_clone_brood_recorded_and_to_no_other() {
         let (home, env) = env_with_home("trusted");
@@ -5709,7 +5709,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_clone_whose_mark_is_recorded_for_another_url_is_refused_for_every_choice() {
         let (home, env) = env_with_home("forged");
@@ -5738,7 +5738,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_trusted_source_gives_logins_alone_and_says_why_a_definition_is_refused() {
         let (home, env) = env_with_home("trusted-alone");
@@ -5944,7 +5944,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_clone_in_the_volume_refused_for_the_logins_names_their_programs() {
         let read = |names: &[&str]| {
@@ -5977,7 +5977,7 @@ pub(crate) mod tests {
             }
         }
         // A mount of a login's folder is refused as a mount of the home, which names no login: no
-        // choice of logins lifts it (SEC-home-mounted-by-named-folders §8).
+        // choice of logins lifts it (SEC-home-reached-by-named-folders §8).
         let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
         let backend = volume_with(mount);
         let started = start(
@@ -5995,7 +5995,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[test]
     fn a_local_folder_refused_for_the_logins_names_each_program_it_reaches() {
         let (_home, env) = env_with_home("refused-programs");
@@ -6036,7 +6036,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-logins-given-from-host SEC-engine-socket-kept-out
+    // Verifies: SEC-logins-host-or-none SEC-engine-socket-kept-out
     #[tokio::test]
     async fn the_engines_socket_is_left_out_before_the_logins_judge_the_mounts() {
         // The engine's socket lies in Brood's settings folder, which a Workspace without logins
@@ -6071,7 +6071,7 @@ pub(crate) mod tests {
         assert!(!matches!(started.await, Err(CoreError::Logins { .. })));
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[test]
     fn a_trusted_source_that_gave_no_login_keeps_the_programs_a_refusal_names() {
         let refused = CoreError::Logins {
@@ -6087,7 +6087,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-host-access-asked-each-start SEC-logins-given-from-host
+    // Verifies: SEC-host-access-asked-each-start SEC-logins-host-or-none
     #[tokio::test]
     async fn a_recorded_clone_started_by_folder_is_judged_by_its_containers_logins() {
         let (home, env) = env_with_home("by-folder-logins");
@@ -6232,7 +6232,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_clone_in_a_host_folder_gets_the_trusted_logins_by_its_mark() {
         let (home, env) = env_with_home("trusted-into");
@@ -6255,7 +6255,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_mark_borrowed_from_another_clone_by_a_link_or_a_copy_gives_no_login() {
         let (home, env) = env_with_home("borrowed");
@@ -6287,7 +6287,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_trusted_urls_workspace_reaches_no_port_and_no_display_of_the_host_by_its_entry() {
         let (home, env) = env_with_home("trusted-ports");
@@ -6340,11 +6340,11 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_git_urls_definition_mounts_no_other_clone() {
         let (home, env) = env_with_home("other-clones");
-        // The clones lie outside the home, which no mount reaches (SEC-home-mounted-by-named-folders).
+        // The clones lie outside the home, which no mount reaches (SEC-home-reached-by-named-folders).
         let outside = home.with_file_name(format!("{}-out", home.file_name().unwrap().display()));
         let _ = std::fs::remove_dir_all(&outside);
         let src = outside.join("src");
@@ -6450,7 +6450,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host SEC-home-mounted-by-named-folders
+    // Verifies: SEC-logins-host-or-none SEC-home-reached-by-named-folders
     #[tokio::test]
     async fn a_git_urls_bind_that_reaches_a_login_is_refused_as_a_mount_of_the_home_by_any_choice()
     {
@@ -6544,7 +6544,7 @@ pub(crate) mod tests {
         refused_with_all_allowed(&backend, None, env, request).await
     }
 
-    // Verifies: SEC-logins-given-from-host SEC-home-mounted-by-named-folders G-34
+    // Verifies: SEC-logins-host-or-none SEC-home-reached-by-named-folders G-34
     #[tokio::test]
     async fn a_git_urls_own_mount_of_a_login_is_left_out_by_any_form_and_named() {
         let (home, env) = env_with_home("left-out");
@@ -6581,7 +6581,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host SEC-home-mounted-by-named-folders
+    // Verifies: SEC-logins-host-or-none SEC-home-reached-by-named-folders
     #[tokio::test]
     async fn a_git_urls_mount_reaches_no_login_by_any_form() {
         let home = std::path::PathBuf::from(no_env("HOME").unwrap());
@@ -6607,7 +6607,7 @@ pub(crate) mod tests {
                  "source=${localEnv:HOME}/nope/../.claude/x,target=/n,type=bind" ] }"#
                 .to_string(),
         ] {
-            // The home refuses it, whatever the logins (SEC-home-mounted-by-named-folders §6).
+            // The home refuses it, whatever the logins (SEC-home-reached-by-named-folders §6).
             for share in [false, true] {
                 let error = start_url(&definition, &no_env, share).await;
                 let error = error.unwrap_or_else(|| panic!("started {definition}"));
@@ -6635,7 +6635,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_git_urls_definition_reads_no_login_variable_of_the_host_without_the_request() {
         let env = |name: &str| match name {
@@ -6710,7 +6710,7 @@ pub(crate) mod tests {
         assert!(error.contains("container engine's socket"), "{error}");
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders
+    // Verifies: SEC-home-reached-by-named-folders
     #[tokio::test]
     async fn a_container_that_binds_the_home_is_refused_from_every_source_until_rebuilt() {
         let (home, env) = env_with_home("held");
@@ -6866,7 +6866,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_container_whose_label_of_the_logins_brood_cannot_read_is_refused_from_every_source()
     {
@@ -6984,13 +6984,13 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders OPS-programs-brought-from-host-copies SEC-logins-given-from-host
+    // Verifies: SEC-home-reached-by-named-folders OPS-programs-installed-from-host-copies SEC-logins-host-or-none
     #[tokio::test]
     async fn a_mount_of_the_home_is_refused_from_every_source_under_every_choice_of_logins() {
         let (home, home_env) = env_with_home("home-mounts");
         // Claude Code's folder and the cache of the copies lie outside the home here: the same
         // rule keeps them, before any choice of logins is judged
-        // (OPS-programs-brought-from-host-copies §6, SEC-logins-given-from-host §4).
+        // (OPS-programs-installed-from-host-copies §6, SEC-home-reached-by-named-folders §4).
         let outside = home.with_file_name(format!("{}-out", home.file_name().unwrap().display()));
         let (claude, cache) = (outside.join("claude"), outside.join("cache"));
         let vars = [
@@ -7099,7 +7099,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&outside);
     }
 
-    // Verifies: SEC-logins-given-from-host SEC-engine-socket-kept-out
+    // Verifies: SEC-logins-host-or-none SEC-engine-socket-kept-out
     #[tokio::test]
     async fn each_source_refuses_a_definition_with_the_same_message() {
         let (home, home_env) = env_with_home("same-refusal");
@@ -7330,7 +7330,7 @@ pub(crate) mod tests {
         assert_eq!(created.security_opt, ["label=disable"]);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_clone_into_a_host_folder_has_the_logins_withheld_until_started_as_a_folder() {
         let root = cloned_into("into-logins", IMAGE);
@@ -7766,7 +7766,7 @@ pub(crate) mod tests {
         )
         .await
         .unwrap();
-        // The host's logins it gets are missing in the test's home (SEC-logins-given-from-host §9).
+        // The host's logins it gets are missing in the test's home (SEC-logins-host-or-none §9).
         let expected = [
             "logins-by-remote",
             "claude-data",
@@ -7929,8 +7929,8 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: API-subset-grown-by-accepted-adrs
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: API-definition-subset-grown-by-adrs
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn start_refuses_a_local_folder_before_it_connects_to_the_engine() {
         let outside = folder(
