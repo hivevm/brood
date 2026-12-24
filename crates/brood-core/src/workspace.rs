@@ -452,6 +452,18 @@ pub(crate) fn plan_settled(
     plan_folder(folder, env, false, settled, chosen)
 }
 
+/// The folder that a start of the local folder `folder` records as its Workspace's source, or why
+/// it starts none: one spelling per folder, so that a trailing slash, `..`, or a symbolic link
+/// names the same source.
+pub fn source_folder(folder: &Path) -> Result<PathBuf, CoreError> {
+    let source = std::fs::canonicalize(folder)
+        .map_err(|e| refuse(format!("{} is no folder: {e}", folder.display())))?;
+    if !source.is_dir() {
+        return Err(refuse(format!("{} is no folder", source.display())));
+    }
+    Ok(source)
+}
+
 /// `plan` for `request`, with the logins of `chosen`; `from_url` tells a clone of a Git URL from a
 /// folder the user named (SEC-logins-host-or-none §1, §2).
 fn plan_folder(
@@ -462,12 +474,7 @@ fn plan_folder(
     (choice, trust): (Logins, Trust),
 ) -> Result<Plan, CoreError> {
     let Settled { request, filled } = settled;
-    // One spelling per folder: a trailing slash, `..`, or a symbolic link names the same source.
-    let source = std::fs::canonicalize(folder)
-        .map_err(|e| refuse(format!("{} is no folder: {e}", folder.display())))?;
-    if !source.is_dir() {
-        return Err(refuse(format!("{} is no folder", source.display())));
-    }
+    let source = source_folder(folder)?;
     let name = name_of_folder(&source)?;
     let guard = LoginVariables::new(env, &choice);
     let mut definition =
@@ -1045,6 +1052,13 @@ pub(crate) async fn plan_by_folder<'b, B: Backend + 'b>(
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     settled: Settled,
 ) -> Result<(&'b B, Plan), CoreError> {
+    // A folder that does not answer, such as one on a network mount that hangs, fails the start
+    // before anything reads it; one a start refuses is refused below.
+    crate::bounded::read_folder(source, crate::bounded::PATIENCE, |source| {
+        let _ = std::fs::metadata(source);
+        Ok(())
+    })
+    .await?;
     let local = |settled: Settled| {
         let chosen = settled.logins_of_folder(source);
         plan_folder(source, env, false, settled, chosen)

@@ -298,7 +298,7 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 // Workspace's name once it runs, and the list of its phases, which fills while it is not shown.
 const starts = [];
 // What a start of `source` with `into` would take, as Brood answers it: whether it is a Git URL, the
-// folder it clones into, the Workspace's name, and the folder of its clone
+// folder it clones into, the Workspace's name, and the folder of its clone or of a local folder
 // (API-ui-through-local-http-api §1).
 async function previewOf(source, into = null) {
   const query = `source=${encodeURIComponent(source)}${into === null ? "" : `&into=${encodeURIComponent(into)}`}`;
@@ -918,7 +918,6 @@ $("start").addEventListener("submit", async (event) => {
   const url = $("clone-from").value.trim();
   const folder = $("folder").value.trim();
   const into = url && folder !== filledIn ? folder : null;
-  const path = folder.replace(/(.)\/+$/, "$1");
   $("start").ariaBusy = "true";
   // Without an answer, the start decides.
   const told = await previewOf(url || folder, into).catch(() => null);
@@ -940,8 +939,10 @@ $("start").addEventListener("submit", async (event) => {
   const logins = chosenLogins();
   if (logins) request.logins = logins;
   if (gitChosen) request.git = gitChoice.value;
-  // As the Workspace will name its source: a clone in a host folder names its folder there.
-  const source = told?.clonesTo ?? (url || path);
+  // As the Workspace will name its source, which Brood tells: a clone in a host folder names its
+  // folder there, and a local folder the folder its links lead to. Without an answer, the text as
+  // typed stands, without a trailing slash.
+  const source = told?.clonesTo ?? told?.folder ?? (url || folder.replace(/(.)\/+$/, "$1"));
   $("clone-from").value = "";
   $("folder").value = "";
   installsChosen = {};

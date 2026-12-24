@@ -2,6 +2,7 @@
 //! from its Definition, the placement of the Brood Server, and the Exec Tunnel to it.
 
 mod aside;
+pub mod bounded;
 mod build;
 pub mod claude;
 pub mod claude_data;

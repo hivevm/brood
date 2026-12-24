@@ -162,7 +162,9 @@ $ brood up https://github.com/team/hello.git
 Brood clones the repository with a short-lived helper container, so the host needs no git. The
 clone lies in the volume `dc-projects`, at `dc-projects/<repo>`, and the Workspace sees its own
 clone alone. `--into ~/src` clones into `~/src/<repo>` on the host instead. Where something else
-lies there already, Brood refuses to clone and leaves it as it is. A clone made before is reused as
+lies there already, Brood refuses to clone and leaves it as it is. A folder that does not answer
+within 10 seconds, such as one on a network mount that hangs, fails the start, which names it; so
+does a local folder that `brood up` starts. A clone made before is reused as
 it is, without a fetch. Private repositories, branches, and removing a clone are not
 supported yet. A Git URL is code nobody on your host may have read, so Brood gives it less: see
 [chapter 5](#5-git-urls-and-the-hosts-logins).
@@ -210,7 +212,9 @@ A change of the `devcontainer.json`, its Dockerfile, or its Features reaches a W
 new container. `brood rebuild <name>` replaces it, as *Rebuild…* does in the menu beside the
 Workspace's name in the web UI. The clone or folder and the volumes stay. Its Sessions end, and what
 you installed in the container by hand goes. Where Sessions run, `brood rebuild` asks and refuses as
-`brood stop` does; `--force` rebuilds it all the same.
+`brood stop` does; `--force` rebuilds it all the same. A local folder that does not answer within
+10 seconds, such as one on a network mount that hangs, fails the rebuild, which names it, as it
+fails a start.
 
 - **A mistake costs no container.** Brood reads the definition, builds the image, and lets the
   engine create a container like the new one on trial. Where one of these fails, such as at a mount
