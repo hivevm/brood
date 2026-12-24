@@ -13,4 +13,8 @@ say different things.
 **Where:** `Copies::of_host` in `crates/brood-core/src/host_copy.rs`, beside `absolute_home` in
 `crates/brood-core/src/home.rs`.
 
+**Decided:** on 2026-12-24 the maintainer left it for the next normalization. The accepted
+[SEC-home-reached-by-named-folders §7](../adr/SEC-home-reached-by-named-folders.md) says what the
+code does, a relative `HOME` counting as set for the `curl`, so the fix needs a superseding ADR.
+
 Drafted: 2026-12-24
