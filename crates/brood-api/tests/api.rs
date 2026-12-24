@@ -2227,7 +2227,7 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
             200,
             serde_json::json!({
                 "gitUrl": true, "into": null, "intoFromSetting": false, "name": "app",
-                "clonesTo": null,
+                "clonesTo": null, "folder": null,
             })
         )
     );
@@ -2254,7 +2254,7 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
                 200,
                 serde_json::json!({
                     "gitUrl": false, "into": null, "intoFromSetting": false, "name": name,
-                    "clonesTo": null,
+                    "clonesTo": null, "folder": null,
                 })
             ),
             "{folder}"
@@ -2283,7 +2283,7 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
                 200,
                 serde_json::json!({
                     "gitUrl": true, "into": into, "intoFromSetting": from_setting, "name": "app",
-                    "clonesTo": clones_to,
+                    "clonesTo": clones_to, "folder": null,
                 })
             ),
             "{source}"
@@ -2381,6 +2381,69 @@ async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_li
         new.join("linked-app").display().to_string(),
         "{answer}"
     );
+}
+
+// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_names_the_folder_a_start_of_a_local_folder_records_through_a_link() {
+    // A stand-in for a host whose `/home` is a link to `/var/home`.
+    let root = scratch().join("preview-of-a-folder-through-a-link");
+    let real = root.join("var-home/linked-folder");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::write(real.join(".devcontainer.json"), r#"{ "image": "debian" }"#).unwrap();
+    std::os::unix::fs::symlink(root.join("var-home"), root.join("home")).unwrap();
+    // As typed: through the link, with a trailing slash.
+    let typed = format!("{}/home/linked-folder/", root.display());
+    let fake = Fake::default();
+    let served = Served::start(fake.clone()).await;
+    let preview = |source: &str| {
+        format!(
+            "/api/v1/start/preview?source={}",
+            source.replace('/', "%2F")
+        )
+    };
+    let (status, body) = served.send("GET", &preview(&typed)).await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["folder"], real.display().to_string(), "{answer}");
+    assert_eq!(answer["into"], serde_json::Value::Null, "{answer}");
+    // A start of the folder as typed records that folder for its Workspace.
+    let (_, done) = start_over(
+        &served,
+        serde_json::json!({ "source": typed, "claude": false }),
+    )
+    .await;
+    assert_eq!(done["done"]["name"], "linked-folder", "{done}");
+    let recorded = fake
+        .containers
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|c| c.labels.get("brood.source").cloned());
+    assert_eq!(recorded.as_deref(), answer["folder"].as_str(), "{done}");
+    // A link to the folder itself names the Workspace by the folder it leads to, as the start does.
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(&real, &alias).unwrap();
+    let (status, body) = served
+        .send("GET", &preview(&alias.display().to_string()))
+        .await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["folder"], real.display().to_string(), "{answer}");
+    assert_eq!(answer["name"], "linked-folder", "{answer}");
+    // A folder a start refuses has none: one that is not there, and a relative one, though the
+    // test's working folder holds `src`.
+    assert!(std::path::Path::new("src").is_dir());
+    for refused in [root.join("home/none").display().to_string(), "src".into()] {
+        let (status, body) = served.send("GET", &preview(&refused)).await;
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            answer["folder"],
+            serde_json::Value::Null,
+            "{refused}: {answer}"
+        );
+    }
 }
 
 // Verifies: SEC-logins-host-or-none

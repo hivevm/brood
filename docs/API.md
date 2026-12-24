@@ -587,7 +587,7 @@ What a start of `source` with `into` takes, as the start below decides it, witho
 anything. `into` is optional and means what it means in the start's request:
 
 ```json
-{ "gitUrl": true, "into": "/home/me/src", "intoFromSetting": true, "name": "hello", "clonesTo": "/home/me/src/hello" }
+{ "gitUrl": true, "into": "/home/me/src", "intoFromSetting": true, "name": "hello", "clonesTo": "/home/me/src/hello", "folder": null }
 ```
 
 `gitUrl` says whether `source` is a Git URL: one with a scheme, such as `https://`, or one of the
@@ -603,7 +603,10 @@ setting `start.cloneInto` gave `into`, which it does only where the query names 
 folder. It is `null` where the start would refuse the name.
 `clonesTo` is the folder of the clone on the host, which the Workspace names as its source, or
 `null` for a clone in the volume and for a folder. Where the setting gave `into` and the volume
-holds the URL's clone already, the start keeps that clone, which the preview does not see. A request
+holds the URL's clone already, the start keeps that clone, which the preview does not see.
+`folder` is the folder a start of a local folder records as the Workspace's source, with its
+symbolic links resolved and without a trailing slash, or `null` for a Git URL and for a folder the
+start refuses, such as one that is not there. A request
 without `source` gets `400`, and settings that cannot be read get `500`.
 
 ### `GET /api/v1/start`

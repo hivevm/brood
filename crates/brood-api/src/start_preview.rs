@@ -25,7 +25,7 @@ pub(crate) struct Previewed {
 
 /// `GET /api/v1/start/preview?source=&into=`: whether `source` is a Git URL, the folder a start
 /// with `into` clones it into, whether the setting gave that folder, and the Workspace's name and
-/// the folder of its clone.
+/// the folder of its clone, or of a local folder.
 pub(crate) async fn preview<B: Backend + 'static>(
     State(shared): State<Arc<Shared<B>>>,
     Query(Previewed { source, into }): Query<Previewed>,
@@ -39,15 +39,21 @@ pub(crate) async fn preview<B: Backend + 'static>(
     let read = move || -> Result<_, settings::SettingsError> {
         let kept = settings::Kept::read(&|n| env(n))?;
         if !git_url {
-            return Ok((None, false));
+            // The folder as a start records it, where it starts one; it starts no relative one.
+            let named = Path::new(&named);
+            let folder = named
+                .is_absolute()
+                .then(|| workspace::source_folder(named).ok());
+            let folder = folder.flatten();
+            return Ok((None, false, folder));
         }
         let (into, from_setting) =
             kept.clone_into(&named, into.as_deref().map(std::ffi::OsStr::new));
         // The folder as a start records it, also one the start makes first.
         let into = into.map(|i| git::host_parent(&i));
-        Ok((into, from_setting))
+        Ok((into, from_setting, None))
     };
-    let (into, from_setting) = match tokio::task::spawn_blocking(read).await {
+    let (into, from_setting, folder) = match tokio::task::spawn_blocking(read).await {
         Ok(Ok(into)) => into,
         Ok(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
@@ -55,7 +61,8 @@ pub(crate) async fn preview<B: Backend + 'static>(
     let name = if git_url {
         git::repo_name(&source).ok()
     } else {
-        workspace::name_of_folder(Path::new(&source)).ok()
+        // The name of the folder a link leads to, as the start names it.
+        workspace::name_of_folder(folder.as_deref().unwrap_or(Path::new(&source))).ok()
     };
     let clones_to = into.as_ref().zip(name.as_ref()).map(|(i, n)| i.join(n));
     Json(json!({
@@ -64,6 +71,7 @@ pub(crate) async fn preview<B: Backend + 'static>(
         "intoFromSetting": from_setting,
         "name": name,
         "clonesTo": clones_to,
+        "folder": folder,
     }))
     .into_response()
 }

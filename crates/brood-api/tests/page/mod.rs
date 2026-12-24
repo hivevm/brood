@@ -661,6 +661,39 @@ async fn a_start_submitted_at_once_waits_for_what_the_api_says_of_its_source() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_start_of_a_local_folder_is_named_by_the_folder_brood_records() {
+    //! Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+    let (home, _, claude) = conversations("page-start-folder-link");
+    // A stand-in for a host whose `/home` is a link to `/var/home`.
+    let real = home.join("var-home/app");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(home.join("var-home"), home.join("home")).unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "start-folder-link").await else {
+        return;
+    };
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run("window.sent = []; WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); }")
+        .await;
+    let typed = format!("{}/home/app/", home.display());
+    page.run(&format!(
+        "document.getElementById('new').click(); \
+         document.getElementById('folder').value = {typed:?}; \
+         document.getElementById('start').requestSubmit()"
+    ))
+    .await;
+    // The start goes as typed, and is named by the folder its Workspace records.
+    let last = "sent.filter((m) => m.source).at(-1)";
+    page.until(&format!(
+        "{last}?.source === {typed:?} \
+         && document.getElementById('start-source').textContent === {:?}",
+        real.display().to_string()
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
     //! Verifies: API-ui-through-local-http-api
     let (home, _, claude) = conversations("page-start-again");
