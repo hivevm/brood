@@ -1127,8 +1127,10 @@ Tab or the right arrow takes it, Enter then sends it, and typing dismisses it. E
 counts toward your usage limit; the section *Claude Code* of *Settings* turns them off.
 
 **Model, effort, and mode.** The line under the prompt, as in Claude Code, sets what Claude Code
-runs with. In its menus the arrows move, and a digit chooses. Each answer names the model and the
-tools that were denied. The mode says what Claude Code may do, as its
+runs with. In its menus the arrows move, and a digit chooses. The models are those the Workspace's
+Claude Code names once it started, with its older ones under *More models*, and the effort offers
+the levels the chosen model takes. Each answer names the model and the tools that were denied.
+The mode says what Claude Code may do, as its
 [documentation](https://code.claude.com/docs/en/permission-modes) tells in full:
 
 | Mode | What Claude Code does |
