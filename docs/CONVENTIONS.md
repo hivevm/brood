@@ -50,6 +50,15 @@ none. Few entries that hold beat many that are skimmed; which go is
 - **A start option or refusal has a test per source** — a local folder, a clone in the volume,
   and a clone in a host folder take different paths through a start, and an option tested on one
   was dropped on another.
+- **A cap holds a place from its take to its release** — a count of what runs at once takes the
+  place before the work starts and frees it by a guard that also drops on a panic, before the
+  answer goes back. A cap of the given-up reads alone let the reads started within one bound
+  overrun it, a leak on a panic and a place freed after the answer followed, and the cap cost
+  two rounds of review.
+- **A test of a failure reaches the branch it names** — its setup makes the call fail the way
+  the criterion says, and it is seen to fail with only that branch undone. A test of a list that
+  could not be read removed a file the list did not need, passed through another branch, and cost
+  a round of review.
 - **A gRPC error is matched by its code, never its message** — tonic's `Unimplemented` of an older
   server carries no message, so a hint keyed to its text never showed.
 - **A choice in the web UI has the page's own look** — what is on or off is a switch

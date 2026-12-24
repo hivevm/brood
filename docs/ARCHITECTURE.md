@@ -151,7 +151,10 @@ The seven crates and the edges allowed between them are
   API's listing of the host's folders. A start's folder
   and the start preview follow the same bound, which no ADR decides. A start, a rebuild, and a
   clone into a host folder read their folder within one `Budget` of that bound, from its first
-  read on; the engine's calls between the reads do not count against it. Its module `display`
+  read on; the engine's calls between the reads do not count against it. At most 16 of its reads
+  run at once in the process, those of the API's listing, the start preview, and the disks
+  included. A read counts from its thread's start until it answers, also once given up, and one
+  more is refused at once. Its module `display`
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives
   them to it, and writes and removes its X11 cookie
   ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)), and its module `opener`
