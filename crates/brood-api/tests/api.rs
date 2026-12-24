@@ -2385,6 +2385,59 @@ async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_li
 
 // Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
 #[tokio::test(flavor = "multi_thread")]
+async fn a_preview_names_the_folder_where_dots_after_a_link_lead() {
+    // `x` links to `data/x`, and `data/new` does not exist yet.
+    let url = "https://example.com/me/dotted-app.git";
+    let root = scratch().join("preview-dots-after-a-link");
+    std::fs::create_dir_all(root.join("data/x")).unwrap();
+    std::os::unix::fs::symlink(root.join("data/x"), root.join("x")).unwrap();
+    let into = root.join("x/../new");
+    let new = root.join("data/new");
+    let fake = Fake::default();
+    let served = Served::start(fake.clone()).await;
+    let preview = format!(
+        "/api/v1/start/preview?source={}&into={}",
+        url.replace(':', "%3A").replace('/', "%2F"),
+        into.display().to_string().replace('/', "%2F")
+    );
+    let (status, body) = served.send("GET", &preview).await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["into"], new.display().to_string(), "{answer}");
+    let clone = new.join("dotted-app");
+    assert_eq!(answer["clonesTo"], clone.display().to_string(), "{answer}");
+    assert!(!new.exists());
+
+    // Once the clone lies there, the preview names it again, and a start records it.
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    std::fs::write(
+        clone.join(".git/config"),
+        format!("[remote \"origin\"]\n\turl = {url}\n"),
+    )
+    .unwrap();
+    std::fs::write(clone.join(".devcontainer.json"), r#"{ "image": "debian" }"#).unwrap();
+    let (_, body) = served.send("GET", &preview).await;
+    let again: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(again["clonesTo"], answer["clonesTo"], "{again}");
+    let (_, done) = start_over(
+        &served,
+        serde_json::json!({
+            "source": url, "into": into.display().to_string(), "claude": false,
+        }),
+    )
+    .await;
+    assert_eq!(done["done"]["name"], "dotted-app", "{done}");
+    let recorded = fake
+        .containers
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|c| c.labels.get("brood.source").cloned());
+    assert_eq!(recorded.as_deref(), answer["clonesTo"].as_str(), "{done}");
+}
+
+// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
 async fn a_preview_names_the_folder_a_start_of_a_local_folder_records_through_a_link() {
     // A stand-in for a host whose `/home` is a link to `/var/home`.
     let root = scratch().join("preview-of-a-folder-through-a-link");

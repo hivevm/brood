@@ -82,12 +82,42 @@ pub struct Cloned {
 
 /// The host folder `parent` that a clone into it lies in, and that its Workspace records: `parent`
 /// made absolute from the working folder, with its symbolic links resolved, so that `/home` linked
-/// to `/var/home` names the latter (ARC-workspace-paths-and-clone-targets §5). A folder that does
-/// not exist yet, which the clone makes first, is named by the rule of `claude::resolved`: its
-/// deepest folder that exists, resolved so, and the rest as written.
+/// to `/var/home` names the latter (ARC-workspace-paths-and-clone-targets §5). It is resolved from
+/// its first component on: each component that exists is resolved physically, and a `..` after it
+/// leads where the system follows it, so that `~/x/../new` with `~/x` linked to `/data/x` names
+/// `/data/new`. The rest, which does not exist yet and which the clone makes first, is kept as
+/// written, a `..` in it taken away with the name before it. Each component is read on the host,
+/// so a caller reads it within the bound of a folder that does not answer.
 pub fn host_parent(parent: &Path) -> PathBuf {
+    use std::path::Component;
     let parent = std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf());
-    std::fs::canonicalize(&parent).unwrap_or_else(|_| crate::claude::resolved(&parent))
+    // The part that exists, resolved, and the names after it that do not exist yet.
+    let mut real = PathBuf::new();
+    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+    for component in parent.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => real.push(component),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if rest.pop().is_none() {
+                    real.pop();
+                }
+            }
+            Component::Normal(name) => {
+                // Below a name that does not exist, no name exists, and none is read.
+                let resolved = if rest.is_empty() {
+                    std::fs::canonicalize(real.join(name)).ok()
+                } else {
+                    None
+                };
+                match resolved {
+                    Some(resolved) => real = resolved,
+                    None => rest.push(name),
+                }
+            }
+        }
+    }
+    rest.iter().fold(real, |path, name| path.join(name))
 }
 
 /// Clones `url` into `target`, or finds the clone made before (§3, §4). The helper runs as root
@@ -824,6 +854,41 @@ mod tests {
         let source = created[0].mounts[0].source.as_deref();
         assert_eq!(source, Some(named.to_str().unwrap()));
         assert!(named.is_dir());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_clone_into_dots_after_a_link_lies_where_the_link_leads() {
+        //! Verifies: ARC-workspace-paths-and-clone-targets
+        // `x` links to `data/x`, and `data/new` does not exist yet.
+        let root = std::env::temp_dir().join(format!("brood-dots-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data/x")).unwrap();
+        std::os::unix::fs::symlink(root.join("data/x"), root.join("x")).unwrap();
+        let data = std::fs::canonicalize(root.join("data")).unwrap();
+        let into = root.join("x/../new");
+        assert_eq!(host_parent(&into), data.join("new"));
+        // A `..` in the part that does not exist takes the name before it away.
+        assert_eq!(
+            host_parent(&root.join("x/../new/a/../b")),
+            data.join("new/b")
+        );
+
+        // Made where the link leads, and once that folder exists, the same start lies there too.
+        let url = "https://git.example/team/hello";
+        for made in [false, true] {
+            assert_eq!(data.join("new").is_dir(), made);
+            let backend = crate::fake::FakeBackend::default();
+            let target = Target::Host(into.clone());
+            let cloned = clone(&backend, url, &target, "1000:1000", &|_| None)
+                .await
+                .unwrap();
+            assert_eq!(cloned.folder, Some(data.join("new/hello")));
+            let created = backend.created.lock().unwrap();
+            let source = created[0].mounts[0].source.as_deref();
+            assert_eq!(source, Some(data.join("new").to_str().unwrap()));
+        }
+        assert!(!root.join("new").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

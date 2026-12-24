@@ -594,10 +594,13 @@ anything. `into` is optional and means what it means in the start's request:
 form `user@host:path`. Any other source is a folder, `foo` included, as `brood up` takes it. `into`
 is the host folder a Git URL is cloned into, or `null` for the volume `dc-projects` and for a
 folder. It names the folder as the start records it, with its symbolic links resolved: where
-`/home` is a link to `/var/home`, `/home/me/src` is `/var/home/me/src`. A folder that does not
-exist yet is named by its deepest folder that exists, resolved so, and the rest as written, since
-the start makes it there: `/home/me/new` is `/var/home/me/new`. A relative folder, which a start
-refuses, is named from the working folder of `brood serve`. `intoFromSetting` says whether the
+`/home` is a link to `/var/home`, `/home/me/src` is `/var/home/me/src`. The folder is resolved
+from its first component on, and a `..` after a link leads where the system follows it: where
+`/home/me/x` is a link to `/data/x`, `/home/me/x/../new` is `/data/new`. A folder that does not
+exist yet is named by its part that exists, resolved so, and the rest as written, a `..` in it
+taken away with the name before it, since the start makes it there: `/home/me/new` is
+`/var/home/me/new`. A relative folder, which a start refuses, is named from the working folder of
+`brood serve`. `intoFromSetting` says whether the
 setting `start.cloneInto` gave `into`, which it does only where the query names no `into`.
 `name` is the name of the Workspace: the repository's name for a Git URL, the folder's name for a
 folder, the one its links lead to. It is `null` where the start would refuse the name.
