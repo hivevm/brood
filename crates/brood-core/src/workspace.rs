@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
 use crate::aside::Aside;
+use crate::bounded::Budget;
 use crate::claude::{self, Login, Shared};
 use crate::clones::{self, Provenance};
 use crate::git::{self, Target};
@@ -471,17 +472,57 @@ fn plan_folder(
     env: &dyn Fn(&str) -> Option<String>,
     from_url: bool,
     settled: Settled,
+    chosen: (Logins, Trust),
+) -> Result<Plan, CoreError> {
+    plan_read(read_source(folder)?, env, from_url, settled, chosen)
+}
+
+/// `plan_folder`, with the folder read within `budget`.
+async fn plan_folder_within(
+    budget: &Budget,
+    folder: &Path,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    from_url: bool,
+    settled: Settled,
+    chosen: (Logins, Trust),
+) -> Result<Plan, CoreError> {
+    let read = budget.read(folder, read_source).await?;
+    plan_read(read, env, from_url, settled, chosen)
+}
+
+/// What a plan reads of the folder `folder`: its source folder, and the files of its Definition or
+/// why they cannot be read, with the file the refusal names.
+type SourceRead = (
+    PathBuf,
+    Result<brood_devcontainer::Files, (PathBuf, DefinitionError)>,
+);
+
+/// What a plan reads of `folder`, `SourceRead`.
+fn read_source(folder: &Path) -> Result<SourceRead, CoreError> {
+    let source = source_folder(folder)?;
+    let files = brood_devcontainer::read_files(&source).map_err(|e| {
+        let file = brood_devcontainer::find(&source).unwrap_or_else(|_| source.clone());
+        (file, e)
+    });
+    Ok((source, files))
+}
+
+/// The plan of what `read_source` read.
+fn plan_read(
+    (source, files): SourceRead,
+    env: &dyn Fn(&str) -> Option<String>,
+    from_url: bool,
+    settled: Settled,
     (choice, trust): (Logins, Trust),
 ) -> Result<Plan, CoreError> {
     let Settled { request, filled } = settled;
-    let source = source_folder(folder)?;
     let name = name_of_folder(&source)?;
     let guard = LoginVariables::new(env, &choice);
-    let mut definition =
-        brood_devcontainer::read(&source, &|name| guard.read(name)).map_err(|e| {
-            let file = brood_devcontainer::find(&source).unwrap_or_else(|_| source.clone());
-            definition_error(&file, e)
-        })?;
+    let files = files.map_err(|(file, e)| definition_error(&file, e))?;
+    let file = files.file().to_path_buf();
+    let mut definition = files
+        .resolve(&|name| guard.read(name))
+        .map_err(|e| definition_error(&file, e))?;
     let (logins, git_given, host_access) = Checking {
         env,
         read: guard.into_read(),
@@ -918,9 +959,27 @@ impl Settled {
         if let Some(named) = &self.request.logins {
             return (named.clone(), Trust::Unasked);
         }
-        match self.filled.default_logins.of_folder(Some(folder)) {
-            (logins, Some(why)) => (logins, Trust::ByRemote(why)),
-            (logins, None) => (logins, Trust::Unasked),
+        Self::by_remote(self.filled.default_logins.of_folder(Some(folder)))
+    }
+
+    /// `logins_of_folder`, with the folder's repository read within `budget`.
+    async fn logins_of_folder_within(
+        &self,
+        budget: &Budget,
+        folder: &Path,
+    ) -> Result<(Logins, Trust), CoreError> {
+        if let Some(named) = &self.request.logins {
+            return Ok((named.clone(), Trust::Unasked));
+        }
+        let defaults = self.filled.default_logins;
+        let of_folder = move |folder: &Path| Ok(defaults.of_folder(Some(folder)));
+        Ok(Self::by_remote(budget.read(folder, of_folder).await?))
+    }
+
+    fn by_remote((logins, why): (Logins, Option<String>)) -> (Logins, Trust) {
+        match why {
+            Some(why) => (logins, Trust::ByRemote(why)),
+            None => (logins, Trust::Unasked),
         }
     }
 }
@@ -1024,20 +1083,23 @@ async fn plan_source<'b, B: Backend + 'b>(
             "--into clones a Git URL, and {source} is none"
         )))
     } else {
-        plan_by_folder(connect, Path::new(source), env, settled).await
+        let budget = Budget::default();
+        plan_by_folder(connect, &budget, Path::new(source), env, settled).await
     }
 }
 
-/// The plan of the clone of a Git URL in the host folder `folder`, with the logins of `chosen`.
+/// The plan of the clone of a Git URL in the host folder `folder`, with the logins of `chosen`,
+/// read within `budget`.
 pub(crate) async fn plan_clone<B: Backend>(
     backend: &B,
+    budget: &Budget,
     folder: &Path,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     settled: Settled,
     chosen: (Logins, Trust),
 ) -> Result<Plan, CoreError> {
-    refuse_links_to_definition(folder)?;
-    let mut plan = plan_folder(folder, env, true, settled, chosen)?;
+    budget.read(folder, refuse_links_to_definition).await?;
+    let mut plan = plan_folder_within(budget, folder, env, true, settled, chosen).await?;
     let own = Own::Folder(Path::new(&plan.source));
     plan.reaches_clones = reaches_clones(backend, &plan.definition, own, &plan.filled, env).await?;
     Ok(plan)
@@ -1045,48 +1107,58 @@ pub(crate) async fn plan_clone<B: Backend>(
 
 /// The plan for the folder `source`: a local folder's, or that of a Git URL's clone where the
 /// container the folder has already says so, since whoever works in that container can change the
-/// Definition (SEC-host-access-asked-each-start §10).
+/// Definition (SEC-host-access-asked-each-start §10). Each read of the folder is made within
+/// `budget`.
 pub(crate) async fn plan_by_folder<'b, B: Backend + 'b>(
     connect: impl FnOnce() -> Result<&'b B, CoreError>,
+    budget: &Budget,
     source: &Path,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     settled: Settled,
 ) -> Result<(&'b B, Plan), CoreError> {
     // A folder that does not answer, such as one on a network mount that hangs, fails the start
     // before anything reads it; one a start refuses is refused below.
-    crate::bounded::read_folder(source, crate::bounded::PATIENCE, |source| {
-        let _ = std::fs::metadata(source);
-        Ok(())
-    })
-    .await?;
-    let local = |settled: Settled| {
-        let chosen = settled.logins_of_folder(source);
-        plan_folder(source, env, false, settled, chosen)
+    budget
+        .read(source, |source| {
+            let _ = std::fs::metadata(source);
+            Ok(())
+        })
+        .await?;
+    let local = async |settled: Settled| {
+        let chosen = settled.logins_of_folder_within(budget, source).await?;
+        plan_folder_within(budget, source, env, false, settled, chosen).await
     };
     // The Definition of a clone is read by the rules of one alone. So the engine is asked first
     // where Brood recorded the folder, or where a link leads to the Definition. Any other folder is
     // refused before that.
-    let asks_first = std::fs::canonicalize(source).is_ok_and(|folder| {
-        clones::lies_in(env, &folder).unwrap_or(true)
-            || refuse_links_to_definition(&folder).is_err()
-    });
+    let (folder, links) = budget
+        .read(source, |source| {
+            let folder = std::fs::canonicalize(source).ok();
+            let links = folder
+                .as_deref()
+                .is_some_and(|folder| refuse_links_to_definition(folder).is_err());
+            Ok((folder, links))
+        })
+        .await?;
+    let asks_first =
+        folder.is_some_and(|folder| clones::lies_in(env, &folder).unwrap_or(true) || links);
     if asks_first {
         let backend = connect()?;
-        let plan = match container_of_clone(backend, source, env).await? {
-            Some(container) => plan_again(backend, source, env, settled, container).await?,
-            None => local(settled)?,
+        let plan = match container_of_clone(backend, budget, source, env).await? {
+            Some(container) => plan_again(backend, budget, source, env, settled, container).await?,
+            None => local(settled).await?,
         };
         return Ok((backend, plan));
     }
-    let plan = local(settled)?;
+    let plan = local(settled).await?;
     let backend = connect()?;
-    let plan = match container_of_clone(backend, source, env).await? {
+    let plan = match container_of_clone(backend, budget, source, env).await? {
         Some(container) => {
             let settled = Settled {
                 request: plan.request,
                 filled: plan.filled,
             };
-            plan_again(backend, source, env, settled, container).await?
+            plan_again(backend, budget, source, env, settled, container).await?
         }
         None => plan,
     };
@@ -1097,10 +1169,12 @@ pub(crate) async fn plan_by_folder<'b, B: Backend + 'b>(
 /// Brood's record for one of a brood before the label.
 async fn container_of_clone<B: Backend>(
     backend: &B,
+    budget: &Budget,
     source: &Path,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Option<crate::ContainerSummary>, CoreError> {
-    let Ok(folder) = std::fs::canonicalize(source) else {
+    let canonical = |source: &Path| Ok(std::fs::canonicalize(source).ok());
+    let Some(folder) = budget.read(source, canonical).await? else {
         return Ok(None);
     };
     let (name, text) = (name_of_folder(&folder)?, folder.display().to_string());
@@ -1117,20 +1191,26 @@ async fn container_of_clone<B: Backend>(
 /// The plan for the clone `source` that has `container` already, which keeps the logins it has.
 async fn plan_again<B: Backend>(
     backend: &B,
+    budget: &Budget,
     source: &Path,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     mut settled: Settled,
     container: crate::ContainerSummary,
 ) -> Result<Plan, CoreError> {
-    let folder = std::fs::canonicalize(source)
-        .map_err(|e| refuse(format!("cannot open {}: {e}", source.display())))?;
-    git::check_host_clone(&folder, env)
+    let folder = budget
+        .read(source, |source| {
+            std::fs::canonicalize(source)
+                .map_err(|e| refuse(format!("cannot open {}: {e}", source.display())))
+        })
+        .await?;
+    git::check_host_clone_within(budget, &folder, env)
+        .await
         .map_err(|e| refuse(format!("{e}. {}", host_access::made_local(&folder))))?;
     let name = container.labels.get(NAME_LABEL).unwrap_or(&container.id);
     let kept = crate::kept::Kept::read(&container.labels, name, Default::default())?;
     settled.request.logins = settled.request.logins.or(kept.logins);
     let chosen = (settled.logins_of_url(), Trust::Unasked);
-    plan_clone(backend, &folder, env, settled, chosen).await
+    plan_clone(backend, budget, &folder, env, settled, chosen).await
 }
 
 /// How the user gets a new container for `plan`. A clone on the host stays a Git URL's by a
@@ -1194,17 +1274,13 @@ pub async fn plan_url_with<B: Backend>(
     let name = git::repo_name(url)?;
     if let Some(dir) = into {
         progress(Phase::Cloning(url.to_string()));
-        let cloned = git::clone(
-            backend,
-            url,
-            &Target::Host(dir.to_path_buf()),
-            host_user,
-            env,
-        )
-        .await?;
+        // The reads of the host folder share one budget, the clone's and the plan's.
+        let budget = Budget::default();
+        let target = Target::Host(dir.to_path_buf());
+        let cloned = git::clone_within(backend, &budget, url, &target, host_user, env).await?;
         let folder = cloned.folder.expect("a clone on the host has a folder");
         let chosen = logins_of_url(&settled, url, cloned.origin);
-        return plan_clone(backend, &folder, env, settled, chosen).await;
+        return plan_clone(backend, &budget, &folder, env, settled, chosen).await;
     }
     // A name another source holds is refused before anything is cloned or reused.
     if let Some(other) = list(backend).await?.into_iter().find(|w| w.name == name)
@@ -6136,11 +6212,17 @@ pub(crate) mod tests {
             ..Settled::default()
         };
         assert!(
-            plan_by_folder(|| Ok(&empty), &clone, &env, request.clone())
-                .await
-                .is_err()
+            plan_by_folder(
+                || Ok(&empty),
+                &Budget::default(),
+                &clone,
+                &env,
+                request.clone()
+            )
+            .await
+            .is_err()
         );
-        let (_, plan) = plan_by_folder(|| Ok(&backend), &clone, &env, request)
+        let (_, plan) = plan_by_folder(|| Ok(&backend), &Budget::default(), &clone, &env, request)
             .await
             .unwrap();
         assert!(plan.from_url && plan.choice == Logins::HOST);
@@ -8083,5 +8165,86 @@ pub(crate) mod tests {
         let helper = backend.created.lock().unwrap()[0].clone();
         assert_eq!(helper.mounts[0].kind, crate::MountKind::Bind);
         assert_eq!(helper.security_opt, ["label=disable"]);
+    }
+
+    /// The bound a test gives a folder it holds after its first reads, and what a start may take
+    /// beyond it.
+    const HELD_FOR: std::time::Duration = std::time::Duration::from_millis(20);
+    const MARGIN: std::time::Duration = std::time::Duration::from_secs(3);
+
+    /// Runs `run` with `folder` held after each count of answered reads, from one on, until a run
+    /// meets no held read and answers. Asserts that each run before fails within the bound, with
+    /// the error that names `late` and the bound, and gives how many runs failed.
+    async fn held_after_each_read<T: std::fmt::Debug>(
+        folder: &Path,
+        late: &Path,
+        mut run: impl AsyncFnMut() -> Result<T, CoreError>,
+    ) -> usize {
+        for answered in 1..100 {
+            let held = crate::bounded::hold_after(folder, HELD_FOR, answered);
+            let began = std::time::Instant::now();
+            let ran = run().await;
+            let took = began.elapsed();
+            drop(held);
+            let Err(error) = ran else {
+                return answered - 1;
+            };
+            let error = error.to_string();
+            let said = crate::bounded::late(late, HELD_FOR);
+            assert!(error.contains(&said), "after {answered} reads: {error}");
+            assert!(took < HELD_FOR + MARGIN, "after {answered} reads: {took:?}");
+        }
+        panic!("the folder was read more than 100 times");
+    }
+
+    // Verifies: API-host-folders-listed-by-name
+    #[tokio::test]
+    async fn a_start_gives_up_its_folder_at_any_read_after_the_first() {
+        let source = folder("held-later", "alpha", IMAGE);
+        let text = source.display().to_string();
+        let failed = held_after_each_read(&source, &source, async || {
+            let backend = FakeBackend::default();
+            let connect = || Ok(&backend);
+            start(
+                connect,
+                &text,
+                None,
+                "1:1",
+                &no_env,
+                Request::default(),
+                &|_| {},
+            )
+            .await
+        })
+        .await;
+        // After its first read the folder is read for its links, for its GitHub remote, for its
+        // Definition, and for the container it has; each is given up.
+        assert_eq!(failed, 4);
+    }
+
+    // Verifies: API-host-folders-listed-by-name ARC-workspace-paths-and-clone-targets
+    #[tokio::test]
+    async fn a_clone_into_a_host_folder_gives_it_up_at_the_read_of_its_config_and_after() {
+        let (home, env) = env_with_home("held-clone");
+        let root = cloned_into("held-clone", IMAGE);
+        let clone = root.join("hello");
+        let failed = held_after_each_read(&root, &clone, async || {
+            let backend = FakeBackend::default();
+            let into = Some(root.as_path());
+            plan_url_with(
+                &backend,
+                URL,
+                into,
+                "1:1",
+                &env,
+                Request::default(),
+                &|_| {},
+            )
+            .await
+        })
+        .await;
+        // After the folder is made: its `.git/config`, its links, and its Definition.
+        assert_eq!(failed, 3);
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

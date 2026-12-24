@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{LOCATIONS, Mount, MountKind};
 
+use crate::bounded::Budget;
 use crate::clones::{self, Provenance};
-use crate::{Backend, ContainerSpec, CoreError, bounded};
+use crate::{Backend, ContainerSpec, CoreError};
 
 /// The volume that holds the clones of Git URLs (ARC-workspace-paths-and-clone-targets §5).
 pub const VOLUME: &str = "dc-projects";
@@ -98,6 +99,19 @@ pub async fn clone<B: Backend>(
     host_user: &str,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Cloned, CoreError> {
+    clone_within(backend, &Budget::default(), url, target, host_user, env).await
+}
+
+/// `clone`, with each read of a host folder made within `budget`, such as the budget of the start
+/// that plans the clone after.
+pub(crate) async fn clone_within<B: Backend>(
+    backend: &B,
+    budget: &Budget,
+    url: &str,
+    target: &Target,
+    host_user: &str,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<Cloned, CoreError> {
     let name = repo_name(url)?;
     let (mount, user, config, folder) = match target {
         Target::Volume => {
@@ -108,12 +122,13 @@ pub async fn clone<B: Backend>(
         Target::Host(parent) => {
             // Made where the preview names it, also below a link (§5), and given up where the
             // folder does not answer, such as one on a network mount that hangs.
-            let parent = bounded::read_folder(parent, bounded::PATIENCE, |parent| {
-                let parent = host_parent(parent);
-                std::fs::create_dir_all(&parent)?;
-                Ok(parent)
-            })
-            .await?;
+            let parent = budget
+                .read(parent, |parent| {
+                    let parent = host_parent(parent);
+                    std::fs::create_dir_all(&parent).map_err(CoreError::Io)?;
+                    Ok(parent)
+                })
+                .await?;
             let folder = parent.join(&name);
             let mount = Mount {
                 kind: MountKind::Bind,
@@ -130,9 +145,13 @@ pub async fn clone<B: Backend>(
                 host_user.to_string()
             };
             // A link there would show another clone's origin and mark as this one's.
-            let config = folder.join(".git/config");
-            refuse_host_links(&folder, &config)?;
-            let config = std::fs::read_to_string(config).ok();
+            let config = budget
+                .read(&folder, |folder| {
+                    let config = folder.join(".git/config");
+                    refuse_host_links(folder, &config)?;
+                    Ok(std::fs::read_to_string(config).ok())
+                })
+                .await?;
             (mount, user, config, Some(folder))
         }
     };
@@ -162,7 +181,9 @@ pub async fn clone<B: Backend>(
         };
     }
     if let Some(folder) = &folder {
-        refuse_taken(folder, url)?;
+        let url = url.to_string();
+        let taken = move |folder: &Path| Ok(refuse_taken(folder, &url));
+        budget.read(folder, taken).await??;
     }
     // Without a record the clone is made all the same, and stays unknown.
     let (mark, origin) = match clones::record(env, url, folder.as_deref()) {
@@ -189,7 +210,17 @@ pub async fn clone<B: Backend>(
         // git removes what it made of a clone that failed. Brood removes nothing here: what lies in
         // a host folder may be the user's. A git that was killed leaves a part, which would pass as
         // the clone at the next start.
-        let left = folder.filter(|f| refuse_taken(f, url).is_err());
+        let mut left = None;
+        if let Some(folder) = folder {
+            let url = url.to_string();
+            let taken = move |folder: &Path| Ok(refuse_taken(folder, &url).is_err());
+            // A folder that does not answer now is named all the same.
+            left = budget
+                .read(&folder, taken)
+                .await
+                .unwrap_or(true)
+                .then_some(folder);
+        }
         let left = left.map_or(String::new(), |folder| {
             format!(
                 "; {} may hold a part of the clone: remove it before the next start",
@@ -399,16 +430,41 @@ pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<b
 
 /// Refuses the clone in the host folder `folder` where its `origin` was changed since Brood made it
 /// (SEC-logins-host-or-none §17).
+#[cfg(test)]
 pub(crate) fn check_host_clone(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<(), CoreError> {
+    check_host_config(folder, &host_config(folder)?, env)
+}
+
+/// `check_host_clone`, with the folder read within `budget`.
+pub(crate) async fn check_host_clone_within(
+    budget: &Budget,
+    folder: &Path,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<(), CoreError> {
+    let config = budget.read(folder, host_config).await?;
+    check_host_config(folder, &config, env)
+}
+
+/// The text of the `.git/config` of the clone `folder` on the host, empty where it has none, with
+/// no symbolic link on the way.
+fn host_config(folder: &Path) -> Result<String, CoreError> {
     let config = folder.join(".git/config");
     refuse_host_links(folder, &config)?;
-    let config = std::fs::read_to_string(config).unwrap_or_default();
-    if let Some(url) = origin_of(&config) {
+    Ok(std::fs::read_to_string(config).unwrap_or_default())
+}
+
+/// Checks the `.git/config` text `config` of the clone `folder`, as `check_host_clone` says.
+fn check_host_config(
+    folder: &Path,
+    config: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<(), CoreError> {
+    if let Some(url) = origin_of(config) {
         let place = folder.display().to_string();
-        clones::origin(env, mark_of(&config).as_deref(), &url, Some(folder), &place)?;
+        clones::origin(env, mark_of(config).as_deref(), &url, Some(folder), &place)?;
     }
     Ok(())
 }
