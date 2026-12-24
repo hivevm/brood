@@ -1037,6 +1037,8 @@ The sidebar lists every Workspace with its state and its use, kept live. *New*, 
 foot, starts one from a folder, which a dialog helps to choose, or from a Git URL. The UI starts a
 Git URL without a login unless a [trusted source](#trusted-sources) names it, or you turn its
 switch, and always without its host command; use `brood up --allow-host-command` for that.
+*About*, in the same menu, says in brief what Brood is and names the version of the `brood serve`
+that serves the page.
 
 The start form tells which login each program gets, and why. For a local folder, and for a Git URL
 that a trusted source matches, it offers a switch for `gh`'s login. Its preset is what a start

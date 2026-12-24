@@ -391,6 +391,14 @@ runs. Each reads from `/proc`:
 
 `daemon` is `null` where none runs.
 
+### `GET /api/v1/version`
+
+The version of this `brood serve`, which the web UI's *About* shows:
+
+```json
+{ "version": "0.9.1" }
+```
+
 ## Streams
 
 The streams are WebSockets on the same port, with the same token.
@@ -1000,5 +1008,6 @@ asked. Below them it lists the volumes and the
 networks of the engine, grouped the same way, and shows the facts and the users of the one selected.
 It measures the storage of the Workspace or the container whose details are open, again after a
 rest, and at once on a click. At the foot of the list it shows the used and the free space of the
-engine's disks, and how many CPUs the engine offers. It uses the endpoints and streams above, and
+engine's disks, and how many CPUs the engine offers. *About*, in the menu there, says what Brood is
+and names the version of `brood serve`. It uses the endpoints and streams above, and
 nothing else.

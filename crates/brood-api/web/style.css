@@ -347,7 +347,7 @@ main {
 #start-git-row .pick { flex: 0 0 12rem; }
 .settings .setting .with-button { flex: 0 0 auto; }
 
-#folder-chooser, #rebuild {
+#folder-chooser, #rebuild, #about {
   width: min(36rem, calc(100vw - 2rem));
   padding: 1.1rem;
   color: var(--text);
@@ -355,12 +355,12 @@ main {
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
-#folder-chooser::backdrop, #rebuild::backdrop { background: rgb(0 0 0 / 0.35); }
-#folder-chooser h2, #rebuild h2 { margin: 0 0 0.6rem; font: 500 1.25rem/1.2 "Hanken Grotesk", system-ui, sans-serif; }
+#folder-chooser::backdrop, #rebuild::backdrop, #about::backdrop { background: rgb(0 0 0 / 0.35); }
+#folder-chooser h2, #rebuild h2, #about h2 { margin: 0 0 0.6rem; font: 500 1.25rem/1.2 "Hanken Grotesk", system-ui, sans-serif; }
 #folder-chooser .entries { height: min(22rem, 50vh); margin-top: 0.5rem; }
-#folder-chooser p, #rebuild p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
-#folder-chooser .row, #rebuild .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
-#rebuild .row { margin-top: 1rem; }
+#folder-chooser p, #rebuild p, #about p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
+#folder-chooser .row, #rebuild .row, #about .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
+#rebuild .row, #about .row { margin-top: 1rem; }
 #start fieldset { margin: 0.6rem 0 0; padding: 0.3rem 0.8rem 0.6rem; border: 1px solid var(--line); border-radius: 0.6rem; }
 #start legend { padding: 0 0.3rem; font-size: 0.85rem; color: var(--muted); }
 #start-logins { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0.6rem 0; }

@@ -1017,6 +1017,7 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         ("/api/v1/workspaces/alpha/terminal", vec![]),
         ("/api/v1/workspaces/alpha/sessions", vec![]),
         ("/api/v1/settings", vec![]),
+        ("/api/v1/version", vec![]),
         ("/api/v1/usual-logins", vec![]),
         ("/api/v1/workspaces/alpha/process?session=1", vec![]),
         (
@@ -5482,6 +5483,21 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     let (status, body) = engine().await;
     assert_eq!(status, 502, "{body}");
     assert!(body["error"].is_string(), "{body}");
+}
+
+// Verifies: API-ui-through-local-http-api
+#[tokio::test(flavor = "multi_thread")]
+async fn the_version_of_brood_serve_is_answered() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let (status, body) = served.send("GET", "/api/v1/version").await;
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        (status, body),
+        (
+            200,
+            serde_json::json!({ "version": env!("CARGO_PKG_VERSION") })
+        )
+    );
 }
 
 /// The chat shows what Claude Code thinks. No test here can run the page either: what it asks for

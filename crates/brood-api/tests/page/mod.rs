@@ -1857,6 +1857,50 @@ async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn about_in_the_menu_says_what_brood_is_and_names_the_version_of_brood_serve() {
+    //! Verifies: API-ui-through-local-http-api
+    let (home, _, claude) = conversations("page-about");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "about").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-about') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('app-menu-button').click()")
+        .await;
+    page.until("document.getElementById('app-menu').matches(':popover-open')")
+        .await;
+    page.run("document.getElementById('open-about').click()")
+        .await;
+    let version = format!("brood serve {}", env!("CARGO_PKG_VERSION"));
+    page.until(&format!(
+        "document.getElementById('about').open \
+         && document.getElementById('about-version').textContent === {version:?}"
+    ))
+    .await;
+    let text = page
+        .ask("document.getElementById('about').textContent")
+        .await
+        .unwrap();
+    let text = text.as_str().unwrap();
+    assert!(text.contains("Dev Containers side by side"), "{text}");
+    assert!(
+        !page
+            .ask("document.getElementById('app-menu').matches(':popover-open')")
+            .await
+            .unwrap()
+            .as_bool()
+            .unwrap(),
+        "the menu stays open behind the dialog"
+    );
+    page.run("document.getElementById('about-close').click()")
+        .await;
+    page.until("!document.getElementById('about').open").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code() {
     //! Verifies: OPS-one-collector-shown-per-signal G-37
     let (home, _, claude) = conversations("page-telemetry");

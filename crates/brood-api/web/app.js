@@ -193,6 +193,24 @@ $("app-menu").addEventListener("click", (event) => {
   if (event.target.closest("button")) $("app-menu").hidePopover();
 });
 
+// About, in the same menu: what Brood is, and the version of the brood serve that serves the page,
+// asked each time it opens, so that a server restarted with another version shows that one.
+$("open-about").addEventListener("click", async () => {
+  $("about-version").textContent = "";
+  $("about").showModal();
+  let answered = null;
+  try {
+    const response = await fetch("/api/v1/version");
+    if (response.ok) answered = await response.json();
+  } catch {
+    // No answer: the line says the version is unknown.
+  }
+  $("about-version").textContent = answered
+    ? `brood serve ${answered.version}`
+    : "The version is unknown: brood serve did not answer.";
+});
+$("about-close").addEventListener("click", () => $("about").close());
+
 $("new").addEventListener("click", () => {
   showMiddle("new");
   render();

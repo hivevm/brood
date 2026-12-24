@@ -426,6 +426,7 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/usage", get(usage_of_all::<B>))
         .route("/api/v1/usage/brood", get(usage_of_brood::<B>))
+        .route("/api/v1/version", get(version))
         .route("/api/v1/workspaces/{name}/usage", get(usage_of_one::<B>))
         .route(
             "/api/v1/workspaces/{name}/storage",
@@ -1135,6 +1136,11 @@ async fn usage_of_brood<B: Backend>(State(shared): State<Arc<Shared<B>>>) -> Res
         "daemon": daemon.map(|p| usage::process_json(&p)),
     }))
     .into_response()
+}
+
+/// `GET /api/v1/version`: the version of this `brood serve`, which the web UI's *About* shows.
+async fn version() -> Response {
+    axum::Json(serde_json::json!({ "version": env!("CARGO_PKG_VERSION") })).into_response()
 }
 
 /// `GET /api/v1/workspaces/{name}/usage`: what the running Workspace `name` uses now, with the
