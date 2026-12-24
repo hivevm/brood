@@ -396,7 +396,7 @@ runs. Each reads from `/proc`:
 The version of this `brood serve`, which the web UI's *About* shows:
 
 ```json
-{ "version": "0.9.1" }
+{ "version": "0.10.0" }
 ```
 
 ## Streams
