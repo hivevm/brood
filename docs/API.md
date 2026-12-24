@@ -607,7 +607,9 @@ holds the URL's clone already, the start keeps that clone, which the preview doe
 `folder` is the folder a start of a local folder records as the Workspace's source, with its
 symbolic links resolved and without a trailing slash, or `null` for a Git URL and for a folder the
 start refuses, such as one that is not there. A request
-without `source` gets `400`, and settings that cannot be read get `500`.
+without `source` gets `400`, and settings that cannot be read get `500`. A folder that does not
+answer within 10 seconds, such as one on a network mount that hangs, gets `504`, with an `error`
+that names the folder and the bound, as a start of it fails.
 
 ### `GET /api/v1/start`
 

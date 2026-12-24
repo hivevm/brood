@@ -145,7 +145,11 @@ The seven crates and the edges allowed between them are
   rebuild alike
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
   `git` clones a Git URL by a helper container
-  ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `display`
+  ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `bounded`
+  reads a folder of the host in a thread of its own and gives it up after 10 seconds. The API's
+  listing of the host's folders takes that bound from
+  ([API-host-folders-listed-by-name](adr/API-host-folders-listed-by-name.md)). A start's folder
+  and the start preview follow the same bound, which no ADR decides. Its module `display`
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives
   them to it, and writes and removes its X11 cookie
   ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)), and its module `opener`

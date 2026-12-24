@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{LOCATIONS, Mount, MountKind};
 
 use crate::clones::{self, Provenance};
-use crate::{Backend, ContainerSpec, CoreError};
+use crate::{Backend, ContainerSpec, CoreError, bounded};
 
 /// The volume that holds the clones of Git URLs (ARC-workspace-paths-and-clone-targets §5).
 pub const VOLUME: &str = "dc-projects";
@@ -106,9 +106,14 @@ pub async fn clone<B: Backend>(
             (volume_mount(), "0".to_string(), config, None)
         }
         Target::Host(parent) => {
-            // Made where the preview names it, also below a link (§5).
-            let parent = host_parent(parent);
-            std::fs::create_dir_all(&parent).map_err(CoreError::Io)?;
+            // Made where the preview names it, also below a link (§5), and given up where the
+            // folder does not answer, such as one on a network mount that hangs.
+            let parent = bounded::read_folder(parent, bounded::PATIENCE, |parent| {
+                let parent = host_parent(parent);
+                std::fs::create_dir_all(&parent)?;
+                Ok(parent)
+            })
+            .await?;
             let folder = parent.join(&name);
             let mount = Mount {
                 kind: MountKind::Bind,

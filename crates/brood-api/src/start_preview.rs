@@ -3,14 +3,14 @@
 //! is a Git URL, the folder it clones into, and the name and the folder of the Workspace
 //! (ARC-workspace-paths-and-clone-targets §2, §5).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use brood_core::{Backend, git, settings, workspace};
+use brood_core::{Backend, bounded, git, settings, workspace};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -35,28 +35,53 @@ pub(crate) async fn preview<B: Backend + 'static>(
     };
     let env = shared.env.clone();
     let git_url = git::is_url(&source);
-    let named = source.clone();
-    let read = move || -> Result<_, settings::SettingsError> {
-        let kept = settings::Kept::read(&|n| env(n))?;
-        if !git_url {
-            // The folder as a start records it, where it starts one; it starts no relative one.
-            let named = Path::new(&named);
-            let folder = named
-                .is_absolute()
-                .then(|| workspace::source_folder(named).ok());
-            let folder = folder.flatten();
-            return Ok((None, false, folder));
-        }
-        let (into, from_setting) =
-            kept.clone_into(&named, into.as_deref().map(std::ffi::OsStr::new));
-        // The folder as a start records it, also one the start makes first.
-        let into = into.map(|i| git::host_parent(&i));
-        Ok((into, from_setting, None))
-    };
-    let (into, from_setting, folder) = match tokio::task::spawn_blocking(read).await {
-        Ok(Ok(into)) => into,
+    let kept = match tokio::task::spawn_blocking(move || settings::Kept::read(&|n| env(n))).await {
+        Ok(Ok(kept)) => kept,
         Ok(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+    };
+    let (into, from_setting) = if git_url {
+        kept.clone_into(&source, into.as_deref().map(std::ffi::OsStr::new))
+    } else {
+        (None, false)
+    };
+    // The folder as a start records it: the one a Git URL clones into, also one the start makes
+    // first, or the local folder, where a start takes it; it starts no relative one. It is given
+    // up as a start gives it up.
+    let asked = if git_url {
+        into
+    } else {
+        Some(PathBuf::from(&source)).filter(|named| named.is_absolute())
+    };
+    let resolved = match asked {
+        None => None,
+        Some(asked) => {
+            let read = bounded::within(bounded::PATIENCE, {
+                let asked = asked.clone();
+                move || {
+                    Ok(if git_url {
+                        Some(git::host_parent(&asked))
+                    } else {
+                        workspace::source_folder(&asked).ok()
+                    })
+                }
+            });
+            match read.await {
+                Some(Ok(resolved)) => resolved,
+                Some(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
+                None => {
+                    return error(
+                        StatusCode::GATEWAY_TIMEOUT,
+                        bounded::late(&asked, bounded::PATIENCE),
+                    );
+                }
+            }
+        }
+    };
+    let (into, folder) = if git_url {
+        (resolved, None)
+    } else {
+        (None, resolved)
     };
     let name = if git_url {
         git::repo_name(&source).ok()

@@ -11,12 +11,10 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use brood_core::Backend;
+use brood_core::bounded::{PATIENCE, late, within};
 use serde::{Deserialize, Serialize};
 
 use crate::{Shared, error};
-
-/// How long a folder may take to answer, such as one on a network mount (§5).
-const PATIENCE: Duration = Duration::from_secs(10);
 
 /// How long the links in a folder may take together. One that has not answered by then, such as a
 /// link to a mount that hangs, is left out (§2). It is far below `PATIENCE`, so that the folder is
@@ -63,10 +61,7 @@ pub(crate) async fn list<B: Backend>(
     match within(PATIENCE, move || listing(&folder, Path::is_dir)).await {
         None => error(
             StatusCode::GATEWAY_TIMEOUT,
-            format!(
-                "{path} did not answer within {} seconds",
-                PATIENCE.as_secs()
-            ),
+            late(Path::new(&path), PATIENCE),
         ),
         Some(Ok(listing)) => axum::Json(listing).into_response(),
         Some(Err(e)) => error(status_of(e.kind()), format!("{path}: {e}")),
@@ -81,29 +76,6 @@ fn status_of(kind: ErrorKind) -> StatusCode {
         ErrorKind::PermissionDenied => StatusCode::FORBIDDEN,
         ErrorKind::InvalidInput => StatusCode::BAD_REQUEST,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
-    }
-}
-
-/// What `read` returns, or none where it takes longer than `patience`. It runs in a thread of its
-/// own: the runtime waits at its end for a thread of its pool, so a mount that hangs would keep
-/// `brood serve` from stopping.
-pub(crate) async fn within<T: Send + 'static>(
-    patience: Duration,
-    read: impl FnOnce() -> Result<T, Error> + Send + 'static,
-) -> Option<Result<T, Error>> {
-    let (answer, answered) = tokio::sync::oneshot::channel();
-    let thread = std::thread::Builder::new()
-        .name("host-folders".into())
-        .spawn(move || {
-            let _ = answer.send(read());
-        });
-    if let Err(e) = thread {
-        return Some(Err(e));
-    }
-    match tokio::time::timeout(patience, answered).await {
-        Ok(Ok(result)) => Some(result),
-        Ok(Err(_)) => Some(Err(Error::other("the read ended without an answer"))),
-        Err(_) => None,
     }
 }
 
@@ -228,19 +200,6 @@ mod tests {
         expected.push("folder".into());
         expected.sort();
         assert_eq!(listed.unwrap().folders, expected);
-    }
-
-    // Verifies: API-host-folders-listed-by-name
-    #[tokio::test]
-    async fn a_read_that_hangs_is_given_up() {
-        let (hold, held) = std::sync::mpsc::channel::<()>();
-        let answer = within(Duration::from_millis(20), move || {
-            let _ = held.recv();
-            Ok(())
-        })
-        .await;
-        assert!(answer.is_none());
-        drop(hold);
     }
 
     // Verifies: API-host-folders-listed-by-name

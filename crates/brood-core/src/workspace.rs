@@ -1052,6 +1052,12 @@ pub(crate) async fn plan_by_folder<'b, B: Backend + 'b>(
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     settled: Settled,
 ) -> Result<(&'b B, Plan), CoreError> {
+    // A folder that does not answer, such as one on a network mount that hangs, fails the start
+    // before anything reads it; one a start refuses is refused below.
+    crate::bounded::read_folder(source, crate::bounded::PATIENCE, |source| {
+        Ok(std::fs::metadata(source).ok())
+    })
+    .await?;
     let local = |settled: Settled| {
         let chosen = settled.logins_of_folder(source);
         plan_folder(source, env, false, settled, chosen)
