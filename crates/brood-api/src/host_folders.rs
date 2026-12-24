@@ -223,7 +223,7 @@ mod tests {
         assert_eq!(found.unwrap().len(), 800);
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded API-host-folders-listed-by-name
     #[tokio::test]
     async fn a_listing_while_the_bounded_reads_are_all_pending_is_refused_at_once() {
         let pending: &'static Pending = Box::leak(Box::default());

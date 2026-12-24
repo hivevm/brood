@@ -1,5 +1,5 @@
 //! A read of the host's folders bounded in time, since a folder on a network mount that does not
-//! answer blocks whoever reads it (API-host-folders-listed-by-name §5).
+//! answer blocks whoever reads it (API-host-folder-reads-bounded).
 
 use std::io::Error;
 use std::path::{Path, PathBuf};
@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use crate::CoreError;
 
 /// How long a folder of the host may take to answer, such as one on a network mount: the bound of
-/// the listing of the host's folders (API-host-folders-listed-by-name §5). A start and the start
-/// preview follow the same bound; no ADR decides it for them.
+/// the listing of the host's folders, the start preview, and the budget of a start
+/// (API-host-folder-reads-bounded §1, §2).
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Why a bounded read has no answer.
@@ -361,7 +361,7 @@ mod tests {
         Box::leak(Box::default())
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded API-host-folders-listed-by-name
     #[tokio::test]
     async fn a_read_that_hangs_is_given_up() {
         let (hold, held) = std::sync::mpsc::channel::<()>();
@@ -415,7 +415,7 @@ mod tests {
         assert!(matches!(failed, Ok(Err(_))), "{failed:?}");
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded
     #[tokio::test]
     async fn the_reads_of_a_budget_share_its_bound_and_the_time_between_them_is_not_counted() {
         let folder = Path::new("/mnt/net/budget");
@@ -491,7 +491,7 @@ mod tests {
         assert!(!called.load(Ordering::SeqCst));
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded
     #[tokio::test]
     async fn a_read_beyond_the_given_up_reads_that_are_pending_fails_at_once_and_is_not_called() {
         let pending = own();
@@ -513,7 +513,7 @@ mod tests {
         drop(held);
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded
     #[tokio::test]
     async fn reads_that_run_count_before_they_are_given_up() {
         let pending = own();
@@ -539,7 +539,7 @@ mod tests {
         assert_eq!(*pending.reads(), 0);
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded
     #[tokio::test]
     async fn a_given_up_read_that_answers_late_frees_its_place() {
         let pending = own();
@@ -564,7 +564,7 @@ mod tests {
         drop(held_many);
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded
     #[tokio::test]
     async fn a_given_up_read_that_panics_frees_its_place() {
         let pending = own();
@@ -588,7 +588,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded
     #[tokio::test]
     async fn a_hold_lets_the_reads_it_was_told_answer_and_holds_the_later_ones() {
         let folder = Path::new("/mnt/held-after-a-read/src");
@@ -604,7 +604,7 @@ mod tests {
         drop(held);
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded
     #[tokio::test]
     async fn a_folder_a_test_holds_is_given_up_under_its_bound_and_no_other() {
         let folder = Path::new("/mnt/held-by-a-test/src");

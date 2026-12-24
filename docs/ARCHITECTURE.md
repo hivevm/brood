@@ -146,15 +146,14 @@ The seven crates and the edges allowed between them are
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module
   `git` clones a Git URL by a helper container
   ([ARC-git-urls-cloned-by-helper](adr/ARC-git-urls-cloned-by-helper.md)). Its module `bounded`
-  reads a folder of the host in a thread of its own and gives it up after 10 seconds. Its bound is
-  the one [API-host-folders-listed-by-name](adr/API-host-folders-listed-by-name.md) decides for the
-  API's listing of the host's folders. A start's folder
-  and the start preview follow the same bound, which no ADR decides. A start, a rebuild, and a
-  clone into a host folder read their folder within one `Budget` of that bound, from its first
-  read on; the engine's calls between the reads do not count against it. At most 16 of its reads
-  run at once in the process, those of the API's listing, the start preview, and the disks
-  included. A read counts from its thread's start until it answers, also once given up, and one
-  more is refused at once. Its module `display`
+  reads a folder of the host in a thread of its own and gives it up after 10 seconds
+  ([API-host-folder-reads-bounded](adr/API-host-folder-reads-bounded.md)). The API's listing of
+  the host's folders, a start's folder, and the start preview follow that bound. A start, a
+  rebuild, and a clone into a host folder read their folder within one `Budget` of that bound,
+  from its first read on; the engine's calls between the reads do not count against it. At most
+  16 of its reads run at once in the process, those of the API's listing, the start preview, and
+  the disks included. A read counts from its thread's start until it answers, also once given
+  up, and one more is refused at once. Its module `display`
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives
   them to it, and writes and removes its X11 cookie
   ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)), and its module `opener`

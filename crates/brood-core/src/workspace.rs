@@ -6238,7 +6238,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: API-host-folders-listed-by-name SEC-logins-host-or-none
+    // Verifies: API-host-folder-reads-bounded SEC-logins-host-or-none
     #[tokio::test]
     async fn a_recorded_clone_that_does_not_answer_is_not_told_to_be_started_as_a_local_folder() {
         let (home, env) = env_with_home("by-folder-held");
@@ -8244,7 +8244,7 @@ pub(crate) mod tests {
         panic!("the folder was read more than 100 times");
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded
     #[tokio::test]
     async fn a_start_gives_up_its_folder_at_any_read_after_the_first() {
         let source = folder("held-later", "alpha", IMAGE);
@@ -8269,7 +8269,7 @@ pub(crate) mod tests {
         assert_eq!(failed, 4);
     }
 
-    // Verifies: API-host-folders-listed-by-name ARC-workspace-paths-and-clone-targets
+    // Verifies: API-host-folder-reads-bounded ARC-workspace-paths-and-clone-targets
     #[tokio::test]
     async fn a_clone_into_a_host_folder_gives_it_up_at_the_read_of_its_config_and_after() {
         let (home, env) = env_with_home("held-clone");
