@@ -635,13 +635,20 @@ async fn a_start_submitted_at_once_waits_for_what_the_api_says_of_its_source() {
         Ok(json!(0))
     );
     // A Git URL starts, and the start is named as Brood names the Workspace and its folder.
-    page.run(&at_once("https://example.com/me/app.git", "/home/me/src"))
+    // The folder lies below the test's scratch folder, whose links the start resolves, as it would
+    // `/home` where that is a link.
+    let src = super::scratch()
+        .join("page-start-at-once/src")
+        .display()
+        .to_string();
+    page.run(&at_once("https://example.com/me/app.git", &src))
         .await;
     let last = "sent.filter((m) => m.source).at(-1)";
     page.until(&format!(
-        "{last}?.into === '/home/me/src' \
+        "{last}?.into === {src:?} \
          && document.getElementById('start-title').textContent === 'app' \
-         && document.getElementById('start-source').textContent === '/home/me/src/app'"
+         && document.getElementById('start-source').textContent === {:?}",
+        format!("{src}/app")
     ))
     .await;
     // A URL that names no repository has no name before the start says why.

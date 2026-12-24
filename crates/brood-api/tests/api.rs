@@ -2261,14 +2261,18 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
         );
     }
     // The setting's folder holds where the start names none; one the start names wins, and an
-    // empty one is the volume.
+    // empty one is the volume. A folder is named as the start records it, without a trailing
+    // slash.
+    let named = scratch().join("named/src");
+    let (named, typed) = (named.display().to_string(), format!("{}/", named.display()));
+    let named_app = format!("{named}/app");
     for (source, into, answer) in [
         (url, None, ("/src", true, "/src/app")),
         (scp, None, ("/src", true, "/src/app")),
         (
             url,
-            Some("/home/me/src/"),
-            ("/home/me/src/", false, "/home/me/src/app"),
+            Some(typed.as_str()),
+            (named.as_str(), false, named_app.as_str()),
         ),
     ] {
         let (status, body) = served.send("GET", &preview(source, into)).await;
@@ -2366,11 +2370,11 @@ async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_li
         .iter()
         .find_map(|c| c.labels.get("brood.source").cloned());
     assert_eq!(recorded.as_deref(), answer["clonesTo"].as_str(), "{done}");
-    // A folder that does not exist yet is named as written, as before.
-    let new = linked.join("new");
-    let (status, body) = served.send("GET", &preview(&new)).await;
+    // A folder that does not exist yet lies below the link's target too, where the start makes it.
+    let (status, body) = served.send("GET", &preview(&linked.join("new/src"))).await;
     let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(status, 200, "{answer}");
+    let new = real.join("new/src");
     assert_eq!(answer["into"], new.display().to_string(), "{answer}");
     assert_eq!(
         answer["clonesTo"],

@@ -80,11 +80,13 @@ pub struct Cloned {
 }
 
 /// The host folder `parent` that a clone into it lies in, and that its Workspace records: `parent`
-/// with its symbolic links resolved, so that `/home` linked to `/var/home` names the latter
-/// (ARC-workspace-paths-and-clone-targets §5).
-/// It fails where `parent` does not exist yet.
-pub fn host_parent(parent: &Path) -> std::io::Result<PathBuf> {
-    std::fs::canonicalize(parent)
+/// made absolute from the working folder, with its symbolic links resolved, so that `/home` linked
+/// to `/var/home` names the latter (ARC-workspace-paths-and-clone-targets §5). A folder that does
+/// not exist yet, which the clone makes first, is named by the rule of `claude::resolved`: its
+/// deepest folder that exists, resolved so, and the rest as written.
+pub fn host_parent(parent: &Path) -> PathBuf {
+    let parent = std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf());
+    std::fs::canonicalize(&parent).unwrap_or_else(|_| crate::claude::resolved(&parent))
 }
 
 /// Clones `url` into `target`, or finds the clone made before (§3, §4). The helper runs as root
@@ -104,8 +106,9 @@ pub async fn clone<B: Backend>(
             (volume_mount(), "0".to_string(), config, None)
         }
         Target::Host(parent) => {
-            std::fs::create_dir_all(parent).map_err(CoreError::Io)?;
-            let parent = host_parent(parent).map_err(CoreError::Io)?;
+            // Made where the preview names it, also below a link (§5).
+            let parent = host_parent(parent);
+            std::fs::create_dir_all(&parent).map_err(CoreError::Io)?;
             let folder = parent.join(&name);
             let mount = Mount {
                 kind: MountKind::Bind,
@@ -725,6 +728,41 @@ mod tests {
             "{error}"
         );
         assert!(folder.exists());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_clone_into_a_new_folder_under_a_link_lies_where_host_parent_names_it() {
+        //! Verifies: ARC-workspace-paths-and-clone-targets
+        // A stand-in for a host whose `/home` is a link to `/var/home`.
+        let root = std::env::temp_dir().join(format!("brood-into-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let real = root.join("var-home");
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, root.join("home")).unwrap();
+        let into = root.join("home/new/src");
+        let named = host_parent(&into);
+        let real = std::fs::canonicalize(&real).unwrap();
+        assert_eq!(named, real.join("new/src"));
+        // A `..` after a link in a folder that exists leads where the system follows it.
+        std::fs::create_dir_all(root.join("data/x")).unwrap();
+        std::fs::create_dir_all(root.join("data/src")).unwrap();
+        std::os::unix::fs::symlink(root.join("data/x"), root.join("link")).unwrap();
+        assert_eq!(
+            host_parent(&root.join("link/../src")),
+            std::fs::canonicalize(root.join("data/src")).unwrap()
+        );
+
+        let backend = crate::fake::FakeBackend::default();
+        let url = "https://git.example/team/hello";
+        let cloned = clone(&backend, url, &Target::Host(into), "1000:1000", &|_| None)
+            .await
+            .unwrap();
+        assert_eq!(cloned.folder, Some(named.join("hello")));
+        let created = backend.created.lock().unwrap();
+        let source = created[0].mounts[0].source.as_deref();
+        assert_eq!(source, Some(named.to_str().unwrap()));
+        assert!(named.is_dir());
         let _ = std::fs::remove_dir_all(root);
     }
 

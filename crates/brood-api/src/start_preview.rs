@@ -43,9 +43,8 @@ pub(crate) async fn preview<B: Backend + 'static>(
         }
         let (into, from_setting) =
             kept.clone_into(&named, into.as_deref().map(std::ffi::OsStr::new));
-        // The folder as a start records it; one that does not exist yet as written, as the start
-        // makes it first.
-        let into = into.map(|i| git::host_parent(&i).unwrap_or(i));
+        // The folder as a start records it, also one the start makes first.
+        let into = into.map(|i| git::host_parent(&i));
         Ok((into, from_setting))
     };
     let (into, from_setting) = match tokio::task::spawn_blocking(read).await {
