@@ -47,8 +47,12 @@ pub async fn within_of<T: Send + 'static>(
     let thread = std::thread::Builder::new()
         .name("bounded-read".into())
         .spawn(move || {
-            let _place = place;
-            let _ = answer.send(read());
+            // The place is free before the answer goes, so that a caller that has it can read again.
+            let read = {
+                let _place = place;
+                read()
+            };
+            let _ = answer.send(read);
         });
     if let Err(e) = thread {
         return Ok(Err(e));
