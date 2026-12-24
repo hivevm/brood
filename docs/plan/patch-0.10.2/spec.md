@@ -91,7 +91,8 @@ After 0.10.1 and the fix of the chat's model menu, the maintainer found these:
 - The count of given-up reads is a value of its own, with a cap of 16. The process has one such
   count for all its reads; a test makes one of its own, so that filling it touches no other test.
   A read beyond the cap fails at once, with an error that names the folder and says that 16 reads
-  of folders that do not answer are pending. A read that answers late frees its place.
+  of folders that do not answer are pending. A read that answers late frees its place. The start
+  preview answers it with `504`.
 - The folder a clone into a host folder lies in resolves `into` from its first component on: each
   component that exists is resolved physically, a `..` after it included. The rest, which does not
   exist yet, is kept as written, a `..` in it taken away with the name before it. The comparison of

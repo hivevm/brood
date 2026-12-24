@@ -28,7 +28,9 @@ conversation was not found; a new one began." The chat keeps its model, effort, 
 - API-chat-on-one-open-claude §5, §6, §10; API-conversations-listed-by-transcript.
 - Golden path: `openClaude`, `askState`, and `noteLost` in the page. The seam is the chat's
   stand-in `speaking_with` in the page tests, which takes any id today. The ticket teaches it to
-  answer `--resume` of an id it has no transcript for as Claude Code 2.1.352 does: it prints
+  answer `--resume` of an id it has no transcript for as Claude Code 2.1.352 did when probed on
+  2026-12-24 with `claude --resume <unknown id> -p --output-format stream-json --verbose
+  --input-format stream-json`: it prints
   `No conversation found with session ID: <id>` to stderr, writes a `result` line with
   `"subtype":"error_during_execution"` and `"startup_failure_reason":"resume_target_not_found"`,
   and ends. The case of a list that cannot be read needs a way for the test to fail that list;

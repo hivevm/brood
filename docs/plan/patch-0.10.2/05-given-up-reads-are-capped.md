@@ -8,6 +8,10 @@ no other test. With 16 of them pending, a further read fails at once, without a 
 with an error that names the folder and says that 16 reads of folders that do not answer are
 pending. A read that answers late frees its place.
 
+The start preview answers a read the cap refuses with `504` and that error, as `docs/API.md` says.
+No test decides it, since filling the process's own count would hit the API's other tests; the
+review checks it.
+
 ## Acceptance criteria
 
 - [ ] Given a count of a test's own with 16 held reads given up, when a seventeenth read is asked
@@ -18,7 +22,8 @@ pending. A read that answers late frees its place.
 
 ## Read first
 
-- Touches: `crates/brood-core/src/bounded.rs`, `docs/API.md`
+- Touches: `crates/brood-core/src/bounded.rs`, `crates/brood-api/src/start_preview.rs`,
+  `docs/API.md`
 - The spec's *Implementation decisions*: a cap of 16, one count per process.
 - From the backlog, 2026-12-24: `within` runs each read in an OS thread of its own; a read it gives
   up keeps its thread until the folder answers. Before 0.10.1 the preview's read ran on tokio's
