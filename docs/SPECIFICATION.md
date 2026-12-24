@@ -235,6 +235,11 @@ from the threats below.
   it. Measured by a test (`crates/brood-cli/tests/exec_tunnel.rs`) that runs it in a
   `scratch`-based image and, without `Listen`, finds no TCP listener and no Unix listener but
   that socket.
+- **Q-6** — Robustness against a host folder that does not answer: a start, a rebuild, a clone
+  into a host folder, the start preview, and the listing of the host's folders give up a folder
+  that does not answer within 10 seconds, and `brood serve` runs at most 16 reads of folders at
+  once. Measured by the tests of `crates/brood-core/src/bounded.rs` and of
+  `crates/brood-api/tests/api.rs` that hold the read of a folder.
 
 ## Non-Goals
 
