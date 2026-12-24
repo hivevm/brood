@@ -2597,8 +2597,9 @@ async function openClaude(workspace, chat) {
       try {
         const { models } = await claude.ask({ subtype: "initialize" });
         // The menus offer what this Claude Code knows, from now on and after a reload.
-        if (Array.isArray(models) && models.length) {
-          chat.models = keptModels(models);
+        const kept = Array.isArray(models) ? keptModels(models) : [];
+        if (kept.length) {
+          chat.models = kept;
           saveChat(name, chat);
           if (selected?.name === name && chats[name] === chat) showOptions(chat);
         }
