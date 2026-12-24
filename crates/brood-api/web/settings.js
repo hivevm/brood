@@ -441,6 +441,7 @@ function showSection(name) {
 function resetSection() {
   const own = shownOf(controls).map((control) => control.dataset.setting);
   if (own.length) change(Object.fromEntries(own.map((name) => [name, DEFAULTS[name]])));
+  // A Reset may come while focus stays in a field typed in, so no blur ends its typing.
   for (const control of shownOf(hostControls)) typing.delete(control);
   const host = shownOf(hostControls).map((control) => control.dataset.hostSetting);
   if (host.length) changeHost(Object.fromEntries(host.map((key) => [key, null])));

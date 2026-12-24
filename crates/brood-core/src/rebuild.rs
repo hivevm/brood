@@ -354,15 +354,15 @@ mod tests {
                     "pull debian",
                     "pause new0",
                     "volume brood-git-alpha",
-                    // Without Claude Code's login, its volume, made before the trial mounts it,
-                    // and the remote user asked to give it to (OPS-claude-data-kept-per-workspace
-                    // §3, §8).
+                    // Without Claude Code's login, its volume, made before the trial mounts it
+                    // (OPS-claude-data-kept-per-workspace §3, §8).
                     "volume brood-claude-alpha",
                     "create",
                     "remove new1",
                     "remove new0",
                     "create",
                     "start new2",
+                    // The remote user asked to give the volume to (§8).
                     "run new2",
                 ][..],
             ),

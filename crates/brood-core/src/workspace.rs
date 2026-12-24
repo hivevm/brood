@@ -2035,8 +2035,9 @@ async fn create<B: Backend>(
             backend.create_volume(&volume, &labels).await?;
             crate::git_config::pull_writer(backend, &plan.name).await?;
         }
-        // So is the volume of Claude Code's data, which the engine would make without the label
-        // that the next start asks of it (OPS-claude-data-kept-per-workspace §3, §8).
+        // The volume of Claude Code's data is made before any container mounts it too, the
+        // trial's included, since the engine would make it without the label that the next start
+        // asks of it (OPS-claude-data-kept-per-workspace §3, §8).
         if let Some((volume, _)) = &plan.logins.claude_volume {
             let labels = crate::claude_data::volume_labels(&plan.source);
             backend.create_volume(volume, &labels).await?;
