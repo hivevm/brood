@@ -6,17 +6,16 @@
 use std::path::Path;
 
 use crate::aside::Aside;
-use crate::display::has_display;
-use crate::logins::logins_of_label;
+use crate::kept::{Chosen, Kept};
 use crate::workspace::{
     self, Phase, Plan, Progress, Replacing, Settled, Step, Trust, Up, find, plan_url_with,
 };
 use crate::{Backend, CoreError, clones, git};
 
 /// Replaces the container of the Workspace `name` with a new one of its source and its Definition
-/// as they are now, as `request` asks, and with the logins and the display the old one had where
-/// `request` names no other (API-workspace-rebuilt-from-its-definition §1, §5). Until the new one
-/// can be created, the old one stays as it is (§4).
+/// as they are now, as `request` asks, and with the choices the old one kept, by `Kept::again`,
+/// where `request` names no other (API-workspace-rebuilt-from-its-definition §1, §5). Until the
+/// new one can be created, the old one stays as it is (§4).
 pub async fn rebuild<B: Backend>(
     backend: &B,
     name: &str,
@@ -29,14 +28,17 @@ pub async fn rebuild<B: Backend>(
     let mut settled: Settled = request.into();
     let found = find(backend, name).await?;
     let labels = backend.inspect(&found.container).await?.labels;
-    // A label naming a profile is refused, but where this rebuild names a choice (§5).
-    let had = logins_of_label(&labels, name, settled.request.logins.is_some())?;
-    settled.request.logins = settled.request.logins.take().or(had);
-    // The git configuration carries over the same way; one without the label gets a new
-    // Workspace's (SEC-git-config-in-a-volume §2, §12).
-    let had_git = crate::git_config::git_of_label(&labels, name, settled.request.git.is_some())?;
+    // A label naming no choice is refused, but where this rebuild names that choice (§5).
+    let chosen = Chosen {
+        logins: settled.request.logins.is_some(),
+        git: settled.request.git.is_some(),
+    };
+    let had = Kept::read(&labels, name, chosen)?.again();
+    // The logins and git's configuration carry over where the call names none; a container without
+    // a label gets a new Workspace's (SEC-git-config-in-a-volume §2, §12).
+    settled.request.logins = settled.request.logins.take().or(had.logins);
     // A git profile the settings no longer hold is made anew only by a choice (§12).
-    if let Some(crate::git_config::Git::Profile(gone)) = &had_git
+    if let Some(crate::git_config::Git::Profile(gone)) = &had.git
         && settled.request.git.is_none()
         && !settled.filled.git_profiles.contains_key(gone)
     {
@@ -46,7 +48,7 @@ pub async fn rebuild<B: Backend>(
              with a choice"
         )));
     }
-    settled.request.git = settled.request.git.take().or(had_git);
+    settled.request.git = settled.request.git.take().or(had.git);
     let folder = Path::new(&found.source);
     // Its container says where a source came from. One of a brood before that label does not, and
     // a repository of it counts as a Git URL's: the record may lack its clone.
@@ -54,7 +56,7 @@ pub async fn rebuild<B: Backend>(
     let from_url = origin.from_url;
     // Before the label of the source, an image could name the display in Brood's place.
     let trusted = !from_url || origin.labelled;
-    if has_display(&labels) && !trusted && !settled.request.display {
+    if had.display && !trusted && !settled.request.display {
         progress(Phase::NotApplied(
             "the display, since this container does not say whether the user or its image asked \
              for it; `brood rebuild --display` gives it"
@@ -71,7 +73,7 @@ pub async fn rebuild<B: Backend>(
         progress,
     )
     .await?;
-    let had_display = has_display(&labels) && trusted;
+    let had_display = had.display && trusted;
     let up = replace(
         backend,
         workspace::with_programs(plan, env),
@@ -521,6 +523,99 @@ mod tests {
         };
         again(&backend, &env, request, false).await.unwrap();
         assert_eq!(label(&backend), Logins::HOST.to_string());
+    }
+
+    // Verifies: API-workspace-rebuilt-from-its-definition G-38
+    // Verifies: ARC-workspaces-recorded-as-container-labels SEC-git-config-in-a-volume
+    // Verifies: OPS-claude-data-kept-per-workspace API-daemon-exposes-app-ports
+    #[tokio::test]
+    async fn a_rebuild_without_options_keeps_each_choice_of_the_old_container() {
+        use crate::git_config::Git;
+        let definition = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320",
+            "customizations": { "brood": { "hostPorts": [9222] } } }"#;
+        let (alpha, env) = source("kept", definition);
+        let backend = FakeBackend::default();
+        let request = Request {
+            logins: Some(Logins::parse("host:claude").unwrap()),
+            git: Some(Git::None),
+            ..Request::default()
+        };
+        let source = alpha.display().to_string();
+        start(
+            || Ok(&backend),
+            &source,
+            None,
+            "1:1",
+            &env,
+            request,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        let mut backend = backend;
+        let made = backend
+            .created
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .labels
+            .clone();
+        backend.info.labels = made;
+        // The display is the user's, and no host here gives it, so the rebuild names it.
+        let labels = &mut backend.info.labels;
+        labels.insert(DISPLAY_LABEL.into(), "1".into());
+        let old = Kept::read(&backend.info.labels, "alpha", Chosen::default()).unwrap();
+        let notes = Mutex::new(Vec::new());
+        let progress = |p| notes.lock().unwrap().push(format!("{p:?}"));
+        rebuild(
+            &backend,
+            "alpha",
+            "1:1",
+            &env,
+            Request::default(),
+            false,
+            &progress,
+        )
+        .await
+        .unwrap();
+        let created = backend
+            .created
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .labels
+            .clone();
+        let new = Kept::read(&created, "alpha", Chosen::default()).unwrap();
+        let notes = notes.into_inner().unwrap();
+        // Each field the old container kept, none of them a new Workspace's choice, and that the
+        // new one has it. The logins, git, and the display carry over by `Kept::again`. The folder
+        // of Claude Code's data follows the setting and the name, and the addresses and the host's
+        // ports follow the Definition (OPS-claude-data-kept-per-workspace §1, §9,
+        // API-workspace-rebuilt-from-its-definition §6): with those unchanged here, their equality
+        // pins that the rebuild keeps them. A field added to `Kept` fails to compile here until it
+        // is treated.
+        let Kept {
+            logins,
+            display,
+            git,
+            claude_data,
+            exposed,
+            host_ports,
+        } = old;
+        assert_eq!(logins, Some(Logins::parse("host:claude").unwrap()));
+        assert_eq!(new.logins, logins);
+        assert!(display);
+        assert!(notes.iter().any(|n| n.contains("cannot give")), "{notes:?}");
+        assert_eq!(git, Some(Git::None));
+        assert_eq!(new.git, git);
+        assert!(claude_data.is_some());
+        assert_eq!(new.claude_data, claude_data);
+        assert!(!exposed.is_empty());
+        assert_eq!(new.exposed, exposed);
+        assert_eq!(host_ports, [9222]);
+        assert_eq!(new.host_ports, host_ports);
     }
 
     // Verifies: OPS-claude-data-kept-per-workspace G-34 G-38

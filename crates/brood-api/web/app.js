@@ -309,18 +309,19 @@ function forgetStart(start) {
 }
 
 // Begins a start, or with `rebuild`, the name of a Workspace, the replacement of its container.
-// `had` is what that container has of logins and display, for the case that it is gone. `label`
-// names the start until it tells the Workspace's name.
+// `had` is that Workspace as the list showed it, for the case that its container is gone: its
+// `again` holds the fields of a start that keep each choice the container kept. `label` names the
+// start until it tells the Workspace's name.
 function begin({ withRemote = false, rebuild = null, had = null, ...request }, source, label = null) {
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
   // What was allowed to run on the host, or to be exposed, holds for this start alone.
-  const { hostCommand, allowExposure, ...again } = request;
+  const { hostCommand, allowExposure, ...repeated } = request;
   const start = {
     // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
     // runs.
-    request: { ...again, withRemote, rebuild, had },
+    request: { ...repeated, withRemote, rebuild, had },
     withRemote,
     source,
     label: rebuild ?? label ?? source,
@@ -432,7 +433,10 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     } else if (went === "gone") {
       // The container went meanwhile, or a rebuild before lost it, so a start makes the new one.
       const { noCache, ...rest } = request;
-      startOver({ ...rest, source, into: "", logins: request.logins ?? asChoice(had?.logins), git: request.git ?? asGit(had?.git), display: request.display || had?.display || false });
+      // What the request names wins over what the container kept
+      // (API-workspace-rebuilt-from-its-definition §5).
+      const asked = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
+      startOver({ ...had?.again, ...asked, source, into: "" });
     } else closed();
   }, closed);
 }
@@ -3536,11 +3540,10 @@ $("rebuild-workspace").addEventListener("click", () => {
   $("rebuild-anew").checked = false;
   $("rebuild-go").onclick = () => {
     $("rebuild").close();
-    begin({ rebuild: workspace.name, had: hadBy(workspace), noCache: $("rebuild-anew").checked }, workspace.source);
+    begin({ rebuild: workspace.name, had: workspace, noCache: $("rebuild-anew").checked }, workspace.source);
   };
   $("rebuild").showModal();
 });
-const hadBy = ({ logins, display, git, claudeData }) => ({ logins, display, git, claudeData });
 $("rebuild-cancel").addEventListener("click", () => $("rebuild").close());
 
 // Rebuilds the Workspace selected with the host's display, which a container gets only when it is
@@ -3559,7 +3562,7 @@ async function giveDisplay() {
     + `What runs in it ends, and what was installed in it by hand goes; ${workspace.source} and the volumes stay. `
     + "Where Brood refuses its devcontainer.json or the build fails, the container stays as it is.\n\n"
     + "Where the host has X11, any process in the Workspace can then read the screen and the keys typed.")) return;
-  begin({ rebuild: workspace.name, had: hadBy(workspace), display: true }, workspace.source);
+  begin({ rebuild: workspace.name, had: workspace, display: true }, workspace.source);
 }
 $("give-display").addEventListener("click", () => giveDisplay());
 

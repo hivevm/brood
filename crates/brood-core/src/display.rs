@@ -214,12 +214,13 @@ pub struct Start {
 /// commands that create it anew. A display the user asked for and the host lacks refuses the
 /// start; one a Definition asks for is named as not given, so that a Definition asks it of every
 /// host (§6). It names to `progress` what it does not give. A rebuild gives it where the old
-/// container `had` it (API-workspace-rebuilt-from-its-definition §5).
-pub async fn start<B: Backend>(
-    backend: &B,
+/// container `had` it (API-workspace-rebuilt-from-its-definition §5). An existing container
+/// `has` the display or not, as its labels say; a new one has neither.
+pub fn start(
     plan: &Plan,
     step: &Step,
     had: bool,
+    has: Option<bool>,
     progress: Progress<'_>,
 ) -> Result<Start, CoreError> {
     let wanted = had || wanted(plan);
@@ -244,10 +245,7 @@ pub async fn start<B: Backend>(
                 .into(),
         ));
     }
-    if let Step::Start(container) | Step::Running(container) = step
-        && wanted
-        && !has_display(&backend.inspect(container).await?.labels)
-    {
+    if wanted && has == Some(false) {
         progress(Phase::NotApplied(format!(
             "the display, which a container gets only when it is created; {}",
             crate::workspace::anew(plan, " --display")

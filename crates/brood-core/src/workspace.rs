@@ -10,7 +10,6 @@ use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 use crate::aside::Aside;
 use crate::claude::{self, Login, Shared};
 use crate::clones::{self, Provenance};
-use crate::display::has_display;
 use crate::git::{self, Target};
 use crate::host_access::{self, Allowed, HostAccess};
 use crate::host_copy::{Copies, Program};
@@ -1114,8 +1113,8 @@ async fn plan_again<B: Backend>(
     git::check_host_clone(&folder, env)
         .map_err(|e| refuse(format!("{e}. {}", host_access::made_local(&folder))))?;
     let name = container.labels.get(NAME_LABEL).unwrap_or(&container.id);
-    let has = crate::logins::logins_of_label(&container.labels, name, false)?;
-    settled.request.logins = settled.request.logins.or(has);
+    let kept = crate::kept::Kept::read(&container.labels, name, Default::default())?;
+    settled.request.logins = settled.request.logins.or(kept.logins);
     let chosen = (settled.logins_of_url(), Trust::Unasked);
     plan_clone(backend, &folder, env, settled, chosen).await
 }
@@ -1540,15 +1539,18 @@ pub(crate) async fn bring_up<B: Backend>(
     // What the binds of Claude Code's data of a stopped container need, made only once nothing
     // refuses its start: the host's folder, its own folder, and the entries bound at the top.
     let mut remade: Option<(PathBuf, PathBuf, Vec<PathBuf>)> = None;
+    // Whether an existing container has the host's display, which it keeps
+    // (SEC-host-display-for-workspace §5).
+    let mut has_display = None;
     if let Step::Start(container) | Step::Running(container) = &decision.step {
         let info = backend.inspect(container).await?;
+        // What the container keeps, read from its labels in one place; each choice this start
+        // asks otherwise is named below.
+        let kept = crate::kept::Kept::read(&info.labels, &plan.name, Default::default())?;
         // A mount the home's rule refuses keeps the container from any start, before anything
         // runs in it (SEC-home-mounted-by-named-folders §5).
         let folder = crate::host_path(&plan.definition.workspace_mount).map(Path::to_path_buf);
-        let claude_data = info
-            .labels
-            .get(crate::claude_data::DATA_LABEL)
-            .map(PathBuf::from);
+        let claude_data = kept.claude_data.clone();
         plan.held.refuse(
             &plan.name,
             &plan.definition.file,
@@ -1556,8 +1558,7 @@ pub(crate) async fn bring_up<B: Backend>(
             folder.as_deref(),
             claude_data.as_deref(),
         )?;
-        let labels = info.labels;
-        let has = crate::logins::logins_of_label(&labels, &plan.name, false)?;
+        let has = kept.logins.clone();
         // An entry speaks up only where the container has no login: one with another was asked for.
         let bare = has.as_ref().is_none_or(|has| *has == Logins::NONE);
         let given = (bare && matches!(plan.trust, Trust::Given(..))).then_some(&plan.choice);
@@ -1576,7 +1577,7 @@ pub(crate) async fn bring_up<B: Backend>(
             )));
         }
         logins = has;
-        let has_git = crate::git_config::git_of_label(&labels, &plan.name, false)?;
+        let has_git = kept.git.clone();
         if let Some(asked) = &plan.request.git
             && has_git.as_ref() != Some(asked)
         {
@@ -1590,6 +1591,23 @@ pub(crate) async fn bring_up<B: Backend>(
             )));
         }
         git = has_git;
+        // A container keeps its folder of Claude Code's data, which a change of the setting
+        // claude.dataFolder reaches only at its creation (OPS-claude-data-kept-per-workspace §1).
+        // So each start names it once the setting gives another folder, even one that asks for
+        // nothing, until the container is made anew. One from before that layout has none, and is
+        // refused or let pass by §12 there.
+        if let Some(asked) = plan.logins.claude_data.as_ref().map(|d| d.of(&plan.name))
+            && let Some(has) = claude_data.as_ref().filter(|has| **has != asked)
+        {
+            progress(Phase::NotApplied(format!(
+                "the folder {} of Claude Code's data, which a container gets only when it is \
+                 created: it has {}; {}",
+                asked.display(),
+                has.display(),
+                anew(&plan, "")
+            )));
+        }
+        has_display = Some(kept.display);
         // The engine binds no missing source: what the binds of Claude Code's data need is made
         // again at the start (OPS-claude-data-kept-per-workspace §5, §6).
         if let (Step::Start(_), Some(own)) = (&decision.step, &claude_data) {
@@ -1610,7 +1628,7 @@ pub(crate) async fn bring_up<B: Backend>(
                 remade = Some((host.to_path_buf(), own.clone(), at_top));
             }
         }
-        let held = port_set(host_ports_of(&labels));
+        let held = port_set(kept.host_ports);
         let allowed = port_set(host_ports(&plan));
         let unallowed: Vec<u16> = held
             .iter()
@@ -1653,7 +1671,7 @@ pub(crate) async fn bring_up<B: Backend>(
         }
         // A container keeps the addresses it exposes on; a Git URL's exposes only by this start's
         // permission (API-daemon-exposes-app-ports §15).
-        let held = exposed_of(&labels);
+        let held = kept.exposed;
         let allowed = exposed(&plan);
         if plan.from_url && !plan.request.allow_exposure && !held.is_empty() {
             let local = match plan.volume_clone {
@@ -1740,8 +1758,7 @@ pub(crate) async fn bring_up<B: Backend>(
     // The host's display, read before anything is pulled or created where a new container asks
     // for it (SEC-host-display-for-workspace).
     let had_display = replacing.had_display;
-    let display =
-        crate::display::start(backend, &plan, &decision.step, had_display, progress).await?;
+    let display = crate::display::start(&plan, &decision.step, had_display, has_display, progress)?;
     if plan.from_url
         && !plan.request.allow_host_ports
         && !plan.definition.brood.host_ports.is_empty()
@@ -2458,6 +2475,9 @@ pub struct Workspace {
     /// Its folder of Claude Code's data, as its label `brood.claudeData` says
     /// (OPS-claude-data-kept-per-workspace §2).
     pub claude_data: Option<String>,
+    /// What a new container is asked for to keep the choices of this one, where it is gone
+    /// (API-workspace-rebuilt-from-its-definition §5).
+    pub again: crate::kept::Again,
 }
 
 /// The Workspaces on the engine, by name (ARC-workspaces-recorded-as-container-labels §2).
@@ -2467,15 +2487,23 @@ pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> 
         .await?
         .into_iter()
         .filter_map(|c| {
+            let kept = crate::kept::Kept::listed(&c.labels);
+            let mut again = kept.again();
+            // Before the label of the source, an image could name the display in Brood's place,
+            // and a rebuild gives it only where the folder shows the source a local one
+            // (API-workspace-rebuilt-from-its-definition §5). The list reads no folder, so it
+            // names the display of such a container to no start.
+            again.display &= c.labels.contains_key(FROM_URL_LABEL);
             Some(Workspace {
                 name: c.labels.get(NAME_LABEL).filter(|n| !n.is_empty())?.clone(),
                 source: c.labels.get(SOURCE_LABEL).cloned().unwrap_or_default(),
                 state: c.state,
                 container: c.id,
-                display: has_display(&c.labels),
+                display: kept.display,
                 logins: c.labels.get(LOGINS_LABEL).cloned(),
                 git: c.labels.get(crate::git_config::GIT_LABEL).cloned(),
                 claude_data: c.labels.get(crate::claude_data::DATA_LABEL).cloned(),
+                again,
             })
         })
         .collect();
@@ -3116,6 +3144,23 @@ pub(crate) mod tests {
         assert!(names_it(&notes), "{notes:?}");
     }
 
+    // Verifies: OPS-claude-data-kept-per-workspace
+    #[tokio::test]
+    async fn a_data_folder_the_setting_moved_is_named_at_each_start_from_every_source() {
+        // The container keeps the folder of its label, and a start that asks for nothing names
+        // the folder the setting gives now, from each source.
+        let elsewhere = std::env::temp_dir().join("brood-ws-elsewhere/alpha");
+        let held = (crate::claude_data::DATA_LABEL, elsewhere.to_str().unwrap());
+        for (source, _, outcome, _, notes) in start_holding("data-moved", IMAGE, held, false).await
+        {
+            assert_eq!(outcome.unwrap().outcome, Outcome::Started, "{source}");
+            let named = notes.iter().any(|n| {
+                n.contains("of Claude Code's data") && n.contains(elsewhere.to_str().unwrap())
+            });
+            assert!(named, "{source}: {notes:?}");
+        }
+    }
+
     // Verifies: SEC-selinux-off-and-no-relabel
     #[tokio::test]
     async fn a_features_relabel_brood_cannot_read_is_refused_before_the_container_is_created() {
@@ -3170,6 +3215,7 @@ pub(crate) mod tests {
             logins: None,
             git: None,
             claude_data: None,
+            again: Default::default(),
         }
     }
 
@@ -3561,7 +3607,7 @@ pub(crate) mod tests {
         assert_eq!(created.labels[NAME_LABEL], "alpha");
         assert_eq!(created.labels[HOST_PORTS_LABEL], "");
         assert!(host_ports_of(&created.labels).is_empty());
-        assert!(!has_display(&created.labels));
+        assert!(!crate::display::has_display(&created.labels));
         // What the image tells of itself stays as the image has it.
         for kept in [features::FEATURES_LABEL, "maintainer"] {
             assert!(!created.labels.contains_key(kept), "{kept}");
@@ -4192,6 +4238,27 @@ pub(crate) mod tests {
             .map(|w| w.name)
             .collect();
         assert_eq!(names, ["alpha", "beta"]);
+    }
+
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace
+    #[tokio::test]
+    async fn the_list_names_a_display_to_a_new_start_only_where_the_container_says_its_source() {
+        // A container of a brood before the label of the source, whose image may have set the
+        // display's label, and one that says where its source came from, of a Git URL or not.
+        for (from_url, again) in [(None, false), (Some("true"), true), (Some("false"), true)] {
+            let backend = FakeBackend::with(&[("1", "alpha", "https://example.com/alpha.git")]);
+            {
+                let mut containers = backend.containers.lock().unwrap();
+                let labels = &mut containers[0].labels;
+                labels.insert(crate::display::DISPLAY_LABEL.into(), "1".into());
+                if let Some(from_url) = from_url {
+                    labels.insert(FROM_URL_LABEL.into(), from_url.into());
+                }
+            }
+            let listed = list(&backend).await.unwrap().remove(0);
+            assert!(listed.display, "{from_url:?}");
+            assert_eq!(listed.again.display, again, "{from_url:?}");
+        }
     }
 
     #[tokio::test]
@@ -5085,9 +5152,18 @@ pub(crate) mod tests {
         let (home, env) = env_with_home("kept-logins");
         let local = folder("kept-logins", "alpha", IMAGE);
         let source = local.to_str().unwrap();
-        let asked = |logins: Logins| Request {
-            logins: Some(logins),
-            ..Request::default()
+        // The test's `start` gives each start another default folder of Claude Code's data, which
+        // the start names as moved; the setting gives every start here the one the container keeps.
+        let filled = Filled {
+            claude_data: Some(home.join("data")),
+            ..Filled::default()
+        };
+        let asked = |logins: Logins| Settled {
+            request: Request {
+                logins: Some(logins),
+                ..Request::default()
+            },
+            filled: filled.clone(),
         };
         let mut backend = FakeBackend::default();
         let work = || asked(Logins::parse("host:claude").unwrap());
@@ -5114,6 +5190,87 @@ pub(crate) mod tests {
             phases
                 .iter()
                 .any(|(k, d)| *k == "not-applied" && d.contains("keeps those it was made with")),
+            "{phases:?}"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: ARC-workspaces-recorded-as-container-labels SEC-logins-given-from-host
+    // Verifies: SEC-host-display-for-workspace SEC-git-config-in-a-volume
+    // Verifies: OPS-claude-data-kept-per-workspace API-daemon-exposes-app-ports
+    // Verifies: SEC-host-ports-refuse-the-engine
+    #[tokio::test]
+    async fn a_start_names_each_kept_choice_it_asks_and_the_container_lacks() {
+        use crate::git_config::{GIT_LABEL, Git};
+        use crate::kept::{Chosen, Kept};
+        let (home, env) = env_with_home("kept-choices");
+        let definition =
+            r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#;
+        let local = folder("kept-choices", "alpha", definition);
+        let source = local.to_str().unwrap();
+        let mut backend = FakeBackend::default();
+        // One folder of Claude Code's data for every start, unless a field below changes it.
+        let filled = Filled {
+            claude_data: Some(home.join("data")),
+            ..Filled::default()
+        };
+        let settled = |request: Request| Settled {
+            request,
+            filled: filled.clone(),
+        };
+        phases_of(&backend, source, &env, settled(Request::default())).await;
+        let count = backend.created.lock().unwrap().len();
+        let made = backend.created.lock().unwrap()[count - 1].labels.clone();
+        // Each field of what the container kept: the choice it was made with, the label changed
+        // so that it lacks what this start asks, and the text of the phase that names it. A field
+        // added to `Kept` fails to compile here until it is treated.
+        let Kept {
+            logins,
+            display,
+            git,
+            claude_data,
+            exposed,
+            host_ports,
+        } = Kept::read(&made, "alpha", Chosen::default()).unwrap();
+        let mut labels = made.clone();
+        let mut request = Request::default();
+        let mut named = Vec::new();
+        assert_ne!(logins, Some(Logins::HOST));
+        request.logins = Some(Logins::HOST);
+        named.push("the logins 'host'");
+        assert!(!display);
+        request.display = true;
+        named.push("the display, which");
+        assert_eq!(git, Some(Git::Host));
+        labels.insert(GIT_LABEL.into(), "none".into());
+        request.git = Some(Git::Host);
+        named.push("the git configuration 'host'");
+        assert!(claude_data.is_some());
+        let elsewhere = home.join("elsewhere/alpha").display().to_string();
+        labels.insert(crate::claude_data::DATA_LABEL.into(), elsewhere);
+        named.push("of Claude Code's data");
+        assert!(exposed.is_empty());
+        labels.insert(EXPOSED_LABEL.into(), "0.0.0.0:4320".into());
+        named.push("the addresses of appPort");
+        assert_eq!(host_ports, [9222]);
+        labels.remove(HOST_PORTS_LABEL);
+        named.push("customizations.brood.hostPorts");
+        backend.info.labels = labels;
+        let phases = phases_of(&backend, source, &env, settled(request)).await;
+        assert_eq!(backend.created.lock().unwrap().len(), count);
+        for name in named {
+            assert!(
+                phases
+                    .iter()
+                    .any(|(k, d)| *k == "not-applied" && d.contains(name)),
+                "{name}: {phases:?}"
+            );
+        }
+        // Asked as it was made, the same container names none of them.
+        backend.info.labels = made;
+        let phases = phases_of(&backend, source, &env, settled(Request::default())).await;
+        assert!(
+            phases.iter().all(|(k, _)| *k != "not-applied"),
             "{phases:?}"
         );
         let _ = std::fs::remove_dir_all(&home);
@@ -5644,6 +5801,7 @@ pub(crate) mod tests {
             logins: None,
             git: None,
             claude_data: None,
+            again: Default::default(),
         };
         for (from_url, volume_clone) in [(false, false), (true, true), (true, false)] {
             (plan.from_url, plan.volume_clone) = (from_url, volume_clone);

@@ -572,8 +572,37 @@ pub struct WorkspaceView {
     /// (OPS-claude-data-kept-per-workspace §10).
     #[serde(rename = "claudeData")]
     pub claude_data: Option<String>,
+    /// The fields of a start that give a new container the choices this one kept, for a client
+    /// whose rebuild found the container gone (API-workspace-rebuilt-from-its-definition §5).
+    pub again: AgainView,
     /// The ports the daemon forwards for it, each with the error that keeps it closed.
     pub forwards: Vec<ForwardView>,
+}
+
+/// The choices of `kept::Again`, named as the fields of a start (`StartOptions`) name them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct AgainView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logins: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub display: bool,
+}
+
+impl From<brood_core::kept::Again> for AgainView {
+    fn from(again: brood_core::kept::Again) -> Self {
+        let brood_core::kept::Again {
+            logins,
+            git,
+            display,
+        } = again;
+        Self {
+            logins: logins.map(|l| l.to_string()),
+            git: git.map(|g| g.to_string()),
+            display,
+        }
+    }
 }
 
 /// A forwarded port as the API shows it: the port in the Workspace, served on the host's
@@ -623,6 +652,7 @@ impl From<Workspace> for WorkspaceView {
             logins: w.logins,
             git: w.git,
             claude_data: w.claude_data,
+            again: w.again.into(),
             forwards: Vec::new(),
         }
     }
@@ -1869,6 +1899,7 @@ async fn claude<B: Backend>(
         logins: None,
         git: None,
         claude_data: None,
+        again: Default::default(),
     };
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);

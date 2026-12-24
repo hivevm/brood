@@ -18,6 +18,7 @@ mod home;
 pub mod host_access;
 pub mod host_copy;
 pub mod ids;
+pub mod kept;
 pub mod logins;
 pub mod opener;
 mod place;

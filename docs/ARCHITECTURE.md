@@ -461,18 +461,19 @@ The files and processes services ride the same tunnel (G-7):
    container without that label counts as such where `clones.json` names the folder. Brood looks
    such a folder up before step 1, and one with a link on the way to its Definition too
    ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). The steps of
-   step 1 that check the Definition stand once, in `workspace::Checking`, for each source. One
-   function of the module `logins` reads the label `brood.logins`, and one of `git_config` the
-   label `brood.git`. A start of an existing container
-   and a rebuild each refuse a label it cannot read, such as one that names a profile of an older
-   Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
-   container refuses, before anything runs in it, each bind its inspection shows that the module
-   `home` lets pass by no rule but as Brood's own mount: for a container labelled
-   `brood.claudeData` and the login, Claude Code's folder and each entry at its top and the places
-   of that Workspace's own folder of Claude Code's data, so that one of an older Brood, which
-   mounted Claude Code's whole folder, is refused until its rebuild; `gh`'s `hosts.yml`,
-   the copy of git's configuration, and the display's cookie of that Workspace in Brood's state
-   folder
+   step 1 that check the Definition stand once, in `workspace::Checking`, for each source. The
+   choices a container keeps by its labels, its logins, display, git configuration, folder of
+   Claude Code's data, exposed addresses, and ports of the host, are read once, by `Kept::read` of
+   the module `kept`; a start of an existing container names each that it asks otherwise. A start
+   of an existing container and a rebuild each refuse a label of the logins or of git it cannot
+   read, such as one that names a profile of an older Brood, and name it; a rebuild that names a
+   choice makes it anew. A start of an existing container refuses, before anything runs in it, each
+   bind its inspection shows that the module `home` lets pass by no rule but as Brood's own mount:
+   for a container labelled `brood.claudeData` and the login, Claude Code's folder and each entry at
+   its top and the places of that Workspace's own folder of Claude Code's data, so that one of an
+   older Brood, which mounted Claude Code's whole folder, is refused until its rebuild; `gh`'s
+   `hosts.yml`, the copy of git's configuration, and the display's cookie of that Workspace in
+   Brood's state folder
    ([SEC-home-mounted-by-named-folders §5](adr/SEC-home-mounted-by-named-folders.md)). Brood
    refuses a name another source holds, and starts again the container of the same source where it
    is stopped. For a stopped container with Claude Code's login and its own folder of data, it
@@ -663,8 +664,9 @@ The API's `POST` on `stop` does the same with `force`
 ([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
 `brood rebuild <name> [--no-cache] [--force]` asks and refuses in the same way. The module
-`rebuild` of `brood-core` then reads the old container's logins, git configuration, and display
-from its labels. It
+`rebuild` of `brood-core` then reads the old container's choices by `Kept::read`, and carries
+over what `Kept::again` names of them, the logins, git configuration, and display; the list of
+Workspaces reports the same as `again` for the web UI's start where the container is gone. It
 plans its source by the steps of a start, and brings it up by `workspace::bring_up`, the steps
 after the refusals of a start, as a new Workspace whatever state the old container is in. The
 request of a rebuild holds no mark of one: what differs reaches those steps as

@@ -939,10 +939,10 @@ async fn the_list_answers_any_client_with_the_token() {
         serde_json::json!([
             { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha",
               "display": false, "logins": null, "git": null, "claudeData": null,
-              "forwards": [] },
+              "again": {}, "forwards": [] },
             { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta",
               "display": false, "logins": null, "git": null, "claudeData": null,
-              "forwards": [] }
+              "again": {}, "forwards": [] }
         ])
     );
 }
@@ -955,6 +955,8 @@ async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
         ("brood.display", "1"),
         ("brood.logins", "host:claude"),
         ("brood.git", "work"),
+        // It says where its source came from, so its display is the user's.
+        ("brood.from-url", "false"),
     ] {
         fake.containers.lock().unwrap()[0]
             .labels
@@ -975,6 +977,11 @@ async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     assert_eq!(list[0]["git"], "work");
     assert_eq!(list[1]["git"], serde_json::Value::Null);
     assert_eq!(list[1]["display"], false);
+    // Verifies: API-workspace-rebuilt-from-its-definition
+    // A start that makes the container anew is named each choice it kept.
+    let again = serde_json::json!({ "logins": "host:claude", "git": "work", "display": true });
+    assert_eq!(list[0]["again"], again);
+    assert_eq!(list[1]["again"], serde_json::json!({}));
     // The test's environment names no display.
     let host = get("/api/v1/host/display").await;
     assert_eq!(host["available"], false);

@@ -70,13 +70,15 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
   { "name": "brood", "source": "/home/me/src/brood", "state": "running", "container": "3f2a9c81d0e4…",
     "display": true, "logins": "host", "git": "host",
     "claudeData": "/home/me/.local/share/brood/claude/brood",
+    "again": { "logins": "host", "git": "host", "display": true },
     "forwards": [
       { "port": 8000, "host_port": 8000, "label": "App", "protocol": "http", "found": false, "error": null },
       { "port": 5173, "host_port": 5174, "label": null, "protocol": null, "found": true, "error": null }
     ] },
   { "name": "hello", "source": "https://github.com/team/hello.git", "state": "exited", "container": "9be0…",
     "display": false, "logins": "none", "git": "work",
-    "claudeData": "/home/me/.local/share/brood/claude/hello", "forwards": [] }
+    "claudeData": "/home/me/.local/share/brood/claude/hello",
+    "again": { "logins": "none", "git": "work" }, "forwards": [] }
 ]
 ```
 
@@ -90,6 +92,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `logins` | The logins its container was created with, as its label says: `host`, `none`, `host:claude`, or `host:gh`, or the text of an older Brood; null where it records none. |
 | `git` | The choice of git its container was created with, as its label says: `host`, `none`, or a git profile's name, or other text, which a start refuses ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)); null where it records none. |
 | `claudeData` | Its folder of Claude Code's data, as its label says; null for a container of an older Brood ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). |
+| `again` | The fields of a start (`logins`, `git`, `display`) that give a new container each choice this one kept, as a rebuild carries them over; a field is left out where the label records none or a text Brood cannot read. `display` is left out, too, for a container that does not say by its label `brood.from-url` where its source came from, since its image could have set the label of the display. A client whose rebuild finds the container gone starts the source with them ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)). |
 | `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, `address` where an `appPort` exposes it on another address of the host, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
 
 Status `502` with an error says the container engine could not be reached.

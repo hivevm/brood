@@ -1909,6 +1909,7 @@ mod tests {
             logins: None,
             git: None,
             claude_data: None,
+            again: Default::default(),
         };
         let error = remove_kept(&data, "api", &[workspace], true).unwrap_err();
         assert!(
@@ -2142,6 +2143,7 @@ mod tests {
             logins: None,
             git: None,
             claude_data: Some(data.join("alpha").display().to_string()),
+            again: Default::default(),
         };
         let error =
             remove_kept(&data, "alpha", std::slice::from_ref(&workspace), false).unwrap_err();
