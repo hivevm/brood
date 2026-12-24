@@ -212,7 +212,9 @@ A change of the `devcontainer.json`, its Dockerfile, or its Features reaches a W
 new container. `brood rebuild <name>` replaces it, as *Rebuild…* does in the menu beside the
 Workspace's name in the web UI. The clone or folder and the volumes stay. Its Sessions end, and what
 you installed in the container by hand goes. Where Sessions run, `brood rebuild` asks and refuses as
-`brood stop` does; `--force` rebuilds it all the same.
+`brood stop` does; `--force` rebuilds it all the same. A local folder that does not answer within
+10 seconds, such as one on a network mount that hangs, fails the rebuild, which names it, as it
+fails a start.
 
 - **A mistake costs no container.** Brood reads the definition, builds the image, and lets the
   engine create a container like the new one on trial. Where one of these fails, such as at a mount
