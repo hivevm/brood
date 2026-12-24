@@ -4,8 +4,8 @@
 `no_line_written_across_a_short_pause_arrives_twice` failed once under a full
 `cargo test --workspace` in the Dev Container; its message was not kept. The entry was dropped as
 having no cause to act on, to be filed again on a new failure. On 2026-12-24, on the branch
-`fix/0.10.1`, it failed again under a full `cargo test -p brood-api` in the Dev Container, at
-`crates/brood-api/tests/api.rs:3907`: `logged` asserted "the collector lacks …" after its 20
+`fix/0.10.1`, it failed again under a full `cargo test -p brood-api` in the Dev Container, in
+`logged` of `crates/brood-api/tests/api.rs`: it asserted "the collector lacks …" after its 20
 seconds. So a line did not arrive; none arrived twice. The next runs passed, and that branch
 touches nothing the test runs.
 

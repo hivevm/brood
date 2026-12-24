@@ -600,14 +600,14 @@ the start makes it there: `/home/me/new` is `/var/home/me/new`. A relative folde
 refuses, is named from the working folder of `brood serve`. `intoFromSetting` says whether the
 setting `start.cloneInto` gave `into`, which it does only where the query names no `into`.
 `name` is the name of the Workspace: the repository's name for a Git URL, the folder's name for a
-folder. It is `null` where the start would refuse the name.
+folder, the one its links lead to. It is `null` where the start would refuse the name.
 `clonesTo` is the folder of the clone on the host, which the Workspace names as its source, or
 `null` for a clone in the volume and for a folder. Where the setting gave `into` and the volume
 holds the URL's clone already, the start keeps that clone, which the preview does not see.
 `folder` is the folder a start of a local folder records as the Workspace's source, with its
-symbolic links resolved and without a trailing slash, or `null` for a Git URL and for a folder the
-start refuses, such as one that is not there. A request
-without `source` gets `400`, and settings that cannot be read get `500`. A folder that does not
+symbolic links resolved and without a trailing slash, or `null` for a Git URL, for a relative
+folder, and for one that is not there or is no folder. A request without `source` gets `400`,
+and settings that cannot be read get `500`. A folder that does not
 answer within 10 seconds, such as one on a network mount that hangs, gets `504`, with an `error`
 that names the folder and the bound, as a start of it fails.
 
