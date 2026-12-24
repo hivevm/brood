@@ -235,7 +235,7 @@ mod tests {
         body["error"].as_str().unwrap().to_owned()
     }
 
-    // Verifies: API-host-folder-reads-bounded API-host-folders-listed-by-name Q-6
+    // Verifies: API-host-folder-reads-bounded API-host-folders-listed-by-name
     #[tokio::test]
     async fn a_held_folder_is_listed_with_504_under_the_bound_of_its_hold() {
         let folder = own_folder("listing-held");
@@ -253,14 +253,17 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
-    // Verifies: API-host-folder-reads-bounded API-host-folders-listed-by-name Q-6
+    // Verifies: API-host-folder-reads-bounded API-host-folders-listed-by-name
     #[tokio::test]
     async fn a_listing_while_the_bounded_reads_are_all_pending_is_refused_at_once() {
         let folder = own_folder("listing-full");
         let held = brood_core::bounded::hold(&folder, Duration::from_millis(1));
         for _ in 0..brood_core::bounded::MOST_PENDING {
             let read = within_folder(&folder, PATIENCE, |_| Ok(())).await;
-            assert!(read.is_err());
+            assert_eq!(
+                read.unwrap_err(),
+                brood_core::bounded::late(&folder, Duration::from_millis(1))
+            );
         }
         while held.reads() < brood_core::bounded::MOST_PENDING {
             tokio::task::yield_now().await;

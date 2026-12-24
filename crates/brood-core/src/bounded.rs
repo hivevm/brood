@@ -315,9 +315,9 @@ impl Drop for Held {
 
 /// For tests: holds every bounded read of `folder`, and of what lies below it, until the result is
 /// dropped, and gives each such read up after `patience`, in place of the bound its caller passed.
-/// A test of a start, a clone, or the start preview so meets a folder that does not answer, under
-/// a short bound, and no other test does. The held reads count in a count of the hold's own, not
-/// in the process's, which the tests side by side share.
+/// A test of a start, a clone, the start preview, or the listing of the host's folders so meets a
+/// folder that does not answer, under a short bound, and no other test does. The held reads count
+/// in a count of the hold's own, not in the process's, which the tests side by side share.
 #[doc(hidden)]
 pub fn hold(folder: &Path, patience: Duration) -> Held {
     hold_after(folder, patience, 0)
@@ -379,6 +379,7 @@ mod tests {
         );
     }
 
+    // Verifies: API-host-folder-reads-bounded Q-6
     #[tokio::test]
     async fn a_folder_that_does_not_answer_fails_its_read_with_the_folder_and_the_bound() {
         let pending = own();

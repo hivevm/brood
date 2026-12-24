@@ -22,8 +22,12 @@ fn navigations(source: &str) -> Vec<usize> {
         .filter(|(_, line)| {
             let line: String = line.split_whitespace().collect();
             NAVIGATIONS.iter().any(|n| {
-                line.match_indices(n)
-                    .any(|(at, _)| !line[at + n.len()..].starts_with('='))
+                line.match_indices(n).any(|(at, _)| {
+                    // `location` is a word of its own, and `==` compares.
+                    let before = line[..at].chars().next_back();
+                    !before.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                        && !line[at + n.len()..].starts_with('=')
+                })
             })
         })
         .map(|(at, _)| at + 1)
@@ -31,7 +35,7 @@ fn navigations(source: &str) -> Vec<usize> {
 }
 
 /// The cases of the check: a source, and the lines it finds.
-const CASES: [(&str, &[usize]); 8] = [
+const CASES: [(&str, &[usize]); 10] = [
     ("page.ask(\"location.reload()\").await;", &[1]),
     ("let a = 1;\npage.ask(\"location.href = '/'\").await;", &[2]),
     ("page.ask(\"window.location.assign('/')\").await;", &[1]),
@@ -40,6 +44,8 @@ const CASES: [(&str, &[usize]); 8] = [
     ("page.ask(\"location.href == '/'\").await;", &[]),
     ("page.ask(\"location.hash\").await;", &[]),
     ("page.reload().await;", &[]),
+    ("let location = page.url();", &[]),
+    ("let allocation = 1;", &[]),
 ];
 
 #[test]
