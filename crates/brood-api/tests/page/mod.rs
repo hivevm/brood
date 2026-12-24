@@ -1263,8 +1263,9 @@ fn speaking(home: &std::path::Path, claude: &str) {
 /// A Claude Code as `speaking`, which asks to use `tool` with `input` for each prompt. The input
 /// must hold no `'`, since the script quotes it so. It answers `initialize` with the line of
 /// `models.json` in `home`, where there is one, Remote Control with a link, and every other control
-/// request with `{}`. It refuses to resume a conversation `home` holds no transcript of, as Claude
-/// Code 2.1.352 did when probed on 2026-12-24.
+/// request with `{}`. It writes each control request it gets to `controls`, and refuses `set_model`
+/// where `home` holds `refuses-model`. It refuses to resume a conversation `home` holds no
+/// transcript of, as Claude Code 2.1.352 did when probed on 2026-12-24.
 fn speaking_with(home: &std::path::Path, claude: &str, tool: &str, input: &Value) {
     let input = input.to_string();
     assert!(!input.contains('\''), "{input}");
@@ -1291,8 +1292,13 @@ while read -r line; do
   case "$line" in
     *'"type":"control_request"'*)
       asked=$(printf %s "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+      printf '%s\n' "$line" >>controls
       response={}
       case "$line" in
+        *'"subtype":"set_model"'*) if [ -f refuses-model ]; then
+          printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"The model cannot change now."}}\n' "$asked"
+          continue
+        fi;;
         *'"subtype":"initialize"'*) [ -f models.json ] && response=$(cat models.json);;
         *'"subtype":"remote_control","enabled":true'*) response='{"session_url":"https://claude.ai/code/session_1"}';;
       esac
@@ -1500,6 +1506,192 @@ async fn the_model_menu_offers_the_models_claude_code_names() {
     );
 }
 
+/// The models of a Claude Code where Haiku takes no effort, as `models.json` holds them.
+fn haiku_without_effort(home: &std::path::Path) {
+    let models = json!({ "models": [
+        { "value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)",
+          "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high"] },
+        { "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6",
+          "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high"] },
+        { "value": "haiku", "resolvedModel": "claude-haiku-4-5", "displayName": "Haiku 4.5" },
+    ] });
+    std::fs::write(home.join("models.json"), models.to_string()).unwrap();
+}
+
+/// The control requests Claude Code got of `subtypes`, in order, once `done` holds of them.
+async fn controls_until(
+    home: &std::path::Path,
+    subtypes: &[&str],
+    done: impl Fn(&[Value]) -> bool,
+) -> Vec<Value> {
+    let since = Instant::now();
+    loop {
+        let text = std::fs::read_to_string(home.join("controls")).unwrap_or_default();
+        let asked: Vec<Value> = text
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["request"].clone())
+            .filter(|r| subtypes.iter().any(|s| r["subtype"] == *s))
+            .collect();
+        if done(&asked) {
+            return asked;
+        }
+        assert!(since.elapsed() < WAIT, "{text}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+/// The labels of the model menu.
+async fn offered(page: &mut Page) -> Value {
+    page.run("document.getElementById('model-menu').showPopover()")
+        .await;
+    let labels = page.ask(&labels("model-menu")).await.unwrap();
+    page.run("document.getElementById('model-menu').hidePopover()")
+        .await;
+    labels
+}
+
+/// Chooses the model of the menu whose entry names `name`.
+async fn choose_model(page: &mut Page, name: &str) {
+    page.run("document.getElementById('model-menu').showPopover()")
+        .await;
+    page.run(&format!(
+        "[...document.querySelectorAll('#model-menu > button')].find((b) => b.textContent.includes('{name}')).click()"
+    ))
+    .await;
+}
+
+const SHOWN_MODEL: &str = "document.getElementById('chat-model').textContent";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_without_the_effort_resets_it_in_the_open_claude_code() {
+    let (home, _, claude) = conversations("page-model-effort");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "model-effort").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(&format!(
+        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+    ))
+    .await;
+    page.until(
+        "document.getElementById('history').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    // Claude Code is open and idle, with an effort chosen.
+    prompt(&mut page, "/effort high").await;
+    controls_until(&home, &["apply_flag_settings"], |asked| {
+        asked
+            .last()
+            .is_some_and(|r| r["settings"]["effortLevel"] == "high")
+    })
+    .await;
+    choose_model(&mut page, "Haiku 4.5").await;
+    page.until(&format!("{SHOWN_MODEL} === 'Haiku 4.5'")).await;
+    let asked = controls_until(&home, &["set_model", "apply_flag_settings"], |asked| {
+        asked.len() >= 3
+    })
+    .await;
+    assert_eq!(asked[1]["model"], "haiku", "{asked:?}");
+    assert!(asked[2]["settings"]["effortLevel"].is_null(), "{asked:?}");
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).options.effort")
+            .await,
+        Ok(json!(""))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_model_gives_back_the_effort_it_dropped() {
+    let (home, _, claude) = conversations("page-model-refused");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    std::fs::write(home.join("refuses-model"), "").unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "model-refused").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    // A dialog would stop the page; what it says shows on it.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
+        .await;
+    prompt(&mut page, "/model opus").await;
+    prompt(&mut page, "/effort high").await;
+    // Claude Code works, and waits for the permission.
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    let before = "Opus 5.6High";
+    page.until(&format!("{SHOWN_MODEL} === '{before}'")).await;
+    choose_model(&mut page, "Haiku 4.5").await;
+    page.until("document.body.textContent.includes('alert: /model: The model cannot change now.')")
+        .await;
+    page.until(&format!("{SHOWN_MODEL} === '{before}'")).await;
+    let asked = controls_until(&home, &["set_model", "apply_flag_settings"], |asked| {
+        asked.len() >= 3
+    })
+    .await;
+    assert_eq!(asked[0]["subtype"], "set_model", "{asked:?}");
+    let last = asked.last().unwrap();
+    assert_eq!(last["settings"]["effortLevel"], "high", "{asked:?}");
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).options")
+            .await
+            .map(|o| (o["model"].clone(), o["effort"].clone())),
+        Ok((json!("opus"), json!("high")))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reload_and_a_new_conversation_offer_the_kept_models() {
+    let (home, _, claude) = conversations("page-models-kept");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "models-kept").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(&format!(
+        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+    ))
+    .await;
+    page.until(
+        "document.getElementById('history').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    let kept = json!(["Opus 5.6", "Haiku 4.5", "Default (Opus 5.6)", "Effort"]);
+    // A dialog would stop the page; what it says shows on it.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
+        .await;
+    // No Claude Code answers again: the one that ran was asked once, and another would name none.
+    std::fs::remove_file(home.join("models.json")).unwrap();
+    prompt(&mut page, "/clear").await;
+    page.until("JSON.parse(localStorage.getItem('brood.chat.alpha')).process === undefined")
+        .await;
+    assert_eq!(offered(&mut page).await, kept);
+    page.run("window.before = true; location.reload()").await;
+    page.until(
+        r##"window.before === undefined && document.querySelector('#workspaces [data-name="alpha"]') !== null"##,
+    )
+    .await;
+    page.run(OPEN_CHAT).await;
+    assert_eq!(offered(&mut page).await, kept);
+    let initialized = controls_until(&home, &["initialize"], |_| true).await;
+    assert_eq!(initialized.len(), 1, "{initialized:?}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_sidebar_is_as_wide_as_claude_s() {
     let (home, _, claude) = conversations("page-sidebar");
@@ -1509,12 +1701,19 @@ async fn the_sidebar_is_as_wide_as_claude_s() {
     };
     page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
         .await;
+    let width = |id: &str| format!("document.getElementById('{id}').getBoundingClientRect().width");
     // In a window wider than 64rem, as the page tests open it.
-    assert_eq!(
-        page.ask("document.getElementById('sidebar').getBoundingClientRect().width")
-            .await,
-        Ok(json!(288))
-    );
+    assert_eq!(page.ask(&width("sidebar")).await, Ok(json!(288)));
+    // In one of 60rem too, at the page's rem of 15, where the details keep their 16rem.
+    page.call(
+        "Emulation.setDeviceMetricsOverride",
+        json!({ "width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false }),
+    )
+    .await;
+    page.run(r##"document.querySelector('#workspaces [data-name="alpha"]').click()"##)
+        .await;
+    page.until(&format!("{} === 240", width("details"))).await;
+    assert_eq!(page.ask(&width("sidebar")).await, Ok(json!(288)));
 }
 
 /// The page of a question of `AskUserQuestion` that shows, and its rows.

@@ -1387,20 +1387,22 @@ function setOption(key, value) {
   options[key] = value;
   // A model that does not take the chosen effort gets its own default.
   const efforts = key === "model" ? modelOf(chat, value)?.efforts ?? null : null;
-  const dropped = Boolean(options.effort && efforts && !efforts.includes(options.effort));
+  const { effort } = options;
+  const dropped = Boolean(effort && efforts && !efforts.includes(effort));
   if (dropped) options.effort = "";
   saveChat(selected.name, chat);
   showOptions(chat);
   const claude = held[selected.name];
   if (!claude) return;
-  applyOption(selected.name, chat, claude, key, value);
+  applyOption(selected.name, chat, claude, key, value, dropped ? effort : "");
   if (dropped) applyOption(selected.name, chat, claude, "effort", "");
 }
 
 // Hands an option to the Claude Code that is open. Where it refuses, as it does a mode without
 // limits that it was not started with, the next prompt starts another process with it. One that
-// works or that Remote Control drives keeps the option it has.
-async function applyOption(name, chat, claude, key, value) {
+// works or that Remote Control drives keeps the option it has, and gets back the effort `dropped`
+// that the refused model took away.
+async function applyOption(name, chat, claude, key, value, dropped = "") {
   const request = {
     model: { subtype: "set_model", ...(value ? { model: value } : {}) },
     effort: { subtype: "apply_flag_settings", settings: { effortLevel: value || null } },
@@ -1416,7 +1418,12 @@ async function applyOption(name, chat, claude, key, value) {
       claude.renew.add(key);
       return;
     }
-    optionsOf(chat)[key] = claude.options[key];
+    const options = optionsOf(chat);
+    options[key] = claude.options[key];
+    if (dropped && !options.effort) {
+      options.effort = dropped;
+      applyOption(name, chat, claude, "effort", dropped);
+    }
     saveChat(name, chat);
     if (selected?.name === name) showOptions(chat);
     alert(`/${key}: ${e.message}\nIt can be chosen once Claude Code is idle and Remote Control is off.`);
