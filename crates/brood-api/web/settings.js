@@ -111,11 +111,12 @@ function showTelemetry() {
 }
 
 // Shows a setting of the host. One the API did not answer, or a variable sets, takes no change.
-// One the user changed since the answer was asked for keeps what the user chose.
+// One the user changed since the answer was asked for keeps what the user chose, and so does a
+// field the user is typing in.
 function applyHost(control, setting) {
   const byVariable = setting && !["built-in", "file"].includes(setting.from);
   control.disabled = !setting || byVariable;
-  if (!isChanging(control.dataset.hostSetting)) {
+  if (!isChanging(control.dataset.hostSetting) && !typing.has(control)) {
     if (control.type === "checkbox") control.checked = setting?.value ?? false;
     else control.value = setting?.value ?? "";
   }
@@ -170,6 +171,10 @@ async function request(path, method = "GET", body = undefined) {
 // them shows the key as it was, so it leaves the control as the user set it.
 const changing = {};
 const isChanging = (key) => (changing[key] ?? 0) > 0;
+// The text and number fields the user typed in since their last `change` event: what they hold
+// is no change yet, so a reading leaves it. Their `change` ends it, and the reading after it shows
+// what the API holds, a refused value's as well.
+const typing = new Set();
 
 // Makes the change `first` asks for, then reads the host's settings; one after another, so that
 // the last answer is the last state. A change refused shows why, and leaves everything as it was.
@@ -396,7 +401,17 @@ profileForm.addEventListener("submit", async (event) => {
 document.getElementById("git-profile-cancel").addEventListener("click", () => editProfile(null));
 
 for (const control of hostControls) {
+  if (!["text", "number"].includes(control.type)) continue;
+  control.addEventListener("input", () => typing.add(control));
+  // Left with no change, the field shows what the API holds.
+  control.addEventListener("blur", () => {
+    if (typing.delete(control)) applyHost(control, hostSettings[control.dataset.hostSetting]);
+  });
+}
+
+for (const control of hostControls) {
   control.addEventListener("change", () => {
+    typing.delete(control);
     // `null` takes a setting back, and so does an emptied text.
     const text = control.value.trim();
     const value = control.type === "checkbox" ? control.checked
@@ -426,6 +441,8 @@ function showSection(name) {
 function resetSection() {
   const own = shownOf(controls).map((control) => control.dataset.setting);
   if (own.length) change(Object.fromEntries(own.map((name) => [name, DEFAULTS[name]])));
+  // A Reset may come while focus stays in a field typed in, so no blur ends its typing.
+  for (const control of shownOf(hostControls)) typing.delete(control);
   const host = shownOf(hostControls).map((control) => control.dataset.hostSetting);
   if (host.length) changeHost(Object.fromEntries(host.map((key) => [key, null])));
   if (section.contains(claudeLogin)) changeHost({ "logins.claude": null });

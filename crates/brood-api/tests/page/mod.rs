@@ -2347,6 +2347,116 @@ async fn a_quick_second_click_in_the_settings_sends_what_it_shows() {
     assert!(kept["claude.dataFolder"].is_null(), "{kept}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reading_of_the_settings_leaves_a_field_the_user_is_typing_in() {
+    //! Verifies: API-settings-file-with-program-keys
+    let (home, _, claude) = conversations("page-typing");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "typing").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    let switch = "document.querySelector('[data-host-setting=\"start.claude\"]')";
+    page.until(&format!("!{switch}.disabled")).await;
+    // Each reading of the settings waits, while `holding`, until the test lets it go; `answered`
+    // counts those the dialog has had, once what it does with each has run. A change goes at once,
+    // and `sent` keeps the body of each. `asked` is the browser's own `fetch`.
+    page.run(
+        "window.held = []; window.answered = 0; window.holding = false; window.sent = []; \
+         window.asked = window.fetch; \
+         window.fetch = (url, options) => { \
+           if (options?.method === 'PATCH') sent.push(String(options.body)); \
+           if (!String(url).endsWith('/api/v1/settings') || (options?.method ?? 'GET') !== 'GET') \
+             return asked(url, options); \
+           const going = holding ? new Promise((go) => held.push(go)) : Promise.resolve(); \
+           return going.then(() => asked(url, options)).then((response) => { \
+             const json = response.json.bind(response); \
+             response.json = () => json().then((body) => { setTimeout(() => answered++); return body; }); \
+             return response; \
+           }); \
+         }",
+    )
+    .await;
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run("document.querySelector('[data-settings-section=claude]').click()")
+        .await;
+    page.until("answered === 1").await;
+    page.run("answered = 0; holding = true").await;
+    let field = "document.querySelector('[data-host-setting=\"claude.dataFolder\"]')";
+    // The user types into the field while the reading after a change of another key is on its
+    // way: what they typed stays once it answers.
+    page.run(&format!("{switch}.click()")).await;
+    page.until("held.length === 1").await;
+    page.run(&format!(
+        "{field}.focus(); {field}.value = '/typed'; {field}.dispatchEvent(new Event('input'))"
+    ))
+    .await;
+    page.run("held[0]()").await;
+    page.until("answered === 1").await;
+    assert_eq!(
+        page.ask(&format!("{field}.value")).await,
+        Ok(json!("/typed"))
+    );
+    page.run("holding = false").await;
+
+    // Its own change refused: the field shows what the API holds, and why.
+    page.run(&format!(
+        "{field}.value = 'not/absolute'; {field}.dispatchEvent(new Event('input')); \
+         {field}.dispatchEvent(new Event('change'))"
+    ))
+    .await;
+    page.until(&format!(
+        "document.getElementById('settings-error').textContent !== '' && {field}.value === ''"
+    ))
+    .await;
+
+    // Left without a change, the field shows what the API holds, here a value set meanwhile by
+    // another client of the API. Until then the reading of another key's change leaves it.
+    page.run(&format!(
+        "{field}.focus(); {field}.value = '/typed'; {field}.dispatchEvent(new Event('input'))"
+    ))
+    .await;
+    page.run(
+        "asked('/api/v1/settings', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, \
+           body: JSON.stringify({ 'claude.dataFolder': '/srv/elsewhere' }) }) \
+         .then((r) => { if (!r.ok) throw new Error(`refused with ${r.status}`); })",
+    )
+    .await;
+    page.run(&format!("answered = 0; {switch}.click()")).await;
+    page.until("answered === 1").await;
+    assert_eq!(
+        page.ask(&format!("{field}.value")).await,
+        Ok(json!("/typed"))
+    );
+    page.run(&format!("{field}.dispatchEvent(new Event('blur'))"))
+        .await;
+    assert_eq!(
+        page.ask(&format!("{field}.value")).await,
+        Ok(json!("/srv/elsewhere"))
+    );
+
+    // The section's Reset takes back what is typed, too.
+    page.run(&format!(
+        "{field}.value = '/typed-again'; {field}.dispatchEvent(new Event('input')); \
+         document.getElementById('reset-settings').click()"
+    ))
+    .await;
+    page.until(&format!(
+        "document.getElementById('settings-error').textContent === '' && {field}.value === ''"
+    ))
+    .await;
+    // The Reset reached the host, and no change the page sent held what was only typed.
+    kept_when(&home, |kept| kept["claude.dataFolder"].is_null()).await;
+    let typed = page
+        .ask("sent.some((body) => body.includes('/typed'))")
+        .await;
+    assert_eq!(typed, Ok(json!(false)));
+}
+
 /// The settings file of `home`, once `holds` says it holds what a change wrote.
 async fn kept_when(home: &std::path::Path, holds: impl Fn(&Value) -> bool) -> Value {
     let file = home.join(".config/brood/settings.json");
