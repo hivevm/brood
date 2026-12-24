@@ -788,8 +788,6 @@ impl Served {
         let collector = brood_api::telemetry::collector(&kept, otlp, &|name| env(name)).unwrap();
         telemetry.turn(collector).unwrap();
         settings.telemetry = telemetry.clone();
-        // A Brood Server that never answers is named within a second, not ten.
-        settings.list_wait = Duration::from_secs(1);
         // No test opens a browser: the URLs are kept.
         settings.opener = {
             let opened = fake.opened.clone();
@@ -2307,6 +2305,67 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
     );
 }
 
+// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_link() {
+    // A stand-in for a host whose `/home` is a link to `/var/home`: `home` leads to `var-home`,
+    // which holds a clone made before.
+    let url = "https://example.com/me/linked-app.git";
+    let root = scratch().join("preview-through-a-link");
+    let real = root.join("var-home");
+    let clone = real.join("linked-app");
+    std::fs::create_dir_all(clone.join(".git")).unwrap();
+    std::fs::write(
+        clone.join(".git/config"),
+        format!("[remote \"origin\"]\n\turl = {url}\n"),
+    )
+    .unwrap();
+    std::fs::write(clone.join(".devcontainer.json"), r#"{ "image": "debian" }"#).unwrap();
+    let linked = root.join("home");
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+    let fake = Fake::default();
+    let served = Served::start(fake.clone()).await;
+    let preview = |into: &std::path::Path| {
+        format!(
+            "/api/v1/start/preview?source={}&into={}",
+            url.replace(':', "%3A").replace('/', "%2F"),
+            into.display().to_string().replace('/', "%2F")
+        )
+    };
+    let (status, body) = served.send("GET", &preview(&linked)).await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["into"], real.display().to_string(), "{answer}");
+    assert_eq!(answer["clonesTo"], clone.display().to_string(), "{answer}");
+    // A start with the same `into` records that folder for its Workspace.
+    let (_, done) = start_over(
+        &served,
+        serde_json::json!({
+            "source": url, "into": linked.display().to_string(), "claude": false,
+        }),
+    )
+    .await;
+    assert_eq!(done["done"]["name"], "linked-app", "{done}");
+    let recorded = fake
+        .containers
+        .lock()
+        .unwrap()
+        .iter()
+        .find_map(|c| c.labels.get("brood.source").cloned());
+    assert_eq!(recorded.as_deref(), answer["clonesTo"].as_str(), "{done}");
+    // A folder that does not exist yet is named as written, as before.
+    let new = linked.join("new");
+    let (status, body) = served.send("GET", &preview(&new)).await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    assert_eq!(answer["into"], new.display().to_string(), "{answer}");
+    assert_eq!(
+        answer["clonesTo"],
+        new.join("linked-app").display().to_string(),
+        "{answer}"
+    );
+}
+
 // Verifies: SEC-logins-given-from-host
 #[tokio::test(flavor = "multi_thread")]
 async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
@@ -3178,7 +3237,11 @@ async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_con
     assert_eq!(status, 409, "{answer}");
     assert_eq!(answer["sessions"], serde_json::json!([]), "{answer}");
     let why = answer["error"].as_str().unwrap();
-    assert!(why.contains("did not answer within 1 "), "{why}");
+    let within = format!(
+        "did not answer within {} ",
+        brood_client::LIST_WAIT.as_secs()
+    );
+    assert!(why.contains(&within), "{why}");
     assert_eq!(removal, 409);
     assert_eq!(state("alpha").unwrap(), "running");
     fake.hangs.store(false, std::sync::atomic::Ordering::SeqCst);
@@ -3585,12 +3648,35 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
     );
 }
 
-/// The answer of `GET /api/v1/telemetry` once `holds` is true of it.
+/// The answer of `GET /api/v1/telemetry` once `holds` is true of it, within 20 seconds.
 async fn telemetry_once(
     served: &Served,
     holds: impl Fn(&serde_json::Value) -> bool,
 ) -> serde_json::Value {
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    telemetry_within(served, Duration::from_secs(20), holds).await
+}
+
+/// How long `brood serve` may take to take up a change of the settings `telemetry.*`
+/// (OPS-one-collector-shown-per-signal §3, G-37).
+const TAKEN_UP: Duration = Duration::from_secs(10);
+
+/// The answer of `GET /api/v1/telemetry` once a change of the settings that `holds` tells is
+/// taken up, within `TAKEN_UP` of the change. Whether anything arrives under it is the export's,
+/// which the bound does not cover.
+async fn telemetry_taken_up(
+    served: &Served,
+    holds: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    telemetry_within(served, TAKEN_UP, holds).await
+}
+
+/// The answer of `GET /api/v1/telemetry` once `holds` is true of it, within `bound`.
+async fn telemetry_within(
+    served: &Served,
+    bound: Duration,
+    holds: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let deadline = std::time::Instant::now() + bound;
     loop {
         // Each request is a span, and a line of the log goes out beside it.
         let (status, body) = served.send("GET", "/api/v1/telemetry").await;
@@ -3667,13 +3753,15 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     };
     let goes_to = |url: &str| {
         let url = format!("{url}/v1/logs");
-        move |a: &serde_json::Value| {
-            a["signals"]["logs"]["url"] == url && a["signals"]["logs"]["state"] == "arrives"
-        }
+        move |a: &serde_json::Value| a["signals"]["logs"]["url"] == url
+    };
+    let arrives = |signal: &'static str| {
+        move |a: &serde_json::Value| a["signals"][signal]["state"] == "arrives"
     };
     // Changed by the API: the log of the container from the start on.
     patch(first.clone().into()).await;
-    let answer = telemetry_once(&served, goes_to(&first)).await;
+    telemetry_taken_up(&served, goes_to(&first)).await;
+    let answer = telemetry_once(&served, arrives("logs")).await;
     assert_eq!(answer["from"], "file");
     assert!(holds(&at_first, "/v1/logs", "hello from the container"));
 
@@ -3682,10 +3770,8 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
     std::fs::write(&file, text).unwrap();
     let moved = format!("{second}/v1/traces");
-    telemetry_once(&served, |a| {
-        a["signals"]["traces"]["url"] == moved && a["signals"]["traces"]["state"] == "arrives"
-    })
-    .await;
+    telemetry_taken_up(&served, |a| a["signals"]["traces"]["url"] == moved).await;
+    telemetry_once(&served, arrives("traces")).await;
     assert!(holds(&at_second, "/v1/traces", "/api/v1/telemetry"));
     // The old one gets what was queued, and then nothing more.
     tokio::time::sleep(Duration::from_secs(3)).await;
@@ -3699,7 +3785,7 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     assert_eq!(at_first.lock().unwrap().len(), before);
 
     std::fs::write(&file, "{}").unwrap();
-    telemetry_once(&served, |a| all_are(a, "off")).await;
+    telemetry_taken_up(&served, |a| all_are(a, "off")).await;
     let off = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -3709,7 +3795,8 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     let read = fake.followed_since.lock().unwrap().len();
     let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
     std::fs::write(&file, text).unwrap();
-    telemetry_once(&served, goes_to(&second)).await;
+    telemetry_taken_up(&served, goes_to(&second)).await;
+    telemetry_once(&served, arrives("logs")).await;
     let since = fake.followed_since.lock().unwrap()[read];
     assert!(since.abs_diff(off as i64) <= 1, "{since} for {off}");
 
@@ -3963,7 +4050,7 @@ async fn no_line_written_across_a_short_pause_arrives_twice() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-30
+    //! Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-30 G-37
     let home = scratch().join("home-of-switched-signals");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
@@ -3978,13 +4065,13 @@ async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
     };
     telemetry_once(&served, state("traces", "arrives")).await;
     write(serde_json::json!({ "telemetry.otlp": url, "telemetry.traces": false }));
-    telemetry_once(&served, |a| {
+    telemetry_taken_up(&served, |a| {
         state("traces", "off")(a) && a["signals"]["logs"]["url"] == format!("{url}/v1/logs")
     })
     .await;
     // Over gRPC, each signal goes to the base URL; the client is built within the runtime.
     write(serde_json::json!({ "telemetry.otlp": url, "telemetry.protocol": "grpc" }));
-    telemetry_once(&served, |a| a["signals"]["traces"]["url"] == url).await;
+    telemetry_taken_up(&served, |a| a["signals"]["traces"]["url"] == url).await;
 
     // `--otlp` holds the collector, while the signals still follow the file.
     let (first, _) = collector().await;

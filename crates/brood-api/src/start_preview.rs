@@ -34,19 +34,29 @@ pub(crate) async fn preview<B: Backend + 'static>(
         return error(StatusCode::BAD_REQUEST, "the query must name the source");
     };
     let env = shared.env.clone();
-    let kept = match tokio::task::spawn_blocking(move || settings::Kept::read(&|n| env(n))).await {
-        Ok(Ok(kept)) => kept,
+    let git_url = git::is_url(&source);
+    let named = source.clone();
+    let read = move || -> Result<_, settings::SettingsError> {
+        let kept = settings::Kept::read(&|n| env(n))?;
+        if !git_url {
+            return Ok((None, false));
+        }
+        let (into, from_setting) =
+            kept.clone_into(&named, into.as_deref().map(std::ffi::OsStr::new));
+        // The folder as a start records it; one that does not exist yet as written, as the start
+        // makes it first.
+        let into = into.map(|i| git::host_parent(&i).unwrap_or(i));
+        Ok((into, from_setting))
+    };
+    let (into, from_setting) = match tokio::task::spawn_blocking(read).await {
+        Ok(Ok(into)) => into,
         Ok(Err(e)) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
         Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e),
     };
-    let git_url = git::is_url(&source);
-    let (into, from_setting, name) = if git_url {
-        let (into, from_setting) =
-            kept.clone_into(&source, into.as_deref().map(std::ffi::OsStr::new));
-        (into, from_setting, git::repo_name(&source).ok())
+    let name = if git_url {
+        git::repo_name(&source).ok()
     } else {
-        let name = workspace::name_of_folder(Path::new(&source)).ok();
-        (None, false, name)
+        workspace::name_of_folder(Path::new(&source)).ok()
     };
     let clones_to = into.as_ref().zip(name.as_ref()).map(|(i, n)| i.join(n));
     Json(json!({

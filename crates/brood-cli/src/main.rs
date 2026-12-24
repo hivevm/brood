@@ -1288,7 +1288,7 @@ async fn agreed(found: &workspace::Workspace, command: &str, does: &str, ask: &s
         let opened = session::connect(Some(&found.container)).await;
         opened.map(|(_, connection)| connection)
     };
-    let running = brood_client::running_sessions(brood_client::LIST_WAIT, open)
+    let running = brood_client::running_sessions(open)
         .await
         .map_err(unlisted)?;
     if running.is_empty() {

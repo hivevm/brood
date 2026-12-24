@@ -341,21 +341,20 @@ pub const LIST_WAIT: Duration = Duration::from_secs(10);
 
 /// The Sessions that run, those with no exit, on the server `open` connects to; otherwise why they
 /// cannot be listed. A server that hangs takes the connection and never answers, so this waits
-/// at most `wait`, which is `LIST_WAIT` but in tests.
+/// at most `LIST_WAIT`.
 pub async fn running_sessions<E: fmt::Display>(
-    wait: Duration,
     open: impl Future<Output = Result<Connection, E>>,
 ) -> Result<Vec<SessionInfo>, String> {
     let listed = async {
         let mut connection = open.await.map_err(|e| e.to_string())?;
         connection.sessions().await.map_err(|e| e.to_string())
     };
-    let mut sessions = tokio::time::timeout(wait, listed)
+    let mut sessions = tokio::time::timeout(LIST_WAIT, listed)
         .await
         .unwrap_or_else(|_| {
             Err(format!(
                 "its Brood Server was not reached or did not answer within {} seconds",
-                wait.as_secs_f32()
+                LIST_WAIT.as_secs_f32()
             ))
         })?;
     sessions.retain(|info| info.exit.is_none());

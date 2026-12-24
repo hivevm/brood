@@ -79,6 +79,14 @@ pub struct Cloned {
     pub folder: Option<PathBuf>,
 }
 
+/// The host folder `parent` that a clone into it lies in, and that its Workspace records: `parent`
+/// with its symbolic links resolved, so that `/home` linked to `/var/home` names the latter
+/// (ARC-workspace-paths-and-clone-targets §5).
+/// It fails where `parent` does not exist yet.
+pub fn host_parent(parent: &Path) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(parent)
+}
+
 /// Clones `url` into `target`, or finds the clone made before (§3, §4). The helper runs as root
 /// for the volume and as `host_user` (`uid:gid`) for a host folder (§1).
 pub async fn clone<B: Backend>(
@@ -97,7 +105,7 @@ pub async fn clone<B: Backend>(
         }
         Target::Host(parent) => {
             std::fs::create_dir_all(parent).map_err(CoreError::Io)?;
-            let parent = std::fs::canonicalize(parent).map_err(CoreError::Io)?;
+            let parent = host_parent(parent).map_err(CoreError::Io)?;
             let folder = parent.join(&name);
             let mount = Mount {
                 kind: MountKind::Bind,

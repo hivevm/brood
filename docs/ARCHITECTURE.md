@@ -427,12 +427,12 @@ The files and processes services ride the same tunnel (G-7):
    the Definition, and a mount of a folder that holds the socket ends it
    ([SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). The module `home` then ends
    it where the Workspace folder is the home, holds it, or meets one of Brood's folders or a
-   login's, and where a mount from the host lies in the home or holds it, but for one in the
-   Workspace folder, whatever the logins and the start allow
+   login's, and where a mount from the host lies in the home, holds it, or meets one of those
+   folders, but for one in the Workspace folder, whatever the logins and the start allow
    ([SEC-home-mounted-by-named-folders](adr/SEC-home-mounted-by-named-folders.md)). The module
    `claude_data` ends it where a mount lies at, in, or around `/brood/claude-plugins`, or where the
-   Definition sets `CLAUDE_CODE_PLUGIN_SEED_DIR`. Where a login is withheld,
-   a mount that still reaches it, or a `${localEnv:...}` of its variable, ends it. Where a login
+   Definition sets `CLAUDE_CODE_PLUGIN_SEED_DIR`. Where a login is withheld, a `${localEnv:...}`
+   of its variable ends it; a mount that reaches it the module `home` ended already. Where a login
    is given, the module `claude` adds a bind of the host's folder, and for `gh` of its `hosts.yml`
    alone. It leaves out the Definition's own mounts of a login's folder or at its place, and names
    them ([SEC-logins-given-from-host](adr/SEC-logins-given-from-host.md)). The module `git_config`

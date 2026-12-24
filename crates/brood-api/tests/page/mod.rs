@@ -255,6 +255,11 @@ impl Page {
 
     /// Waits until `expression` is true. One that throws, as before the page is there, is not.
     async fn until(&mut self, expression: &str) {
+        self.until_naming(expression, &[]).await;
+    }
+
+    /// `until`, whose failure names what each of `named`, expressions of the page, held then.
+    async fn until_naming(&mut self, expression: &str, named: &[&str]) {
         let since = Instant::now();
         loop {
             let last = self.ask(expression).await;
@@ -263,8 +268,13 @@ impl Page {
             }
             if since.elapsed() > self.wait {
                 let shown = self.ask("document.body.innerText").await;
+                let mut held = String::new();
+                for name in named {
+                    let value = self.ask(name).await;
+                    held.push_str(&format!("\n{name}: {value:?}"));
+                }
                 let report = self.report();
-                panic!("never true: {expression}\nlast: {last:?}\nshown: {shown:?}{report}");
+                panic!("never true: {expression}\nlast: {last:?}{held}\nshown: {shown:?}{report}");
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -1102,8 +1112,11 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     page.until(shell).await;
     let go = "document.getElementById('rebuild-go').click()";
     page.run(go).await;
-    page.until("asked.length === 1 && asked[0].includes('login shell')")
-        .await;
+    page.until_naming(
+        "asked.length === 1 && asked[0].includes('login shell')",
+        &["asked"],
+    )
+    .await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
     assert_eq!(held(), "id-alpha");
@@ -2186,6 +2199,108 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     let text = std::fs::read_to_string(&file).unwrap();
     let kept: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(kept["logins.trusted"]["example.com/me/*"], "host:gh");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quick_second_click_in_the_settings_sends_what_it_shows() {
+    //! Verifies: API-settings-file-with-program-keys
+    let (home, _, claude) = conversations("page-second-click");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "second-click").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    // The page's first reading of the settings has answered once a switch can be changed.
+    let switch = "document.querySelector('[data-host-setting=\"start.claude\"]')";
+    page.until(&format!("!{switch}.disabled")).await;
+    // Each reading of the settings waits, while `holding`, until the test lets it go; `answered`
+    // counts those the dialog has had, once what it does with each has run. A change goes at once.
+    page.run(
+        "window.held = []; window.answered = 0; window.holding = false; const asked = window.fetch; \
+         window.fetch = (url, options) => { \
+           if (!String(url).endsWith('/api/v1/settings') || (options?.method ?? 'GET') !== 'GET') \
+             return asked(url, options); \
+           const going = holding ? new Promise((go) => held.push(go)) : Promise.resolve(); \
+           return going.then(() => asked(url, options)).then((response) => { \
+             const json = response.json.bind(response); \
+             response.json = () => json().then((body) => { setTimeout(() => answered++); return body; }); \
+             return response; \
+           }); \
+         }",
+    )
+    .await;
+    // The reading of the opened dialog has answered before the test holds any.
+    page.run("document.getElementById('open-settings').click()")
+        .await;
+    page.run("document.querySelector('[data-settings-section=claude]').click()")
+        .await;
+    page.until("answered === 1").await;
+    page.run("answered = 0; holding = true").await;
+    let was = page.ask(&format!("{switch}.checked")).await.unwrap();
+    let was = was.as_bool().unwrap();
+
+    // Two clicks before the reading after the first answers: the switch stays as the second left
+    // it, and a third click turns it from there.
+    page.run(&format!("{switch}.click()")).await;
+    page.until("held.length === 1").await;
+    page.run(&format!("{switch}.click()")).await;
+    page.run("held[0]()").await;
+    page.until("answered === 1").await;
+    assert_eq!(page.ask(&format!("{switch}.checked")).await, Ok(json!(was)));
+    page.run(&format!("{switch}.click()")).await;
+    page.run("holding = false; held.forEach((go) => go())")
+        .await;
+    kept_when(&home, |kept| kept["start.claude"] == json!(!was)).await;
+    // Each click's reading has answered.
+    page.until(&format!("answered === 3 && {switch}.checked === {}", !was))
+        .await;
+
+    // The same for a choice of segments: the second value picked holds.
+    page.run("document.querySelector('[data-settings-section=github]').click()")
+        .await;
+    let gh = "#settings-github .segments";
+    let picked = format!("document.querySelector('{gh} input:checked')?.value");
+    page.until(&format!("{picked} === 'auto'")).await;
+    page.run("held = []; answered = 0; holding = true").await;
+    page.run(&format!(
+        "document.querySelector('{gh} [value=off]').click()"
+    ))
+    .await;
+    page.until("held.length === 1").await;
+    page.run(&format!(
+        "document.querySelector('{gh} [value=on]').click()"
+    ))
+    .await;
+    page.run("held[0]()").await;
+    page.until("answered === 1").await;
+    assert_eq!(page.ask(&picked).await, Ok(json!("on")));
+    page.run("holding = false; held.forEach((go) => go())")
+        .await;
+    kept_when(&home, |kept| kept["logins.gh"] == "on").await;
+    page.until(&format!(
+        "answered === 2 && {picked} === 'on' && document.querySelector('[data-host-setting=\"logins.gh\"]').value === 'on'"
+    ))
+    .await;
+
+    // A change refused: the control shows what the API holds, and why.
+    page.run("document.querySelector('[data-settings-section=claude]').click()")
+        .await;
+    let field = "document.querySelector('[data-host-setting=\"claude.dataFolder\"]')";
+    page.run(&format!(
+        "{field}.value = 'not/absolute'; {field}.dispatchEvent(new Event('change'))"
+    ))
+    .await;
+    page.until(&format!(
+        "document.getElementById('settings-error').textContent !== '' && {field}.value === ''"
+    ))
+    .await;
+    let file = home.join(".config/brood/settings.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let kept: Value = serde_json::from_str(&text).unwrap();
+    assert!(kept["claude.dataFolder"].is_null(), "{kept}");
 }
 
 /// The settings file of `home`, once `holds` says it holds what a change wrote.
