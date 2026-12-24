@@ -1325,7 +1325,9 @@ function modelName(id) {
   return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
 }
 
-// What the menus offer, each value with its name. `/model` takes any other model as well.
+// What the menus offer, each value with its name. `/model` takes any other model as well. The models
+// are those of the Claude Code of the Workspace, once one answered (`modelsOf`); these are offered
+// before.
 const offered = {
   model: ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"].map((id) => [id, modelName(id)]),
   effort: [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]],
@@ -1333,9 +1335,37 @@ const offered = {
     ["bypassPermissions", "Bypass permissions"]],
 };
 
-function nameOf(key, value) {
-  const known = offered[key].find(([v]) => v === value)?.[1] ?? (key === "model" ? modelName(value) : value);
+function nameOf(key, value, chat = selected && chatOf(selected.name)) {
+  const listed = key === "model" && chat ? modelOf(chat, value)?.displayName : null;
+  const known = listed ?? offered[key].find(([v]) => v === value)?.[1] ?? (key === "model" ? modelName(value) : value);
   return known[0].toUpperCase() + known.slice(1);
+}
+
+// The models the Claude Code of the Workspace offers, as it answered `initialize` last; the fixed
+// list where none answered yet. Each has its `value`, its `displayName`, the model `resolvedModel`
+// it stands for, whether it belongs under *More models* (`overflow`), and its effort levels.
+function modelsOf(chat) {
+  return chat.models ?? offered.model.map(([value, displayName]) => ({ value, displayName, resolvedModel: value }));
+}
+
+// The models of Claude Code's answer, with what the menus take of each.
+function keptModels(models) {
+  return models.filter((m) => typeof m?.value === "string" && typeof m.displayName === "string")
+    .map(({ value, displayName, resolvedModel, overflow, supportsEffort, supportedEffortLevels }) => ({
+      value,
+      displayName,
+      resolvedModel: resolvedModel ?? value,
+      overflow: overflow === true,
+      efforts: supportsEffort ? supportedEffortLevels ?? null : [],
+    }));
+}
+
+// The entry of `model`, by its value, or else by the model it stands for; the default by "".
+function modelOf(chat, model) {
+  const models = modelsOf(chat);
+  const value = model || "default";
+  return models.find((m) => m.value === value)
+    ?? models.find((m) => m.value !== "default" && m.resolvedModel === value);
 }
 
 // The buttons under the prompt show what is chosen. The default model shows the one Claude Code
@@ -1343,7 +1373,7 @@ function nameOf(key, value) {
 function showOptions(chat) {
   const { model, effort, mode } = optionsOf(chat);
   const shown = model || chat.model;
-  $("chat-model").replaceChildren(shown ? nameOf("model", shown) : "Default model",
+  $("chat-model").replaceChildren(shown ? nameOf("model", shown, chat) : "Default model",
     ...(effort ? [element("span", { className: "effort", textContent: nameOf("effort", effort) })] : []));
   $("chat-mode").textContent = mode ? nameOf("mode", mode) : "Default mode";
   // The style sheet marks the modes that ask for nothing.
@@ -1403,15 +1433,31 @@ function icon(path, className = "") {
   return holder.firstChild;
 }
 
+// What the menu of `key` offers in the chat: the models outside *More models*, the effort levels
+// of the chosen model, or the modes.
+function offeredIn(chat, key) {
+  if (key === "model") return modelsOf(chat).filter((m) => !m.overflow && m.value !== "default").map((m) => [m.value, m.displayName]);
+  if (key !== "effort") return offered[key];
+  const levels = modelOf(chat, optionsOf(chat).model)?.efforts ?? null;
+  return levels === null ? offered.effort : levels.map((level) => [level, nameOf("effort", level)]);
+}
+
 // The entries of one option: each value, the one chosen with a check, the others with the digit
-// that chooses them, and last the default.
-function choicesOf(key, menu) {
+// that chooses them, and last the default. `more` are the models under *More models*, which list
+// neither the default nor another one chosen.
+function choicesOf(key, menu, more = null) {
   const chat = chatOf(selected.name);
   const value = optionsOf(chat)[key];
-  const entries = [...offered[key]];
-  // One given by its command, such as another model.
-  if (value && !entries.some(([v]) => v === value)) entries.push([value, nameOf(key, value)]);
-  entries.push(["", key === "model" && chat.model ? `Default (${nameOf("model", chat.model)})` : "Default"]);
+  const entries = more ?? [...offeredIn(chat, key)];
+  if (!more) {
+    const elsewhere = key === "model" ? moreModels(chat) : [];
+    // One given by its command, such as another model.
+    if (value && ![...entries, ...elsewhere].some(([v]) => v === value)) entries.push([value, nameOf(key, value)]);
+    // The model the default stands for, as Claude Code names it, or else the one it picked last.
+    const standsFor = chat.models ? modelOf(chat, "")?.resolvedModel : null;
+    const model = standsFor && standsFor !== "default" ? standsFor : chat.model;
+    entries.push(["", key === "model" && model ? `Default (${nameOf("model", model)})` : "Default"]);
+  }
   return entries.map(([v, name], i) => {
     const chosen = v === value;
     const entry = element("button", { type: "button", role: "menuitemradio", ariaChecked: String(chosen) },
@@ -1451,14 +1497,33 @@ function menuKeys(menu, event) {
   event.preventDefault();
 }
 
+// The models of the chat under *More models*.
+function moreModels(chat) {
+  return modelsOf(chat).filter((m) => m.overflow).map((m) => [m.value, m.displayName]);
+}
+
 function effortEntry() {
   const effort = optionsOf(chatOf(selected.name)).effort;
-  const sub = element("div", { id: "effort-menu", className: "choices", role: "menu", ariaLabel: "Effort", popover: "auto" });
-  const row = element("button", { type: "button", id: "effort-entry", role: "menuitem", ariaHasPopup: "menu", ariaExpanded: "false" },
-    element("span", { className: "label", textContent: "Effort" }),
-    element("span", { className: "aside", textContent: effort ? nameOf("effort", effort) : "Default" }),
+  return subMenu("effort", "Effort", effort ? nameOf("effort", effort) : "Default", choicesOf("effort", $("model-menu")));
+}
+
+// The entry *More models*, where Claude Code names models there.
+function moreEntry() {
+  const chat = chatOf(selected.name);
+  const more = moreModels(chat);
+  if (!more.length) return [];
+  const chosen = more.find(([v]) => v === optionsOf(chat).model);
+  return subMenu("more", "More models", chosen?.[1] ?? "", choicesOf("model", $("model-menu"), more));
+}
+
+// An entry of the model's menu that opens a menu of `entries` beside it.
+function subMenu(id, label, aside, entries) {
+  const sub = element("div", { id: `${id}-menu`, className: "choices", role: "menu", ariaLabel: label, popover: "auto" });
+  const row = element("button", { type: "button", id: `${id}-entry`, role: "menuitem", ariaHasPopup: "menu", ariaExpanded: "false" },
+    element("span", { className: "label", textContent: label }),
+    element("span", { className: "aside", textContent: aside }),
     icon('<path d="M6 3.5 10.5 8 6 12.5"/>'));
-  sub.append(...choicesOf("effort", $("model-menu")));
+  sub.append(...entries);
   const open = (focus) => {
     sub.togglePopover(true);
     const at = row.getBoundingClientRect();
@@ -1496,7 +1561,7 @@ for (const key of ["model", "mode"]) {
     button.classList.toggle("open", event.newState === "open");
     if (event.newState !== "open" || !selected) return;
     menu.replaceChildren(...choicesOf(key, menu),
-      ...(key === "model" ? [element("hr"), ...effortEntry()] : []));
+      ...(key === "model" ? [...moreEntry(), element("hr"), ...effortEntry()] : []));
     const at = button.getBoundingClientRect();
     Object.assign(menu.style, { right: `${innerWidth - at.right}px`, bottom: `${innerHeight - at.top + 6}px` });
   });
@@ -1504,12 +1569,13 @@ for (const key of ["model", "mode"]) {
     if (event.target === menu && event.newState === "open" && !menu.contains(document.activeElement)) focusChosen(menu);
   });
   menu.addEventListener("keydown", (event) => menuKeys(menu, event));
-  // The pointer marks as the arrows do, and leaves the effort's menu.
+  // The pointer marks as the arrows do, and leaves the menus beside it.
   menu.addEventListener("mouseover", (event) => {
     const entry = event.target.closest("button");
     if (!entry) return;
     entry.focus();
-    if (entry.parentElement === menu && entry.id !== "effort-entry") $("effort-menu")?.togglePopover(false);
+    if (entry.parentElement !== menu) return;
+    for (const id of ["effort", "more"]) if (entry.id !== `${id}-entry`) $(`${id}-menu`)?.togglePopover(false);
   });
 }
 
@@ -2515,7 +2581,13 @@ async function openClaude(workspace, chat) {
       saveChat(name, chat);
       const claude = await attachTo(workspace, chat, session, given);
       try {
-        await claude.ask({ subtype: "initialize" });
+        const { models } = await claude.ask({ subtype: "initialize" });
+        // The menus offer what this Claude Code knows, from now on and after a reload.
+        if (Array.isArray(models) && models.length) {
+          chat.models = keptModels(models);
+          saveChat(name, chat);
+          if (selected?.name === name && chats[name] === chat) showOptions(chat);
+        }
       } catch (e) {
         // One that is only slow takes the prompt once it is ready.
         if (claude.over) {
@@ -2769,7 +2841,7 @@ function newChat() {
   ending?.catch((e) => alert(`Claude Code of ${name} may run on as Session ${(claude ?? unheld).session}: ${e.message ?? e}\nThe list of Sessions ends it.`));
   const options = { ...optionsOf(before) };
   options.mode ||= presetMode;
-  chats[name] = { form: 2, conversation: null, messages: [], options, model: before.model };
+  chats[name] = { form: 2, conversation: null, messages: [], options, model: before.model, models: before.models };
   delete histories[name];
   delete conversationStates[name];
   saveChat(name, chats[name]);

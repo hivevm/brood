@@ -1261,7 +1261,8 @@ fn speaking(home: &std::path::Path, claude: &str) {
 }
 
 /// A Claude Code as `speaking`, which asks to use `tool` with `input` for each prompt. The input
-/// must hold no `'`, since the script quotes it so.
+/// must hold no `'`, since the script quotes it so. It answers `initialize` with the line of
+/// `models.json` in `home`, where there is one, and every other control request with `{}`.
 fn speaking_with(home: &std::path::Path, claude: &str, tool: &str, input: &Value) {
     let input = input.to_string();
     assert!(!input.contains('\''), "{input}");
@@ -1282,7 +1283,9 @@ while read -r line; do
   case "$line" in
     *'"type":"control_request"'*)
       asked=$(printf %s "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
-      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{}}}\n' "$asked";;
+      response={}
+      case "$line" in *'"subtype":"initialize"'*) [ -f models.json ] && response=$(cat models.json);; esac
+      printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$asked" "$response";;
     *'"type":"user"'*)
       printf '%s\n' "$line" | sed "s/\"session_id\":\"\"/\"session_id\":\"$id\",\"isReplay\":true/"
       say '{"type":"text","text":"I look at the folder first."}'
@@ -1372,6 +1375,99 @@ async fn the_chat_shows_the_answers_and_the_tools_and_passes_a_permission_on() {
     // Both prompts went to one Claude Code.
     let started = std::fs::read_to_string(home.join("started")).unwrap();
     assert_eq!(started.lines().count(), 1, "{started}");
+}
+
+/// The labels of the entries of the menu `id`, without those of the menus beside it.
+fn labels(id: &str) -> String {
+    format!("[...document.querySelectorAll('#{id} > button .label')].map((l) => l.textContent)")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_menu_offers_the_models_claude_code_names() {
+    let (home, _, claude) = conversations("page-models");
+    speaking(&home, &claude);
+    let all = ["low", "medium", "high", "xhigh", "max"];
+    let models = json!({ "models": [
+        { "value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)",
+          "supportsEffort": true, "supportedEffortLevels": all },
+        { "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6",
+          "supportsEffort": true, "supportedEffortLevels": all },
+        { "value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "displayName": "Sonnet 5.6",
+          "supportsEffort": true, "supportedEffortLevels": all },
+        { "value": "claude-opus-4-6", "resolvedModel": "claude-opus-4-6", "displayName": "Opus 4.6",
+          "overflow": true, "supportsEffort": true,
+          "supportedEffortLevels": ["low", "medium", "high", "max"] },
+        { "value": "claude-haiku-4-5", "resolvedModel": "claude-haiku-4-5", "displayName": "Haiku 4.5",
+          "overflow": true },
+    ] });
+    std::fs::write(home.join("models.json"), models.to_string()).unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "models").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    // The first prompt starts Claude Code, which names its models.
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    let open = "document.getElementById('model-menu').showPopover()";
+    let close = "document.getElementById('model-menu').hidePopover()";
+    page.run(open).await;
+    assert_eq!(
+        page.ask(&labels("model-menu")).await,
+        Ok(json!([
+            "Opus 5.6",
+            "Sonnet 5.6",
+            "Default (Opus 5.6)",
+            "More models",
+            "Effort"
+        ]))
+    );
+    assert_eq!(
+        page.ask(&labels("more-menu")).await,
+        Ok(json!(["Opus 4.6", "Haiku 4.5"]))
+    );
+    // A model of *More models* is chosen there, and gets the effort levels it takes.
+    page.run(
+        "[...document.querySelectorAll('#more-menu button')]\
+         .find((b) => b.textContent.includes('Opus 4.6')).click()",
+    )
+    .await;
+    page.until("document.getElementById('chat-model').textContent === 'Opus 4.6'")
+        .await;
+    page.run(open).await;
+    assert_eq!(
+        page.ask(&labels("effort-menu")).await,
+        Ok(json!(["Low", "Medium", "High", "Max", "Default"]))
+    );
+    page.run(close).await;
+    // One without effort levels takes the default alone.
+    page.run(open).await;
+    page.run(
+        "[...document.querySelectorAll('#more-menu button')]\
+         .find((b) => b.textContent.includes('Haiku 4.5')).click()",
+    )
+    .await;
+    page.run(open).await;
+    assert_eq!(
+        page.ask(&labels("effort-menu")).await,
+        Ok(json!(["Default"]))
+    );
+    // The page keeps them for the next start.
+    let kept = page
+        .ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).models.map((m) => m.value)")
+        .await;
+    assert_eq!(
+        kept,
+        Ok(json!([
+            "default",
+            "opus",
+            "sonnet",
+            "claude-opus-4-6",
+            "claude-haiku-4-5"
+        ]))
+    );
 }
 
 /// The page of a question of `AskUserQuestion` that shows, and its rows.
